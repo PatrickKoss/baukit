@@ -293,6 +293,9 @@ account saw, the source (`user` or `global_privacy_control`) and the time. Trigg
 and `TRUNCATE`; only erasure deletes rows, by account. Copy `CONSENT_MIGRATION_SQL` into the product's
 migrations.
 
+The login of the product needs `SELECT`, `INSERT` and `DELETE` on `consent_records`. It needs no `UPDATE`, which
+the trigger refuses anyway.
+
 It lives in this crate because consent is a data subject right next to export and erasure, and the
 erasure and export conventions here apply to it. The audit chain in `baukit-audit` keeps a
 pseudonymous `consent_changed` entry for each row, so the proof that a decision happened outlives the

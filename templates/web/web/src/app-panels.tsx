@@ -40,6 +40,7 @@ export function ItemDetail({
   });
   return (
     <DetailRouteStateView<Item>
+      record={detailId}
       state={state}
       onExit={backToItems}
       renderReady={(item) => (

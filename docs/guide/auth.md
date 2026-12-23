@@ -491,7 +491,7 @@ The commands, from the generated `Makefile`:
 
 ```sh
 make dev                # start Keycloak and Redis, check the realm policy, reconcile the realm
-make db-up              # start PostgreSQL
+make db-up              # start PostgreSQL and create or repair the role of the app login
 make keycloak-policy    # check the realm against keycloak/realm-policy.json
 make keycloak-reconcile # repair a retained Keycloak volume
 ```

@@ -20,14 +20,10 @@ import {
   type NavigationProfile,
   type NavigationSubItem,
 } from './index.js';
+import { useBarLabels, type BarLabels } from './native-bar-labels.js';
 import { Menu } from './native-menu.js';
 import { compactVisualStyle, Decorative, follow, Target } from './native-primitives.js';
-import {
-  Profile,
-  profileIsActive,
-  useCompactBarScroll,
-  type CompactBarScroll,
-} from './native-profile.js';
+import { Profile, profileIsActive } from './native-profile.js';
 import { styles } from './native-styles.js';
 import {
   barMetrics,
@@ -123,7 +119,7 @@ interface NavigationModel<Route extends string> {
     NavigationItem<Route, NavigationIcon> | NavigationSubItem<Route, NavigationIcon>
   )[];
   readonly roving: ReturnType<typeof useRovingMenu>;
-  readonly compactScroll: CompactBarScroll;
+  readonly barLabels: BarLabels;
   readonly slots: SlotContent;
   readonly setSlotHeight: (height: number) => void;
   readonly profileOpen: boolean;
@@ -140,14 +136,6 @@ function visibleItems<Route extends string>(
   return items.flatMap((item) =>
     expanded && openIds.includes(item.id) ? [item, ...(item.children ?? [])] : [item],
   );
-}
-
-function compactSelectedIndex(
-  items: readonly NavigationItem<string, NavigationIcon>[],
-  activeId: string | undefined,
-  profileActive: boolean,
-): number {
-  return profileActive ? items.length : items.findIndex((item) => item.id === activeId);
 }
 
 function useAppNavigationModel<Route extends string>(
@@ -176,8 +164,10 @@ function useAppNavigationModel<Route extends string>(
     ? state.active.subItem?.id
     : state.active.item?.id;
   const profileActive = profile !== undefined && profileIsActive(profile, pathname);
-  const compactScroll = useCompactBarScroll(
-    bar ? compactSelectedIndex(items, activeId, profileActive) : -1,
+  const barLabels = useBarLabels(
+    [...items, ...(profile === undefined ? [] : [profile])].map(({ label }) => label),
+    theme,
+    { width: props.width ?? dimensions.width, fontScale: dimensions.fontScale },
   );
   const roving = useRovingMenu({
     active: true,
@@ -197,7 +187,7 @@ function useAppNavigationModel<Route extends string>(
     id,
     visible,
     roving,
-    compactScroll,
+    barLabels,
     slots,
     setSlotHeight,
     profileOpen,
@@ -330,9 +320,8 @@ function NavigationSection<Route extends string>({
   const groupId = `${model.id}-${String(index)}`;
   return (
     <View
-      style={bar ? styles.barSection : undefined}
+      style={bar ? model.barLabels.entryStyle(index) : undefined}
       testID={`navigation-section-${item.id}`}
-      onLayout={bar ? model.compactScroll.itemLayout(index) : undefined}
     >
       <Target
         label={item.label}
@@ -340,6 +329,8 @@ function NavigationSection<Route extends string>({
         ancestor={active && !bar && !collapsed && state.active.subItem !== null}
         theme={props.theme}
         bar={bar}
+        labelScale={model.barLabels.scale}
+        minWidth={bar ? model.barLabels.minWidth : undefined}
         collapsed={collapsed}
         roving={model.roving.itemProps(model.visible.indexOf(item))}
         {...(group ? { expanded: open, controls: groupId } : { href })}
@@ -380,7 +371,9 @@ function ProfileTarget<Route extends string>({
       pathname={props.pathname}
       onNavigate={props.onNavigate}
       roving={model.roving.itemProps(model.visible.length)}
-      {...(bar ? { onLayout: model.compactScroll.itemLayout(props.items.length) } : {})}
+      entryStyle={model.barLabels.entryStyle(props.items.length)}
+      labelScale={model.barLabels.scale}
+      minWidth={bar ? model.barLabels.minWidth : undefined}
     />
   );
 }
@@ -403,8 +396,7 @@ function surfaceStyle<Route extends string>(model: NavigationModel<Route>): View
   };
 }
 
-function itemsStyle<Route extends string>(model: NavigationModel<Route>): StyleProp<ViewStyle> {
-  if (!model.bar) return styles.railItems;
+function barItemsStyle<Route extends string>(model: NavigationModel<Route>): StyleProp<ViewStyle> {
   const height =
     getNavigationBarHeight(model.fontScale, 0, barMetrics(model.props.theme)) -
     NAVIGATION_BAR_DIMENSIONS.border;
@@ -420,6 +412,9 @@ function NavigationSurface<Route extends string>({
 }): ReactNode {
   const { bar, collapsed, props, slots } = model;
   const profile = props.profile;
+  const sections = props.items.map((item, index) => (
+    <NavigationSection key={item.id} model={model} item={item} index={index} />
+  ));
   return (
     <View
       {...backgroundProps}
@@ -431,20 +426,21 @@ function NavigationSurface<Route extends string>({
     >
       {slots.hasBrand || slots.hasAccessory ? <SlotsView model={model} /> : null}
       {!bar ? <CollapseToggle model={model} /> : null}
-      <ScrollView
-        {...(bar ? model.compactScroll.scrollProps : {})}
-        testID="navigation-items"
-        horizontal={bar}
-        scrollEnabled
-        showsHorizontalScrollIndicator={false}
-        style={itemsStyle(model)}
-        contentContainerStyle={bar ? styles.barContent : undefined}
-      >
-        {props.items.map((item, index) => (
-          <NavigationSection key={item.id} model={model} item={item} index={index} />
-        ))}
-        {bar && profile !== undefined ? <ProfileTarget model={model} profile={profile} /> : null}
-      </ScrollView>
+      {bar ? (
+        <View
+          testID="navigation-items"
+          style={barItemsStyle(model)}
+          onLayout={model.barLabels.onLayout}
+        >
+          {sections}
+          {profile === undefined ? null : <ProfileTarget model={model} profile={profile} />}
+          {model.barLabels.copies}
+        </View>
+      ) : (
+        <ScrollView testID="navigation-items" style={styles.railItems}>
+          {sections}
+        </ScrollView>
+      )}
       {!bar && profile !== undefined ? <ProfileTarget model={model} profile={profile} /> : null}
     </View>
   );

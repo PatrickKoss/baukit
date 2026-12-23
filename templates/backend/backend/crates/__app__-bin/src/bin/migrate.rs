@@ -40,6 +40,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let migrator = sqlx::migrate::Migrator::new(migrations.clone()).await?;
     migrator.run(&pool).await?;
+    #[cfg(feature = "trace-validation")]
+    baukit_trace::database::create_events_table(&pool).await?;
     pool.close().await;
     writeln!(
         io::stdout().lock(),

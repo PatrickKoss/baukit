@@ -3,7 +3,7 @@ import { Tabs } from 'expo-router';
 import { Text, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getNavigationLayout } from '@baukit/navigation';
-import { fullTabHistory } from '@baukit/navigation/expo-router';
+import { fullTabHistory, pageOfOneRecord } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { NavigationBar } from '../../src/navigation-shell';
@@ -18,6 +18,7 @@ export default function TabLayout(): ReactElement {
     <Tabs
       backBehavior="fullHistory"
       UNSTABLE_router={fullTabHistory}
+      screenLayout={pageOfOneRecord}
       tabBar={(tabs) => (
         <NavigationBar
           tabs={tabs}

@@ -47,8 +47,8 @@ With no hub settings, `platform::compose` returns an `Entitlements` service that
 
 ```sh
 make setup
-make db-up
-make migrate
+make db-up      # also creates the login <app>_app
+make migrate    # logs in as the owner of the tables
 make run
 ```
 
@@ -212,6 +212,10 @@ createSuiteRuntime({
   },
 });
 ```
+
+The runtime also has `notices`, which keeps the last notice of a link or connection. The package README shows a [transport that loads with its first request](../../typescript/packages/suite-client/README.md#a-transport-that-loads-with-its-first-request).
+
+A sign-out keeps a started connection, and an account deletion has to [delete its record](../../typescript/packages/suite-client/README.md#delete-the-record-of-an-erased-account). Generated web and mobile apps with sign-in do that in `src/local-data.ts`. In such an app pass `suiteConnectionStorage(profileId)` from `src/suite-connection.ts` as `storage`, with the profile ID that the server confirmed.
 
 The [package README](../../typescript/packages/suite-client/README.md#react-hooks) describes the hooks. Its [conformance cases](../../typescript/packages/suite-client/README.md#test-your-pages-with-an-account-change) run your authorize and linked page while another account signs in.
 

@@ -97,13 +97,15 @@ with a backend and web app:
 | fast | openapi, rust-fmt, migrations, scripts-tests, test-inventory, markdown-links, preflight, baukit-doctor, baukit-check, models, models-inductive, workflow-lint, secret-scan, osv, cargo-deny, deploy-values, python-lint, shell-lint, metric-names, spec-purposes |
 | backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config, model-traces |
 | fuzz | the fuzz targets |
-| images | builds the backend images and starts the API image until `/readyz` answers 200, when the Dockerfile, the lockfile or a file that `include_str!` names changed |
+| images | builds the backend images and starts the API image until `/readyz` answers 200, when the Dockerfile, the lockfile, a `.dockerignore`, a file copied from outside `backend/` or a file that `include_str!` names changed |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, playwright, webkit-repeats |
 | lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 
 A mobile product adds the mobile lane. Its `maestro-lint` and `native-lint` steps check the Maestro
 flows and the product's own Kotlin code before the emulators boot. `--list-steps` on your product is the real
-list. `baukit doctor` fails when it lacks a template step for a declared capability.
+list. `baukit doctor` fails when it lacks a template step for a declared capability. A changed Maestro flow
+runs only the steps that read flows, through
+[`affected_replaces`](manifest.md#globs-that-replace-wider-ones).
 
 `baukit-check` runs every `baukit check` rule. The [CLI reference](cli.md#baukit-check) lists
 them, and [Settings of `baukit check`](check-settings.md) lists the keys of `baukit-check.toml`.

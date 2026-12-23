@@ -5,6 +5,11 @@ crates and packages your product uses.
 
 ## Upgrading 0.51.4 to 0.52.0
 
+After the bump, run the steps that release branches often miss before you start the full gate:
+`sh scripts/quality-gate.sh --only ts-duplicates,ts-unused,web-service-worker`. An app without `web/` calls the last one
+`mobile-service-worker`. It fails when the tracked `baukit-pwa-worker.js` comes from an older release. Then run
+`build:sw` in `web` and `mobile` and commit the file.
+
 1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
    the `quantile` label of the `mcp_*` histograms to `_bucket`.
 2. Clusters that load the observability packs: burn-rate alerts also need a minimum of bad requests, 5 for the
@@ -160,15 +165,15 @@ crates and packages your product uses.
     - Without a web build too: copy `mobile/src/opened-link.ts` and `opened-link.test.ts`. The app now remembers the link
       that started it apart from the last link it received while it ran, so neither opens again for the next account.
       A newer link that waits for the sign-in also stays when Android creates the activity anew.
-      One limit stays. If the user closes the app with Back, Android can keep its process. When the next account then
-      taps the link that the account before used last, or the one that started the app, the app cannot tell it from the
-      old one and opens the start screen. A second tap in the running app opens it.
+      One limit stays without the change in `MainActivity`. If someone signs out and closes the app with Back, Android
+      can keep its process. A tap on the link that was used last, or that started the app, then opens the start screen,
+      for the same account and for the next one. A second tap in the running app opens it.
     - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
       code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
       `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
       `'/reports': ['reportId']`. This is about the web build only. The native app keeps the whole query.
-    - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret, and
-      never put a token into the path of a route in `LINKABLE_ROUTES`.
+    - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret.
+      Mark a route whose path holds a secret as `'memory'` in `ROUTE_STORAGE`, see step 44.
     - The address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
       that the sign-in did not finish. Copy the new `mobile/index.ts`, `mobile/src/sign-in/web-address.ts` and
       `mobile/src/sign-in/take-web-answer.ts`, and `mobile/src/web-sign-in-storage.test.ts`. Set
@@ -428,7 +433,8 @@ crates and packages your product uses.
     1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
        `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, because CNPG puts the old
        owner back at the next change of that object.
-    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login.
+    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login. It is
+       `backend/migrations/0031_app_role_grants.sql` of the render, under the next free number of the product.
     3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update the component, and set
        `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and
        `backing.postgres.shared.migration.passwordSecretRef.name: platform-db-<name>-migrate` in one commit. With
@@ -439,6 +445,175 @@ crates and packages your product uses.
 
     To go back after the last step, run `GRANT <database>_schema TO <database>`. A dedicated cluster changes nothing until you set
     `backing.postgres.dedicated.urlSecretRef`.
+44. Mobile apps with sign-in: a link that was opened signed out opens after the sign-in, also when Android ended the
+    app in the meantime. A page with a code, such as an invitation, closes when its account ends or changes.
+    - Copy `src/kept-route.ts`, `src/page-of-one-account.tsx` and the tests `link-after-restart.test.tsx`,
+      `page-of-one-account.test.tsx` and `memory-route.test.tsx`. Take `src/opened-link.ts`, `src/sign-in-return.ts`,
+      `src/web-sign-in-return.ts` and `src/link-next-account.test.tsx` from a fresh render. In `app/_layout.tsx`, import
+      `pageOfOneAccount` and add `screenLayout={pageOfOneAccount}` to the `Stack`. Then remove your own file that stores
+      a link for the sign-in, and your own code that closes an invitation when the account changes.
+    - Add each page that a link opens to `LINKABLE_ROUTES`. Take `ROUTE_STORAGE` and `parseStoredRoute` in
+      `src/routes.ts` from a fresh render. With a web build of the mobile app, also pass `storage: ROUTE_STORAGE` to
+      `parseSignInReturn`.
+    - Give each route with a placeholder an entry in `ROUTE_STORAGE`, or the typecheck fails: `'stored'` for an ordinary
+      ID, `'memory'` when the path holds a secret, such as `/invite/[token]`. A `memory` route opens after the sign-in
+      while the native app runs. After Android ended the process, and in the web build after the page load of the
+      sign-in, the start screen opens and the person taps the link again.
+    - If you call `createRouteGuard` with `keepQuery` yourself, in the web app too, pass `storage` as soon as the list
+      has a route with a placeholder.
+    - Every page at the root with parameters now closes when its account ends, except `delete-profile`. If a page offers
+      another account, call `router.navigate` with the page and its parameters after `signOut` has resolved. If your API
+      names the page that a person has to see after the sign-in, open it from the start screen as the
+      [navigation guide](../guide/navigation.md) describes.
+    - In tests that mock `./auth`, `useAuth` has to return the same session to every caller, because each root screen now
+      calls it. Tests that mock `./routes` need `parseStoredRoute`.
+45. Web apps with `createPostHogWebTransport`: events no longer carry `$current_url`, `$pathname`, `$referrer` or the
+    first address of a session or person, because a path can hold a secret. Change insights that use them to an event
+    property with the route pattern. `posthog-js` has to be 1.187.0 or newer. The SDK now keeps its state in memory,
+    because it stored the first address of a session in `localStorage`. PostHog therefore counts one session and one
+    device per page load. The ID of the person and a refusal of analytics stay, because Baukit stores them itself. To go
+    back, pass `options: { persistence: 'localStorage+cookie' }`, but only if no path or query of your app holds a
+    secret. If you wrap your own PostHog instance, set `persistence: 'memory'` and add a `before_send` that removes the
+    addresses.
+46. Web and mobile apps with sign-in: the record of a started suite connection is deleted with its account. Copy
+    `src/suite-connection.ts` of each client from a fresh render, and call `eraseSuiteConnection(subject)` in the `erase`
+    hook of `src/local-data.ts` as the fresh render does. Add `@baukit/suite-client`, `@baukit/integrations-client` and
+    `@baukit/localization-core` to the client, and `src/suite-connection.ts!` to `entry` in its `knip.json`.
+
+    Apps that connect to another app also check these points:
+    - Pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`, and delete a record that your app
+      kept under a key of its own. A record older than ten minutes reads as none.
+    - `useConnectedApps` drops a connect that is still being prepared when its screen unmounts. On Expo a screen stays
+      mounted behind another one, so pass `focused: useIsFocused()`. If you call `connect` yourself, pass `{ signal }`
+      and show nothing for the result `skipped` of the store, or `cancelled` with `dropped: true` of the session.
+      Remove your own code for that.
+    - Use `runtime.notices` instead of a notice store of your own. A transport that loads lazily has to ask
+      `isCurrentIdentity` again after it has loaded.
+47. Sign-in and announcements:
+    - Expo web build with sign-in: when another tab signs in another account during an outage, the app closes the
+      local data of the first one and offers a retry. Copy `src/session-start.ts`, `src/sign-in/browser-client.ts`,
+      `src/sign-in/port.ts`, their tests and `src/other-tab-outage.test.tsx` from a fresh render, and take
+      `onNextAccount` and `setHasCallback` in `src/auth.ts` from it. `useAuth().ready` can become `false` again while
+      the account of another tab loads.
+    - `WorkOsWebClient.handleCallback()` rejects with `token_exchange_failed` when WorkOS did not finish a sign-in. Code
+      that calls it itself needs a `catch` that asks for a new sign-in.
+    - It also rejects with `authorization_failed` and a `reason` when the person declined or WorkOS refused the sign-in.
+      The template screens show it without a change. If you call `WorkOsWebClient` yourself, handle this error as you
+      do for `BrowserSessionClient`. `logout({ thenLogin })` now opens the sign-in page of WorkOS after the sign-out.
+    - `announce` keeps every message of the same moment. A test that mocks `AccessibilityInfo.announceForAccessibility`
+      for a message without `assertive` has to mock `announceForAccessibilityWithOptions` and expect `{ queue: true }`.
+      A test that reads the web live region finds each message in an element of its own, which goes away after
+      7 seconds. The first message comes 0.4 seconds after `announce` created the region, because a screen reader can
+      miss a text that arrives together with its region. To avoid the wait, render an empty, visually hidden
+      `<div id="baukit-announcer" aria-live="polite"></div>` from the start of the page.
+48. Web images, also with the web build of the mobile app: the logs no longer hold a code from a path.
+    `web/nginx/default.conf` and `web/scripts/image-smoke.sh` are template-owned, so you get both when you copy the
+    template-owned files. If your product keeps its own `default.conf`, copy the maps `$baukit_requested_part` and
+    `$baukit_request_path`, the three CSP maps, `log_format baukit_access` and the `error_log` line by hand, and remove
+    the `error_log` line in `/csp-reports`. The access log now has `GET /invite/*` for `/invite/CODE`, so change log
+    queries that read a whole page path. The error log has only `emerg` lines, so look for a failed request by its status
+    in the access log. A location in `product.d` can set its own `error_log`, but its lines hold whole addresses. Old log
+    lines keep their codes until your log retention removes them.
+49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
+    web image logs the first path segment, and the API logs the route pattern in `request completed`.
+50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,
+    and it caps the cores of device and browser steps.
+    - With mobile, add `affected_replaces = ["mobile/.maestro/**"]` under `[quality]`. Under `[quality.affected]` set
+      `"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]`, and add `"mobile/.maestro/screens*" =
+      ["mobile"]` and `"mobile/.maestro/navigation-back*" = ["mobile"]`. Name your own steps that read flows in the
+      first entry. If your `mobile/**` entry has extra steps, copy them into the two others.
+    - Run `python3 scripts/test-inventory.py`. For each finding, add the step to the entry, or put the file under
+      `[[not_read]]` with a reason in `scripts/test-inventory.local.toml`.
+    - If your scripts replace `step_images`, list what that step reads beyond the template's list in `image_inputs`
+      under `[quality.cache]`. If the Dockerfile copies a folder that git does not track, or tracks only in part, list
+      there what the folder is made from, with the script that writes it. For a wholly untracked folder every changed
+      file reruns `images` until you do, and the gate names the path. For a partly tracked one the gate says nothing.
+    - If your own `images` step scans for vulnerabilities, add the `day` probe or put `images` into `never`. Setting
+      `probes` replaces the default ones, so repeat those you need.
+    - If you keep a changed copy of `quality-gate.sh`, take over the new `after` values of `maestro-lint` and
+      `android-build`, and add `gate_images.test.py` and `gate_readers.test.py` to `scripts-tests`.
+    - `android-boot` gets at most 4 cores, and `android-e2e`, `playwright` and `webkit-repeats` at most 8.
+      `sh scripts/quality-gate.sh --plan` shows the caps and marks each default. If one of these steps does heavy work
+      of its own in your product, such as a large build inside `android-e2e`, set a higher value in
+      `[quality.max_cores]`.
+    - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
+51. Products that sync data: check the statements that write `updated_at`, see the last point. With your own adapter
+    for `createSyncConformanceTests` you also get six new cases, and a failing one is a bug in your sync client. The
+    adapter interface is unchanged.
+    - Cases that start with `a refused`: apply the server's row from the push answer in the transaction that settles
+      the refused edit, unless a newer edit of the same row is pending. Do not require a newer revision or a newer
+      time than the local row has. If the answer carries no row, let the server return it.
+    - `an unresolved refused edit does not block a full resync`, only with `fullResync`: let `isResetSafe` ignore
+      recorded refusals.
+    - Rows that already differ from the server stay different after the fix. Set the pull cursor to zero once on
+      each device, for example with the next change of the local schema. The pull then has to replace a row without
+      a pending edit also at the same revision.
+    - Servers whose clients compare `updated_at`: search for `updated_at = now()` in updates, upserts and tombstones
+      of synced tables. Write `GREATEST(now(), <table>.updated_at + interval '1 millisecond')` instead.
+      The generated `items` statements, the erasure statement in `data-inventory.toml` and the examples in the guide
+      had `now()`, so check every table whose SQL started as a copy of them. This lists the places, also those that
+      write a bound value:
+
+      ```sh
+      git grep -nE 'updated_at *= *(now\(\)|CURRENT_TIMESTAMP|EXCLUDED\.|\$[0-9])' -- '*.rs' '*.sql' '*.toml'
+      ```
+
+      Change an erasure statement in `data-inventory.toml` and in the source together, because `baukit check` compares
+      them. Tables that no client pulls can keep `now()`. Leave migrations that already ran unchanged.
+52. Backends: the API, the worker and the purges use a database login that cannot change tables. Only the migrate
+    binary logs in as the owner. The login is `<product>_app`, with `_` for each `-` in the name. Create the role on a
+    server before you release the migration of the first point, because the migration stops without it.
+    - Copy `backend/migrations/0031_app_role_grants.sql` from the render under your next free number, and correct its
+      name in the comment of `postgres/initdb/20-app-role.sql`. Add a `REVOKE` for each append-only table of your own.
+    - Take over `postgres/initdb/10-owner.sql` and `20-app-role.sql`, the `db-up` and `migrate` targets of the
+      `Makefile`, and the login `<product>_app` in `compose.yaml`, `.env.example` and, with a mobile app,
+      `mobile/scripts/qa/services.sh`. Change your own `.env` too.
+    - On every machine with an existing volume run `make db-up` before `make migrate`. Without it the migration stops
+      with `role <product>_app is missing`.
+    - In `migrate.rs` call `baukit_trace::database::create_events_table` behind the feature `trace-validation`. Add
+      the optional dependency `baukit-trace` and the feature lines to the `Cargo.toml` of the bin crate.
+    - Take over `backend/tests/support/database.rs`, `backend/tests/app_role.rs` and, with sign-in,
+      `backend/tests/signed_in_processes.rs`. Start test databases through `support::database`. Use `owner_pool` only
+      for setup that the product itself must not do. A test that then fails with `permission denied` shows a
+      statement that would fail in production too.
+    - Take over `scripts/backend-image-smoke.sh`, which uses both logins.
+    - Dedicated PostgreSQL: create `app-login.enc.yaml` with the Secret `<app>-postgres-login` as
+      `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
+      existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
+      Let that change arrive before the release with the migration.
+    - Shared PostgreSQL: follow the order in step 43. The migrate Job gets its login from
+      `backing.postgres.shared.migration`. Without it the Job uses the login of the processes, which then has to own
+      the tables.
+    - If `baukit check` reports a grant on a guarded table, revoke that right in a new migration, as 0031 does. The
+      audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
+    - With TimescaleDB, check `timescaledb_information.job_stats` for failed jobs. Its policies run as the owner of the
+      table, so a table that a migration gave to a `NOLOGIN` role keeps its old rows for ever.
+    - A `pg_dump` of one database holds no roles. Create the role before you restore one.
+53. Mobile and web apps: a page that shows one record starts anew when the address names another one. Before, a link
+    could swap the record under an open form, and the form saved the draft of A into B.
+    - Mobile: list your pages with `git ls-files 'mobile/app/**' | grep '\['`. Each of them with a form, a selection
+      or loaded data in its state has the fault in a section, in the tabs and in any nested navigator. On the root
+      `Stack` only `dismissTo` and `useGoUp` cause it.
+    - Set `screenLayout={pageOfOneRecord}` from `@baukit/navigation/expo-router` on `Tabs` and on the `Stack` of each
+      section. Without sign-in also set it on the root `Stack`. With sign-in keep `pageOfOneAccount` there and copy
+      `mobile/src/page-of-one-account.tsx` with its test, because it includes the new layout. In your own tests that mock
+      `@baukit/navigation/expo-router`, spread `jest.requireActual` of the module, as `memory-route.test.tsx` does.
+    - If you have such a layout of your own, replace it with the import and delete the file. Keep your tests of the
+      pages. If you combined it with another layout, pass that one as `children`, as in the guide. A `key={id}` on a
+      page can go once its navigator has the layout, but not where the id comes from the query.
+    - A flow whose steps share their state, such as `setup/[step]`, and a page that waits for an outside service must
+      keep their state. Leave them out by their route name, as the guide shows. In the root `Stack` of an app with
+      sign-in they get `flowOfOneAccount`. Look for these pages before you set the layout.
+    - The layout does not stop a request of the closed page. Check that each late write to a cache, a draft store or the
+      database uses the id it started with.
+    - Web: copy `web/src/route-state-view.tsx` and its test, and pass `record={id}` to each `DetailRouteStateView`. With
+      a router of your own, follow [Screens that show one record](../guide/navigation.md#screens-that-show-one-record).
+54. Mobile and web apps with the compact bar: the bar no longer scrolls sideways at a large text size. The labels shrink
+    until all entries fit.
+    - Remove a test or a Maestro step that scrolls the bar.
+    - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
+      `var(--bk-navigation-label-scale, 1)`.
+    - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
 
 ## Upgrading to 0.51.4
 

@@ -131,7 +131,9 @@ that row:
 let mut transaction = pool.begin().await?;
 let revision = baukit_sync::next_revision(&mut transaction, owner_id).await?;
 sqlx::query(
-    "UPDATE product_records SET revision = $1, updated_at = now() WHERE owner_id = $2 AND id = $3",
+    "UPDATE product_records
+     SET revision = $1, updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
+     WHERE owner_id = $2 AND id = $3",
 )
     .bind(revision)
     .bind(owner_id)
@@ -194,7 +196,8 @@ the update's `WHERE`:
 INSERT INTO product_records (owner_id, id, deleted_at, revision)
 VALUES ($1, $2, CASE WHEN $3 THEN now() END, $4)
 ON CONFLICT (owner_id, id) DO UPDATE
-SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision, updated_at = now()
+SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision,
+    updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
 WHERE product_records.owner_id = EXCLUDED.owner_id;
 ```
 

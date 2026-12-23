@@ -1,3 +1,4 @@
+import { authorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { retryableOnce, withTimeLimit } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
@@ -10,6 +11,21 @@ type AuthKit = Awaited<ReturnType<typeof createClient>>;
 const isRefusal = (cause: unknown) =>
   cause instanceof LoginRequiredError || (cause instanceof RefreshError && !cause.isTransient);
 
+/** AuthKit keeps it from the start of a sign-in to its answer. */
+const CODE_VERIFIER_KEY = 'workos:code-verifier';
+
+/** Whether AuthKit will redeem a code. It does not for a code that this tab did not ask for. */
+function redeemsCode(redirectUri: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const { pathname, search } = window.location;
+  const redirect = new URL(redirectUri).pathname;
+  return (
+    [redirect, `${redirect}/`].includes(pathname) &&
+    new URLSearchParams(search).has('code') &&
+    window.sessionStorage.getItem(CODE_VERIFIER_KEY) !== null
+  );
+}
+
 export interface WorkOsWebConfig {
   readonly clientId: string;
   readonly redirectUri: string;
@@ -18,10 +34,12 @@ export interface WorkOsWebConfig {
 
 /**
  * Adapts AuthKit's browser SDK, including its refresh failure notification. It reports
- * `account_changed` when a refresh returns another user, as after a sign-in in another tab.
+ * `account_changed` when another tab signed in another user, also while WorkOS cannot be reached.
  */
 export class WorkOsWebClient extends VendorClient {
   private sdk: AuthKit | undefined;
+  private hasFailedExchange = false;
+  private refusal: OidcError | undefined;
   private readonly loading = retryableOnce(() => this.createSdk());
 
   public constructor(private readonly config: WorkOsWebConfig) {
@@ -29,9 +47,13 @@ export class WorkOsWebClient extends VendorClient {
   }
 
   private async createSdk(): Promise<AuthKit> {
+    this.hasFailedExchange ||= redeemsCode(this.config.redirectUri);
     this.sdk = await createClient(this.config.clientId, {
       redirectUri: this.config.redirectUri,
       ...(this.config.apiHostname === undefined ? {} : { apiHostname: this.config.apiHostname }),
+      onRedirectCallback: () => {
+        this.hasFailedExchange = false;
+      },
       onRefresh: ({ user }) => {
         this.local.follow(user.id);
       },
@@ -39,6 +61,7 @@ export class WorkOsWebClient extends VendorClient {
         this.local.expire('refresh_rejected');
       },
     });
+    this.local.followOtherTabs();
     return this.sdk;
   }
 
@@ -48,10 +71,29 @@ export class WorkOsWebClient extends VendorClient {
    * `handleCallback()` waits for the same sign-in.
    */
   public takeCallback(): void {
+    this.takeRefusal();
     const address = new URL(window.location.href);
     if (!isCallbackAddress(address, this.config.redirectUri)) return;
     void this.loading();
     window.history.replaceState(null, '', withoutCallbackParameters(address));
+  }
+
+  /**
+   * AuthKit ignores an answer without a code. It sends no `state` to compare, so the verifier tells
+   * whether this tab waits for an answer. Removing it keeps a later link from being taken for one.
+   */
+  private takeRefusal(): void {
+    if (typeof window === 'undefined') return;
+    const parameters = new URLSearchParams(window.location.search);
+    const error = parameters.get('error');
+    if (error === null || parameters.has('code')) return;
+    const address = new URL(window.location.href);
+    if (!isCallbackAddress(address, this.config.redirectUri)) return;
+    window.history.replaceState(null, '', withoutCallbackParameters(address));
+    if (window.sessionStorage.getItem(CODE_VERIFIER_KEY) === null) return;
+    window.sessionStorage.removeItem(CODE_VERIFIER_KEY);
+    const reason = authorizationFailureReason(error, undefined);
+    this.refusal = new OidcError('authorization_failed', { reason });
   }
 
   /** True also until WorkOS confirmed or refused the session of `account()`. */
@@ -61,10 +103,16 @@ export class WorkOsWebClient extends VendorClient {
 
   /**
    * Rejects with a retryable `refresh_failed` when WorkOS cannot be reached. Resolves `false` when nobody
-   * is signed in.
+   * is signed in. Rejects with `authorization_failed` and a `reason` when the person declined or WorkOS
+   * refused a sign-in of this tab, and takes that answer out of the address. Rejects with
+   * `token_exchange_failed` when WorkOS did not finish a sign-in of this tab. AuthKit does not tell whether
+   * WorkOS refused the code or could not be reached. An account from before stays signed in both times.
    */
   public async handleCallback(): Promise<boolean> {
+    this.takeRefusal();
+    if (this.refusal !== undefined) throw this.refusal;
     await this.loaded();
+    if (this.hasFailedExchange) throw new OidcError('token_exchange_failed');
     if (this.isUnconfirmed()) await this.accessToken();
     return this.hasSession();
   }
@@ -90,8 +138,11 @@ export class WorkOsWebClient extends VendorClient {
     const sdk = await this.loaded();
     if (!this.hasSession()) return undefined;
     const { user } = this.local;
+    this.local.followSaved();
+    if (this.local.user !== user) return undefined;
+    const forceRefresh = options.forceRefresh === true || this.isUnconfirmed();
     try {
-      const token = await withTimeLimit(sdk.getAccessToken(options), VENDOR_ANSWER_MS);
+      const token = await withTimeLimit(sdk.getAccessToken({ forceRefresh }), VENDOR_ANSWER_MS);
       return this.local.user === user ? token : undefined;
     } catch (cause) {
       if (this.local.user !== user) return undefined;
@@ -104,20 +155,22 @@ export class WorkOsWebClient extends VendorClient {
   /**
    * Signs out at WorkOS, then runs `onSignedOut`. AuthKit drops its session before it asks WorkOS, so
    * without an answer in 10 seconds the account is signed out on this device. It rejects with
-   * `logout_failed` only while AuthKit still has the session. A call during a running logout gets the
-   * result of that one.
+   * `logout_failed` while AuthKit still has the session or has not confirmed the account. A call during a running logout gets the
+   * result of that one. `thenLogin` opens the sign-in page of WorkOS afterwards, which takes no `entry`.
    */
-  public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
+  public logout(options: Pick<LogoutOptions, 'onSignedOut' | 'thenLogin'> = {}): Promise<boolean> {
     let isUnconfirmed = false;
     return this.local.signOut({
       load: this.loading,
       end: async () => {
         isUnconfirmed = this.isUnconfirmed();
+        if (isUnconfirmed) throw refreshFailed();
         await this.sdk?.signOut({ returnTo: this.config.redirectUri, navigate: false });
       },
       ended: () => !isUnconfirmed && this.sdk?.getUser() === null,
       leave: async () => {
         await options.onSignedOut?.();
+        if (options.thenLogin !== undefined) await this.login();
       },
     });
   }
@@ -130,8 +183,15 @@ export class WorkOsWebClient extends VendorClient {
     }
   }
 
-  /** AuthKit names no user when its first refresh got no answer, and keeps the session for a retry. */
+  /**
+   * AuthKit names no user when its first refresh got no answer, and the one before when another tab
+   * signed in another user. Its next refresh confirms the account.
+   */
   private isUnconfirmed(): boolean {
-    return this.hasSession() && this.sdk?.getUser() == null;
+    const confirmed = this.sdk?.getUser()?.id;
+    const { user } = this.local;
+    return (
+      this.hasSession() && (confirmed === undefined || (user !== undefined && confirmed !== user))
+    );
   }
 }

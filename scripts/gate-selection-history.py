@@ -79,11 +79,12 @@ def evaluate(gate: ModuleType, steps: list, settings: dict, merge: Merge) -> Mer
     affected = settings.get("quality", {}).get("affected", {})
     shared = gate.shared_paths(settings)
     docs_only = gate.docs_only_paths(settings)
-    selection = gate.select(merge.changed, affected, shared, docs_only)
+    replaces = gate.replacing_globs(settings)
+    selection = gate.select(merge.changed, affected, shared, docs_only, replaces)
     causes = []
     if selection.full:
         for path in merge.changed:
-            single = gate.select([path], affected, shared, docs_only)
+            single = gate.select([path], affected, shared, docs_only, replaces)
             if single.full:
                 causes.append(cause(single.reasons[0], path))
     planned = gate.plan(steps, selection)

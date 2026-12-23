@@ -31,7 +31,7 @@ import threading
 import time
 import tomllib
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +46,7 @@ from gate_compiler import (
 from gate_counts import allow_empty_error, read_counts, uncounted_steps
 from gate_disk import disk_error
 from gate_host import HostSampler
+from gate_images import image_reads
 from gate_keeper import DEVICE_OWNER_ENV, EMULATOR_HOST_ENV, MANUAL_STOP, Keeper, Teardown
 from gate_locks import (
     CAPACITY_ENV,
@@ -151,6 +152,13 @@ DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
 DEFAULT_WORKER_MEMORY_MB = 1024
 DEFAULT_ANDROID_EMULATORS = 2
 CORES_PER_EMULATOR = 2
+DEFAULT_MAX_CORES = {
+    "android-boot": 4,
+    "android-e2e": 8,
+    "playwright": 8,
+    "webkit-repeats": 8,
+}
+BROWSER_STEPS = frozenset({"playwright", "webkit-repeats"})
 # Cores the gate granted an emulator step; android-env.sh trusts them over host load at boot.
 EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
 DEVICE_BROKER_VARIABLE = "BAUKIT_QA_DEVICE_BROKER"
@@ -353,8 +361,18 @@ class PathSelection:
     full: bool = False
 
 
+def without_replaced(globs: tuple[str, ...], replaces: tuple[str, ...]) -> tuple[str, ...]:
+    """The globs without those that a narrower one in `replaces` replaces."""
+    replacing = [glob for glob in globs if glob in replaces]
+    return tuple(glob for glob in globs if not any(narrows(own, glob) for own in replacing))
+
+
 def select_path(
-    path: str, affected: Mapping[str, list[str]], shared: list[str], docs_only: tuple[str, ...]
+    path: str,
+    affected: Mapping[str, list[str]],
+    shared: list[str],
+    docs_only: tuple[str, ...],
+    replaces: tuple[str, ...] = (),
 ) -> PathSelection:
     """Decide what one changed path selects: a full gate, the tokens of its globs, or no tokens."""
     docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
@@ -373,7 +391,7 @@ def select_path(
         return PathSelection(f"{path} matches shared path {shared_glob}: full gate", full=True)
     if not globs:
         return PathSelection(f"{path} matches no quality.affected glob: full gate", full=True)
-    return PathSelection("", globs)
+    return PathSelection("", without_replaced(globs, replaces))
 
 
 def select(
@@ -381,13 +399,14 @@ def select(
     affected: dict[str, list[str]],
     shared: list[str],
     docs_only: tuple[str, ...] = (),
+    replaces: tuple[str, ...] = (),
 ) -> Selection:
     if not changed:
         return Selection(False, ["no changed files: fast checks only"])
     tokens: set[str] = set()
     reasons = []
     for path in changed:
-        chosen = select_path(path, affected, shared, docs_only)
+        chosen = select_path(path, affected, shared, docs_only, replaces)
         if chosen.full:
             return Selection(True, [chosen.reason])
         if not chosen.globs:
@@ -401,18 +420,24 @@ def select(
 
 
 def input_map(settings: dict) -> InputMap:
-    """The cache's view of `select_path`: a path's base tokens, or None for a full gate."""
+    """The cache's view of `select_path`: a path's base tokens, or None for a full gate, and the
+    paths whose tokens name every reader, because only replacing globs select them."""
     affected = settings.get("quality", {}).get("affected", {})
     shared = shared_paths(settings)
     docs_only = docs_only_paths(settings)
+    replaces = replacing_globs(settings)
 
     def tokens_of(path: str) -> frozenset[str] | None:
-        chosen = select_path(path, affected, shared, docs_only)
+        chosen = select_path(path, affected, shared, docs_only, replaces)
         if chosen.full:
             return None
         return frozenset(base_token(token) for glob in chosen.globs for token in affected[glob])
 
-    return InputMap(tokens_of)
+    def names_every_reader(path: str) -> bool:
+        globs = select_path(path, affected, shared, docs_only, replaces).globs
+        return bool(globs) and set(globs) <= set(replaces)
+
+    return InputMap(tokens_of, names_every_reader)
 
 
 def unknown_tokens(affected: dict[str, list[str]], steps: list[Step]) -> list[str]:
@@ -493,6 +518,7 @@ def tier_selection(changed: list[str] | None, settings: dict, base: str) -> Sele
         settings.get("quality", {}).get("affected", {}),
         shared_paths(settings),
         docs_only_paths(settings),
+        replacing_globs(settings),
     )
     if not changed:
         selection.reasons = [f"no changes since the merge base with {base}"]
@@ -919,6 +945,21 @@ def shared_paths(settings: dict) -> list[str]:
     return paths
 
 
+def replacing_globs(settings: dict) -> tuple[str, ...]:
+    """The `quality.affected` globs that replace the wider ones instead of adding to them."""
+    return tuple(settings.get("quality", {}).get("affected_replaces", []))
+
+
+def replacing_globs_error(settings: dict) -> str | None:
+    affected = settings.get("quality", {}).get("affected", {})
+    unknown = [glob for glob in replacing_globs(settings) if glob not in affected]
+    if not unknown:
+        return None
+    return "gate: quality.affected_replaces names globs that quality.affected lacks: " + ", ".join(
+        unknown
+    )
+
+
 def docs_only_paths(settings: dict) -> tuple[str, ...]:
     return tuple(settings.get("quality", {}).get("docs_only", []))
 
@@ -927,16 +968,20 @@ def light_settings(settings: dict) -> frozenset[str]:
     return frozenset(settings.get("quality", {}).get("light", []))
 
 
+def emulator_count(settings: dict, environment: dict[str, str]) -> int:
+    return int(
+        environment.get("BAUKIT_QA_ANDROID_EMULATORS")
+        or settings.get("quality", {}).get("android_emulators", DEFAULT_ANDROID_EMULATORS)
+    )
+
+
 def emulator_cores(settings: dict, environment: dict[str, str]) -> int:
     configured = environment.get("BAUKIT_GATE_EMULATOR_CORES") or settings.get("quality", {}).get(
         "emulator_cores"
     )
     if configured:
         return int(configured)
-    emulators = environment.get("BAUKIT_QA_ANDROID_EMULATORS") or settings.get("quality", {}).get(
-        "android_emulators", DEFAULT_ANDROID_EMULATORS
-    )
-    return CORES_PER_EMULATOR * int(emulators)
+    return CORES_PER_EMULATOR * emulator_count(settings, environment)
 
 
 def min_cores(settings: dict) -> dict[str, int]:
@@ -945,6 +990,39 @@ def min_cores(settings: dict) -> dict[str, int]:
 
 def max_cores(settings: dict) -> dict[str, int]:
     return dict(settings.get("quality", {}).get("max_cores", {}))
+
+
+@dataclass(frozen=True)
+class CoreCaps:
+    """The most worker cores of each step, and the steps whose cap is a default."""
+
+    cores: dict[str, int]
+    defaults: frozenset[str]
+
+
+def core_caps(settings: dict, names: Iterable[str], environment: dict[str, str]) -> CoreCaps:
+    """The product's own caps, and the defaults of the named steps it does not cap.
+
+    A default steps aside for whatever else asks for more cores: the step's minimum, the cores its
+    emulators need, and a browser worker count the product raised.
+    """
+    configured = max_cores(settings)
+    minimums = min_cores(settings)
+    browser_workers = worker_caps(settings).get("E2E_WORKERS", 1)
+    emulators = max(
+        emulator_cores(settings, environment),
+        CORES_PER_EMULATOR * emulator_count(settings, environment),
+    )
+    defaults = {
+        name: max(
+            DEFAULT_MAX_CORES[name],
+            minimums.get(name, 1),
+            browser_workers if name in BROWSER_STEPS else emulators,
+        )
+        for name in names
+        if name in DEFAULT_MAX_CORES and name not in configured
+    }
+    return CoreCaps(configured | defaults, frozenset(defaults))
 
 
 def core_table_error(settings: dict, steps: list[Step], key: str) -> str | None:
@@ -2285,7 +2363,8 @@ def worker_budget(
         pool,
     )
     budget.require_minimums(min_cores(settings))
-    budget.cap_cores(max_cores(settings))
+    caps = core_caps(settings, [item.step.name for item in planned], environment)
+    budget.cap_cores(caps.cores)
     extras.extend(cost_lines(step_costs(settings)))
     if pool is not None:
         extras.append(f"cores: {budget.cores} slots shared through {pool.directory}")
@@ -2307,7 +2386,10 @@ def worker_budget(
         minimums = ", ".join(f"{name} {cores}" for name, cores in sorted(budget.minimums.items()))
         extras.append(f"workers: minimum cores, held back until the step starts: {minimums}")
     if budget.maximums:
-        maximums = ", ".join(f"{name} {cores}" for name, cores in sorted(budget.maximums.items()))
+        maximums = ", ".join(
+            f"{name} {cores}{' (default)' if name in caps.defaults else ''}"
+            for name, cores in sorted(budget.maximums.items())
+        )
         extras.append(f"workers: most cores a step gets, step costs on top: {maximums}")
     return budget
 
@@ -2504,6 +2586,9 @@ def result_cache(
         environment,
         arguments.no_cache,
         emulator_steps=steps_with_emulators([item.step for item in planned], settings),
+        find_reads=functools.partial(
+            image_reads, settings=settings, script=arguments.script, matches=matches
+        ),
     )
     return open_cache(request, run_git)
 
@@ -2739,7 +2824,13 @@ def plan_run(arguments: argparse.Namespace, settings: dict, steps: list[Step]) -
         unknown = unknown_tokens(affected, steps)
         if unknown:
             return f"gate: quality.affected names unknown lanes or steps: {', '.join(unknown)}"
-        selection = select(changed, affected, shared_paths(settings), docs_only_paths(settings))
+        selection = select(
+            changed,
+            affected,
+            shared_paths(settings),
+            docs_only_paths(settings),
+            replacing_globs(settings),
+        )
     else:
         changed = []
         selection = Selection(True, [scope_reason(arguments)])
@@ -2778,6 +2869,7 @@ def validate_gate_settings(
     return (
         only_error(arguments, steps)
         or unknown_names_error(settings, light, steps)
+        or replacing_globs_error(settings)
         or fast_lane_wait_error(steps, resource_map(settings))
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)

@@ -4,6 +4,14 @@ All notable changes to `baukit-trace` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `database::create_events_table` creates `baukit_trace_events` in the step that runs the migrations, for processes whose login may not create tables.
+
+### Changed
+
+- `DatabaseTrace::prepare` creates the table only when it is missing, so it needs no `CREATE` on the schema once the table exists.
+
 ## [0.51.4] - 2026-12-23
 
 ### Changed

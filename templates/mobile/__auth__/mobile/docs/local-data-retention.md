@@ -14,7 +14,7 @@ The profile-to-database registry is versioned and stored in Expo SecureStore, ou
 - A 401 or 403 from `/me` closes the local data and erases the entry, also when it comes late. A sign-out, another account, an account deletion and an expired session erase it too.
 - When the server names another profile for the same subject, the app switches to it.
 - An account that was revoked keeps its local data on a device that reaches neither the server nor the sign-in provider. It loses access with the first answer.
-- The web build saves no profile, because `src/auth-storage.ts` refuses the browser. When nobody can confirm the remembered account at the start, `useAuth()` has `sessionUnavailable` and no session, and the sign-in screen offers a retry. `src/session-start.ts` asks again by itself. Only an answer of the provider opens local data or ends the account.
+- The web build saves no profile, because `src/auth-storage.ts` refuses the browser. When nobody can confirm the remembered account, at the start or after another tab signed in another account, `useAuth()` has `sessionUnavailable` and no session, and the sign-in screen offers a retry. `src/session-start.ts` asks again by itself. Only an answer of the provider opens local data or ends the account.
 
 ## Checks and cleanup
 
@@ -31,3 +31,7 @@ If logout changes to `delete`, close first, delete the database and active regis
 `src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle finishes the wipe on the next start, whoever signs in or nobody. It wipes unsent changes too, because the person deleted the account. A crash after the marker but before the server call has the same effect on this device, while the account still exists on the server. Pass `profileId` to `deleteProfile` so the marker is set.
 
 `src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
+
+`src/suite-connection.ts` keeps the record of a started suite connection in SecureStore, or in the session storage of the tab in the web build, under the profile ID. Pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`. A sign-out keeps the record, and it reads as none after 10 minutes. The lifecycle's `erase` hook deletes it with the erased account.
+
+`src/kept-route.ts` keeps the route that waits for the sign-in in the secure store, because Android can end the app while the browser is open. This is the route of an opened link or the `returnTo` of the sign-in screen. The entry holds the route and the time, never the query or the fragment of the link. The app stores no route that `ROUTE_STORAGE` in `src/routes.ts` marks as `memory`. There is one entry, and the app ignores it after 30 minutes. The app deletes it when the route opens, on sign-out, when another account follows and when the user leaves the sign-in for another screen. A link that someone tapped while nobody was signed in opens for the person who signs in next, as it does without a restart.

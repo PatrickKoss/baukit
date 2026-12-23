@@ -27,6 +27,7 @@ import {
   type CollapseProps,
   type NavigationStateHandle,
 } from './use-navigation-state.js';
+import { useBarLabels } from './web-bar-labels.js';
 import {
   follow,
   Link,
@@ -324,7 +325,7 @@ function barGridStyle<Route extends string>(
   const { items, profile } = model.props;
   const columns = Math.max(1, items.length + (profile === undefined ? 0 : 1));
   return {
-    gridTemplateColumns: `repeat(${String(columns)}, minmax(${String(NAVIGATION_DIMENSIONS.target)}px, 1fr))`,
+    gridTemplateColumns: `var(--bk-navigation-columns, repeat(${String(columns)}, minmax(${String(NAVIGATION_DIMENSIONS.target)}px, 1fr)))`,
   };
 }
 
@@ -340,6 +341,13 @@ export function AppNavigation<Route extends string>(props: AppNavigationProps<Ro
   const navigationRef = useRef<HTMLElement>(null);
   useBarHeightReport(navigationRef, layout, props.onBarHeightChange);
   const profile = props.profile;
+  useBarLabels(
+    navigationRef,
+    layout === 'bar',
+    JSON.stringify(
+      [...props.items, ...(profile === undefined ? [] : [profile])].map(({ label }) => label),
+    ),
+  );
   return (
     <nav
       ref={navigationRef}

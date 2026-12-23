@@ -82,6 +82,16 @@ Give the client the same `redirectUri`. An address that is not the redirect URI 
 With WorkOS, create the `WorkOsWebClient` before the router loads and call its `takeCallback()`. It starts the sign-in
 and cleans the address, also after a refused sign-in. `handleCallback()` waits for the same sign-in.
 
+When the person declines or WorkOS refuses the sign-in, `handleCallback()` rejects with `authorization_failed` and the
+`reason` `access_denied` or `other`, as `BrowserSessionClient` does, and removes the answer from the address. It never
+passes on the `error_description`. It reports only an answer to a sign-in that this tab started, and only one. AuthKit
+sends no `state` that the client could compare, so while a sign-in of this tab is open, a foreign link with an `error`
+looks the same. `logout({ thenLogin: {} })` opens the sign-in page of WorkOS again, also when nobody was signed in.
+
+When WorkOS does not finish a sign-in, `handleCallback()` rejects with `token_exchange_failed`. AuthKit does not tell
+whether WorkOS refused the code or could not be reached, so ask for a new sign-in in both cases. An account from before
+stays signed in, and `accessToken()` restores it. A code that this tab did not ask for is ignored.
+
 ### A sign-in that another tab finishes
 
 With e-mail confirmation the link in the mail opens a new tab, and the provider finishes the sign-in there. Neither
@@ -301,7 +311,9 @@ account until the provider refuses it.
 A sign-in in another tab can move the SDK session of this tab to another user. Both adapters then emit
 `account_changed` in the same tick, and an `accessToken()` call that began under the old user resolves
 `undefined`. Clerk's SDK learns of the change when it reads its client again, for example when the
-window gets the focus, and AuthKit's SDK when it refreshes the token. `ClerkWebClient` emits
+window gets the focus, so not while Clerk cannot be reached. `WorkOsWebClient` reads the account that the
+other tab saved in `localStorage`, at once and without an answer of WorkOS. Until WorkOS confirms the new
+user, `accessToken()` rejects with a retryable `refresh_failed` and `logout()` with `logout_failed`. `ClerkWebClient` emits
 `signed_out` when its SDK reports that nobody is signed in any more. A test that mocks `Clerk` needs its
 `addListener` method and its `loaded` property.
 

@@ -14,7 +14,7 @@ code, and only the `expo-router` entry imports a router.
 - `@baukit/navigation/native` contains those components for React Native and
   React Native Web. Use `AppNavigation` as an Expo Router custom `tabBar`.
 - `@baukit/navigation/expo-router` contains `useGoBack`, `useGoUp`, `pressSection`,
-  `fullTabHistory` and `useWebHistorySnapshot` for Expo Router apps. It needs the
+  `fullTabHistory`, `pageOfOneRecord` and `useWebHistorySnapshot` for Expo Router apps. It needs the
   optional peer `expo-router`.
 - `@baukit/navigation/web.css` styles the DOM entry with `--bk-*` variables.
 
@@ -79,6 +79,7 @@ An Expo Router app uses the hook and sets up its tabs like this:
 ```tsx
 import {
   fullTabHistory,
+  pageOfOneRecord,
   pressSection,
   useGoBack,
   useGoUp,
@@ -91,12 +92,19 @@ const backToLibrary = useGoUp('/library'); // a "Back to library" button
 <Tabs
   backBehavior="fullHistory"
   UNSTABLE_router={fullTabHistory}
+  screenLayout={pageOfOneRecord}
   tabBar={(tabs) => <TabBar onPress={(name) => pressSection(tabs, name)} />}
 />;
 ```
 
 `useGoUp` also works on a screen of `Tabs` whose folder has no `Stack` layout, and for a destination
 in another tab. `router.dismissTo` does nothing in both cases.
+
+Expo Router can keep a page such as `items/[id]` open and only swap its parameters, for example when a
+link opens another item. `pageOfOneRecord` as `screenLayout` of a `Stack` or of `Tabs` starts the page
+anew then, so a form never saves the draft of one item into the next. The page keeps its state when only
+the query changes. Set it on each navigator that has such pages. A single screen that keeps its state,
+such as `setup/[step]`, is left out by its route name, as in the [navigation guide](../../../docs/guide/navigation.md).
 
 Call `useWebHistorySnapshot()` once in the root layout. The navigation guide explains each
 setting.
@@ -138,7 +146,10 @@ at the sign-in page of the provider:
 ```ts
 import { createRouteGuard, createSignInReturn } from '@baukit/navigation';
 
-const parse = createRouteGuard(['/', '/items/[id]'], { keepQuery: { '/items/[id]': ['tab'] } });
+const parse = createRouteGuard(['/', '/items/[id]', '/invite/[token]'], {
+  keepQuery: { '/items/[id]': ['tab'] },
+  storage: { '/items/[id]': 'stored', '/invite/[token]': 'memory' },
+});
 const signInReturn = createSignInReturn({
   key: 'product.return-route',
   storage: () => window.sessionStorage,
@@ -148,7 +159,13 @@ const signInReturn = createSignInReturn({
 signInReturn.remember('/items/42?tab=notes&code=one-time#top');
 signInReturn.take(); // '/items/42?tab=notes'
 signInReturn.take(); // null
+signInReturn.remember('/invite/one-time-code'); // stores nothing
 ```
+
+`storage` needs an entry for each pattern with a placeholder, and a missing one is a type error. The guard returns `null`
+for a `memory` route, also when the path has another case or encoding or matches a `stored` pattern too. A listed route
+without a placeholder goes first, so `/invite/new` can be stored beside `/invite/[token]`. `RouteStorage` is the type of
+the record. A guard without options stays the one to open a route with.
 
 `remember` forgets the kept route when `parse` rejects the new one, and `take` checks the stored value again. Name only
 parameters that are no secret.
@@ -277,6 +294,17 @@ provides the same calculation without a hook. Its optional metrics are `spacing`
 `fontSize` and `lineHeight`. `NAVIGATION_DIMENSIONS.nativeBar` is the default native
 height; `bar` remains the 64-pixel DOM height.
 
+The compact bar fits its entries in this order: every entry is inside the bar, every
+label is complete, and the labels are as large as the text size of the system asks for.
+At a large text size the labels therefore grow only as far as all of them fit. They are
+never smaller than at the normal text size, and the longest ones end in an ellipsis if
+even that does not fit. A label has one line. All entries have the same width while
+their labels fit, and a long label gets more room otherwise. The bar measures each label
+in the style of the open section, so nothing moves when another section opens. Its height
+follows the text size of the system alone, so `useNavigationBarHeight` knows it without
+the labels. On the web the same holds when only the text is enlarged. Page zoom narrows
+the page instead, and the labels keep their size there.
+
 Keep route-heading focus in the product. Use
 `createRouteFocusController` from `@baukit/a11y-core/web` for DOM route changes,
 and the product's screen-transition adapter on native. Navigation does not know
@@ -304,8 +332,8 @@ and `letterSpacing`. Selected entries use `activeFontFamily` when set and `fontF
 otherwise. Set it when the font ships one file per weight, such as
 `IBMPlexSans_600SemiBold` from Expo Google Fonts, so Android renders a real
 semibold. Sizes and line height use React Native units. On Android
-with an enlarged font size, labels use the line height of their font and ignore
-`lineHeight`, because a small value would cut the lower part of g, j and p. Omitted fields
+with an enlarged font size, the labels of the rail and of the menus use the line height of
+their font and ignore `lineHeight`, because a small value would cut the lower part of g, j and p. Omitted fields
 keep the default sizes and weights. The selected entry has weight 700 in the system
 font. In a font family of the app it has `fontWeight`, or 400 without one, unless you
 set `activeFontWeight`. A family that `expo-font` loads from a single static file

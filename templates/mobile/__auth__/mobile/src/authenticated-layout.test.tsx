@@ -46,7 +46,12 @@ jest.mock('./sign-in-return', () => ({
   useSignInReturn: jest.fn(),
 }));
 {% if context.pwa and not context.web %}jest.mock('./web-sign-in-return', () => ({ useWebSignInReturn: jest.fn() }));
-{% endif %}jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest.fn() }));
+{% endif %}jest.mock('@baukit/navigation/expo-router', () => ({
+  ...jest.requireActual<typeof import('@baukit/navigation/expo-router')>(
+    '@baukit/navigation/expo-router',
+  ),
+  useWebHistorySnapshot: jest.fn(),
+}));
 jest.mock('expo-router', () => ({
   Stack: Object.assign(({ children }: PropsWithChildren) => children, {
     Protected: ({ children }: PropsWithChildren) => children,

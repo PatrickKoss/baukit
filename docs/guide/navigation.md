@@ -26,15 +26,45 @@ Pass each route that comes from outside the app through `parseAppRoute`. That co
 
 Add every screen that a deep link opens to `LINKABLE_ROUTES`. Without an entry, a link that starts the app opens the start screen once the user is signed in, and nothing reports it.
 
+For each entry with a placeholder, `ROUTE_STORAGE` in `mobile/src/routes.ts` says whether the app may store the route
+while it waits for the sign-in. The typecheck fails without a decision:
+
+```ts
+const ROUTE_STORAGE: RouteStorage<(typeof LINKABLE_ROUTES)[number]> = {
+  '/items/[id]': 'stored',
+  '/invite/[token]': 'memory',
+};
+```
+
+Choose `memory` when the path holds a secret, such as the code of an invitation. The app then stores nothing of the
+route, neither path nor query nor fragment, also when a link writes it in another case or encoding. The native app opens
+it after the sign-in as long as the process lives. When Android ends the process, and in the web build after the page
+load of the sign-in, the start screen opens and the person taps the link again. In the web build, don't write such a
+route into `returnTo` yourself, because the address then shows it.
+
 The native app keeps a link that arrives while nobody is signed in and opens it after the next sign-in, once. It
-drops the link when a session ends, and when the user goes to a screen that needs no session, such as an invitation.
-The link stays in memory only. When Android ends the process during the sign-in, the user signs in again and lands on
-the start screen.
+drops the link when a session ends, and when the user goes to another screen that needs no session.
+When Android ends the process during the sign-in, the user signs in again and the link still opens. For that the app
+keeps the route, without its query and fragment, in the secure storage of the device for 30 minutes. It keeps no
+`memory` route.
+
+A page that works signed out and has parameters, such as an invitation with a code, belongs to the first account that
+signs in while it is open. `pageOfOneAccount` in `mobile/src/page-of-one-account.tsx` closes it when that session ends
+or another account follows, so nobody else sees the code. If the page has a button to use another account, call
+`router.navigate` with the page and its parameters after `signOut` has resolved. Put such a page into
+`LINKABLE_ROUTES`. `delete-profile` stays open, because it shows the result after the account has ended.
+
+If your API knows which page a person has to see next, such as an invitation that waits for them, ask it in a
+`useFocusEffect` of the start screen with the token of the account, and call `router.replace` with the answer. Ignore
+the answer in the cleanup of the effect, so that a link or `returnTo` goes first and the next account gets nothing. The
+API has to forget the page once it has opened, or it opens at each visit to the start screen.
+`mobile/src/memory-route.test.tsx` shows it.
 
 The web build of the mobile app does the same across the page load of the sign-in. It also returns to the page on
 which the session expired. It keeps the page in `sessionStorage`, without the fragment and without the query,
 because a query can hold a one-time code. After an expiry nobody knows who signs in next, so another account also
-lands on that page, with its own data.
+lands on that page, with its own data. A page that works signed out and has parameters is the exception. It closes, and
+the next sign-in opens the start screen.
 
 A page that needs a query parameter after the sign-in names it in `SIGN_IN_QUERY` in `mobile/src/routes.ts`:
 
@@ -46,9 +76,9 @@ const SIGN_IN_QUERY: RouteQuery<(typeof LINKABLE_ROUTES)[number]> = {
 ```
 
 This applies to an opened link, to the page of an expired session and to every `returnTo`. A parameter without an
-entry is gone after the sign-in, and nothing reports it. Name no parameter that holds a secret, and don't put a token
-into the path of a linkable route, because `sessionStorage` keeps both until the sign-in ends. The native app does not
-read the list. It keeps the whole query, in memory only.
+entry is gone after the sign-in, and nothing reports it. Name no parameter that holds a secret, because `sessionStorage`
+keeps it until the sign-in ends. A `memory` route keeps none. The native app does not read the list. It keeps the whole
+query in memory and never stores it.
 
 The web app does the same for the page on which the user presses the sign-in button. Its `SIGN_IN_QUERY` is in
 `web/src/routes.ts` and starts with `'/': ['page', 'item']`, because every page of the template is `/` with a query. Take
@@ -68,6 +98,12 @@ that it cannot change. If you keep your own `mobile/android` directory or anothe
 two methods from the plugin to your `MainActivity`, call `dropUsedStartLink(savedInstanceState)` right before
 `super.onCreate`, and remove the plugin from `app.config.ts`.
 
+Without that change in `MainActivity`, Android also reports a used link when it only creates the activity anew and keeps
+the process. The app cannot tell such a report from a new tap, so after a session has ended it opens neither, or the next
+account would see the page of the one before. This has one cost: someone signs out, closes the app with Back and taps the
+same link again. If Android kept the process, the start screen opens. A second tap in the running app opens the link.
+While the session lasts, the first tap opens it.
+
 A mobile app with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. A web app with sign-in has `parseSignInReturn` there, which also drops each query parameter that `SIGN_IN_QUERY` does not name. Otherwise, add `parseAppRoute` with the first notification or stored path:
 
 ```ts
@@ -83,29 +119,97 @@ If the mobile app uses `expo-notifications`, hand `parseAppRoute` to `openNotifi
 ## Screens that show one record
 
 A screen can stay mounted while its address changes from record A to record B. Its state then stays too, so a form
-saves what somebody typed for A into B. Give the part that holds the state the record's id as `key`:
+saves what somebody typed for A into B.
+
+### In an Expo Router app
+
+Give each navigator that has pages with a record in the path the layout `pageOfOneRecord`:
 
 ```tsx
-export default function ItemScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  return <ItemEditor key={id} id={id} />;
+import { Stack } from 'expo-router';
+import { pageOfOneRecord } from '@baukit/navigation/expo-router';
+
+export default function ItemsLayout() {
+  return <Stack screenLayout={pageOfOneRecord} />;
 }
 ```
 
-Expo Router keeps the instance in these cases:
+A page such as `items/[id].tsx` then needs nothing of its own. It starts anew when its path names another record, and it
+keeps its state when only the query changes. A title that the page sets with `Stack.Screen` stays. The mobile template
+sets the layout on its tabs, on the stack of the workspace section and on the root stack. Set it on every `Stack` that
+you add. A layout does not see the parameters of the pages in a navigator below it.
 
-| Route | Same instance, new id |
+In an app with sign-in the root stack has `pageOfOneAccount`, which includes `pageOfOneRecord`. A page there closes
+when its session ends, and a page for another record belongs to the account that opened it.
+
+Without the layout Expo Router keeps the page in these cases:
+
+| Route | Same page, new id |
 | --- | --- |
-| Screen in the root stack | `setParams`, and `dismissTo` on the same screen |
+| Screen in the root stack | `setParams`, and `dismissTo` or `useGoUp` to another record of the same route |
 | Screen in a stack inside a tab or inside another stack | Also a link from the system |
 | Screen directly in the tabs | Every way to open it: push, navigate, replace and links |
 
-In a web app with TanStack Router, set `defaultRemountDeps: ({ params }) => params` in `createRouter`. Each page then
+Two kinds of pages must keep their state when the path changes:
+
+- The steps of one flow, such as `setup/[step]`. A new page for each step would lose the answers.
+- A page that waits for an outside service, such as `[id]/consent`. A new page would drop the open request. Such a
+  page must tie the request to the id it was started for. Keep that id with the request, and when the answer comes,
+  use it for that id only and not for the id in the address by then.
+
+Leave such a page out by its route name, which is the path of its file below the folder of the navigator:
+
+```tsx
+<Stack
+  screenLayout={(page) =>
+    page.route.name === 'setup/[step]' ? page.children : pageOfOneRecord(page)
+  }
+/>
+```
+
+A `layout` on a single `Stack.Screen` has no effect here, because Expo Router does not pass it on.
+
+In the root stack of an app with sign-in, return `flowOfOneAccount(page)` for the page that you leave out and
+`pageOfOneAccount(page)` for all others. Both are in `src/page-of-one-account.tsx`. The page then keeps its state but
+still closes when its session ends.
+
+If a navigator has a `screenLayout` of its own, put it inside, so that its state starts anew too:
+
+```tsx
+function screenLayout(props: Parameters<typeof ownLayout>[0]) {
+  return pageOfOneRecord({ route: props.route, children: ownLayout(props) });
+}
+```
+
+The layout has three limits:
+
+- It compares only the path. A page that picks its record from the query needs `key={id}` on the part with the state.
+- It resets only what the page holds. A provider or a store above the page keeps its values.
+- A request or a timer of the closed page can still finish. A late write to a cache, a draft store or the database must
+  use the id it started with, or check that this record is still the open one.
+
+### In a web app
+
+The web template has no router. Its detail page is `/?item=<id>`, and `DetailRouteStateView` in
+`web/src/route-state-view.tsx` takes that id as `record`. The content of `renderReady` starts anew for another record.
+
+With TanStack Router, set `defaultRemountDeps: ({ params }) => params` in `createRouter`. Each page then
 starts anew when a path parameter changes, and keeps its state when only a search value changes. Two cases need more.
 A page that picks its record from a search value needs a `key`. A route that two pages share on purpose, such as a list
 beside a detail, needs a `remountDeps` of its own.
 
-Test it with the real router: type into the form of A, open B by a link, and expect an empty form.
+React Router keeps the page too, and has no such setting. Give the part that holds the state the id as `key`:
+
+```tsx
+export function ItemPage() {
+  const { id } = useParams();
+  return <ItemEditor key={id} id={id} />;
+}
+```
+
+### Test it
+
+Use the real router: type into the form of A, open B by a link, and expect an empty form.
 
 ## Profile menu
 
@@ -143,7 +247,7 @@ Back shows the screens in the order the user saw them, with one limit. As in pla
 - The root layout calls `useWebHistorySnapshot()`. Expo Router saves the first page of a visit before its screens exist, so browser Back built that page again without the text the user had typed. The hook saves it again once the screens are there.
 - The tab bar calls `pressSection(tabs, name)` for another section. That section opens on the screen the user left. `tabs` is the argument of `tabBar`, and `name` is the route below the tab layout. The template uses the route name as the `id` of each navigation item.
 - The layout of a nested `Stack` exports `unstable_settings = { initialRouteName }`. Back from a deep link into the section then shows its first screen.
-- The route guard in the root layout drops the signed-in screens when the account changes, also when the earlier account never signed out. `Stack.Protected` with a guard that only asks for a session keeps them open for the next account, with their parameters. `useAccountGuard` in the mobile template closes the guard for one render.
+- The route guard in the root layout drops the signed-in screens when the account changes, also when the earlier account never signed out. `Stack.Protected` with a guard that only asks for a session keeps them open for the next account, with their parameters. `useAccountGuard` in the mobile template closes the guard for exactly one render when another account follows directly. A page that calls `router.replace` for the new account waits until it is true again, because a call during that render is lost or keeps the old page for one more render.
 - A route with a parameter belongs into a `Stack`, not into `Tabs` with `href: null`. A tab exists once, so the second item replaces the first one, and Back skips it. `baukit/no-hidden-parameter-tab` reports it.
 
 `useWebHistorySnapshot`, `useGoUp` and `fullTabHistory` read modules inside Expo Router. Tests in the package run them against a real route tree, on the web in Chromium and WebKit, and compare random walks through the tabs on native with the screens the user saw. The peer range accepts only the Expo Router minor version that the test covers.
@@ -214,7 +318,8 @@ starts open. Clicking a collapsed disclosure expands the rail and opens that
 group. Active leaves use a muted accent background, accent text and a bold
 label. The parent of an active child has accent text and icon without a fill.
 
-Compact bars keep icons above short labels. An inactive tab opens its root; an
+Compact bars keep icons above short labels. With a large text size of the system, the labels grow only as far as all
+entries fit into the bar, so short labels stay larger there. An inactive tab opens its root; an
 active tab rotates to the next child and wraps. `SectionPicker` presents every
 child for direct selection through a full-width section and current-page
 trigger. Keep profile last in both layouts. A profile accepts initials, an
@@ -249,9 +354,13 @@ The package's browser suite checks Chromium and WebKit at 320, 1023 and 1024
 pixels and heights 568 and 720. Keep product checks for actual primary actions,
 scroll containers, console messages and screen-reader behavior.
 
-On native, the compact bar reserves `64 * max(1, fontScale) + bottomInset`.
-Use `useNavigationBarHeight(bottomInset)` from `@baukit/navigation/native` for
-content padding outside a navigator that measures its tab bar.
+On native, the compact bar is 75 dp high at the normal text size, plus the bottom
+inset. It grows with the system text size, to 111 dp at twice the size. The
+theme's `navigation` metrics and a slot above the entries change the height too.
+Use `useNavigationBarHeight(bottomInset, theme, slotHeight)` from
+`@baukit/navigation/native` for content padding outside a navigator that measures
+its tab bar. It returns the height the bar draws, also when long labels are
+drawn smaller to fit.
 
 ## Reference
 

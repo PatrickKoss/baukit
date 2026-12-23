@@ -7,6 +7,7 @@ export {
   type RouteGuardOptions,
   type RouteOf,
   type RouteQuery,
+  type RouteStorage,
 } from './route-guard.js';
 export * from './route-state.js';
 export { startScrollHistory } from './scroll-history.js';
@@ -83,6 +84,7 @@ export const NAVIGATION_BAR_DIMENSIONS = {
   border: 1,
   targetBorder: 3,
   targetPadding: 8,
+  barTargetPadding: 2,
   labelFontSize: 11,
   labelLineHeight: 16,
   spacing: 8,

@@ -159,7 +159,7 @@ The build then does three things:
 2. `node csp/check-build.ts dist` runs as part of `pnpm build` and fails when an inline script has no hash in the template.
 3. The plugin adds `integrity` to every script, and the check fails when a script has no purpose in `csp/script-inventory.json`. Run `pnpm run scripts:inventory` after adding one.
 
-Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. Apps with embedded payment fields set `PAYMENT_PROVIDER`; see [PCI DSS SAQ A](pci-saq-a.md).
+Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. No log of the web image holds a code from an address: a request for `/invite/CODE?token=x` is `GET /invite/*` in the access log, with its time and status. Apps with embedded payment fields set `PAYMENT_PROVIDER`; see [PCI DSS SAQ A](pci-saq-a.md).
 
 `contentSecurityPolicyTemplate` throws on any script source that is not a `'sha256-...'` hash, and `assertProductionOrigins` still checks the fixed vendor origins. `frame-ancestors` is `'none'`, so no other site can frame the app.
 

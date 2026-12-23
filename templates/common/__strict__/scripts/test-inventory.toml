@@ -107,6 +107,10 @@ evidence = ["--dir mobile run test:scripts", { file = "mobile/package.json", tex
 step = "mobile-unit"
 files = ["mobile/scripts/qa/test_android.py"]
 evidence = ["count tests {path}"]
+
+[[not_read]]
+files = ["mobile/scripts/back-flow.test.mjs", "mobile/scripts/qa/test_android.py"]
+reason = "they write flows of their own into a temporary folder and run the scripts there"
 {% endif %}{% if context.backend and context.auth_enabled %}
 [[not_run]]
 files = ["scripts/keycloak-theme.browser.mjs", "scripts/test-keycloak-theme-patches.sh"]

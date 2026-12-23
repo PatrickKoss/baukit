@@ -8,6 +8,10 @@ All notable changes to `baukit-sync` are documented here.
 
 - The SyncPull trace spec requires one `ReadRow` line per returned row, in key order, before the next `ReadTable`, `Finish` or `Abort`.
 
+### Fixed
+
+- The SQL examples in the README raise `updated_at` above the row's old time instead of setting it to `now()`. After the server's clock went back, a client that compares `updated_at` skipped such a change.
+
 ## [0.51.4] - 2026-12-23
 
 ### Changed

@@ -18,6 +18,9 @@ FAKE_LOGIN = """#!/bin/sh
 cat > /dev/null
 echo token
 """
+RECORD_URL = """#!/bin/sh
+echo "$PLATFORM_FIXTURE__DATABASE__URL" > "$0.url"
+"""
 FAKE_SCHEMATHESIS = f"""#!/bin/sh
 echo "$2" >> "$FAKE_SCHEMATHESIS_CONFIGS"
 case "$2" in *"/$FAILING_CONFIG") exit {FUZZING_FAILED} ;; esac
@@ -71,8 +74,8 @@ class FuzzRunsTest(unittest.TestCase):
                 {
                     programs / "python3": FAKE_LOGIN,
                     programs / "st": FAKE_SCHEMATHESIS,
-                    programs / "migrate": "#!/bin/sh\n",
-                    programs / "api": "#!/bin/sh\n",
+                    programs / "migrate": RECORD_URL,
+                    programs / "api": RECORD_URL,
                 }
             )
             environment = {
@@ -88,6 +91,10 @@ class FuzzRunsTest(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
+            address = "postgres:5432/platform_fixture"
+            for binary, login in (("migrate", "app"), ("api", "platform_fixture_app")):
+                url = (programs / f"{binary}.url").read_text().strip()
+                self.assertEqual(url, f"postgres://{login}:app@{address}")
             return run.returncode, configs.read_text().splitlines()
 
     def test_the_account_is_erased_after_the_other_operations_were_fuzzed(self) -> None:
