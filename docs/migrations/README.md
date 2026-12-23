@@ -536,6 +536,29 @@ After the bump, run the steps that release branches often miss before you start 
       of its own in your product, such as a large build inside `android-e2e`, set a higher value in
       `[quality.max_cores]`.
     - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
+51. Products that sync data: check the statements that write `updated_at`, see the last point. With your own adapter
+    for `createSyncConformanceTests` you also get six new cases, and a failing one is a bug in your sync client. The
+    adapter interface is unchanged.
+    - Cases that start with `a refused`: apply the server's row from the push answer in the transaction that settles
+      the refused edit, unless a newer edit of the same row is pending. Do not require a newer revision or a newer
+      time than the local row has. If the answer carries no row, let the server return it.
+    - `an unresolved refused edit does not block a full resync`, only with `fullResync`: let `isResetSafe` ignore
+      recorded refusals.
+    - Rows that already differ from the server stay different after the fix. Set the pull cursor to zero once on
+      each device, for example with the next change of the local schema. The pull then has to replace a row without
+      a pending edit also at the same revision.
+    - Servers whose clients compare `updated_at`: search for `updated_at = now()` in updates, upserts and tombstones
+      of synced tables. Write `GREATEST(now(), <table>.updated_at + interval '1 millisecond')` instead.
+      The generated `items` statements, the erasure statement in `data-inventory.toml` and the examples in the guide
+      had `now()`, so check every table whose SQL started as a copy of them. This lists the places, also those that
+      write a bound value:
+
+      ```sh
+      git grep -nE 'updated_at *= *(now\(\)|CURRENT_TIMESTAMP|EXCLUDED\.|\$[0-9])' -- '*.rs' '*.sql' '*.toml'
+      ```
+
+      Change an erasure statement in `data-inventory.toml` and in the source together, because `baukit check` compares
+      them. Tables that no client pulls can keep `now()`. Leave migrations that already ran unchanged.
 
 ## Upgrading to 0.51.4
 
