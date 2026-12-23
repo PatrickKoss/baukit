@@ -8,3 +8,4 @@ data:
   namespace: e2e-cert-a
   name: e2e-cert-a
   database: e2e_cert_a
+  appRole: e2e_cert_a_app

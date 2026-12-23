@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Secret
 metadata:
-  name: platform-db-shop-owner
+  name: platform-db-shop-app
   namespace: shop
 type: Opaque
 data:
@@ -18,7 +18,7 @@ type: Opaque
 apiVersion: v1
 kind: Secret
 metadata:
-  name: platform-db-late-owner
+  name: platform-db-late-app
   namespace: late
 type: Opaque
 data:
@@ -28,20 +28,37 @@ data:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: platform-db-fresh-owner
+  name: platform-db-fresh-app
   namespace: fresh
 type: Opaque
 ---
 apiVersion: v1
 kind: Secret
 metadata:
-  name: platform-db-stray-owner
+  name: platform-db-stray-app
   namespace: news
 type: Opaque
 ---
 apiVersion: v1
 kind: Secret
 metadata:
-  name: platform-db-torn-owner
+  name: platform-db-torn-app
+  namespace: late
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-shop-migrate
+  namespace: shop
+type: Opaque
+data:
+  username: c20=
+  password: c20x
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-late-migrate
   namespace: late
 type: Opaque

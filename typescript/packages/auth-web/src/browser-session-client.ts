@@ -15,7 +15,7 @@ import {
 } from './browser-session-support.js';
 import { LOGOUT_TIMEOUT_MS, requestLogout } from './logout-request.js';
 import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { ProviderSignOut } from './provider-sign-out.js';
 import { continueSignInOrThrow } from './repeated-sign-in.js';
 import { refreshLeewayMs } from './refresh-leeway.js';

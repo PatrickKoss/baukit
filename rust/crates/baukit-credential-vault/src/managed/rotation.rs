@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use baukit_core::clock::Timestamp;
+use baukit_runtime::answer_limit::answered;
 use baukit_runtime::{LoopSpec, LoopSpecError, ShutdownToken, supervised_loop};
 use baukit_trace::protocol_event;
 
@@ -15,6 +16,9 @@ const LOOP: &str = "rotation";
 const FIRST_VERSION: i32 = 1;
 /// Bounds one pass, so that it ends and the loop reports its heartbeat. The next pass goes on.
 const MAX_BATCHES_PER_PASS: usize = 100;
+/// How long one call of a [`SealedRows`] or a [`KeyChangeLog`] may take. Each runs a few statements,
+/// and PostgreSQL ends every one of them after 30 seconds.
+const HOOK_LIMIT: Duration = Duration::from_mins(2);
 
 /// What one [`KeyRotation::pass`] did.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -31,11 +35,15 @@ pub struct PassReport {
 ///
 /// Every instance of a service runs it. Each step is a transaction of its own that starts with the
 /// lock on the ring and decides from what it then reads, so a crash needs no cleanup.
+///
+/// A step also ends when the database stops answering, so neither a pass nor [`KeyRotation::start`]
+/// hangs on a dead connection. Each call of `rows` and `log` has 2 minutes.
 pub struct KeyRotation<S, R, L> {
     keys: ManagedKeys<S>,
     rows: R,
     log: L,
     schedule: RotationSchedule,
+    hook_limit: Duration,
 }
 
 /// The next change of a ring's keys.
@@ -69,7 +77,14 @@ where
             rows,
             log,
             schedule,
+            hook_limit: HOOK_LIMIT,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) const fn with_hook_limit(mut self, limit: Duration) -> Self {
+        self.hook_limit = limit;
+        self
     }
 
     /// Creates the first key of an empty ring and fills the cache. Call it once at startup, before
@@ -292,7 +307,7 @@ where
             .collect();
         let mut unrecorded = changes.iter().peekable();
         while let Some(change) = unrecorded.next() {
-            self.log.record(&mut step, change).await?;
+            answered(self.hook_limit, self.log.record(&mut step, change)).await?;
             if unrecorded.peek().is_some() {
                 step.require_open("KeyChangeLog::record").await?;
             }
@@ -323,8 +338,8 @@ where
             }
             let batch = self
                 .rows
-                .reseal(&mut step, &keys, after.as_ref(), RESEAL_BATCH_SIZE)
-                .await?;
+                .reseal(&mut step, &keys, after.as_ref(), RESEAL_BATCH_SIZE);
+            let batch = answered(self.hook_limit, batch).await?;
             step.commit().await?;
             if batch.resealed > 0 {
                 protocol_event!(MODEL, LOOP, "CommitReseal", { rows: batch.resealed });
@@ -356,7 +371,7 @@ where
         let mut step = self.begin(time).await?;
         let state = step.ring().await?;
         let mut rows: BTreeMap<i32, u64> = state.keys.iter().map(|key| (key.version, 0)).collect();
-        rows.extend(self.rows.count_by_version(&mut step).await?);
+        rows.extend(answered(self.hook_limit, self.rows.count_by_version(&mut step)).await?);
         step.require_open("SealedRows::count_by_version").await?;
         metrics::rows(self.keys.ring(), &rows);
         self.observe(&state, Some(&rows));

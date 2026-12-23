@@ -2573,13 +2573,13 @@ qa-down:
 	@bash scripts/qa/android-env.sh stop
 	@bash scripts/qa/ios-env.sh stop
 
-=== 1617 mobile/app/(tabs)/_layout.tsx
+=== 1671 mobile/app/(tabs)/_layout.tsx
 import type { ReactElement } from 'react';
 import { Tabs } from 'expo-router';
 import { Text, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getNavigationLayout } from '@baukit/navigation';
-import { fullTabHistory } from '@baukit/navigation/expo-router';
+import { fullTabHistory, pageOfOneRecord } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { NavigationBar } from '../../src/navigation-shell';
@@ -2594,6 +2594,7 @@ export default function TabLayout(): ReactElement {
     <Tabs
       backBehavior="fullHistory"
       UNSTABLE_router={fullTabHistory}
+      screenLayout={pageOfOneRecord}
       tabBar={(tabs) => (
         <NavigationBar
           tabs={tabs}
@@ -2623,14 +2624,15 @@ export default function TabLayout(): ReactElement {
 === 80 mobile/app/(tabs)/settings.tsx
 export { SettingsScreen as default } from '../../src/settings/settings-screen';
 
-=== 265 mobile/app/(tabs)/workspace/_layout.tsx
+=== 362 mobile/app/(tabs)/workspace/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
+import { pageOfOneRecord } from '@baukit/navigation/expo-router';
 
 export const unstable_settings = { initialRouteName: 'items' };
 
 export default function WorkspaceLayout(): ReactElement {
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return <Stack screenOptions={{ headerShown: false }} screenLayout={pageOfOneRecord} />;
 }
 
 === 417 mobile/app/(tabs)/workspace/items.tsx
@@ -2678,10 +2680,10 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
-=== 993 mobile/app/_layout.tsx
+=== 1041 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
-import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
+import { pageOfOneRecord, useWebHistorySnapshot } from '@baukit/navigation/expo-router';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
@@ -2709,7 +2711,7 @@ function RootNavigator() {
     headerTintColor: theme.color.text,
   };
   return (
-    <Stack screenOptions={screenOptions}>
+    <Stack screenOptions={screenOptions} screenLayout={pageOfOneRecord}>
       <Stack.Screen name="(tabs)" options={tabOptions} />
     </Stack>
   );
@@ -2943,7 +2945,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3632 mobile/package.json
+=== 3669 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2994,6 +2996,7 @@ export default config;
     "expo-crypto": "57.0.4",
     "expo-linking": "57.0.14",
     "expo-localization": "57.0.2",
+    "expo-navigation-bar": "57.0.3",
     "expo-network": "57.0.3",
     "expo-router": "57.0.31",
     "expo-sqlite": "57.0.5",
@@ -5085,7 +5088,7 @@ test("the variant badge layers a dot over the product's own launcher icon", () =
   assert.match(icon, /<shape android:shape="oval">/u);
 });
 
-=== 927 mobile/src/accessibility.test.ts
+=== 973 mobile/src/accessibility.test.ts
 import { announce } from '@baukit/a11y-core';
 import { AccessibilityInfo, Platform } from 'react-native';
 
@@ -5111,13 +5114,15 @@ describe('announcements through @baukit/a11y-core', () => {
     'speaks a meaningful update on %s and drops a blank one',
     (platform) => {
       usePlatform(platform);
-      const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+      const spoken = jest
+        .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+        .mockImplementation();
 
       announce('Saved');
       announce('   ');
 
       expect(spoken).toHaveBeenCalledTimes(1);
-      expect(spoken).toHaveBeenCalledWith('Saved');
+      expect(spoken).toHaveBeenCalledWith('Saved', { queue: true });
     },
   );
 });
@@ -5674,7 +5679,7 @@ it('keeps the shown preferences and reports the error when the read fails', asyn
   expect(telemetry.captureError).toHaveBeenCalledWith(failure);
 });
 
-=== 3077 mobile/src/app-status.test.tsx
+=== 3119 mobile/src/app-status.test.tsx
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { AccessibilityInfo, Text } from 'react-native';
@@ -5701,7 +5706,9 @@ afterEach(() => {
 
 describe('ApiUnavailableBanner', () => {
   it('shows and announces the retry time, then disappears', async () => {
-    const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockImplementation();
     const store = createApiAvailabilityStore();
     await render(<ApiUnavailableBanner store={store} />);
     expect(screen.queryByText(/unavailable/u)).toBeNull();
@@ -5711,7 +5718,7 @@ describe('ApiUnavailableBanner', () => {
     });
     const message = `The service is unavailable. Retrying at ${formatRetryTime(RETRY_AT, 'en')}.`;
     expect(screen.getByText(message)).toBeOnTheScreen();
-    expect(spoken).toHaveBeenCalledWith(message);
+    expect(spoken).toHaveBeenCalledWith(message, { queue: true });
 
     await act(() => {
       store.markAvailable();
@@ -6345,6 +6352,114 @@ export function purchaseFlow(): PurchaseFlow {
   return flow;
 }
 
+=== 3726 mobile/src/record-page.test.tsx
+import { useState, type PropsWithChildren, type ReactElement } from 'react';
+import { Text, TextInput } from 'react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
+import { router, useLocalSearchParams, usePathname, type Href } from 'expo-router';
+import { renderRouter } from 'expo-router/testing-library';
+
+const mockLinkListeners = new Set<(event: { url: string }) => void>();
+jest.mock('expo-linking', () => ({
+  ...jest.requireActual<typeof import('expo-linking')>('expo-linking'),
+  createURL: (path: string) => `app://${path}`,
+  addEventListener: (_type: 'url', listener: (event: { url: string }) => void) => {
+    mockLinkListeners.add(listener);
+    return { remove: () => mockLinkListeners.delete(listener) };
+  },
+}));
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+jest.mock('./api', () => ({ telemetry: { captureError: jest.fn() } }));
+jest.mock('./app-shell', () => ({
+  AppShell: ({ children }: PropsWithChildren) => children,
+  useAppPreferences: () => ({ resetPreferenceIdentity: jest.fn() }),
+}));
+
+import RootLayout from '../app/_layout';
+import TabLayout from '../app/(tabs)/_layout';
+import * as workspace from '../app/(tabs)/workspace/_layout';
+import { initializeI18n } from './localization/i18n';
+
+function RecordPage(): ReactElement {
+  const { hint } = useLocalSearchParams();
+  const [draft, setDraft] = useState('');
+  return (
+    <>
+      <Text testID="address">{[usePathname(), hint].filter(Boolean).join(' ')}</Text>
+      <TextInput
+        accessibilityLabel="Note"
+        accessibilityHint="Belongs to one record"
+        value={draft}
+        onChangeText={setDraft}
+      />
+    </>
+  );
+}
+
+const app = {
+  _layout: RootLayout,
+  'items/[id]': RecordPage,
+  terms: RecordPage,
+  '(tabs)/_layout': TabLayout,
+  '(tabs)/index': RecordPage,
+  '(tabs)/notes/[id]': RecordPage,
+  '(tabs)/settings': RecordPage,
+  '(tabs)/workspace/_layout': workspace,
+  '(tabs)/workspace/items': RecordPage,
+  '(tabs)/workspace/[id]': RecordPage,
+};
+
+function followLink(path: string): Promise<void> {
+  return act(() => {
+    for (const listener of mockLinkListeners) listener({ url: `app://${path}` });
+  });
+}
+
+async function openWithDraft(path: string): Promise<void> {
+  await renderRouter(app, { initialUrl: path });
+  await fireEvent.changeText(screen.getByLabelText('Note'), 'typed for one');
+  expect(screen.getByLabelText('Note')).toHaveDisplayValue('typed for one');
+}
+
+beforeEach(async () => {
+  await initializeI18n('en');
+});
+
+it.each(['/workspace', '/notes'])(
+  'drops the draft when a link opens another record in %s',
+  async (path) => {
+    await openWithDraft(`${path}/1`);
+    await followLink(`${path}/2`);
+    expect(screen.getByTestId('address')).toHaveTextContent(`${path}/2`);
+    expect(screen.getByLabelText('Note')).toHaveDisplayValue('');
+  },
+);
+
+it.each(['/workspace', '/notes'])(
+  'keeps the draft when a link changes only the query in %s',
+  async (path) => {
+    await openWithDraft(`${path}/1`);
+    await followLink(`${path}/1?hint=link`);
+    expect(screen.getByTestId('address')).toHaveTextContent(`${path}/1 link`);
+    expect(screen.getByLabelText('Note')).toHaveDisplayValue('typed for one');
+  },
+);
+
+it('drops the draft when a page above the tabs closes to another record', async () => {
+  await openWithDraft('/items/1');
+  await act(() => {
+    router.push('/terms' as Href);
+  });
+  await act(() => {
+    router.dismissTo('/items/2' as Href);
+  });
+  expect(screen.getByTestId('address')).toHaveTextContent('/items/2');
+  expect(screen.getByLabelText('Note')).toHaveDisplayValue('');
+});
+
 === 837 mobile/src/record-store.test.ts
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { NodeSqliteDatabase } from '@baukit/data-contracts-expo-sqlite/testing';
@@ -6553,8 +6668,33 @@ const styles = StyleSheet.create({
   marker: { ...StyleSheet.absoluteFill, pointerEvents: 'none' },
 });
 
-=== 1717 mobile/src/screen-styles.ts
+=== 717 mobile/src/screen-styles.test.ts
+import { PixelRatio, Platform } from 'react-native';
+
+import { productScreenStyles } from './screen-styles';
+import { createTheme } from './theme';
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+it.each([
+  { os: 'android', fontScale: 1, lineHeight: 21 },
+  { os: 'android', fontScale: 1.5, lineHeight: undefined },
+  { os: 'ios', fontScale: 1.5, lineHeight: 21 },
+] as const)(
+  'gives muted text on $os at font scale $fontScale the line height $lineHeight',
+  ({ os, fontScale, lineHeight }) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(fontScale);
+
+    expect(productScreenStyles(createTheme('light')).muted.lineHeight).toBe(lineHeight);
+  },
+);
+
+=== 1928 mobile/src/screen-styles.ts
 import { StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
+import { lineHeightStyle } from '@baukit/navigation/native';
 
 import type { AppTheme } from './theme';
 
@@ -6562,6 +6702,12 @@ type ProductScreenStyles = Record<'safeArea' | 'page' | 'card', ViewStyle> &
   Record<'eyebrow' | 'title' | 'subtitle' | 'sectionTitle' | 'error' | 'muted', TextStyle>;
 type TitledScreenStyles = Record<'screen' | 'page', ViewStyle> &
   Record<'title' | 'text', TextStyle>;
+
+const MUTED_LINE_HEIGHT = 21;
+
+export function mutedTextStyle(theme: AppTheme): TextStyle {
+  return { color: theme.color.muted, ...lineHeightStyle(MUTED_LINE_HEIGHT) };
+}
 
 /** The styles of a screen that opens with the product name, and of its cards. */
 export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
@@ -6579,7 +6725,7 @@ export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
     },
     sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
     error: { color: theme.color.error },
-    muted: { color: theme.color.muted, lineHeight: 21 },
+    muted: mutedTextStyle(theme),
   });
 }
 
@@ -6637,7 +6783,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 2330 mobile/src/settings/analytics-choice.tsx
+=== 2358 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -6645,6 +6791,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../action-button';
 import { useAnalyticsConsent } from '../app-shell';
+import { mutedTextStyle } from '../screen-styles';
 import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
@@ -6662,7 +6809,7 @@ export function AnalyticsChoice(): ReactElement {
   const saving = useAsyncAction(setConsent);
   const unread = consent === 'unknown' && notice === 'not_saved';
   const deviceSaveFailed = onDevice && notice === 'not_saved';
-  const text = { color: theme.color.muted, lineHeight: 21 };
+  const text = mutedTextStyle(theme);
   return (
     <View style={styles.content}>
       <Text style={[styles.title, { color: theme.color.text }]}>{t('analytics.title')}</Text>
@@ -7145,6 +7292,135 @@ it('matches the React Native runtime, which has no BroadcastChannel', () => {
 // React Native has no BroadcastChannel. Node's is ref'd once it has a listener, and
 // @clerk/clerk-js opens one at import, so an in-band Jest run would never exit.
 Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+
+=== 4063 mobile/src/theme-provider.test.tsx
+import { act, render, screen } from '@testing-library/react-native';
+import { NavigationBar } from 'expo-navigation-bar';
+import { Appearance, Platform, Text } from 'react-native';
+
+import type { ThemePreference } from './app-preferences';
+import { defaultAppearance } from './settings/appearance';
+import { AppThemeProvider, useTheme } from './theme';
+
+jest.unmock('react-native/Libraries/Utilities/useColorScheme');
+
+type Look = 'light' | 'dark';
+
+function nativeLook(device: Look) {
+  const listeners = new Set<() => void>();
+  const native = { device, forced: undefined as Look | undefined };
+  const shown = (): Look => native.forced ?? native.device;
+  const changed = (): void => {
+    for (const listener of listeners) listener();
+  };
+  jest.spyOn(Appearance, 'getColorScheme').mockImplementation(shown);
+  jest.spyOn(Appearance, 'addChangeListener').mockImplementation((listener) => {
+    const notify = (): void => {
+      listener({ colorScheme: shown() });
+    };
+    listeners.add(notify);
+    return { remove: () => listeners.delete(notify) };
+  });
+  const setColorScheme = jest.spyOn(Appearance, 'setColorScheme').mockImplementation((scheme) => {
+    native.forced = scheme === 'unspecified' ? undefined : scheme;
+    changed();
+  });
+  return {
+    shown,
+    setColorScheme,
+    changeDevice: (look: Look): void => {
+      native.device = look;
+      changed();
+    },
+  };
+}
+
+function ShownLook() {
+  return <Text testID="app-look">{useTheme().resolvedScheme}</Text>;
+}
+
+function app(mode: ThemePreference) {
+  const appearance = { ...defaultAppearance, mode };
+  return (
+    <AppThemeProvider appearance={appearance} persistAppearance={() => Promise.resolve()}>
+      <ShownLook />
+    </AppThemeProvider>
+  );
+}
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('AppThemeProvider', () => {
+  it.each([
+    ['light', 'dark'],
+    ['dark', 'light'],
+    ['dark', 'dark'],
+    ['light', 'light'],
+  ] as const)('gives native views the look of the app: device %s, app %s', async (device, mode) => {
+    const native = nativeLook(device);
+
+    await render(app(mode));
+
+    expect(native.shown()).toBe(mode);
+    expect(screen.getByTestId('app-look')).toHaveTextContent(mode);
+  });
+
+  it('follows the device again after a look of its own', async () => {
+    const native = nativeLook('light');
+    const view = await render(app('dark'));
+
+    await view.rerender(app('system'));
+    expect(native.shown()).toBe('light');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+
+    await act(() => {
+      native.changeDevice('dark');
+    });
+    expect(native.shown()).toBe('dark');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
+  });
+
+  it('keeps its own look when the device changes', async () => {
+    const native = nativeLook('light');
+    const view = await render(app('light'));
+
+    await act(() => {
+      native.changeDevice('dark');
+    });
+    expect(native.shown()).toBe('light');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+
+    await view.rerender(app('system'));
+    expect(native.shown()).toBe('dark');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
+  });
+
+  it('keeps the buttons of the Android navigation bar readable', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const buttons = jest.spyOn(NavigationBar, 'setStyle').mockImplementation(() => undefined);
+    nativeLook('light');
+
+    const view = await render(app('dark'));
+    expect(buttons).toHaveBeenLastCalledWith('light');
+
+    await view.rerender(app('system'));
+    expect(buttons).toHaveBeenLastCalledWith('dark');
+  });
+
+  it('sets no native look on the web', async () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    const native = nativeLook('dark');
+    const buttons = jest.spyOn(NavigationBar, 'setStyle');
+
+    await render(app('light'));
+
+    expect(buttons).not.toHaveBeenCalled();
+    expect(native.setColorScheme).not.toHaveBeenCalled();
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+  });
+});
 
 === 2683 mobile/src/theme.test.ts
 import { checkAccentPresets, checkContrast, validateTokens } from '@baukit/ui-tokens';

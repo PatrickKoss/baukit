@@ -16,6 +16,7 @@ const sdk = vi.hoisted(() => ({
 
 vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
+    loaded = true;
     get session() {
       return sdk.user && { getToken: () => sdk.getToken() };
     }

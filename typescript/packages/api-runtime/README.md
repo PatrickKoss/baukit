@@ -124,6 +124,8 @@ try {
 
 The backend `message` is public, safe fallback text. Localized clients should resolve `ApiError.code` plus structured `ApiError.details` through their product catalog and use `ApiError.message` only when that resolution is unavailable. Do not parse the message or use it as a stable localization key.
 
+The sign-in packages throw the `OidcError` of `@baukit/api-runtime/oidc-error`. Import it from `@baukit/auth-web` or `@baukit/auth-native`, which export the same class. `retryable` says that another try can succeed without a new sign-in, so keep the account.
+
 ## Retry semantics
 
 Retries use exponential backoff with full jitter, capped by `maxDelayMs`. The same request ID is retained across attempts.

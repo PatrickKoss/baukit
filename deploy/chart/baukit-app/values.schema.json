@@ -604,6 +604,46 @@
                       "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
                     }
                   }
+                },
+                "migration": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "urlSecretRef": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                        },
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    "passwordSecretRef": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                        }
+                      }
+                    },
+                    "clientCertificateSecretRef": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                        }
+                      }
+                    }
+                  }
                 }
               }
             },
@@ -614,6 +654,60 @@
                 "clusterName": {
                   "type": "string",
                   "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"
+                },
+                "urlSecretRef": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                    },
+                    "key": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "migration": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "urlSecretRef": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                        },
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    "passwordSecretRef": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                        }
+                      }
+                    },
+                    "clientCertificateSecretRef": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }

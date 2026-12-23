@@ -660,7 +660,8 @@ kubectl wait job/postgres-restore-test-manual -n postgres \
 
 `overlays/local/fixture-values.yaml` contains only non-secret values for the
 generated integration fixture. Its runtime database URL belongs in the
-`fixture-runtime` Secret. The values enable the API, migration hook, worker,
+`fixture-runtime` Secret. The server needs the role `fixture_app` before the
+migrate Job runs, since the grants migration names it. The values enable the API, migration hook, worker,
 ingress, ServiceMonitors, and the local network-policy egress required for
 PostgreSQL, the host's compose Keycloak, and Tempo. See `local-footprint.md`
 for the measured complete-stack footprint.

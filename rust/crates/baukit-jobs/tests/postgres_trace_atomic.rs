@@ -50,6 +50,37 @@ async fn start() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn
     Ok((fixture, pool))
 }
 
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_login_without_create_writes_to_the_table_the_migrations_step_made()
+-> Result<(), Box<dyn Error>> {
+    let role = baukit_test::PostgresAppRole::new("trace_app", "app")?;
+    let fixture = baukit_test::PostgresTestOptions::new()
+        .with_migrations(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations"))
+        .with_app_role(role)
+        .start()
+        .await?;
+    let owner = PgPool::connect(fixture.connection_url()).await?;
+    let app = PgPool::connect(fixture.app_connection_url().ok_or("no app role")?).await?;
+    let dir = tempfile::tempdir()?;
+    let job = || NewJob::new(KIND, json!({}), 3);
+
+    let refused = traced_store(&app, dir.path(), "early")?
+        .enqueue(job())
+        .await;
+    assert!(refused.is_err(), "the login created the table");
+
+    baukit_trace::database::create_events_table(&owner).await?;
+    baukit_trace::database::create_events_table(&owner).await?;
+    let kept = traced_store(&app, dir.path(), "api")?
+        .enqueue(job())
+        .await?
+        .job
+        .id;
+    assert!(has_event(&events(&app).await?, "Enqueue", kept));
+    Ok(())
+}
+
 /// Runs one claim on its own runtime and shuts that runtime down the moment
 /// the claim's commit is visible, before the store returns. Returns the
 /// claimed job, if the claim committed.

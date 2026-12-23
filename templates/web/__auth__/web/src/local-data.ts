@@ -16,6 +16,7 @@ import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
 import { profileErasureMarker } from './erasure-marker';
+import { eraseSuiteConnection } from './suite-connection';
 
 const registry = new WebStorageScopedPersistenceRegistryStore(
   () => localStorage,
@@ -46,7 +47,7 @@ export function useAuthenticatedLocalData(
         erase: ({ subject }) => {
           accountConsent.forget(subject);
           queryClient.clear();
-          return Promise.resolve();
+          return eraseSuiteConnection(subject);
         },
         resetUserScopedState: () => {
           queryClient.clear();

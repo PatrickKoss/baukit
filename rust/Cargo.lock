@@ -844,6 +844,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "serde",
+ "sqlx",
  "tempfile",
  "thiserror",
  "tokio",

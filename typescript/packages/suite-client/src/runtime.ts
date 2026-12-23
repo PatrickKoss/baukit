@@ -7,7 +7,12 @@ import { SuiteClient, type SuiteIdentityCheck, type SuiteTransport } from './api
 import { ConnectedApps } from './connected.js';
 import { SuiteConnectedAppsStore } from './connected-store.js';
 import { createDefaultLoginClaims, type SuiteLoginClaims } from './login-claims.js';
-import { createSuiteNavigationStore, type SuiteNavigationStore } from './navigation.js';
+import {
+  createSuiteNavigationStore,
+  createSuiteNoticeStore,
+  type SuiteNavigationStore,
+  type SuiteNoticeStore,
+} from './navigation.js';
 import { SuiteSession } from './session.js';
 import type { SuiteAuthorizeUrlPolicy, SuiteReturnPolicy } from './urls.js';
 
@@ -32,13 +37,18 @@ export interface SuiteRuntime extends SuiteReturnPolicy {
   readonly session: SuiteSession;
   readonly connected: ConnectedApps;
   readonly navigation: SuiteNavigationStore;
+  /**
+   * Keeps the last notice of a link or connection for a screen without `store`. A token works once, so
+   * give it either to `notices` or to `store`.
+   */
+  readonly notices: SuiteNoticeStore;
   readonly store: SuiteConnectedAppsStore;
   readonly loginClaims: SuiteLoginClaims;
   readonly navigate: (url: string) => void;
   readonly activate: () => void;
   /**
    * Call it when the account changes. Requests in flight then fail with `unauthenticated`, or with
-   * `profile_erased` when the server answered that.
+   * `profile_erased` when the server answered that. A connect whose sign-in has not opened is dropped.
    */
   readonly deactivate: () => void;
 }
@@ -103,6 +113,7 @@ export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
     session,
     connected: new ConnectedApps(client, session),
     navigation,
+    notices: createSuiteNoticeStore(navigation),
     store,
     loginClaims: options.loginClaims ?? createDefaultLoginClaims(platform),
     navigate,
@@ -113,6 +124,7 @@ export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
     deactivate: () => {
       active = false;
       store.deactivate();
+      session.dropPreparing();
     },
   };
 }

@@ -1,7 +1,7 @@
 //! Records a request that calls out and creates an item, whose job goes to `job_outbox`, then
 //! replays the cassette with the upstream gone and expects the same response hash.
 
-use std::{error::Error, path::PathBuf, sync::Arc};
+use std::{error::Error, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 use url::Url;
+
+use crate::support::database;
 
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_services::ItemService;
@@ -94,13 +96,7 @@ async fn item_jobs(pool: &PgPool) -> Result<i64, sqlx::Error> {
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for replay verification"]
 async fn a_recorded_request_replays_to_the_same_hash() -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let pool = PgPool::connect(fixture.owner_connection_url().ok_or("missing owner URL")?).await?;
+    let (_fixture, pool) = database::start().await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let upstream = Url::parse(&format!("http://{}/rate", listener.local_addr()?))?;
     let routes = Router::new().route("/rate", get(|| async { Json(json!({ "rate": "1.25" })) }));

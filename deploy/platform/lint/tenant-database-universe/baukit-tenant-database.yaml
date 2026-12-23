@@ -8,3 +8,4 @@ data:
   namespace: shop-prod
   name: web-shop
   database: web_shop
+  appRole: shop_app

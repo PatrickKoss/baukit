@@ -83,7 +83,7 @@ PgBouncer in transaction mode drops the client's startup parameters, so on share
 timeouts live in PostgreSQL. The bootstrap owner `product_owner` gets them through
 `postInitApplicationSQL`, which CNPG runs only when it creates the cluster. On an existing cluster, have
 it run the statements on itself once over a direct connection to `postgres-cluster-rw`. A database of
-`deploy/platform/components/tenant-database` has two logins and takes `ALTER DATABASE ... SET` instead, as
+`deploy/platform/components/tenant-database` has several logins and takes `ALTER DATABASE ... SET` instead, as
 the component's README shows.
 
 ```bash

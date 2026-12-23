@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from 'react';
 import type { ClearSessionOptions, OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
 import type { ApiRuntime } from '@baukit/api-runtime';
+import { eraseProductProfile } from '@baukit/data-contracts';
 import { act, render, waitFor } from '@testing-library/react-native';
 
 type Listener<T> = (value: T) => void;
@@ -155,17 +156,34 @@ jest.mock('./sign-in-return', () => ({
   useSignInReturn: jest.fn(),
 }));
 {% if context.pwa and not context.web %}jest.mock('./web-sign-in-return', () => ({ useWebSignInReturn: jest.fn() }));
-{% endif %}jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest.fn() }));
+{% endif %}jest.mock('@baukit/navigation/expo-router', () => ({
+  ...jest.requireActual<typeof import('@baukit/navigation/expo-router')>(
+    '@baukit/navigation/expo-router',
+  ),
+  useWebHistorySnapshot: jest.fn(),
+}));
 jest.mock('expo-router', () => ({
   Stack: Object.assign(() => null, { Protected: () => null, Screen: () => null }),
 }));
 
 import RootLayout from '../app/_layout';
 import { authClient } from './auth';
+import {
+  type AuthenticatedLocalData,
+  AuthenticatedLocalDataProvider,
+  useAuthenticatedLocalData,
+} from './local-data';
+import { suiteConnectionStorage } from './suite-connection';
 
 const FIRST_TOKEN = 1_000;
 const RENEWED_TOKEN = 2_000;
 const TOKEN_LIFETIME_MS = 300_000;
+
+const STARTED_CONNECTION = {
+  stateNonce: 'nonce',
+  returnUrl: 'https://product.example/suite/linked',
+  createdAt: Date.now(),
+};
 
 function signedIn(subject: string, iat: number): OidcSession {
   const issuedAt = Date.now();
@@ -239,4 +257,61 @@ it('keeps every database when the erased account never used this device', async 
   expect(mockDeleteDatabase).not.toHaveBeenCalled();
   expect(registry()).toContain('profile-c');
   expect(registry()).toContain('profile-d');
+});
+
+it('deletes only the started suite connection of the account that is gone', async () => {
+  await suiteConnectionStorage('profile-e').save(STARTED_CONNECTION);
+  await suiteConnectionStorage('profile-f').save(STARTED_CONNECTION);
+  const { app } = await openApp('account-e', 'profile-e');
+  await app.unmount();
+
+  await startWithErasedProfile('account-e');
+
+  await waitFor(async () => {
+    expect(await suiteConnectionStorage('profile-e').load()).toBeNull();
+  });
+  expect(await suiteConnectionStorage('profile-f').load()).toEqual(STARTED_CONNECTION);
+});
+
+it('keeps a started suite connection after a sign-out', async () => {
+  await suiteConnectionStorage('profile-g').save(STARTED_CONNECTION);
+  await visitAndSignOut('account-g', 'profile-g');
+  expect(await suiteConnectionStorage('profile-g').load()).toEqual(STARTED_CONNECTION);
+});
+
+it('deletes a started suite connection when a deletion succeeds after an outage', async () => {
+  const localData: { current?: AuthenticatedLocalData } = {};
+  function Probe() {
+    localData.current = useAuthenticatedLocalData();
+    return null;
+  }
+  await render(
+    <AuthenticatedLocalDataProvider profileId="profile-h" sessionExpiredReason={undefined}>
+      <Probe />
+    </AuthenticatedLocalDataProvider>,
+  );
+  await waitFor(() => {
+    expect(localData.current?.state.status).toBe('ready');
+  });
+  await suiteConnectionStorage('profile-h').save(STARTED_CONNECTION);
+  mockDeleteDatabase.mockRejectedValueOnce(new Error('disk unavailable'));
+  const eraseServerProfile = jest
+    .fn<Promise<{ status: 'completed'; operationId: string }>, []>()
+    .mockRejectedValueOnce(new TypeError('connection lost'))
+    .mockResolvedValueOnce({ status: 'completed', operationId: 'operation' });
+  const deleteAccount = () =>
+    act(() =>
+      eraseProductProfile({
+        eraseServerProfile,
+        eraseLocalPartition: async () => {
+          await localData.current?.erase('profile-h');
+        },
+        signOut: () => Promise.resolve(),
+      }),
+    );
+
+  expect((await deleteAccount()).status).toBe('server-failure');
+  expect(await suiteConnectionStorage('profile-h').load()).toEqual(STARTED_CONNECTION);
+  expect((await deleteAccount()).status).toBe('local-failure');
+  expect(await suiteConnectionStorage('profile-h').load()).toBeNull();
 });

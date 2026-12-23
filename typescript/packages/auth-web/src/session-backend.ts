@@ -1,7 +1,7 @@
 import type { AuthorizationCallback } from './oidc-client.js';
 import type { BrowserSessionEnvironment, IssuedSession } from './browser-session-support.js';
 import { isRetryableStatus } from './logout-request.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { requiredUrl } from './oidc-helpers.js';
 import { readIssuedSession } from './session-response.js';
 import { withAbort } from './session-turns.js';

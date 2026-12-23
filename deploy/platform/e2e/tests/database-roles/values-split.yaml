@@ -1,0 +1,9 @@
+# After the move: the app logins for the processes, the migration login for the migrate Job.
+backing:
+  postgres:
+    shared:
+      migration:
+        passwordSecretRef:
+          name: platform-db-e2e-roles-migrate
+    passwordSecretRef:
+      name: platform-db-e2e-roles-app

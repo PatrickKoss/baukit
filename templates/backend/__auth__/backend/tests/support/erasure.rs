@@ -1,4 +1,4 @@
-use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
+use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_erasure::{
     ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
@@ -7,6 +7,8 @@ use baukit_erasure::{
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
+use crate::support::database;
+
 use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
@@ -14,24 +16,15 @@ pub type FixtureErasureApi = ErasureApi<Arc<FakeIdentityAccountDeleter>, Postgre
 
 pub struct ErasureFixture {
     pub erasure: FixtureErasureApi,
-    _container: PostgresTestContainer,
+    pub container: PostgresTestContainer,
 }
 
 pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let container = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = container
-        .owner_connection_url()
-        .ok_or("missing owner URL")?;
-    let pool = PgPool::connect(owner_url).await?;
+    let (container, pool) = database::start().await?;
     started_hash_keys(&pool).await?;
     Ok(ErasureFixture {
         erasure: erasure_api(pool)?,
-        _container: container,
+        container,
     })
 }
 

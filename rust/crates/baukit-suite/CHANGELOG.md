@@ -5,13 +5,23 @@
 ### Breaking
 
 - `AuthorizationRequest` has the field `automatic`. Set it to `false` in Rust code that builds the struct. In JSON it is optional and means `false`.
+- `EntitlementCache` has the new required methods `stored` and `require_revision`. `retained` has a default that calls `stored`. `store_after` and `store_after_in_context` take `Option<&StoredEntitlement>` in place of `Option<&EntitlementSnapshot>`.
+- `AccountPlan::evict_organization` takes the revision of the event.
 
 ### Changed
 
 - The SuiteLink trace spec accepts a closing `Settled` line. The test driver writes it, services do not.
 
+### Fixed
+
+- A paid hub answer that was under way when a plan ended no longer brings the plan back. When a free and a paid answer meet and nobody can tell which is newer, the cache keeps an expired row and the read asks the hub again.
+- A cached free row that gets the same content again counts as a new row. Before, a held paid answer could replace it.
+- A held organization summary no longer undoes a suspension. Before, that could last 60 seconds plus the length of the hub call. The event now leaves an expired row at its revision instead of deleting the row.
+- A read that ends after an erasure no longer creates an entitlement row for the erased subject when the cache has an erasure fence.
+
 ### Added
 
+- `StoredEntitlement` and `RowVersion` tell a cached row from a later one with the same content. `PostgresEntitlementCache` uses `xmin`, so there is no migration. The database login needs `SELECT` on the whole table `platform_entitlement_cache`.
 - `tests/entitlement_cache_vs_fake.rs` holds `InMemoryEntitlementCache` equal to `PostgresEntitlementCache` on generated command streams.
 - `POST /suite/authorizations` accepts `automatic: true` for an approval the user did not click. It answers 409 `suite_link_account_mismatch` and stores no code when the hint is missing or does not name the signed-in account. A request without the field behaves as before.
 

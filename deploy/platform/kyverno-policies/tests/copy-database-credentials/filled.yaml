@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Secret
 metadata:
-  name: platform-db-shop-owner
+  name: platform-db-shop-app
   namespace: shop
 type: Opaque
 data:
@@ -21,9 +21,19 @@ data:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: platform-db-fresh-owner
+  name: platform-db-fresh-app
   namespace: fresh
 type: Opaque
 data:
   username: ZmE=
   password: ZmEy
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-shop-migrate
+  namespace: shop
+type: Opaque
+data:
+  username: c20=
+  password: c20y

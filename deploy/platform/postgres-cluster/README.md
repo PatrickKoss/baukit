@@ -80,8 +80,9 @@ on different nodes with a PDB of `maxUnavailable: 1`.
 | PgBouncer `reserve_pool_size` | 2 | `pooler.yaml` |
 | PgBouncer `max_db_connections` per database | 12 | `pooler.yaml` |
 | PgBouncer `max_client_conn` | 500 | `pooler.yaml` |
-| Tenant `connectionLimit`, for the database and for each of its two logins | 30 | `components/tenant-database` |
-| Certificate login `connectionLimit` | 13 | `components/tenant-database-certificate` |
+| Tenant `connectionLimit`, for the database and for each of its two app logins | 30 | `components/tenant-database` |
+| Certificate login `connectionLimit` | 12 | `components/tenant-database-certificate` |
+| Migration login `connectionLimit`, password or certificate | 2 | `components/tenant-database`, `components/tenant-database-certificate` |
 | Keycloak pool (`KC_DB_POOL_MAX_SIZE`) | 10 | `keycloak/statefulset.yaml` |
 | Keycloak owner `connectionLimit` | 12 | `keycloak/database.yaml` |
 | PostgreSQL `max_connections` | 175 | `cluster.yaml` |
@@ -104,11 +105,16 @@ chart's surge of one pod:
 | Migration Job | 1 | 1 | 1 |
 | Listeners of five API pods, only with `database.listen_url` | 5 | 5 | 5 |
 | Sum, limit 30 | 30 | 30 | 30 |
-| Of these with the certificate login, limit 13 | 0 | 7 | 13 |
+| Of these with the certificate login, limit 12 | 0 | 6 | 12 |
+| Of these with a migration login, limit 2 | 1 | 1 | 1 |
 
 A product without a worker runs `maintenance.enabled` instead. Its daily Job opens one direct
 connection, so that release needs at most 19, and 25 while it replaces a release with a worker.
 A release with both needs 31 and fails the check.
+
+The migration login has a limit of its own, so a Job that hangs cannot take connections of the
+processes beyond 2. The check also fails when the database has a migration login and the release does
+not use it.
 
 `lint/connection_budget.py` computes the sums from a rendered release and the
 built database component. The platform's lint runs it on the defaults. Run it on
@@ -276,8 +282,9 @@ that must be replaced.
 The initial `Cluster.spec.bootstrap.initdb` pair encodes the convention as the
 placeholder database `product`, owner `product_owner`, and overlay-owned
 `product-db-credentials` Secret. For every subsequent product, stamp
-[`components/tenant-database`](../components/tenant-database/README.md), which creates three `DatabaseRole`
-objects, one `Database` and the copy of the current login. Standalone `DatabaseRole` resources are CNPG's
+[`components/tenant-database`](../components/tenant-database/README.md), which creates the roles, one `Database`
+and the copies of the current logins. A role without login owns the database, and the logins of the
+processes cannot change tables. Standalone `DatabaseRole` resources are CNPG's
 GitOps-oriented role API; retain policies keep deleting a Kubernetes object from
 silently deleting a production role or database. Application migrations still
 own schemas and tables.
@@ -329,7 +336,7 @@ a restart.
 ## Password rotation
 
 CNPG generates the passwords of every product that `components/tenant-database` sets up. Each product has two
-logins that take turns. CNPG sets a new password for each about every 23 days, 7 days before the old one
+logins for its processes that take turns, and one for its migrations. CNPG sets a new password for each about every 23 days, 7 days before the old one
 expires, and Kyverno copies the login that was rotated into the product's namespace. No one writes these
 passwords into Git. The component's README has the schedule, the copy, how to rotate at once and the steps for
 offboarding.

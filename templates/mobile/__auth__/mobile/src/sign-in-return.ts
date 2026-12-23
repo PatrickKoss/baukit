@@ -8,11 +8,14 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
   useSegments,
 } from 'expo-router';
 {% endif %}
+import { keepRoute } from './kept-route';
 import {
+  claimShownLink,
   consumeOpenedLink,
   dropLinkOfEndedSession,
   endOpenedLink,
   getOpenedLink,
+  showOpenedLink,
   subscribeOpenedLink,
   type OpenedLink,
 } from './opened-link';
@@ -49,6 +52,17 @@ function phaseWithSession(phase: Phase, current: string, restoredOn: string | nu
 /** Android reports a missed link late, so it is older than a `returnTo`. */
 function isNewerLink(link: OpenedLink | null, linkBeforeReturnTo: OpenedLink | null): boolean {
   return link !== null && !link.missed && link !== linkBeforeReturnTo;
+}
+
+/** The route that the next sign-in opens. */
+function waitingRoute(
+  requested: AppRoute | null,
+  linkBeforeReturnTo: OpenedLink | null,
+): AppRoute | null {
+  const link = getOpenedLink();
+  const linkRoute = link?.route ?? null;
+  const route = isNewerLink(link, linkBeforeReturnTo) ? linkRoute : (requested ?? linkRoute);
+  return route === START_ROUTE ? null : route;
 }
 
 function startRoute(
@@ -118,7 +132,7 @@ function useNavigationDropsLink(
     before.current = { pathname, link };
     if (signedIn || onSignInScreen || pathname === START_ROUTE) return;
     if (link === null || !navigationIsSettled()) return;
-    if (link.route === pathname) consumeOpenedLink();
+    if (link.route === pathname) showOpenedLink();
     else if (isOlder || link.missed) endOpenedLink();
   }, [link, navigationIsSettled, onSignInScreen, pathname, signedIn]);
 }
@@ -132,6 +146,7 @@ export function useLinkForOneAccount(account: string | undefined): void {
   const lastAccount = useRef<string>(undefined);
   useEffect(() => {
     if (lastAccount.current !== undefined && lastAccount.current !== account) endOpenedLink();
+    if (account !== undefined) claimShownLink();
     lastAccount.current = account;
   }, [account]);
 }
@@ -163,6 +178,7 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
       if (requested !== pending.current) linkBeforeReturnTo.current = getOpenedLink();
       pending.current = requested;
       phase.current = phaseWithoutSession(phase.current, authReady);
+      if (authReady) keepRoute(waitingRoute(requested, linkBeforeReturnTo.current));
       return;
     }
     if (!navigationIsSettled()) return;

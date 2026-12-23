@@ -100,11 +100,21 @@ fn layout(root: &Path) -> (String, String) {
     (migrations, manifest.openapi.schema)
 }
 
-fn read_migrations(root: &Path, directory: &str, product: &mut Product) -> Result<()> {
+/// The path under `root` and the text of every migration of the product, in the order they run.
+///
+/// # Errors
+///
+/// Returns an error when a migration cannot be read.
+pub fn migrations(root: &Path) -> Result<Vec<(String, String)>> {
+    let (directory, _) = layout(root);
+    migrations_in(root, &directory)
+}
+
+fn migrations_in(root: &Path, directory: &str) -> Result<Vec<(String, String)>> {
     let path = root.join(directory);
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => {
             return Err(error).with_context(|| format!("failed to read {}", path.display()));
         }
@@ -114,14 +124,24 @@ fn read_migrations(root: &Path, directory: &str, product: &mut Product) -> Resul
         .collect::<io::Result<_>>()?;
     files.retain(|file| file.extension().is_some_and(|extension| extension == "sql"));
     files.sort();
+    files
+        .iter()
+        .map(|file| {
+            let text = fs::read_to_string(file)
+                .with_context(|| format!("failed to read {}", file.display()))?;
+            Ok((relative(root, file), text))
+        })
+        .collect()
+}
+
+fn read_migrations(root: &Path, directory: &str, product: &mut Product) -> Result<()> {
+    let files = migrations_in(root, directory)?;
     product.has_migrations = !files.is_empty();
-    for file in files {
-        let text = fs::read_to_string(&file)
-            .with_context(|| format!("failed to read {}", file.display()))?;
+    for (path, text) in files {
         product.keys.apply(&text);
         if let Err(error) = sql::apply(&mut product.schema, &text) {
             product.migration_problems.push(MigrationProblem {
-                path: relative(root, &file),
+                path,
                 message: error.to_string(),
             });
         }

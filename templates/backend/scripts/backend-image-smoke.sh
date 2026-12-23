@@ -5,7 +5,8 @@
 # Docker network and publishes no port. It removes its containers and its database, also on failure
 # or interrupt, and keeps the images and the build cache.
 # NAME=VALUE lines in backend/image-smoke.env reach both containers, for values the product needs to
-# start. @DATABASE_URL@ in a value becomes the URL of the fresh database. Redis starts when a value names
+# start. @DATABASE_URL@ in a value becomes the URL of the fresh database, with the owner's login for the
+# migrate image and a login without rights of its own for the api image. Redis starts when a value names
 # redis://127.0.0.1:6379. Usage: sh scripts/backend-image-smoke.sh POSTGRES_CONTAINER
 set -eu
 
@@ -17,6 +18,8 @@ env_prefix={{ context.app_env }}
 run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 run="$app-image-smoke-$run_id"
 database="image_smoke_$(printf '%s' "$run_id" | tr - _)"
+database_app="${database}_app"
+app_role={{ context.app_crate }}_app
 ready_attempts=240
 ops_port=9090
 work=$(mktemp -d)
@@ -35,7 +38,7 @@ cleanup() {
   trap '' HUP INT TERM
   in_own_session docker rm --force --volumes "$run-migrate" "$run-api" "$run-redis" >/dev/null 2>&1 || true
   on_server --command "DROP DATABASE IF EXISTS $database WITH (FORCE)" \
-    --command "DROP ROLE IF EXISTS $database" >/dev/null 2>&1 || true
+    --command "DROP ROLE IF EXISTS $database" --command "DROP ROLE IF EXISTS $database_app" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 cleanup_and_exit() {
@@ -172,24 +175,36 @@ start_backend() {
   stage=$1
   shift
   start "$stage" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-    --env-file "$work/env" "$@" "$(cat "$work/$stage.id")"
+    --env-file "$work/$stage.env" "$@" "$(cat "$work/$stage.id")"
 }
 
-create_database() {
-  password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
-  on_server <<SQL
-CREATE ROLE $database LOGIN PASSWORD '$password' NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS{% if context.postgres_owner_create_role %} CREATEROLE{% endif %};
-CREATE DATABASE $database OWNER $database;
-SQL
-  database_url=postgres://$database:$password@127.0.0.1:5432/$database
-  (umask 077 && : >"$work/env")
-  cat >"$work/env" <<ENV
+write_env() {
+  database_url=$2
+  (umask 077 && : >"$work/$1.env")
+  cat >"$work/$1.env" <<ENV
 ${env_prefix}__DATABASE__URL=$database_url
 ${env_prefix}__HTTP__BIND_ADDRESS=127.0.0.1
 ${env_prefix}__OPS__BIND_ADDRESS=127.0.0.1
 ${env_prefix}__OPS__PORT=$ops_port
 ENV
-  [ ! -f backend/image-smoke.env ] || sed "s|@DATABASE_URL@|$database_url|g" backend/image-smoke.env >>"$work/env"
+  [ ! -f backend/image-smoke.env ] || sed "s|@DATABASE_URL@|$database_url|g" backend/image-smoke.env >>"$work/$1.env"
+}
+
+# The tests on this server use $app_role too and may create it at the same moment. It stays, with the
+# password that they expect.
+create_database() {
+  password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+  on_server <<SQL
+DO \$\$ BEGIN
+  CREATE ROLE $app_role LOGIN PASSWORD 'app' NOSUPERUSER NOBYPASSRLS;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+END \$\$;
+CREATE ROLE $database_app LOGIN PASSWORD '$password' NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS NOCREATEROLE IN ROLE $app_role;
+CREATE ROLE $database LOGIN PASSWORD '$password' NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS{% if context.postgres_owner_create_role %} CREATEROLE{% endif %};
+CREATE DATABASE $database OWNER $database;
+SQL
+  write_env migrate "postgres://$database:$password@127.0.0.1:5432/$database"
+  write_env api "postgres://$database_app:$password@127.0.0.1:5432/$database"
 }
 
 has_stage() {
@@ -256,7 +271,7 @@ if ! has_stage api; then
   echo "backend image smoke: built $built; no api stage to start"
   exit 0
 fi
-if grep -q '=redis://127\.0\.0\.1:6379' "$work/env"; then
+if grep -q '=redis://127\.0\.0\.1:6379' "$work/api.env"; then
   start_redis
 fi
 set -- --detach

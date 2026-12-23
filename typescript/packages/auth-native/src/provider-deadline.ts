@@ -1,4 +1,4 @@
-import type { OidcError } from './oidc-errors.js';
+import type { OidcError } from '@baukit/api-runtime/oidc-error';
 
 /**
  * How long a provider may take to answer, body included. Generous, because a provider that rotated

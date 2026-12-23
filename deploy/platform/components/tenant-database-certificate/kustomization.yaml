@@ -1,9 +1,10 @@
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
-# A third login for components/tenant-database that proves itself with a client certificate, for the
-# processes that connect to PostgreSQL directly. Use it next to that component; see README.md.
+# Two more logins for components/tenant-database that prove themselves with a client certificate, one
+# for the processes that connect to PostgreSQL directly and one for the migrations. Use it next to that
+# component; see README.md.
 resources:
-  - role.yaml
+  - roles.yaml
   - credentials.yaml
 replacements:
   - source:
@@ -13,7 +14,7 @@ replacements:
     targets:
       - select:
           kind: DatabaseRole
-          name: product-direct
+          name: ^product-(migrate-)?direct$
         fieldPaths:
           - metadata.annotations.[baukit.dev/credentials-namespace]
       - select:
@@ -27,17 +28,35 @@ replacements:
     targets:
       - select:
           kind: DatabaseRole
-          name: product-direct
+          name: ^product-(migrate-)?direct$
         fieldPaths:
           - spec.inRoles.1
       - select:
           kind: DatabaseRole
-          name: product-direct
+          name: ^product-(migrate-)?direct$
         fieldPaths:
           - spec.name
         options:
           delimiter: _
           index: 0
+      - select:
+          kind: DatabaseRole
+          name: product-migrate-direct
+        fieldPaths:
+          - spec.inRoles.2
+        options:
+          delimiter: _
+          index: 0
+  - source:
+      kind: ConfigMap
+      name: baukit-tenant-database
+      fieldPath: data.appRole
+    targets:
+      - select:
+          kind: DatabaseRole
+          name: product-direct
+        fieldPaths:
+          - spec.inRoles.2
   - source:
       kind: ConfigMap
       name: baukit-tenant-database
@@ -45,23 +64,23 @@ replacements:
     targets:
       - select:
           kind: Role
-          name: product-direct-certificate
+          name: product-direct-certificates
         fieldPaths:
-          - rules.0.resourceNames.0
+          - rules.0.resourceNames.*
         options:
           delimiter: "-"
           index: 0
       - select:
           kind: Role
-          name: platform-db-product-direct
+          name: platform-db-product-certificates
         fieldPaths:
-          - rules.0.resourceNames.0
+          - rules.0.resourceNames.*
         options:
           delimiter: "-"
           index: 2
       - select:
           kind: RoleBinding
-          name: product-direct-certificate
+          name: product-direct-certificates
         fieldPaths:
           - roleRef.name
         options:
@@ -69,21 +88,21 @@ replacements:
           index: 0
       - select:
           kind: RoleBinding
-          name: platform-db-product-direct
+          name: platform-db-product-certificates
         fieldPaths:
           - roleRef.name
         options:
           delimiter: "-"
           index: 2
       - select:
-          name: ^product-direct.*$
+          name: ^product-((migrate-)?direct|direct-certificates)$
         fieldPaths:
           - metadata.name
         options:
           delimiter: "-"
           index: 0
       - select:
-          name: ^platform-db-product-direct$
+          name: ^platform-db-product-((migrate-)?direct|certificates)$
         fieldPaths:
           - metadata.name
         options:

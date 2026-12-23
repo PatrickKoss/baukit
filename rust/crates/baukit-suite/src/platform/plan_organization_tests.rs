@@ -201,7 +201,7 @@ async fn evict_organization_drops_only_that_org_cache_and_memberships() {
         }],
     );
 
-    plans.evict_organization(org_a).await.expect("evict");
+    plans.evict_organization(org_a, 2).await.expect("evict");
 
     assert_eq!(
         plans.store(
@@ -282,7 +282,7 @@ async fn refresh_rejects_mismatched_organization_id_or_product_id() {
 #[derive(Default)]
 struct RecordingPlan {
     evicted_members: Mutex<Vec<(Uuid, String)>>,
-    evicted_orgs: Mutex<Vec<Uuid>>,
+    evicted_orgs: Mutex<Vec<(Uuid, u64)>>,
     fail_org_evict: AtomicBool,
 }
 
@@ -305,11 +305,15 @@ impl AccountPlan for RecordingPlan {
             .expect("members")
             .push((organization_id, suite_subject.to_owned()));
     }
-    async fn evict_organization(&self, organization_id: Uuid) -> Result<(), PlanError> {
+    async fn evict_organization(
+        &self,
+        organization_id: Uuid,
+        revision: u64,
+    ) -> Result<(), PlanError> {
         self.evicted_orgs
             .lock()
             .expect("orgs")
-            .push(organization_id);
+            .push((organization_id, revision));
         if self.fail_org_evict.load(Ordering::SeqCst) {
             Err(PlanError::EntitlementsUnavailable)
         } else {
@@ -443,7 +447,7 @@ async fn membership_eviction_handler_evicts_on_seat_and_organization_events_and_
             now,
         })
     );
-    assert_eq!(*plan.evicted_orgs.lock().expect("orgs"), vec![org]);
+    assert_eq!(*plan.evicted_orgs.lock().expect("orgs"), vec![(org, 3)]);
 
     let mut context = EventContext::detached();
     handler

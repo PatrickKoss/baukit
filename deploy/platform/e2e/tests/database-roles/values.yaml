@@ -1,0 +1,44 @@
+# The echo app on a shared database. The migrate Job runs migrate.sh for release MIGRATION_RELEASE.
+fullnameOverride: roles-app
+product: e2e-roles
+deploymentEnvironment: local
+backing:
+  postgres:
+    mode: shared
+    shared:
+      directUrlSecretRef:
+        name: database-url
+    passwordSecretRef:
+      name: platform-db-e2e-roles-owner
+api:
+  image:
+    repository: localhost/baukit-e2e/echo
+    tag: local
+    pullPolicy: IfNotPresent
+  command:
+    - nginx
+    - -g
+    - daemon off;
+migration:
+  image:
+    repository: ghcr.io/cloudnative-pg/postgresql
+    tag: set-by-release-sh
+  command:
+    - bash
+    - -euc
+    - |
+      login=/etc/baukit/secrets/E2E_ROLES__DATABASE__CREDENTIALS
+      export PGHOST=postgres-cluster-rw.postgres PGDATABASE=e2e_roles PGSSLMODE=require
+      PGUSER=$(cat "${login}__USERNAME") PGPASSWORD=$(cat "${login}__PASSWORD") \
+        exec bash /migrate/migrate.sh "$MIGRATION_RELEASE" e2e_roles_app
+  volumes:
+    - name: migrate
+      configMap:
+        name: migrate
+  volumeMounts:
+    - name: migrate
+      mountPath: /migrate
+      readOnly: true
+networkPolicy:
+  dns:
+    k3sCompatible: true

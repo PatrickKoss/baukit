@@ -4,6 +4,10 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The README shows how the audit purge gets a database login of its own, so that the login of the API cannot delete entries.
+
 ## [0.51.4] - 2026-12-23
 
 ## [0.51.3] - 2026-12-20

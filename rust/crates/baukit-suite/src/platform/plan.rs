@@ -118,10 +118,12 @@ pub trait AccountPlan: Send + Sync + 'static {
     ) -> impl Future<Output = ()> + Send {
         async move {}
     }
-    /// Drops every cached membership and the cached grant of an organization.
+    /// Drops every cached membership of an organization, and its cached grant below `revision`, the
+    /// revision of the `organization.updated` event. A grant below it is not served again.
     fn evict_organization(
         &self,
         _organization_id: Uuid,
+        _revision: u64,
     ) -> impl Future<Output = Result<(), PlanError>> + Send {
         async move { Ok(()) }
     }
@@ -533,12 +535,12 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
     async fn free(
         &self,
         suite_subject: &str,
-        seen: Option<EntitlementSnapshot>,
+        seen: Option<StoredEntitlement>,
     ) -> Result<AccountEntitlement, PlanError> {
         let snapshot = EntitlementSnapshot::no_entitlements(
             suite_subject,
             &self.product_id,
-            seen.as_ref(),
+            seen.as_ref().map(|seen| &seen.snapshot),
             self.clock.now().as_second(),
         );
         self.cache
@@ -562,7 +564,7 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
     async fn refresh(&self, suite_subject: &str) -> Result<AccountEntitlement, PlanError> {
         let seen = self
             .cache
-            .retained(suite_subject, &self.product_id)
+            .stored(suite_subject, &self.product_id)
             .await
             .map_err(|_| PlanError::EntitlementsUnavailable)?;
         let claims = match self.source.claims(suite_subject, &self.product_id).await {
@@ -639,9 +641,17 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
             organizations.evict(organization_id, suite_subject);
         }
     }
-    async fn evict_organization(&self, organization_id: Uuid) -> Result<(), PlanError> {
+    async fn evict_organization(
+        &self,
+        organization_id: Uuid,
+        revision: u64,
+    ) -> Result<(), PlanError> {
         match &self.organizations {
-            Some(organizations) => organizations.evict_organization(organization_id).await,
+            Some(organizations) => {
+                organizations
+                    .evict_organization(organization_id, revision)
+                    .await
+            }
             None => Ok(()),
         }
     }

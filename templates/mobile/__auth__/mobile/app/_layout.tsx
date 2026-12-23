@@ -11,6 +11,7 @@ import { AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { useAccountGuard } from '../src/next-account';
+import { pageOfOneAccount } from '../src/page-of-one-account';
 import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
 import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
@@ -49,7 +50,7 @@ function AuthGate() {
   const accountConsent = useAccountConsent(
     signedIn || !auth.ready,
     profile?.id,
-    error !== undefined,
+    error !== undefined || auth.sessionUnavailable === true,
   );
   return (
     <AppShell
@@ -94,7 +95,7 @@ function AppNavigator({
       {profileError === undefined ? null : (
         <ProfileFailure error={profileError} onRetry={onRetryProfile} />
       )}
-      <Stack screenOptions={screenOptions}>
+      <Stack screenOptions={screenOptions} screenLayout={pageOfOneAccount}>
         <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="(auth)" options={groupOptions} />
         </Stack.Protected>

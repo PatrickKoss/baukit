@@ -6,7 +6,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 case "$2" in
   cnpg) part='.apiVersion | startswith("postgresql.cnpg.io/")' ;;
   access) part='.apiVersion | startswith("postgresql.cnpg.io/") | not' ;;
-  certificate-placeholder) part='.kind == "Secret" and (.metadata.name | endswith("-direct"))' ;;
+  certificate-placeholder) part='.kind == "Secret" and (.metadata.name | test("-cert-[ab]-direct$"))' ;;
   *) echo "unknown part: $2" >&2; exit 2 ;;
 esac
 kubectl kustomize "databases/$1" |

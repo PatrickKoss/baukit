@@ -1,5 +1,5 @@
 import { retryableOnce } from '@baukit/async';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import {
   assertAuthorizationSucceeded,
   signInPrompt,
@@ -27,7 +27,7 @@ export {
   type AppearanceState,
 } from './authorization-state.js';
 export type { AuthorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
-export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-errors.js';
+export * from '@baukit/api-runtime/oidc-error';
 export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 

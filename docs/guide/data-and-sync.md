@@ -55,6 +55,12 @@ unique key of a synced table without `owner_id`, unless
 [`data-inventory.global-keys`](check-settings.md#data-inventory) gives a reason. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in the
 `WHERE`.
 
+If clients compare `updated_at`, every update, upsert and tombstone must raise it above the row's old
+time, or a client with a pending edit skips the row. `now()` alone does not: the server's clock can go
+back. The statements below take `GREATEST(now(), <table>.updated_at + interval '1 millisecond')`.
+PostgreSQL stores microseconds, but a JavaScript `Date` keeps milliseconds, so a smaller step can look
+like the same time to the client.
+
 Never `DELETE` a syncable row. Set `deleted_at` and allocate a new revision. A hard delete drops
 the row from pulls, so clients that hold it keep it forever.
 
@@ -63,7 +69,8 @@ own match nothing:
 
 ```sql
 UPDATE product_records
-SET deleted_at = now(), updated_at = now(), revision = $1
+SET deleted_at = now(), revision = $1,
+    updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
 WHERE owner_id = $2 AND id = ANY($3) AND deleted_at IS NULL
 ```
 
@@ -81,7 +88,9 @@ Call `next_revision` inside the transaction that writes the row. From the
 let mut transaction = pool.begin().await?;
 let revision = baukit_sync::next_revision(&mut transaction, owner_id).await?;
 sqlx::query(
-    "UPDATE product_records SET revision = $1, updated_at = now() WHERE owner_id = $2 AND id = $3",
+    "UPDATE product_records
+     SET revision = $1, updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
+     WHERE owner_id = $2 AND id = $3",
 )
     .bind(revision)
     .bind(owner_id)
@@ -297,6 +306,11 @@ PostgreSQL fails over, the pull calls `SyncTrace::pull_failed` before the transa
 a trace build logs SyncPull `Abort`. A product that adds tables to the pull calls it on each query's
 error.
 
+### Settle a refused edit
+
+A client settles a refused (`superseded`) edit only together with the server's row, in one local
+transaction, also when it already has the revision of that row.
+
 ### Show status
 
 `SyncStatusStore` is the observable sync status. Call `setSyncing`, `setIdle`, `setFailure` and
@@ -350,9 +364,10 @@ helper, and `tests/adapter_vs_fake.rs` holds it equal to the reference schema.
 On the client side, `createSyncConformanceTests` from `@baukit/sync-client/conformance` returns
 plain async cases for any test runner. Your adapter supplies two isolated clients, a fake server, and the wire and
 local-storage callbacks. The cases cover replay, rollback, cursor paging, stale pulls over pending
-writes, a page pulled before an accepted push, a push whose answer was lost, dependency order and
-two-client convergence with a tombstone. Set the optional
-`fullResync` field once you purge tombstones, and extra cases cover the horizon and the reset.
+writes, a page pulled before an accepted push, a push whose answer was lost, refused edits of a pulled
+row, dependency order and two-client convergence with a tombstone. Set the optional
+`fullResync` field once you purge tombstones, and extra cases cover the horizon, the reset and a resync with an
+unresolved refused edit.
 The [conformance section](../../typescript/packages/sync-client/README.md#conformance-harness)
 lists every callback. `traceSyncConformance` wraps the adapter, so that every case writes a trace for the
 TLA+ model [ClientSync](../../models/ClientSync/README.md).

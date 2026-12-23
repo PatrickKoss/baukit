@@ -221,6 +221,11 @@ attempt. A store error does not stop the runner. It backs off up to 30 s and rep
 stop it either. A panic while claiming does, and the supervisor then ends the process. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
 query with `LIMIT 0` and so catches a missing or incompatible table.
 
+Every store operation ends after 35 s without an answer, a cleanup batch after 5 minutes, so a dropped connection does
+not stop the runner. An enqueue that ends this way can have stored its job. Set an idempotency key and repeat the call. A
+loop of your own needs such a limit too. The [baukit-runtime README](../../rust/crates/baukit-runtime/README.md#limits-for-database-waits)
+has the helper and the limits of all background work.
+
 The generated product reads these settings from the `worker` section of its config. The defaults
 and checks live in `ProductConfig` in `backend/crates/<app>-bin/src/lib.rs`:
 
@@ -233,7 +238,7 @@ and checks live in `ProductConfig` in `backend/crates/<app>-bin/src/lib.rs`:
 
 Keep `worker.concurrency` below `database.max_connections` of the worker. A handler can hold a
 connection for its whole run, and the runner needs one to renew the leases. Without it every lease
-expires, and the jobs run again. An enqueue listener on the same pool takes one more. On a shared
+expires, and the jobs run again. An enqueue listener opens one more connection outside the pool. On a shared
 cluster the chart gives a worker with a direct connection a pool of 5.
 
 Set them with environment variables, for example `MY_PRODUCT__WORKER__CONCURRENCY=10`. The
@@ -488,7 +493,7 @@ and `BAUKIT_TRACE_WORKER_2_ID`), and mounts `BAUKIT_TRACE_HOST_DIR` (default `./
 forwarding, because busybox `nc` needs `-e` for it, which starts a program per connection and which Falco
 reports as remote code execution. A JobLease event that changed a row goes into the
 `baukit_trace_events` table in the same transaction as the change, so a process killed after a commit
-still leaves its line. The table exists only in trace builds, which create it on first use; no migration
+still leaves its line. The table exists only in trace builds, whose `migrate` binary creates it; no migration
 adds it. `trace-export` writes it to `database.ndjson` in the trace directory, and the files hold only
 the events that changed no row. A web product with auth runs the same check after its Playwright stack
 specs: `E2E_TRACE_DIR` turns on the global teardown that runs `trace-export` and then
@@ -584,11 +589,12 @@ The exit status names the result, and the last line repeats it as `result=`:
 | 4 | collect rejected a trace | collect rejected any trace but the expected one |
 | 5 | not used | the scenario passed and collect accepted every trace |
 
-Each revert has one event its model rejects first:
+Each revert has the event its model rejects first. In `f05` the resumed process either renews its lost
+lease or completes the job first, whichever is due:
 
 | Revert | Model | Event |
 |---|---|---|
-| `joblease-attempt` | JobLease | `Complete` |
+| `joblease-attempt` | JobLease | `Extend` or `Complete` |
 | `bff-inline-refresh` | BffSessionFamily | `BackOff` |
 | `erasure-any-not-found` | ErasureSaga | `Inline` |
 | `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |

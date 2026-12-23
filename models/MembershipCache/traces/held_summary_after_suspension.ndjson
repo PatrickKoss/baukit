@@ -1,0 +1,7 @@
+{"v":1,"model":"MembershipCache","seq":1,"clock":1,"node":"r1","event":"StartSummary","args":{"replica":"r1"},"state":{"rev":1}}
+{"v":1,"model":"MembershipCache","seq":2,"clock":2,"node":"hub","event":"ChangeOrganization","args":{},"state":{"rev":2}}
+{"v":1,"model":"MembershipCache","seq":3,"clock":3,"node":"r2","event":"DeliverOrganization","args":{"replica":"r2","rev":2},"state":{"row":2}}
+{"v":1,"model":"MembershipCache","seq":4,"clock":4,"node":"r1","event":"FinishSummary","args":{"replica":"r1"},"state":{"rev":0,"row":2}}
+{"v":1,"model":"MembershipCache","seq":5,"clock":5,"node":"r1","event":"StartSummary","args":{"replica":"r1"},"state":{"rev":2}}
+{"v":1,"model":"MembershipCache","seq":6,"clock":6,"node":"r1","event":"FinishSummary","args":{"replica":"r1"},"state":{"rev":2,"row":2}}
+{"v":1,"model":"MembershipCache","seq":7,"clock":7,"node":"r2","event":"CachedSummary","args":{"replica":"r2"},"state":{"rev":2}}

@@ -2,6 +2,7 @@ import { useAsyncData } from '@baukit/async/react';
 import {
   createContext,
   createElement,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -22,6 +23,7 @@ import type {
   SuiteAppsNotice,
   SuiteConnectedAppsSnapshot,
   SuiteConnectedAppsStore,
+  SuiteOperationResult,
 } from './connected-store.js';
 import { SuiteLinkedFlow, type SuiteLinkedState } from './linked-flow.js';
 import type { SuiteRuntime } from './runtime.js';
@@ -60,9 +62,30 @@ function useLatest<T>(value: T): RefObject<T> {
 }
 
 export interface ConnectedAppsModel
-  extends
-    SuiteConnectedAppsSnapshot,
-    Pick<SuiteConnectedAppsStore, 'load' | 'connect' | 'run' | 'clearError'> {}
+  extends SuiteConnectedAppsSnapshot, Pick<SuiteConnectedAppsStore, 'load' | 'run' | 'clearError'> {
+  /** Leaving the screen drops a connect whose sign-in has not opened. */
+  readonly connect: (peerApp: string) => Promise<SuiteOperationResult>;
+}
+
+/** Drops the connect that this screen prepares when the screen unmounts or loses the focus. */
+function useConnectWhileShown(
+  store: SuiteConnectedAppsStore,
+  focused: boolean,
+): ConnectedAppsModel['connect'] {
+  const visit = useRef<AbortController>(null);
+  useLayoutEffect(() => {
+    if (!focused) return;
+    const current = new AbortController();
+    visit.current = current;
+    return () => {
+      current.abort();
+    };
+  }, [focused, store]);
+  return useCallback(
+    (peerApp) => store.connect(peerApp, { signal: visit.current?.signal }),
+    [store],
+  );
+}
 
 /**
  * Loads the connected apps on mount. The actions never reject: read `error` and `notice`, which are
@@ -74,9 +97,14 @@ export function useConnectedApps(
     readonly noticeToken?: string | undefined;
     /** Runs once per success, for a screen reader announcement. */
     readonly onAnnounce?: ((notice: SuiteAppsNotice) => void) | undefined;
+    /**
+     * Whether the screen has the focus. Pass it when the navigation library keeps the screen mounted
+     * behind another one, as `useIsFocused` of Expo Router reports it. Defaults to `true`.
+     */
+    readonly focused?: boolean | undefined;
   } = {},
 ): ConnectedAppsModel {
-  const { noticeToken, onAnnounce } = options;
+  const { noticeToken, onAnnounce, focused = true } = options;
   const { store } = useSuiteRuntime();
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   useAsyncData(store.load);
@@ -89,7 +117,8 @@ export function useConnectedApps(
     if (announcement !== null) onAnnounce(announcement);
   }, [store, snapshot.notice, onAnnounce]);
   useEffect(() => store.showResult(), [store]);
-  const { load, connect, run, clearError } = store;
+  const connect = useConnectWhileShown(store, focused);
+  const { load, run, clearError } = store;
   return { ...snapshot, load, connect, run, clearError };
 }
 
@@ -136,6 +165,7 @@ export function useSuiteAuthorize(
   const [switching, setSwitching] = useState<{
     readonly flow: SuiteAuthorizeFlow;
     readonly runtime: SuiteRuntime;
+    readonly query: string;
   }>();
 
   const next = useMemo(
@@ -156,15 +186,13 @@ export function useSuiteAuthorize(
     }),
     [runtime, query, signedIn, auth, attempt],
   );
-  const switched = signedIn && switching?.runtime !== runtime;
-  if (switched && switching !== undefined) {
-    setSwitching(undefined);
-  }
+  const isSwitching = switching?.query === query && !(signedIn && switching.runtime !== runtime);
+  if (switching !== undefined && !isSwitching) setSwitching(undefined);
   const [shown, setShown] = useState(next);
   const sessionEnded = !signedIn && shown.query === query && shown.attempt === attempt;
   const current = sessionEnded && shown.flow.outlivesSession() ? shown : next;
   if (shown !== current) setShown(current);
-  const flow = switching === undefined || switched ? current.flow : switching.flow;
+  const flow = isSwitching ? switching.flow : current.flow;
 
   useEffect(() => {
     if (!restoring) flow.start();
@@ -182,7 +210,7 @@ export function useSuiteAuthorize(
     approve: flow.approve,
     deny: flow.deny,
     switchAccount: () => {
-      setSwitching({ flow, runtime });
+      setSwitching({ flow, runtime, query });
       return flow.switchAccount();
     },
     retry: () => {
@@ -199,7 +227,12 @@ export interface SuiteLinkedModel {
   readonly retry: () => void;
 }
 
-/** Completes the link of the callback URL, which it reads once and removes from the history. */
+const connectionOf = (url: string): string | null => new URL(url).searchParams.get('state');
+
+/**
+ * Completes the link of the callback URL and removes it from the history. A router can keep the page
+ * open for the callback of the next connection, which then replaces the last one.
+ */
 export function useSuiteLinked(
   options: SuiteSignInState & {
     /** `location.href` on web, `suiteLinkedUrl` with the route parameters on native. */
@@ -211,7 +244,9 @@ export function useSuiteLinked(
 ): SuiteLinkedModel {
   const { restoring, signedIn } = options;
   const runtime = useSuiteRuntime();
-  const [url] = useState(options.url);
+  const [url, setUrl] = useState(options.url);
+  const connection = connectionOf(options.url);
+  if (connection !== null && connection !== connectionOf(url)) setUrl(options.url);
   const latest = useLatest(options);
   const [attempt, setAttempt] = useState(0);
   const { flow } = useMemo(

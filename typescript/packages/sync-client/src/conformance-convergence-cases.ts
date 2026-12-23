@@ -1,4 +1,4 @@
-import type { SyncConformanceTestCase } from './conformance.js';
+import type { SyncConformanceChange, SyncConformanceTestCase } from './conformance.js';
 import type { SyncConformanceKit, SyncConformanceTypes } from './conformance-kit.js';
 import {
   assert,
@@ -15,6 +15,7 @@ export function convergenceCases<T extends SyncConformanceTypes>(
   const { adapter, inScenario, assertPendingState, push, pullAll } = kit;
   return [
     ...lateAnswerCases(kit),
+    ...refusedEditCases(kit),
     {
       name: 'pushes referenced records before dependent records',
       run: () =>
@@ -109,5 +110,66 @@ function lateAnswerCases<T extends SyncConformanceTypes>(
           );
         }),
     },
+  ];
+}
+
+function refusedEditCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+): SyncConformanceTestCase[] {
+  const { adapter, inScenario, assertPendingState, push, pullAll } = kit;
+  const seeded = change('seed-refused', 'refused', 20, 'server');
+
+  const refusedEdit = (
+    name: string,
+    edit: SyncConformanceChange,
+    otherWrite?: SyncConformanceChange,
+  ): SyncConformanceTestCase => ({
+    name,
+    run: () =>
+      inScenario(async ({ clientA, clientB, server }) => {
+        await adapter.server.seed(server, seeded);
+        await pullAll(clientA, server);
+        await adapter.outbox.enqueue(clientA, edit);
+        if (otherWrite !== undefined) {
+          await pullAll(clientB, server);
+          await adapter.outbox.enqueue(clientB, otherWrite);
+          await push(clientB, server);
+          await pullAll(clientA, server);
+        }
+
+        await push(clientA, server);
+        await assertPendingState(clientA, 0);
+        await pullAll(clientA, server);
+
+        assert(
+          sameRows(await adapter.local.snapshot(clientA), await adapter.server.snapshot(server)),
+          'the client settled a refused edit without taking the row of the server',
+        );
+      }),
+  });
+
+  return [
+    refusedEdit(
+      'a refused edit from a clock behind the pulled row gives way to that row',
+      change('change-refused', 'refused', 10, 'local'),
+    ),
+    refusedEdit(
+      'a refused deletion from a clock behind the pulled row brings that row back',
+      tombstone('change-refused', 'refused', 10),
+    ),
+    refusedEdit(
+      'a refused edit gives way to a newer row pulled before the push',
+      change('change-refused', 'refused', 30, 'local'),
+      change('change-newer', 'refused', 40, 'other device'),
+    ),
+    refusedEdit(
+      'a refused edit gives way to a tombstone pulled before the push',
+      change('change-refused', 'refused', 30, 'local'),
+      tombstone('change-newer', 'refused', 40),
+    ),
+    refusedEdit(
+      'a refused edit takes the server row at the revision the client already has',
+      change('change-refused', 'refused', seeded.logicalTime, 'local'),
+    ),
   ];
 }

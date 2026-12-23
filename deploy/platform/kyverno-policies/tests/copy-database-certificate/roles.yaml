@@ -49,3 +49,17 @@ status:
   clientCertificate:
     secretName: stray-direct-client-cert
     expiration: '2027-01-20T06:00:00Z'
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: web-migrate-direct
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: shop
+spec:
+  name: wm
+status:
+  clientCertificate:
+    secretName: web-migrate-direct-client-cert
+    expiration: '2027-01-20T06:00:00Z'

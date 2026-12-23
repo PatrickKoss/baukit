@@ -18,7 +18,9 @@ it('rejects missing and malformed scheduling claims without exposing token text'
     'header.invalid.signature',
     `header.${btoa('{"sub":false,"exp":30}')}.signature`,
   ])
-    expect(() => tokenTiming(value)).toThrow('OIDC token endpoint returned an invalid response.');
+    expect(() => tokenTiming(value)).toThrow(
+      'The sign-in service returned an invalid token response.',
+    );
 });
 
 describe('Clerk native contract', () => {

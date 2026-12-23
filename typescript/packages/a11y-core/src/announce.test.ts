@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const platform = { OS: 'web' as string };
 const announceForAccessibility = vi.fn<(message: string) => void>();
+const announceForAccessibilityWithOptions =
+  vi.fn<(message: string, options: { queue?: boolean }) => void>();
 
 vi.mock('react-native', () => ({
   get Platform() {
@@ -11,6 +13,9 @@ vi.mock('react-native', () => ({
   AccessibilityInfo: {
     announceForAccessibility: (message: string) => {
       announceForAccessibility(message);
+    },
+    announceForAccessibilityWithOptions: (message: string, options: { queue?: boolean }) => {
+      announceForAccessibilityWithOptions(message, options);
     },
   },
 }));
@@ -23,18 +28,33 @@ function region(id: string = DEFAULT_LIVE_REGION_ID): HTMLElement | null {
 
 afterEach(() => {
   announceForAccessibility.mockReset();
+  announceForAccessibilityWithOptions.mockReset();
   platform.OS = 'web';
   document.body.innerHTML = '';
 });
 
 describe('announce on native', () => {
-  it.each(['ios', 'android'])('uses the platform accessibility API on %s', (os) => {
+  it.each(['ios', 'android'])('queues every message on %s', (os) => {
+    platform.OS = os;
+
+    announce('  First  ');
+    announce('Second');
+
+    expect(announceForAccessibilityWithOptions.mock.calls).toEqual([
+      ['First', { queue: true }],
+      ['Second', { queue: true }],
+    ]);
+    expect(announceForAccessibility).not.toHaveBeenCalled();
+    expect(region()).toBeNull();
+  });
+
+  it.each(['ios', 'android'])('does not queue an assertive message on %s', (os) => {
     platform.OS = os;
 
     announce('  Set saved  ', { assertive: true });
 
     expect(announceForAccessibility).toHaveBeenCalledWith('Set saved');
-    expect(region()).toBeNull();
+    expect(announceForAccessibilityWithOptions).not.toHaveBeenCalled();
   });
 
   it('drops a blank message', () => {
@@ -43,15 +63,19 @@ describe('announce on native', () => {
     announce('   ');
 
     expect(announceForAccessibility).not.toHaveBeenCalled();
+    expect(announceForAccessibilityWithOptions).not.toHaveBeenCalled();
   });
 });
 
 describe('announce on React Native Web', () => {
-  it('writes into the live region instead of the native API', () => {
+  it('writes into the live region instead of the native API', async () => {
     announce('  Import complete  ', { assertive: true, liveRegionId: 'product-announcer' });
 
     expect(announceForAccessibility).not.toHaveBeenCalled();
-    expect(region('product-announcer')?.textContent).toBe('Import complete');
+    expect(announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(region('product-announcer')?.textContent).toBe('Import complete');
+    });
     expect(region('product-announcer')?.getAttribute('aria-live')).toBe('assertive');
   });
 });

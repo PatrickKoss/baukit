@@ -9,7 +9,7 @@ spec:
   - apiVersion: postgresql.cnpg.io/v1
     kind: DatabaseRole
     metadata:
-      name: shop-owner-b
+      name: shop-app-b
       namespace: postgres
       annotations:
         baukit.dev/credentials-namespace: shop
@@ -31,7 +31,7 @@ spec:
   - apiVersion: postgresql.cnpg.io/v1
     kind: DatabaseRole
     metadata:
-      name: late-owner-b
+      name: late-app-b
       namespace: postgres
       annotations:
         baukit.dev/credentials-namespace: late
@@ -42,7 +42,7 @@ spec:
   - apiVersion: postgresql.cnpg.io/v1
     kind: DatabaseRole
     metadata:
-      name: fresh-owner-b
+      name: fresh-app-b
       namespace: postgres
       annotations:
         baukit.dev/credentials-namespace: fresh
@@ -53,7 +53,7 @@ spec:
   - apiVersion: postgresql.cnpg.io/v1
     kind: DatabaseRole
     metadata:
-      name: stray-owner-b
+      name: stray-app-b
       namespace: postgres
     status:
       password:
@@ -62,7 +62,7 @@ spec:
   - apiVersion: postgresql.cnpg.io/v1
     kind: DatabaseRole
     metadata:
-      name: torn-owner-b
+      name: torn-app-b
       namespace: postgres
       annotations:
         baukit.dev/credentials-namespace: news
@@ -73,7 +73,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: shop-owner-a-password
+      name: shop-app-a-password
       namespace: postgres
       resourceVersion: '41'
     type: kubernetes.io/basic-auth
@@ -84,7 +84,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: shop-owner-b-password
+      name: shop-app-b-password
       namespace: postgres
       resourceVersion: '42'
     type: kubernetes.io/basic-auth
@@ -117,7 +117,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: late-owner-a-password
+      name: late-app-a-password
       namespace: postgres
       resourceVersion: '61'
     type: kubernetes.io/basic-auth
@@ -128,7 +128,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: late-owner-b-password
+      name: late-app-b-password
       namespace: postgres
       resourceVersion: '62'
     type: kubernetes.io/basic-auth
@@ -139,7 +139,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: fresh-owner-a-password
+      name: fresh-app-a-password
       namespace: postgres
       resourceVersion: '71'
     type: kubernetes.io/basic-auth
@@ -150,7 +150,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: fresh-owner-b-password
+      name: fresh-app-b-password
       namespace: postgres
       resourceVersion: '72'
     type: kubernetes.io/basic-auth
@@ -161,7 +161,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: stray-owner-a-password
+      name: stray-app-a-password
       namespace: postgres
       resourceVersion: '81'
     type: kubernetes.io/basic-auth
@@ -172,7 +172,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: stray-owner-b-password
+      name: stray-app-b-password
       namespace: postgres
       resourceVersion: '82'
     type: kubernetes.io/basic-auth
@@ -183,7 +183,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: torn-owner-a-password
+      name: torn-app-a-password
       namespace: postgres
       resourceVersion: '91'
     type: kubernetes.io/basic-auth
@@ -194,11 +194,33 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: torn-owner-b-password
+      name: torn-app-b-password
       namespace: postgres
       resourceVersion: '92'
     type: kubernetes.io/basic-auth
     data:
       username: dGI=
       password: dGIy
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: shop-migrate-password
+      namespace: postgres
+      resourceVersion: '102'
+    type: kubernetes.io/basic-auth
+    data:
+      username: c20=
+      password: c20y
+      pgpass: YWxs
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: late-migrate-password
+      namespace: postgres
+      resourceVersion: '112'
+    type: kubernetes.io/basic-auth
+    data:
+      username: bG0=
+      password: bG0y
       pgpass: YWxs

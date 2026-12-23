@@ -1,35 +1,34 @@
-import type { AuthorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
+import { isRecord } from '@baukit/type-guards';
 
-export type OidcErrorCode =
-  | 'authorization_failed'
-  | 'callback_state_mismatch'
-  | 'discovery_failed'
-  | 'invalid_discovery_document'
-  | 'invalid_token_response'
-  | 'invalid_userinfo_response'
-  | 'issuer_mismatch'
-  | 'pkce_verifier_missing'
-  | 'refresh_failed'
-  | 'storage_failed'
-  | 'token_exchange_failed'
-  | 'userinfo_failed';
+import type { AuthorizationFailureReason } from './authorization-failure.js';
 
 const SAFE_ERROR_MESSAGES = {
   authorization_failed: 'OIDC authorization failed.',
   callback_state_mismatch: 'OIDC callback state did not match the login transaction.',
   discovery_failed: 'OIDC provider discovery failed.',
   invalid_discovery_document: 'OIDC provider returned invalid discovery metadata.',
-  invalid_token_response: 'OIDC token endpoint returned an invalid response.',
+  invalid_token_response: 'The sign-in service returned an invalid token response.',
   invalid_userinfo_response: 'OIDC UserInfo endpoint returned an invalid response.',
   issuer_mismatch: 'OIDC provider issuer did not match the configured issuer.',
+  logout_failed: 'Sign-out failed.',
   pkce_verifier_missing: 'OIDC login did not produce a PKCE verifier.',
   refresh_failed: 'OIDC token refresh failed.',
   storage_failed: 'Secure authentication storage failed.',
   token_exchange_failed: 'OIDC token exchange failed.',
   userinfo_failed: 'OIDC UserInfo request failed.',
-} as const satisfies Record<OidcErrorCode, string>;
+} as const;
 
-/** An authentication failure whose message is safe to display or log. */
+const UNKNOWN_FAILURE = 'OIDC login failed.';
+
+/** `logout_failed` comes only from the browser clients, the UserInfo, PKCE and storage codes only from the native ones. */
+export type OidcErrorCode = keyof typeof SAFE_ERROR_MESSAGES;
+
+/**
+ * An authentication failure whose message is safe to display or log.
+ *
+ * `instanceof` compares the shape, so it also accepts an error of another installed copy of this
+ * package.
+ */
 export class OidcError extends Error {
   public readonly code: OidcErrorCode;
   public readonly status: number | undefined;
@@ -53,9 +52,21 @@ export class OidcError extends Error {
     this.retryable = options.retryable ?? false;
     this.reason = options.reason;
   }
+
+  public static override [Symbol.hasInstance](value: unknown): value is OidcError {
+    return (
+      isRecord(value) &&
+      value['name'] === 'OidcError' &&
+      typeof value['code'] === 'string' &&
+      typeof value['retryable'] === 'boolean'
+    );
+  }
 }
 
 /** Returns an allowlisted message without reflecting untrusted error content. */
 export function safeAuthErrorMessage(cause: unknown): string {
-  return cause instanceof OidcError ? SAFE_ERROR_MESSAGES[cause.code] : 'OIDC login failed.';
+  if (!(cause instanceof OidcError)) return UNKNOWN_FAILURE;
+  return Object.hasOwn(SAFE_ERROR_MESSAGES, cause.code)
+    ? SAFE_ERROR_MESSAGES[cause.code]
+    : UNKNOWN_FAILURE;
 }
