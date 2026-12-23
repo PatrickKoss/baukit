@@ -133,7 +133,7 @@ When updating QA files generated before this template version, replace `field` a
 
 | Spec                 | What it proves                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, on any route, overlay, or route state, in dark and in light                        |
+| `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, and no text of unknown contrast, on any screen, in dark and in light               |
 | `qa-smoke`           | Every static page opens without an axe violation in dark or light, an uncaught exception or a console error                          |
 | `qa-keyboard`        | Modal focus entry, Tab containment, Escape, focus restoration, no tab stop on inert or hidden content, a distinct visible focus ring |
 | `qa-overlay-dismiss` | Every overlay closes without committing, by Escape, by its dismiss control, and by an outside click when one is configured           |
