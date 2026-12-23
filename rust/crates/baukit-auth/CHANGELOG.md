@@ -8,6 +8,10 @@ All notable changes to `baukit-auth` are documented here.
 
 - `tests/adapter_vs_fake.rs` holds `InMemoryApiTokenStore` equal to `PostgresApiTokenStore` with an active token limit on generated command streams.
 
+### Fixed
+
+- A refused `POST /auth/session/refresh` answers `401` without a `Set-Cookie`. Before, it deleted the cookie, and a late refusal of an old session could delete the cookie of a sign-in that finished in another tab meanwhile. `POST /auth/session/logout` still deletes the cookie.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

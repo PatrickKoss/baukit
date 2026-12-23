@@ -614,6 +614,15 @@ After the bump, run the steps that release branches often miss before you start 
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+61. Apps with a browser session (`BrowserSessionClient` and the `/auth/session` routes): a refused refresh keeps the
+    cookie, and the client has the cookie deleted after an account deletion.
+    - `POST /auth/session/refresh` answers `401` without a `Set-Cookie`. Remove the assertion from a test that expects
+      `Max-Age=0` there. `POST /auth/session/logout` still deletes the cookie.
+    - `clearSession({ reason: 'profile_erased' })` sends one more `POST /auth/session/logout` in the background. Let a
+      fetch double that fails on an unknown request answer it with `204`.
+    - The template calls only `clearSession` after a deletion, so there is nothing to copy. If your app also calls the
+      logout route itself to remove the cookie, drop that call. Keep a `logout()` that opens the sign-out page of the
+      provider, because `clearSession` does not open it.
 
 ## Upgrading to 0.51.4
 
