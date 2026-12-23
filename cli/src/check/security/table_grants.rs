@@ -36,7 +36,7 @@ const GUARDED: [Guarded; 4] = [
     Guarded {
         table: "baukit_audit_entries",
         refused: &["UPDATE", "TRUNCATE"],
-        keep: " and, for the audit purge, `GRANT UPDATE (payload)` on it",
+        keep: " and, for the audit purge, grant `UPDATE (payload)`",
     },
     Guarded {
         table: "baukit_audit_heads",
@@ -165,7 +165,7 @@ impl Grants {
                     NAME,
                     path.as_str(),
                     format!(
-                        "the login `{role}` gets {held} on `{table}`, whose rows only the owner of the tables may change this way; add `REVOKE {held} ON {table} FROM {role};` to a migration{}",
+                        "the login `{role}` gets {held} on `{table}`, whose rows only the owner of the tables may change this way; revoke {held} on it in a migration{}",
                         guarded.keep
                     ),
                 ))
@@ -312,9 +312,9 @@ mod tests {
         assert_revokes(
             &[AUDIT, EVERY_TABLE],
             &[
-                "REVOKE INSERT, UPDATE, DELETE ON _sqlx_migrations FROM shop_app;",
-                "REVOKE UPDATE ON baukit_audit_entries FROM shop_app;",
-                "REVOKE DELETE ON baukit_audit_heads FROM shop_app;",
+                "`shop_app` gets INSERT, UPDATE, DELETE on `_sqlx_migrations`",
+                "`shop_app` gets UPDATE on `baukit_audit_entries`",
+                "`shop_app` gets DELETE on `baukit_audit_heads`",
             ],
         )?;
         assert_revokes(&[AUDIT, EVERY_TABLE, REVOKES], &[])
@@ -326,7 +326,7 @@ mod tests {
         let messages = messages(&[AUDIT, EVERY_TABLE, REVOKES, consent])?;
         assert_eq!(messages.len(), 1, "{messages:?}");
         assert!(messages[0].contains("3.sql"), "{messages:?}");
-        assert!(messages[0].contains("REVOKE UPDATE ON consent_records FROM shop_app;"));
+        assert!(messages[0].contains("`shop_app` gets UPDATE on `consent_records`"));
         assert_revokes(
             &[
                 AUDIT,
@@ -356,7 +356,7 @@ mod tests {
         assert_revokes(
             &["GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO shop_app, \"shop_jobs\" WITH GRANT OPTION;
                REVOKE ALL ON TABLE _sqlx_migrations FROM shop_app CASCADE;"],
-            &["REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON _sqlx_migrations FROM shop_jobs;"],
+            &["`shop_jobs` gets INSERT, UPDATE, DELETE, TRUNCATE on `_sqlx_migrations`"],
         )
     }
 
@@ -369,7 +369,7 @@ mod tests {
                 END IF;
                 EXECUTE 'GRANT INSERT ON ALL TABLES IN SCHEMA public TO shop_app';
             END $$;"],
-            &["REVOKE INSERT, DELETE ON _sqlx_migrations FROM shop_app;"],
+            &["`shop_app` gets INSERT, DELETE on `_sqlx_migrations`"],
         )
     }
 

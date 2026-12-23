@@ -75,7 +75,8 @@ async fn the_purge_fails_and_names_a_broken_audit_chain() -> Result<(), Box<dyn 
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL verification"]
 async fn the_purge_fails_and_names_a_missing_right() -> Result<(), Box<dyn Error>> {
-    let (output, text) = purge_after("REVOKE DELETE ON job_outbox FROM {{ context.app_crate }}_app").await?;
+    let revoke = "REVOKE DELETE ON job_outbox FROM {{ context.app_crate }}_app";
+    let (output, text) = purge_after(revoke).await?;
 
     assert!(!output.status.success(), "{text}");
     assert!(
