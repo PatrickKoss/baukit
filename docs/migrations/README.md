@@ -125,6 +125,22 @@ crates and packages your product uses.
     `AppShell` puts into its context without `accountConsent`. An own screen that shows the choice reads `consent`
     from `useAnalyticsConsent()`, not `preferences.analyticsConsent`. Products that pass `accountConsent` to
     `AppShell` behave as before.
+17. Products with background loops of their own that query PostgreSQL: give each query a limit with
+    `baukit_core::answer_limit`. Without one, a loop whose connection the network dropped waits until the process
+    restarts. The [baukit-core README](../../rust/crates/baukit-core/README.md#limits-for-database-waits) shows the
+    calls. Handlers that run as jobs have the timeout of the job and need nothing. Neither do the loops of the baukit
+    crates, and there is no setting. To find your loops:
+
+    ```sh
+    git grep -nE 'supervised_loop|tokio::spawn|tasks\.spawn' -- 'backend/*.rs' ':!*/tests/*'
+    ```
+
+    Platform backends without sign-in: copy the three methods `unreported`, `mark_reported` and
+    `purge_reported_before` in `backend/crates/<app>-postgres/src/platform.rs` from a fresh render, and the
+    `baukit-core` line in the `Cargo.toml` of that crate.
+    `spawn_enqueue_listener` now opens its connection outside the pool you pass. Count one connection more for the
+    process, and one place less for that pool. If you call `baukit_trace::database::TraceTx::begin`, pass a connection
+    instead of the pool.
 
 ## Upgrading to 0.51.4
 
