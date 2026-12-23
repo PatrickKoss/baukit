@@ -116,7 +116,9 @@ Write(p) ==
         refused == Design # "unfenced" /\ erased /\ cache = None
     IN  IF refused THEN UNCHANGED <<cache, rowAt, newest>>
         ELSE /\ cache' = row
-             /\ rowAt' = IF row = got THEN call[p].at ELSE rowAt
+             /\ rowAt' = IF row # got THEN rowAt
+                         ELSE IF row = cache THEN Max(rowAt, call[p].at)
+                         ELSE call[p].at
              /\ newest' = [newest EXCEPT ![got.tier] = Max(@, call[p].at)]
 
 HubChange(t) ==

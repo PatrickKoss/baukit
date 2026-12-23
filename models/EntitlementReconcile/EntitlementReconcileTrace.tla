@@ -16,10 +16,10 @@ TraceSchema ==
      Erase |-> [args |-> {}, state |-> {}],
      Tick |-> [args |-> {}, state |-> {"now"}],
      CachedRead |-> [args |-> {"request"}, state |-> Row],
-     Pull |-> [args |-> {"request", "clock"}, state |-> Row],
+     Pull |-> [args |-> {"request", "clock"}, state |-> {"tier"}, optional |-> {"rev"}],
      Store |-> [args |-> {"request"}, state |-> Row],
      Abandon |-> [args |-> {"request"}, state |-> {}],
-     Prepare |-> [args |-> {"delivery", "event", "clock"}, state |-> Row],
+     Prepare |-> [args |-> {"delivery", "event", "clock"}, state |-> {"tier"}, optional |-> {"rev"}],
      AbandonEvent |-> [args |-> {"delivery"}, state |-> {}],
      Apply |-> [args |-> {"delivery", "event", "outcome"}, state |-> Row],
      Duplicate |-> [args |-> {"event"}, state |-> Row]]
@@ -31,6 +31,11 @@ ASSUME TraceSchemaValid
 Matches(entitlement) ==
     /\ Logged(logline.state, "rev", entitlement.rev)
     /\ Logged(logline.state, "tier", IF entitlement.until < 0 THEN "contested" ELSE entitlement.tier)
+
+\* The hub's free answer has no revision.
+MatchesAnswer(entitlement) ==
+    /\ logline.state.tier # "free" => HasKeys(logline.state, {"rev"})
+    /\ Matches(entitlement)
 
 IsHubChange ==
     /\ IsEvent("HubChange")
@@ -60,7 +65,7 @@ IsPull ==
     /\ IsEvent("Pull")
     /\ logline.args.clock <= now
     /\ Pull(logline.args.request, logline.args.clock)
-    /\ Matches(call'[logline.args.request].got)
+    /\ MatchesAnswer(call'[logline.args.request].got)
 
 IsStore ==
     /\ IsEvent("Store")
@@ -74,7 +79,7 @@ IsAbandon ==
 IsPrepare ==
     /\ IsEvent("Prepare")
     /\ Prepare(logline.args.delivery, logline.args.event, logline.args.clock)
-    /\ Matches(call'[logline.args.delivery].got)
+    /\ MatchesAnswer(call'[logline.args.delivery].got)
 
 IsAbandonEvent ==
     /\ IsEvent("AbandonEvent")

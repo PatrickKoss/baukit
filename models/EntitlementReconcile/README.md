@@ -38,7 +38,7 @@ subject while a pull is under way.
   has a higher revision.
 - `NoRowAfterErasure`: an erased subject has no row.
 
-`rowAt` and `newest` record when the hub gave an answer. The code does not have them, and no action reads
+`rowAt` and `newest` record when the hub gave an answer. When it repeats the answer in the row, the later one counts. The code does not have them, and no action reads
 them.
 
 ## Configs
@@ -78,11 +78,14 @@ only sets how long a free answer lives.
 `entitlement_reconcile_trace.rs` in `baukit-suite` runs the real `Entitlements`, `EntitlementEventHandler`
 and inbox against both caches. `clock` is the time of the process that asks. Every pull waits at a gate, so the hub, the clock and the other requests
 move while it is held. `rev` and `tier` are the hub's answer for `Pull` and `Prepare`, and the stored row
-after the line for every other event. Nothing is silent.
+after the line for every other event. The hub's free answer has no `rev`. Nothing is silent.
 
 | Golden | Verdict |
 |---|---|
 | `held_read_after_event.ndjson` | accepted. The held read leaves a contested row and asks again |
 | `held_read_after_deleted_row_rejected_at_4.ndjson` | rejected at the event. The same schedule, with a handler that deletes the row |
 | `plan_returns.ndjson` | accepted. The hub answers the revision it had before the free row |
+| `plan_returns_behind_free_row_rejected_at_69.ndjson` | rejected at the last `Store`. The same schedule, with a cache that keeps the free row because its revision is higher |
+| `erasure_during_pull.ndjson` | accepted |
+| `erasure_during_unfenced_read_rejected_at_9.ndjson` | rejected at the held read. The same schedule, with a read that stores without looking at the erasure |
 | `held_paid_answer_after_free_one_rejected_at_5.ndjson` | rejected at the second `Store`, which writes the paid answer over the newer free one |
