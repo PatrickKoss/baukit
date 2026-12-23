@@ -22,7 +22,7 @@ from http import HTTPStatus
 from pathlib import Path
 
 from fixture_ports import FixturePorts, fixture_ports
-from playwright_stack import container_user, stack_image_yaml
+from playwright_stack import DOCKER_RETRY, container_user, stack_image_yaml
 from process_runner import end_now, run_process, running_process, wait_for_end
 from stop_signals import end_on_stop_signals, run_to_its_end
 
@@ -450,7 +450,17 @@ def run(fixture: Path, repository: Path, reuse_stack: Path | None = None) -> Non
         ]
         try:
             run_process(
-                [*compose, "up", "--detach", "--wait", "postgres", "keycloak", "redis"], check=True
+                [
+                    *DOCKER_RETRY,
+                    *compose,
+                    "up",
+                    "--detach",
+                    "--wait",
+                    "postgres",
+                    "keycloak",
+                    "redis",
+                ],
+                check=True,
             )
             run_process(
                 [

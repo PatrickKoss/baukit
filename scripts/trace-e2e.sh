@@ -349,7 +349,7 @@ for name in ("api", "worker", "migrate"):
 json.dump({"group": {"default": {"targets": ["api", "worker", "migrate"]}}, "target": targets}, sys.stdout, indent=2)
 sys.stdout.write("\n")
 PY
-  docker buildx bake --file "$bake_file" --allow="fs.read=$fixture" --load default || status=$?
+  bash "$REPO/scripts/docker-retry.sh" docker buildx bake --file "$bake_file" --allow="fs.read=$fixture" --load default || status=$?
   remove_bake_file
   trap - EXIT HUP INT TERM
   return "$status"
@@ -444,6 +444,7 @@ BAUKIT_TRACE_USER=$user_id:$group_id
 
 COMPOSE=(docker compose -f "$FIXTURE/compose.yaml" -f "$OVERRIDE" -f "$LABELS" --profile trace)
 compose() { "${COMPOSE[@]}" "$@"; }
+compose_with_pulls() { bash "$REPO/scripts/docker-retry.sh" "${COMPOSE[@]}" "$@"; }
 # Every profile, so the labels reach the peer and the hub too.
 full_config() { docker compose "$@" --profile '*' config --format json; }
 
@@ -594,14 +595,14 @@ prepare() {
   # The database of a killed run still holds its trace events.
   remove_project >"$OUT/down.log" 2>&1 || { tail -20 "$OUT/down.log" >&2; exit 2; }
   [ "$SCENARIO" != membership-cache ] || build_stand_in membership_hub_stand_in || exit 2
-  compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
+  compose_with_pulls build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
   if [ "$SCENARIO" = suite-link ]; then
-    compose --profile peer build peer-migrate peer-api >>"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
+    compose_with_pulls --profile peer build peer-migrate peer-api >>"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
   fi
   local started=()
   services=$(started_services)
   mapfile -t started <<<"$services"
-  compose up -d --wait "${started[@]}" >"$OUT/up.log" 2>&1 \
+  compose_with_pulls up -d --wait "${started[@]}" >"$OUT/up.log" 2>&1 \
     || { tail -20 "$OUT/up.log" >&2; keep_service_logs; echo "the logs of every service are in $OUT/services.log" >&2; exit 2; }
 }
 
@@ -1138,6 +1139,7 @@ membership_hub_service() {
 scenario_membership_cache() {
   local token status=0
   token=$(sync_token)
+  compose_with_pulls --profile trace-hub pull --quiet --policy missing trace-hub
   HUB_USER_TOKEN=$token compose run --rm --no-deps -T trace-hub 2>"$HUB_ERRORS" | tee "$OUT/hub.log" || status=$?
   [ "$status" = 0 ] || tail -n 20 "$HUB_ERRORS" >&2
   grep -qF "$MEMBERSHIP_FAULT" "$OUT/hub.log" || { echo "the hub never printed: $MEMBERSHIP_FAULT" >&2; return 1; }
