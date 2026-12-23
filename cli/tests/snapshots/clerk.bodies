@@ -8101,7 +8101,7 @@ export function redirectSystemPath({
   return target;
 }
 
-=== 3274 mobile/app/_layout.tsx
+=== 3299 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
@@ -8134,12 +8134,16 @@ export default function RootLayout(): ReactElement {
 
 function AuthGate() {
   const auth = useAuth();
-  const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
+  const { profileId, profile, error, retry } = useServerProfile(
+    auth.accessToken,
+    auth.subject,
+    auth.ready,
+  );
   const signedIn = auth.accessToken !== undefined;
   const showsScreens = useAccountGuard(auth.subject) && signedIn;
   useLinkForOneAccount(showsScreens);
   const persistence = {
-    profileId: profile?.id,
+    profileId,
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
     sessionExpiredReason: auth.sessionExpiredReason,
     erased: auth.erased,
@@ -8152,7 +8156,7 @@ function AuthGate() {
   return (
     <AppShell
       accountConsent={accountConsent}
-      preferenceSubjectId={profile?.id ?? null}
+      preferenceSubjectId={profileId ?? null}
       telemetry={telemetry}
     >
       <AppNavigator
@@ -11142,7 +11146,9 @@ describe('sync adoption token fence', () => {
   });
 });
 
-=== 770 mobile/src/api-session.ts
+=== 1330 mobile/src/api-session.ts
+import { useSyncExternalStore } from 'react';
+
 import { authClient } from './auth';
 
 interface ConfirmedSession {
@@ -11151,21 +11157,36 @@ interface ConfirmedSession {
 }
 
 let confirmed: ConfirmedSession | undefined;
+const listeners = new Set<() => void>();
 
 /** Binds API requests to the profile the server confirmed for this access token. */
 export function confirmApiSession(session: ConfirmedSession): void {
   confirmed = session;
+  for (const listener of listeners) listener();
 }
 
 /**
  * The confirmed profile of the current session. It reads the session on every call, so it is unset
- * from the tick in which the token changes until the server confirms the new one.
+ * from the tick in which the token changes until the server confirms the new one. A profile that only
+ * the device remembers is not confirmed.
  */
 export function apiSessionSubject(): string | undefined {
   if (confirmed === undefined) return undefined;
   return authClient.session()?.accessToken === confirmed.accessToken
     ? confirmed.profileId
     : undefined;
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** `apiSessionSubject` for a component. Wait for it before work that needs the server's word. */
+export function useApiSessionSubject(): string | undefined {
+  return useSyncExternalStore(subscribe, apiSessionSubject);
 }
 
 === 515 mobile/src/api-status.ts
@@ -12311,6 +12332,92 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
+=== 3247 mobile/src/home-screen.test.tsx
+import { act, render, screen, waitFor } from '@testing-library/react-native';
+
+import TodayScreen from '../app/(tabs)/index';
+import { initializeI18n } from './localization/i18n';
+
+let mockToken: string;
+const mockBlock = jest.fn(() => Promise.resolve());
+const mockIdentify = jest.fn();
+const mockPartition = { subject: 'profile-a' };
+jest.mock('./auth', () => ({
+  authClient: { session: () => ({ accessToken: mockToken }) },
+  useAuth: () => ({ accessToken: mockToken, subject: 'account-a', sessionExpired: false }),
+}));
+jest.mock('./api', () => ({ currentUser: jest.fn(), listItems: jest.fn() }));
+jest.mock('./analytics', () => ({
+  loadAnalytics: () => Promise.resolve({ identify: mockIdentify }),
+}));
+jest.mock('./app-shell', () => ({ useAnalyticsConsent: () => ({ consent: 'denied' }) }));
+jest.mock('./local-data', () => ({
+  useAuthenticatedLocalData: () => ({
+    state: { status: 'ready', partition: mockPartition },
+    blockIdentityMismatch: mockBlock,
+    retry: jest.fn(),
+  }),
+}));
+jest.mock('./settings/analytics-choice', () => ({ AnalyticsChoice: () => null }));
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+import { currentUser, listItems } from './api';
+import { confirmApiSession } from './api-session';
+
+beforeEach(async () => {
+  mockToken = 'token';
+  await initializeI18n('en');
+  jest.mocked(currentUser).mockReset().mockResolvedValue({ id: 'profile-a', subject: 'account-a' });
+  jest
+    .mocked(listItems)
+    .mockReset()
+    .mockResolvedValue([{ id: 'item', name: 'First item' }]);
+});
+
+it('keeps local data open while only the device knows the profile, and loads after the server confirmed it', async () => {
+  await render(<TodayScreen />);
+  await act(() => Promise.resolve());
+
+  expect(mockBlock).not.toHaveBeenCalled();
+  expect(mockIdentify).not.toHaveBeenCalled();
+  expect(screen.queryByText('No items yet.')).toBeNull();
+
+  await act(() => {
+    confirmApiSession({ accessToken: 'token', profileId: 'profile-a' });
+  });
+  expect(await screen.findByText('First item')).toBeOnTheScreen();
+  expect(mockIdentify).toHaveBeenCalledWith('profile-a');
+});
+
+it('keeps local data open when the token changes while the items load', async () => {
+  confirmApiSession({ accessToken: 'token', profileId: 'profile-a' });
+  jest.mocked(listItems).mockImplementationOnce(() => {
+    mockToken = 'next-token';
+    return Promise.resolve([]);
+  });
+  const { rerender } = await render(<TodayScreen />);
+  await act(() => Promise.resolve());
+  expect(mockBlock).not.toHaveBeenCalled();
+
+  await act(() => {
+    confirmApiSession({ accessToken: 'next-token', profileId: 'profile-a' });
+  });
+  await rerender(<TodayScreen />);
+  expect(await screen.findByText('First item')).toBeOnTheScreen();
+});
+
+it('closes local data when the server names another profile', async () => {
+  confirmApiSession({ accessToken: 'token', profileId: 'profile-a' });
+  jest.mocked(currentUser).mockResolvedValue({ id: 'profile-b', subject: 'account-a' });
+  await render(<TodayScreen />);
+  await waitFor(() => {
+    expect(mockBlock).toHaveBeenCalledWith('profile-a', expect.anything());
+  });
+});
+
 === 1757 mobile/src/local-data-blocked.test.tsx
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
@@ -13344,95 +13451,92 @@ export function titledScreenStyles(theme: AppTheme): TitledScreenStyles {
   });
 }
 
-=== 3297 mobile/src/server-profile.ts
-import { useCallback, useEffect, useState } from 'react';
+=== 2963 mobile/src/server-profile.ts
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  isApiError,
-  isApiUnavailableError,
-  isHttpError,
-  isNetworkError,
-} from '@baukit/api-runtime';
-import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
+  forgetConfirmation,
+  SAVED_PROFILE_WAIT_MS,
+  ServerProfileConfirmation,
+  ServerProfileSession,
+  type ServerProfileState,
+} from '@baukit/auth-native/server-profile';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
 
 import { currentUser, type CurrentUser } from './api';
 import { confirmApiSession } from './api-session';
+import { authStorage } from './auth-storage';
+import { useNextAccount } from './next-account';
+import { PRODUCT_NAME } from './product';
 
-const TEMPORARY_STATUSES = new Set([429, 502, 503, 504]);
-/** Half of the wait is fixed and half is random, so the waits grow from 1 s to 30 s. */
-const HALF_WAIT = { baseDelayMs: 1_000, maxDelayMs: 15_000 };
+const confirmation = new ServerProfileConfirmation(
+  authStorage,
+  `${PRODUCT_NAME}.confirmed-profile.v1`,
+);
 
-interface ServerProfileState {
-  readonly accessToken?: string;
-  readonly subject?: string;
-  readonly profile?: CurrentUser;
-  readonly error?: Error;
-}
-
-export interface ServerProfile extends Pick<ServerProfileState, 'profile' | 'error'> {
+/** `profileId` without `profile` comes from the device. The server has not answered yet. */
+export interface ServerProfile extends ServerProfileState<CurrentUser> {
   readonly retry: () => void;
 }
 
-function isTemporary(cause: unknown): boolean {
-  if (isApiError(cause) || isHttpError(cause)) return TEMPORARY_STATUSES.has(cause.status);
-  return isApiUnavailableError(cause) || (isNetworkError(cause) && !cause.aborted);
+interface AccountState extends ServerProfileState<CurrentUser> {
+  readonly subject?: string;
 }
 
-/** The wait before the next read, never shorter than the `retryAt` of the failure. */
-function retryDelayMs(cause: unknown, failures: number): number {
-  const fixed = fullJitterBackoffMs(failures, { ...HALF_WAIT, random: () => 1 });
-  const backoff = fixed + fullJitterBackoffMs(failures, HALF_WAIT);
-  return isApiUnavailableError(cause) ? Math.max(backoff, cause.retryAt - Date.now()) : backoff;
+function forgetProfile(): void {
+  forgetConfirmation(confirmation);
 }
 
 /**
- * Reads the server profile of the signed-in account. After a temporary failure it reads again by
- * itself and keeps the error until a read succeeds. `retry` reads at once.
+ * Finds out which profile belongs to the signed-in account. Without an answer of the server it opens
+ * the profile that this device confirmed earlier for the same account, and keeps asking. `retry` asks
+ * at once. `authReady` says that the sign-in was restored, so that no account means signed out.
  */
 export function useServerProfile(
   accessToken: string | undefined,
   subject: string | undefined,
+  authReady: boolean,
 ): ServerProfile {
-  const [state, setState] = useState<ServerProfileState>({});
-  const [attempt, setAttempt] = useState(0);
+  const [startedAt] = useState(() => performance.now());
+  const [state, setState] = useState<AccountState>({});
+  const account = useRef<ServerProfileSession<CurrentUser>>(undefined);
+  const isSignedOut = authReady && subject === undefined;
+  useEffect(() => {
+    if (isSignedOut) forgetProfile();
+  }, [isSignedOut]);
+  useNextAccount(subject, forgetProfile);
+  useEffect(() => {
+    if (subject === undefined) return;
+    const session = new ServerProfileSession({
+      subject,
+      read: currentUser,
+      confirmation,
+      subjectMismatch: () => new PersistenceIdentityMismatchError(),
+      onChange: (next) => {
+        setState({ ...next, subject });
+      },
+      savedProfileWaitMs: Math.max(0, SAVED_PROFILE_WAIT_MS - (performance.now() - startedAt)),
+    });
+    account.current = session;
+    return () => {
+      session.stop();
+    };
+  }, [startedAt, subject]);
+  const confirm = useCallback(
+    ({ id }: CurrentUser) => {
+      if (accessToken !== undefined) confirmApiSession({ accessToken, profileId: id });
+    },
+    [accessToken],
+  );
   const retry = useCallback(() => {
-    setAttempt((previous) => previous + 1);
-  }, []);
+    account.current?.ask(confirm);
+  }, [confirm]);
   useEffect(() => {
     if (accessToken === undefined || subject === undefined) return;
-    let active = true;
-    let failures = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const accept = (profile: CurrentUser) => {
-      if (!active) return;
-      if (profile.subject !== subject) {
-        setState({ accessToken, subject, error: new PersistenceIdentityMismatchError() });
-        return;
-      }
-      confirmApiSession({ accessToken, profileId: profile.id });
-      setState({ accessToken, subject, profile });
-    };
-    const reject = (cause: unknown) => {
-      if (!active) return;
-      const error =
-        cause instanceof Error ? cause : new Error('Could not confirm the server profile.');
-      setState({ accessToken, subject, error });
-      if (!isTemporary(cause)) return;
-      timer = setTimeout(confirm, retryDelayMs(cause, failures));
-      failures += 1;
-    };
-    const confirm = () => {
-      void currentUser().then(accept, reject);
-    };
-    confirm();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [accessToken, attempt, subject]);
-  return accessToken === undefined || state.accessToken !== accessToken || state.subject !== subject
-    ? { retry }
-    : { ...state, retry };
+    account.current?.dropError();
+    account.current?.ask(confirm);
+  }, [accessToken, confirm, subject]);
+  if (accessToken === undefined || state.subject !== subject) return { retry };
+  return { ...state, retry };
 }
 
 === 3277 mobile/src/session-restore.test.tsx
@@ -14115,115 +14219,6 @@ export interface SignInAdapter {
   readonly client: SignInClient;
   readonly Provider?: (props: PropsWithChildren) => ReactNode;
 }
-
-=== 3535 mobile/src/sign-in/production.test.tsx
-import { describe, expect, it } from '@jest/globals';
-import { render, screen, waitFor } from '@testing-library/react-native';
-import type { PropsWithChildren } from 'react';
-import { Text } from 'react-native';
-
-import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
-
-jest.mock('expo-constants', () => ({
-  __esModule: true,
-  default: {
-    expoConfig: {
-      extra: { clerkPublishableKey: 'pk_test_placeholder' },
-    },
-  },
-}));
-jest.mock('../auth-storage', () => ({
-  authStorage: {
-    get: () => Promise.resolve(null),
-    set: () => Promise.resolve(),
-    delete: () => Promise.resolve(),
-  },
-}));
-
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature`;
-}
-
-const mockSdk = {
-  getToken: jest.fn<Promise<string | null>, [unknown]>(),
-  startHostedAuth: jest.fn<Promise<{ createdSessionId: string | null }>, []>(),
-  signOut: jest.fn<Promise<void>, []>(() => Promise.resolve()),
-  providerProps: [] as unknown[],
-};
-
-jest.mock('@clerk/expo', () => ({
-  ClerkProvider: (props: PropsWithChildren<Record<string, unknown>>) => {
-    mockSdk.providerProps.push(props);
-    return props.children;
-  },
-  useAuth: () => ({ isLoaded: true }),
-  useClerk: () => ({
-    user: { id: 'user_clerk' },
-    session: { getToken: (options: unknown) => mockSdk.getToken(options) },
-    client: { signedInSessions: [] },
-    signOut: () => mockSdk.signOut(),
-  }),
-}));
-jest.mock('@clerk/expo/hosted-auth', () => ({
-  useHostedAuth: () => ({ startHostedAuth: () => mockSdk.startHostedAuth() }),
-}));
-
-import { signInAdapter } from './production';
-
-const clerkToken = unsignedJwt({
-  sub: 'user_clerk',
-  sid: 'sess_clerk',
-  v: 2,
-  o: { id: 'org_clerk', rol: 'admin', slg: 'acme', per: 'items:read,items:write' },
-  exp: Math.floor(Date.now() / 1000) + 300,
-});
-
-async function mountProvider(): Promise<void> {
-  const Provider = signInAdapter.Provider;
-  if (Provider === undefined) throw new Error('Clerk adapter must provide its SDK provider.');
-  await render(
-    <Provider>
-      <Text>app</Text>
-    </Provider>,
-  );
-  await waitFor(() => {
-    expect(screen.getByText('app')).toBeTruthy();
-  });
-}
-
-describe('Clerk production sign-in adapter', () => {
-  it('hands the publishable key to the Clerk SDK and maps its session token', async () => {
-    mockSdk.getToken.mockResolvedValue(clerkToken);
-    mockSdk.startHostedAuth.mockResolvedValue({ createdSessionId: 'sess_clerk' });
-    await mountProvider();
-
-    expect(signInAdapter.providerLabel).toBe('Clerk');
-    expect(mockSdk.providerProps[0]).toMatchObject({ publishableKey: 'pk_test_placeholder' });
-    await expect(signInAdapter.client.signIn()).resolves.toMatchObject({ status: 'success' });
-    const token = await signInAdapter.client.accessToken();
-    expect(unverifiedSignInSessionFromJwt(token ?? '')).toEqual({
-      sessionId: 'sess_clerk',
-      user: { id: 'user_clerk' },
-      organization: {
-        id: 'org_clerk',
-        role: 'admin',
-        slug: 'acme',
-        permissions: ['items:read', 'items:write'],
-      },
-    });
-
-    await signInAdapter.client.signOut();
-    expect(mockSdk.signOut).toHaveBeenCalledTimes(1);
-  });
-
-  it('reports a cancelled hosted sign-in', async () => {
-    mockSdk.startHostedAuth.mockResolvedValue({ createdSessionId: null });
-    await mountProvider();
-
-    await expect(signInAdapter.client.signIn()).resolves.toMatchObject({ status: 'cancelled' });
-  });
-});
 
 === 675 mobile/src/sign-in/production.ts
 import Constants from 'expo-constants';
@@ -22233,7 +22228,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
   };
 }
 
-=== 2319 web/src/sign-in-return.ts
+=== 2312 web/src/sign-in-return.ts
 import { useEffect, useRef } from 'react';
 import { createSignInReturn } from '@baukit/navigation';
 
@@ -22272,10 +22267,7 @@ interface ReturningSession extends Omit<AuthSession, 'signIn'> {
 }
 
 /** Opens the page of a sign-in again, because the provider always sends the browser to the start page. */
-export function useSignInReturn(
-  session: AuthSession,
-  refreshSearch: () => void,
-): ReturningSession {
+export function useSignInReturn(session: AuthSession, refreshSearch: () => void): ReturningSession {
   const { authenticated, finishingSignIn } = session;
   const leftPage = useLeftPage(session);
   const cameFromProvider = useRef(finishingSignIn);

@@ -15426,7 +15426,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
   };
 }
 
-=== 2319 web/src/sign-in-return.ts
+=== 2312 web/src/sign-in-return.ts
 import { useEffect, useRef } from 'react';
 import { createSignInReturn } from '@baukit/navigation';
 
@@ -15465,10 +15465,7 @@ interface ReturningSession extends Omit<AuthSession, 'signIn'> {
 }
 
 /** Opens the page of a sign-in again, because the provider always sends the browser to the start page. */
-export function useSignInReturn(
-  session: AuthSession,
-  refreshSearch: () => void,
-): ReturningSession {
+export function useSignInReturn(session: AuthSession, refreshSearch: () => void): ReturningSession {
   const { authenticated, finishingSignIn } = session;
   const leftPage = useLeftPage(session);
   const cameFromProvider = useRef(finishingSignIn);
