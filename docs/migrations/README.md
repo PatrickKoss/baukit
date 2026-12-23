@@ -581,6 +581,11 @@ After the bump, run the steps that release branches often miss before you start 
       `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
       existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
       Let that change arrive before the release with the migration.
+      Give the new login a Secret with a new name. If only the URL inside `<app>-runtime` changes, Flagger rolls the API,
+      but the worker keeps the owner's login until `kubectl rollout restart deployment/<app>-worker`.
+      The old pods of the API use the owner's login until the canary has the status `Succeeded`. Lower the owner's
+      connection limit only then, and only when `SELECT DISTINCT usename FROM pg_stat_activity` lists no owner. Before
+      you go back to the old release, raise the limit again, or its pods get no connections.
     - Shared PostgreSQL: follow the order in step 43. The migrate Job gets its login from
       `backing.postgres.shared.migration`. Without it the Job uses the login of the processes, which then has to own
       the tables.
@@ -616,6 +621,26 @@ After the bump, run the steps that release branches often miss before you start 
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+57. Web and mobile apps with `@baukit/api-runtime/idempotency`: search for `.settle(`. It takes the key of the send now,
+    `settle(intent, key, outcome)`. Apps that only call `sendIdempotentMutation` change nothing there. If a
+    `classifyError` of your own handles a code for a reused key other than `idempotency_key_reused`, return
+    `'key-refused'` for it, and pass the code to `classifyMutationStatus(status, code)`. Without it the store keeps a
+    key that the server never accepts. Tests that repeat a rejected write must expect the same key.
+    - Before you take the new client, look at what your server stores for a rejected request. A receipt table of your
+      own must hold nothing for a 4xx. The client keeps its key after a 4xx now, so a stored rejection would come back
+      on every new try until `ttlMs` ends, for example "not enough credit" after the user topped up. The same goes for
+      a row that you commit before the effect and mark as failed. Let the receipt roll back with the rejected write,
+      and test that the same key succeeds once the reason is gone.
+    - A key that is older than `ttlMs` while nobody knows whether its write happened: `keyFor` and
+      `sendIdempotentMutation` now reject once with `idempotency_key_expired`. Before, the next send got a new key and
+      could write twice. Show the user the state of the server and ask, or drop the write. Recognize it with
+      `isIdempotencyKeyExpired(error)`.
+    - The error comes also for a write that was only ever rejected, for example when a person sends the same form again
+      the next day. Word the message so that it fits this case too.
+    - An app that holds a claim on the server during a provider call answers "pending" for the same key until the claim
+      ends, also after the provider answered with 429 or 400. The person now waits for that, because the key stays. Test
+      the checkout once after the upgrade.
+    - Search your outbox and queues for code that repeats a send after every error. It must not repeat this one.
 71. Workers: a failed job writes a log line with `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and
     `error_code`. It is a WARN `job failed` when the job fails for good and an INFO `job attempt failed, the job runs
     again` for a retry. Before, the error was only in `last_error`.
