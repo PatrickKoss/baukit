@@ -135,7 +135,8 @@ pub fn account_deletion_notes(inventory: &Inventory, live: bool) -> Vec<String> 
     notes
 }
 
-const LIVE_REMINDER: &str = "The check fails on it once baukit.toml sets `[release] live = true`";
+pub(super) const LIVE_REMINDER: &str =
+    "The check fails on it once baukit.toml sets `[release] live = true`";
 
 /// The links that are set, with the key of each.
 fn links(urls: &AccountDeletionUrl) -> impl Iterator<Item = (&'static str, &str)> {

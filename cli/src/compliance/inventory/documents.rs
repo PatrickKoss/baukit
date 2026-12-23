@@ -5,7 +5,10 @@ use std::{
     fmt::Write as _,
 };
 
-use super::model::{Erasure, Export, Inventory, RecipientRole, ResolvedColumn};
+use super::{
+    model::{Erasure, Export, Inventory, RecipientRole, ResolvedColumn},
+    reports::Report,
+};
 
 const EEA: [&str; 2] = ["EU", "EEA"];
 
@@ -21,32 +24,51 @@ pub fn record_of_processing(inventory: &Inventory) -> String {
     let _ = writeln!(out, "- Data subjects: {}", processing.data_subjects);
     out.push_str("- Technical and organisational measures: see `tom.md`\n");
     let columns = inventory.columns();
-    let mut by_purpose: BTreeMap<&str, Vec<&ResolvedColumn<'_>>> = BTreeMap::new();
+    let mut by_purpose: BTreeMap<&str, Activity<'_>> = BTreeMap::new();
     for column in columns.iter().filter(|column| column.personal) {
-        by_purpose.entry(column.purpose).or_default().push(column);
+        let activity = by_purpose.entry(column.purpose).or_default();
+        activity.columns.push(column);
+    }
+    for (name, report) in &inventory.reports {
+        let activity = by_purpose.entry(&report.purpose).or_default();
+        activity.reports.push((name, report));
     }
     if by_purpose.is_empty() {
         out.push_str("\nThe product stores no personal data.\n");
     }
-    for (key, columns) in &by_purpose {
-        purpose_section(&mut out, inventory, key, columns);
+    for (key, activity) in &by_purpose {
+        purpose_section(&mut out, inventory, key, activity);
     }
     recipients_section(&mut out, inventory);
     rights_section(&mut out, inventory);
     out
 }
 
-fn purpose_section(
-    out: &mut String,
-    inventory: &Inventory,
-    key: &str,
-    columns: &[&ResolvedColumn<'_>],
-) {
+/// What the product processes for one purpose.
+#[derive(Default)]
+struct Activity<'a> {
+    columns: Vec<&'a ResolvedColumn<'a>>,
+    reports: Vec<(&'a str, &'a Report)>,
+}
+
+fn purpose_section(out: &mut String, inventory: &Inventory, key: &str, activity: &Activity<'_>) {
     let description = inventory
         .purposes
         .get(key)
         .map_or("", |purpose| purpose.description.as_str());
     let _ = write!(out, "\n## Purpose: {key}\n\n{description}\n\n");
+    if !activity.columns.is_empty() {
+        columns_table(out, &activity.columns);
+    }
+    if !activity.columns.is_empty() && !activity.reports.is_empty() {
+        out.push('\n');
+    }
+    if !activity.reports.is_empty() {
+        reports_table(out, &activity.reports);
+    }
+}
+
+fn columns_table(out: &mut String, columns: &[&ResolvedColumn<'_>]) {
     out.push_str("| Column | Category | Legal basis | Retention |\n|---|---|---|---|\n");
     for column in columns {
         let _ = writeln!(
@@ -57,6 +79,22 @@ fn purpose_section(
             column.category.label(),
             column.legal_basis.unwrap_or(""),
             column.retention
+        );
+    }
+}
+
+fn reports_table(out: &mut String, reports: &[(&str, &Report)]) {
+    out.push_str("| Report | Description | Data | Linked to a person | Legal basis | Retention |\n|---|---|---|---|---|---|\n");
+    for (name, report) in reports {
+        let data: Vec<&str> = report.data.iter().map(|data| data.label()).collect();
+        let _ = writeln!(
+            out,
+            "| `{name}` | {} | {} | {} | {} | {} |",
+            report.description,
+            data.join(", "),
+            report.linked.label(),
+            report.legal_basis,
+            report.retention
         );
     }
 }
@@ -247,6 +285,47 @@ location = "EU"
             "| Identity Inc. | sign-in; token refresh | US | credential, user id | `idp`, `oidc` |"
         ));
         assert!(!list.contains("Suite hub"));
+        Ok(())
+    }
+
+    const REPORTS: &str = r#"
+[purposes.diagnostics]
+description = "Find errors."
+store = "diagnostics"
+
+[reports.screen-errors]
+purpose = "diagnostics"
+description = "Error reports."
+data = ["crash", "diagnostics"]
+linked = false
+optional = true
+retention = "14 days"
+legal_basis = "Art. 6(1)(f) GDPR"
+"#;
+
+    #[test]
+    fn the_record_lists_a_report_under_its_purpose() -> anyhow::Result<()> {
+        for (linked, label) in [
+            ("false", "No"),
+            ("true", "Yes"),
+            ("\"undecided\"", "Undecided"),
+        ] {
+            let reports = REPORTS.replace("linked = false", &format!("linked = {linked}"));
+            let record = record_of_processing(&toml::from_str(&format!("{INVENTORY}{reports}"))?);
+            let expected = format!(
+                "\n## Purpose: diagnostics\n\nFind errors.\n\n| Report | Description | Data | Linked to a person | Legal basis | Retention |\n|---|---|---|---|---|---|\n| `screen-errors` | Error reports. | crash logs, diagnostics | {label} | Art. 6(1)(f) GDPR | 14 days |\n"
+            );
+            assert!(record.contains(&expected), "{record}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_purpose_with_columns_and_reports_has_one_section() -> anyhow::Result<()> {
+        let reports = REPORTS.replace("purpose = \"diagnostics\"", "purpose = \"service\"");
+        let record = record_of_processing(&toml::from_str(&format!("{INVENTORY}{reports}"))?);
+        assert_eq!(record.matches("## Purpose:").count(), 1, "{record}");
+        assert!(record.contains("until deleted |\n\n| Report |"), "{record}");
         Ok(())
     }
 }

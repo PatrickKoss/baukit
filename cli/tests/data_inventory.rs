@@ -275,6 +275,10 @@ fn the_deletion_link_of_the_template_fails_once_the_product_is_live() -> anyhow:
     let parent = tempfile::tempdir()?;
     let root = auth_product(parent.path())?;
     assert!(messages(&root)?.is_empty());
+    let inventory_path = root.join("data-inventory.toml");
+    let decided =
+        fs::read_to_string(&inventory_path)?.replace("linked = \"undecided\"", "linked = true");
+    fs::write(&inventory_path, decided)?;
     let notes = inventory::notes(&root)?;
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(
