@@ -133,7 +133,11 @@ Its states cover login, consent, auto-approval, account hint mismatch, denial,
 framed-page refusal and native consent that must open the web page. Render those
 states in the product UI. Build one machine per account and call `end()` when the page closes or
 the account changes. The machine then sends nothing, drops late answers and errors, and stays
-`ended`. It ends by itself when its client finds that the account is gone. In the `ended` state
+`ended`. It ends by itself only when a request finds that the account is gone. A question that
+nobody answers sends no request and would stay on screen for the next account, so start the page
+over for each account, for example with the account as the React `key`. An effect that calls
+`end()` in its cleanup has to build a new machine when it runs again, as in React's StrictMode.
+`useSuiteAuthorize` does both when each account has its own runtime. In the `ended` state
 show no error, and take the peer and the account name off the screen. A tab that did not notice
 the other sign-in can offer a reload there. An approval that the user did not
 click carries `automatic: true`, and the server refuses it with `suite_link_account_mismatch`
