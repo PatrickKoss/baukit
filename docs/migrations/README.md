@@ -485,6 +485,18 @@ After the bump, run the steps that release branches often miss before you start 
       Remove your own code for that.
     - Use `runtime.notices` instead of a notice store of your own. A transport that loads lazily has to ask
       `isCurrentIdentity` again after it has loaded.
+47. Sign-in and announcements:
+    - Expo web build with sign-in: when another tab signs in another account during an outage, the app closes the
+      local data of the first one and offers a retry. Copy `src/session-start.ts`, `src/sign-in/browser-client.ts`,
+      `src/sign-in/port.ts`, their tests and `src/other-tab-outage.test.tsx` from a fresh render, and take
+      `onNextAccount` and `setHasCallback` in `src/auth.ts` from it. `useAuth().ready` can become `false` again while
+      the account of another tab loads.
+    - `WorkOsWebClient.handleCallback()` rejects with `token_exchange_failed` when WorkOS did not finish a sign-in. Code
+      that calls it itself needs a `catch` that asks for a new sign-in.
+    - `announce` keeps every message of the same moment. A test that mocks `AccessibilityInfo.announceForAccessibility`
+      for a message without `assertive` has to mock `announceForAccessibilityWithOptions` and expect `{ queue: true }`.
+      A test that reads the web live region finds each message in an element of its own, which goes away after
+      7 seconds.
 
 ## Upgrading to 0.51.4
 
