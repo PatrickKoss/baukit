@@ -62,14 +62,17 @@ class ScratchRepository(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", message)
 
-    def changed(self, base: str = "HEAD") -> list[str]:
+    def run_base(self, base: str = "HEAD") -> subprocess.CompletedProcess:
         return subprocess.run(
             [sys.executable, "-B", "scripts/backend-image-inputs.py", "--base", base],
             cwd=self.root,
             check=True,
             capture_output=True,
             text=True,
-        ).stdout.splitlines()
+        )
+
+    def changed(self, base: str = "HEAD") -> list[str]:
+        return self.run_base(base).stdout.splitlines()
 
 
 class ChangedInputsTest(ScratchRepository):
@@ -140,6 +143,26 @@ class ChangedInputsTest(ScratchRepository):
         self.commit("copy a variable")
         self.write("unrelated.json", "{1}\n")
         self.assertEqual(self.changed(), ["unrelated.json"])
+
+    def test_a_copy_that_git_does_not_track_is_named_as_not_checked(self) -> None:
+        self.write(".gitignore", ".build/\n")
+        self.write(
+            "backend/Dockerfile", "FROM scratch\nCOPY limits.json /l/\nCOPY .build/inventory /i/\n"
+        )
+        self.commit("copy a generated folder")
+        self.write(".build/inventory/a.json", "{}\n")
+        result = self.run_base()
+        self.assertEqual(result.stdout, "")
+        self.assertIn(".build/inventory", result.stderr)
+        self.assertIn("not checked", result.stderr)
+        self.assertNotIn("limits.json", result.stderr)
+
+    def test_a_copied_file_that_is_not_added_yet_is_a_checked_input(self) -> None:
+        self.write("backend/Dockerfile", "FROM scratch\nCOPY fixtures /f/\n")
+        self.commit("copy fixtures")
+        self.write("fixtures/a.json", "{}\n")
+        result = self.run_base()
+        self.assertEqual((result.stdout, result.stderr), ("fixtures/a.json\n", ""))
 
 
 GENERATED = """\
@@ -213,6 +236,10 @@ class ListTest(ScratchRepository):
             'COPY ["web/app.ts", "/a/"]\n',
             "ADD web /a/\n",
             "ARG SOURCE=web\nCOPY ${SOURCE}/app.ts /a/\n",
+            "ARG OTHER SOURCE=web\nCOPY ${SOURCE}/app.ts /a/\n",
+            "ENV SOURCE web\nCOPY ${SOURCE}/app.ts /a/\n",
+            "ENV OTHER=1 SOURCE='web'\nCOPY ${SOURCE}/app.ts /a/\n",
+            "ENV NOTE it's SOURCE=docs\nARG SOURCE=web\nCOPY ${SOURCE}/app.ts /a/\n",
             "COPY . /a/\n",
             "RUN --mount=type=bind,source=web,target=/a cat /a/app.ts\n",
             "RUN --mount=target=/a cat /a/web/app.ts\n",
@@ -238,6 +265,7 @@ class ListTest(ScratchRepository):
     def test_fails_when_it_cannot_tell_what_is_copied(self) -> None:
         for line, reason in (
             ("ARG SOURCE\nCOPY ${SOURCE} /a/\n", "SOURCE has no single value"),
+            ("ARG SOURCE B=1\nCOPY $SOURCE /a/\n", "SOURCE has no single value"),
             ("ARG S=a\nENV S=b\nCOPY $S /a/\n", "S has no single value"),
             ("ARG S=a\nCOPY ${S:-web} /a/\n", "cannot read"),
             ("ONBUILD COPY web /a/\n", "ONBUILD"),
@@ -248,6 +276,21 @@ class ListTest(ScratchRepository):
                 result = self.run_list()
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
                 self.assertIn(reason, result.stderr)
+
+    def test_a_copy_that_git_does_not_track_has_its_own_exit_code(self) -> None:
+        self.write(".gitignore", ".build/\n")
+        for line in (
+            "COPY .build/inventory /i/\n",
+            "ADD web/app.ts .build/inventory /i/\n",
+            "RUN --mount=type=bind,source=.build/inventory,target=/i cat /i/a.json\n",
+        ):
+            with self.subTest(line=line):
+                self.add(line)
+                self.write(".build/inventory/a.json", "{}\n")
+                result = self.run_list()
+                self.assertEqual(result.returncode, 3)
+                self.assertIn(".build/inventory", result.stderr)
+                self.assertIn("backend/Dockerfile", result.stdout.splitlines())
 
 
 if __name__ == "__main__":

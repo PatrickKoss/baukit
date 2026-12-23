@@ -12,7 +12,9 @@ that the Dockerfile copies, a `.dockerignore` and `backend/image-smoke.env` coun
 
 With `--list` it prints every tracked file that the image build and its smoke test read. The gate
 keys a cached pass of the step `images` on them. It exits 1 when a copied path depends on something
-it cannot read, such as a build argument without a default.
+it cannot read, such as a build argument without a default. It exits 3 when the Dockerfile copies a
+path that matches no tracked file, such as a folder that a script writes before the build. The list
+is then complete except for what that path is made from. `--base` names such a path on stderr.
 
 Usage: backend-image-inputs.py --base REVISION | --list
 """
@@ -37,6 +39,7 @@ IGNORE_FILES = (".dockerignore", f"{DOCKERFILE}.dockerignore")
 ALWAYS = (DOCKERFILE, f"{BACKEND}/Cargo.lock", *IGNORE_FILES, f"{BACKEND}/image-smoke.env")
 READ_BY_THE_SMOKE_TEST = (BACKEND, "scripts", "baukit.toml", "compose.yaml", *IGNORE_FILES)
 SMOKE_BUILD_ARGUMENTS = {"BACKEND_CONTEXT": BACKEND}
+UNTRACKED_COPY_EXIT = 3
 UNUSED_CONTEXT = "unused-baukit-context"
 UNUSED_CONTEXT_COPY = "COPY ${BAUKIT_CONTEXT}/ ${BAUKIT_DESTINATION}/"
 UNUSED_CONTEXT_MENTIONS = re.compile(
@@ -140,6 +143,22 @@ def instructions(text: str) -> Iterator[str]:
         yield pending
 
 
+def assignments(keyword: str, rest: str) -> Iterator[tuple[str, str]]:
+    """The names that an ARG or ENV gives a value. `ENV NAME value` takes the rest of the line."""
+    name, _, value = rest.partition(" ")
+    if keyword == "ENV" and "=" not in name:
+        yield name, value.strip("\"'")
+        return
+    try:
+        words = shlex.split(rest)
+    except ValueError as error:
+        raise UnreadableError(f"the Dockerfile sets {rest}: {error}") from error
+    for word in words:
+        name, equals, value = word.partition("=")
+        if equals:
+            yield name, value
+
+
 def build_variables(lines: Iterable[str]) -> dict[str, set[str]]:
     """Every value that an ARG default, an ENV or the smoke test gives a name."""
     values: dict[str, set[str]] = {}
@@ -147,8 +166,8 @@ def build_variables(lines: Iterable[str]) -> dict[str, set[str]]:
         keyword, _, rest = line.partition(" ")
         if keyword.upper() not in ("ARG", "ENV"):
             continue
-        for name, value in re.findall(r"(\w+)(?:=|\s+)(\"[^\"]*\"|'[^']*'|\S+)", rest):
-            values.setdefault(name, set()).add(value.strip("\"'"))
+        for name, value in assignments(keyword.upper(), rest):
+            values.setdefault(name, set()).add(value)
     return values | {name: {value} for name, value in SMOKE_BUILD_ARGUMENTS.items()}
 
 
@@ -233,6 +252,14 @@ def copied_sources(repository: Repository) -> set[str]:
     return context_sources(text)
 
 
+def untracked_copies(repository: Repository, sources: Iterable[str], files: set[str]) -> list[str]:
+    """The copied paths that match none of the files. Git ignores them or they do not exist."""
+    known = files | repository.tracked()
+    return sorted(
+        source for source in sources if not any(lies_in(path, [source]) for path in known)
+    )
+
+
 def read_files(repository: Repository) -> set[str]:
     """Every tracked file that the image build and its smoke test read."""
     sources = copied_sources(repository) | set(READ_BY_THE_SMOKE_TEST)
@@ -258,6 +285,12 @@ def changed_copies(repository: Repository, changed: set[str]) -> set[str]:
         sources = copied_sources(repository)
     except UnreadableError:
         return outside
+    if untracked := untracked_copies(repository, sources, changed):
+        print(
+            f"backend-image-inputs: the Dockerfile copies {', '.join(untracked)}, "
+            "which git does not track. A change there is not checked.",
+            file=sys.stderr,
+        )
     return {path for path in outside if lies_in(path, sources)}
 
 
@@ -286,16 +319,25 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--list", action="store_true", help="print every tracked file the step reads")
     arguments = parser.parse_args(argv)
     repository = Repository(ROOT)
+    untracked: list[str] = []
     if arguments.base is not None:
         paths = changed_inputs(repository, arguments.base)
     else:
         try:
             paths = read_files(repository)
+            untracked = untracked_copies(repository, copied_sources(repository), set())
         except (UnreadableError, OSError) as error:
             print(f"backend-image-inputs: {error}", file=sys.stderr)
             return 1
     for path in sorted(paths):
         print(path)
+    if untracked:
+        print(
+            f"backend-image-inputs: the Dockerfile copies {', '.join(untracked)}, "
+            "which git does not track",
+            file=sys.stderr,
+        )
+        return UNTRACKED_COPY_EXIT
     return 0
 
 

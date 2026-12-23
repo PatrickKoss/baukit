@@ -127,6 +127,20 @@ class ImageKeyTests(unittest.TestCase):
                 self.assertTrue(self.changes_key("web/app.ts"))
                 self.assertIn("images counts every tracked file", self.open().notes[0])
 
+    def test_an_untracked_copy_keeps_every_file_until_its_origin_is_named(self) -> None:
+        warning = "backend-image-inputs: the Dockerfile copies .build/inventory"
+        self.write(
+            "scripts/backend-image-inputs.py",
+            f"import sys\n{LIST_SCRIPT}print({warning!r}, file=sys.stderr)\nsys.exit(3)\n",
+        )
+        self.commit()
+        self.assertTrue(self.changes_key("web/app.ts"))
+        self.assertIn(".build/inventory", self.open().notes[0])
+        named = {"image_inputs": ["scripts/x.sh"]}
+        self.assertFalse(self.changes_key("web/app.ts", **named))
+        self.assertTrue(self.changes_key("scripts/x.sh", **named))
+        self.assertTrue(self.changes_key("web/copied.json", **named))
+
     def test_a_step_of_the_product_keeps_every_file_until_it_names_its_own(self) -> None:
         self.write("tools/gate.sh", "step_images() {\n  build && scan\n}\n")
         self.commit()

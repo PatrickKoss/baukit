@@ -1,8 +1,9 @@
 """What the step `images` reads, for its key in the result cache.
 
 `scripts/backend-image-inputs.py --list` prints the files the image build and its smoke test read.
-The step keeps the whole tracked tree as its inputs when that script is missing or cannot tell, and
-when a script of the product replaces `step_images`, because nothing here knows what that one reads.
+The step keeps the whole tracked tree as its inputs when that script is missing or cannot tell. It
+also does when a script of the product replaces `step_images` or the Dockerfile copies a path that
+git does not track, because nothing here knows what that step reads or what the path is made from.
 `[quality.cache] image_inputs` names those files, and then they count together with the list.
 """
 
@@ -19,6 +20,7 @@ from process_runner import run_process
 
 IMAGES_STEP = "images"
 LIST_SCRIPT = "scripts/backend-image-inputs.py"
+UNTRACKED_COPY_EXIT = 3
 STEP_SCOPE = frozenset({"BAUKIT_GATE_MODE", BASE_VARIABLE})
 STEP_NAME = re.compile(r"\bstep_images\b")
 
@@ -36,16 +38,20 @@ def own_step(tracked: Iterable[str], gate_script: str) -> str | None:
     return None
 
 
-def listed_files() -> tuple[frozenset[str], str | None]:
-    """The files the script lists, or why it lists none."""
+def listed_files(origins_named: bool) -> tuple[frozenset[str], str | None]:
+    """The files the script lists, or why its list is not enough."""
     if not Path(LIST_SCRIPT).is_file():
         return frozenset(), f"{LIST_SCRIPT} is missing"
     result = run_process(
         [sys.executable, LIST_SCRIPT, "--list"], capture_output=True, text=True, check=False
     )
     files = frozenset(result.stdout.splitlines())
+    reason = (result.stderr.strip().splitlines() or ["it printed nothing"])[-1]
+    if result.returncode == UNTRACKED_COPY_EXIT and files:
+        if origins_named:
+            return files, None
+        return frozenset(), f"{reason}, and quality.cache.image_inputs is not set"
     if result.returncode != 0 or not files:
-        reason = (result.stderr.strip().splitlines() or ["it printed nothing"])[-1]
         return frozenset(), f"{LIST_SCRIPT} --list failed: {reason}"
     return files, None
 
@@ -64,7 +70,7 @@ def image_reads(
     tracked = list(tracked)
     own = own_step(tracked, script)
     globs = cache_settings(settings).get("image_inputs")
-    files, problem = listed_files()
+    files, problem = listed_files(origins_named=globs is not None)
     if problem is None and own is not None and globs is None:
         problem = f"{own} replaces step_images and quality.cache.image_inputs is not set"
     if problem is not None:

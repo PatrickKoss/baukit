@@ -356,6 +356,13 @@ the product replaces `step_images`, the key holds every tracked file until `imag
 files that step reads on top of the list, such as the settings of a scanner. An empty list says that
 it reads no others.
 
+The same holds when the Dockerfile copies or mounts a path that matches no tracked file, such as a
+folder that a script writes before the build and `.gitignore` excludes. The gate names the path. List
+what the folder is made from, the script that writes it included. When git tracks part of a copied
+folder, the gate counts only that part and does not notice the rest, so list the origin of the rest
+too. The step itself looks only at tracked files when it compares with the base revision, and prints
+each path that it did not check.
+
 #### Cached passes that age
 
 A pass does not expire, so a step whose result changes with time needs a probe that changes with
