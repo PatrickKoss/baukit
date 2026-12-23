@@ -7,6 +7,7 @@ All notable changes to `baukit-sync` are documented here.
 ### Changed
 
 - The SyncPull trace spec requires one `ReadRow` line per returned row, in key order, before the next `ReadTable`, `Finish` or `Abort`.
+- The documentation asks for the owner in every unique key of a synced table. A global key shows an account which IDs another account uses.
 
 ## [0.51.4] - 2026-12-23
 

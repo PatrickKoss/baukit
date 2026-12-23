@@ -36,6 +36,9 @@
 {% endif %}{% if context.web %}- `expectNoAxeViolations` in `web/e2e/tests/qa.ts` scans each page in dark and in light, and fails when the page does not follow the device. Before, `qa-axe` and `qa-smoke` saw only light. It also fails on text whose contrast axe cannot measure, such as text on an image or a gradient, and hides the inert page behind a dialog during the scan. Before, wrapped text in a dialog could pass with any color. Copy the file, and give `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type `Readonly<Record<Scheme, readonly [string, ...string[]]>>`. Its first color per mode must be the page background.
 {% endif %}{% if context.web %}- `web/scripts/playwright-image.sh` prints the line about the process limit again when Playwright ends, below its list of timeouts. Copy the script and `web/scripts/playwright-image.test.mjs`.
 {% endif %}{% if context.quality_strict %}- `scripts/check-markdown-links.py` also checks Markdown files that are not added to Git yet, and skips deleted ones. Before, a new page with a broken link passed until the commit.
+{% endif %}{% if context.backend and context.auth_enabled %}- An idempotency key of an account deletion belongs to its account. The route no longer answers 409 `erasure_idempotency_conflict`. Copy `0028_identity_erasure_subject_key_index.sql` and `0029_identity_erasure_subject_keys.sql` under your next free numbers, and generate `openapi.json` and `openapi.d.ts` again.
+{% endif %}{% if context.backend and context.auth_enabled %}- New test `backend/tests/composed/foreign_item.rs`: an item of another account answers like an unused ID. Copy it and add it to `backend/tests/composed/mod.rs`.
+{% endif %}{% if context.worker %}- The job key of a created item hashes the owner and the item ID, so each owner of an ID gets its own job. Copy `created_job_key` in `backend/crates/<app>-postgres/src/lib.rs`.
 {% endif %}
 
 ## [0.51.4] - 2026-12-23

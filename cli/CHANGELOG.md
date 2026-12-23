@@ -7,6 +7,8 @@
 - `baukit doctor` also compares the local API port in `mobile/src/api-base-url.ts` of a mobile app without sign-in. The address of the API moved there from `mobile/src/api.ts`.
 - `[auth] open_registration = true` in `baukit.toml` opens the registration of a new product with Keycloak: the realm allows it, and the sign-in screens of the web and mobile app offer "Create account". `baukit new` refuses it with Clerk or WorkOS.
 - The tools that `baukit` downloads start again when the connection drops, up to three times. Before, `curl` gave up at once on a dropped connection.
+- `baukit check data-inventory` fails when a synced table has a unique key without `owner_id`. A synced table has the columns `owner_id`, `revision` and `deleted_at`. `[data-inventory.global-keys]` in `baukit-check.toml` accepts a table with a reason.
+- The auth template adds `0028_identity_erasure_subject_key_index.sql` and `0029_identity_erasure_subject_keys.sql`, so new platform products get `backend/migrations/0030_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 
 ## [0.51.4] - 2026-12-23
 
