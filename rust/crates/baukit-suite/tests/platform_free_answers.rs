@@ -554,9 +554,12 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
         self.start_without_a_row(0).await?;
         let (mut answered, mut release) = self.hub.hold_next();
         let plan = Arc::clone(&self.plans[0]);
-        let read = tokio::spawn(async move { plan.current(SUBJECT).await });
+        let mut read = tokio::spawn(async move { plan.current(SUBJECT).await });
         for last in [false, false, true] {
-            answered.await?;
+            tokio::select! {
+                asked = answered => asked?,
+                read = &mut read => return Err(format!("the read ended early: {read:?}").into()),
+            }
             self.plans[1].refresh(SUBJECT).await?;
             let next = (!last).then(|| self.hub.hold_next());
             release.send(()).map_err(|()| "the held call ended")?;
