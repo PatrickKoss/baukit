@@ -161,8 +161,8 @@ form. The page then carries a random `state` that the client keeps in
 - `sessionStorage[<storageKeyPrefix>:sign-in-repeated]` and
   `sessionStorage[<storageKeyPrefix>:sign-in-answered-elsewhere]` are flags for the case in
   [A sign-in that another tab finishes](#a-sign-in-that-another-tab-finishes). The next sign-in or sign-out in the tab removes them.
-- `localStorage[<storageKeyPrefix>:force-login]` holds the time of the last `logout()` or `clearSession({ reason:
-'profile_erased' })`, so the next `login()` sends `prompt=login`. A successful exchange removes it.
+- `localStorage[<storageKeyPrefix>:force-login]` holds the time of the last `logout()` or
+  `clearSession({ reason: 'profile_erased', erased })`, so the next `login()` sends `prompt=login`. A successful exchange removes it.
 
 Nothing token-shaped goes to localStorage, sessionStorage, IndexedDB or the Cache API, and the
 package never reads a `<prefix>:tokens` key.

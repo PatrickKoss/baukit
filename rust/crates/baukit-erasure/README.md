@@ -292,8 +292,8 @@ its locks after notifications, so preflight does not reserve an erasure.
 
 After `profile_erased`, shared SSO clients must force a fresh login with
 `prompt=login`. Silent SSO and refresh keep the old `auth_time`. The auth-web and
-auth-native adapters use `clearSession({ reason: 'profile_erased' })` to request
-that fresh login. Never substitute `iat`, which changes on refresh.
+auth-native adapters use `clearSession({ reason: 'profile_erased', erased })` to
+request that fresh login. Never substitute `iat`, which changes on refresh.
 
 Clerk session tokens have no `auth_time`, so a Retain-erased Clerk user stays
 fenced until the product adds the claim through a Clerk JWT template. It must
