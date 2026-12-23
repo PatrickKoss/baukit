@@ -50,6 +50,11 @@ export class ProviderSignOut {
     return returned !== null && this.announced()?.state === returned;
   }
 
+  /** Whether `resume()` opens the registration form. */
+  public opensRegistration(): boolean {
+    return this.hasReturned() && this.announced()?.login.entry === 'register';
+  }
+
   /** Starts the announced sign-in, once. */
   public async resume(): Promise<false> {
     const announced = this.announced();

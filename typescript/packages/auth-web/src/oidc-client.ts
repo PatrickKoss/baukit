@@ -49,7 +49,8 @@ export interface OidcClientEnvironment {
   readonly localStorage: Storage;
   readonly sessionStorage: Storage;
   readonly currentUrl: () => string;
-  readonly navigate: (url: string) => void;
+  /** With `replace` the page takes the place of the current one, and Back skips the current one. */
+  readonly navigate: (url: string, options?: { readonly replace?: boolean }) => void;
   readonly replaceUrl: (url: string) => void;
   readonly now: () => number;
 }
@@ -131,9 +132,7 @@ export class OidcClient {
    * Like `login()` right after the provider ended its session. A registration opens the form at once.
    */
   public loginAfterSignOut(options: LoginOptions = {}): Promise<void> {
-    return options.entry === 'register'
-      ? this.start(options, { prompt: 'create' })
-      : this.login(options);
+    return options.entry === 'register' ? this.openRegistration(options) : this.login(options);
   }
 
   /**
@@ -154,6 +153,13 @@ export class OidcClient {
     return true;
   }
 
+  private openRegistration(
+    options: LoginOptions,
+    history?: { readonly replace: boolean },
+  ): Promise<void> {
+    return this.start(options, { prompt: 'create' }, { history });
+  }
+
   private repeat({ options, startedAt }: LoginTransaction): Promise<void> {
     return this.start(
       options,
@@ -163,8 +169,10 @@ export class OidcClient {
         startedAt,
         this.environment.now(),
       ),
-      () => {
-        this.environment.sessionStorage.setItem(this.repeatedStorageKey, '1');
+      {
+        onLeave: () => {
+          this.environment.sessionStorage.setItem(this.repeatedStorageKey, '1');
+        },
       },
     );
   }
@@ -172,7 +180,13 @@ export class OidcClient {
   private async start(
     options: LoginOptions,
     demand: AuthorizationDemand,
-    onLeave?: () => void,
+    {
+      onLeave,
+      history,
+    }: {
+      readonly onLeave?: () => void;
+      readonly history?: { readonly replace: boolean } | undefined;
+    } = {},
   ): Promise<void> {
     const metadata = await this.discover();
     const state = this.authorizationState(options);
@@ -199,7 +213,11 @@ export class OidcClient {
       challenge,
     });
     onLeave?.();
-    this.environment.navigate(demandAuthentication(authorizationUrl, demand).toString());
+    this.environment.navigate(demandAuthentication(authorizationUrl, demand).toString(), history);
+  }
+
+  private transaction(): LoginTransaction | undefined {
+    return readTransaction(this.environment.sessionStorage.getItem(this.transactionStorageKey));
   }
 
   private authorizationState(options: LoginOptions): string {
@@ -209,6 +227,21 @@ export class OidcClient {
     return decoratedAuthorizationState(
       options.stateDecoration,
       this.environment.crypto.getRandomValues(new Uint8Array(32)),
+    );
+  }
+
+  /**
+   * Whether `completeCallback()` rejects because nobody is signed in at the provider, and
+   * `continueLogin()` opens the registration form then. False once `completeCallback()` took the answer.
+   */
+  public opensRegistration(): boolean {
+    if (!this.hasCallback()) return false;
+    const { searchParams } = new URL(this.environment.currentUrl());
+    const transaction = this.transaction();
+    return (
+      transaction?.isQuestion === true &&
+      transaction.state === searchParams.get('state') &&
+      searchParams.get('error') === NOT_SIGNED_IN
     );
   }
 
@@ -235,9 +268,7 @@ export class OidcClient {
     const description = callback.searchParams.get('error_description');
     this.environment.replaceUrl(withoutCallbackParameters(callback).toString());
 
-    const transaction = readTransaction(
-      this.environment.sessionStorage.getItem(this.transactionStorageKey),
-    );
+    const transaction = this.transaction();
     if (transaction === undefined) {
       this.environment.sessionStorage.setItem(this.answeredElsewhereStorageKey, '1');
       return undefined;
@@ -267,11 +298,16 @@ export class OidcClient {
     description: string | null,
   ): OidcError {
     if (transaction.isQuestion && error === NOT_SIGNED_IN) {
-      this.following = () => this.loginAfterSignOut(transaction.options);
+      this.following = () => this.openRegistration(transaction.options, { replace: true });
       return new OidcError('authorization_failed', { reason: 'other' });
     }
     if (transaction.isSilent && isSilentRefusal(error)) {
       return new OidcError('authorization_failed', { reason: 'already_signed_in' });
+    }
+    if (transaction.isQuestion) {
+      return new OidcError('authorization_failed', {
+        reason: authorizationFailureReason(error, undefined),
+      });
     }
     const reason = authorizationFailureReason(error, description);
     const isRepeated = this.environment.sessionStorage.getItem(this.repeatedStorageKey) !== null;
@@ -336,8 +372,9 @@ export function browserOidcEnvironment(): OidcClientEnvironment {
     localStorage: window.localStorage,
     sessionStorage: window.sessionStorage,
     currentUrl: () => window.location.href,
-    navigate: (url) => {
-      window.location.assign(url);
+    navigate: (url, { replace = false } = {}) => {
+      if (replace) window.location.replace(url);
+      else window.location.assign(url);
     },
     replaceUrl: (url) => {
       window.history.replaceState({}, '', url);

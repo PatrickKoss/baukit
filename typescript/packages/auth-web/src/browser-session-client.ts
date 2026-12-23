@@ -135,6 +135,11 @@ export class BrowserSessionClient {
     return this.providerSignOut.hasReturned() || this.oidc.hasCallback();
   }
 
+  /** True while `hasCallback()` is, when `handleCallback()` opens the registration form of the provider. */
+  public opensRegistration(): boolean {
+    return this.providerSignOut.opensRegistration() || this.oidc.opensRegistration();
+  }
+
   /**
    * Returns one shared promise so repeated effects cannot redeem a code twice. It waits up to 45 seconds
    * for another tab that refreshes or signs out, so the late answer to that tab cannot delete the new
@@ -410,12 +415,7 @@ export class BrowserSessionClient {
     if (options.newSignIn || (hint !== undefined && hint.subject !== session.subject)) {
       this.record.setAccount({ subject: session.subject, signedInAt: this.environment.now() });
     }
-    this.broadcast({
-      type: 'session',
-      accessToken: session.accessToken,
-      expiresAt: session.expiresAt,
-      subject: session.subject,
-    });
+    this.broadcast({ type: 'session', ...session });
     if (accountChanged && !options.newSignIn) {
       this.notify(sessionExpiredEvent('account_changed'));
     }
