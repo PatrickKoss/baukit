@@ -644,6 +644,34 @@ After the bump, run the steps that release branches often miss before you start 
       the call that ended the session.
     - Web apps with sign-in: pass `client: authClient` in `web/src/auth-session.ts` too, and copy
       `web/src/account-erasure.test.tsx`.
+65. Web and mobile apps that pass `onProfileErased` or `onUnauthorizedExhausted` to `createApiRuntime`, `createApiFetch`
+    or `createApiClient`: both need `sessionSubject` now. Without it the code does not compile, and JavaScript gets an
+    error when it creates the runtime. Before, a late 401 of one account could end the session of the account that
+    signed in meanwhile. The generated `authenticated-api.ts` passes it already.
+    - Pass `sessionSubject` with the subject or the confirmed profile of the session that `tokenProvider` answers for,
+      or `undefined` while you don't know it. Read it from the session client, not from React state, so that it changes
+      in the same tick as the token.
+    - An account check of your own in these hooks can go then. The runtime compares before it calls them.
+    - End the session first and do everything else afterwards. The runtime does not compare again while the hook runs. A
+      hook that first waits for storage can end the session of an account that signed in during that wait. Work after
+      `clearSession` uses `context.subject` and `context.refusedAccount`, the `erased` of step 24 under 0.51.4, not the
+      account that is signed in by then.
+    - An app without accounts leaves all three options out.
+    - `ApiRuntimeOptions` is a union now. Replace `interface X extends ApiRuntimeOptions` with
+      `type X = ApiRuntimeOptions & { ... }`.
+66. Web and mobile apps with sign-in: when the server says that a profile is erased after its account signed out or the
+    next one signed in, the app now deletes the local data of that profile. Before, nothing told the app, and the data
+    stayed on the device. Do steps 64 and 65 first.
+    - Copy `src/erased-profiles.ts`. It holds one `ErasedProfileReports` of `@baukit/data-contracts`.
+    - `src/authenticated-api.ts`: take the option `onOtherProfileErased`. `src/api.ts`: pass `otherErasures.report`.
+    - `src/local-data.ts`: pass `otherErasures` to `useSessionPersistence`. An app that calls the lifecycle itself calls
+      `handleAccountErased({ profileId: subject, account: refusedAccount })`.
+    - A handler of your own for `onOtherProfileErased` never ends the session and never touches the open partition. It
+      can run more than once for one profile.
+    - Delete what your app keeps for a profile outside the local store in the `erase` hook of the lifecycle. It
+      runs for these profiles too, with their `subject`, not the one that is signed in.
+    - With opaque access tokens nothing is deleted this way. Keep `purgeSignedOutPartitions` for them.
+    - Copy `src/account-erasure.test.tsx`. Its tests for a late refusal fail without these changes.
 67. Apps with sign-in: `clearSession({ reason: 'profile_erased', erased })` requires `erased`. Before, a call without it
     could end the session and leave the data of the deleted profile on the device.
     - In `onProfileErased`, pass `erased: { profileId: context.subject, account: context.refusedAccount }`.

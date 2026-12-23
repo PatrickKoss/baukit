@@ -84,6 +84,7 @@ describe('C-01 api-runtime origin property', () => {
           fetch: transport.fetch,
           tokenProvider: () => Promise.resolve('t'),
           onProfileErased,
+          sessionSubject: () => 'profile-a',
           onUnauthorized,
         });
         await expect(fetch(value)).rejects.toThrow();

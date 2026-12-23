@@ -467,6 +467,36 @@ useSessionPersistence(lifecycle, {
 `client` is optional. With it the hook hears a `profile_erased` event itself and deletes the named profile
 at once. Without it, a session that arrives before React renders the end hides the event, and the data stays.
 
+An answer can also say that a profile is erased after its account left. The session of the next account
+must stay then, so this goes another way:
+
+```ts
+export const otherErasures = new ErasedProfileReports();
+
+createApiRuntime({
+  ...options,
+  onOtherProfileErased: ({ subject, refusedAccount }) =>
+    otherErasures.report({ profileId: subject, account: refusedAccount }),
+});
+
+useSessionPersistence(lifecycle, { ...session, otherErasures });
+```
+
+A report made while no hook is mounted waits for the next one. A deletion that fails is in
+`failedErasures`, and the next transition tries again.
+
+A report has these limits:
+
+- With an opaque token, or an `account` that is left out, it deletes nothing, also when the profile ID is
+  known.
+- A profile that is still selected goes when its partition closes, but only if the report has a `profileId`.
+  A report with an account alone is not repeated, because the same token can have confirmed a new profile
+  by then.
+- A report that waits for a hook, for the partition to close or for a registry that could not be written is
+  only in memory. When the app ends before that, it is gone and the data stays. It goes when the
+  same account is refused again on this device, or with `purgeSignedOutPartitions`. Once the registry entry
+  is marked, the next start finishes the deletion.
+
 `unverifiedTokenAccount` comes from `@baukit/api-runtime`, `erased` from the session event of the auth
 packages. The registry entry then records which account and token confirmed the profile, as a digest of the
 issuer and the subject. A partition without such an owner is never erased this way, so accounts erased

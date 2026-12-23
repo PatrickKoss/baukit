@@ -53,6 +53,7 @@ vi.mock('./authenticated-api', async (importActual) => {
   };
 });
 
+import { listItems } from './api';
 import { useAuthSession } from './auth-session';
 import { deleteProfile } from './delete-profile';
 import { suiteConnectionStorage } from './suite-connection';
@@ -99,10 +100,35 @@ async function visitAndSignOut(subject: string, profileId: string) {
   app.unmount();
 }
 
+function profileErased(): Response {
+  const error = { code: 'profile_erased', message: 'erased', requestId: 'request', details: {} };
+  return Response.json({ error }, { status: 401 });
+}
+
+/** Sends a request of the signed-in account. `refuse` answers that its profile is erased. */
+async function openRequest() {
+  const sent = mocks.fetch.mock.calls.length;
+  let answer: (response: Response) => void = () => undefined;
+  mocks.fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const items = listItems();
+  await waitFor(() => {
+    expect(mocks.fetch).toHaveBeenCalledTimes(sent + 1);
+  });
+  return {
+    refuse: async () => {
+      answer(profileErased());
+      await expect(items).rejects.toMatchObject({ code: 'profile_erased' });
+    },
+  };
+}
+
 async function startWithErasedProfile(subject: string) {
   mocks.token = tokenOf(subject, RENEWED_TOKEN);
-  const error = { code: 'profile_erased', message: 'erased', requestId: 'request', details: {} };
-  mocks.fetch.mockResolvedValueOnce(Response.json({ error }, { status: 401 }));
+  mocks.fetch.mockResolvedValueOnce(profileErased());
   const app = startApp();
   await waitFor(() => {
     expect(app.result.current.sessionExpiredReason).toBe('profile_erased');
@@ -154,6 +180,50 @@ it('erases an account that another tab reports while this tab finishes a sign-in
     expect(storedRegistry()).not.toContain('profile-a');
   });
   expect(storedRegistry()).toContain('profile-b');
+});
+
+it('erases an account whose refusal arrives while the next one is signed in', async () => {
+  await suiteConnectionStorage('profile-a').save(STARTED_CONNECTION);
+  await suiteConnectionStorage('profile-b').save(STARTED_CONNECTION);
+  const app = await openApp('account-a', 'profile-a');
+  const requests = [await openRequest(), await openRequest()];
+  mocks.token = tokenOf('account-b', FIRST_TOKEN);
+  mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'profile-b', subject: 'account-b' }));
+  act(() => {
+    for (const listener of mocks.listeners) {
+      listener({ type: 'session-expired', reason: 'account_changed' });
+    }
+  });
+  await waitFor(() => {
+    expect(app.result.current.partition?.subject).toBe('profile-b');
+  });
+  const { partition } = app.result.current;
+
+  await act(async () => {
+    for (const { refuse } of requests) await refuse();
+  });
+
+  await waitFor(() => {
+    expect(storedRegistry()).not.toContain('profile-a');
+  });
+  expect(await suiteConnectionStorage('profile-a').load()).toBeNull();
+  expect(storedRegistry()).toContain('profile-b');
+  expect(await suiteConnectionStorage('profile-b').load()).toEqual(STARTED_CONNECTION);
+  expect(mocks.token).toBe(tokenOf('account-b', FIRST_TOKEN));
+  expect(app.result.current.partition).toBe(partition);
+});
+
+it('erases an account whose refusal arrives after its sign-out', async () => {
+  const app = await openApp('account-a', 'profile-a');
+  const { refuse } = await openRequest();
+  await act(() => app.result.current.signOut());
+
+  await act(refuse);
+
+  await waitFor(() => {
+    expect(storedRegistry()).not.toContain('profile-a');
+  });
+  expect(app.result.current.sessionExpiredReason).toBeUndefined();
 });
 
 it('keeps all data when the erased account never used this browser', async () => {

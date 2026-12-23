@@ -299,7 +299,10 @@ function withToken(context: FetchContext, token: string): FetchContext {
   return { ...context, options: { ...context.options, tokenProvider } };
 }
 
-/** Reports an erased profile, unless the 401 can be about another profile than the current one. */
+/**
+ * Reports an erased profile. A 401 that can be about another one than the current goes to its own hook,
+ * also after an abort, because the app often cancels the requests of an account that signs out.
+ */
 async function failErased(
   context: FetchContext,
   state: AttemptState,
@@ -310,10 +313,13 @@ async function failErased(
     state.request.headers.get('authorization'),
     options.tokenProvider,
   );
-  throwIfAborted(state.request.signal, context.requestId);
   if (isCurrent) {
-    await runEndingHook(context, state, failure, options.onProfileErased);
+    throwIfAborted(state.request.signal, context.requestId);
+    await runAccountHook(context, state, failure, options.onProfileErased);
+  } else if (account.subject !== undefined || refusedAccount(state.request) !== undefined) {
+    await runAccountHook(context, state, failure, options.onOtherProfileErased);
   }
+  throwIfAborted(state.request.signal, context.requestId);
   throw failure.error;
 }
 
@@ -327,12 +333,12 @@ async function failExhausted(
   context.account.requireSame(failure.error);
   if (match === 'other') throw accountChangedError(failure.error);
   if (match === 'same') {
-    await runEndingHook(context, state, failure, context.options.onUnauthorizedExhausted);
+    await runAccountHook(context, state, failure, context.options.onUnauthorizedExhausted);
   }
   throw failure.error;
 }
 
-async function runEndingHook(
+async function runAccountHook(
   context: FetchContext,
   state: AttemptState,
   failure: UnauthorizedResponse,

@@ -259,6 +259,7 @@ describe('request decoration', () => {
       fetch: mock.fetch,
       onUnauthorized: () => 'retry-once',
       onUnauthorizedExhausted,
+      sessionSubject: () => 'profile-a',
       retry: false,
     });
 
@@ -486,6 +487,7 @@ describe('profile erasure fence', () => {
       onUnauthorized,
       onUnauthorizedExhausted,
       onProfileErased,
+      sessionSubject: () => 'profile-a',
     });
     await expect(apiFetch('/me')).rejects.toMatchObject({
       kind: 'api',
@@ -510,6 +512,7 @@ describe('profile erasure fence', () => {
       onUnauthorized: () => 'retry-once',
       onUnauthorizedExhausted,
       onProfileErased,
+      sessionSubject: () => 'profile-a',
     });
     await expect(apiFetch('/me')).rejects.toMatchObject({ code: 'profile_erased' });
     expect(onProfileErased).toHaveBeenCalledOnce();
@@ -521,6 +524,7 @@ describe('profile erasure fence', () => {
     const apiFetch = createApiFetch({
       ...baseOptions,
       fetch: mock.fetch,
+      sessionSubject: () => 'profile-a',
       ...(throws
         ? {
             onProfileErased: () => {
@@ -547,6 +551,7 @@ describe('profile erasure fence', () => {
       fetch: mock.fetch,
       onUnauthorized,
       onProfileErased,
+      sessionSubject: () => 'profile-a',
     });
     await expect(apiFetch('/me')).resolves.toHaveProperty('status', 200);
     expect(onUnauthorized).toHaveBeenCalledOnce();

@@ -4,11 +4,13 @@
 
 ### Changed
 
+- `onProfileErased` and `onUnauthorizedExhausted` need `sessionSubject`. Without it a late 401 of one account ran them after another account signed in, so the hook could end that session and remove its local data. The combination no longer compiles, and `createApiRuntime`, `createApiFetch` and `createApiClient` throw for a caller without types. `ApiRuntimeOptions` is now a union type, so an interface cannot extend it. Write `ApiRuntimeOptions & { ... }`.
 - Breaking: `ClearSessionOptions` is a union that requires `erased` with the reason `profile_erased`. An interface can no longer extend it.
 - When `onUnauthorized` rejects, the caller gets a `NetworkError` with that error as its `cause`. Before, the error was dropped and the caller got the 401, so a failed token renewal looked like a refusal. The same goes for a `tokenProvider` that rejects, before the first send or after the hook returned `'retry-once'`. The message of that error is `API credentials could not be renewed`, and `aborted` is `false` also when the sign-in service ran into a time limit. Before, a failure before the first send had the message of an API that cannot be reached, or passed on a `NetworkError` of the provider. The request is not sent again and `onUnauthorizedExhausted` does not run. The 401 stays when the session is over: the hook returns `'handled'`, or one of the two rejects and `tokenProvider` then answers `null`. If your hook throws to say that the session is over, let it return `'handled'`.
 
 ### Added
 
+- `onOtherProfileErased` runs when a `profile_erased` answer is not provably about the current profile, for example because another account signed in while the request was open. Before, no hook ran, so the app never heard of it and the local data of the erased profile stayed on the device. The hook gets `subject` and `refusedAccount`, needs `sessionSubject`, and must keep the session.
 - With `sessionSubject`, `createApiRuntime` and `createApiFetch` return an `AccountBoundFetch`, which has `accountBound: true`. Code that must never send a request with the token of another account can demand it by type. New types `AccountBoundApiRuntime` and `AccountBoundApiRuntimeOptions`.
 - `OidcError`, `safeAuthErrorMessage` and `OidcErrorCode` from `@baukit/api-runtime/oidc-error` are the one error of the sign-in packages. `@baukit/auth-web` and `@baukit/auth-native` export them under the same names. `instanceof OidcError` compares the shape, so it also accepts the error of another installed copy.
 - `isClerkSignedOutError` and `isClerkSessionRefusal` from `@baukit/api-runtime/clerk-refusal` tell whether Clerk itself ended a session. A 401 from a proxy does not count.

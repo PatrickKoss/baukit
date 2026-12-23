@@ -52,7 +52,7 @@ const api = createClient<paths>({ baseUrl: runtime.baseUrl, fetch: runtime.fetch
 Set `onUnauthorizedExhausted` when the product must stop schedulers or move to
 a signed-out state after that replay also returns 401. It receives the final
 normalized error with `canRetry: false`; observer failures never replace the
-API failure.
+API failure. It needs `sessionSubject`, see [hooks that end the session](#hooks-that-end-the-session).
 
 Let the hook reject when it could not renew the token, for example because the sign-in service answered 503
 or 429 or did not answer. The caller then gets a `NetworkError` with that error as its `cause`, not the 401,
@@ -73,6 +73,62 @@ profile, so new credentials cannot help. The runtime then skips `onUnauthorized`
 and `onUnauthorizedExhausted` and calls `onProfileErased` once. It awaits the
 handler and ignores its return value. The request still rejects with the
 `ApiError` whose code is `profile_erased`, and a handler failure never replaces it.
+
+### Hooks that end the session
+
+`onProfileErased` and `onUnauthorizedExhausted` need `sessionSubject`, and so does
+`onOtherProfileErased` below. Without it a late 401 of account A
+would run them after account B signed in, and the hook would end B's session. The combination does not
+compile, and a caller without types gets an error when it creates the runtime. An app without accounts
+leaves them all out.
+
+End the session first and do everything else afterwards:
+
+```ts
+const runtime = createApiRuntime({
+  ...environment,
+  tokenProvider: async () => (await session.accessToken()) ?? null,
+  sessionSubject: () => session.subject,
+  onProfileErased: async ({ subject, refusedAccount }) => {
+    const erased = { profileId: subject, account: refusedAccount };
+    await session.clearSession({ reason: 'profile_erased', erased });
+    await removeLocalData(erased);
+  },
+  onUnauthorizedExhausted: async ({ subject }) => {
+    await session.clearSession();
+    await stopSchedulers(subject);
+  },
+});
+```
+
+The runtime compares the accounts right before it calls the hook and not again later. If the hook waits for
+something else first, another account can sign in meanwhile and lose its session. Work after `clearSession`
+uses the account from `context`, not the one that is signed in by then.
+
+### A hook for the data of another profile
+
+A request of account A can still be open when A signs out or B signs in. When its answer is
+`profile_erased`, `onProfileErased` doesn't run, because it would end B's session. `onOtherProfileErased`
+runs instead, so the app can delete what A left on the device:
+
+```ts
+onOtherProfileErased: ({ subject, refusedAccount }) =>
+  removeLocalData({ profileId: subject, account: refusedAccount }),
+```
+
+- It must keep the session. The runtime calls it whenever it can't prove that the refusal is about the
+  current profile. After a token renewal it can be the current profile after all, and the next request then
+  runs `onProfileErased`.
+- It needs a name: `subject`, `refusedAccount` or both. With neither, no hook runs. One answer never runs
+  both hooks.
+- It also runs when the caller aborts the request while the runtime compares the accounts, because an app
+  often aborts the requests of an account that signs out. The caller gets the abort error. `onProfileErased`
+  doesn't run then.
+- Several open requests of A call it once each, so the deletion must be safe to repeat.
+- The caller gets the same error as without the hook, also when the hook fails.
+
+`ErasedProfileReports` and the option `otherErasures` of `useSessionPersistence` in
+`@baukit/data-contracts` connect it to the local data.
 
 This handshake does not make arbitrary mutations safe. Replaying `POST`, `PATCH`, or any write whose outcome may already have committed requires an `Idempotency-Key` the server honors; see [idempotent mutations](#idempotent-mutations) and the [replay-safe mutations protocol](../../../docs/platform/replay-safe-mutations.md). Follow the repository's [integration reliability recipe](../../../docs/platform/integration-reliability.md), [offline replay contract](../../../docs/platform/offline-readiness-contract.md), and [add-endpoint replay/idempotency guidance](../../../agent-skills/skills/baukit-add-endpoint/SKILL.md).
 
@@ -404,11 +460,13 @@ The runtime reads it when a request starts, before each send and after each 401.
   its token is the refused one or names the same `sub`. With opaque tokens both subjects must be set and
   equal. With renewed opaque tokens and an unset subject neither hook runs, because it could sign out
   another account. The caller still gets the 401, and the next request with the current token decides.
+  For `profile_erased`, `onOtherProfileErased` runs instead when the refused request has a name.
 - **Which account was erased.** `onProfileErased` gets the subject the request started with. It runs only
   when that subject was still set when the 401 arrived. The check after the 401 can then renew the token
   or find its refresh rejected, which unsets the subject, and the hook still runs. It doesn't run when the
   subject changed or was unset before the 401 arrived, because another account or a new profile can have
-  been confirmed since then. The next request of the current profile decides.
+  been confirmed since then. `onOtherProfileErased` runs then. Whether the current session ends is up to
+  the next request of the current profile.
   `context.refusedAccount` holds the account of the refused token, unless the token is opaque. Pass both on
   as `erased` of `clearSession()`, and the local data of another profile stays:
   `{ profileId: subject, account: refusedAccount }`. `ClearSessionOptions` requires `erased` with the reason
@@ -416,8 +474,8 @@ The runtime reads it when a request starts, before each send and after each 401.
   the time `clearSession()` runs.
 - **The first profile request can miss the erasure.** It starts with an unset subject, so the hook runs
   with `subject: undefined`, and only while `tokenProvider` still answers with the refused token, or with
-  none when the request had none. When the token was renewed during that request, no hook runs. The next
-  request with the new token runs it.
+  none when the request had none. When the token was renewed during that request, `onOtherProfileErased`
+  runs with `refusedAccount` only. The next request with the new token runs `onProfileErased`.
 - **A replay that cannot go out because its new token is missing.** The credentials are exhausted, so
   `onUnauthorizedExhausted` runs under the same rule.
 
@@ -427,7 +485,9 @@ store it.
 
 **This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
 apart. A request of account A that gets a 401 while account B signs in is then sent again with the
-token of B, and a `POST` writes A's body into B's account.
+token of B, and a `POST` writes A's body into B's account. `onUnauthorized` runs there too, so it must not
+end the session without a check of its own. The two hooks that exist to end a session
+[do not compile without the option](#hooks-that-end-the-session).
 
 Code that must not run without the option asks for an `AccountBoundFetch`. `createApiRuntime` and
 `createApiFetch` return it when you pass `sessionSubject`, and a `fetch` without it does not compile there.

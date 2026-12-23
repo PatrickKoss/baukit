@@ -6,7 +6,7 @@ import {
   MockFetch,
   NetworkError,
   createApiFetch,
-  type ApiRuntimeOptions,
+  type AccountBoundApiRuntimeOptions,
 } from './index.js';
 
 const TOKEN = 'token-1';
@@ -14,7 +14,7 @@ const NOT_RENEWED = 'API credentials could not be renewed';
 const NOT_PREPARED = 'API network request failed';
 const KEYED_POST = { method: 'POST', body: '{}', headers: { [IDEMPOTENCY_KEY_HEADER]: 'key-1' } };
 
-function device(options: Partial<ApiRuntimeOptions>) {
+function device(options: Partial<AccountBoundApiRuntimeOptions>) {
   const transport = new MockFetch();
   const sleep = vi.fn(() => Promise.resolve());
   const onUnauthorizedExhausted = vi.fn();
@@ -24,6 +24,7 @@ function device(options: Partial<ApiRuntimeOptions>) {
     fetch: transport.fetch,
     tokenProvider: () => Promise.resolve(TOKEN),
     onUnauthorizedExhausted,
+    sessionSubject: () => 'profile-a',
     retry: { sleep, methods: ['GET', 'POST'] },
     cooldown: { networkFailureThreshold: 1 },
     ...options,
@@ -121,7 +122,7 @@ describe.each([
   [
     'trace provider',
     traceCause,
-    (check: () => void): Partial<ApiRuntimeOptions> => ({
+    (check: () => void): Partial<AccountBoundApiRuntimeOptions> => ({
       traceparentProvider: () => {
         check();
         return null;
@@ -131,7 +132,7 @@ describe.each([
   [
     'Request constructor',
     requestCause,
-    (check: () => void): Partial<ApiRuntimeOptions> => ({
+    (check: () => void): Partial<AccountBoundApiRuntimeOptions> => ({
       requestConstructor: class extends Request {
         constructor(input: RequestInfo | URL, init?: RequestInit) {
           check();

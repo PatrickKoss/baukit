@@ -184,6 +184,7 @@ jest.mock('expo-router', () => ({
 }));
 
 import RootLayout from '../app/_layout';
+import { listItems } from './api';
 import { authClient, type ProductAuth } from './auth';
 import {
   type AuthenticatedLocalData,
@@ -235,10 +236,52 @@ async function visitAndSignOut(subject: string, id: string) {
   await app.unmount();
 }
 
+function profileErased(): Response {
+  const error = { code: 'profile_erased', message: 'erased', requestId: 'request', details: {} };
+  return Response.json({ error }, { status: 401 });
+}
+
+/** Sends a request of the signed-in account. `refuse` answers that its profile is erased. */
+async function openRequest() {
+  const sent = mockFetch.mock.calls.length;
+  let answer: (response: Response) => void = () => undefined;
+  mockFetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const items = listItems();
+  await waitFor(() => {
+    expect(mockFetch).toHaveBeenCalledTimes(sent + 1);
+  });
+  return {
+    refuse: async () => {
+      answer(profileErased());
+      await expect(items).rejects.toMatchObject({ code: 'profile_erased' });
+    },
+  };
+}
+
+/** The next account signs in without a restart. Resolves the name of its database. */
+async function signInNext(subject: string, id: string): Promise<string> {
+  const opened = mockOpened.length;
+  mockFetch.mockResolvedValueOnce(Response.json({ id, subject }));
+  await act(async () => {
+    mockPublish(signedIn(subject, FIRST_TOKEN));
+    await authClient.accessToken();
+  });
+  await waitFor(() => {
+    expect(mockScreen.localData?.state).toMatchObject({
+      status: 'ready',
+      partition: { subject: id },
+    });
+  });
+  return mockOpened[opened] ?? '';
+}
+
 async function startWithErasedProfile(subject: string) {
   mockSignIn.session = signedIn(subject, RENEWED_TOKEN);
-  const error = { code: 'profile_erased', message: 'erased', requestId: 'request', details: {} };
-  mockFetch.mockResolvedValueOnce(Response.json({ error }, { status: 401 }));
+  mockFetch.mockResolvedValueOnce(profileErased());
   await render(<RootLayout />);
   await waitFor(() => {
     expect(mockSignIn.session).toBeUndefined();
@@ -290,6 +333,61 @@ it('deletes the database of an account whose profile is gone when the app starts
   await waitFor(() => {
     expect(mockDeleteDatabase.mock.calls).toEqual([[database]]);
   });
+});
+
+it('deletes the database of an account whose refusal arrives while the next one is signed in', async () => {
+  const { app, database } = await openApp('account-m', 'profile-m');
+  const requests = [await openRequest(), await openRequest()];
+  await act(() => authClient.signOut());
+  const nextDatabase = await signInNext('account-n', 'profile-n');
+  const open = mockScreen.localData?.state;
+
+  await act(async () => {
+    for (const { refuse } of requests) await refuse();
+  });
+
+  await waitFor(() => {
+    expect(registry()).not.toContain('profile-m');
+  });
+  expect(mockDeleteDatabase.mock.calls).toEqual([[database]]);
+  expect(nextDatabase).not.toBe(database);
+  expect(mockScreen.localData?.state).toBe(open);
+  expect(mockSignIn.session?.subject).toBe('account-n');
+  expect(registry()).toContain('profile-n');
+  await app.unmount();
+});
+
+it('deletes the database of an account whose refusal arrives in the tick of its sign-out', async () => {
+  const { app, database } = await openApp('account-o', 'profile-o');
+  const { refuse } = await openRequest();
+
+  await act(async () => {
+    await authClient.signOut();
+    await refuse();
+  });
+
+  await waitFor(() => {
+    expect(mockDeleteDatabase.mock.calls).toEqual([[database]]);
+  });
+  await app.unmount();
+});
+
+it('tries the deletion again for the next account when it failed while nobody was signed in', async () => {
+  const { app, database } = await openApp('account-p', 'profile-p');
+  const { refuse } = await openRequest();
+  await act(() => authClient.signOut());
+  mockDeleteDatabase.mockRejectedValueOnce(new Error('disk unavailable'));
+  await act(refuse);
+  await waitFor(() => {
+    expect(mockDeleteDatabase.mock.calls).toEqual([[database]]);
+  });
+  expect(registry()).toContain('profile-p');
+
+  await signInNext('account-q', 'profile-q');
+
+  expect(mockDeleteDatabase.mock.calls).toEqual([[database], [database]]);
+  expect(registry()).not.toContain('profile-p');
+  await app.unmount();
 });
 
 it('keeps every database when the erased account never used this device', async () => {
