@@ -95,3 +95,58 @@ describe('createRouteGuard', () => {
     >();
   });
 });
+
+describe('createRouteGuard with keepQuery', () => {
+  const parse = createRouteGuard(['/', '/budgets', '/items/[id]', '/items/new', '/settings'], {
+    keepQuery: {
+      '/budgets': ['budgetId', 'client_id', 'filter[]'],
+      '/items/[id]': ['tab'],
+      '/items/new': ['template'],
+    },
+  });
+
+  it.each([
+    ['/budgets?budgetId=7', '/budgets?budgetId=7'],
+    ['/budgets?code=one-time&budgetId=7&state=x', '/budgets?budgetId=7'],
+    ['/budgets?budgetId=7&code=x&budgetId=8', '/budgets?budgetId=7&budgetId=8'],
+    [
+      '/budgets?budgetId=a%26code%3Db%2526%20+%C3%A4',
+      '/budgets?budgetId=a%26code%3Db%2526%20+%C3%A4',
+    ],
+    ['/budgets?budgetId', '/budgets?budgetId'],
+    ['/budgets?client%5Fid=app', '/budgets?client%5Fid=app'],
+    ['/budgets?filter[]=open', '/budgets?filter%5B%5D=open'],
+    ['/budgets?BudgetId=7&budgetIds=8', '/budgets'],
+    ['/budgets?code=x#budgetId=7', '/budgets'],
+    ['/budgets#top?budgetId=7', '/budgets'],
+    ['/budgets?&&', '/budgets'],
+    ['/settings?budgetId=7', '/settings'],
+    ['/settings?code={raw}', '/settings'],
+    ['/?budgetId=7#top', '/'],
+    ['/items/42?tab=notes&template=x', '/items/42?tab=notes'],
+    ['/items/new?tab=notes&template=x', '/items/new?template=x'],
+  ])('turns %s into %s, also when it reads it again', (link, kept) => {
+    expect(parse(link)).toBe(kept);
+    expect(parse(kept)).toBe(kept);
+  });
+
+  it.each([
+    '//evil.test?budgetId=7',
+    '/missing?budgetId=7',
+    '/items/..?tab=x',
+    '/budgets?budgetId=ä',
+  ])('returns nothing for %s', (link) => {
+    expect(parse(link)).toBeNull();
+  });
+
+  it('keeps no query without names', () => {
+    expect(createRouteGuard(['/budgets'], { keepQuery: {} })('/budgets?budgetId=7')).toBe(
+      '/budgets',
+    );
+  });
+
+  it('accepts names only for a listed route', () => {
+    // @ts-expect-error -- the route is not in the list
+    createRouteGuard(['/budgets'], { keepQuery: { '/budget': ['budgetId'] } });
+  });
+});
