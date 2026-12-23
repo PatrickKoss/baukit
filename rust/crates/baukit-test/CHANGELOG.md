@@ -6,6 +6,7 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `check_entitlement_cache_conformance` also checks answers that nobody can order and rows that get the same content again. A cache that compares the content of a row instead of its version fails it.
 - `InMemoryApiTokenStore` matches `PostgresApiTokenStore`: `list_for_owner` breaks `created_at` ties by descending id, `create` with a taken id or digest fails with `ApiTokenStoreError::Internal` and keeps the first token, and `with_active_token_limit` caps active tokens per owner.
 - Breaking: `InMemoryApiTokenStore::create` no longer overwrites a token whose id or digest is taken; it returns `ApiTokenStoreError::Internal`.
 - `start_postgres`, `start_redis` and `KeycloakTestContainer::start` repeat a container start that rootless Docker refuses because of a taken port, also when Docker picks the port. `start_with_stable_ports(|[]| request)` does the same for a request of your own.
