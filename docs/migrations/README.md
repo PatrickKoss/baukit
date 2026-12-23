@@ -612,6 +612,18 @@ After the bump, run the steps that release branches often miss before you start 
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+56. Apps with an MCP server: tools can have names for people, which a client can show next to
+    the tool name when it asks to approve a call.
+    - To set them, call `with_tool_labels` in the function that builds your `McpServices`, as in
+      [Name tools for people](../guide/mcp.md#name-tools-for-people). Labels are optional.
+    - An app with labels must change `backend/tests/tool_drift.rs` to `service_schema`. `tool_schema` and
+      `capability_schema` cannot see labels, so with them the test stays green when a label changes. Copy the test and
+      `NoItems` from the fresh copy, and let `tools_schema` in the MCP crate return
+      `service_schema(&services(Arc::new(NoItems)))`. Give the test the same function that the router gets its services
+      from.
+    - Export `backend/mcp-tools.json` again with the `mcp-tools` program and review it. It now also has resources,
+      prompts and suite tools that this function adds.
+    - A `match` on `McpConfigError` without a wildcard arm needs an arm for `ToolLabel`.
 
 ## Upgrading to 0.51.4
 
