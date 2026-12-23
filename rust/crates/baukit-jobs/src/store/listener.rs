@@ -188,7 +188,7 @@ mod tests {
         loop {
             let session: Option<i32> = sqlx::query_scalar(
                 "SELECT pid FROM pg_stat_activity \
-                 WHERE application_name = 'listener' AND pid <> $1",
+                 WHERE application_name = 'listener' AND datname = current_database() AND pid <> $1",
             )
             .bind(previous)
             .fetch_optional(admin)

@@ -1,11 +1,14 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use sqlx::PgConnection;
+use sqlx::{Connection as _, PgConnection};
 use uuid::Uuid;
 
 use crate::StoreError;
 
-use super::{MAX_JOB_TYPE_LENGTH, listener::notify_enqueued, validation::validate_text};
+use super::{
+    MAX_JOB_TYPE_LENGTH, PostgresJobStore, listener::notify_enqueued, validation::validate_text,
+};
 
 /// Largest number of ids one [`PostgresJobStore::requeue_failed`](super::PostgresJobStore::requeue_failed) call accepts.
 pub const MAX_REQUEUE_BATCH_SIZE: usize = 1000;
@@ -25,7 +28,7 @@ pub(super) fn validate_requeue(job_type: &str, ids: &[Uuid]) -> Result<(), Store
     Ok(())
 }
 
-pub(super) async fn requeue_failed_on(
+async fn requeue_failed_on(
     connection: &mut PgConnection,
     job_type: &str,
     ids: &[Uuid],
@@ -41,4 +44,51 @@ pub(super) async fn requeue_failed_on(
         notify_enqueued(connection, job_type).await?;
     }
     Ok(requeued)
+}
+
+impl PostgresJobStore {
+    /// Returns failed jobs of `job_type` among `ids` to pending, ready now.
+    ///
+    /// Requeued rows restart with zero attempts and deferrals and no failure
+    /// reason or last error. Ids of other types or statuses are ignored. A
+    /// failed row whose active dedupe key a pending or running row holds stays
+    /// failed, and of several failed rows sharing one key only the newest is
+    /// requeued. Returns the requeued ids and notifies
+    /// [`JOB_ENQUEUED_CHANNEL`](super::JOB_ENQUEUED_CHANNEL) when there is at least one.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] for an invalid `job_type` or when `ids` is
+    /// empty or longer than [`MAX_REQUEUE_BATCH_SIZE`], and
+    /// [`StoreError::Database`] when the transaction fails.
+    pub async fn requeue_failed(
+        &self,
+        job_type: &str,
+        ids: &[Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        self.requeue_failed_at(job_type, ids, SystemClock.now())
+            .await
+    }
+
+    /// Like [`Self::requeue_failed`], with the jobs ready to run from `now`.
+    ///
+    /// # Errors
+    ///
+    /// Fails like [`Self::requeue_failed`].
+    pub async fn requeue_failed_at(
+        &self,
+        job_type: &str,
+        ids: &[Uuid],
+        now: Timestamp,
+    ) -> Result<Vec<Uuid>, StoreError> {
+        validate_requeue(job_type, ids)?;
+        self.answers
+            .of(async |connection| {
+                let mut transaction = connection.begin().await?;
+                let requeued = requeue_failed_on(&mut transaction, job_type, ids, now).await?;
+                transaction.commit().await?;
+                Ok(requeued)
+            })
+            .await
+    }
 }

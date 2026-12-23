@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     CancellationOutcome, ClaimedJob, EnqueueOutcome, FailureDisposition, Job, JobLease, JobStatus,
-    NewJob, QueueDepth, ReleaseReason, StoreError,
+    NewJob, QueueDepth, ReleaseReason, StoreError, TerminalJobCleanupOutcome, TerminalJobCutoffs,
 };
 
 mod answers;
@@ -34,7 +34,6 @@ pub use maintenance::FINISHED_JOB_RETENTION;
 #[cfg(feature = "test-support")]
 pub use memory::MemoryJobStore;
 pub use requeue::MAX_REQUEUE_BATCH_SIZE;
-use requeue::{requeue_failed_on, validate_requeue};
 pub use trace::JobTrace;
 #[cfg(feature = "trace-validation")]
 pub use trace::database_trace_lines;
@@ -495,49 +494,69 @@ impl PostgresJobStore {
         request_cancellation_by_key_prefix_on(transaction, job_type, prefix, now).await
     }
 
-    /// Returns failed jobs of `job_type` among `ids` to pending, ready now.
+    /// Deletes at most one batch of terminal jobs.
     ///
-    /// Requeued rows restart with zero attempts and deferrals and no failure
-    /// reason or last error. Ids of other types or statuses are ignored. A
-    /// failed row whose active dedupe key a pending or running row holds stays
-    /// failed, and of several failed rows sharing one key only the newest is
-    /// requeued. Returns the requeued ids and notifies
-    /// [`JOB_ENQUEUED_CHANNEL`] when there is at least one.
+    /// A row is eligible when its status is `succeeded`, `cancelled`, or
+    /// `failed` and its `updated_at` is earlier than that status's cutoff.
+    /// Kinds configured with [`Self::retain_kinds`] are never eligible. Kinds
+    /// configured with [`Self::retain_failed_kinds`] are ineligible when failed.
+    /// Pending and running jobs are never eligible, including running jobs
+    /// whose lease has expired. Concurrently locked rows are skipped.
     ///
     /// # Errors
     ///
-    /// [`StoreError::InvalidInput`] for an invalid `job_type` or when `ids` is
-    /// empty or longer than [`MAX_REQUEUE_BATCH_SIZE`], and
-    /// [`StoreError::Database`] when the transaction fails.
-    pub async fn requeue_failed(
+    /// [`StoreError::InvalidInput`] when `batch_size` is zero or above the maximum,
+    /// [`StoreError::Database`] when the delete fails, and [`StoreError::InvalidData`] for an
+    /// unknown returned status.
+    pub async fn cleanup_terminal_jobs(
         &self,
-        job_type: &str,
-        ids: &[Uuid],
-    ) -> Result<Vec<Uuid>, StoreError> {
-        self.requeue_failed_at(job_type, ids, SystemClock.now())
-            .await
-    }
+        cutoffs: TerminalJobCutoffs,
+        batch_size: u32,
+    ) -> Result<TerminalJobCleanupOutcome, StoreError> {
+        if batch_size == 0 || batch_size > MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE {
+            return Err(StoreError::InvalidInput(format!(
+                "terminal-job cleanup batch size must be between 1 and {MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE}"
+            )));
+        }
 
-    /// Like [`Self::requeue_failed`], with the jobs ready to run from `now`.
-    ///
-    /// # Errors
-    ///
-    /// Fails like [`Self::requeue_failed`].
-    pub async fn requeue_failed_at(
-        &self,
-        job_type: &str,
-        ids: &[Uuid],
-        now: Timestamp,
-    ) -> Result<Vec<Uuid>, StoreError> {
-        validate_requeue(job_type, ids)?;
-        self.answers
-            .of(async |connection| {
-                let mut transaction = connection.begin().await?;
-                let requeued = requeue_failed_on(&mut transaction, job_type, ids, now).await?;
-                transaction.commit().await?;
-                Ok(requeued)
-            })
-            .await
+        let delete = sqlx::query_scalar(
+            r#"WITH candidates AS (
+                SELECT id FROM job_outbox
+                WHERE NOT (job_type = ANY($6)) AND (
+                    (status = 'succeeded' AND updated_at < $1)
+                    OR (status = 'cancelled' AND updated_at < $2)
+                    OR (status = 'failed' AND updated_at < $3 AND NOT (job_type = ANY($5)))
+                )
+                ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT $4
+            )
+            DELETE FROM job_outbox AS job USING candidates
+            WHERE job.id = candidates.id RETURNING job.status"#,
+        )
+        .bind(cutoffs.succeeded_before.to_sqlx())
+        .bind(cutoffs.cancelled_before.to_sqlx())
+        .bind(cutoffs.failed_before.to_sqlx())
+        .bind(i64::from(batch_size))
+        .bind(&self.retained_failed_kinds)
+        .bind(&self.retained_kinds);
+        let deleted_statuses: Vec<String> = self
+            .answers
+            .of(async |connection| Ok(delete.fetch_all(connection).await?))
+            .await?;
+
+        let mut outcome = TerminalJobCleanupOutcome::default();
+        for status in deleted_statuses {
+            match status.as_str() {
+                "succeeded" => outcome.succeeded += 1,
+                "cancelled" => outcome.cancelled += 1,
+                "failed" => outcome.failed += 1,
+                value => {
+                    return Err(StoreError::InvalidData(format!(
+                        "terminal-job cleanup returned status `{value}`"
+                    )));
+                }
+            }
+        }
+        Ok(outcome)
     }
 }
 
