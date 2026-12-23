@@ -149,6 +149,16 @@ queue up and the `(tenant_id, seq)` primary key never sees a fork.
 The triggers stop the application role. A database owner can drop them. The chain is what detects
 that kind of change afterwards.
 
+So do not let the API and the worker log in as the owner of the tables. Their login needs these rights:
+
+| Table | Rights |
+| --- | --- |
+| `baukit_audit_entries` | `SELECT`, `INSERT`, and for the purge `DELETE` and `UPDATE (payload)` |
+| `baukit_audit_heads` | `SELECT`, `INSERT`, `UPDATE` |
+
+`SELECT ... FOR UPDATE` on the entries is covered by `UPDATE (payload)`. A login that only appends needs
+neither `DELETE` nor `UPDATE (payload)`. See [Retention](#retention) for a purge with a login of its own.
+
 ## Retention
 
 `RetentionPolicy` sets a period per data class (defaults: security 400 days, privacy 3 years,
@@ -187,3 +197,17 @@ Register it with `WorkerRunner::with_recurring(job.recurring())` and call
 `enqueue_initial` at worker start. A product with a `baukit_ops::maintenance::Maintenance` run merges
 `baukit_audit::purges(log, policy)` into it instead, which does the same work. The `BaukitAuditChainBroken` alert fires on the gauge. Its runbook
 is `docs/runbooks/app/audit-chain-broken.md`.
+
+The audit purge uses the pool of its log, not the pool of the maintenance run. To keep `DELETE` and
+`UPDATE (payload)` away from the login of the product, connect with a second one:
+
+```rust,ignore
+let audit_log = PostgresAuditLog::new(retention_pool);
+let purges = Purges::new()
+    .with_all(baukit_auth::purges(&pool))
+    .with_all(baukit_audit::purges(audit_log, RetentionPolicy::default()));
+let maintenance = Maintenance::new(pool, purges);
+```
+
+The second login needs `SELECT`, `DELETE` and `UPDATE (payload)` on `baukit_audit_entries`, and `SELECT` and
+`UPDATE` on `baukit_audit_heads`.
