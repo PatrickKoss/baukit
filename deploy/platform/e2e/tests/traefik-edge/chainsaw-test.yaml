@@ -11,7 +11,8 @@ spec:
     certificate covers is refused. A route outside namespace traefik to `api@internal` gets 404 while
     its sibling route on the same host answers. Two containers on the k3d network, so two source addresses, call
     the Traefik LoadBalancer address on the node, and whoami sees each container's own address in
-    X-Forwarded-For, not a node address, with the client-sent X-Forwarded-For dropped.
+    X-Forwarded-For, not a node address, with the client-sent X-Forwarded-For dropped. A node without a
+    Traefik pod refuses them or passes their address on, which run.sh --three-nodes covers.
     Gateway `platform` is Programmed, and its listener connects with AES-GCM only: it refuses a CBC
     cipher and TLS 1.1, which the same client arguments reach on a local OpenSSL server.
   namespaceTemplate:
@@ -366,28 +367,57 @@ spec:
               network=k3d-${BAUKIT_E2E_CLUSTER:-baukit-platform-e2e}
               host=edge.baukit.test
               spoofed=203.0.113.7
-              lb=$(kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+              lb=$(kubectl -n traefik get svc traefik -o jsonpath='{range .status.loadBalancer.ingress[*]}{.ip}{"\n"}{end}')
               [ -n "$lb" ] || { echo 'traefik Service has no LoadBalancer address' >&2; exit 1; }
               nodes=$(kubectl get nodes -o jsonpath='{range .items[*]}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}')
+              without_traefik=$(printf '%s\n' "$nodes" | grep -Fvx "$lb" || true)
+              echo "nodes with a Traefik pod: $(echo $lb), without: $(echo $without_traefik)"
+              [ "${BAUKIT_E2E_NODES:-1}" -eq 1 ] || [ -n "$without_traefik" ] || { echo 'every node runs a Traefik pod' >&2; exit 1; }
+              # A node without a svclb pod refuses for a reason that has nothing to do with the NetworkPolicy.
+              svclb=$(kubectl -n kube-system get pods \
+                -l svccontroller.k3s.cattle.io/svcname=traefik,svccontroller.k3s.cattle.io/svcnamespace=traefik \
+                -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.status.hostIP}{"\n"}{end}')
+              for node in $nodes; do
+                printf '%s\n' "$svclb" | grep -Fqx "$node" || { echo "no running svclb pod for Traefik on $node" >&2; exit 1; }
+              done
               # Both clients run at once, so Docker cannot hand the second one the address the first released.
               clients="$NAMESPACE-client-a $NAMESPACE-client-b"
               trap 'docker rm -f $clients >/dev/null 2>&1 || true' EXIT
               for client in $clients; do
-                docker run -d --name "$client" --network "$network" --entrypoint sleep localhost/baukit-e2e/echo:local 170 >/dev/null
+                docker run -d --rm --name "$client" --network "$network" --entrypoint sleep localhost/baukit-e2e/echo:local 170 >/dev/null
               done
-              seen=
-              for client in $clients; do
-                source=$(docker exec "$client" hostname -i | tr -d ' ')
-                body=$(docker exec "$client" curl -ksSf --retry 10 --retry-delay 2 --retry-all-errors \
-                  --resolve "$host:443:$lb" -H "X-Forwarded-For: $spoofed" "https://$host/")
-                xff=$(printf '%s\n' "$body" | tr -d '\r' | sed -n 's/^X-Forwarded-For: //p')
-                echo "$client: source $source, backend X-Forwarded-For $xff"
-                [ "$xff" = "$source" ] || { echo "backend saw '$xff', not the client $source" >&2; printf '%s\n' "$body" >&2; exit 1; }
-                if printf '%s\n' "$nodes" | grep -Fqx "$xff"; then
-                  echo "backend saw node address $xff" >&2; exit 1
-                fi
-                seen="$seen $xff"
+              # Usage: request CLIENT NODE [CURL ARGUMENT]...
+              request() {
+                client=$1 node=$2; shift 2
+                docker exec "$client" curl -ksSf --connect-timeout 5 "$@" \
+                  --resolve "$host:443:$node" -H "X-Forwarded-For: $spoofed" "https://$host/"
+              }
+              # Usage: check_address CLIENT NODE BODY. Sets xff.
+              check_address() {
+                source=$(docker exec "$1" hostname -i | tr -d ' ')
+                xff=$(printf '%s\n' "$3" | tr -d '\r' | sed -n 's/^X-Forwarded-For: //p')
+                echo "$1 through $2: source $source, backend X-Forwarded-For $xff"
+                [ "$xff" = "$source" ] || { echo "backend saw '$xff', not the client $source" >&2; printf '%s\n' "$3" >&2; exit 1; }
+              }
+              for node in $lb; do
+                seen=
+                for client in $clients; do
+                  body=$(request "$client" "$node" --retry 10 --retry-delay 2 --retry-all-errors)
+                  check_address "$client" "$node" "$body"
+                  seen="$seen $xff"
+                done
+                distinct=$(printf '%s' "$seen" | tr ' ' '\n' | sed '/^$/d' | sort -u | wc -l)
+                [ "$distinct" -eq 2 ] || { echo "backend saw$seen, want two distinct client addresses" >&2; exit 1; }
+                echo "backend saw two distinct client addresses through $node:$seen"
               done
-              distinct=$(printf '%s' "$seen" | tr ' ' '\n' | sed '/^$/d' | sort -u | wc -l)
-              [ "$distinct" -eq 2 ] || { echo "backend saw$seen, want two distinct client addresses" >&2; exit 1; }
-              echo "backend saw two distinct client addresses:$seen"
+              for node in $without_traefik; do
+                for client in $clients; do
+                  status=0
+                  body=$(request "$client" "$node") || status=$?
+                  case $status in
+                    0) check_address "$client" "$node" "$body" ;;
+                    7|28) echo "$client through $node: no connection" ;;
+                    *) echo "$client through $node: curl exit $status after it connected" >&2; exit 1 ;;
+                  esac
+                done
+              done

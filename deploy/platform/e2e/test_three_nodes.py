@@ -98,9 +98,8 @@ class TopologyTests(unittest.TestCase):
         suites = 'parse_args "$@"; printf "%s\\n" "${test_dirs[@]}"'
         three = bash(suites, "--three-nodes").splitlines()
         node_tests = {str(path.parent) for path in E2E.glob("node-tests/*/chainsaw-test.yaml")}
-        self.assertEqual(
-            set(three), node_tests | {str(E2E / "tests/netpol"), str(E2E / "tests/admission")}
-        )
+        shared = {str(E2E / "tests" / name) for name in ("netpol", "admission", "traefik-edge")}
+        self.assertEqual(set(three), node_tests | shared)
         self.assertEqual(bash(suites).splitlines(), [str(E2E / "tests")])
         one = bash(suites, "--three-nodes", "--suite", "webhook-placement").splitlines()
         self.assertEqual(one, [str(E2E / "node-tests/webhook-placement")])

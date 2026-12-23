@@ -74,8 +74,8 @@ CI runners do not promise; `emulator-slots/test_emulator_slots.py` covers its re
 ## Three nodes
 
 `run.sh --three-nodes` (or `make platform-e2e-nodes`) builds one server and two agents and runs the suites
-in which a connection between nodes matters: `tests/netpol`, `tests/admission` and everything in
-`node-tests/`. The gate step `platform-e2e-nodes` runs it in the release tier only.
+in which a connection between nodes matters: `tests/netpol`, `tests/admission`, `tests/traefik-edge` and
+everything in `node-tests/`. The gate step `platform-e2e-nodes` runs it in the release tier only.
 
 It has its own cluster name (`baukit-platform-e2e-nodes`), lock file and artifacts directory
 (`.ci-gate/platform-e2e-nodes/`). The ports, the subnet and the state directory are new for each run, and
@@ -91,6 +91,8 @@ the cleanup deletes only its own cluster.
 - `tests/netpol` runs with `--across-nodes`. A probe pod starts on a node without an endpoint of its
   destination, and `host: node` is the server. The suite fails unless at least one allowed and one denied
   connection went from one node to another.
+- `tests/traefik-edge` calls every node from two containers. The node with the Traefik pod must pass on each
+  container's address. The two nodes without one must refuse, although a svclb pod runs there.
 - A suite that runs here reads a pod's port with `kubectl port-forward`, which ends on the pod's own node.
   `kubectl get --raw .../proxy/...` connects from the server, and the NetworkPolicies deny that.
 - `node-tests/webhook-placement` checks that no admission webhook runs on the server and that the calls to

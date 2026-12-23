@@ -1285,6 +1285,7 @@ class SpeedupBehaviorTests(unittest.TestCase):
             "free_port() { echo 39123; }\n"
             'k3d() { printf "k3d %s\\n" "$*" >>"$CALLS"; }\n'
             "curl() { return 0; }\n"
+            "docker() { return 1; }\n"
             "registry_mirrors_detach() { :; }\n"
             "cluster_name=baukit-platform-e2e-s1of2\n"
             'state_dir="$TMP/state"\n'
@@ -1307,6 +1308,51 @@ class SpeedupBehaviorTests(unittest.TestCase):
             calls,
         )
         self.assertIn("k3d registry delete baukit-platform-e2e-s1of2-reg", calls)
+
+    def cleanup_calls(self, status, attached):
+        body = (
+            'in_own_session() { "$@"; }\n'
+            "bash() { :; }\n"
+            'k3d() { printf "k3d %s\\n" "$*" >>"$CALLS"; }\n'
+            "docker() {\n"
+            '  printf "docker %s\\n" "$*" >>"$CALLS"\n'
+            f"  [[ $2 != inspect ]] || {attached}\n"
+            "}\n"
+            "cluster_name=demo\n"
+            "cluster_created=true\n"
+            "local_registry_created=true\n"
+            "local_registry_name=demo-reg\n"
+            "keep_cluster=false\n"
+            "artifacts_collected=true\n"
+            'artifacts_dir="$TMP/artifacts"\n'
+            f"cleanup {status}\n"
+        )
+        result, calls = self.source_run(body)
+        self.assertEqual(result.returncode, status, result.stderr)
+        return calls
+
+    def test_cleanup_deletes_the_registry_before_the_cluster_whose_network_it_is_attached_to(self):
+        for status in (0, 1):
+            with self.subTest(status=status):
+                calls = self.cleanup_calls(status, "return 1")
+                self.assertLess(
+                    calls.index("k3d registry delete demo-reg"),
+                    calls.index("k3d cluster delete demo"),
+                )
+                self.assertNotIn("docker network rm k3d-demo", calls)
+
+    def test_cleanup_removes_a_network_that_a_leftover_container_kept(self):
+        for status in (0, 1):
+            with self.subTest(status=status):
+                calls = self.cleanup_calls(status, "echo client-a client-b")
+                self.assertEqual(
+                    calls[-3:],
+                    [
+                        "docker network disconnect --force k3d-demo client-a",
+                        "docker network disconnect --force k3d-demo client-b",
+                        "docker network rm k3d-demo",
+                    ],
+                )
 
     def test_monitoring_crds_oci_pin_matches_observability_stack(self):
         obs_docs = [
