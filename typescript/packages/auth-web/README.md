@@ -266,7 +266,9 @@ same session-expired event as `BrowserSessionClient`. Both adapters implement `h
 `subscribeSessionExpired`.
 
 `account()` names the account that signed in last in this browser and was not signed out. The adapters
-keep its user ID in `localStorage`, without a token. When `handleCallback()` rejects with a retryable
+keep `{ subject, signedInAt }` without a token in `localStorage[baukit-clerk:<publishableKey>:account]` and
+`localStorage[baukit-workos:<clientId>:account]`, where `subject` is the user ID of Clerk or WorkOS. A
+sign-out, a refused session and an erased profile remove it. When `handleCallback()` rejects with a retryable
 error and `account()` names someone, the provider could not be reached. Offer a retry instead of the
 sign-in, and call `accessToken()` or `handleCallback()` again. `hasSession()` is `true` for this
 account until the provider refuses it.
