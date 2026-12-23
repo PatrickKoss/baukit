@@ -5887,7 +5887,7 @@ it('shows nothing while the items are fine', () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-=== 3749 web/src/app-panels.tsx
+=== 3773 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import { isAccountChangedError } from '@baukit/api-runtime';
@@ -5930,6 +5930,7 @@ export function ItemDetail({
   });
   return (
     <DetailRouteStateView<Item>
+      record={detailId}
       state={state}
       onExit={backToItems}
       renderReady={(item) => (
@@ -6486,11 +6487,80 @@ export function createAppQueryClient(): QueryClient {
   });
 }
 
-=== 1899 web/src/route-state-view.tsx
-import type { ReactElement, ReactNode } from 'react';
+=== 1910 web/src/route-state-view.test.tsx
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { deriveDetailRouteState } from '@baukit/navigation';
+import type { ReactElement } from 'react';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+
+import { useLocationSearch } from './app-hooks';
+import { NavigationShell } from './navigation-shell';
+import { DetailRouteStateView } from './route-state-view';
+
+function App(): ReactElement {
+  const [search, refreshSearch] = useLocationSearch();
+  const id = new URLSearchParams(search).get('item') ?? '';
+  return (
+    <>
+      <NavigationShell onLocationChange={refreshSearch} />
+      <DetailRouteStateView
+        record={id}
+        state={deriveDetailRouteState({
+          id,
+          isValidId: () => true,
+          loading: false,
+          error: null,
+          value: id,
+        })}
+        onExit={() => undefined}
+        renderReady={(item) => (
+          <>
+            <h1>{`Item ${item}`}</h1>
+            <input aria-label="Note" />
+          </>
+        )}
+      />
+    </>
+  );
+}
+
+const draft = () => screen.getByLabelText<HTMLInputElement>('Note').value;
+
+function open(address: string): void {
+  act(() => {
+    window.history.pushState(null, '', address);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/?item=1');
+  render(<App />);
+  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'typed for one' } });
+  expect(draft()).toBe('typed for one');
+});
+afterEach(cleanup);
+
+it('drops the draft when the address opens another item', () => {
+  open('/?item=2');
+  expect(screen.getByRole('heading').textContent).toBe('Item 2');
+  expect(draft()).toBe('');
+});
+
+it('keeps the draft when another part of the address changes', () => {
+  open('/?item=1&sort=name');
+  expect(draft()).toBe('typed for one');
+});
+
+=== 2091 web/src/route-state-view.tsx
+import { Fragment, type ReactElement, type ReactNode } from 'react';
 import type { DetailRouteState } from '@baukit/navigation';
 
 interface DetailRouteStateViewProps<T> {
+  /** The id from the address. Another one starts the page anew, so a draft of the last record goes. */
+  readonly record: string;
   readonly state: DetailRouteState<T>;
   readonly onExit: () => void;
   readonly renderReady: (value: T) => ReactNode;
@@ -6502,12 +6572,13 @@ interface ExitControlProps {
 }
 
 export function DetailRouteStateView<T>({
+  record,
   state,
   onExit,
   renderReady,
 }: DetailRouteStateViewProps<T>): ReactNode {
   if (state.status === 'ready') {
-    return renderReady(state.value);
+    return <Fragment key={record}>{renderReady(state.value)}</Fragment>;
   }
 
   const content = {
