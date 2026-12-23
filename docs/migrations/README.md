@@ -5,6 +5,11 @@ crates and packages your product uses.
 
 ## Upgrading 0.51.4 to 0.52.0
 
+After the bump, run the steps that release branches often miss before you start the full gate:
+`sh scripts/quality-gate.sh --only ts-duplicates,ts-unused,web-service-worker`. An app without `web/` calls the last one
+`mobile-service-worker`. It fails when the tracked `baukit-pwa-worker.js` comes from an older release. Then run
+`build:sw` in `web` and `mobile` and commit the file.
+
 1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
    the `quantile` label of the `mcp_*` histograms to `_bucket`.
 2. Clusters that load the observability packs: burn-rate alerts also need a minimum of bad requests, 5 for the

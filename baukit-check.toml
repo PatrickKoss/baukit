@@ -6,7 +6,7 @@ ts-max-lines = 500
 
 # Files over the limit when the rule landed. Entries only shrink: split a file and drop its entry.
 [file_size.allowlist]
-"rust/crates/baukit-suite/src/adapters/http.rs" = 1033
+"rust/crates/baukit-suite/src/adapters/http.rs" = 1018
 "rust/crates/baukit-test/src/data_subject_conformance.rs" = 1025
 "typescript/packages/auth-node/src/device-flow.ts" = 524
 "typescript/packages/data-contracts/src/durable-draft.ts" = 502
