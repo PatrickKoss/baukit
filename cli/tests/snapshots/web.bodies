@@ -2279,7 +2279,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 3904 docs/threat-model.md
+=== 3902 docs/threat-model.md
 # snapshot-app threat model
 
 The template generated this file from the capabilities in `baukit.toml`. Each pre-filled row names a boundary the generated code has and the test or check that covers it. Replace every `TODO(owner)` before the first release, and add a row when you add a route, webhook, integration, queue or file upload.
@@ -2316,7 +2316,7 @@ The zones are the subgraphs of the container view in [architecture.md](architect
 | W-02 | browser to web app | I | Token written to `localStorage`, `sessionStorage` or IndexedDB | `ts-token-web-storage` ast-grep rule | `baukit check patterns` | - | covered |
 | W-05 | browser to web app | T | A changed or added script skims the page | `integrity` on every script tag and an import map for `import()`; the build fails for a script `web/csp/script-inventory.json` does not list | `web/csp/script-inventory.test.ts` | - | covered |
 | W-06 | browser to web app | D, T | Anonymous callers flood `/csp-reports` or forge log lines | rate limit, 16 KiB body cap, content type allowlist, JSON-escaped log line | `web/scripts/image-smoke.sh`, which the product gate does not run | - | untested |
-| W-07 | browser to web app | I | An access log line or violation report logs a sign-in code or reset token from a URL's query string | nginx logs only named fields and cuts URLs at the query string | `web/scripts/image-smoke.sh`, which the product gate does not run | - | untested |
+| W-07 | browser to web app | I | An access log line or violation report logs a sign-in code, invitation or reset token from a URL | nginx logs no query and only the first segment of a page's path | `web/scripts/image-smoke.sh`, which the product gate does not run | - | untested |
 | T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | - | open |
 
 ## Protocols to model
