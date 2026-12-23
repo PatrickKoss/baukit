@@ -428,6 +428,10 @@ takes the subject from UserInfo, never from an unverified ID token. Clerk and Wo
 adapters in the same package. See the
 [auth-native README](../../typescript/packages/auth-native/README.md).
 
+A signed-in person can start the generated app without network. It opens the local data of the profile that
+the server confirmed last for the same account, and closes it when the server answers 401 or 403. An account
+that was revoked keeps this data on a device until that device reaches the server once.
+
 Work that can outlive a sign-in needs `@baukit/auth-native/account`. `createAccountSession(client, subject)`
 returns a token only while its account is signed in, and signs out only that account. The generated app uses
 it to delete a profile. `PushRegistration` and `AccountAnalytics` do the same for push and analytics, and

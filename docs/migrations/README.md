@@ -183,6 +183,29 @@ crates and packages your product uses.
     a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
     storage adapter of your own has to pass the four new cases of the transaction contract suite in
     `@baukit/data-contracts/vitest`.
+22. Mobile apps with sign-in: a signed-in person who starts the app without network, or while the server fails, gets
+    their local data.
+    - In `mobile/` copy `src/server-profile.ts`, `src/api-session.ts`, `app/_layout.tsx` and `app/(tabs)/index.tsx`,
+      and in `src/` the tests `server-profile.test.tsx`, `authenticated-layout.test.tsx` and the new
+      `home-screen.test.tsx`. With Clerk or WorkOS also copy `sign-in/production.test.tsx`. If you built such a start
+      yourself, delete your own entry in the secure store when you switch.
+    - `useServerProfile` takes a third argument that says whether the sign-in was restored. It returns `profileId`
+      without `profile` while only the device knows the profile. Search your code for every read of `profile`. A missing
+      profile means unknown. Do not read it as "no", such as a feature that is off, and do not write it over cached data.
+    - A screen that compares `apiSessionSubject()` after a load has to use `useApiSessionSubject()`, and load when the
+      subject equals the one of the open partition. The local data can now be open before the server confirmed the
+      profile.
+    - Show local data first and the failure of a request beside it. Say "no items yet" only after the server answered.
+    - Update the rows of your threat model from `docs/threat-model.md` of a fresh render, `M-04` and the data class of
+      the saved account.
+23. Mobile apps with Clerk through `createClerkExpoClient`: the app no longer renders below `ClerkProvider`. Search for
+    imports from `@clerk/expo` and replace its hooks with the client or your `useAuth()`. Tests that mock `@clerk/expo`
+    need `getClerkInstance`, and `status`, `on` and `off` on the value of `useClerk`.
+24. Mobile apps with a `ClerkProvider` of their own that call `ClerkNativeClient.bind()`: `initialize()` returns after
+    at most 5 seconds without a change on your side. For a start without network pass `{ storage, storageKey }` to the
+    client, call `bind()` only once Clerk answered, call `loadFailed(cause)` when the SDK fails to load, and load it
+    again. The section "Provider adapters" of the
+    [auth-native README](../../typescript/packages/auth-native/README.md) has the details.
 
 ## Upgrading to 0.51.4
 

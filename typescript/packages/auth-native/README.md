@@ -142,6 +142,37 @@ await account.signOut();
 
 - The store's part is `PurchaseSession` in `@baukit/purchases-core`.
 
+## Open local data without the server
+
+`@baukit/auth-native/server-profile` keeps which profile the server confirmed last. It stores the profile ID and the auth subject, nothing else, and has no Expo or React import.
+
+```ts
+import {
+  forgetConfirmation,
+  ServerProfileConfirmation,
+  ServerProfileSession,
+} from '@baukit/auth-native/server-profile';
+
+const confirmation = new ServerProfileConfirmation(secureStorage, 'my-app.confirmed-profile');
+const profile = new ServerProfileSession({
+  subject,
+  read: currentUser,
+  confirmation,
+  subjectMismatch: () => new Error('The profile belongs to another account.'),
+  onChange: ({ profileId, profile, error }) => render(profileId, profile, error),
+});
+profile.ask(bindApiToProfile);
+
+// on sign-out, account switch, account deletion and an expired session
+profile.stop();
+forgetConfirmation(confirmation);
+```
+
+- `profileId` without `profile` comes from the device. It opens at once on a network failure, 429 or 5xx, and after 5 seconds without an answer. The session keeps asking.
+- Its fields are unknown, not empty. Do not read a missing field as "no" and do not write it over cached data.
+- A 401 or 403 erases the entry and reports the error without a `profileId`, also when it comes late. Close the local data then.
+- `ask(onConfirmed)` calls back before it reports the profile that the server confirmed. Call it again for each new token. The open profile stays open meanwhile.
+
 ## Boundaries
 
 The package owns the native OIDC flow, session storage, and refresh. It ships no screens, no
@@ -158,10 +189,36 @@ and clock when you are on another native stack or want a deterministic test.
 
 `@baukit/auth-native/clerk-expo` creates a `ClerkNativeClient` and its React
 `Provider` together. Install the optional `@clerk/expo` and React peers, apply
-Clerk's Expo config plugin, and wrap the product in the returned provider.
+Clerk's Expo config plugin, and render the returned provider once around the app.
 Supply the publishable key and `SecureStoragePort`. The bridge uses Clerk's
 hosted sign-in and token cache. `@baukit/auth-native/clerk` exports the client
 and SDK port separately for other integrations.
+
+The provider renders the app beside `ClerkProvider`, not below it, because it
+mounts the SDK again after a start without network. Hooks of `@clerk/expo`
+therefore have no context in the app. Use the client instead.
+
+A person who was signed in starts without network. `initialize()` waits at most
+5 seconds for Clerk and then returns the saved session. The secure storage holds
+only the claims that tell accounts apart, never a usable token. `session()` of
+such a start has a past `expiresAt`, and its `accessToken` is a copy that no
+server accepts. Send only what `accessToken()` returns. It rejects with a
+retryable `refresh_failed` until Clerk issued a token. The provider loads the
+SDK again with growing waits of up to 30 seconds.
+
+The saved session ends only when Clerk's own error body says that the session is
+gone. A 401 or 403 of a firewall or of a network's login page changes nothing.
+
+With a `ClerkProvider` of your own, `initialize()` has the same limit. For the
+start without network do three more things:
+
+- Pass `{ storage, storageKey }` to `new ClerkNativeClient(...)`.
+- Call `bind()` only once Clerk answered. The SDK also reports `isLoaded` with
+  empty objects of its own, so check that the client or the display config of
+  the environment has an `id`.
+- Call `loadFailed(cause)` when the SDK reports the status `error` or its
+  `load()` rejects, and call `load({ standardBrowser: false })` again. The SDK
+  does not retry by itself.
 
 `@baukit/auth-native/workos` exports `createWorkOsNativeClient`. Supply the
 AuthKit public client ID and the existing Expo browser/storage environment.
