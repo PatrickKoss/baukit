@@ -9998,7 +9998,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 2182 mobile/src/settings/analytics-choice.tsx
+=== 2330 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -10010,11 +10010,19 @@ import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
 export function AnalyticsChoice(): ReactElement {
-  const { consent, loading = false, notice, refresh, setConsent } = useAnalyticsConsent();
+  const {
+    consent,
+    loading = false,
+    notice,
+    onDevice = false,
+    refresh,
+    setConsent,
+  } = useAnalyticsConsent();
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const saving = useAsyncAction(setConsent);
   const unread = consent === 'unknown' && notice === 'not_saved';
+  const deviceSaveFailed = onDevice && notice === 'not_saved';
   const text = { color: theme.color.muted, lineHeight: 21 };
   return (
     <View style={styles.content}>
@@ -10022,7 +10030,7 @@ export function AnalyticsChoice(): ReactElement {
       {unread ? null : (
         <Text style={text}>{t(loading ? 'analytics.loading' : `analytics.state.${consent}`)}</Text>
       )}
-      {notice === undefined ? null : (
+      {notice === undefined || deviceSaveFailed ? null : (
         <Text accessibilityLiveRegion="polite" style={text}>
           {t(`analytics.notice.${notice}`)}
         </Text>
@@ -10030,7 +10038,7 @@ export function AnalyticsChoice(): ReactElement {
       {notice === 'not_saved' && refresh !== undefined ? (
         <ActionButton label={t('analytics.checkAgain')} onPress={refresh} secondary />
       ) : null}
-      {saving.state.status === 'failed' ? (
+      {deviceSaveFailed || saving.state.status === 'failed' ? (
         <Text accessibilityLiveRegion="assertive" style={[text, { color: theme.color.error }]}>
           {t('saveFailed')}
         </Text>
@@ -10711,6 +10719,101 @@ export const tokens = {
 } as const;
 
 export type Tokens = typeof tokens;
+
+=== 3462 mobile/src/unsaved-choice.test.tsx
+import type { ReactElement } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import type { ConsentState } from '@baukit/analytics-core';
+import { InMemoryRecordStore } from '@baukit/data-contracts';
+
+import type { AppPreferenceRecord } from './app-preferences';
+
+let mockRecords: InMemoryRecordStore<AppPreferenceRecord>;
+
+jest.mock('./analytics', () => ({
+  loadAnalytics: () => Promise.resolve({ setConsent: jest.fn(), capture: jest.fn() }),
+}));
+jest.mock('./api', () => ({ listItems: () => Promise.resolve([]) }));
+jest.mock('./app-status', () => ({
+  ApiUnavailableBanner: () => null,
+  ThemedErrorBoundary: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./purchases', () => ({ purchaseFlow: () => ({ signOut: () => Promise.resolve() }) }));
+jest.mock('@baukit/purchases-core/react', () => ({
+  PurchasesProvider: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('expo-router', () => ({
+  ...jest.requireActual<typeof import('expo-router')>('expo-router'),
+  useFocusEffect: () => undefined,
+}));
+jest.mock('expo-sqlite', () => ({
+  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
+}));
+jest.mock('./record-store', () => ({
+  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+}));
+jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
+
+import TodayScreen from '../app/(tabs)/index';
+import { AppShell } from './app-shell';
+import { defaultAppearance } from './settings/appearance';
+import { SettingsScreen } from './settings/settings-screen';
+
+const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
+const ON = 'Usage analytics is on.';
+const OFF = 'Usage analytics is off.';
+const NOT_SAVED = 'Could not save your choice. Try again.';
+
+async function open(page: ReactElement, saved: ConsentState): Promise<void> {
+  mockRecords = new InMemoryRecordStore<AppPreferenceRecord>();
+  await mockRecords.put({
+    ...defaultAppearance,
+    id: 'device',
+    language: 'en',
+    analytics_consent: saved,
+  });
+  await render(<AppShell telemetry={telemetry}>{page}</AppShell>);
+  await screen.findByText('Usage analytics');
+}
+
+async function press(name: 'Allow' | 'Deny'): Promise<void> {
+  await fireEvent.press(screen.getByRole('button', { name }));
+}
+
+function failNextSave(): void {
+  jest.spyOn(mockRecords, 'put').mockRejectedValueOnce(new Error('the database is full'));
+}
+
+it('says in the settings that analytics is off while a refusal is not saved', async () => {
+  await open(<SettingsScreen />, 'granted');
+  failNextSave();
+
+  await press('Deny');
+  expect(await screen.findAllByText(NOT_SAVED)).toHaveLength(1);
+  expect(screen.getByText(OFF)).toBeOnTheScreen();
+  expect(screen.queryByText(ON)).toBeNull();
+  expect(screen.queryByText(/server/u)).toBeNull();
+
+  await press('Deny');
+  expect(screen.queryByText(NOT_SAVED)).toBeNull();
+  expect(screen.getByText(OFF)).toBeOnTheScreen();
+});
+
+it.each(['Allow', 'Deny'] as const)(
+  'keeps the first choice on the start screen when saving %s fails',
+  async (choice) => {
+    await open(<TodayScreen />, 'unknown');
+    failNextSave();
+
+    await press(choice);
+    expect(await screen.findAllByText(NOT_SAVED)).toHaveLength(1);
+    expect(screen.queryByText(ON)).toBeNull();
+
+    await press(choice);
+    expect(screen.queryByText(NOT_SAVED)).toBeNull();
+    expect(screen.queryByText('Usage analytics')).toBeNull();
+  },
+);
 
 === 575 mobile/stryker.config.json
 {
@@ -11573,149 +11676,6 @@ class ResolvedLockTest(unittest.TestCase):
             )
             keep = osv_resolved_lock.resolved_packages(root / "Cargo.toml")
             self.assertEqual(keep, {("probe", "0.1.0")})
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-=== 1262 scripts/process_runner.py
-import shutil
-import subprocess
-
-
-def start_process(command: list[str], **options) -> subprocess.Popen:
-    executable = shutil.which(command[0])
-    if executable is None:
-        raise SystemExit(f"{command[0]} is not on PATH")
-    argv = [executable, *command[1:]]
-    return subprocess.Popen(argv, **options)  # noqa: S603 -- fixed program resolved by shutil.which, argv list, no shell
-
-
-def run_process(
-    command: list[str], *, check: bool = False, **options
-) -> subprocess.CompletedProcess:
-    stdin_data = options.pop("input", None)
-    timeout = options.pop("timeout", None)
-    if stdin_data is not None:
-        options["stdin"] = subprocess.PIPE
-    if options.pop("capture_output", False):
-        options["stdout"] = subprocess.PIPE
-        options["stderr"] = subprocess.PIPE
-    with start_process(command, **options) as process:
-        try:
-            stdout, stderr = process.communicate(stdin_data, timeout=timeout)
-        except BaseException:
-            process.kill()
-            raise
-        returncode = process.poll()
-    if check and returncode:
-        raise subprocess.CalledProcessError(returncode, process.args, output=stdout, stderr=stderr)
-    return subprocess.CompletedProcess(process.args, returncode, stdout, stderr)
-
-=== 3709 scripts/process_runner.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import subprocess
-import sys
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-SCRIPT = Path(__file__).with_name("process_runner.py")
-SPEC = importlib.util.spec_from_file_location("process_runner", SCRIPT)
-if SPEC is None or SPEC.loader is None:
-    raise RuntimeError(f"cannot load {SCRIPT}")
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
-run_process = MODULE.run_process
-start_process = MODULE.start_process
-
-SLEEP_SECONDS = 60
-TIMEOUT_SECONDS = 0.5
-FAILURE_CODE = 3
-
-
-def python(code: str) -> list[str]:
-    return [sys.executable, "-c", code]
-
-
-class RunProcessTest(unittest.TestCase):
-    def test_returns_the_completed_process(self) -> None:
-        completed = run_process(python("pass"))
-
-        self.assertEqual(completed.returncode, 0)
-        self.assertIsNone(completed.stdout)
-
-    def test_check_raises_on_a_failing_exit(self) -> None:
-        code = f"raise SystemExit({FAILURE_CODE})"
-
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            run_process(python(code), check=True)
-
-        self.assertEqual(raised.exception.returncode, FAILURE_CODE)
-
-    def test_a_failing_exit_is_returned_without_check(self) -> None:
-        completed = run_process(python(f"raise SystemExit({FAILURE_CODE})"))
-
-        self.assertEqual(completed.returncode, FAILURE_CODE)
-
-    def test_capture_output_with_text_returns_strings(self) -> None:
-        code = "import sys; print('out'); print('err', file=sys.stderr)"
-
-        completed = run_process(python(code), capture_output=True, text=True)
-
-        self.assertEqual(completed.stdout, "out\n")
-        self.assertEqual(completed.stderr, "err\n")
-
-    def test_check_carries_the_captured_output(self) -> None:
-        code = f"print('boom'); raise SystemExit({FAILURE_CODE})"
-
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            run_process(python(code), check=True, capture_output=True, text=True)
-
-        self.assertEqual(raised.exception.output, "boom\n")
-
-    def test_input_reaches_stdin(self) -> None:
-        code = "import sys; print(sys.stdin.read().upper(), end='')"
-
-        completed = run_process(python(code), input="hello", capture_output=True, text=True)
-
-        self.assertEqual(completed.stdout, "HELLO")
-
-    def test_timeout_kills_the_child_and_raises(self) -> None:
-        code = f"import time; time.sleep({SLEEP_SECONDS})"
-
-        with self.assertRaises(subprocess.TimeoutExpired):
-            run_process(python(code), timeout=TIMEOUT_SECONDS)
-
-    def test_a_missing_executable_exits_with_a_message(self) -> None:
-        with self.assertRaises(SystemExit) as raised:
-            run_process(["baukit-no-such-executable"])
-
-        self.assertEqual(str(raised.exception), "baukit-no-such-executable is not on PATH")
-
-
-class StartProcessTest(unittest.TestCase):
-    def test_returns_a_live_popen(self) -> None:
-        code = f"import time; time.sleep({SLEEP_SECONDS})"
-
-        process = start_process(python(code))
-        try:
-            self.assertIsInstance(process, subprocess.Popen)
-            self.assertIsNone(process.poll())
-        finally:
-            process.kill()
-            process.wait()
-
-    def test_passes_options_to_popen(self) -> None:
-        process = start_process(python("print('piped')"), stdout=subprocess.PIPE, text=True)
-        with process:
-            self.assertEqual(process.communicate()[0], "piped\n")
-
-    def test_a_missing_executable_exits_with_a_message(self) -> None:
-        with self.assertRaises(SystemExit):
-            start_process(["baukit-no-such-executable"])
 
 
 if __name__ == "__main__":
@@ -15908,7 +15868,7 @@ export async function loadRuntimeConfig(fetch: ConfigFetch): Promise<RuntimeConf
   return parseRuntimeConfig(body);
 }
 
-=== 1467 web/src/settings/accent-presets.ts
+=== 1480 web/src/settings/accent-presets.ts
 import type { AccentPreset } from '@baukit/ui-tokens';
 
 export type AccentPresetId =
@@ -15916,7 +15876,7 @@ export type AccentPresetId =
 export type Scheme = 'light' | 'dark';
 
 /** The page background of each mode in `tokens.css`. */
-export const ACCENT_SURFACES: Readonly<Record<Scheme, readonly string[]>> = {
+export const ACCENT_SURFACES: Readonly<Record<Scheme, readonly [string, ...string[]]>> = {
   light: ['#ffffff'],
   dark: ['#111111'],
 };
@@ -15959,7 +15919,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 3107 web/src/settings/appearance.test.ts
+=== 3086 web/src/settings/appearance.test.ts
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16010,9 +15970,7 @@ it.each(['light', 'dark'] as const)(
     const css = readFileSync(join(import.meta.dirname, '../tokens.css'), 'utf8');
     const block = css.split('[data-theme="dark"]')[scheme === 'light' ? 0 : 1];
     expect(block).toContain(`--bk-color-background-accent: ${presetColor('product', scheme)};`);
-    expect(block).toContain(
-      `--bk-color-background-primary: ${String(ACCENT_SURFACES[scheme][0])};`,
-    );
+    expect(block).toContain(`--bk-color-background-primary: ${ACCENT_SURFACES[scheme][0]};`);
   },
 );
 
