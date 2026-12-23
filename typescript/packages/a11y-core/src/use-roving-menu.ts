@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import { activeFocusTarget, asFocusTarget } from './dom-boundary.js';
 import { hasDocument } from './platform.js';
@@ -126,7 +126,7 @@ export function useRovingMenu({ active, options }: RovingMenuOptions): RovingMen
 
   const activeIndex = resolveMenuIndex(movedIndex, options);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     initialFocusRef.current =
       activeIndex === null ? null : (itemNodes.current[activeIndex] ?? null);
     if (!focusedItemRemoved.current) return;
