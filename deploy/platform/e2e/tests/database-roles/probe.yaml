@@ -1,0 +1,53 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: roles-probe-RELEASE
+  labels:
+    app.kubernetes.io/name: roles-probe
+    app.kubernetes.io/part-of: e2e
+    baukit.dev/process: probe
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: roles-probe
+        baukit.dev/postgres-client: "true"
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 0
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 26
+        runAsGroup: 26
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: psql
+          image: PROBE_IMAGE
+          command: [bash, -euc, 'PGUSER=$(cat /credentials/username) PGPASSWORD=$(cat /credentials/password) exec bash /probe/probe.sh e2e_roles_schema RELEASE']
+          env:
+            - {name: PGHOST, value: postgres-cluster-pooler-rw.postgres}
+            - {name: PGDATABASE, value: e2e_roles}
+            - {name: PGSSLMODE, value: require}
+            - {name: PGCONNECT_TIMEOUT, value: "15"}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: credentials, mountPath: /credentials, readOnly: true}
+            - {name: probe, mountPath: /probe, readOnly: true}
+      volumes:
+        - name: credentials
+          secret:
+            secretName: platform-db-e2e-roles-app
+        - name: probe
+          configMap:
+            name: roles-probe

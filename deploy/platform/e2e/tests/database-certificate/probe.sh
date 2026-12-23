@@ -6,7 +6,6 @@ own=e2e_cert_$TENANT
 other=e2e_cert_$OTHER_TENANT
 direct=postgres-cluster-rw.postgres
 pooler=postgres-cluster-pooler-rw.postgres
-table_altered=
 
 # attempt NAME HOST USER DATABASE [SQL]: the caller's PG* variables decide how the login proves itself.
 attempt() {
@@ -33,16 +32,18 @@ take() {
 
 take /certificate /tmp/first
 take /foreign /tmp/foreign
+take /migrate /tmp/migrate
 until with_certificate /tmp/first attempt 'start' "$direct" "${own}_direct" "$own" | grep -Fx 'start ok'; do sleep 2; done
 role_password=$(head -c 18 /dev/urandom | base64 | tr -d '+/=')
 with_certificate /tmp/first attempt 'own password set' "$direct" "${own}_direct" "$own" "alter role ${own}_direct password '$role_password'"
-with_certificate /tmp/first attempt 'table created' "$direct" "${own}_direct" "$own" "set role $own; create table made_by_direct (id int)"
+with_certificate /tmp/migrate attempt 'migration certificate creates a table' "$direct" "${own}_migrate_direct" "$own" "set role ${own}_schema; create table made_by_migration (id int)"
 
 while true; do
   take /certificate /tmp/now || continue
   digest=$(sha256sum </tmp/now/tls.crt | cut -c1-12)
   with_certificate /tmp/now attempt "certificate $digest" "$direct" "${own}_direct" "$own"
   with_certificate /tmp/first attempt 'first certificate' "$direct" "${own}_direct" "$own"
+  with_certificate /tmp/now attempt 'act as the owner' "$direct" "${own}_direct" "$own" "set role ${own}_schema"
   with_certificate /tmp/now attempt 'other user' "$direct" "${other}_direct" "$other"
   with_certificate /tmp/now attempt 'other database' "$direct" "${own}_direct" "$other"
   with_certificate /tmp/foreign attempt 'other CA' "$direct" "${own}_direct" "$own"
@@ -52,9 +53,5 @@ while true; do
   login=$(cat /password/username)
   PGPASSWORD=$(cat /password/password) attempt 'password login direct' "$direct" "$login" "$own"
   PGPASSWORD=$(cat /password/password) attempt 'password login pooled' "$pooler" "$login" "$own"
-  if [ -z "$table_altered" ]; then
-    table_altered=yes
-    PGPASSWORD=$(cat /password/password) attempt 'table altered' "$direct" "$login" "$own" "set role $own; alter table made_by_direct add column by_password int"
-  fi
   sleep 1
 done

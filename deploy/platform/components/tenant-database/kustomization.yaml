@@ -1,7 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
-# One database, two logins that take turns with generated passwords, and the copy of the current one
-# in the tenant's namespace. Use it in a kustomization without `namespace:`; see README.md.
+# One database, the role that owns it, two logins that take turns for the processes, one for the
+# migrations, and the copies of their passwords in the tenant's namespace. Use it in a kustomization
+# without `namespace:`; see README.md.
 resources:
   - database.yaml
   - credentials.yaml
@@ -13,7 +14,7 @@ replacements:
     targets:
       - select:
           kind: DatabaseRole
-          name: ^product-owner-[ab]$
+          name: ^product-(app-[ab]|migrate)$
         fieldPaths:
           - metadata.annotations.[baukit.dev/credentials-namespace]
       - select:
@@ -32,14 +33,22 @@ replacements:
           - spec.name
       - select:
           kind: DatabaseRole
-          name: ^product-owner-[ab]$
+          name: ^product-(app-[ab]|migrate)$
         fieldPaths:
           - spec.inRoles.1
       - select:
           kind: DatabaseRole
-          name: ^product-owner-[ab]$
+          name: ^product-(schema|app-[ab]|migrate)$
         fieldPaths:
           - spec.name
+        options:
+          delimiter: _
+          index: 0
+      - select:
+          kind: DatabaseRole
+          name: product-migrate
+        fieldPaths:
+          - spec.inRoles.2
         options:
           delimiter: _
           index: 0
@@ -51,6 +60,23 @@ replacements:
           kind: Database
         fieldPaths:
           - spec.owner
+        options:
+          delimiter: _
+          index: 0
+  - source:
+      kind: ConfigMap
+      name: baukit-tenant-database
+      fieldPath: data.appRole
+    targets:
+      - select:
+          kind: DatabaseRole
+          name: ^product-app-[ab]$
+        fieldPaths:
+          - spec.inRoles.2
+      - select:
+          kind: Database
+        fieldPaths:
+          - spec.permissions.connect.0.name
   - source:
       kind: ConfigMap
       name: baukit-tenant-database
@@ -58,7 +84,7 @@ replacements:
     targets:
       - select:
           kind: Role
-          name: product-owner-password
+          name: product-database-passwords
         fieldPaths:
           - rules.0.resourceNames.*
         options:
@@ -66,15 +92,15 @@ replacements:
           index: 0
       - select:
           kind: Role
-          name: platform-db-product-owner
+          name: platform-db-product-passwords
         fieldPaths:
-          - rules.0.resourceNames.0
+          - rules.0.resourceNames.*
         options:
           delimiter: "-"
           index: 2
       - select:
           kind: RoleBinding
-          name: product-owner-password
+          name: product-database-passwords
         fieldPaths:
           - roleRef.name
         options:
@@ -82,21 +108,21 @@ replacements:
           index: 0
       - select:
           kind: RoleBinding
-          name: platform-db-product-owner
+          name: platform-db-product-passwords
         fieldPaths:
           - roleRef.name
         options:
           delimiter: "-"
           index: 2
       - select:
-          name: ^product-.*$
+          name: ^product-(database|schema|app-[ab]|migrate|database-passwords)$
         fieldPaths:
           - metadata.name
         options:
           delimiter: "-"
           index: 0
       - select:
-          name: ^platform-db-product-owner$
+          name: ^platform-db-product-(app|migrate|passwords)$
         fieldPaths:
           - metadata.name
         options:

@@ -19,3 +19,14 @@ data:
   username: bmQ=
   tls.crt: bmMy
   tls.key: bmsy
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-web-migrate-direct
+  namespace: shop
+type: Opaque
+data:
+  username: d20=
+  tls.crt: bWMy
+  tls.key: bWsy

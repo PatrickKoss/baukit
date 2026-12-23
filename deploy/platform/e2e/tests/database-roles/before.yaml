@@ -1,0 +1,155 @@
+# components/tenant-database as it was while the logins of a product owned its schema.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: platform-db-e2e-roles-owner
+  namespace: e2e-roles
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - platform-db-e2e-roles-owner
+  resources:
+  - secrets
+  verbs:
+  - get
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: e2e-roles-owner-password
+  namespace: postgres
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - e2e-roles-owner-a-password
+  - e2e-roles-owner-b-password
+  resources:
+  - secrets
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: platform-db-e2e-roles-owner
+  namespace: e2e-roles
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: platform-db-e2e-roles-owner
+subjects:
+- kind: ServiceAccount
+  name: kyverno-background-controller
+  namespace: kyverno
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: e2e-roles-owner-password
+  namespace: postgres
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: e2e-roles-owner-password
+subjects:
+- kind: ServiceAccount
+  name: kyverno-background-controller
+  namespace: kyverno
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    baukit.dev/database-credentials: resync
+  name: platform-db-e2e-roles-owner
+  namespace: postgres
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
+  name: platform-db-e2e-roles-owner
+  namespace: e2e-roles
+type: Opaque
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: e2e-roles
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  connectionLimit: 30
+  databaseReclaimPolicy: delete
+  name: e2e_roles
+  owner: e2e_roles
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: e2e-roles-database
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: delete
+  login: false
+  name: e2e_roles
+  superuser: false
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  annotations:
+    baukit.dev/credentials-namespace: e2e-roles
+  name: e2e-roles-owner-a
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  connectionLimit: 30
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: delete
+  inRoles:
+  - baukit_tenants
+  - e2e_roles
+  login: true
+  name: e2e_roles_owner_a
+  password:
+    duration: 720h
+    mode: generate
+    renewBefore: 168h
+  superuser: false
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  annotations:
+    baukit.dev/credentials-namespace: e2e-roles
+  name: e2e-roles-owner-b
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  connectionLimit: 30
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: delete
+  inRoles:
+  - baukit_tenants
+  - e2e_roles
+  login: true
+  name: e2e_roles_owner_b
+  password:
+    duration: 723h
+    mode: generate
+    renewBefore: 168h
+  superuser: false

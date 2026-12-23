@@ -10,8 +10,8 @@
 {{/* Secret with the database login; empty means the URL carries it. */}}
 {{- define "baukit-app.postgresPasswordSecret" -}}
 {{- with .Values.backing.postgres.passwordSecretRef.name -}}
-{{- if eq (include "baukit-app.postgresMode" $) "dedicated" -}}
-{{- fail "backing.postgres.passwordSecretRef needs mode shared or empty: a dedicated cluster's URL carries its login" -}}
+{{- if and (eq (include "baukit-app.postgresMode" $) "dedicated") (not $.Values.backing.postgres.dedicated.urlSecretRef.name) -}}
+{{- fail "backing.postgres.passwordSecretRef needs mode shared or empty, or dedicated.urlSecretRef: the URL in the <clusterName>-app Secret carries its login" -}}
 {{- end -}}
 {{- if not (include "baukit-app.secretFiles" $) -}}
 {{- fail "backing.postgres.passwordSecretRef needs config.secretDelivery files: a process never sees a rotated env variable" -}}
@@ -33,11 +33,66 @@
 {{- end -}}
 {{- end }}
 
+{{/* Validated refs that only the migrate Job uses; empty name means it connects like the other direct processes. */}}
+{{- define "baukit-app.postgresMigration" -}}
+{{- $mode := include "baukit-app.postgresMode" . -}}
+{{- $postgres := .Values.backing.postgres -}}
+{{- range $section := list "shared" "dedicated" -}}
+{{- $migration := (index $postgres $section).migration -}}
+{{- $url := $migration.urlSecretRef.name -}}
+{{- $password := $migration.passwordSecretRef.name -}}
+{{- $certificate := $migration.clientCertificateSecretRef.name -}}
+{{- $path := printf "backing.postgres.%s.migration" $section -}}
+{{- if and (or $url $password $certificate) (ne $mode $section) -}}
+{{- fail (printf "%s needs mode %s" $path $section) -}}
+{{- end -}}
+{{- if and $password $certificate -}}
+{{- fail (printf "%s takes passwordSecretRef or clientCertificateSecretRef, not both" $path) -}}
+{{- end -}}
+{{- if or $password $certificate -}}
+{{- if and (eq $section "shared") (not (or $url $postgres.shared.directUrlSecretRef.name)) -}}
+{{- fail (printf "%s needs its urlSecretRef or shared.directUrlSecretRef: migrations do not run through PgBouncer" $path) -}}
+{{- end -}}
+{{- if and (eq $section "dedicated") (not $url) -}}
+{{- fail (printf "%s needs its urlSecretRef: the URL in the <clusterName>-app Secret carries its login" $path) -}}
+{{- end -}}
+{{- if not (include "baukit-app.secretFiles" $) -}}
+{{- fail (printf "%s needs config.secretDelivery files: a process never sees a rotated env variable" $path) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $mode -}}
+{{- (index $postgres $mode).migration | toYaml -}}
+{{- end -}}
+{{- end }}
+
+{{/* Login that only the migrate Job uses, in the form of postgresLogin. */}}
+{{- define "baukit-app.postgresMigrationLogin" -}}
+{{- with include "baukit-app.postgresMigration" . | fromYaml -}}
+{{- if .clientCertificateSecretRef.name -}}
+{{- dict "method" "client_certificate" "secret" .clientCertificateSecretRef.name | toYaml -}}
+{{- else if .passwordSecretRef.name -}}
+{{- dict "method" "password" "secret" .passwordSecretRef.name | toYaml -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/* Whether the URL of the migrate Job comes from a Secret that no other process reads. */}}
+{{- define "baukit-app.postgresMigrationUrl" -}}
+{{- $migration := include "baukit-app.postgresMigration" . | fromYaml -}}
+{{- if or (dig "urlSecretRef" "name" "" $migration) (eq (include "baukit-app.postgresMode" .) "dedicated") }}true{{ end -}}
+{{- end }}
+
 {{/* Database login of a process as method and secret; empty means the URL carries it: (dict "root" $ "process" <name>). */}}
 {{- define "baukit-app.postgresLogin" -}}
 {{- $certificate := include "baukit-app.postgresCertificateSecret" .root -}}
 {{- $password := include "baukit-app.postgresPasswordSecret" .root -}}
-{{- if and $certificate (include "baukit-app.postgresDirect" .) -}}
+{{- $migrationLogin := include "baukit-app.postgresMigrationLogin" .root -}}
+{{- $migrate := eq .process "migrate" -}}
+{{- if and $migrate $migrationLogin -}}
+{{- $migrationLogin -}}
+{{- else if and $migrate (include "baukit-app.postgresMigrationUrl" .root) -}}
+{{- else if and $certificate (include "baukit-app.postgresDirect" .) -}}
 {{- dict "method" "client_certificate" "secret" $certificate | toYaml -}}
 {{- else if $password -}}
 {{- dict "method" "password" "secret" $password | toYaml -}}
@@ -66,7 +121,12 @@
 {{/* Whether a process bypasses the shared pooler: (dict "root" $ "process" <name>). */}}
 {{- define "baukit-app.postgresDirect" -}}
 {{- $root := .root -}}
-{{- if and (eq (include "baukit-app.postgresMode" $root) "shared") $root.Values.backing.postgres.shared.directUrlSecretRef.name (ne .process "api") }}true{{ end -}}
+{{- $shared := $root.Values.backing.postgres.shared -}}
+{{- $url := $shared.directUrlSecretRef.name -}}
+{{- if eq .process "migrate" -}}
+{{- $url = default $url $shared.migration.urlSecretRef.name -}}
+{{- end -}}
+{{- if and (eq (include "baukit-app.postgresMode" $root) "shared") $url (ne .process "api") }}true{{ end -}}
 {{- end }}
 
 {{/* Pool of a worker with a direct connection. deploy/platform/postgres-cluster/README.md "Connection budget" has the sum. */}}

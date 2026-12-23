@@ -6,6 +6,12 @@
 
 - Traefik no longer answers on 80 and 443 with a masked client address. k3s ServiceLB forwarded requests from its own pod address on a node without a Traefik pod, on every node address outside the status of Service `traefik`, and while its pod restarted. An IP allowlist with the pod network admitted these requests, and all clients of that node shared one rate-limit bucket. The `traefik` base sets `allocateLoadBalancerNodePorts: false` and adds the NetworkPolicy `deny-traefik-servicelb-ingress` in `kube-system`, so such a connection is refused. **This can take an address offline**: before you update, check that every address your clients use is in the Service status, and afterwards remove the node ports once. Step 37 of the 0.52.0 upgrade has the commands.
 
+### Changed
+
+- `components/tenant-database` splits the role that owned a product's database. `<database>_schema` owns it, the logins `<database>_app_a` and `<database>_app_b` of the processes only have the rights that the migrations grant to the group `appRole`, and the login `<database>_migrate` changes tables. The copies are `platform-db-<name>-app` and `platform-db-<name>-migrate`, and `platform-db-<name>-owner` is gone. `components/tenant-database-certificate` adds `<database>_migrate_direct`, and `<database>_direct` is limited to 12 connections. The ConfigMap needs the new key `appRole`, and one environment per cluster adds the new `components/tenant-database-group`. Upgrade note: an existing database has to move first, or its processes lose access to their tables. The component's README has the order, `move-owner.sql` and `finish-move.sql`.
+- `copy-database-credentials` also copies the single login of a `DatabaseRole` `*-migrate`. Names that end in `-owner` still work.
+- `lint/database_roles.py` fails when an app login is a member of the role that owns the database, directly or through another role. `lint/connection_budget.py` counts the migration login against its own limit and fails when the migrate Job does not use it.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed
