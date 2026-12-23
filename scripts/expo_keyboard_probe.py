@@ -43,6 +43,7 @@ IME_SOURCE = re.compile(
     r"InsetsSource [^}\n]*type=ime frame=\[(-?\d+), ?(-?\d+)\]\[(-?\d+), ?(-?\d+)\] visible=true"
 )
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+RED_PAGE_TITLE = f"{APP_ID}:id/catalyst_redbox_title"
 SUBMITTED = re.compile(r"Submitted (\d+)")
 DUMP = "/data/local/tmp/baukit-keyboard.xml"
 PICTURE = "/data/local/tmp/baukit-keyboard.png"
@@ -52,6 +53,10 @@ T = TypeVar("T")
 
 class ProbeError(Exception):
     """The device did not reach the state that a check needs."""
+
+
+class RedPageError(Exception):
+    """React Native shows its red error page instead of the app."""
 
 
 class CoveredError(Exception):
@@ -97,6 +102,8 @@ def parse_screen(dump: str) -> Screen:
     for node in nodes:
         bounds = BOUNDS.fullmatch(node.get("bounds", ""))
         name = node.get("resource-id", "")
+        if name == RED_PAGE_TITLE:
+            raise RedPageError(f"the app shows a red page: {node.get('text', '')[:300]}")
         if bounds and name:
             frames[name] = Frame(*map(int, bounds.groups()))
         counted = SUBMITTED.fullmatch(node.get("text", ""))
@@ -405,7 +412,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))
     try:
         checks = run_all(device)
-    except (ProbeError, CoveredError, subprocess.TimeoutExpired) as error:
+    except (ProbeError, RedPageError, CoveredError, subprocess.TimeoutExpired) as error:
         print(f"keyboard probe: {error}", file=sys.stderr)
         return 1
     note(f"checked {checks} keyboard layouts")

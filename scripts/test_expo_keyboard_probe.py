@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import expo_keyboard_probe as probe
-from expo_keyboard_probe import CoveredError, Frame, ProbeError, Screen
+from expo_keyboard_probe import CoveredError, Frame, ProbeError, RedPageError, Screen
 
 KEYBOARD = Frame(0, 1633, 1080, 2400)
 FIELD_HEIGHT = 126
@@ -32,6 +32,22 @@ class ParsingTest(unittest.TestCase):
         self.assertEqual(probe.parse_keyboard(source.format("true")), KEYBOARD)
         self.assertIsNone(probe.parse_keyboard(source.format("false")))
         self.assertIsNone(probe.parse_keyboard(source.replace("ime", "navigationBars")))
+
+
+class RedPageTest(unittest.TestCase):
+    def test_a_red_page_stops_the_check_at_the_first_dump(self) -> None:
+        page = (
+            '<hierarchy><node resource-id="dev.baukit.deviceconformance:id/catalyst_redbox_title" '
+            'text="Unable to load script" bounds="[0,0][1,1]"/></hierarchy>'
+        )
+        run = probe.Probe(probe.Device(), "page", wrapped=False)
+        with (
+            mock.patch.object(probe.Device, "adb", return_value=page) as adb,
+            self.assertRaisesRegex(RedPageError, "Unable to load script"),
+        ):
+            run.settled_screen()
+
+        self.assertEqual(adb.call_count, 1)
 
 
 class CoveredTest(unittest.TestCase):
