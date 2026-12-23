@@ -15,11 +15,15 @@
 //! feature adds HMAC-SHA256 signed media grants that an edge verifier checks.
 //! The optional `webhook-signature` feature adds the `baukit-webhook-v1`
 //! signature that webhook senders apply and receivers verify.
-//! The optional `sqlx-postgres` feature adds `savepoint::Savepoint` and
-//! the functions that lend a transaction to other code and check it afterwards.
+//! The optional `sqlx-postgres` feature adds `savepoint::Savepoint`, the
+//! functions that lend a transaction to other code and check it afterwards, and
+//! `answer_limit`, which bounds how long background work waits for the database.
+//! It and `capture` use Tokio.
 
 #![deny(missing_docs)]
 
+#[cfg(feature = "sqlx-postgres")]
+pub mod answer_limit;
 #[cfg(feature = "capture")]
 pub mod capture;
 pub mod clock;
