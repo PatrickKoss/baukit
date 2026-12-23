@@ -45,6 +45,7 @@ IME_SOURCE = re.compile(
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 SUBMITTED = re.compile(r"Submitted (\d+)")
 DUMP = "/data/local/tmp/baukit-keyboard.xml"
+PICTURE = "/data/local/tmp/baukit-keyboard.png"
 
 T = TypeVar("T")
 
@@ -150,6 +151,11 @@ class Device:
         except expat.ExpatError as error:
             raise ProbeError(f"uiautomator gave no screen: {dump[:200]!r}") from error
 
+    def save_picture(self, name: str) -> None:
+        if self.artifacts:
+            self.shell("screencap", "-p", PICTURE)
+            self.adb("pull", PICTURE, str(self.artifacts / f"{name}.png"))
+
     def keyboard(self) -> Frame | None:
         return parse_keyboard(self.shell("dumpsys", "window"))
 
@@ -213,6 +219,12 @@ class Probe:
     device: Device
     layout: str
     wrapped: bool
+    case: str = ""
+
+    def save_picture(self, moment: str) -> None:
+        wrapper = "with" if self.wrapped else "without"
+        case = f"-{self.case}" if self.case else ""
+        self.device.save_picture(f"{self.layout}{case}-{wrapper}-wrapper-{moment}")
 
     def settled_screen(self, seconds: float = STATE_SECONDS) -> Screen:
         """The screen once two dumps in a row agree, so no animation or scroll is running."""
@@ -278,8 +290,11 @@ class Probe:
     def check_form(self, before: Screen, keyboard: Frame) -> None:
         """The focused field shows by itself; the buttons may need a scroll, then one tap."""
         full = before.frame("field").height
-        check_uncovered(self.settled_screen(), keyboard, ("field",), full)
+        focused = self.settled_screen()
+        self.save_picture("focused")
+        check_uncovered(focused, keyboard, ("field",), full)
         end = self.scroll_to_end()
+        self.save_picture("scrolled")
         check_uncovered(end, keyboard, ("field", "submit"), full)
         if self.layout == "dialog":
             check_uncovered(end, keyboard, ("cancel",), full)
@@ -329,9 +344,13 @@ class Probe:
         full = self.field_height()
         scrolled = self.scroll(0.55, 0.45, times=1)
         keyboard = self.open_keyboard(scrolled.frame("field"))
-        check_uncovered(self.settled_screen(), keyboard, ("field",), full)
+        focused = self.settled_screen()
+        self.save_picture("focused")
+        check_uncovered(focused, keyboard, ("field",), full)
         self.device.key(KEY_ENTER)
-        check_uncovered(self.settled_screen(), self.current_keyboard(), ("second",), full)
+        following = self.settled_screen()
+        self.save_picture("next-field")
+        check_uncovered(following, self.current_keyboard(), ("second",), full)
         self.close_keyboard()
         self.check_same(top, self.scroll_to_top())
 
@@ -369,11 +388,11 @@ def run_all(device: Device) -> int:
             print(f"{layout} with the wrapper: every field and button is above the keyboard")
             checks += 1
         for layout in ("page", "modal"):
-            Probe(device, layout, wrapped=True).run(rotation=True)
+            Probe(device, layout, wrapped=True, case="rotated").run(rotation=True)
             print(f"{layout} after a rotation: every field and button is above the keyboard")
             checks += 1
         with device.short_screen():
-            Probe(device, "dialog", wrapped=True).run()
+            Probe(device, "dialog", wrapped=True, case="short").run()
             print("dialog on a short screen with large text: every button is above the keyboard")
             checks += 1
     return checks
