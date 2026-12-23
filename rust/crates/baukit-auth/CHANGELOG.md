@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - `erase_subject_browser_sessions`, which "sign out everywhere" and data-subject erasure call, could leave a session alive when a refresh or login of the same subject ran at the same moment. Every session request now holds an advisory lock on its subject, and the erasure waits for these locks and deletes what the requests stored. It can take as long as one IdP request. A refresh that comes later answers `401`. During a rolling update an instance of an older release still races, so the fix holds once every instance runs this release.

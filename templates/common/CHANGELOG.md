@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 - `baukit models trace` prints every rejected trace file with its first unmatched line and event. Before, it stopped its report at the first one. The exit status stays 1.
 {% if context.platform and context.auth_enabled %}- An account deletion in hub mode also deletes the entitlement rows of `<identity_domain>|<sub>`, and a late `entitlements.changed` event no longer recreates the row of an erased subject. `platform::compose` and `platform::compose_with` take the `PostgresErasureStore` as third argument, `PostgresProfileErasure` gains `with_identity_domain` and `further_subjects`, and the new `platform::product_erasure` builds it for `api.rs`. Copy `backend/crates/<app>-bin/src/platform.rs`, the call in `compose.rs`, the wiring in `api.rs`, `PostgresProfileErasure` in `backend/crates/<app>-postgres/src/lib.rs`, `backend/tests/hub_erasure.rs`, its `mod` line in `backend/tests/main.rs`, `docs/platform.md`, and the changes in `backend/tests/conformance.rs`, `organization_membership.rs` and `platform_integration.rs` from a fresh render. Check your database for rows that earlier deletions left.
 - After a new onboarding, call `Entitlements::current` once before you read only the cache. Until then the cache has no row, and events do not create one.

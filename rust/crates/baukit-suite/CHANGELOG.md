@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Changed
 
 - The SuiteInbox, SuiteLink and MembershipCache traces report a lost event with `baukit_trace::report_lost_events`. Before, SuiteInbox logged a warning that `trace-e2e.sh` did not notice, and the other two dropped the event silently.

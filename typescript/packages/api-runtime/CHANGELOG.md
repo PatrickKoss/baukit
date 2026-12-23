@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.51.4
+
 ### Fixed
 
 - `trackNetworkConnectivity` counts only `isConnected: false` as offline. Before, `isInternetReachable: false` did too, but on Android that value is false whenever the system cannot reach its own probe hosts, also while your server answers. An unknown state is not offline either. `onReconnect` still runs when `isInternetReachable` goes from false to true on an open connection, now at most once per 30 seconds. A return within that time is reported at its end. A missing value after `false` no longer counts as a return.
@@ -16,6 +18,13 @@
 
 - `context.refusedAccount` for `onProfileErased`, and `unverifiedTokenAccount(token)`.
 - The types `TokenAccount`, `ErasedProfile` and `ClearSessionOptions`. The auth packages and `@baukit/data-contracts` export the same types.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
 
 ## 0.51.3
 

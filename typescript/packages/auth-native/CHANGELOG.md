@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.51.4
+
 ### Fixed
 
 - A call for a token never gets the token of a session that began later.
@@ -14,6 +16,14 @@
 
 - Tests that mock the Expo `useClerk` need `client` on the mock.
 - The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/api-runtime@0.51.4
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
 
 ## 0.51.3
 

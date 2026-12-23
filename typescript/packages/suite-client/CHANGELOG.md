@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## 0.51.4
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/async@0.51.4
+  - @baukit/integrations-client@0.51.4
+  - @baukit/localization-core@0.51.4
+  - @baukit/type-guards@0.51.4
+
 ## 0.51.3
 
 ### Patch Changes

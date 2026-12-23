@@ -633,7 +633,7 @@ packages:
     resolution: {directory: ../../typescript/packages/data-contracts-expo-sqlite, type: directory}
     engines: {node: '>=24.0.0'}
     peerDependencies:
-      '@baukit/data-contracts': ^0.51.3
+      '@baukit/data-contracts': ^0.51.4
       expo-sqlite: ^57.0.3
 
   '@baukit/data-contracts@file:../../typescript/packages/data-contracts':
@@ -653,13 +653,13 @@ packages:
     resolution: {directory: ../../typescript/packages/notifications-core, type: directory}
     engines: {node: '>=24.0.0'}
     peerDependencies:
-      '@baukit/localization-core': ^0.51.3
+      '@baukit/localization-core': ^0.51.4
 
   '@baukit/notifications-expo@file:../../typescript/packages/notifications-expo':
     resolution: {directory: ../../typescript/packages/notifications-expo, type: directory}
     engines: {node: '>=24.0.0'}
     peerDependencies:
-      '@baukit/notifications-core': ^0.51.3
+      '@baukit/notifications-core': ^0.51.4
       expo-notifications: ^57.0.21
 
   '@baukit/type-guards@file:../../typescript/packages/type-guards':
@@ -1525,6 +1525,7 @@ packages:
     resolution: {integrity: sha512-IbGSGrglkN55O1VhJT7CeCRchaFgPxUotC73jQ8/PB7LEob8r65dbDCV3aZeZUqIbVzslNHKcRjrrXdsNEp3WA==}
     hasBin: true
     peerDependencies:
+      '@expo/dom-webview': '*'
       '@expo/metro-runtime': '*'
       react: '*'
       react-dom: '*'
@@ -1532,6 +1533,8 @@ packages:
       react-native-web: '*'
       react-native-webview: '*'
     peerDependenciesMeta:
+      '@expo/dom-webview':
+        optional: true
       '@expo/metro-runtime':
         optional: true
       react-dom:

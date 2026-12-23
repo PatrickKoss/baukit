@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - The PWA loads the next account when another tab signs in, instead of showing the signed-out screen.

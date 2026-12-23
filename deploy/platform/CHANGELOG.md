@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - The `keycloak` base runs Keycloak 26.8.4 (`sha256:2fb894a2...778b17`), which fixes an account takeover and other security issues of 26.8.2. The image scan reports nothing for it, so its entry in `lint/image-findings.toml` is gone.

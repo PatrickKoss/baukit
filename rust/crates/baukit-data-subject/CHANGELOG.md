@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - A data subject operation fails its attempt, and the worker retries it, when `DataSubjectProduct`, `DataSubjectExportProduct` or the audit sink ended the lent transaction and returned `Ok`, also with `COMMIT` or `ROLLBACK` as SQL text. Before, an erasure got a signed receipt although the rows were still there, an export could stay pending forever, and a request was accepted without its locks. `PostgresConsentStore::record` checks after every change, so a failed call stores no change. The exception is a hook that sent `COMMIT`: what was written before it stays stored, and only the wrong success is prevented.
