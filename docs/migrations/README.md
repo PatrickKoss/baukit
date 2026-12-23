@@ -143,12 +143,16 @@ crates and packages your product uses.
       `mobile/src/web-sign-in-link.test.tsx`, and `mobile/src/sign-in-return.ts` and
       `mobile/src/session-restore.test.tsx`. In `mobile/app/_layout.tsx` call
       `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount(showsScreens)`. In
-      `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` from `web-sign-in-return`. Mock
+      `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` and `useReturnTo` from `web-sign-in-return` and
+      read `returnTo` as the template does. Add `SIGN_IN_QUERY` and `parseSignInReturn` to `mobile/src/routes.ts`. Mock
       `./web-sign-in-return` in `mobile/src/account-erasure.test.tsx` and
       `mobile/src/authenticated-layout.test.tsx`, as the template does.
-    - The web build keeps only the path of the page across the sign-in, also of a `returnTo`. The query is gone,
-      because it can hold a one-time code. A page that needs its query has to get it another way. Never put a
-      token into the path of a route in `LINKABLE_ROUTES`, because the path is stored in `sessionStorage`.
+    - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
+      code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
+      `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
+      `'/reports': ['reportId']`. This is about the web build only. The native app keeps the whole query.
+    - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret, and
+      never put a token into the path of a route in `LINKABLE_ROUTES`.
     - OIDC only: the address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
       that the sign-in did not finish. Copy the new `mobile/index.ts`, `mobile/src/sign-in/web-address.ts` and
       `mobile/src/sign-in/take-web-answer.ts`, and `mobile/src/web-sign-in-storage.test.ts`. Set

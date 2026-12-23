@@ -32,9 +32,23 @@ The link stays in memory only. When Android ends the process during the sign-in,
 the start screen.
 
 The web build of the mobile app does the same across the page load of the sign-in. It also returns to the page on
-which the session expired. It keeps the path in `sessionStorage` and drops the query, because a query can hold a
-one-time code. Don't put a token into the path of a linkable route. After an expiry nobody knows who signs in
-next, so another account also lands on that page, with its own data.
+which the session expired. It keeps the page in `sessionStorage`, without the fragment and without the query,
+because a query can hold a one-time code. After an expiry nobody knows who signs in next, so another account also
+lands on that page, with its own data.
+
+A page that needs a query parameter after the sign-in names it in `SIGN_IN_QUERY` in `mobile/src/routes.ts`:
+
+```ts
+const SIGN_IN_QUERY: RouteQuery<(typeof LINKABLE_ROUTES)[number]> = {
+  '/reports': ['reportId'],
+  '/items/[id]': ['tab'],
+};
+```
+
+This applies to an opened link, to the page of an expired session and to every `returnTo`. A parameter without an
+entry is gone after the sign-in, and nothing reports it. Name no parameter that holds a secret, and don't put a token
+into the path of a linkable route, because `sessionStorage` keeps both until the sign-in ends. The native app does not
+read the list. It keeps the whole query, in memory only.
 
 With OIDC, `mobile/index.ts` is the entry of the web build. It takes the provider's `code` and `state` out of the
 address before Expo Router loads, because the router keeps the address it finds and writes it back into the history.

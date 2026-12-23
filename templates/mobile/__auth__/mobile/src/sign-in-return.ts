@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef{% if context.pwa and not context.web %}, useState{% endif %}, useSyncExternalStore } from 'react';
 import {
-  useGlobalSearchParams,
-  useNavigationContainerRef,
+{% if not context.pwa or context.web %}  useGlobalSearchParams,
+{% endif %}  useNavigationContainerRef,
   usePathname,
   useRouter,
   useSegments,
@@ -16,7 +16,7 @@ import {
   type OpenedLink,
 } from './opened-link';
 import { parseAppRoute, type AppRoute } from './routes';
-{% if context.pwa and not context.web %}import { takeSignInReturn } from './web-sign-in-return';
+{% if context.pwa and not context.web %}import { openedPage, pathOf, takeSignInReturn, useReturnTo } from './web-sign-in-return';
 {% endif %}
 const START_ROUTE = '/';
 const SIGN_IN_GROUP = '(auth)';
@@ -59,7 +59,7 @@ function startRoute(
   if (phase === 'over') return null;
   if (phase === 'guarded' || phase === 'signedOut') {
     if (link !== null) return link.route === current ? null : link.href;
-    if (phase === 'signedOut' || opened === START_ROUTE || opened === current) return null;
+    if (phase === 'signedOut' || {% if context.pwa and not context.web %}pathOf(opened) === START_ROUTE || pathOf(opened) === current{% else %}opened === START_ROUTE || opened === current{% endif %}) return null;
     return parseAppRoute(opened);
   }
   return link?.missed === true && current === START_ROUTE ? link.href : null;
@@ -129,19 +129,23 @@ export function useLinkForOneAccount(signedIn: boolean): void {
  */
 export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const router = useRouter();
-  const { returnTo } = useGlobalSearchParams();
-  const pathname = usePathname();
+{% if not context.pwa or context.web %}  const { returnTo } = useGlobalSearchParams();
+{% endif %}  const pathname = usePathname();
   const navigatorIsMounted = useNavigatorCheck();
   const link = useSyncExternalStore(subscribeOpenedLink, getOpenedLink, getOpenedLink);
   useNavigationDropsLink(signedIn, pathname, link, navigatorIsMounted);
   const pending = useRef<AppRoute | null>(null);
   const linkBeforeReturnTo = useRef<OpenedLink | null>(null);
-  const opened = useRef(link === null ? pathname : START_ROUTE);
+  {% if context.pwa and not context.web %}const readReturnTo = useReturnTo();
+  const [page] = useState(() => openedPage(pathname));
+  const opened = useRef(link === null ? page : START_ROUTE);
+{% else %}const opened = useRef(link === null ? pathname : START_ROUTE);
+{% endif %}
   const restoredOn = useRef<string | null>(null);
   const phase = useRef<Phase>('new');
   useEffect(() => {
     if (!signedIn) {
-      const requested = parseAppRoute(returnTo);
+      const requested = parseAppRoute({% if context.pwa and not context.web %}readReturnTo(){% else %}returnTo{% endif %});
       if (requested !== pending.current) linkBeforeReturnTo.current = getOpenedLink();
       pending.current = requested;
       phase.current = phaseWithoutSession(phase.current, authReady);
@@ -163,5 +167,5 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
       restoredOn.current = pathname;
     }
     if (route !== null) router.replace(route);
-  }, [authReady, link, navigatorIsMounted, pathname, returnTo, router, signedIn]);
+  }, [authReady, link, navigatorIsMounted, pathname, {% if context.pwa and not context.web %}readReturnTo{% else %}returnTo{% endif %}, router, signedIn]);
 }

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `createRouteGuard` takes `keepQuery`, the query parameters that each route keeps. The guard then drops all others and the fragment, so an app can store the result.
+- New: `createSignInReturn` keeps a route of the app in a storage of the browser until the sign-in ends, and checks it when it stores and when it reads.
 - `startScrollHistory` saves the position of the last scroll event when the page unloads. A page that reflows while it unloads, for example after a font swap, no longer saves a position a few pixels off, also in the middle of the page where scroll anchoring moved it.
 - `useGoUp(destination)` also works on a screen that is a tab itself, because its folder below `Tabs` has no `Stack` layout. Expo Router sends `router.dismissTo` to the tab navigator there, which ignores it, so the button did nothing and no build logged a message. `useGoUp` now replaces the screen whenever the navigator that gets the action is not a stack. `router.canDismiss()` does not tell this: it is also true because of a stack around the tabs. A product that added a nested `Stack` as a workaround can keep it.
 - `useGoUp(destination)` also reaches a destination in another tab. The tab navigator gets that action too, so the button did nothing.
