@@ -17,6 +17,7 @@
 
 ### Added
 
+- The transaction contract suite in `@baukit/data-contracts/vitest` has four new cases for writes that run at once and for a context used after its transaction ended.
 - `failedErasures` on `ScopedPersistenceLifecycle` lists partitions of other accounts that could not be deleted, with `subject`, `error` and `dataDeleted`. `dataDeleted: true` means that only the registry entry or the erasure marker is left. `handleAccountErased` rejects only for the account it was called with. `subscribe` listeners hear when an entry comes or goes.
 - `handleAccountErased(erased)` on `ScopedPersistenceLifecycle`, and the `account` argument of `selectSubject`. When its deletion fails it rejects and the state is `profile-erased` with `cleanup: 'failed'`, unless another profile is selected.
 

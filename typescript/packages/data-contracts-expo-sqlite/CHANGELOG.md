@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- `ExpoSqliteStore.withTransaction` and `ExpoSqliteConnection.transaction` wait for every running statement before they commit, roll back or close. Before, one failed write among several at once rolled back while the others still ran, and on `ExpoSqliteConnection` those were stored for good.
+- The caller gets the error of the callback, also when the rollback itself fails.
+
+### Changed
+
+- A statement that starts after the callback has settled fails with `storage_closed`.
+- A statement that fails after the callback resolved, or a nested transaction that is still open then, rolls the transaction back.
+
 ## 0.51.3
 
 ### Patch Changes

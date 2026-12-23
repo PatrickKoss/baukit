@@ -179,6 +179,10 @@ crates and packages your product uses.
     `suite_code_invalid` asks for that. Leave `/suite/linked` without an entry in `SIGN_IN_QUERY`. If you list
     `/suite/authorize`, name `client`, `state`, `code_challenge`, `hint` and `hint_domain`. Code that builds a
     `SuiteLinkedMachine` itself passes `platform`.
+21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
+    a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
+    storage adapter of your own has to pass the four new cases of the transaction contract suite in
+    `@baukit/data-contracts/vitest`.
 
 ## Upgrading to 0.51.4
 
