@@ -668,7 +668,7 @@ async fn a_lost_commit_answer_does_not_bring_an_ended_session_back() -> TestResu
     let (status, kept) = refreshing.await??;
 
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert!(kept.ends_with("="), "the answer brings no session");
+    assert_eq!(kept, cookie, "the answer sets no cookie");
     assert!(!site.idp.revoked("0-1"));
     Ok(())
 }

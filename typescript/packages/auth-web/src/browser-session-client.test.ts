@@ -161,7 +161,8 @@ describe('BrowserSessionClient', () => {
     const events: SessionExpiredEvent[] = [];
     first.onSessionExpired((event) => events.push(event));
     second.subscribeSessionExpired((event) => events.push(event));
-    server.refresh = () => problem(401, 'session_expired');
+    const refused = vi.fn(() => problem(401, 'session_expired'));
+    server.refresh = refused;
 
     await expect(first.getAccessToken({ forceRefresh: true })).resolves.toBeUndefined();
     await vi.waitFor(() => {
@@ -176,6 +177,10 @@ describe('BrowserSessionClient', () => {
     expect(first.hasSession()).toBe(false);
     expect(second.hasSession()).toBe(false);
     await expect(second.getAccessToken()).resolves.toBeUndefined();
+    const reloaded = new BrowserSessionClient(CONFIG, browser.tab().environment);
+    expect(reloaded.hasSession()).toBe(false);
+    await expect(reloaded.restore()).resolves.toBe(false);
+    expect(refused).toHaveBeenCalledOnce();
   });
 
   it('lets waiting tabs observe a 401 once instead of refreshing again', async () => {

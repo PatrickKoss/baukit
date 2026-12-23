@@ -745,12 +745,6 @@ async fn old_secret_after_the_grace_window_revokes_the_family() -> TestResult {
     let replay = refreshed(&harness, &first).await?;
     assert_eq!(replay.status, StatusCode::UNAUTHORIZED);
     assert_eq!(replay.body["error"]["code"], "session_expired");
-    assert!(
-        replay
-            .set_cookie
-            .ok_or("no cleared cookie")?
-            .contains("Max-Age=0")
-    );
     assert!(!harness.idp.revoked().is_empty());
     assert!(
         harness
@@ -887,7 +881,7 @@ async fn refresh_without_a_valid_cookie_is_expired() -> TestResult {
     let refreshed = refreshed(&harness, "acme-session=garbage").await?;
     assert_eq!(refreshed.status, StatusCode::UNAUTHORIZED);
     assert_eq!(refreshed.body["error"]["code"], "session_expired");
-    assert!(refreshed.set_cookie.is_some());
+    assert_eq!(refreshed.set_cookie, None);
     Ok(())
 }
 

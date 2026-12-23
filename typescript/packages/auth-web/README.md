@@ -172,13 +172,25 @@ after the answer, the tab waits up to 2 seconds for the message of the other tab
 `profile_erased`, and otherwise reports `signed_out`. Without Web Locks one case stays open. When a tab clears the
 session and signs in again while another tab still refreshes the old one, the later answer sets the cookie.
 
-`logout()` and the code exchange of `handleCallback()` take the same lock. Each answer of the backend sets
-or deletes the one session cookie of the browser, so a late answer to an old request would delete the cookie
+`logout()` and the code exchange of `handleCallback()` take the same lock. An answer of the backend can set
+or delete the one session cookie of the browser, so a late answer to an old request would replace the cookie
 of a new sign-in. A sign-in therefore waits for a running refresh or logout, for 45 seconds at most, and then
 goes on without the lock. That limit matters when the browser froze the tab that holds it. The exchange
 itself lasts 20 seconds at most and then rejects with `token_exchange_failed`. Without Web Locks a sign-in
 does not wait. A tab that still runs a version before 0.51.4 does not take the lock for its logout, so
 there the late answer stays possible until that tab reloads.
+
+A tab that closes, navigates away or aborts its request gives the lock back before the answer is there. The
+browser then closes the connection and drops the answer. Measured with Playwright 1.66 on Linux: a sign-in in a
+second tab took the lock, and the answer to the first tab came 0, 5 or 300 ms later, from the same and from another
+origin. Chromium 160 kept the new cookie in 60 of 60 rounds of each case, WebKit 27.2 in 40 of 40. Without the
+lock and with both tabs open, a late answer replaced the new cookie, except in WebKit at 0 ms.
+
+One limit stays when a sign-in runs without the lock, so without Web Locks (a page on plain `http`) or after the
+45 seconds. The late answer to a refresh that succeeded sets the cookie of the old session again, and the
+next refresh signs the person out. The backend cannot take that answer back. A refused refresh does not touch the
+cookie. The dead cookie stays in the browser until the next sign-in or `logout()` or until it expires, and
+the client sends no refresh with it, because the account hint is gone.
 
 The wait and the exchange can last 65 seconds together. Read `hasCallback()` before `handleCallback()` and show that
 the sign-in finishes. The client drops the code when it takes the callback, so a reload during the wait cannot go
