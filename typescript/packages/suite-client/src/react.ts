@@ -2,6 +2,7 @@ import { useAsyncData } from '@baukit/async/react';
 import {
   createContext,
   createElement,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -22,6 +23,7 @@ import type {
   SuiteAppsNotice,
   SuiteConnectedAppsSnapshot,
   SuiteConnectedAppsStore,
+  SuiteOperationResult,
 } from './connected-store.js';
 import { SuiteLinkedFlow, type SuiteLinkedState } from './linked-flow.js';
 import type { SuiteRuntime } from './runtime.js';
@@ -60,9 +62,30 @@ function useLatest<T>(value: T): RefObject<T> {
 }
 
 export interface ConnectedAppsModel
-  extends
-    SuiteConnectedAppsSnapshot,
-    Pick<SuiteConnectedAppsStore, 'load' | 'connect' | 'run' | 'clearError'> {}
+  extends SuiteConnectedAppsSnapshot, Pick<SuiteConnectedAppsStore, 'load' | 'run' | 'clearError'> {
+  /** Leaving the screen drops a connect whose sign-in has not opened. */
+  readonly connect: (peerApp: string) => Promise<SuiteOperationResult>;
+}
+
+/** Drops the connect that this screen prepares when the screen unmounts or loses the focus. */
+function useConnectWhileShown(
+  store: SuiteConnectedAppsStore,
+  focused: boolean,
+): ConnectedAppsModel['connect'] {
+  const visit = useRef<AbortController>(null);
+  useLayoutEffect(() => {
+    if (!focused) return;
+    const current = new AbortController();
+    visit.current = current;
+    return () => {
+      current.abort();
+    };
+  }, [focused, store]);
+  return useCallback(
+    (peerApp) => store.connect(peerApp, { signal: visit.current?.signal }),
+    [store],
+  );
+}
 
 /**
  * Loads the connected apps on mount. The actions never reject: read `error` and `notice`, which are
@@ -74,9 +97,14 @@ export function useConnectedApps(
     readonly noticeToken?: string | undefined;
     /** Runs once per success, for a screen reader announcement. */
     readonly onAnnounce?: ((notice: SuiteAppsNotice) => void) | undefined;
+    /**
+     * Whether the screen has the focus. Pass it when the navigation library keeps the screen mounted
+     * behind another one, as `useIsFocused` of Expo Router reports it. Defaults to `true`.
+     */
+    readonly focused?: boolean | undefined;
   } = {},
 ): ConnectedAppsModel {
-  const { noticeToken, onAnnounce } = options;
+  const { noticeToken, onAnnounce, focused = true } = options;
   const { store } = useSuiteRuntime();
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   useAsyncData(store.load);
@@ -89,7 +117,8 @@ export function useConnectedApps(
     if (announcement !== null) onAnnounce(announcement);
   }, [store, snapshot.notice, onAnnounce]);
   useEffect(() => store.showResult(), [store]);
-  const { load, connect, run, clearError } = store;
+  const connect = useConnectWhileShown(store, focused);
+  const { load, run, clearError } = store;
   return { ...snapshot, load, connect, run, clearError };
 }
 

@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- The deletion of an account also deletes the record of a suite connection that the account started. A sign-out keeps it. Copy the new `mobile/src/suite-connection.ts`, call `eraseSuiteConnection(subject)` in the `erase` hook of `mobile/src/local-data.ts`, and pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`.
 - The Expo web build keeps the account when it opens while the sign-in provider or the server cannot be reached. The sign-in screen says so, offers a retry and shows no account data. The app asks again by itself, at once when the network returns. Before, it ended at the sign-in. `useAuth()` has `sessionUnavailable` and `retrySession` for your own screens.
 - A signed-in person who starts the app without network, or while the server fails, gets their local data. A token refresh no longer hides it, and a late 401 or 403 from `/me` closes it.
 - The Expo web build opens a link after the sign-in, also when the session expired on a page. A sign-out drops the page. The browser keeps the path without the query.

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient } from '@tanstack/react-query';
+import type { ProfileErasureClient } from '@baukit/api-runtime/erasure';
 import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -50,9 +51,17 @@ vi.mock('./authenticated-api', async (importActual) => {
 });
 
 import { useAuthSession } from './auth-session';
+import { deleteProfile } from './delete-profile';
+import { suiteConnectionStorage } from './suite-connection';
 
 const FIRST_TOKEN = 1_000;
 const RENEWED_TOKEN = 2_000;
+
+const STARTED_CONNECTION = {
+  stateNonce: 'nonce',
+  returnUrl: 'https://product.example/suite/linked',
+  createdAt: Date.now(),
+};
 
 function tokenOf(subject: string, iat: number): string {
   const account = { iss: 'https://id.example.test', sub: subject, sid: `session-of-${subject}` };
@@ -100,6 +109,7 @@ async function startWithErasedProfile(subject: string) {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
 });
 afterEach(cleanup);
 
@@ -124,4 +134,52 @@ it('keeps all data when the erased account never used this browser', async () =>
 
   expect(storedRegistry()).toContain('profile-a');
   expect(storedRegistry()).toContain('profile-b');
+});
+
+it('deletes only the started suite connection of the account that is gone', async () => {
+  await suiteConnectionStorage('profile-a').save(STARTED_CONNECTION);
+  await suiteConnectionStorage('profile-b').save(STARTED_CONNECTION);
+  const app = await openApp('account-a', 'profile-a');
+  app.unmount();
+
+  await startWithErasedProfile('account-a');
+
+  await waitFor(async () => {
+    expect(await suiteConnectionStorage('profile-a').load()).toBeNull();
+  });
+  expect(sessionStorage).toHaveLength(1);
+  expect(await suiteConnectionStorage('profile-b').load()).toEqual(STARTED_CONNECTION);
+});
+
+it('keeps a started suite connection after a sign-out', async () => {
+  await suiteConnectionStorage('profile-a').save(STARTED_CONNECTION);
+  await visitAndSignOut('account-a', 'profile-a');
+  expect(await suiteConnectionStorage('profile-a').load()).toEqual(STARTED_CONNECTION);
+});
+
+it('deletes a started suite connection when a deletion succeeds after an outage', async () => {
+  const app = await openApp('account-a', 'profile-a');
+  await suiteConnectionStorage('profile-a').save(STARTED_CONNECTION);
+  const erase = vi
+    .fn<ProfileErasureClient['erase']>()
+    .mockRejectedValueOnce(new TypeError('connection lost'))
+    .mockResolvedValueOnce({
+      status: 'completed',
+      operationId: 'operation',
+      completedAt: '2026-01-01T00:00:00Z',
+    });
+  const deleteAccount = () =>
+    act(() =>
+      deleteProfile({
+        profileId: 'profile-a',
+        client: { erase, poll: () => Promise.reject(new Error('not polled')) },
+        eraseLocalPartition: () => app.result.current.localData.erase('profile-a'),
+        onSignedOut: () => undefined,
+      }),
+    );
+
+  expect((await deleteAccount()).status).toBe('server-failure');
+  expect(await suiteConnectionStorage('profile-a').load()).toEqual(STARTED_CONNECTION);
+  expect((await deleteAccount()).status).toBe('erased');
+  expect(sessionStorage).toHaveLength(0);
 });

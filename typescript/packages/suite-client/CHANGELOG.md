@@ -17,6 +17,13 @@
 
 ### Added
 
+- `runtime.notices` keeps the last notice of a link or connection. It is the `SuiteNoticeStore` that
+  `createSuiteNoticeStore` builds, so an app needs none of its own. The README also shows a transport that
+  loads with its first request.
+- `deleteSuiteOAuthRecord(port, { product, subject })` deletes the started connection of an erased account.
+  `@baukit/suite-client/oauth-storage` exports it without the rest of the client.
+- `connect` of the session, the store and `ConnectedApps` takes a `signal` that drops a connect before
+  the sign-in opens. `useConnectedApps` takes `focused` for a screen that stays mounted behind another one.
 - `SuiteAuthorizeMachine.end()`, for a page that closes or changes its account.
 - `SuiteClient.isCurrentIdentity()` and the type `SuiteIdentityCheck`.
 - An approval that the user did not click carries `automatic: true`. The server has to be on the same release.
@@ -25,6 +32,12 @@
 
 ### Fixed
 
+- A connect no longer opens the other app or the sign-in window after the user left the screen or the
+  account changed while it was prepared. `useConnectedApps` drops it on unmount and `deactivate()` with the
+  account. The record is deleted and no notice appears.
+- A connect whose start fails leaves no record in the storage.
+- `createSuiteOAuthStorage` deletes the record of a started connection that is ten minutes old and reads it
+  as none. Before, it stayed on the device until the next connect of that account.
 - `useSuiteAuthorize` sends no approval after its page closed or another account signed in, also when the
   preview was still loading. A sign-in in another tab counts too. The name of the account and the peer leave
   the screen with the account.
