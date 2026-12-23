@@ -50,6 +50,11 @@ entry is gone after the sign-in, and nothing reports it. Name no parameter that 
 into the path of a linkable route, because `sessionStorage` keeps both until the sign-in ends. The native app does not
 read the list. It keeps the whole query, in memory only.
 
+The web app does the same for the page on which the user presses the sign-in button. Its `SIGN_IN_QUERY` is in
+`web/src/routes.ts` and starts with `'/': ['page', 'item']`, because every page of the template is `/` with a query. Take
+`signIn` from `useSignInReturn` in `web/src/sign-in-return.ts` for each sign-in button. A sign-in that the user stops
+also leads back to that page.
+
 With OIDC, `mobile/index.ts` is the entry of the web build. It takes the provider's `code` and `state` out of the
 address before Expo Router loads, because the router keeps the address it finds and writes it back into the history.
 Import `expo-router/entry` last there.
@@ -61,7 +66,7 @@ that it cannot change. If you keep your own `mobile/android` directory or anothe
 two methods from the plugin to your `MainActivity`, call `dropUsedStartLink(savedInstanceState)` right before
 `super.onCreate`, and remove the plugin from `app.config.ts`.
 
-A product with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. Without sign-in, add it with the first notification or stored path:
+A mobile app with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. A web app with sign-in has `parseSignInReturn` there, which also drops each query parameter that `SIGN_IN_QUERY` does not name. Otherwise, add `parseAppRoute` with the first notification or stored path:
 
 ```ts
 import { createRouteGuard } from '@baukit/navigation';

@@ -160,6 +160,16 @@ crates and packages your product uses.
       `mobile/tsconfig.json`. In `mobile/src/auth.ts` take `webRedirectUri()` as `redirectUri` and pass
       `webSessionEnvironment()` as the second argument of `BrowserSessionClient`. If you have an entry file of
       your own, import `./src/sign-in/take-web-answer` in it before `expo-router/entry`.
+19. Web apps with sign-in: the page on which the user starts the sign-in opens again after it, also after an expired
+    session. After a sign-out the next account starts on the start page.
+    - Copy the new `web/src/sign-in-return.ts` and `web/src/sign-in-return.test.tsx`, and
+      `web/src/account-deletion-link.ts`, `account-deletion-link.test.ts` and `routes.test.ts`. In `web/src/App.tsx`
+      wrap `useAuthSession` in `useSignInReturn`, and pass its `signIn` to every sign-in button. Make `refreshSearch`
+      in `web/src/app-hooks.ts` a `useCallback`, as the template does.
+    - Add `SIGN_IN_QUERY` and `parseSignInReturn` to `web/src/routes.ts`. Name each query parameter that a page needs
+      to open, or it is gone after the sign-in and nothing fails. Name none that is a secret, because
+      `sessionStorage` holds it until the sign-in ends. Delete `parseAppRoute` if nothing else uses it.
+    - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn(route)` instead.
 
 ## Upgrading to 0.51.4
 
