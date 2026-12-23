@@ -143,7 +143,7 @@ crates and packages your product uses.
     - Every sign-in provider: copy the new `mobile/src/web-sign-in-return.ts` and
       `mobile/src/web-sign-in-link.test.tsx`, and `mobile/src/sign-in-return.ts` and
       `mobile/src/session-restore.test.tsx`. In `mobile/app/_layout.tsx` call
-      `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount(showsScreens)`. In
+      `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount`. In
       `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` and `useReturnTo` from `web-sign-in-return` and
       read `returnTo` as the template does. Add `SIGN_IN_QUERY` and `parseSignInReturn` to `mobile/src/routes.ts`. Mock
       `./web-sign-in-return` in `mobile/src/account-erasure.test.tsx` and
@@ -153,6 +153,16 @@ crates and packages your product uses.
       new `mobile/src/session-before-router.test.tsx`. Do not add a `router.replace` to the page that is already open.
       It mounts the screen again, and typed text is lost. A test of yours that mocks `expo-router` and expects a
       `replace` has to call the listener that `addListener` of `useNavigationContainerRef` gets.
+    - Without a web build too: `useLinkForOneAccount` takes the signed-in account instead of a boolean. In
+      `mobile/app/_layout.tsx` call `useLinkForOneAccount(signedIn ? auth.subject : undefined)`, and copy
+      `mobile/src/sign-in-return.ts` and the new `mobile/src/link-next-account.test.tsx`. The link of one account then
+      stays closed for the next one, also when React changes the account in a transition.
+    - Without a web build too: copy `mobile/src/opened-link.ts` and `opened-link.test.ts`. The app now remembers the link
+      that started it apart from the last link it received while it ran, so neither opens again for the next account.
+      A newer link that waits for the sign-in also stays when Android creates the activity anew.
+      One limit stays. If the user closes the app with Back, Android can keep its process. When the next account then
+      taps the link that the account before used last, or the one that started the app, the app cannot tell it from the
+      old one and opens the start screen. A second tap in the running app opens it.
     - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
       code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
       `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as

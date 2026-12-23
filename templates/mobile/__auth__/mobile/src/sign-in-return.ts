@@ -121,15 +121,16 @@ function useNavigationDropsLink(
 }
 
 /**
- * Drops the opened link when the session ends. Call it above every screen that can hide the
+ * Drops the opened link when the session of `account` ends, also when another account follows
+ * directly. `undefined` says that nobody is signed in. Call it above every screen that can hide the
  * navigation, such as an onboarding, because `useSignInReturn` sees no session end behind one.
  */
-export function useLinkForOneAccount(signedIn: boolean): void {
-  const hadSession = useRef(false);
+export function useLinkForOneAccount(account: string | undefined): void {
+  const lastAccount = useRef<string>(undefined);
   useEffect(() => {
-    if (hadSession.current && !signedIn) endOpenedLink();
-    hadSession.current = signedIn;
-  }, [signedIn]);
+    if (lastAccount.current !== undefined && lastAccount.current !== account) endOpenedLink();
+    lastAccount.current = account;
+  }, [account]);
 }
 
 /**
