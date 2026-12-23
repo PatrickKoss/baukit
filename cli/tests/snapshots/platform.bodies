@@ -10303,11 +10303,11 @@ export * from './properties.ts';
 
 export const noTranslationKeys = noKeysOf(englishCatalog);
 
-=== 1766 web/e2e/explore/stubs.test.ts
+=== 2266 web/e2e/explore/stubs.test.ts
 import { describe, expect, it } from 'vitest';
 
 import { qaConfig } from '../qa.config.ts';
-import { EXPLORE_STUBS, findStub, stubsInMatchOrder } from './stubs.ts';
+import { EXPLORE_STUBS, findStub, isApiCall, stubsInMatchOrder } from './stubs.ts';
 
 const ORIGIN = 'http://localhost:4173';
 
@@ -10327,6 +10327,21 @@ describe('findStub', () => {
     const stub = { url, status: 200, body: {} };
 
     expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
+  });
+});
+
+describe('isApiCall', () => {
+  it.each([
+    ['a fetch', { 'sec-fetch-dest': 'empty', accept: '*/*' }, true],
+    ['a page', { 'sec-fetch-dest': 'document', accept: 'text/html' }, false],
+    [
+      'a page that a service worker fetches',
+      { 'sec-fetch-dest': 'empty', accept: 'text/html,*/*' },
+      false,
+    ],
+    ['a request without headers', {}, false],
+  ])('says for %s: %j is %s', (_name, headers, expected) => {
+    expect(isApiCall(headers)).toBe(expected);
   });
 });
 
@@ -10356,7 +10371,9 @@ describe('EXPLORE_STUBS', () => {
   });
 });
 
-=== 1678 web/e2e/explore/stubs.ts
+=== 1987 web/e2e/explore/stubs.ts
+import type { IncomingHttpHeaders } from 'node:http';
+
 import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
 
 /** Answers a call that `qa.config.ts` has no stub for. `everyApiCallHasAStub` looks for it. */
@@ -10370,6 +10387,11 @@ function globSource(glob: string): string {
     if (token === '**') return '.*';
     return token === '*' ? '[^/]*' : token.replace(REGEXP_SYNTAX, '\\$&');
   });
+}
+
+/** A service worker fetches a page with the same `Sec-Fetch-Dest` as an API call. */
+export function isApiCall(headers: IncomingHttpHeaders): boolean {
+  return headers['sec-fetch-dest'] === 'empty' && headers.accept?.includes('text/html') !== true;
 }
 
 /** The first stub whose glob matches the URL the way `page.route` matches it. */
@@ -10429,13 +10451,13 @@ export function noKeysOf(catalog: object): Formula {
   return always(() => shownKeys.current.length === 0);
 }
 
-=== 1392 web/e2e/explore/vite.config.ts
+=== 1373 web/e2e/explore/vite.config.ts
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, mergeConfig, type Plugin } from 'vite';
 
 import base from '../../vite.config.ts';
-import { EXPLORE_STUBS, findStub, MISSING_STUB_STATUS } from './stubs.ts';
+import { EXPLORE_STUBS, findStub, isApiCall, MISSING_STUB_STATUS } from './stubs.ts';
 
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 
@@ -10447,8 +10469,10 @@ const apiStubs: Plugin = {
     middlewares.use((request, response, next) => {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
       const stub = findStub(url.href, EXPLORE_STUBS);
-      const isApiCall = request.headers['sec-fetch-dest'] === 'empty';
-      if (stub === undefined && (!isApiCall || existsSync(`${DIST}${url.pathname}`))) {
+      if (
+        stub === undefined &&
+        (!isApiCall(request.headers) || existsSync(`${DIST}${url.pathname}`))
+      ) {
         next();
         return;
       }

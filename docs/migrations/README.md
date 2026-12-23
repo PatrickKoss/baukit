@@ -27,6 +27,10 @@ Work through the parts in order. The numbers run through all of them.
      script of step 3.
    - Web: `scripts/with-loopback-network.sh`, `scripts/with-loopback-network.test.py`, and in `web/scripts/` the
      files `image-smoke.sh`, `playwright-image.sh`, `playwright-image.test.mjs` and `ui-explore.test.mjs`.
+     In `web/e2e/explore/` also `properties.ts`, `stubs.ts`, `stubs.test.ts` and `vite.config.ts`. With the old
+     `properties.ts`, an Escape without an open dialog made `make ui-explore` wait until its time was over and then
+     pass. So a green run may have tested very little. Run it again after the copy, and expect findings that
+     earlier runs missed.
    - Mobile: `.github/workflows/native.yml`, and in `mobile/scripts/qa/` the new `android-adb-relay.py`,
      `android-emulator.sh`, `android-host-lock.py`, `android-session.py`, `build-dependencies.sh` and
      `default-build-variant.py`, and the changed `android-adb.py`, `android-broker.sh`, `android-env.sh`,

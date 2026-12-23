@@ -1,3 +1,5 @@
+import type { IncomingHttpHeaders } from 'node:http';
+
 import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
 
 /** Answers a call that `qa.config.ts` has no stub for. `everyApiCallHasAStub` looks for it. */
@@ -11,6 +13,11 @@ function globSource(glob: string): string {
     if (token === '**') return '.*';
     return token === '*' ? '[^/]*' : token.replace(REGEXP_SYNTAX, '\\$&');
   });
+}
+
+/** A service worker fetches a page with the same `Sec-Fetch-Dest` as an API call. */
+export function isApiCall(headers: IncomingHttpHeaders): boolean {
+  return headers['sec-fetch-dest'] === 'empty' && headers.accept?.includes('text/html') !== true;
 }
 
 /** The first stub whose glob matches the URL the way `page.route` matches it. */
