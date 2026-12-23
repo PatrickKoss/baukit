@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it, vi } from 'vitest';
 import { SuiteAuthorizeFlow } from './authorize-flow.js';
 import { SuiteAuthorizeMachine, SuiteClient, SuiteFlowError } from './index.js';
@@ -10,6 +12,16 @@ import {
 } from './test-support/fixture.js';
 
 const INPUT = { client: 'alpha', state: 'state', codeChallenge: 'challenge', hint: 'hint-a' };
+interface ProtocolVectors {
+  readonly payloads: readonly { readonly name: string; readonly request?: unknown }[];
+}
+const protocol = parseJson(
+  readFileSync(
+    new URL('../../../../fixtures/suite-events/v1/link-protocol.json', import.meta.url),
+    'utf8',
+  ),
+  (value): value is ProtocolVectors => isRecord(value) && Array.isArray(value['payloads']),
+);
 const PREVIEW = 'a GET /suite/authorizations/preview';
 const APPROVAL = 'a POST /suite/authorizations';
 const ENDED = { type: 'failed', code: 'unauthenticated' };
@@ -28,12 +40,13 @@ function pageOfA() {
     },
   };
   const isCurrentIdentity = vi.fn((): boolean | Promise<boolean> => session.subject === 'a');
-  const machine = new SuiteAuthorizeMachine(new SuiteClient(transport, isCurrentIdentity), INPUT, {
+  const client = new SuiteClient(transport, isCurrentIdentity);
+  const machine = new SuiteAuthorizeMachine(client, INPUT, {
     web: true,
     framed: false,
     signedIn: true,
   });
-  return { server, session, sent, bodies, transport, isCurrentIdentity, machine };
+  return { server, session, sent, bodies, transport, isCurrentIdentity, client, machine };
 }
 
 describe('SuiteAuthorizeMachine when another account signs in', () => {
@@ -145,6 +158,25 @@ describe('the approval that the server sees', () => {
     await machine.load();
     await machine.approve();
     expect(bodies).toEqual([undefined, body]);
+  });
+
+  it.each(['authorize', 'authorize-automatic'])('has the body of the %s vector', async (name) => {
+    const expected = protocol?.payloads.find((vector) => vector.name === name)?.request;
+    const { server, bodies, client } = pageOfA();
+    server.preview = { ...preview, autoApprove: name === 'authorize-automatic' };
+    const machine = new SuiteAuthorizeMachine(
+      client,
+      {
+        client: 'alpha',
+        state: 'ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8',
+        codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+        hint: 'kPetKgWl81rXeCG76KqGdoiCdsjA1KPz5PpHIZRznp4',
+      },
+      { web: true, framed: false, signedIn: true },
+    );
+    await machine.load();
+    await machine.approve();
+    expect(bodies.at(-1)).toEqual(expected);
   });
 
   it('is a click after the server refused the automatic one', async () => {

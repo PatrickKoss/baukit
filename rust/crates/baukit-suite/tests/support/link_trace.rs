@@ -154,6 +154,7 @@ impl<'a> Machine<'a> {
                     state: query(&started.authorize_url, "state"),
                     code_challenge: query(&started.authorize_url, "code_challenge"),
                     hint: None,
+                    automatic: false,
                 },
                 Timestamp::now(),
             )

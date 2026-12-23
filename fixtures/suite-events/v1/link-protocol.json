@@ -642,6 +642,53 @@
         "initiatorSuiteSubject": "suite-local|user-17",
         "linkSecret": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
       }
+    },
+    {
+      "context": {
+        "suiteSubject": "suite-local|other"
+      },
+      "error": "suite_link_account_mismatch",
+      "expectedStatus": 409,
+      "name": "automatic-approval-for-another-account",
+      "operation": "authorize",
+      "request": {
+        "automatic": true,
+        "client": "alpha",
+        "codeChallenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "hint": "kPetKgWl81rXeCG76KqGdoiCdsjA1KPz5PpHIZRznp4",
+        "state": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+      }
+    },
+    {
+      "context": {
+        "suiteSubject": null
+      },
+      "error": "suite_link_account_mismatch",
+      "expectedStatus": 409,
+      "name": "automatic-approval-without-suite-subject",
+      "operation": "authorize",
+      "request": {
+        "automatic": true,
+        "client": "alpha",
+        "codeChallenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "hint": "kPetKgWl81rXeCG76KqGdoiCdsjA1KPz5PpHIZRznp4",
+        "state": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+      }
+    },
+    {
+      "context": {
+        "suiteSubject": "suite-local|user-17"
+      },
+      "error": "suite_link_account_mismatch",
+      "expectedStatus": 409,
+      "name": "automatic-approval-without-hint",
+      "operation": "authorize",
+      "request": {
+        "automatic": true,
+        "client": "alpha",
+        "codeChallenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "state": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+      }
     }
   ],
   "hints": [
@@ -713,6 +760,24 @@
       "name": "authorize",
       "operation": "authorize",
       "request": {
+        "client": "alpha",
+        "codeChallenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "hint": "kPetKgWl81rXeCG76KqGdoiCdsjA1KPz5PpHIZRznp4",
+        "state": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+      },
+      "response": {
+        "redirectUrl": "https://alpha.example/api/v1/suite/links/callback?state=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&code=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&from=beta"
+      }
+    },
+    {
+      "context": {
+        "suiteSubject": "suite-local|user-17"
+      },
+      "expectedStatus": 200,
+      "name": "authorize-automatic",
+      "operation": "authorize",
+      "request": {
+        "automatic": true,
         "client": "alpha",
         "codeChallenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
         "hint": "kPetKgWl81rXeCG76KqGdoiCdsjA1KPz5PpHIZRznp4",
