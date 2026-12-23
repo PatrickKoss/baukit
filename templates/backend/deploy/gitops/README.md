@@ -252,6 +252,23 @@ FROM timescaledb_information.job_stats
 WHERE total_failures > 0;
 ```
 
+A new TimescaleDB image does not update the extension in a database that exists already. After the rollout, compare both
+versions in every database that has it, `template1` included:
+
+```sql
+SELECT default_version, installed_version FROM pg_available_extensions WHERE name = 'timescaledb';
+```
+
+If they differ, run the update there as the superuser `postgres`, in a session of its own:
+
+```sh
+psql -X -U postgres -d app -c 'ALTER EXTENSION timescaledb UPDATE'
+```
+
+The owner `app` may not do it. The update must be the first command of its session, and `-X` keeps a `.psqlrc` from
+running one before it. Connections that were open during the update fail once, so restart the API and the worker
+afterwards.
+
 ## Secrets
 
 `*.enc.yaml` files ship as plaintext placeholders. Put the tenant's age recipients into
