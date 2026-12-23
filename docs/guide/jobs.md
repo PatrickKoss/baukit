@@ -218,8 +218,9 @@ attempt. A store error does not stop the runner. It backs off up to 30 s and rep
 stop it either. A panic while claiming does, and the supervisor then ends the process. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
 query with `LIMIT 0` and so catches a missing or incompatible table.
 
-Every store operation ends after 35 s without an answer, so a dropped connection does not stop the runner. A loop of
-your own needs such a limit too. The [baukit-core README](../../rust/crates/baukit-core/README.md#limits-for-database-waits)
+Every store operation ends after 35 s without an answer, a cleanup batch after 5 minutes, so a dropped connection does
+not stop the runner. An enqueue that ends this way can have stored its job. Set an idempotency key and repeat the call. A
+loop of your own needs such a limit too. The [baukit-core README](../../rust/crates/baukit-core/README.md#limits-for-database-waits)
 has the helper and the limits of all background work.
 
 The generated product reads these settings from the `worker` section of its config. The defaults

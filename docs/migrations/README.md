@@ -139,8 +139,10 @@ crates and packages your product uses.
     `purge_reported_before` in `backend/crates/<app>-postgres/src/platform.rs` from a fresh render, and the
     `baukit-core` line in the `Cargo.toml` of that crate.
     `spawn_enqueue_listener` now opens its connection outside the pool you pass. Count one connection more for the
-    process, and one place less for that pool. If you call `baukit_trace::database::TraceTx::begin`, pass a connection
-    instead of the pool.
+    process, and one place less for that pool.
+    `PostgresJobStore` ends its own statements after 30 s, also in a worker whose pool has a longer `statement_timeout`.
+    An enqueue outside a transaction of yours can return an error although the job is stored. If a caller repeats it,
+    set `NewJob::idempotency_key`.
 
 ## Upgrading to 0.51.4
 
