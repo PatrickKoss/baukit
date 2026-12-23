@@ -213,8 +213,8 @@ it('reports a profile that was erased after its account left, and keeps the sess
     const error = { ...unauthorized.error, code: 'profile_erased' };
     return Response.json({ error }, { status: 401 });
   });
-  const clearSession = jest.fn();
-  const onOtherProfileErased = jest.fn();
+  const clearSession = jest.fn<(event: unknown) => void>();
+  const onOtherProfileErased = jest.fn<(event: unknown) => void>();
   const runtime = createAuthenticatedApiRuntime({
     auth: { accessToken: () => Promise.resolve('token'), clearSession },
     onOtherProfileErased,

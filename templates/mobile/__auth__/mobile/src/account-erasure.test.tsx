@@ -9,7 +9,7 @@ const mockSignIn = {
   session: undefined as OidcSession | undefined,
   sessions: new Set<Listener<OidcSession | undefined>>(),
   expired: new Set<Listener<SessionExpiredEvent>>(),
-  finish: () => undefined as void,
+  finish: (): void => undefined,
 };
 const mockScreen: { auth?: ProductAuth; localData?: AuthenticatedLocalData } = {};
 
@@ -497,14 +497,16 @@ it('deletes the erased account when the app shows a sign-out before the reason a
   await app.unmount();
 });
 
-describe.each(Object.entries(wayBack))('a session that %s', (_name, signInAgain) => {
+describe.each(Object.entries(wayBack))('a session that %s', (name, signInAgain) => {
+  const profileId = `profile-i that ${name}`;
+
   it.each([
     { end: { reason: 'refresh_rejected' }, deletes: false },
-    { end: { reason: 'profile_erased', erased: { profileId: 'profile-i' } }, deletes: true },
+    { end: { reason: 'profile_erased', erased: { profileId } }, deletes: true },
   ] as const)(
     'opens its local data after $end.reason, and its sign-out is no expiry',
     async ({ end, deletes }) => {
-      const { app, database } = await openApp('account-i', 'profile-i');
+      const { app, database } = await openApp('account-i', profileId);
       mockFetch.mockResolvedValueOnce(Response.json({ id: 'profile-j', subject: 'account-j' }));
 
       await signInAgain(end, signedIn('account-j', FIRST_TOKEN));

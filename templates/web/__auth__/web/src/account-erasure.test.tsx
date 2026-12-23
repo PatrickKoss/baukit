@@ -26,9 +26,10 @@ vi.mock('./auth', () => ({
     accessToken: () => Promise.resolve(mocks.token),
     session: () => Promise.resolve(undefined),
     signIn: () => Promise.resolve(),
-    signOut: () => {
+    signOut: async ({ onSignedOut }: { readonly onSignedOut?: () => Promise<void> } = {}) => {
       mocks.token = undefined;
-      return Promise.resolve(true);
+      await onSignedOut?.();
+      return true;
     },
     subscribeSessionExpired: (listener: ExpiredListener) => {
       mocks.listeners.add(listener);
