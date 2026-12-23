@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 # The group of the logins of components/tenant-database. One environment per PostgreSQL cluster uses
-# this component; see README.md there.
+# this component; see README.md of that component.
 resources:
   - group.yaml
 replacements:

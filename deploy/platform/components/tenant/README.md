@@ -35,7 +35,7 @@ The component adds:
   changing it. The registry allowlist must admit `quay.io/`.
 
 A product that needs a database on the shared PostgreSQL also uses
-[`components/tenant-database`](../tenant-database/README.md).
+[`components/tenant-database`](../tenant-database/README.md). The logins of its processes cannot change tables there.
 
 ## Parameters
 
