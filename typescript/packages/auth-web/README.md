@@ -82,6 +82,12 @@ Give the client the same `redirectUri`. An address that is not the redirect URI 
 With WorkOS, create the `WorkOsWebClient` before the router loads and call its `takeCallback()`. It starts the sign-in
 and cleans the address, also after a refused sign-in. `handleCallback()` waits for the same sign-in.
 
+When the person declines or WorkOS refuses the sign-in, `handleCallback()` rejects with `authorization_failed` and the
+`reason` `access_denied` or `other`, as `BrowserSessionClient` does, and removes the answer from the address. It never
+passes on the `error_description`. It reports only an answer to a sign-in that this tab started, and only one. AuthKit
+sends no `state` that the client could compare, so while a sign-in of this tab is open, a foreign link with an `error`
+looks the same. `logout({ thenLogin: {} })` opens the sign-in page of WorkOS again, also when nobody was signed in.
+
 When WorkOS does not finish a sign-in, `handleCallback()` rejects with `token_exchange_failed`. AuthKit does not tell
 whether WorkOS refused the code or could not be reached, so ask for a new sign-in in both cases. An account from before
 stays signed in, and `accessToken()` restores it. A code that this tab did not ask for is ignored.

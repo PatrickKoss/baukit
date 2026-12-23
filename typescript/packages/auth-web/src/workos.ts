@@ -1,3 +1,4 @@
+import { authorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { retryableOnce, withTimeLimit } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
@@ -38,6 +39,7 @@ export interface WorkOsWebConfig {
 export class WorkOsWebClient extends VendorClient {
   private sdk: AuthKit | undefined;
   private hasFailedExchange = false;
+  private refusal: OidcError | undefined;
   private readonly loading = retryableOnce(() => this.createSdk());
 
   public constructor(private readonly config: WorkOsWebConfig) {
@@ -69,10 +71,29 @@ export class WorkOsWebClient extends VendorClient {
    * `handleCallback()` waits for the same sign-in.
    */
   public takeCallback(): void {
+    this.takeRefusal();
     const address = new URL(window.location.href);
     if (!isCallbackAddress(address, this.config.redirectUri)) return;
     void this.loading();
     window.history.replaceState(null, '', withoutCallbackParameters(address));
+  }
+
+  /**
+   * AuthKit ignores an answer without a code. It sends no `state` to compare, so the verifier tells
+   * whether this tab waits for an answer. Removing it keeps a later link from being taken for one.
+   */
+  private takeRefusal(): void {
+    if (typeof window === 'undefined') return;
+    const parameters = new URLSearchParams(window.location.search);
+    const error = parameters.get('error');
+    if (error === null || parameters.has('code')) return;
+    const address = new URL(window.location.href);
+    if (!isCallbackAddress(address, this.config.redirectUri)) return;
+    window.history.replaceState(null, '', withoutCallbackParameters(address));
+    if (window.sessionStorage.getItem(CODE_VERIFIER_KEY) === null) return;
+    window.sessionStorage.removeItem(CODE_VERIFIER_KEY);
+    const reason = authorizationFailureReason(error, undefined);
+    this.refusal = new OidcError('authorization_failed', { reason });
   }
 
   /** True also until WorkOS confirmed or refused the session of `account()`. */
@@ -82,11 +103,14 @@ export class WorkOsWebClient extends VendorClient {
 
   /**
    * Rejects with a retryable `refresh_failed` when WorkOS cannot be reached. Resolves `false` when nobody
-   * is signed in. Rejects with `token_exchange_failed` when WorkOS did not finish a sign-in of this tab,
-   * and an account from before stays signed in. AuthKit does not tell whether WorkOS refused the code or
-   * could not be reached.
+   * is signed in. Rejects with `authorization_failed` and a `reason` when the person declined or WorkOS
+   * refused a sign-in of this tab, and takes that answer out of the address. Rejects with
+   * `token_exchange_failed` when WorkOS did not finish a sign-in of this tab. AuthKit does not tell whether
+   * WorkOS refused the code or could not be reached. An account from before stays signed in both times.
    */
   public async handleCallback(): Promise<boolean> {
+    this.takeRefusal();
+    if (this.refusal !== undefined) throw this.refusal;
     await this.loaded();
     if (this.hasFailedExchange) throw new OidcError('token_exchange_failed');
     if (this.isUnconfirmed()) await this.accessToken();
@@ -132,9 +156,9 @@ export class WorkOsWebClient extends VendorClient {
    * Signs out at WorkOS, then runs `onSignedOut`. AuthKit drops its session before it asks WorkOS, so
    * without an answer in 10 seconds the account is signed out on this device. It rejects with
    * `logout_failed` while AuthKit still has the session or has not confirmed the account. A call during a running logout gets the
-   * result of that one.
+   * result of that one. `thenLogin` opens the sign-in page of WorkOS afterwards, which takes no `entry`.
    */
-  public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
+  public logout(options: Pick<LogoutOptions, 'onSignedOut' | 'thenLogin'> = {}): Promise<boolean> {
     let isUnconfirmed = false;
     return this.local.signOut({
       load: this.loading,
@@ -146,6 +170,7 @@ export class WorkOsWebClient extends VendorClient {
       ended: () => !isUnconfirmed && this.sdk?.getUser() === null,
       leave: async () => {
         await options.onSignedOut?.();
+        if (options.thenLogin !== undefined) await this.login();
       },
     });
   }

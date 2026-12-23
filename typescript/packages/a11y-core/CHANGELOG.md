@@ -19,6 +19,9 @@
   its own that is removed after 7 seconds, and the region has `aria-atomic="false"`. Native calls
   `announceForAccessibilityWithOptions` with `queue: true`, and `announceForAccessibility` for
   `assertive: true`. Change the mock in tests of your own.
+- The first `announce()` of a page on the web reaches the screen reader. Before, the region and its text
+  arrived together, and Chromium on Windows reports no change for a new polite region. The first message now
+  follows its region after 0.4 seconds. A test that reads the region after the first message has to wait for it.
 
 ## 0.51.4
 

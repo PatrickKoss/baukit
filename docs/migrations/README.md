@@ -496,10 +496,15 @@ After the bump, run the steps that release branches often miss before you start 
       the account of another tab loads.
     - `WorkOsWebClient.handleCallback()` rejects with `token_exchange_failed` when WorkOS did not finish a sign-in. Code
       that calls it itself needs a `catch` that asks for a new sign-in.
+    - It also rejects with `authorization_failed` and a `reason` when the person declined or WorkOS refused the sign-in.
+      The template screens show it without a change. If you call `WorkOsWebClient` yourself, handle this error as you
+      do for `BrowserSessionClient`. `logout({ thenLogin })` now opens the sign-in page of WorkOS after the sign-out.
     - `announce` keeps every message of the same moment. A test that mocks `AccessibilityInfo.announceForAccessibility`
       for a message without `assertive` has to mock `announceForAccessibilityWithOptions` and expect `{ queue: true }`.
       A test that reads the web live region finds each message in an element of its own, which goes away after
-      7 seconds.
+      7 seconds. The first message comes 0.4 seconds after `announce` created the region, because a screen reader can
+      miss a text that arrives together with its region. To avoid the wait, render an empty, visually hidden
+      `<div id="baukit-announcer" aria-live="polite"></div>` from the start of the page.
 48. Web images, also with the web build of the mobile app: the logs no longer hold a code from a path.
     `web/nginx/default.conf` and `web/scripts/image-smoke.sh` are template-owned, so you get both when you copy the
     template-owned files. If your product keeps its own `default.conf`, copy the maps `$baukit_requested_part` and
