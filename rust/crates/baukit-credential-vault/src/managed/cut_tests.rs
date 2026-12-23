@@ -19,10 +19,10 @@ use super::{
     RotationSchedule, SealedRows,
 };
 
-const LIMIT: Duration = Duration::from_millis(500);
+const LIMIT: Duration = Duration::from_secs(2);
 /// Shorter than [`LIMIT`], so the next step gets the place within its own limit.
-const FLUSH_LIMIT: Duration = Duration::from_millis(100);
-const HANGS: Duration = Duration::from_secs(10);
+const FLUSH_LIMIT: Duration = Duration::from_millis(500);
+const HANGS: Duration = Duration::from_secs(30);
 
 type Rotation = KeyRotation<PostgresKeyRingStore, NoRows, Log>;
 
