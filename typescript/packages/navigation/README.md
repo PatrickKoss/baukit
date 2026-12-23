@@ -138,7 +138,10 @@ at the sign-in page of the provider:
 ```ts
 import { createRouteGuard, createSignInReturn } from '@baukit/navigation';
 
-const parse = createRouteGuard(['/', '/items/[id]'], { keepQuery: { '/items/[id]': ['tab'] } });
+const parse = createRouteGuard(['/', '/items/[id]', '/invite/[token]'], {
+  keepQuery: { '/items/[id]': ['tab'] },
+  storage: { '/items/[id]': 'stored', '/invite/[token]': 'memory' },
+});
 const signInReturn = createSignInReturn({
   key: 'product.return-route',
   storage: () => window.sessionStorage,
@@ -148,7 +151,13 @@ const signInReturn = createSignInReturn({
 signInReturn.remember('/items/42?tab=notes&code=one-time#top');
 signInReturn.take(); // '/items/42?tab=notes'
 signInReturn.take(); // null
+signInReturn.remember('/invite/one-time-code'); // stores nothing
 ```
+
+`storage` needs an entry for each pattern with a placeholder, and a missing one is a type error. The guard returns `null`
+for a `memory` route, also when the path has another case or encoding or matches a `stored` pattern too. A listed route
+without a placeholder goes first, so `/invite/new` can be stored beside `/invite/[token]`. `RouteStorage` is the type of
+the record. A guard without options stays the one to open a route with.
 
 `remember` forgets the kept route when `parse` rejects the new one, and `take` checks the stored value again. Name only
 parameters that are no secret.
