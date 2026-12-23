@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Idempotency keys: a rejected send no longer drops the key of its intent. Before, a 4xx for one send took the key away from another send of the same intent whose answer was lost, and the retry could repeat the effect. The store now drops a key only after a commit and when the server refuses the key itself. For that there is a fourth outcome, `key-refused`, which `classifyMutationStatus` and `classifyMutationError` return for the code `idempotency_key_reused`. If your code compares outcomes, add it. A `classifyError` of your own must return it for your code of a reused key.
+- `IdempotencyKeyStore.settle` takes the key of the send as its second argument: `settle(intent, key, outcome)`. A late answer no longer drops the key of a newer intent. `sendIdempotentMutation` passes it for you.
+- `sendIdempotentMutation` returns the answer without waiting until storage deleted the key, and a failed deletion no longer turns a committed write into an error. `reportIgnoredFailures` receives the failure.
 - When `onUnauthorized` rejects, the caller gets a `NetworkError` with that error as its `cause`. Before, the error was dropped and the caller got the 401, so a failed token renewal looked like a refusal. The same goes for a `tokenProvider` that rejects, before the first send or after the hook returned `'retry-once'`. The message of that error is `API credentials could not be renewed`, and `aborted` is `false` also when the sign-in service ran into a time limit. Before, a failure before the first send had the message of an API that cannot be reached, or passed on a `NetworkError` of the provider. The request is not sent again and `onUnauthorizedExhausted` does not run. The 401 stays when the session is over: the hook returns `'handled'`, or one of the two rejects and `tokenProvider` then answers `null`. If your hook throws to say that the session is over, let it return `'handled'`.
 
 ### Added
@@ -13,6 +16,12 @@
 - `isClerkSignedOutError` and `isClerkSessionRefusal` from `@baukit/api-runtime/clerk-refusal` tell whether Clerk itself ended a session. A 401 from a proxy does not count.
 - `authorizationFailureReason(error, description)` and the type `AuthorizationFailureReason` from `@baukit/api-runtime/authorization-failure` say why an OIDC provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `@baukit/auth-web` and `@baukit/auth-native` set it as the `reason` of their `OidcError`.
 - `withoutTokenCredential(token)` returns a copy of a JWT that names the same account and that no server accepts, to remember who was signed in.
+
+### Fixed
+
+- After a commit, the next write with the same content gets a new idempotency key also while an asynchronous storage still deletes the old one. Before, it could carry the old key, and the server answered with the old result instead of writing.
+- Two tabs or two key stores on one storage send the same intent with one key. Before, each could create its own, and the effect could happen twice. Browsers with Web Locks are covered across tabs, other runtimes inside one JavaScript context.
+- A lost response is retried with its key also when storage dropped the write of the key, as a full `sessionStorage` does.
 
 ## 0.51.4
 

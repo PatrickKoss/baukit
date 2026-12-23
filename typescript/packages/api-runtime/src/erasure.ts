@@ -133,15 +133,15 @@ export function createProfileErasureClient(
         if (cause instanceof ProfileErasureOperationFailedError) throw cause;
         if (isErasedFence(cause)) {
           receipt = { status: 'pending', operationId: null };
+        } else if (isKeyConflict(cause)) {
+          await keys.settle(intent, key, 'key-refused');
+          throw cause;
         } else if (classifyMutationError(cause) === 'not-committed') {
-          if (cause instanceof ApiError && cause.code === 'erasure_idempotency_conflict') {
-            await keys.settle(intent, 'not-committed');
-          }
           throw cause;
         } else throw new AmbiguousProfileErasureError(cause);
       }
       try {
-        await keys.settle(intent, 'committed');
+        await keys.settle(intent, key, 'committed');
       } catch (cause) {
         throw new ProfileErasureKeyCleanupError(receipt, cause);
       }
@@ -172,6 +172,10 @@ export function createProfileErasureClient(
 
 function isErasedFence(cause: unknown): boolean {
   return cause instanceof ApiError && cause.status === 401 && cause.code === 'profile_erased';
+}
+
+function isKeyConflict(cause: unknown): boolean {
+  return cause instanceof ApiError && cause.code === 'erasure_idempotency_conflict';
 }
 
 async function readOperation(

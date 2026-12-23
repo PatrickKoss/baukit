@@ -587,6 +587,11 @@ After the bump, run the steps that release branches often miss before you start 
     - If `baukit check` reports a grant on a guarded table, revoke that right in a new migration, as 0031 does. The
       audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
     - A `pg_dump` of one database holds no roles. Create the role before you restore one.
+53. Web and mobile apps with `@baukit/api-runtime/idempotency`: search for `.settle(`. It takes the key of the send now,
+    `settle(intent, key, outcome)`. Apps that only call `sendIdempotentMutation` change nothing there. If a
+    `classifyError` of your own handles a code for a reused key other than `idempotency_key_reused`, return
+    `'key-refused'` for it, and pass the code to `classifyMutationStatus(status, code)`. Without it the store keeps a
+    key that the server never accepts. Tests that expect a new key after a 4xx now get the same key.
 
 ## Upgrading to 0.51.4
 

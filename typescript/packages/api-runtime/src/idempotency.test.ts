@@ -75,7 +75,8 @@ describe('classifyMutationError', () => {
 
   it('classifies API and HTTP errors by status', () => {
     expect(classifyMutationError(apiError(400, 'validation_failed'))).toBe('not-committed');
-    expect(classifyMutationError(apiError(409, 'idempotency_key_reused'))).toBe('not-committed');
+    expect(classifyMutationError(apiError(409, 'revision_conflict'))).toBe('not-committed');
+    expect(classifyMutationError(apiError(409, 'idempotency_key_reused'))).toBe('key-refused');
     expect(classifyMutationError(apiError(503, 'unavailable'))).toBe('possibly-committed');
     expect(classifyMutationError(new HttpError(new Response(null, { status: 502 }), null))).toBe(
       'possibly-committed',
@@ -105,19 +106,19 @@ describe('createIdempotencyKeyStore', () => {
     ).resolves.not.toBe(first);
   });
 
-  it('keeps the key while the outcome is uncertain and drops it after a definite one', async () => {
+  it('keeps the key until the effect is committed', async () => {
     const keys = store();
     const first = await keys.keyFor(intent);
 
-    await keys.settle(intent, 'possibly-committed');
+    await keys.settle(intent, first, 'possibly-committed');
     await expect(keys.keyFor(intent)).resolves.toBe(first);
 
-    await keys.settle(intent, 'committed');
+    await keys.settle(intent, first, 'committed');
     const second = await keys.keyFor(intent);
     expect(second).not.toBe(first);
 
-    await keys.settle(intent, 'not-committed');
-    await expect(keys.keyFor(intent)).resolves.not.toBe(second);
+    await keys.settle(intent, second, 'not-committed');
+    await expect(keys.keyFor(intent)).resolves.toBe(second);
   });
 
   it('replaces a key after its time to live', async () => {
@@ -185,7 +186,7 @@ describe('sendIdempotentMutation', () => {
     expect(sent).toEqual(['key-1', 'key-1', 'key-2']);
   });
 
-  it('drops the key after a rejection that did not commit', async () => {
+  it('keeps the key after a rejection, because the server stored nothing under it', async () => {
     const keys = store();
     await expect(
       sendIdempotentMutation(keys, intent, () =>
@@ -193,7 +194,7 @@ describe('sendIdempotentMutation', () => {
       ),
     ).rejects.toBeInstanceOf(ApiError);
 
-    await expect(keys.keyFor(intent)).resolves.toBe('key-2');
+    await expect(keys.keyFor(intent)).resolves.toBe('key-1');
   });
 });
 
@@ -281,7 +282,7 @@ describe('product error classification', () => {
       : undefined;
   }
 
-  it('drops the key when the product classifier reports a definite rejection', async () => {
+  it('drops the key when the product classifier reports that the server refused it', async () => {
     const keys = createIdempotencyKeyStore({
       ttlMs: TTL_MS,
       keyFactory: counterKeys(),
@@ -289,7 +290,9 @@ describe('product error classification', () => {
     });
 
     await expect(
-      sendIdempotentMutation(keys, intent, () => Promise.reject(new ProductApiError(422))),
+      sendIdempotentMutation(keys, intent, () =>
+        Promise.reject(new ProductApiError(409, 'idempotency_key_reused')),
+      ),
     ).rejects.toBeInstanceOf(ProductApiError);
 
     await expect(keys.keyFor(intent)).resolves.toBe('key-2');
@@ -316,9 +319,9 @@ describe('product error classification', () => {
     await expect(keys.keyFor(intent)).resolves.toBe('key-1');
   });
 
-  it('treats the in-progress code as possibly committed', () => {
+  it('classifies the codes of the key protocol whatever the status', () => {
     expect(classifyMutationStatus(409, 'idempotency_key_in_progress')).toBe('possibly-committed');
-    expect(classifyMutationStatus(409, 'idempotency_key_reused')).toBe('not-committed');
+    expect(classifyMutationStatus(422, 'idempotency_key_reused')).toBe('key-refused');
   });
 });
 
@@ -370,7 +373,7 @@ describe('concurrent keyFor calls', () => {
     const first = await keys.keyFor(intent);
     await expect(keys.keyFor(intent)).resolves.toBe(first);
 
-    await keys.settle(intent, 'committed');
+    await keys.settle(intent, first, 'committed');
     await expect(keys.keyFor(intent)).resolves.not.toBe(first);
   });
 
