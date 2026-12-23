@@ -1,0 +1,16 @@
+# The migrations of the product grant rights to this name, so it is the same in every environment.
+# CNPG lets one DatabaseRole manage a role of a cluster and reports a second one as failed.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-app-group
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_app
+  login: false
+  superuser: false
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: retain

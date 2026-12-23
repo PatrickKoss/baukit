@@ -13,7 +13,7 @@ results:
   - isValidatingPolicy: true
     policy: protect-platform-database-credentials
     kind: Secret
-    resources: [platform-db-shop-owner]
+    resources: [platform-db-shop-app]
     result: pass
   - isValidatingPolicy: true
     policy: protect-platform-database-credentials

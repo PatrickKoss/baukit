@@ -1,7 +1,7 @@
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: shop-owner-a
+  name: shop-app-a
   namespace: postgres
   annotations:
     baukit.dev/credentials-namespace: shop
@@ -25,7 +25,7 @@ status:
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: late-owner-a
+  name: late-app-a
   namespace: postgres
   annotations:
     baukit.dev/credentials-namespace: late
@@ -37,7 +37,7 @@ status:
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: fresh-owner-a
+  name: fresh-app-a
   namespace: postgres
   annotations:
     baukit.dev/credentials-namespace: fresh
@@ -49,7 +49,7 @@ status:
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: stray-owner-a
+  name: stray-app-a
   namespace: postgres
 status:
   password:
@@ -59,7 +59,7 @@ status:
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: torn-owner-a
+  name: torn-app-a
   namespace: postgres
   annotations:
     baukit.dev/credentials-namespace: late
@@ -67,3 +67,27 @@ status:
   password:
     expiration: '2027-01-10T06:00:00Z'
   secretResourceVersion: '91'
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: shop-migrate
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: shop
+status:
+  password:
+    expiration: '2027-01-15T06:00:00Z'
+  secretResourceVersion: '102'
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: late-migrate
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: late
+status:
+  password:
+    expiration: '2027-01-15T06:00:00Z'
+  secretResourceVersion: '110'
