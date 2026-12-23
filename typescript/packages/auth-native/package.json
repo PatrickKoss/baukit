@@ -47,6 +47,11 @@
       "import": "./dist/clerk-expo.js",
       "default": "./dist/clerk-expo.js"
     },
+    "./server-profile": {
+      "types": "./dist/server-profile.d.ts",
+      "import": "./dist/server-profile.js",
+      "default": "./dist/server-profile.js"
+    },
     "./workos": {
       "types": "./dist/workos.d.ts",
       "import": "./dist/workos.js",
