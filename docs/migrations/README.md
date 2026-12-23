@@ -244,6 +244,13 @@ crates and packages your product uses.
       [Compliance](../guide/compliance.md#whether-a-report-is-linked-to-a-person) lists the facts for each answer.
     - Run `baukit compliance render` and commit `mobile/privacy-manifest.json`. Update the privacy answers in App
       Store Connect and the Data safety form in the Play Console, which now name crash logs and diagnostics.
+31. Web apps: copy the template-owned `properties.ts`, `dialogs.ts` and `dialogs.test.ts` from `web/e2e/explore/`, also when
+    you took `properties.ts` for 0.51.4. In `web/e2e/qa.config.ts` add the type `QaDialogException` and the
+    optional field `dialogsThatStayOpen` of `QaConfig` from a fresh render, or the type check of `web/e2e` fails. The
+    file is yours, so no check compares it.
+    - List each dialog that stays open on Escape on purpose, with its `data-testid` or accessible name and a reason.
+      [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) has the rules.
+    - If your `spec.ts` exports the properties by name instead of `*`, add `listedDialogsHaveAButton`.
 
 ## Upgrading to 0.51.4
 
