@@ -28,6 +28,13 @@ export class VendorAccount {
     });
   }
 
+  /** Calls back when another tab writes to the storage. */
+  public subscribe(listener: () => void): void {
+    this.access(() => {
+      window.addEventListener('storage', listener);
+    });
+  }
+
   private access<T>(run: (storage: Storage) => T): T | undefined {
     try {
       return run(window.localStorage);

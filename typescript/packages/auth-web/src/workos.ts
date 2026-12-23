@@ -18,7 +18,7 @@ export interface WorkOsWebConfig {
 
 /**
  * Adapts AuthKit's browser SDK, including its refresh failure notification. It reports
- * `account_changed` when a refresh returns another user, as after a sign-in in another tab.
+ * `account_changed` when another tab signed in another user, also while WorkOS cannot be reached.
  */
 export class WorkOsWebClient extends VendorClient {
   private sdk: AuthKit | undefined;
@@ -39,6 +39,7 @@ export class WorkOsWebClient extends VendorClient {
         this.local.expire('refresh_rejected');
       },
     });
+    this.local.followOtherTabs();
     return this.sdk;
   }
 
@@ -90,8 +91,11 @@ export class WorkOsWebClient extends VendorClient {
     const sdk = await this.loaded();
     if (!this.hasSession()) return undefined;
     const { user } = this.local;
+    this.local.followSaved();
+    if (this.local.user !== user) return undefined;
+    const forceRefresh = options.forceRefresh === true || this.isUnconfirmed();
     try {
-      const token = await withTimeLimit(sdk.getAccessToken(options), VENDOR_ANSWER_MS);
+      const token = await withTimeLimit(sdk.getAccessToken({ forceRefresh }), VENDOR_ANSWER_MS);
       return this.local.user === user ? token : undefined;
     } catch (cause) {
       if (this.local.user !== user) return undefined;
@@ -104,7 +108,7 @@ export class WorkOsWebClient extends VendorClient {
   /**
    * Signs out at WorkOS, then runs `onSignedOut`. AuthKit drops its session before it asks WorkOS, so
    * without an answer in 10 seconds the account is signed out on this device. It rejects with
-   * `logout_failed` only while AuthKit still has the session. A call during a running logout gets the
+   * `logout_failed` while AuthKit still has the session or has not confirmed the account. A call during a running logout gets the
    * result of that one.
    */
   public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
@@ -113,6 +117,7 @@ export class WorkOsWebClient extends VendorClient {
       load: this.loading,
       end: async () => {
         isUnconfirmed = this.isUnconfirmed();
+        if (isUnconfirmed) throw refreshFailed();
         await this.sdk?.signOut({ returnTo: this.config.redirectUri, navigate: false });
       },
       ended: () => !isUnconfirmed && this.sdk?.getUser() === null,
@@ -130,8 +135,15 @@ export class WorkOsWebClient extends VendorClient {
     }
   }
 
-  /** AuthKit names no user when its first refresh got no answer, and keeps the session for a retry. */
+  /**
+   * AuthKit names no user when its first refresh got no answer, and the one before when another tab
+   * signed in another user. Its next refresh confirms the account.
+   */
   private isUnconfirmed(): boolean {
-    return this.hasSession() && this.sdk?.getUser() == null;
+    const confirmed = this.sdk?.getUser()?.id;
+    const { user } = this.local;
+    return (
+      this.hasSession() && (confirmed === undefined || (user !== undefined && confirmed !== user))
+    );
   }
 }

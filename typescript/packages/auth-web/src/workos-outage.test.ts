@@ -147,3 +147,64 @@ describe('a page load with the AuthKit SDK', () => {
     expect(client.account()?.subject).toBe('alice');
   });
 });
+
+describe('when another tab signs in another account', () => {
+  const saved = 'baukit-workos:client_app:account';
+
+  async function openAsAlice() {
+    const page = openPage();
+    await page.client.handleCallback();
+    return page;
+  }
+
+  function signInBobInAnotherTab() {
+    localStorage.setItem(saved, JSON.stringify({ subject: 'bob', signedInAt: Date.now() }));
+  }
+
+  it.each(OUTAGES)('hands out no token of the one before when %s', async (_why, outage) => {
+    const { client, reasons } = await openAsAlice();
+    server.mockImplementation(outage);
+
+    signInBobInAnotherTab();
+    window.dispatchEvent(new StorageEvent('storage', { key: saved }));
+
+    expect(reasons).toEqual(['account_changed']);
+    expect(client.account()?.subject).toBe('bob');
+    await expect(client.accessToken()).rejects.toMatchObject(RETRYABLE);
+
+    answers(() => session('bob'));
+    const [, claims = ''] = (await client.accessToken())?.split('.') ?? [];
+    expect(atob(claims)).toContain('"sub":"bob"');
+    expect(reasons).toEqual(['account_changed']);
+  });
+
+  it('notices it at the next token call without an event of the browser', async () => {
+    const { client, reasons } = await openAsAlice();
+    server.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    signInBobInAnotherTab();
+
+    await expect(client.accessToken()).resolves.toBeUndefined();
+    expect(reasons).toEqual(['account_changed']);
+    await expect(client.accessToken()).rejects.toMatchObject(RETRYABLE);
+  });
+
+  it('does not end the session of the one before with a sign-out of the new one', async () => {
+    const { client } = await openAsAlice();
+    signInBobInAnotherTab();
+    window.dispatchEvent(new StorageEvent('storage', { key: saved }));
+    server.mockClear();
+
+    await expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed', retryable: true });
+
+    expect(server).not.toHaveBeenCalled();
+    expect(client.account()?.subject).toBe('bob');
+  });
+
+  it('keeps the account when the browser reports another change', async () => {
+    const { client, reasons } = await openAsAlice();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'theme' }));
+    expect(reasons).toEqual([]);
+    await expect(client.accessToken()).resolves.toMatch(/\.signature$/u);
+  });
+});
