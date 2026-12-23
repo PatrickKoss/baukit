@@ -21,7 +21,7 @@ import { authClient } from './auth';
 import { apiSessionSubject, confirmApiSession, endApiSession } from './api-session';
 import { catalogLanguage, useLanguage } from './localization/language';
 import type { AppRoute } from './routes';
-import { sessionFailure } from './session-failure';
+import { isSessionOutage, sessionFailure } from './session-failure';
 import { settingsCopy } from './settings/copy';
 import {
   useAuthenticatedLocalData,
@@ -96,7 +96,8 @@ function useSessionEvents(
         if (handled) startSession();
       })
       .catch((cause: unknown) => {
-        if (!keepSignInRefusal(cause)) setAuthError(signInFailure(cause));
+        const offersRetry = authClient.hasSession() && isSessionOutage(cause);
+        if (!offersRetry && !keepSignInRefusal(cause)) setAuthError(signInFailure(cause));
       })
       .finally(() => {
         setFinishingSignIn(false);

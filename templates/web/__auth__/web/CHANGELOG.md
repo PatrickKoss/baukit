@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Clerk and WorkOS: a page that opens while the provider cannot be reached keeps the account and shows a retry button. Before, it showed the sign-in.
+
 ### Changed
 
 - `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
