@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `installNativeErrorHandlers` reports promises that nobody caught in release builds on phones. Before, they were lost. In the web build of an Expo app it reports uncaught errors and rejected promises too. Apps change nothing. Remove your own call of `HermesInternal.enablePromiseRejectionTracker`, because the last call wins.
 - Error reports go out without cookies. Before, the network layer added the ones it had stored for the server of the endpoint. The relay ignored them.
 
 ## 0.51.4
