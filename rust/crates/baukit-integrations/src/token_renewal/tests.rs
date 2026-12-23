@@ -32,6 +32,18 @@ fn only_invalid_grant_asks_the_owner_to_connect_again() {
         (400, r#"{"error":"invalid_grant"}"#, RenewalFailure::Refused),
         (401, r#"{"error":"invalid_grant"}"#, RenewalFailure::Refused),
         (200, r#"{"error":"invalid_grant"}"#, RenewalFailure::Refused),
+        (
+            200,
+            r#"{"error":"invalid_client"}"#,
+            RenewalFailure::Misconfigured,
+        ),
+        (
+            200,
+            r#"{"access_token":"","error":"invalid_grant"}"#,
+            RenewalFailure::Refused,
+        ),
+        (200, r#"{"error":""}"#, RenewalFailure::Unreadable),
+        (400, r#"{"error":""}"#, RenewalFailure::Misconfigured),
         (503, r#"{"error":"invalid_grant"}"#, LATER),
         (429, "", LATER),
         (408, "", LATER),
@@ -55,6 +67,31 @@ fn only_invalid_grant_asks_the_owner_to_connect_again() {
     ] {
         assert_eq!(failure(status, body), expected, "{status} {body}");
     }
+}
+
+#[test]
+fn tokens_of_a_success_count_whatever_stands_beside_them() {
+    for beside in [
+        r#""error":"""#,
+        r#""error":"invalid_grant""#,
+        r#""error":"invalid_scope""#,
+        r#""error":null"#,
+        r#""expires_in":true"#,
+        r#""expires_in":{"seconds":3600}"#,
+    ] {
+        let body = format!(r#"{{"access_token":"a","refresh_token":"r",{beside}}}"#);
+        let tokens = read_token_answer(200, None, body.as_bytes()).ok();
+        let read = tokens
+            .as_ref()
+            .map(|tokens| (tokens.access.as_str(), tokens.refresh.as_deref()));
+        assert_eq!(read, Some(("a", Some(&"r".to_owned()))), "{beside}");
+    }
+}
+
+#[test]
+fn tokens_beside_a_failure_status_do_not_count() {
+    let body = r#"{"access_token":"a","refresh_token":"r","error":"invalid_grant"}"#;
+    assert_eq!(failure(400, body), RenewalFailure::Refused);
 }
 
 #[test]

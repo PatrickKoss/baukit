@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use zeroize::Zeroizing;
 
 /// The longest lifetime this crate believes. A longer `expires_in` counts as this one.
@@ -86,6 +86,7 @@ struct Granted {
 enum Seconds {
     Number(f64),
     Text(String),
+    Unknown(IgnoredAny),
 }
 
 impl Seconds {
@@ -93,6 +94,7 @@ impl Seconds {
         let seconds = match self {
             Self::Number(seconds) => *seconds,
             Self::Text(seconds) => seconds.trim().parse().ok()?,
+            Self::Unknown(_) => return None,
         };
         Duration::try_from_secs_f64(seconds).ok()
     }
@@ -106,10 +108,10 @@ impl Seconds {
 ///
 /// | Answer | Result |
 /// |---|---|
-/// | 2xx with an access token | the tokens |
-/// | `invalid_grant` with any status under 500 | [`RenewalFailure::Refused`] |
+/// | 2xx with an access token, also next to an `error` | the tokens |
+/// | otherwise `invalid_grant`, except with 408, 425, 429 and 5xx | [`RenewalFailure::Refused`] |
 /// | 408, 425, 429, 5xx, `temporarily_unavailable`, `server_error`, `slow_down` | [`RenewalFailure::TryLater`] |
-/// | 2xx with neither tokens nor an error code | [`RenewalFailure::Unreadable`] |
+/// | 2xx with neither an access token nor an error code | [`RenewalFailure::Unreadable`] |
 /// | everything else, such as `invalid_client`, `invalid_request` or a 403 | [`RenewalFailure::Misconfigured`] |
 ///
 /// # Errors
@@ -123,24 +125,31 @@ pub fn read_token_answer(
     if matches!(status, 408 | 425 | 429 | 500..) {
         return Err(RenewalFailure::TryLater { retry_after });
     }
-    if let Ok(Failed { error }) = serde_json::from_slice(body) {
-        return Err(match error.as_str() {
-            "invalid_grant" => RenewalFailure::Refused,
-            "temporarily_unavailable" | "server_error" | "slow_down" => {
-                RenewalFailure::TryLater { retry_after }
-            }
-            _ => RenewalFailure::Misconfigured,
-        });
+    let succeeded = matches!(status, 200..=299);
+    if succeeded && let Some(tokens) = granted(body) {
+        return Ok(tokens);
     }
-    if !matches!(status, 200..=299) {
-        return Err(RenewalFailure::Misconfigured);
-    }
-    let granted: Granted = serde_json::from_slice(body).map_err(|_| RenewalFailure::Unreadable)?;
+    let code =
+        serde_json::from_slice(body).map_or_else(|_| String::new(), |Failed { error }| error);
+    Err(match code.as_str() {
+        "invalid_grant" => RenewalFailure::Refused,
+        "temporarily_unavailable" | "server_error" | "slow_down" => {
+            RenewalFailure::TryLater { retry_after }
+        }
+        "" if succeeded => RenewalFailure::Unreadable,
+        _ => RenewalFailure::Misconfigured,
+    })
+}
+
+fn granted(body: &[u8]) -> Option<ProviderTokens> {
+    let granted: Granted = serde_json::from_slice(body).ok()?;
     if granted.access_token.is_empty() {
-        return Err(RenewalFailure::Unreadable);
+        return None;
     }
     let lifetime = granted.expires_in.and_then(|seconds| seconds.lifetime());
-    Ok(ProviderTokens::new(granted.access_token)
-        .with_refresh_token(granted.refresh_token.unwrap_or_default())
-        .with_lifetime(lifetime.unwrap_or_default()))
+    Some(
+        ProviderTokens::new(granted.access_token)
+            .with_refresh_token(granted.refresh_token.unwrap_or_default())
+            .with_lifetime(lifetime.unwrap_or_default()),
+    )
 }

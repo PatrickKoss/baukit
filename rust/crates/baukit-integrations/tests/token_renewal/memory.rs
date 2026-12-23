@@ -5,7 +5,9 @@ use std::{
     time::Duration,
 };
 
-use baukit_credential_vault::{CredentialVault as _, CredentialVaultError, MemoryCredentialVault};
+use baukit_credential_vault::{
+    CredentialSecrets, CredentialVault as _, CredentialVaultError, MemoryCredentialVault,
+};
 use baukit_integrations::{
     ConnectionHealth,
     token_renewal::{
@@ -48,10 +50,7 @@ async fn connected(
 }
 
 /// Secrets that are due. A `lifetime` of zero makes the access token expired.
-fn expired_or(
-    provider: &Provider,
-    lifetime: Duration,
-) -> baukit_credential_vault::CredentialSecrets {
+fn expired_or(provider: &Provider, lifetime: Duration) -> CredentialSecrets {
     let mut secrets = provider.connect(HOUR);
     let now = jiff::Timestamp::now();
     let end = now + jiff::SignedDuration::try_from(lifetime).expect("a short time");
@@ -368,6 +367,25 @@ async fn a_row_without_a_version_is_renewed() -> TestResult {
     let renewed = connected.renewals.current(OWNER, SCOPE).await?;
 
     assert!(provider.accepts(&renewed));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn tokens_under_other_field_names_need_a_new_connection_and_cost_no_request() -> TestResult {
+    let provider = Provider::new();
+    let connected = connected(&provider, Duration::ZERO).await?;
+    let secrets = CredentialSecrets::new()
+        .with("token", "a1")?
+        .with("refresh", "r1")?;
+    connected.vault.store(OWNER, SCOPE, &secrets).await?;
+
+    let found = connected.renewals.current(OWNER, SCOPE).await?;
+    let refused = connected.renewals.renew_refused(OWNER, SCOPE, &found).await;
+
+    assert!(found == secrets);
+    assert!(matches!(refused, Err(RenewalError::NeedsReconnect)));
+    assert_eq!(provider.requests(), 0);
+    assert!(connected.vault.load(OWNER, SCOPE).await? == secrets);
     Ok(())
 }
 
