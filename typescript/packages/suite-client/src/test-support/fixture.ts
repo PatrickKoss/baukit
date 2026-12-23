@@ -169,3 +169,8 @@ export async function settle(): Promise<void> {
     setTimeout(resolve, 0);
   });
 }
+
+/** A request with the account whose token it carried. */
+export function sentRequest(subject: string | null, method: string, path: string): string {
+  return `${String(subject)} ${method} ${path.split('?')[0] ?? path}`;
+}

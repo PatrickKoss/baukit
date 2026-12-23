@@ -19,7 +19,7 @@ describe('suiteFetchTransport', () => {
         return Promise.resolve(response());
       },
     });
-    return { calls, client: new SuiteClient(transport) };
+    return { calls, client: new SuiteClient(transport, () => true) };
   }
 
   it('sends JSON below the base path', async () => {

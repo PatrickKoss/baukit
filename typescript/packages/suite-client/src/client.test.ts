@@ -73,7 +73,7 @@ function apiFixture() {
     (method, path) => Promise.resolve(respond(method, path)),
   );
   const transport: SuiteTransport = { request };
-  return { client: new SuiteClient(transport), request };
+  return { client: new SuiteClient(transport, () => true), request };
 }
 function sessionFixture(platform: 'web' | 'native' = 'native') {
   const api = apiFixture();

@@ -1,3 +1,4 @@
+import { hasErrorCode } from '@baukit/type-guards';
 import {
   isAuthorizationPreview,
   isSuiteDeliveries,
@@ -58,6 +59,10 @@ export interface AuthorizationInput {
   readonly codeChallenge: string;
   readonly hint?: string;
 }
+export interface AuthorizationApproval extends AuthorizationInput {
+  /** Nobody clicked. The server then refuses a hint that does not name the signed-in account. */
+  readonly automatic?: true;
+}
 export interface SuiteDelivery {
   readonly jobId: string;
   readonly linkId: string;
@@ -79,6 +84,9 @@ export interface SuiteTransport {
     body?: unknown,
   ): Promise<unknown>;
 }
+/** Whether the account that a client or runtime was built for is still signed in. */
+export type SuiteIdentityCheck = () => boolean | Promise<boolean>;
+
 export class SuiteFlowError extends Error {
   public readonly details: unknown;
   public constructor(
@@ -127,19 +135,47 @@ export function suiteErrorCode(error: unknown): string {
   return 'suite_unavailable';
 }
 const linkPath = (id: string) => `/suite/links/${encodeURIComponent(id)}`;
+/**
+ * The suite API for one account. Once `isCurrent` answers `false`, a request is not sent and an
+ * answer is dropped. Both then fail with `unauthenticated`, except for a `profile_erased` answer.
+ */
 export class SuiteClient {
-  public constructor(private readonly transport: SuiteTransport) {}
+  public constructor(
+    private readonly transport: SuiteTransport,
+    private readonly isCurrent: SuiteIdentityCheck,
+  ) {}
+  public async isCurrentIdentity(): Promise<boolean> {
+    return this.isCurrent();
+  }
+  private async requireCurrentIdentity(): Promise<void> {
+    if (!(await this.isCurrent())) throw new SuiteFlowError('unauthenticated');
+  }
+  private async request(
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<unknown> {
+    await this.requireCurrentIdentity();
+    try {
+      const answer = await this.transport.request(method, path, body);
+      await this.requireCurrentIdentity();
+      return answer;
+    } catch (error) {
+      if (!hasErrorCode(error, 'profile_erased')) await this.requireCurrentIdentity();
+      throw error;
+    }
+  }
   private async call<T>(
     guard: (value: unknown) => value is T,
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
   ): Promise<T> {
-    const response = await this.transport.request(method, path, body);
+    const response = await this.request(method, path, body);
     return parseSuiteResponse(`${method} ${path.split('?')[0] ?? path}`, response, guard);
   }
   private async send(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<void> {
-    await this.transport.request(method, path, body);
+    await this.request(method, path, body);
   }
   public peers(): Promise<readonly SuitePeer[]> {
     return this.call(isSuitePeers, 'GET', '/suite/peers');
@@ -179,7 +215,7 @@ export class SuiteClient {
       `/suite/authorizations/preview?${query.toString()}`,
     );
   }
-  public authorize(input: AuthorizationInput): Promise<SuiteRedirect> {
+  public authorize(input: AuthorizationApproval): Promise<SuiteRedirect> {
     return this.call(isSuiteRedirect, 'POST', '/suite/authorizations', input);
   }
   public deny(input: { readonly client: string; readonly state: string }): Promise<SuiteRedirect> {

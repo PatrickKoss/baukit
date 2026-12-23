@@ -36,7 +36,7 @@ function apiFixture() {
     Promise.resolve(link),
   );
   const transport: SuiteTransport = { request };
-  return { client: new SuiteClient(transport), request };
+  return { client: new SuiteClient(transport, () => true), request };
 }
 
 describe('response validation', () => {
