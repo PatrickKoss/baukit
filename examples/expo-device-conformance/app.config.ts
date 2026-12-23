@@ -4,7 +4,8 @@ const config: ExpoConfig = {
   name: 'Baukit Device Conformance',
   slug: 'baukit-device-conformance',
   version: '0.0.0',
-  orientation: 'portrait',
+  scheme: 'baukit-conformance',
+  orientation: 'default',
   userInterfaceStyle: 'automatic',
   android: {
     package: 'dev.baukit.deviceconformance',

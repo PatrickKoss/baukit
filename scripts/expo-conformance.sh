@@ -19,6 +19,7 @@ expo_conformance_packages() {
       ;;
     device)
       EXPO_CONFORMANCE_PACKAGES=(
+        @baukit/a11y-core
         @baukit/async
         @baukit/data-contracts
         @baukit/data-contracts-expo-sqlite

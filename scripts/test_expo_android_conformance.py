@@ -751,6 +751,7 @@ source "$1"
 expo_android_boot() { echo boot >> "$EVENTS"; android_serial=emulator-5554; }
 expo_android_install() { echo install >> "$EVENTS"; }
 expo_android_start_metro() { echo metro >> "$EVENTS"; }
+expo_android_check_keyboard() { echo keyboard >> "$EVENTS"; return "${KEYBOARD_STATUS:-0}"; }
 corepack() {
   printf 'corepack %s\n' "$*" >> "$EVENTS"
   if [[ "$*" == *"exec expo prebuild"* ]]; then
@@ -838,6 +839,7 @@ expo_android_run_device "$2"
             self.assertEqual(events.count("boot"), 1)
             self.assertEqual(events.count("install"), 1)
             self.assertEqual(events.count("metro"), 1)
+            self.assertEqual(events.count("keyboard"), 1)
             self.assertIn(
                 "adb shell pm grant dev.baukit.deviceconformance "
                 "android.permission.POST_NOTIFICATIONS",
@@ -918,6 +920,7 @@ done
         self.assertIn("@baukit/data-contracts-expo-sqlite", output["sqlite"])
         self.assertIn("@baukit/notifications-expo", output["notifications"])
         for pkg in (
+            "@baukit/a11y-core",
             "@baukit/async",
             "@baukit/data-contracts",
             "@baukit/data-contracts-expo-sqlite",
