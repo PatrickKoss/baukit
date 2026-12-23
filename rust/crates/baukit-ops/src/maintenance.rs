@@ -260,7 +260,7 @@ impl<S: JobStore, T: Tables> MaintenanceJob<S, T> {
     /// [`JobError`] when the daily interval is rejected.
     pub fn new(maintenance: Maintenance<T>, store: S) -> Result<Self, JobError> {
         let interval = FixedUtcInterval::new(DAILY)
-            .map_err(|_| JobError::permanent("invalid maintenance interval"))?;
+            .map_err(|_| JobError::permanent("invalid_maintenance_interval"))?;
         Ok(Self {
             maintenance,
             store,
@@ -311,22 +311,22 @@ impl<S: JobStore, T: Tables, C: Clock> JobHandler for MaintenanceJob<S, T, C> {
     ) -> Result<(), JobError> {
         self.recurring
             .slot_of(job)
-            .map_err(|_| JobError::permanent("invalid maintenance payload"))?;
+            .map_err(|_| JobError::permanent("invalid_maintenance_payload"))?;
         let report = self
             .maintenance
             .run(&self.clock, || cancellation.is_cancelled())
             .await;
         if !report.is_complete() {
-            return Err(JobError::retryable("a purge did not finish"));
+            return Err(JobError::retryable("purge_incomplete"));
         }
         let next = self
             .recurring
             .next_job(job, self.clock.now())
-            .map_err(|_| JobError::permanent("invalid next maintenance slot"))?;
+            .map_err(|_| JobError::permanent("invalid_next_slot"))?;
         self.store
             .enqueue(next)
             .await
-            .map_err(|_| JobError::retryable("could not enqueue the next maintenance run"))?;
+            .map_err(|_| JobError::retryable("next_slot_not_enqueued"))?;
         Ok(())
     }
 }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `last_error` of a data subject job is a code, such as `execution_unavailable` in place of `data subject execution unavailable`, and the job runner logs it.
+
 ### Fixed
 
 - `InMemoryConsentStore` records `recorded_at` to the microsecond, as `PostgresConsentStore` does. `tests/adapter_vs_fake.rs` holds both stores equal on generated command streams.

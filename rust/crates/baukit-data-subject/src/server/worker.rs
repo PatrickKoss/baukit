@@ -488,24 +488,22 @@ where
         let (id, subjects, check_count) = match job.job_type.as_str() {
             ERASURE_JOB_TYPE | EXPORT_JOB_TYPE => {
                 let payload: ExecutionPayload = serde_json::from_value(job.payload.clone())
-                    .map_err(|_| JobError::permanent("invalid data subject execution payload"))?;
+                    .map_err(|_| JobError::permanent("invalid_execution_payload"))?;
                 (payload.operation_id, Some(payload.subjects), 0)
             }
             FINALIZATION_JOB_TYPE => {
                 let payload: FinalizationPayload = serde_json::from_value(job.payload.clone())
-                    .map_err(|_| {
-                        JobError::permanent("invalid data subject finalization payload")
-                    })?;
+                    .map_err(|_| JobError::permanent("invalid_finalization_payload"))?;
                 (
                     payload.operation_id,
                     None,
                     payload.check_count.saturating_add(1),
                 )
             }
-            _ => return Err(JobError::permanent("invalid data subject job kind")),
+            _ => return Err(JobError::permanent("unsupported_job_type")),
         };
         self.execute(job, &cancellation, id, subjects, check_count)
             .await
-            .map_err(|_| JobError::retryable("data subject execution unavailable"))
+            .map_err(|_| JobError::retryable("execution_unavailable"))
     }
 }

@@ -333,7 +333,7 @@ mod tests {
             _cancellation: JobCancellation,
         ) -> Result<(), JobError> {
             if job.payload.get("fail").is_some() {
-                return Err(JobError::permanent("refused by the test"));
+                return Err(JobError::permanent("refused_by_the_test"));
             }
             Ok(())
         }
