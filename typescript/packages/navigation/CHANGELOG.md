@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `useGoBack` and `useGoUp` throw in a development build and in tests when a route guard such as `Stack.Protected` hides their target. Expo Router ignores the action there without a message, so the button did nothing. A page that also opens signed out needs a target for both states, such as `signedIn ? '/' : '/sign-in'`. A production build behaves as before.
 - `createRouteGuard` takes `keepQuery`, the query parameters that each route keeps. The guard then drops all others and the fragment, so an app can store the result.
 - `createRouteGuard` takes `storage`, which says for each route with a placeholder whether an app may store it. The guard returns `null` for a `memory` route, such as `/invite/[token]`. A guard with options and such a route does not compile without it. New type: `RouteStorage`.
 - New: `createSignInReturn` keeps a route of the app in a storage of the browser until the sign-in ends, and checks it when it stores and when it reads.

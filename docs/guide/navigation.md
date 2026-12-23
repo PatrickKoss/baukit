@@ -170,6 +170,21 @@ In an Expo Router app, call `useGoBack(fallback)` from `@baukit/navigation/expo-
 
 A button whose label names its destination, such as "Back to items", calls `useGoUp(destination)` from the same module instead. It always arrives at that destination. When a screen below in the stack shows it, the button pops back to it, so that screen keeps its state, as Android and iOS do. Otherwise it replaces the current screen with the destination, also on a screen that is a tab itself because its folder has no `Stack` layout, and when the destination is in another tab. `router.dismissTo` does nothing in both cases and logs no message, so do not call it directly. A destination inside another section opens above the screen where the user left that section. `useGoUp` never follows browser history, which can lead elsewhere: a section that reopens on its last detail screen has the screen the user came from behind it, not the list. Keep `useGoBack` for a control labelled only "Back".
 
+A route guard can hide the target. `Stack.Protected` removes `/` from the route tree while nobody is signed in, and Expo Router ignores an action for a screen that is not there, without a message. The button then looks dead. The same is true for a `router.replace('/')` of your own. So a page that opens signed in and signed out picks a target that is open in both states:
+
+```tsx
+const goBack = useGoBack(signedIn ? '/' : '/sign-in');
+```
+
+Four kinds of pages need this:
+
+- the page for an unknown address, `app/+not-found.tsx`
+- legal pages, such as the privacy policy and the imprint
+- the page to which another service returns after the person connected it
+- the page that stays open after an account was deleted
+
+In a development build and in tests, `useGoBack` and `useGoUp` throw an error that names the hidden target. A production build does nothing, as before. The hooks do not choose another target, because only the app knows which one fits. They cannot see a guard inside a layout that has not opened yet, so give a test to each page of this kind that starts signed out.
+
 ## Back in an Expo Router app
 
 Back shows the screens in the order the user saw them, with one limit. As in plain Expo Router, a `router.replace` out of a section also drops the screens that the section's `Stack` still holds from that order. These settings from the mobile template do that:
