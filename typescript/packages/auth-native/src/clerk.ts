@@ -239,16 +239,14 @@ export class ClerkNativeClient {
   }
 
   private async expireSession(reason: SessionExpiredReason, erased?: ErasedProfile): Promise<void> {
-    try {
-      await this.clearSession();
-    } finally {
-      for (const listener of this.expired) {
-        try {
-          listener(sessionExpiredEvent(reason, erased));
-        } catch {
-          // Observers cannot interrupt session expiry.
-        }
+    const cleared = this.clearSession();
+    for (const listener of this.expired) {
+      try {
+        listener(sessionExpiredEvent(reason, erased));
+      } catch {
+        // Observers cannot interrupt session expiry.
       }
     }
+    await cleared;
   }
 }

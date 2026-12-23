@@ -483,9 +483,8 @@ export class NativeOidcClient {
   }
 
   private async expireSession(reason: SessionExpiredReason, erased?: ErasedProfile): Promise<void> {
-    await this.clearSession();
-    if (reason === 'profile_erased') await this.setForceLogin();
-    else if (this.currentSession !== undefined) return;
+    const cleared = this.clearSession();
+    const flagged = reason === 'profile_erased' ? this.setForceLogin() : undefined;
     const event = sessionExpiredEvent(reason, erased);
     for (const listener of this.sessionExpiredListeners) {
       try {
@@ -494,5 +493,6 @@ export class NativeOidcClient {
         // Observers cannot change the terminal unauthenticated result.
       }
     }
+    await Promise.all([cleared, flagged]);
   }
 }

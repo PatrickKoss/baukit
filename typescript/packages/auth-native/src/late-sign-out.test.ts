@@ -34,6 +34,49 @@ async function clerkSignedInAsAlice() {
   return { client, sdk };
 }
 
+it.each(['refresh_rejected', 'profile_erased'] as const)(
+  'reports %s of a Clerk session before the next account signs in',
+  async (reason) => {
+    const erased = deferred();
+    const sdk = { user: 'alice', isRevoked: false };
+    const client = new ClerkNativeClient({
+      storage: {
+        get: () => Promise.resolve(null),
+        set: () => Promise.resolve(),
+        delete: () => erased.promise,
+      },
+      storageKey: 'clerk.session',
+    });
+    client.bind({
+      subject: () => sdk.user,
+      getToken: () => Promise.resolve(sdk.isRevoked ? null : token(sdk.user)),
+      signIn: () => Promise.resolve(true),
+      signOut: () => Promise.resolve(),
+    });
+    await client.initialize();
+    const seen: (string | undefined)[] = [];
+    client.subscribe((session) => seen.push(session?.subject));
+    client.subscribeSessionExpired((event) => seen.push(event.reason));
+    sdk.isRevoked = reason === 'refresh_rejected';
+    const ending = sdk.isRevoked
+      ? client.accessToken({ forceRefresh: true })
+      : client.clearSession({ reason });
+    await vi.waitFor(() => {
+      expect(client.session()).toBeUndefined();
+    });
+    Object.assign(sdk, { user: 'bob', isRevoked: false });
+    const signingIn = client.signIn();
+    await vi.waitFor(() => {
+      expect(client.session()?.subject).toBe('bob');
+    });
+
+    erased.settle();
+
+    await Promise.all([ending, signingIn]);
+    expect(seen).toEqual([undefined, reason, 'bob']);
+  },
+);
+
 describe('Clerk sign-out that is answered late', () => {
   it.each([
     ['confirms the end', 'settle', 'completed'],
@@ -169,20 +212,25 @@ describe('OIDC session end that secure storage answers late', () => {
     expect(client.session()?.subject).toBe('bob');
   });
 
-  it('does not tell the next account that its session expired', async () => {
-    const { client, whileBobSignsIn } = await oidcSignedInAsAlice();
-    const expired = vi.fn();
-    client.subscribeSessionExpired(expired);
-    const { held, ending, signingIn } = await whileBobSignsIn(() =>
-      client.accessToken({ forceRefresh: true }),
-    );
+  it.each(['refresh_rejected', 'profile_erased'] as const)(
+    'reports %s before the next account signs in',
+    async (reason) => {
+      const { client, whileBobSignsIn } = await oidcSignedInAsAlice();
+      const seen: (string | undefined)[] = [];
+      client.subscribe((session) => seen.push(session?.subject));
+      client.subscribeSessionExpired((event) => seen.push(event.reason));
+      const { held, ending, signingIn } = await whileBobSignsIn(() =>
+        reason === 'profile_erased'
+          ? client.clearSession({ reason })
+          : client.accessToken({ forceRefresh: true }),
+      );
 
-    held.settle();
+      held.settle();
 
-    await Promise.all([ending, signingIn]);
-    expect(client.session()?.subject).toBe('bob');
-    expect(expired).not.toHaveBeenCalled();
-  });
+      await Promise.all([ending, signingIn]);
+      expect(seen).toEqual([undefined, reason, 'bob']);
+    },
+  );
 
   it('still reports the erased profile, whose local data has to go', async () => {
     const { client, whileBobSignsIn } = await oidcSignedInAsAlice();

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `subscribeSessionExpired()` tells the end of a session before the next session is published. Before, `NativeOidcClient` for `profile_erased` and `ClerkNativeClient` for every reason waited for the storage first, and a sign-in in that time came before the old end. The listener now runs before the saved session is deleted, also when the deletion fails.
 - `OidcError` is the class that `@baukit/auth-web` exports too. In the web build of a mobile app, `safeAuthErrorMessage`, `isTerminalRefreshError`, `scheduleTokenRenewal` and `ServerProfileSession` now know the errors of the browser client. Before, they treated each one as an unknown failure.
 - Clerk: a person who was signed in starts without network. Before, `initialize()` rejected when Clerk gave no token, and never returned when the SDK did not load. Now it waits at most 5 seconds and returns the saved session. The provider loads the SDK again until Clerk answers.
 - Clerk: a session that Clerk ended, for example a revoked one, now ends in the app too. The saved session holds no token and is erased by a sign-out, another account, a deletion and an expiry.
