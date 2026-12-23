@@ -242,6 +242,33 @@ creates, so migrations follow three rules:
 - Before handing objects in `public` to `r`, run `GRANT CREATE ON SCHEMA public TO r`. A superuser skips
   that check, the owner does not.
 
+With TimescaleDB, don't hand a hypertable to a `NOLOGIN` role. Retention and other policies run as the owner of the
+table, and TimescaleDB starts no job for a role that cannot log in. `ALTER TABLE ... OWNER TO` reports nothing, the
+job fails later. Look for failed jobs after such a migration:
+
+```sql
+SELECT job_id, hypertable_name, last_run_status, total_failures
+FROM timescaledb_information.job_stats
+WHERE total_failures > 0;
+```
+
+A new TimescaleDB image does not update the extension in a database that exists already. After the rollout, compare both
+versions in every database that has it, `template1` included:
+
+```sql
+SELECT default_version, installed_version FROM pg_available_extensions WHERE name = 'timescaledb';
+```
+
+If they differ, run the update there as the superuser `postgres`, in a session of its own:
+
+```sh
+psql -X -U postgres -d app -c 'ALTER EXTENSION timescaledb UPDATE'
+```
+
+The owner `app` may not do it. The update must be the first command of its session, and `-X` keeps a `.psqlrc` from
+running one before it. Connections that were open during the update fail once, so restart the API and the worker
+afterwards.
+
 ## Secrets
 
 `*.enc.yaml` files ship as plaintext placeholders. Put the tenant's age recipients into
