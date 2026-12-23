@@ -268,9 +268,25 @@ type.
 
 ## Announcements
 
-`announce(message, options)` speaks an outcome without a visible live-region component. Native
-calls `announceForAccessibility`. Web writes into a visually hidden region, clearing the text and
-forcing a reflow first so the same message twice is spoken twice. Blank messages are dropped.
+`announce(message, options)` speaks an outcome without a visible live-region component. Two messages of
+the same moment both reach the screen reader, also when the text is the same. Blank messages are dropped.
+
+- Web adds each message as an element of its own to a visually hidden region and removes it after 7
+  seconds. The region has `aria-atomic="false"`, so a new message does not repeat the older ones. It has
+  the urgency of the last message. The first message creates the region and follows 0.4 seconds later, because
+  Chromium does not tell a screen reader on Windows about a polite text that arrives together with its region.
+  Render an empty, visually hidden `<div id="baukit-announcer" aria-live="polite"></div>` from the start of the page
+  and the first message does not wait.
+- iOS gets `announceForAccessibilityWithOptions(message, { queue: true })`, so a message waits for the ones
+  before it. With `assertive: true` it gets `announceForAccessibility(message)`, which interrupts them.
+- Android gets every message through `announceForAccessibility`. React Native ignores `queue` there and
+  passes no urgency, so TalkBack decides whether a message waits or interrupts.
+
+The tests check what reaches the page and the native call. Nobody has listened to two messages in a row
+with VoiceOver or TalkBack on a real device yet.
+
+A test that mocks `AccessibilityInfo.announceForAccessibility` for a message without `assertive` has to mock
+`announceForAccessibilityWithOptions` instead.
 
 The region's DOM id defaults to `baukit-announcer`. Pass `liveRegionId` to place it under a
 product-owned id, and `assertive: true` to interrupt rather than wait for a pause.

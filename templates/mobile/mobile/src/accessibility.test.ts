@@ -23,13 +23,15 @@ describe('announcements through @baukit/a11y-core', () => {
     'speaks a meaningful update on %s and drops a blank one',
     (platform) => {
       usePlatform(platform);
-      const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+      const spoken = jest
+        .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+        .mockImplementation();
 
       announce('Saved');
       announce('   ');
 
       expect(spoken).toHaveBeenCalledTimes(1);
-      expect(spoken).toHaveBeenCalledWith('Saved');
+      expect(spoken).toHaveBeenCalledWith('Saved', { queue: true });
     },
   );
 });

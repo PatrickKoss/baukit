@@ -165,9 +165,9 @@ After the bump, run the steps that release branches often miss before you start 
     - Without a web build too: copy `mobile/src/opened-link.ts` and `opened-link.test.ts`. The app now remembers the link
       that started it apart from the last link it received while it ran, so neither opens again for the next account.
       A newer link that waits for the sign-in also stays when Android creates the activity anew.
-      One limit stays. If the user closes the app with Back, Android can keep its process. When the next account then
-      taps the link that the account before used last, or the one that started the app, the app cannot tell it from the
-      old one and opens the start screen. A second tap in the running app opens it.
+      One limit stays without the change in `MainActivity`. If someone signs out and closes the app with Back, Android
+      can keep its process. A tap on the link that was used last, or that started the app, then opens the start screen,
+      for the same account and for the next one. A second tap in the running app opens it.
     - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
       code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
       `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
@@ -469,9 +469,12 @@ After the bump, run the steps that release branches often miss before you start 
       calls it. Tests that mock `./routes` need `parseStoredRoute`.
 45. Web apps with `createPostHogWebTransport`: events no longer carry `$current_url`, `$pathname`, `$referrer` or the
     first address of a session or person, because a path can hold a secret. Change insights that use them to an event
-    property with the route pattern. `posthog-js` has to be 1.187.0 or newer. The SDK still keeps the first address of a
-    session in `localStorage`. If a path of your app holds a secret, pass `options: { persistence: 'memory' }`. If you
-    wrap your own PostHog instance, add a `before_send` that removes the addresses.
+    property with the route pattern. `posthog-js` has to be 1.187.0 or newer. The SDK now keeps its state in memory,
+    because it stored the first address of a session in `localStorage`. PostHog therefore counts one session and one
+    device per page load. The ID of the person and a refusal of analytics stay, because Baukit stores them itself. To go
+    back, pass `options: { persistence: 'localStorage+cookie' }`, but only if no path or query of your app holds a
+    secret. If you wrap your own PostHog instance, set `persistence: 'memory'` and add a `before_send` that removes the
+    addresses.
 46. Web and mobile apps with sign-in: the record of a started suite connection is deleted with its account. Copy
     `src/suite-connection.ts` of each client from a fresh render, and call `eraseSuiteConnection(subject)` in the `erase`
     hook of `src/local-data.ts` as the fresh render does. Add `@baukit/suite-client`, `@baukit/integrations-client` and
@@ -486,6 +489,54 @@ After the bump, run the steps that release branches often miss before you start 
       Remove your own code for that.
     - Use `runtime.notices` instead of a notice store of your own. A transport that loads lazily has to ask
       `isCurrentIdentity` again after it has loaded.
+47. Sign-in and announcements:
+    - Expo web build with sign-in: when another tab signs in another account during an outage, the app closes the
+      local data of the first one and offers a retry. Copy `src/session-start.ts`, `src/sign-in/browser-client.ts`,
+      `src/sign-in/port.ts`, their tests and `src/other-tab-outage.test.tsx` from a fresh render, and take
+      `onNextAccount` and `setHasCallback` in `src/auth.ts` from it. `useAuth().ready` can become `false` again while
+      the account of another tab loads.
+    - `WorkOsWebClient.handleCallback()` rejects with `token_exchange_failed` when WorkOS did not finish a sign-in. Code
+      that calls it itself needs a `catch` that asks for a new sign-in.
+    - It also rejects with `authorization_failed` and a `reason` when the person declined or WorkOS refused the sign-in.
+      The template screens show it without a change. If you call `WorkOsWebClient` yourself, handle this error as you
+      do for `BrowserSessionClient`. `logout({ thenLogin })` now opens the sign-in page of WorkOS after the sign-out.
+    - `announce` keeps every message of the same moment. A test that mocks `AccessibilityInfo.announceForAccessibility`
+      for a message without `assertive` has to mock `announceForAccessibilityWithOptions` and expect `{ queue: true }`.
+      A test that reads the web live region finds each message in an element of its own, which goes away after
+      7 seconds. The first message comes 0.4 seconds after `announce` created the region, because a screen reader can
+      miss a text that arrives together with its region. To avoid the wait, render an empty, visually hidden
+      `<div id="baukit-announcer" aria-live="polite"></div>` from the start of the page.
+48. Web images, also with the web build of the mobile app: the logs no longer hold a code from a path.
+    `web/nginx/default.conf` and `web/scripts/image-smoke.sh` are template-owned, so you get both when you copy the
+    template-owned files. If your product keeps its own `default.conf`, copy the maps `$baukit_requested_part` and
+    `$baukit_request_path`, the three CSP maps, `log_format baukit_access` and the `error_log` line by hand, and remove
+    the `error_log` line in `/csp-reports`. The access log now has `GET /invite/*` for `/invite/CODE`, so change log
+    queries that read a whole page path. The error log has only `emerg` lines, so look for a failed request by its status
+    in the access log. A location in `product.d` can set its own `error_log`, but its lines hold whole addresses. Old log
+    lines keep their codes until your log retention removes them.
+49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
+    web image logs the first path segment, and the API logs the route pattern in `request completed`.
+50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,
+    and it caps the cores of device and browser steps.
+    - With mobile, add `affected_replaces = ["mobile/.maestro/**"]` under `[quality]`. Under `[quality.affected]` set
+      `"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]`, and add `"mobile/.maestro/screens*" =
+      ["mobile"]` and `"mobile/.maestro/navigation-back*" = ["mobile"]`. Name your own steps that read flows in the
+      first entry. If your `mobile/**` entry has extra steps, copy them into the two others.
+    - Run `python3 scripts/test-inventory.py`. For each finding, add the step to the entry, or put the file under
+      `[[not_read]]` with a reason in `scripts/test-inventory.local.toml`.
+    - If your scripts replace `step_images`, list what that step reads beyond the template's list in `image_inputs`
+      under `[quality.cache]`. If the Dockerfile copies a folder that git does not track, or tracks only in part, list
+      there what the folder is made from, with the script that writes it. For a wholly untracked folder every changed
+      file reruns `images` until you do, and the gate names the path. For a partly tracked one the gate says nothing.
+    - If your own `images` step scans for vulnerabilities, add the `day` probe or put `images` into `never`. Setting
+      `probes` replaces the default ones, so repeat those you need.
+    - If you keep a changed copy of `quality-gate.sh`, take over the new `after` values of `maestro-lint` and
+      `android-build`, and add `gate_images.test.py` and `gate_readers.test.py` to `scripts-tests`.
+    - `android-boot` gets at most 4 cores, and `android-e2e`, `playwright` and `webkit-repeats` at most 8.
+      `sh scripts/quality-gate.sh --plan` shows the caps and marks each default. If one of these steps does heavy work
+      of its own in your product, such as a large build inside `android-e2e`, set a higher value in
+      `[quality.max_cores]`.
+    - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
 
 ## Upgrading to 0.51.4
 

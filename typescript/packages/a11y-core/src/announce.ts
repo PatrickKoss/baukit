@@ -4,7 +4,10 @@ import { announce as announceOnWeb, type AnnounceOptions } from './announce-web.
 
 export { DEFAULT_LIVE_REGION_ID, type AnnounceOptions } from './announce-web.js';
 
-/** Announces an outcome without requiring a visible live-region component. */
+/**
+ * Announces an outcome without requiring a visible live-region component. On iOS a message waits for the
+ * ones before it, and an assertive one interrupts them.
+ */
 export function announce(message: string, options: AnnounceOptions = {}): void {
   if (Platform.OS === 'web') {
     announceOnWeb(message, options);
@@ -12,5 +15,9 @@ export function announce(message: string, options: AnnounceOptions = {}): void {
   }
   const trimmed = message.trim();
   if (!trimmed) return;
-  AccessibilityInfo.announceForAccessibility(trimmed);
+  if (options.assertive === true) {
+    AccessibilityInfo.announceForAccessibility(trimmed);
+  } else {
+    AccessibilityInfo.announceForAccessibilityWithOptions(trimmed, { queue: true });
+  }
 }

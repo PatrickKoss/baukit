@@ -352,6 +352,22 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(inputs("webkit-repeats", tokens), web)
         self.assertEqual(inputs("playwright", tokens, stack), web)
 
+    def test_a_path_whose_glob_names_every_reader_is_no_input_of_a_started_product(self):
+        classes = {
+            "mobile/flow.yaml": frozenset({"android-e2e"}),
+            "mobile/a.ts": frozenset({"mobile"}),
+        }
+        settings = {"quality": {"webkit_config": "stack.config.ts"}}
+        started = results.started_products(settings)
+        named = frozenset({"mobile/flow.yaml"})
+
+        def inputs(name):
+            spec = results.StepSpec(name, "selected", frozenset({name}))
+            return results.step_inputs(spec, classes, started, named)
+
+        self.assertEqual(inputs("full-stack-e2e"), ["mobile/a.ts"])
+        self.assertEqual(inputs("android-e2e"), ["mobile/a.ts", "mobile/flow.yaml"])
+
     def test_a_new_release_tag_changes_only_the_contract_comparison(self):
         contract = results.StepSpec("contract-breaking", "always", frozenset({"fast"}))
         with unittest.mock.patch.object(sys.modules[__name__], "STEPS", [*STEPS, contract]):
