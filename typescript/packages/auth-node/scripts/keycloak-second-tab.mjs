@@ -109,9 +109,10 @@ async function mailLink(address) {
   throw new Error(`No mail arrived for ${address}.`);
 }
 
+const newAddress = () => `person-${randomBytes(6).toString('hex')}@example.test`;
+
 /** Fills and sends the registration form that `page` shows, and returns the e-mail address. */
-async function sendRegistration(page) {
-  const address = `person-${randomBytes(6).toString('hex')}@example.test`;
+async function sendRegistration(page, address = newAddress()) {
   await page.locator('#firstName').waitFor();
   await page.locator('#email').fill(address);
   await page.locator('#firstName').fill('Second');
@@ -139,6 +140,37 @@ async function register(stack) {
   await expectState(waiting, 'sign-in');
   await waiting.locator('#register').click();
   return { waiting, ...(await fillRegistration(waiting)) };
+}
+
+async function openForm(stack) {
+  const page = await openApp(stack);
+  await expectState(page, 'sign-in');
+  await page.locator('#register').click();
+  await page.locator('#firstName').waitFor();
+  return page;
+}
+
+/** Keycloak ends the sign-in of the browser each time that it shows a registration form. */
+async function firstTabSignsInBeside(stack, form, { waiting, link }) {
+  await form.locator('#firstName').fill('Typed');
+  const mail = await confirmMail(stack, link);
+  await expectState(mail, 'sign-in');
+  await expectState(waiting, 'signed-in');
+  await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+  assert((await form.locator('#firstName').inputValue()) === 'Typed', 'The form lost its text.');
+}
+
+async function secondFormIsOpen(stack) {
+  const registration = await register(stack);
+  await firstTabSignsInBeside(stack, await openForm(stack), registration);
+}
+
+async function secondFormHasAnError(stack) {
+  const registration = await register(stack);
+  const form = await openForm(stack);
+  await sendRegistration(form, registration.address);
+  await form.locator('#input-error-email').waitFor();
+  await firstTabSignsInBeside(stack, form, registration);
 }
 
 async function mailInNewTab(stack) {
@@ -385,6 +417,8 @@ const SCENARIOS = {
   'the mail link opens a new tab': mailInNewTab,
   'both tabs return at the same moment': bothAtOnce,
   'the first tab notices the confirmation late': firstTabNoticesLate,
+  'a second tab shows the registration form': secondFormIsOpen,
+  'a second tab shows an error in the registration form': secondFormHasAnError,
   'a signed-in person creates another account': signedInPersonRegisters,
   'a refused person signs out and creates another account': refusedPersonStartsOver,
   'the mail tab signs in after an earlier sign-out': mailTabAfterSignOut,

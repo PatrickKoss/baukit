@@ -306,9 +306,11 @@ crates and packages your product uses.
     `theme.properties` in `keycloak/themes/baukit-accessible/login/`, also in every other place that holds a copy of
     the theme. From `scripts/`, copy `test-keycloak-theme-patches.sh`, `keycloak-theme.browser.mjs`, the new
     `keycloak-theme-realm.mjs` and `tests/keycloak_accessibility.test.mjs`. In `compose.yaml`, set both digests of
-    Keycloak 26.8.4 to the one in that script. If your own theme styles the message under an empty field through
-    `[data-baukit-client-error]`, delete those rules: the message now has the classes of Keycloak's errors. In your
-    stylesheet leave at least 7 px between a field and `.pf-v5-c-form__helper-text`, or a focus ring of 3 px with an
+    Keycloak 26.8.4 to the one in that script. A theme that is a copy and not a child of `baukit-accessible` needs
+    `keepRegistrationOpen` of `accessibility.js`. Without it, a registration form open in a second tab stops the
+    first tab from signing in after the e-mail address is confirmed. If your own theme styles the message under an
+    empty field through `[data-baukit-client-error]`, delete those rules: the message now has the classes of
+    Keycloak's errors. In your stylesheet leave at least 7 px between a field and `.pf-v5-c-form__helper-text`, or a focus ring of 3 px with an
     offset of 3 px cuts through the text. If your theme draws such a ring outside the fields, also add
     `.pf-v5-c-form-control:focus-within { z-index: 1; }`, or the "Show" button covers its right edge. Delete a rule of
     your own that adds the gap above "Try another way", and your changed copy of `test-keycloak-theme-patches.sh` if a
