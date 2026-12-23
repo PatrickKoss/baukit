@@ -102,6 +102,24 @@ fn purged(table: &'static str, deleted: u64, outcome: PurgeOutcome) -> PurgedTab
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_batch_without_an_answer_leaves_the_others_running() {
+    let silent = Purges::new().with("sessions", |_| {
+        std::future::pending::<Result<PurgeBatch, std::io::Error>>()
+    });
+    let maintenance = maintenance(silent.with_all(rows("tokens", 3)));
+
+    let report = maintenance.run(&SystemClock, || false).await;
+
+    assert_eq!(
+        report.tables(),
+        [
+            purged("sessions", 0, PurgeOutcome::Failed),
+            purged("tokens", 3, PurgeOutcome::Success),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_failed_purge_leaves_the_others_running() {
     let maintenance = maintenance(
