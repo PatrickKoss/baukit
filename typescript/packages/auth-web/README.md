@@ -100,6 +100,25 @@ entered since. A person with an older session at the provider who opens the regi
 that account. `handleCallback()` rejects with `authorization_failed` and the `reason` `already_signed_in`. It does the
 same when the provider refuses twice in one tab. Offer to go on with a plain `login()`, or to sign out first.
 
+### Create account asks first
+
+With e-mail confirmation Keycloak cannot create an account for a person who is already signed in there: the link in
+the mail ends at an error page. `login({ entry: 'register' })` therefore first asks the provider with `prompt=none`
+whether the browser is signed in. The provider answers without a page. `login()` for a plain sign-in, `restore()` and
+the registration form after a sign-out never send that question.
+
+- Nobody is signed in. The provider sends the page back with `login_required`, and `handleCallback()` opens the
+  registration form with `prompt=create`. The form replaces that page in the history, so Back leads to the page
+  with the button.
+- The browser is signed in. `handleCallback()` rejects with `authorization_failed` and the `reason`
+  `already_signed_in`. The client drops the code and signs nobody in.
+- Any other answer. `handleCallback()` rejects with `access_denied` or `other`, and opens nothing.
+
+The person sees your app for a moment between the question and the form. `opensRegistration()` is true then. Read it
+before `handleCallback()`, like `hasCallback()`, and show "Opening registration" instead of "Finishing sign-in" until
+the call settles. It settles 10 seconds after it asked the browser to leave, also when the browser stayed, so the
+button comes back. A reload before the form is there starts nothing.
+
 ### Sign out when only the provider knows the person
 
 `already_signed_in` can mean that the provider has a session and the backend has none. A plain `logout()` changes
@@ -111,7 +130,8 @@ await auth.logout({ endIdpSession: 'always', thenLogin: { entry: 'register' } })
 
 The provider asks for a confirmation, because no ID token names the session. It sends the page back to
 `postLogoutRedirectUri`, by default the `redirectUri`, which must be a valid post-logout redirect URI of the client. `hasCallback()` is true
-there and `handleCallback()` starts the next sign-in. The page then carries a random `state` that the client keeps in
+there and `handleCallback()` starts the next sign-in. `opensRegistration()` is true too when that is the registration
+form. The page then carries a random `state` that the client keeps in
 `sessionStorage[<storageKeyPrefix>:login-after-sign-out]`. Another `state` starts nothing.
 
 ### What lives where
@@ -211,8 +231,8 @@ token content.
 
 ### `OidcClient`
 
-`OidcClient` is the redirect half on its own: `discover()`, `login()`, `completeCallback()`
-(returns `{ code, codeVerifier, redirectUri }` or `undefined`), `requireFreshLogin()`,
+`OidcClient` is the redirect half on its own: `discover()`, `login()`, `hasCallback()`, `opensRegistration()`,
+`completeCallback()` (returns `{ code, codeVerifier, redirectUri }` or `undefined`), `continueLogin()`, `requireFreshLogin()`,
 `confirmFreshLogin()` and `clearTransaction()`. It never redeems a code and holds no token. The
 issuer is normalized and resolved only through `/.well-known/openid-configuration`. Pass a unique
 `storageKeyPrefix` when more than one client for the same issuer and client ID shares an origin.
@@ -256,7 +276,7 @@ authentication in the provider integration before admitting an erased subject.
 
 ## Login options
 
-`login()` takes an optional `{ stateDecoration, entry }`. `appearanceStateDecoration({ mode, primaryColor, secondaryColor })` returns the state segments the `baukit-accessible` Keycloak theme reads (`ap1.<d|l|s>[.PRIMARY.SECONDARY]`). Segments must match `[A-Za-z0-9]+` and colors must be `#RRGGBB`, otherwise `login()` throws. `entry: 'register'` sends `prompt=create`. No other authorization parameter can be set by the caller. The browser builds the authorization URL, so the `/auth/session` backend routes never see these options. They only redeem the code, and the callback rejects a state that differs from the stored one.
+`login()` takes an optional `{ stateDecoration, entry }`. `appearanceStateDecoration({ mode, primaryColor, secondaryColor })` returns the state segments the `baukit-accessible` Keycloak theme reads (`ap1.<d|l|s>[.PRIMARY.SECONDARY]`). Segments must match `[A-Za-z0-9]+` and colors must be `#RRGGBB`, otherwise `login()` throws. `entry: 'register'` asks with `prompt=none` whether the browser is signed in and then sends `prompt=create`, see [Create account asks first](#create-account-asks-first). No other authorization parameter can be set by the caller. The browser builds the authorization URL, so the `/auth/session` backend routes never see these options. They only redeem the code, and the callback rejects a state that differs from the stored one.
 
 An app with its own web client passes the mode it shows (`light`, `dark` or `system`) at every sign-in, also while nobody is signed in:
 

@@ -64,12 +64,35 @@ beforeEach(() => {
   appearance.set({ ...DEFAULT_APPEARANCE, mode: 'dark' });
 });
 
-it('opens the registration form of the provider in the mode of the app', async () => {
-  const { port, address } = openTab();
-  await port.signIn({ entry: 'register' });
+it('opens the registration form in the mode of the app, for a person the provider does not know', async () => {
+  const before = openTab();
+  await before.port.signIn({ entry: 'register' });
+  const question = before.address().searchParams;
+  expect(question.get('prompt')).toBe('none');
+  expect(question.get('state')).toMatch(/^ap1\.d\./u);
 
-  expect(address().searchParams.get('prompt')).toBe('create');
-  expect(address().searchParams.get('state')).toMatch(/^ap1\.d\./u);
+  const after = openTab();
+  after.returnTo(`${APP}?error=login_required&state=${question.get('state') ?? ''}`);
+  expect(after.port.opensRegistration()).toBe(true);
+  void after.port.handleCallback();
+
+  await expect.poll(() => after.address().searchParams.get('prompt')).toBe('create');
+  expect(after.address().searchParams.get('state')).toMatch(/^ap1\.d\./u);
+  expect(after.port.opensRegistration()).toBe(false);
+});
+
+it('signs nobody in and opens no form for a person the provider knows', async () => {
+  const before = openTab();
+  await before.port.signIn({ entry: 'register' });
+  const state = before.address().searchParams.get('state') ?? '';
+
+  const after = openTab();
+  after.returnTo(`${APP}?code=one-time&state=${state}`);
+  expect(after.port.opensRegistration()).toBe(false);
+  await expect(after.port.handleCallback()).rejects.toMatchObject({ reason: 'already_signed_in' });
+
+  expect(after.address().href).toBe(APP);
+  expect(after.port.hasSession()).toBe(false);
 });
 
 it('ends the session of the provider before it opens the registration form', async () => {
@@ -83,6 +106,7 @@ it('ends the session of the provider before it opens the registration form', asy
   const after = openTab();
   after.returnTo(`${APP}?state=${signOut.searchParams.get('state') ?? ''}`);
   expect(after.port.hasCallback()).toBe(true);
+  expect(after.port.opensRegistration()).toBe(true);
   void after.port.handleCallback();
 
   await expect.poll(() => after.address().searchParams.get('prompt')).toBe('create');

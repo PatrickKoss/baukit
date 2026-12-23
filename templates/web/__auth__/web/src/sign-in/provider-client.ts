@@ -17,6 +17,7 @@ export interface ProviderClient {
   login(options?: LoginOptions): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
+  opensRegistration?(): boolean;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
@@ -47,6 +48,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     providerLabel,
     hasSession: () => inBrowser() && client().hasSession(),
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
+    opensRegistration: () => inBrowser() && client().opensRegistration?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
     signIn: (options) => client().login(inAppMode(options)),
     signOut: (options) =>

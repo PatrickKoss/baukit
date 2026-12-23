@@ -309,24 +309,35 @@ describe('useAuth', () => {
     expect(stillSignedIn).toBeUndefined();
   });
 
-  it('tells that it finishes a sign-in until the client is ready', async () => {
-    let finish: (next: OidcSession) => void = () => undefined;
-    client.initialize.mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    );
-    const hasCallback = jest.fn(() => true);
-    Object.assign(authClient, { hasCallback });
-    const { result } = await renderHook(() => useAuth(), { wrapper });
-    expect(result.current).toMatchObject({ ready: false, finishingSignIn: true });
+  it.each([true, false])(
+    'tells until the client is ready that it finishes a sign-in, or opens the registration: %s',
+    async (openingRegistration) => {
+      let finish: (next: OidcSession) => void = () => undefined;
+      client.initialize.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const hasCallback = jest.fn(() => true);
+      Object.assign(authClient, { hasCallback, opensRegistration: () => openingRegistration });
+      const { result } = await renderHook(() => useAuth(), { wrapper });
+      expect(result.current).toMatchObject({
+        ready: false,
+        finishingSignIn: true,
+        openingRegistration,
+      });
 
-    await act(() => {
-      finish(session());
-    });
-    expect(result.current).toMatchObject({ ready: true, finishingSignIn: false });
-    hasCallback.mockReturnValue(false);
-  });
+      await act(() => {
+        finish(session());
+      });
+      expect(result.current).toMatchObject({
+        ready: true,
+        finishingSignIn: false,
+        openingRegistration: false,
+      });
+      hasCallback.mockReturnValue(false);
+    },
+  );
 
   it('keeps the account from before when a sign-in stopped, until the next step', async () => {
     const restore = () => {

@@ -100,6 +100,8 @@ export interface Tab {
   readonly environment: BrowserSessionEnvironment;
   readonly sessionStorage: MemoryStorage;
   readonly navigations: string[];
+  /** The addresses that took the place of the page in the history. */
+  readonly replacements: string[];
   setCurrentUrl(url: string): void;
 }
 
@@ -132,10 +134,12 @@ export function fakeBrowser(fetch: typeof globalThis.fetch): Browser {
     tab: ({ coordinated = true, waits = true } = {}) => {
       const sessionStorage = new MemoryStorage();
       const navigations: string[] = [];
+      const replacements: string[] = [];
       let currentUrl = 'https://app.example.test/';
       return {
         sessionStorage,
         navigations,
+        replacements,
         setCurrentUrl: (url) => {
           currentUrl = url;
         },
@@ -145,7 +149,10 @@ export function fakeBrowser(fetch: typeof globalThis.fetch): Browser {
           localStorage,
           sessionStorage,
           currentUrl: () => currentUrl,
-          navigate: (url) => navigations.push(url),
+          navigate: (url, { replace = false } = {}) => {
+            navigations.push(url);
+            if (replace) replacements.push(url);
+          },
           replaceUrl: (url) => {
             currentUrl = url;
           },
