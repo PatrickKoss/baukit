@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- In the web build with WorkOS, the app says why a sign-in ended when the person declined or WorkOS refused it, and offers to start over. Before, it only showed the sign-in button again.
 - The deletion of an account also deletes the record of a suite connection that the account started. A sign-out keeps it. Copy the new `mobile/src/suite-connection.ts`, call `eraseSuiteConnection(subject)` in the `erase` hook of `mobile/src/local-data.ts`, and pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`.
 - The Expo web build keeps the account when it opens while the sign-in provider or the server cannot be reached. The sign-in screen says so, offers a retry and shows no account data. The app asks again by itself, at once when the network returns. Before, it ended at the sign-in. `useAuth()` has `sessionUnavailable` and `retrySession` for your own screens.
 - When another tab signs in another account while the sign-in provider cannot be reached, the Expo web build closes the data of the account before and offers a retry. The retry signs in the new account. Before, this tab showed the sign-in with an error.
