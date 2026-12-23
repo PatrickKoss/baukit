@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod clock;
+mod failure_log;
 mod future_size;
 mod late_claim;
 mod lifecycle;
