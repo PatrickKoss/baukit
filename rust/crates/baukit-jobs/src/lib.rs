@@ -51,6 +51,7 @@ mod capture;
 #[cfg(feature = "egress")]
 mod egress;
 mod error;
+mod failure_log;
 mod lease;
 mod metrics;
 mod model;

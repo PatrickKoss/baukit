@@ -17,7 +17,7 @@ const SATURATED_DEFERRAL: Duration = Duration::from_secs(1);
 /// retryable failures [`JobError::retryable`], and refused destinations,
 /// revoked credentials and permanent statuses [`JobError::permanent`].
 ///
-/// The message holds only the stable [`EgressError::code`], never the URL.
+/// The message is the stable [`EgressError::code`], so the runner logs it, and never has the URL.
 ///
 /// ```
 /// use std::time::Duration;
@@ -29,7 +29,7 @@ const SATURATED_DEFERRAL: Duration = Duration::from_secs(1);
 /// ```
 #[must_use]
 pub fn egress_job_error(error: &EgressError) -> JobError {
-    let message = format!("outbound call failed: {}", error.code());
+    let message = error.code();
     let class = error.retry_class();
     match error {
         EgressError::CircuitOpen { retry_after } => JobError::deferred(message, *retry_after),
@@ -60,7 +60,7 @@ mod tests {
 
         assert_eq!(error.deferral(), Some(Duration::from_secs(12)));
         assert!(error.is_retryable());
-        assert_eq!(error.to_string(), "outbound call failed: circuit_open");
+        assert_eq!(error.to_string(), "circuit_open");
     }
 
     #[test]

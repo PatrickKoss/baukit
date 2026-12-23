@@ -194,7 +194,7 @@ async fn only_a_deferral_that_costs_an_attempt_writes_a_line() {
     };
     let (job, lines, _) = lines_of_a_failing_job("defer", 2, config).await;
 
-    assert_eq!(job.deferrals, 4);
+    assert_eq!(job.deferrals, 2, "only the free ones count");
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_retried(&lines[0], job.id, 1, 2, "deferral_limit_reached");
     assert_failed(&lines[1], job.id, 2, 2, "deferral_limit_reached");

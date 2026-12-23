@@ -12,13 +12,13 @@ use uuid::Uuid;
 use super::lease::{attempt_param, lease_deadline};
 use super::requeue::validate_requeue;
 use super::validation::{bound_error, validate_job_types, validate_new_job, validate_worker_id};
+use crate::failure_log::{DEFERRAL_LIMIT_REACHED, FailedAttempt};
 use crate::{
     ClaimedJob, EnqueueOutcome, FailureDisposition, Job, JobFailureReason, JobLease, JobStatus,
     JobStore, NewJob, QueueDepth, ReleaseReason, StoreError,
 };
 
-const EXPIRED_FINAL_ATTEMPT_ERROR: &str = "worker lease expired after final attempt";
-const DEFERRAL_FINAL_ATTEMPT_ERROR: &str = "deferral consumed the final attempt";
+const EXPIRED_FINAL_ATTEMPT_ERROR: &str = "lease_expired";
 
 /// [`JobStore`] held in memory with the transitions of [`crate::PostgresJobStore`], behind the
 /// `test-support` feature.
@@ -229,6 +229,7 @@ impl MemoryJobStore {
                 row.cancel_requested_at = None;
                 touch(row, now);
                 self.fail_registered(row);
+                log_if_failed(row);
             }
         }
         for row in rows.iter_mut() {
@@ -240,6 +241,7 @@ impl MemoryJobStore {
                     .get_or_insert_with(|| EXPIRED_FINAL_ATTEMPT_ERROR.to_owned());
                 row.failure_reason = Some(JobFailureReason::AttemptsExhausted);
                 touch(row, now);
+                log_if_failed(row);
             }
         }
     }
@@ -276,6 +278,7 @@ impl MemoryJobStore {
             touch(row, now);
             if status == JobStatus::Cancelled {
                 self.fail_registered(row);
+                log_if_failed(row);
             }
         })
         .map(|row| row.is_some())
@@ -323,6 +326,7 @@ impl MemoryJobStore {
             unlock(row);
             row.cancel_requested_at = None;
             self.fail_registered(row);
+            log_if_failed(row);
         } else {
             row.cancel_requested_at = Some(now);
         }
@@ -362,7 +366,7 @@ impl MemoryJobStore {
                 row.status = JobStatus::Failed;
                 row.failure_reason = Some(JobFailureReason::AttemptsExhausted);
                 row.last_error
-                    .get_or_insert_with(|| DEFERRAL_FINAL_ATTEMPT_ERROR.to_owned());
+                    .get_or_insert_with(|| DEFERRAL_LIMIT_REACHED.to_owned());
                 return FailureDisposition::Failed;
             }
             row.status = JobStatus::Pending;
@@ -446,6 +450,21 @@ fn new_row(job: NewJob) -> Job {
         created_at: job.created_at,
         updated_at: job.created_at,
     }
+}
+
+/// Writes the log line of a job that ended as failed outside [`JobStore::record_failure`].
+fn log_if_failed(row: &Job) {
+    if row.status != JobStatus::Failed {
+        return;
+    }
+    FailedAttempt {
+        job_id: row.id,
+        job_kind: &row.job_type,
+        attempt: i64::from(row.attempts),
+        max_attempts: i64::from(row.max_attempts),
+        last_error: row.last_error.as_deref().unwrap_or_default(),
+    }
+    .log_final();
 }
 
 fn touch(row: &mut Job, now: Timestamp) {

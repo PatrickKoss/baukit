@@ -21,7 +21,7 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
     fn job_types(&self) -> &'static [&'static str] {
         &SUITE_JOB_TYPES
     }
-    #[tracing::instrument(skip_all, err(level = "warn"))]
+    #[tracing::instrument(skip_all, err(level = "debug"))]
     fn handle<'a>(
         &'a self,
         job: &'a ClaimedJob,
@@ -33,7 +33,6 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                 worker_id: cancellation.lease().worker_id.clone(),
                 attempt: cancellation.lease().attempt,
             };
-            let result = async {
                 let action = match job.job_type.as_str() {
                     SUITE_EVENTS_DELIVER_JOB_TYPE => {
                         self.service
@@ -97,12 +96,6 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                     }
                     _ => Ok(()),
                 }
-            }
-            .await;
-            if let Err(error) = &result {
-                tracing::warn!(job_id=%job.id, code=%error, "Suite job failed");
-            }
-            result
         })
     }
 }

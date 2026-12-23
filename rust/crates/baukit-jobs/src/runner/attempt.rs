@@ -13,13 +13,15 @@ use uuid::Uuid;
 use crate::{
     ClaimedJob, FailureDisposition, JobError, JobLease, JobStore, RecurringJob, ReleaseReason,
     RunnerError, StoreError,
+    failure_log::{DEFERRAL_LIMIT_REACHED, FailedAttempt},
     metrics::{self, Outcome},
 };
 
 use super::{JobCancellation, JobHandler, SharedJitter, WorkerConfig};
 
 const HEARTBEATS_PER_LEASE: u32 = 3;
-const DEFERRAL_OUT_OF_RANGE: &str = "deferral delay is out of range";
+const TIMED_OUT: &str = "job_timed_out";
+const DEFERRAL_OUT_OF_RANGE: &str = "deferral_out_of_range";
 const PANICKED_LAST_ERROR: &str = "panicked";
 
 /// Shared state every attempt of one runner needs.
@@ -198,7 +200,7 @@ async fn settle_attempt<H: JobHandler, S: JobStore, C: Clock>(
         AttemptResult::LeaseLost => Err(Unsettled::LeaseLost),
         AttemptResult::Interrupted => release_for_shutdown(context, job).await,
         AttemptResult::TimedOut => {
-            record_failure(context, job, &JobError::retryable("job timed out")).await
+            record_failure(context, job, &JobError::retryable(TIMED_OUT)).await
         }
         AttemptResult::Panicked => {
             record_failure(context, job, &JobError::retryable(PANICKED_LAST_ERROR)).await
@@ -259,6 +261,9 @@ async fn defer<H: JobHandler, S: JobStore, C: Clock>(
         .store
         .release(&attempt_lease(context, job), run_after, reason, now)
         .await?;
+    if reason.consumes_attempt() {
+        log_failed_attempt(job, released, DEFERRAL_LIMIT_REACHED, delay);
+    }
     disposition_outcome(context, job, released, now).await
 }
 
@@ -277,17 +282,39 @@ async fn record_failure<H: JobHandler, S: JobStore, C: Clock>(
         |after| after.min(context.config.retry_max),
     );
     let retry_at = add_duration(now, delay).map_err(Unsettled::Fatal)?;
+    let last_error = error.to_string();
     let disposition = context
         .store
         .record_failure(
             &attempt_lease(context, job),
             error.is_retryable(),
             retry_at,
-            &error.to_string(),
+            &last_error,
             now,
         )
         .await?;
+    log_failed_attempt(job, disposition, &last_error, delay);
     disposition_outcome(context, job, disposition, now).await
+}
+
+fn log_failed_attempt(
+    job: &ClaimedJob,
+    disposition: Option<FailureDisposition>,
+    last_error: &str,
+    delay: Duration,
+) {
+    let failed = FailedAttempt {
+        job_id: job.id,
+        job_kind: &job.job_type,
+        attempt: i64::from(job.attempts),
+        max_attempts: i64::from(job.max_attempts),
+        last_error,
+    };
+    match disposition {
+        Some(FailureDisposition::Retry) => failed.log_retry(delay),
+        Some(FailureDisposition::Failed) => failed.log_final(),
+        None => {}
+    }
 }
 
 async fn disposition_outcome<H: JobHandler, S: JobStore, C: Clock>(

@@ -390,9 +390,6 @@ async fn a_deferral_past_the_last_timestamp_fails_the_job_and_not_the_worker() {
     let job = worker.job_with_status(deferred, JobStatus::Failed).await;
 
     assert_eq!(job.attempts, MAX_ATTEMPTS);
-    assert_eq!(
-        job.last_error.as_deref(),
-        Some("deferral delay is out of range")
-    );
+    assert_eq!(job.last_error.as_deref(), Some("deferral_out_of_range"));
     worker.stop().await;
 }

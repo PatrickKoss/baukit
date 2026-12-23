@@ -10,6 +10,7 @@
 
 ### Changed
 
+- The suite job handler no longer writes `Suite job failed` and its span no longer repeats the error at WARN. The job runner writes one line for each failed attempt, with the same code in `error_code`.
 - The SuiteLink trace spec accepts a closing `Settled` line. The test driver writes it, services do not.
 
 ### Fixed

@@ -7,6 +7,7 @@ use sqlx::{PgConnection, Postgres, Row as _, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 use super::PostgresJobStore;
+use super::failures::ended_job_columns;
 use super::trace::lease_state_columns;
 use super::validation::{status_name, validate_worker_id};
 use crate::{FailureDisposition, JobLease, JobStatus, ReleaseReason, StoreError};
@@ -67,7 +68,7 @@ pub(super) async fn release_on(
          attempts = CASE WHEN $5 THEN attempts ELSE GREATEST(attempts - 1, 0) END, \
          deferrals = CASE WHEN $6 THEN deferrals + 1 ELSE deferrals END, \
          failure_reason = CASE WHEN $5 AND attempts >= max_attempts THEN 'attempts_exhausted' ELSE NULL END, \
-         last_error = CASE WHEN $5 AND attempts >= max_attempts THEN COALESCE(last_error, 'deferral consumed the final attempt') ELSE last_error END, \
+         last_error = CASE WHEN $5 AND attempts >= max_attempts THEN COALESCE(last_error, 'deferral_limit_reached') ELSE last_error END, \
          locked_by = NULL, locked_until = NULL, updated_at = GREATEST($3, created_at) \
          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $3 AND cancel_requested_at IS NULL AND attempts = $7 \
          RETURNING status",
@@ -157,7 +158,7 @@ pub(super) async fn finish_on(
         "UPDATE job_outbox SET status = $6, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = GREATEST($3, created_at) WHERE id = $1 AND ",
         owned_lease_predicate!("$5"),
         " RETURNING ",
-        lease_state_columns!()
+        ended_job_columns!()
     ))
     .bind(key.job_id)
     .bind(key.worker_id)
