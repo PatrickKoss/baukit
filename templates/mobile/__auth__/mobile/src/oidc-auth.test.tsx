@@ -102,6 +102,7 @@ beforeEach(() => {
     expiredListener = listener;
     return unsubscribeExpired;
   });
+  client.session.mockReturnValue(undefined);
   client.initialize.mockResolvedValue(undefined);
   client.accessToken.mockResolvedValue('access-token');
 });

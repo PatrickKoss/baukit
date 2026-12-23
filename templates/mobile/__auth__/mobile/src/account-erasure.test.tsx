@@ -212,12 +212,18 @@ function signedIn(subject: string, iat: number): OidcSession {
   return { subject, accessToken, issuedAt, expiresAt };
 }
 
+/** Starts the app as a new process does: its client holds no session of the last start. */
+async function startApp(session: OidcSession) {
+  await authClient.signOut();
+  mockSignIn.session = session;
+  return render(<RootLayout />);
+}
+
 /** Signs in, confirms the profile and waits for its database. */
 async function openApp(subject: string, id: string) {
   mockOpened.length = 0;
-  mockSignIn.session = signedIn(subject, FIRST_TOKEN);
   mockFetch.mockResolvedValueOnce(Response.json({ id, subject }));
-  const app = await render(<RootLayout />);
+  const app = await startApp(signedIn(subject, FIRST_TOKEN));
   await waitFor(() => {
     expect(mockOpened).toHaveLength(1);
   });
@@ -280,9 +286,8 @@ async function signInNext(subject: string, id: string): Promise<string> {
 }
 
 async function startWithErasedProfile(subject: string) {
-  mockSignIn.session = signedIn(subject, RENEWED_TOKEN);
   mockFetch.mockResolvedValueOnce(profileErased());
-  await render(<RootLayout />);
+  await startApp(signedIn(subject, RENEWED_TOKEN));
   await waitFor(() => {
     expect(mockSignIn.session).toBeUndefined();
   });
@@ -480,7 +485,7 @@ it('deletes the erased account when the next session arrives before the end is r
 });
 
 it('deletes the erased account when the app shows a sign-out before the reason arrives', async () => {
-  const { app, database } = await openApp('account-m', 'profile-m');
+  const { app, database } = await openApp('account-r', 'profile-r');
   await act(() => {
     mockEndSession();
   });
@@ -488,7 +493,7 @@ it('deletes the erased account when the app shows a sign-out before the reason a
   expect(mockDeleteDatabase).not.toHaveBeenCalled();
 
   await act(() => {
-    mockExpire({ reason: 'profile_erased', erased: { profileId: 'profile-m' } });
+    mockExpire({ reason: 'profile_erased', erased: { profileId: 'profile-r' } });
   });
 
   await waitFor(() => {
