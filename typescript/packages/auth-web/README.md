@@ -79,6 +79,9 @@ const auth = new BrowserSessionClient(config, environment);
 
 Give the client the same `redirectUri`. An address that is not the redirect URI stays as it is.
 
+With WorkOS, create the `WorkOsWebClient` before the router loads and call its `takeCallback()`. It starts the sign-in
+and cleans the address, also after a refused sign-in. `handleCallback()` waits for the same sign-in.
+
 ### What lives where
 
 - The access token, its expiry and subject live in the client object. Reload means one refresh.

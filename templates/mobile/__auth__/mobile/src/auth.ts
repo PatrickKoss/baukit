@@ -108,7 +108,7 @@ function browserClient(): SignInClient {
     () =>
       new BrowserSessionClient(
         {
-          apiBaseUrl: apiBaseUrl || window.location.origin,
+          apiBaseUrl,
           issuer,
           clientId:
             typeof configuredWebClientId === 'string'

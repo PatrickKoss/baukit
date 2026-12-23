@@ -143,19 +143,37 @@ crates and packages your product uses.
       `mobile/src/web-sign-in-link.test.tsx`, and `mobile/src/sign-in-return.ts` and
       `mobile/src/session-restore.test.tsx`. In `mobile/app/_layout.tsx` call
       `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount(showsScreens)`. In
-      `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` from `web-sign-in-return`. Mock
+      `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` and `useReturnTo` from `web-sign-in-return` and
+      read `returnTo` as the template does. Add `SIGN_IN_QUERY` and `parseSignInReturn` to `mobile/src/routes.ts`. Mock
       `./web-sign-in-return` in `mobile/src/account-erasure.test.tsx` and
       `mobile/src/authenticated-layout.test.tsx`, as the template does.
-    - The web build keeps only the path of the page across the sign-in, also of a `returnTo`. The query is gone,
-      because it can hold a one-time code. A page that needs its query has to get it another way. Never put a
-      token into the path of a route in `LINKABLE_ROUTES`, because the path is stored in `sessionStorage`.
-    - OIDC only: the address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
+    - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
+      code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
+      `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
+      `'/reports': ['reportId']`. This is about the web build only. The native app keeps the whole query.
+    - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret, and
+      never put a token into the path of a route in `LINKABLE_ROUTES`.
+    - The address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
       that the sign-in did not finish. Copy the new `mobile/index.ts`, `mobile/src/sign-in/web-address.ts` and
       `mobile/src/sign-in/take-web-answer.ts`, and `mobile/src/web-sign-in-storage.test.ts`. Set
       `"main": "./index.ts"` in `mobile/package.json` and add `"index.ts"` to `include` in
       `mobile/tsconfig.json`. In `mobile/src/auth.ts` take `webRedirectUri()` as `redirectUri` and pass
       `webSessionEnvironment()` as the second argument of `BrowserSessionClient`. If you have an entry file of
       your own, import `./src/sign-in/take-web-answer` in it before `expo-router/entry`.
+    - With Clerk or WorkOS, do the same in `browserClient` of `mobile/src/sign-in/local.ts` and `lab.ts` instead of
+      `mobile/src/auth.ts`. Also copy `mobile/src/sign-in/take-web-answer.web.ts` and add
+      `"src/sign-in/take-web-answer.web.ts!"` to `entry` in `mobile/knip.json`. With WorkOS, `browserClient` in
+      `mobile/src/sign-in/production.ts` creates the `WorkOsWebClient` at once and calls its `takeCallback()`.
+19. Web apps with sign-in: the page on which the user starts the sign-in opens again after it, also after an expired
+    session. After a sign-out the next account starts on the start page.
+    - Copy the new `web/src/sign-in-return.ts` and `web/src/sign-in-return.test.tsx`, and
+      `web/src/account-deletion-link.ts`, `account-deletion-link.test.ts` and `routes.test.ts`. In `web/src/App.tsx`
+      wrap `useAuthSession` in `useSignInReturn`, and pass its `signIn` to every sign-in button. Make `refreshSearch`
+      in `web/src/app-hooks.ts` a `useCallback`, as the template does.
+    - Add `SIGN_IN_QUERY` and `parseSignInReturn` to `web/src/routes.ts`. Name each query parameter that a page needs
+      to open, or it is gone after the sign-in and nothing fails. Name none that is a secret, because
+      `sessionStorage` holds it until the sign-in ends. Delete `parseAppRoute` if nothing else uses it.
+    - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn(route)` instead.
 
 ## Upgrading to 0.51.4
 

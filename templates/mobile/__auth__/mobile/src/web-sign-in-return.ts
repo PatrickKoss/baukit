@@ -1,43 +1,81 @@
-{% if context.pwa and not context.web %}import { useEffect, useRef } from 'react';
+{% if context.pwa and not context.web %}import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { useGlobalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
+import {
+  useGlobalSearchParams,
+  useNavigationContainerRef,
+  usePathname,
+  useRouter,
+  useSegments,
+} from 'expo-router';
+import { createSignInReturn } from '@baukit/navigation';
 
 import type { ProductAuth } from './auth';
 import { PRODUCT_NAME } from './product';
-import { parseAppRoute, type AppRoute } from './routes';
+import { parseSignInReturn, type AppRoute } from './routes';
 
 const START_ROUTE = '/';
 const SIGN_IN_GROUP = '(auth)';
-const RETURN_ROUTE_KEY = `${PRODUCT_NAME}.return-route`;
 
 type SessionState = Pick<ProductAuth, 'ready' | 'sessionExpiredReason' | 'signInStopped'>;
 
+interface Container {
+  readonly current: {
+    readonly getCurrentRoute: () => { readonly params?: object } | undefined;
+  } | null;
+}
+
+const signInReturn = createSignInReturn({
+  key: `${PRODUCT_NAME}.return-route`,
+  storage: () => window.sessionStorage,
+  parse: parseSignInReturn,
+});
+
 /**
- * Keeps the route of `returnTo` across the page load that ends a sign-in in the browser. The query
- * is dropped, because it can hold a one-time code. Keep secrets out of the path of a linkable route.
+ * Keeps the route of `returnTo` across the page load that ends a sign-in in the browser. Of its query
+ * it keeps the parameters that `SIGN_IN_QUERY` in `routes.ts` names, and it drops the fragment. Keep
+ * secrets out of these parameters and out of the path of a linkable route.
  */
 export function rememberSignInReturn(returnTo: unknown): void {
-  if (Platform.OS !== 'web') return;
-  const path = typeof returnTo === 'string' ? returnTo.split(/[?#]/u, 1)[0] : undefined;
-  const route = parseAppRoute(path);
-  try {
-    if (route === null) window.sessionStorage.removeItem(RETURN_ROUTE_KEY);
-    else window.sessionStorage.setItem(RETURN_ROUTE_KEY, route);
-  } catch {
-    return;
-  }
+  if (Platform.OS === 'web') signInReturn.remember(returnTo);
 }
 
 /** Returns the kept route once. */
 export function takeSignInReturn(): AppRoute | null {
-  if (Platform.OS !== 'web') return null;
-  try {
-    const route = window.sessionStorage.getItem(RETURN_ROUTE_KEY);
-    window.sessionStorage.removeItem(RETURN_ROUTE_KEY);
-    return parseAppRoute(route);
-  } catch {
-    return null;
-  }
+  return Platform.OS === 'web' ? signInReturn.take() : null;
+}
+
+/** The page of a page load, with its query. On native it is only the path. */
+export function openedPage(pathname: string): string {
+  return Platform.OS === 'web' ? `${pathname}${window.location.search}` : pathname;
+}
+
+/** The hooks of Expo Router decode a parameter a second time, which splits a value with an encoded `&`. */
+function openParams(container: Container): Readonly<Record<string, unknown>> {
+  return { ...container.current?.getCurrentRoute()?.params };
+}
+
+function openPage(pathname: string, container: Container): AppRoute | null {
+  const query = Object.entries(openParams(container)).flatMap(([name, value]) =>
+    [value]
+      .flat()
+      .filter((item) => typeof item === 'string')
+      .map((item) => `${encodeURIComponent(name)}=${encodeURIComponent(item)}`),
+  );
+  return parseSignInReturn(`${pathname}?${query.join('&')}`);
+}
+
+/** Reads the `returnTo` of the open screen, in the web build with its encoded values unchanged. */
+export function useReturnTo(): () => unknown {
+  const container = useNavigationContainerRef();
+  const { returnTo } = useGlobalSearchParams();
+  return useCallback(
+    () => (Platform.OS === 'web' ? openParams(container)['returnTo'] : returnTo),
+    [container, returnTo],
+  );
+}
+
+export function pathOf(route: string): string {
+  return route.split('?', 1)[0] ?? route;
 }
 
 /** An expiry that was reported before the session began says nothing about how it ended. */
@@ -55,26 +93,30 @@ export function useWebSignInReturn(
   { ready, sessionExpiredReason, signInStopped }: SessionState,
 ): void {
   const router = useRouter();
-  const { returnTo } = useGlobalSearchParams();
+  const container = useNavigationContainerRef();
+  const params = useGlobalSearchParams();
+  const { returnTo } = params;
   const pathname = usePathname();
   const onSignInScreen = useSegments()[0] === SIGN_IN_GROUP;
   const expired = sessionExpiredReason === 'refresh_rejected';
-  const route = useRef(parseAppRoute(pathname));
+  const [opened] = useState(() => parseSignInReturn(openedPage(pathname)));
+  const route = useRef(opened);
   const session = useRef<{ readonly expiredBefore: boolean } | null>(null);
   useEffect(() => {
     if (signedIn) {
-      route.current = parseAppRoute(pathname);
+      route.current = openPage(pathname, container);
       session.current = { expiredBefore: expired };
       return;
     }
     if (session.current !== null && !hasExpired(session.current, expired)) route.current = null;
     session.current = null;
-  }, [expired, pathname, signedIn]);
+  }, [container, expired, params, pathname, signedIn]);
   useEffect(() => {
     if (Platform.OS !== 'web' || signedIn || !ready) return;
     if (signInStopped === true) route.current = takeSignInReturn() ?? route.current;
     if (!onSignInScreen) {
-      if (pathname !== START_ROUTE && pathname !== route.current) route.current = null;
+      const isOpen = route.current !== null && pathOf(route.current) === pathname;
+      if (pathname !== START_ROUTE && !isOpen) route.current = null;
       return;
     }
     const waiting = route.current;

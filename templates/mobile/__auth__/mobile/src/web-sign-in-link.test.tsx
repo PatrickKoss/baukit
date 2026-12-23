@@ -1,7 +1,7 @@
-{% if context.pwa and not context.web %}import { useState, type ReactElement } from 'react';
+{% if context.pwa and not context.web %}import { useEffect, useState, type ReactElement } from 'react';
 import { Platform, Text } from 'react-native';
 import { act, fireEvent, screen } from '@testing-library/react-native';
-import { Navigator, router, Slot } from 'expo-router';
+import { Navigator, router, Slot, useGlobalSearchParams } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { renderRouter } from 'expo-router/testing-library';
 
@@ -23,8 +23,19 @@ jest.mock('./theme', () => {
   return { ...theme, useTheme: () => ({ mode: 'light', theme: theme.createTheme('light') }) };
 });
 
+jest.mock('./routes', () => {
+  const { createRouteGuard } =
+    jest.requireActual<typeof import('@baukit/navigation')>('@baukit/navigation');
+  const routes = ['/', '/profile', '/settings', '/delete-profile'] as const;
+  return {
+    parseAppRoute: createRouteGuard(routes),
+    parseSignInReturn: createRouteGuard(routes, { keepQuery: { '/settings': ['tab', 'link'] } }),
+  };
+});
+
 import SignInScreen from '../app/(auth)/sign-in';
 import { initializeI18n } from './localization/i18n';
+import { PRODUCT_NAME } from './product';
 import { useSignInReturn } from './sign-in-return';
 import { useWebSignInReturn } from './web-sign-in-return';
 
@@ -35,12 +46,37 @@ const EXPIRED: Session = { ...SIGNED_OUT, sessionExpiredReason: 'refresh_rejecte
 
 const stored = new Map<string, string>();
 const originalStorage = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+const originalLocation = Object.getOwnPropertyDescriptor(window, 'location');
+
+function PageWithQuery({ name }: { readonly name: string }): ReactElement {
+  const query = JSON.stringify(useGlobalSearchParams());
+  return (
+    <>
+      <Text>{name}</Text>
+      <Text testID="query">{query}</Text>
+    </>
+  );
+}
+
+function shownQuery(): unknown {
+  return JSON.parse(String(screen.getByTestId('query').props['children']));
+}
+
+const ENCODED_LINK = 'link=https%3A%2F%2Fapp.example%2F%3Fa%3D1%2526b%26c%3D2';
+
+function openAddress(link: string): void {
+  const { search } = new URL(link, 'https://app.example');
+  Object.defineProperty(window, 'location', { configurable: true, value: { search } });
+}
 
 async function loadPage(initialUrl: string, first: Session = RESTORING) {
+  openAddress(initialUrl);
   let update: (next: Session) => void = () => undefined;
   function Layout(): ReactElement {
     const [session, setSession] = useState(first);
-    update = setSession;
+    useEffect(() => {
+      update = setSession;
+    }, []);
     useWebSignInReturn(session.signedIn, session);
     useSignInReturn(session.signedIn, session.ready);
     return (
@@ -63,8 +99,8 @@ async function loadPage(initialUrl: string, first: Session = RESTORING) {
       _layout: Layout,
       index: () => <Text>Start screen</Text>,
       '(auth)/sign-in': SignInScreen,
-      settings: () => <Text>Settings screen</Text>,
-      profile: () => <Text>Profile screen</Text>,
+      settings: () => <PageWithQuery name="Settings screen" />,
+      profile: () => <PageWithQuery name="Profile screen" />,
       'delete-profile': () => <Text>Open to everybody</Text>,
     },
     { initialUrl },
@@ -109,21 +145,65 @@ afterEach(() => {
   jest.restoreAllMocks();
   if (originalStorage === undefined) Reflect.deleteProperty(window, 'sessionStorage');
   else Object.defineProperty(window, 'sessionStorage', originalStorage);
+  if (originalLocation === undefined) Reflect.deleteProperty(window, 'location');
+  else Object.defineProperty(window, 'location', originalLocation);
 });
 
-it('opens a link after the sign-in and stores nothing of its query', async () => {
-  const page = await loadPage('/settings?code=one-time&state=secret');
+it('opens a link after the sign-in and stores nothing of its query that has no name', async () => {
+  const page = await loadPage('/profile?code=one-time&state=secret&tab=notes');
   await page.session(SIGNED_OUT);
   await leaveForProvider(page);
-  expect([...stored.values()]).toEqual(['/settings']);
+  expect([...stored.values()]).toEqual(['/profile']);
   await returnFromProvider();
-  expect(await screen.findByText('Settings screen')).toBeOnTheScreen();
+  expect(await screen.findByText('Profile screen')).toBeOnTheScreen();
   expect(stored.size).toBe(0);
 });
 
 it('stores a requested route without its query', async () => {
   await leaveForProvider(await loadPage('/sign-in?returnTo=%2Fsettings%3Fcode%3Done', SIGNED_OUT));
   expect([...stored.values()]).toEqual(['/settings']);
+});
+
+it('opens a link with its named parameters after the sign-in', async () => {
+  const page = await loadPage(`/settings?tab=a&code=one-time&${ENCODED_LINK}&tab=b#top`);
+  await page.session(SIGNED_OUT);
+  await leaveForProvider(page);
+  expect([...stored.values()]).toEqual([`/settings?tab=a&${ENCODED_LINK}&tab=b`]);
+  await returnFromProvider();
+  expect(await screen.findByText('Settings screen')).toBeOnTheScreen();
+  expect(shownQuery()).toEqual({ tab: ['a', 'b'], link: 'https://app.example/?a=1&b&c=2' });
+});
+
+it('stores the named parameters of a requested route', async () => {
+  const returnTo = encodeURIComponent(`/settings?${ENCODED_LINK}&code=one-time`);
+  await leaveForProvider(await loadPage(`/sign-in?returnTo=${returnTo}`, SIGNED_OUT));
+  expect([...stored.values()]).toEqual([`/settings?${ENCODED_LINK}`]);
+});
+
+it('returns to the named parameters of the page on which the session expired', async () => {
+  const page = await loadPage('/', SIGNED_IN);
+  for (const tab of ['a', 'b']) {
+    await act(() => {
+      router.push(`/settings?tab=${tab}&code=one-time&${ENCODED_LINK}`);
+    });
+  }
+  await page.session(EXPIRED);
+  await leaveForProvider(page);
+  expect([...stored.values()]).toEqual([`/settings?tab=b&${ENCODED_LINK}`]);
+});
+
+it('forgets a stored parameter that the route no longer names', async () => {
+  stored.set(`${PRODUCT_NAME}.return-route`, '/settings?budgetId=7&tab=a');
+  await returnFromProvider();
+  expect(await screen.findByText('Settings screen')).toBeOnTheScreen();
+  expect(shownQuery()).toEqual({ tab: 'a' });
+});
+
+it('opens the page of a reload with its query once the session is back', async () => {
+  const page = await loadPage(`/profile?tab=notes&${ENCODED_LINK}`);
+  await page.session(SIGNED_IN);
+  expect(await screen.findByText('Profile screen')).toBeOnTheScreen();
+  expect(shownQuery()).toEqual({ tab: 'notes', link: 'https://app.example/?a=1&b&c=2' });
 });
 
 it('returns to the page on which the session expired', async () => {

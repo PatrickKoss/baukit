@@ -10,7 +10,7 @@
     "app/**/*.ts",
     "app/**/*.tsx",
     "app.config.ts",
-{% if context.auth_oidc and context.pwa and not context.web %}    "index.ts",
+{% if context.auth_enabled and context.pwa and not context.web %}    "index.ts",
 {% endif %}    "src/**/*.ts",
     "src/**/*.tsx",
     ".expo/types/**/*.ts",

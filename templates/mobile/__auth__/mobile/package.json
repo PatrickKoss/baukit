@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "{% if context.auth_oidc and context.pwa and not context.web %}./index.ts{% else %}expo-router/entry{% endif %}",
+  "main": "{% if context.pwa and not context.web %}./index.ts{% else %}expo-router/entry{% endif %}",
   "scripts": {
     "setup": "sh ../scripts/setup.sh",
     "start": "pnpm run tokens && expo start{% if context.metro_port %} --port {{ context.metro_port }}{% endif %}",

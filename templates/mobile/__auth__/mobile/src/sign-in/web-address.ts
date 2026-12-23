@@ -1,4 +1,4 @@
-{% if context.auth_oidc and context.pwa and not context.web %}import { routedSessionEnvironment } from '@baukit/auth-web';
+{% if context.pwa and not context.web %}import { routedSessionEnvironment } from '@baukit/auth-web';
 
 type WebSessionEnvironment = ReturnType<typeof routedSessionEnvironment>;
 

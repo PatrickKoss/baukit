@@ -32,13 +32,34 @@ The link stays in memory only. When Android ends the process during the sign-in,
 the start screen.
 
 The web build of the mobile app does the same across the page load of the sign-in. It also returns to the page on
-which the session expired. It keeps the path in `sessionStorage` and drops the query, because a query can hold a
-one-time code. Don't put a token into the path of a linkable route. After an expiry nobody knows who signs in
-next, so another account also lands on that page, with its own data.
+which the session expired. It keeps the page in `sessionStorage`, without the fragment and without the query,
+because a query can hold a one-time code. After an expiry nobody knows who signs in next, so another account also
+lands on that page, with its own data.
 
-With OIDC, `mobile/index.ts` is the entry of the web build. It takes the provider's `code` and `state` out of the
+A page that needs a query parameter after the sign-in names it in `SIGN_IN_QUERY` in `mobile/src/routes.ts`:
+
+```ts
+const SIGN_IN_QUERY: RouteQuery<(typeof LINKABLE_ROUTES)[number]> = {
+  '/reports': ['reportId'],
+  '/items/[id]': ['tab'],
+};
+```
+
+This applies to an opened link, to the page of an expired session and to every `returnTo`. A parameter without an
+entry is gone after the sign-in, and nothing reports it. Name no parameter that holds a secret, and don't put a token
+into the path of a linkable route, because `sessionStorage` keeps both until the sign-in ends. The native app does not
+read the list. It keeps the whole query, in memory only.
+
+The web app does the same for the page on which the user presses the sign-in button. Its `SIGN_IN_QUERY` is in
+`web/src/routes.ts` and starts with `'/': ['page', 'item']`, because every page of the template is `/` with a query. Take
+`signIn` from `useSignInReturn` in `web/src/sign-in-return.ts` for each sign-in button. A sign-in that the user stops
+also leads back to that page.
+
+With sign-in, `mobile/index.ts` is the entry of the web build. It takes the provider's `code` and `state` out of the
 address before Expo Router loads, because the router keeps the address it finds and writes it back into the history.
-Import `expo-router/entry` last there.
+Import `expo-router/entry` last there. A Clerk production instance puts nothing into the address. A Clerk development
+instance adds `__clerk_db_jwt`, which Clerk's SDK has to read itself while it loads, so the router can write that
+parameter back when Clerk answers within a few milliseconds. It belongs to the test users of that instance.
 
 Android keeps the link that first started the app and reports it again when it creates the activity anew after the
 process ended. The config plugin `mobile/plugins/with-fresh-start-link.cjs` changes `MainActivity` so that such a start
@@ -47,7 +68,7 @@ that it cannot change. If you keep your own `mobile/android` directory or anothe
 two methods from the plugin to your `MainActivity`, call `dropUsedStartLink(savedInstanceState)` right before
 `super.onCreate`, and remove the plugin from `app.config.ts`.
 
-A product with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. Without sign-in, add it with the first notification or stored path:
+A mobile app with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. A web app with sign-in has `parseSignInReturn` there, which also drops each query parameter that `SIGN_IN_QUERY` does not name. Otherwise, add `parseAppRoute` with the first notification or stored path:
 
 ```ts
 import { createRouteGuard } from '@baukit/navigation';

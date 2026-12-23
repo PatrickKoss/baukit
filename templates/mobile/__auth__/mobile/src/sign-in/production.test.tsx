@@ -466,6 +466,7 @@ describe('WorkOS production session', () => {
     expect(mockOpenAuthSession).toHaveBeenCalledWith(
       `https://auth.example.invalid/user_management/sessions/logout?session_id=session_workos&return_to=${encodeURIComponent(`${PRODUCT_NAME}://oauth`)}`,
       `${PRODUCT_NAME}://oauth`,
+      { createTask: false },
     );
   });
 
