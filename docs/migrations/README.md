@@ -627,6 +627,12 @@ After the bump, run the steps that release branches often miss before you start 
     - Remove an effect or a listener that clears the reason when a session arrives. The page rendered once with both.
     - When `initialize()` returns no session, leave the state as it is. The end can come during the start.
     - When a sign-in starts, set the state to `{ session }` or `{}`. A `subscribeNextAccount` listener sets `{}`.
+    - A handler of your own for `profile_erased` erases the profile that `erased` names, by `profileId` or by `account`.
+      It never takes the open partition or the last account seen, because that can already be the next person.
+      `useSessionPersistence` does this when it gets `erased`. Without it, it erases the last confirmed profile.
+    - An app that ends the session itself after an erasure calls `clearSession({ reason: 'profile_erased', erased })`
+      through `createAccountSession(authClient, subject)`, so a late answer cannot end the session of the next account.
+      Erase the local data before that call, because it does nothing once another account is signed in.
     - Copy `mobile/src/account-erasure.test.tsx`. Its last four tests fail while an app keeps both.
     - With an Expo web build, copy `mobile/src/web-sign-in-return.ts` and `web-sign-in-link.test.tsx`, after `auth.ts`.
     - `subscribeSessionExpired()` of the OIDC, WorkOS and Clerk clients in `@baukit/auth-native` now calls the listener

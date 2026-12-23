@@ -245,25 +245,25 @@ async function startWithErasedProfile(subject: string) {
   });
 }
 
-type EndReason = 'refresh_rejected' | 'profile_erased';
+type SessionEnd = Omit<SessionExpiredEvent, 'type'>;
 
-const wayBack: Record<string, (reason: EndReason, next: OidcSession) => Promise<void>> = {
-  'arrives without a sign-in': async (reason, next) => {
+const wayBack: Record<string, (end: SessionEnd, next: OidcSession) => Promise<void>> = {
+  'arrives without a sign-in': async (end, next) => {
     await act(() => {
-      mockExpire({ reason });
+      mockExpire(end);
     });
-    expect(mockScreen.auth?.sessionExpiredReason).toBe(reason);
+    expect(mockScreen.auth?.sessionExpiredReason).toBe(end.reason);
     await act(async () => {
       mockPublish(next);
       await authClient.accessToken();
     });
   },
-  'ends a sign-in that began before the last one expired': async (reason, next) => {
+  'ends a sign-in that began before the last one expired': async (end, next) => {
     await act(() => {
       void mockScreen.auth?.signIn();
     });
     await act(() => {
-      mockExpire({ reason });
+      mockExpire(end);
     });
     await act(async () => {
       mockPublish(next);
@@ -362,13 +362,16 @@ it('deletes a started suite connection when a deletion succeeds after an outage'
 });
 
 describe.each(Object.entries(wayBack))('a session that %s', (_name, signInAgain) => {
-  it.each(['refresh_rejected', 'profile_erased'] as const)(
-    'opens its local data after %s, and its sign-out is no expiry',
-    async (reason) => {
-      const { app } = await openApp('account-i', 'profile-i');
+  it.each([
+    { end: { reason: 'refresh_rejected' }, deletes: false },
+    { end: { reason: 'profile_erased', erased: { profileId: 'profile-i' } }, deletes: true },
+  ] as const)(
+    'opens its local data after $end.reason, and its sign-out is no expiry',
+    async ({ end, deletes }) => {
+      const { app, database } = await openApp('account-i', 'profile-i');
       mockFetch.mockResolvedValueOnce(Response.json({ id: 'profile-j', subject: 'account-j' }));
 
-      await signInAgain(reason, signedIn('account-j', FIRST_TOKEN));
+      await signInAgain(end, signedIn('account-j', FIRST_TOKEN));
 
       await waitFor(() => {
         expect(mockScreen.localData?.state).toMatchObject({
@@ -385,6 +388,7 @@ describe.each(Object.entries(wayBack))('a session that %s', (_name, signInAgain)
       await waitFor(() => {
         expect(mockScreen.localData?.state.status).toBe('signed-out');
       });
+      expect(mockDeleteDatabase.mock.calls).toEqual(deletes ? [[database]] : []);
       await app.unmount();
     },
   );
