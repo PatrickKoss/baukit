@@ -333,6 +333,11 @@ takes `FOR KEY SHARE` on the owner's counter row, which does not block `next_rev
 purge for that owner from committing until the pull ends. Without that lock a purge can commit
 between the horizon check and the row reads, and the pull silently drops a deletion.
 
+The lock does block `current_revision_for_update` and every other `FOR UPDATE` on that row, so a push of
+the same owner that uses one waits for the pull to commit. Read everything and commit before you answer
+the client, or a slow device holds up the owner's other devices. Never await such a push while the window
+is open. Each would wait for the other, and PostgreSQL sees no deadlock.
+
 The window also carries `hi`, the owner's committed counter when the pull started. Every table query
 filters `revision <= hi` and pages with a `(revision, id)` cursor. Both matter:
 

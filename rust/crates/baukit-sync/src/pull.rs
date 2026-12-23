@@ -179,6 +179,13 @@ pub fn merge_pull_page<T>(
 /// `next_revision` but keeps a purge out until the transaction ends. An owner
 /// without a counter row has `hi = 0`.
 ///
+/// The lock does block [`crate::current_revision_for_update`] and any other
+/// `FOR UPDATE` on that row, so a push that uses one waits until the pull
+/// commits. Read all rows and commit before you answer the client. Never await
+/// a push of the same owner while the window is open: the push waits for the
+/// pull and the pull for the push, and PostgreSQL reports no deadlock, because
+/// only the push waits in the database.
+///
 /// A cursor above `hi` can only come from before the owner's counter was
 /// erased and recreated. It gets `resync_required` instead of an empty page,
 /// which would otherwise leave the client stuck behind a counter that restarted
