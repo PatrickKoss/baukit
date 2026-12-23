@@ -8462,7 +8462,7 @@ test("the variant badge layers a dot over the product's own launcher icon", () =
   assert.match(icon, /<shape android:shape="oval">/u);
 });
 
-=== 927 mobile/src/accessibility.test.ts
+=== 973 mobile/src/accessibility.test.ts
 import { announce } from '@baukit/a11y-core';
 import { AccessibilityInfo, Platform } from 'react-native';
 
@@ -8488,13 +8488,15 @@ describe('announcements through @baukit/a11y-core', () => {
     'speaks a meaningful update on %s and drops a blank one',
     (platform) => {
       usePlatform(platform);
-      const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+      const spoken = jest
+        .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+        .mockImplementation();
 
       announce('Saved');
       announce('   ');
 
       expect(spoken).toHaveBeenCalledTimes(1);
-      expect(spoken).toHaveBeenCalledWith('Saved');
+      expect(spoken).toHaveBeenCalledWith('Saved', { queue: true });
     },
   );
 });
@@ -9044,7 +9046,7 @@ it('keeps the shown preferences and reports the error when the read fails', asyn
   expect(telemetry.captureError).toHaveBeenCalledWith(failure);
 });
 
-=== 3077 mobile/src/app-status.test.tsx
+=== 3119 mobile/src/app-status.test.tsx
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { AccessibilityInfo, Text } from 'react-native';
@@ -9071,7 +9073,9 @@ afterEach(() => {
 
 describe('ApiUnavailableBanner', () => {
   it('shows and announces the retry time, then disappears', async () => {
-    const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockImplementation();
     const store = createApiAvailabilityStore();
     await render(<ApiUnavailableBanner store={store} />);
     expect(screen.queryByText(/unavailable/u)).toBeNull();
@@ -9081,7 +9085,7 @@ describe('ApiUnavailableBanner', () => {
     });
     const message = `The service is unavailable. Retrying at ${formatRetryTime(RETRY_AT, 'en')}.`;
     expect(screen.getByText(message)).toBeOnTheScreen();
-    expect(spoken).toHaveBeenCalledWith(message);
+    expect(spoken).toHaveBeenCalledWith(message, { queue: true });
 
     await act(() => {
       store.markAvailable();

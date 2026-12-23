@@ -167,6 +167,33 @@ it('opens the link for the first account of a new process', async () => {
   expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
 });
 
+it.each([
+  ['at once', AT_ONCE_MS],
+  ['late', LATE_MS],
+])('opens the link again %s for the same session after Back closed the app', async (_when, ms) => {
+  const first = await openActivity();
+  await setSession(ADA);
+  await first.unmount();
+
+  await openActivity(ms);
+  await setSession(ADA);
+  await pass(LATE_MS);
+  expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
+});
+
+it('opens a link of an earlier session when the next account taps it in the running app', async () => {
+  const first = await openActivity();
+  await setSession(ADA);
+  await setSession(SIGNED_OUT);
+  await first.unmount();
+
+  await openActivity();
+  await setSession(BOB);
+  expect(screen.getByText('Start screen')).toBeOnTheScreen();
+  await tapLink(PRIVACY_LINK);
+  expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
+});
+
 describe.each([
   ['directly', setSession],
   ['in a transition', setSessionInTransition],
