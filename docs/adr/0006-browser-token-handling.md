@@ -69,8 +69,9 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   `BroadcastChannel`. The browser has one session cookie, so a late answer to an old request would
   delete the cookie of a new sign-in. Only its session calls use
   `credentials: 'include'`. `localStorage` holds the account hint `{ subject, signedInAt }` and two
-  session counters, and `OidcClient` keeps a force-login flag there. None of them is a
-  token. `sessionStorage` holds the PKCE transaction. `@baukit/pwa-web` never caches
+  session counters, and `OidcClient` keeps the time of the last sign-out there, which forces the next login. None of them is a
+  token. `sessionStorage` holds the PKCE transaction and two flags about its answer. A callback in a tab
+  that started no sign-in is never redeemed. `@baukit/pwa-web` never caches
   `/auth/session/`.
 - `SecurityHeadersLayer` in `baukit-http` sets `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, a
   `default-src 'none'` CSP on API responses, and `no-store` on responses to requests with

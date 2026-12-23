@@ -16,6 +16,9 @@ import {
 import { LOGOUT_TIMEOUT_MS, requestLogout } from './logout-request.js';
 import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from './oidc-errors.js';
+import { ProviderSignOut } from './provider-sign-out.js';
+import { repeatSignInOrThrow } from './repeated-sign-in.js';
+import { refreshLeewayMs } from './refresh-leeway.js';
 import { SessionBackend } from './session-backend.js';
 import { SessionHandoff } from './session-handoff.js';
 import { SessionOrder } from './session-order.js';
@@ -37,10 +40,10 @@ export interface BrowserSessionClientConfig extends OidcClientConfig {
   readonly apiBaseUrl: string;
   /** Defaults to 30 seconds. */
   readonly refreshLeewaySeconds?: number;
+  /** Where the provider returns from its sign-out page. Defaults to `redirectUri`. */
+  readonly postLogoutRedirectUri?: string;
 }
 
-const DEFAULT_REFRESH_LEEWAY_SECONDS = 30;
-const MS_PER_SECOND = 1000;
 const HTTP_NO_CONTENT = 204;
 
 interface RunningLogout {
@@ -61,6 +64,7 @@ interface MemoryToken extends IssuedSession {
 export class BrowserSessionClient {
   private readonly oidc: OidcClient;
   private readonly environment: BrowserSessionEnvironment;
+  private readonly providerSignOut: ProviderSignOut;
   private readonly backend: SessionBackend;
   private readonly refreshLeewayMs: number;
   private readonly record: SessionRecord;
@@ -86,6 +90,10 @@ export class BrowserSessionClient {
   ) {
     this.oidc = new OidcClient(config, environment);
     this.environment = environment;
+    this.providerSignOut = new ProviderSignOut(this.oidc, environment, {
+      clientId: config.clientId,
+      postLogoutRedirectUri: config.postLogoutRedirectUri ?? config.redirectUri,
+    });
     this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch);
     this.refreshLeewayMs = refreshLeewayMs(config.refreshLeewaySeconds);
     const prefix = this.oidc.storageKeyPrefix;
@@ -124,7 +132,7 @@ export class BrowserSessionClient {
    * before that call to show that a sign-in finishes, because the call can take over a minute.
    */
   public hasCallback(): boolean {
-    return this.oidc.hasCallback();
+    return this.providerSignOut.hasReturned() || this.oidc.hasCallback();
   }
 
   /**
@@ -248,7 +256,13 @@ export class BrowserSessionClient {
   }
 
   private async handleCallbackOnce(): Promise<boolean> {
-    const callback = this.oidc.completeCallback();
+    if (this.providerSignOut.hasReturned()) return this.providerSignOut.resume();
+    let callback: AuthorizationCallback | undefined;
+    try {
+      callback = this.oidc.completeCallback();
+    } catch (cause) {
+      return repeatSignInOrThrow(this.oidc, cause);
+    }
     if (callback === undefined) {
       if (this.unfinished.take()) throw new OidcError('token_exchange_failed');
       return false;
@@ -299,12 +313,9 @@ export class BrowserSessionClient {
     onEnded();
     await options.onSignedOut?.();
     const { response } = answer;
-    if (response === undefined || response.status === HTTP_NO_CONTENT) return false;
-    if (options.endIdpSession === false) return false;
-    const endSessionUrl = readEndSessionUrl(await readJson(response));
-    if (endSessionUrl === undefined) return false;
-    this.environment.navigate(endSessionUrl);
-    return true;
+    const isNamed = response !== undefined && response.status !== HTTP_NO_CONTENT;
+    const endSessionUrl = isNamed ? readEndSessionUrl(await readJson(response)) : undefined;
+    return this.providerSignOut.leave(endSessionUrl, options);
   }
 
   /** Whether this browser holds the session of another account than `subject`. */
@@ -483,11 +494,4 @@ export class BrowserSessionClient {
     const window = Math.min(this.refreshLeewayMs, (token.expiresAt - token.receivedAt) / 2);
     return token.expiresAt > this.environment.now() + window;
   }
-}
-
-function refreshLeewayMs(seconds = DEFAULT_REFRESH_LEEWAY_SECONDS): number {
-  if (!Number.isFinite(seconds) || seconds < 0) {
-    throw new RangeError('OIDC refresh leeway must be a non-negative number.');
-  }
-  return seconds * MS_PER_SECOND;
 }

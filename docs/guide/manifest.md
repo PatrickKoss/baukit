@@ -378,8 +378,9 @@ E2E_WORKERS = 4
 | `login_theme` | string | `"baukit-accessible"` | `new` and doctor. The Keycloak login theme. |
 | `mobile_client_id` | string | `"<app>-mobile"` | `new` and doctor. The mobile app's Keycloak client. |
 | `mobile_redirect_path` | string | `"oauth"` | `new` and doctor. The path after `<scheme>://` in the mobile redirect URI. |
+| `open_registration` | boolean | `false` | `new` and doctor. People may create an account in the Keycloak realm, and the sign-in screens offer it. Only for the `oidc` provider. |
 
-Each value holds letters, digits, `.`, `_` and `-` and starts with a letter or digit. The redirect
+Each string holds letters, digits, `.`, `_` and `-` and starts with a letter or digit. The redirect
 path may hold several such segments separated by `/`.
 
 ## `[ports]`
