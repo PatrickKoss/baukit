@@ -236,6 +236,7 @@ printf 'image smoke: %s inline script hash(es) checked; served %s\n' \
     "$(header "$work/headers" content-security-policy)"
 
 secret=smoke-report-secret
+path_secret=SmokePathSecret42
 report() {
     curl -sS -o /dev/null -w '%{http_code}' -H "Content-Type: $1" -H "Referer: $base/pay?code=$secret" \
         --data-binary "$2" "$base/csp-reports"
@@ -250,6 +251,8 @@ accepted "a report with query strings" "{\"csp-report\":{\"document-uri\":\"http
 accepted "escaped slashes" "{\"csp-report\":{\"effective-directive\":\"img-src\",\"blocked-uri\":\"https:\\/\\/skimmer.smoke.example.test\\/slashes.png?code=$secret\"}}"
 accepted "an escaped quote" "{\"csp-report\":{\"script-sample\":\"\\\"blocked-uri\\\":\\\"$secret\",\"effective-directive\":\"font-src\",\"blocked-uri\":\"$skimmer/quote\\\"$secret\"}}"
 accepted "an escaped question mark" "{\"csp-report\":{\"effective-directive\":\"media-src\",\"blocked-uri\":\"$skimmer/unicode\\u003fcode=$secret\"}}"
+accepted "a report with codes in paths" "{\"csp-report\":{\"document-uri\":\"https://shop.smoke.example.test/invite/$path_secret\",\"effective-directive\":\"frame-src\",\"blocked-uri\":\"https:\\/\\/skimmer.smoke.example.test\\/$path_secret\",\"source-file\":\"https://shop.smoke.example.test/assets/index-B1a2.js\"}}"
+accepted "a report without a blocked address" "{\"csp-report\":{\"document-uri\":\"https://shop.smoke.example.test/invite%2F$path_secret\",\"effective-directive\":\"style-src-attr\",\"blocked-uri\":\"inline\",\"source-file\":\"https://user:$path_secret@shop.smoke.example.test/\"}}"
 [ "$(report application/reports+json "[]")" = 415 ] || fail "/csp-reports accepts application/reports+json"
 [ "$(fetch /csp-reports)" = 403 ] || fail "/csp-reports answers GET"
 head -c 20000 /dev/zero | tr '\0' a >"$work/large"
@@ -259,12 +262,24 @@ for _ in $(seq 60); do
     [ "$(report application/csp-report '{}')" != 429 ] || limited=$((limited + 1))
 done
 [ "$limited" -gt 0 ] || fail "/csp-reports does not rate limit 60 reports in a row"
+head -c 2000000 /dev/zero >"$work/upload"
 for path in / /smoke-callback /assets/missing.js; do
     curl -sS -o /dev/null -H "Referer: $base/?code=$secret" "$base$path?code=$secret"
 done
+visit() {
+    curl -sS -o /dev/null --path-as-is -H "Referer: $base/invite/$path_secret" "$@" || true
+}
+for path in "/invite/$path_secret" "/invite/$path_secret/logo.png" "/invite%2F$path_secret" "//invite/$path_secret" \
+    "/$path_secret" "/assets/../invite/$path_secret" "/assets/%2e%2e/invite/$path_secret"; do
+    visit "$base$path?token=$secret"
+done
+visit --request-target "/invite/$path_secret HTTP/1.1 x" "$base/"
+visit --data-binary "@$work/upload" "$base/invite/$path_secret"
 docker logs "$container" >"$work/log" 2>&1
 grep -q '"GET /smoke-callback HTTP' "$work/log" || fail "the container log lacks the page request"
-! grep -n "$secret" "$work/log" || fail "the container log holds a secret from a URL"
+grep -q '"GET /invite/\* HTTP/1.1" 200 ' "$work/log" || fail "the container log lacks the first path segment or the status of a page"
+grep -qF "\"GET ${asset%/*}/missing-$$.js HTTP/1.1\" 404 " "$work/log" || fail "the container log lacks the name of a missing asset"
+! grep -n -e "$secret" -e "$path_secret" "$work/log" || fail "the container log holds a secret from a URL"
 python3 - "$work/log" "$skimmer" <<'PY' || fail "the container log lacks the violation reports as JSON lines"
 import json
 import sys
@@ -284,6 +299,16 @@ first = next(r for r in reports if r["effective_directive"] == "script-src-elem"
 assert first["document_uri"] == "https://shop.smoke.example.test/pay", first
 assert first["source_file"] == "https://shop.smoke.example.test/app.js", first
 assert first["line_number"] == "7", first
+codes = next(r for r in reports if r["effective_directive"] == "frame-src")
+assert codes["document_uri"] == "https://shop.smoke.example.test/invite", codes
+assert codes["blocked_uri"].replace("\\/", "/") == sys.argv[2], codes
+assert codes["source_file"] == "https://shop.smoke.example.test/assets", codes
+inline = next(r for r in reports if r["effective_directive"] == "style-src-attr")
+assert (inline["document_uri"], inline["blocked_uri"], inline["source_file"]) == (
+    "https://shop.smoke.example.test/invite",
+    "inline",
+    "",
+), inline
 PY
 
 if declared POPUP_SIGN_IN; then

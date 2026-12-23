@@ -37,9 +37,13 @@ initial feature-flag request are disabled. Person profiles are limited to identi
 Automatic campaign and referrer person properties are also disabled.
 
 Events carry no address of the page or the referrer, because a path can hold a secret, such as the code of an invitation.
-Send the pattern of the route as an event property instead. The SDK keeps the first address of a session in
-`localStorage`. If a path of your app holds a secret, pass `options: { persistence: 'memory' }`. PostHog then starts a new
-session with each page load.
+Send the pattern of the route as an event property instead.
+
+The SDK keeps its state in memory, because it would store the first address of a session in `localStorage`. PostHog
+therefore counts a session per page load, and each page load has its own `$device_id`. The ID of the person stays the
+same, because the core stores it and passes it in, and a refusal of analytics is in the core's storage too. To count
+sessions across page loads, pass `options: { persistence: 'localStorage+cookie' }`. Do that only when no path or query
+of the app holds a secret.
 
 An application that already owns a configured `posthog-js` instance can wrap it instead:
 
@@ -51,7 +55,8 @@ const transport = new PostHogWebTransport(posthog);
 ```
 
 When wrapping an instance, the application remains responsible for initializing it only after
-consent and applying equivalent privacy settings, including a `before_send` that removes the addresses.
+consent and applying equivalent privacy settings, including a `before_send` that removes the addresses and
+`persistence: 'memory'`.
 
 ## Mapping
 

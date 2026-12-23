@@ -98,6 +98,12 @@ that it cannot change. If you keep your own `mobile/android` directory or anothe
 two methods from the plugin to your `MainActivity`, call `dropUsedStartLink(savedInstanceState)` right before
 `super.onCreate`, and remove the plugin from `app.config.ts`.
 
+Without that change in `MainActivity`, Android also reports a used link when it only creates the activity anew and keeps
+the process. The app cannot tell such a report from a new tap, so after a session has ended it opens neither, or the next
+account would see the page of the one before. This has one cost: someone signs out, closes the app with Back and taps the
+same link again. If Android kept the process, the start screen opens. A second tap in the running app opens the link.
+While the session lasts, the first tap opens it.
+
 A mobile app with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. A web app with sign-in has `parseSignInReturn` there, which also drops each query parameter that `SIGN_IN_QUERY` does not name. Otherwise, add `parseAppRoute` with the first notification or stored path:
 
 ```ts

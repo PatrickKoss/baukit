@@ -322,6 +322,7 @@ export function createPostHogWebTransport<E extends AnalyticsEvent = AnalyticsEv
 
   return new PostHogWebTransport<E>((firstEnvelope) => {
     const options: Partial<PostHogConfig> = {
+      persistence: 'memory',
       ...config.options,
       api_host: apiHost,
       autocapture: false,

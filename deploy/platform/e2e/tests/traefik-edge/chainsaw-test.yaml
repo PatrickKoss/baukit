@@ -193,7 +193,7 @@ spec:
                 *) echo "plain http did not redirect to https: $code" >&2; exit 1 ;;
               esac
 
-              curl -ksS -D "$dir/headers" -o /dev/null $resolve "https://$host:$https_port/x?token=secret"
+              curl -ksS -X POST -D "$dir/headers" -o /dev/null $resolve "https://$host:$https_port/invite/PathCode7?token=secret"
               for header in \
                 'strict-transport-security: max-age=31536000; includeSubDomains' \
                 'x-content-type-options: nosniff' \
@@ -206,14 +206,14 @@ spec:
               deadline=$(($(date +%s) + 60))
               while :; do
                 kubectl -n traefik logs deploy/traefik --since=5m >"$dir/traefik.log"
-                line=$(grep '"RequestHost":"edge.baukit.test"' "$dir/traefik.log" | grep '"RequestPath":"/x' | grep '"RequestMethod":"GET"' | grep -v '"DownstreamStatus":30' | tail -n 1 || true)
+                line=$(grep '"RequestHost":"edge.baukit.test"' "$dir/traefik.log" | grep '"RequestMethod":"POST"' | grep '"DownstreamStatus":200' | grep '"ServiceName":' | grep '"Duration":' | tail -n 1 || true)
                 [ -z "$line" ] || break
-                [ "$(date +%s)" -lt "$deadline" ] || { echo 'no access log line for GET /x' >&2; exit 1; }
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'no access log line with the status, service and duration' >&2; exit 1; }
                 sleep 2
               done
-              case "$line" in
-                *token=secret*|*'"RequestPath":"/x?'*) echo "access log keeps the query string: $line" >&2; exit 1 ;;
-              esac
+              if grep -e PathCode7 -e token=secret "$dir/traefik.log"; then
+                echo 'the Traefik log holds a code from an address' >&2; exit 1
+              fi
               echo "access log: $line"
 
               local_host=edge.localhost
