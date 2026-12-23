@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use super::reports::{Report, report_problems};
+
 /// Where a product keeps its data inventory, relative to the product root.
 pub const INVENTORY_PATH: &str = "data-inventory.toml";
 
@@ -17,6 +19,9 @@ pub struct Inventory {
     pub tables: BTreeMap<String, Table>,
     #[serde(default)]
     pub egress: BTreeMap<String, Destination>,
+    /// Data an app sends that ends in no table.
+    #[serde(default)]
+    pub reports: BTreeMap<String, Report>,
     #[serde(default)]
     pub store: Store,
 }
@@ -49,6 +54,8 @@ pub enum StorePurpose {
     ThirdPartyAdvertising,
     FraudPrevention,
     DeveloperCommunications,
+    /// Find and fix errors in the app.
+    Diagnostics,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -328,6 +335,9 @@ impl Inventory {
         for (name, table) in &self.tables {
             problems.extend(coverage_problems(name, table));
         }
+        for (name, report) in &self.reports {
+            problems.extend(report_problems(self, name, report));
+        }
         for (name, destination) in &self.egress {
             if [
                 &destination.recipient,
@@ -376,12 +386,7 @@ impl Inventory {
         }
         match column.legal_basis {
             None => problems.push(format!("{name} is personal and needs a legal_basis")),
-            Some(basis) if !LEGAL_BASES.iter().any(|prefix| basis.starts_with(prefix)) => {
-                problems.push(format!(
-                    "{name} has legal_basis `{basis}`; cite GDPR Art. 6(1)(x) or Art. 9(2)(x)"
-                ));
-            }
-            Some(_) => {}
+            Some(basis) => problems.extend(legal_basis_problem(&name, basis)),
         }
         problems
     }
@@ -391,6 +396,15 @@ impl Inventory {
     pub fn has_personal_data(&self) -> bool {
         self.columns().iter().any(|column| column.personal)
     }
+}
+
+pub(super) fn legal_basis_problem(name: &str, basis: &str) -> Option<String> {
+    if LEGAL_BASES.iter().any(|prefix| basis.starts_with(prefix)) {
+        return None;
+    }
+    Some(format!(
+        "{name} has legal_basis `{basis}`; cite GDPR Art. 6(1)(x) or Art. 9(2)(x)"
+    ))
 }
 
 fn coverage_problems(name: &str, table: &Table) -> Vec<String> {

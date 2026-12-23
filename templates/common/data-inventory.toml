@@ -33,6 +33,22 @@ store = "app-functionality"
 [purposes.operations]
 description = "Run background jobs reliably."
 store = "app-functionality"
+{% endif %}{% if context.web or context.mobile %}
+[purposes.diagnostics]
+description = "Find and fix errors in the app."
+store = "diagnostics"
+
+# Decide `linked`: true when you can tie a report to the person who sent it, false when you cannot.
+# `docs/guide/compliance.md` in baukit lists the facts for each answer. The store answers say linked
+# while it is "undecided", and `baukit check data-inventory` fails on it once the product is live.
+[reports.client-errors]
+purpose = "diagnostics"
+description = "The app reports the type of an error, the component, the route template, the app version and the ids of the failed request to the product's own server."
+data = ["crash", "diagnostics"]
+linked = "undecided"
+optional = false
+retention = "14 days in the server logs"
+legal_basis = "Art. 6(1)(f) GDPR"
 {% endif %}{% if context.backend %}
 [tables.items]
 purpose = "service"

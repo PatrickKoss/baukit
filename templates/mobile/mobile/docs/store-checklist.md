@@ -25,5 +25,6 @@ Work through this list before the first App Store or Google Play submission and 
 ## Both stores
 
 - [ ] `data-inventory.toml` has no `example.com` value left.
+- [ ] `[reports.client-errors].linked` in `data-inventory.toml` is `true` or `false`, decided by a person.
 - [ ] `[store].tracking` is true if an SDK tracks users across apps.
 - [ ] The listing has a privacy policy URL, an age rating and screenshots.

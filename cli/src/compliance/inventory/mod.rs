@@ -1,14 +1,17 @@
 //! The product data inventory (`data-inventory.toml`): every column of every migration table,
-//! classified, plus the outbound destinations that receive data.
+//! classified, plus the outbound destinations that receive data and the reports an app sends that
+//! end in no table.
 //!
 //! Erasure and export coverage lives in the inventory itself: each table with a personal column
 //! names the text in the backend source that deletes the subject's rows (or why it is exempt) and
 //! the OpenAPI route that returns them (or why it is exempt). The check resolves both against the
 //! product, so a renamed route or a removed `DELETE` fails it.
 
+pub mod client_telemetry;
 pub mod documents;
 pub mod model;
 pub mod product;
+pub mod reports;
 pub mod sql;
 pub mod store_checks;
 pub mod stores;
@@ -116,6 +119,7 @@ pub fn problems(root: &Path) -> Result<Vec<Problem>> {
     let product = Product::read(root)?;
     let inventory = read(root)?;
     let mut problems = mobile_manifest_problems(root, inventory.as_ref())?;
+    problems.extend(undeclared_report_problem(root, inventory.as_ref())?);
     let Some(inventory) = inventory else {
         if product.has_migrations {
             problems.push(Problem::new(
@@ -158,11 +162,17 @@ pub fn notes(root: &Path) -> Result<Vec<Problem>> {
     let Some(inventory) = read(root)? else {
         return Ok(Vec::new());
     };
-    if !root.join(MOBILE_APP_CONFIG).is_file() {
+    if ReleaseManifest::read(root)?.live {
         return Ok(Vec::new());
     }
-    let live = ReleaseManifest::read(root)?.live;
-    Ok(store_checks::account_deletion_notes(&inventory, live)
+    let mut messages: Vec<String> = reports::undecided(&inventory)
+        .into_iter()
+        .map(|message| format!("{message}. {}", store_checks::LIVE_REMINDER))
+        .collect();
+    if root.join(MOBILE_APP_CONFIG).is_file() {
+        messages.extend(store_checks::account_deletion_notes(&inventory, false));
+    }
+    Ok(messages
         .into_iter()
         .map(|message| Problem::new(INVENTORY_PATH, message))
         .collect())
@@ -260,10 +270,31 @@ fn destination_problems(inventory: &Inventory, product: &Product) -> Vec<Problem
     problems
 }
 
+fn undeclared_report_problem(
+    root: &Path,
+    inventory: Option<&Inventory>,
+) -> Result<Option<Problem>> {
+    if inventory.is_some_and(|inventory| !inventory.reports.is_empty()) {
+        return Ok(None);
+    }
+    Ok(client_telemetry::sender(root)?.map(|source| {
+        Problem::new(
+            INVENTORY_PATH,
+            format!(
+                "{} sends error reports through the baukit telemetry client; declare them in a [reports.<name>] entry",
+                source.display()
+            ),
+        )
+    }))
+}
+
 fn store_problems(root: &Path, inventory: &Inventory) -> Result<Vec<Problem>> {
     let mut messages = store_checks::accessed_api_problems(inventory);
+    let live = ReleaseManifest::read(root)?.live;
+    if live {
+        messages.extend(reports::undecided(inventory));
+    }
     if root.join(MOBILE_APP_CONFIG).is_file() {
-        let live = ReleaseManifest::read(root)?.live;
         messages.extend(store_checks::account_deletion_problems(inventory, live));
     }
     Ok(messages

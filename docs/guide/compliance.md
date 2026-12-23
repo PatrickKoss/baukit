@@ -75,8 +75,95 @@ callers = ["worker"]
 When two processes send different data to one recipient, write one entry per destination, each with
 its own `data` and `callers`.
 
+`[reports.<name>]` declares data an app sends that ends in no table, such as error reports in the
+server logs. [Declare error reports](#declare-error-reports) explains its values.
+
 `[store]` holds the app store answers the tables cannot give: the account deletion URL, whether
 the app tracks users, and the iOS required-reason APIs it calls.
+
+## Declare error reports
+
+A web or mobile app that uses the baukit telemetry client sends
+[error reports](observability.md#client-error-reports). No migration creates a column for them, so
+the inventory names them on their own. The templates bring this entry:
+
+```toml
+[purposes.diagnostics]
+description = "Find and fix errors in the app."
+store = "diagnostics"
+
+[reports.client-errors]
+purpose = "diagnostics"
+description = "The app reports the type of an error to the product's own server."
+data = ["crash", "diagnostics"]
+linked = "undecided"
+optional = false
+retention = "14 days in the server logs"
+legal_basis = "Art. 6(1)(f) GDPR"
+```
+
+All seven keys are required.
+
+| Key | Values |
+|---|---|
+| `purpose` | A key of `[purposes]`. The store purpose `diagnostics` is for finding and fixing errors. |
+| `description` | What the report holds and where it goes. |
+| `data` | `crash` for unhandled errors, `diagnostics` for handled errors and other technical data, or both. The client sends both. |
+| `linked` | `true`, `false` or `"undecided"`. |
+| `optional` | `true` only when every user can use the app without sending the report. |
+| `retention` | How long the report stays, in your log store. The platform keeps logs for 14 days. |
+| `legal_basis` | GDPR Art. 6(1)(x) or Art. 9(2)(x). |
+
+Several reports with the same `data` give one store answer. It says linked when one of them is
+linked, and required when one of them is not optional. Both stores also ask about sharing and
+tracking. The Play answers say that reports are not shared. Correct that by hand if you send them
+to a third party. Tracking follows `[store].tracking`, as for columns.
+
+| In the inventory | Apple privacy manifest | Google Play Data safety |
+|---|---|---|
+| `crash` | `NSPrivacyCollectedDataTypeCrashData` | App info and performance: Crash logs |
+| `diagnostics` in `data` | `NSPrivacyCollectedDataTypeOtherDiagnosticData` | App info and performance: Diagnostics |
+| `store = "diagnostics"` | App functionality, whose text includes "minimize app crashes" | Analytics, whose text includes "to diagnose and fix bugs or crashes" |
+
+The mapping follows these texts, read on 2026-12-23:
+
+- Apple, [App privacy details](https://developer.apple.com/app-store/app-privacy-details/)
+- Apple, [NSPrivacyCollectedDataType](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacycollecteddatatypes/nsprivacycollecteddatatype)
+  and [NSPrivacyCollectedDataTypePurposes](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacycollecteddatatypes/nsprivacycollecteddatatypepurposes)
+- Google, [Provide information for Google Play's Data safety section](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
+
+### Decide whether a report is linked to a person
+
+Apple asks whether data is linked to the user's identity. Google's form has no such question. Baukit
+does not answer it for you, so a new product starts with `linked = "undecided"`. Until you decide,
+the privacy manifest says linked, the record of processing says "Undecided" and
+`baukit check data-inventory` prints a note. With `[release] live = true` the note becomes an error.
+
+Apple counts data as linked when it is tied to the identity through an account, a device or other
+details. To call it not linked, you have to remove direct identifiers before you collect the data,
+and never link it back or tie it to data that allows it. What privacy law calls personal data counts
+as linked. These facts are true for the generated product. Check them against your own code.
+
+Facts that speak for `false`:
+
+- A report holds the error type, component, route template, app version, app build, request id,
+  trace id and time. It has no subject, no install or device id and no user agent.
+- The relay asks for no sign-in, drops every other attribute and writes no owner and no IP address
+  into the log line.
+
+Facts that speak for `true`:
+
+- The request id and the trace id also stand in other log lines and spans of the failed request. If one
+  of them names a person, the report leads to that person. The generated request log has no subject.
+  Look for lines of your own that have one.
+- In a product with sign-in, some log lines about a session rotation name the session family.
+  `baukit_auth_browser_sessions` stores it next to the subject.
+- The access log of the platform's Traefik records the client address and time of each report, and
+  so does the nginx of the web image for the requests that pass it. Together with the time, an entry
+  can lead to a report. The platform keeps both logs for the same 14 days.
+- In a support session the client also sends messages, stacks and the last routes. The relay drops
+  them unless you set `accept_debug`. With it, a report can hold a name or whatever else an error
+  message contains.
 
 ## What `baukit check data-inventory` enforces
 
@@ -89,6 +176,14 @@ fails when:
 - a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
   list, or `[egress]` lists one nothing opens;
+- a `[reports.<name>]` entry lacks a value, names a purpose `[purposes]` does not define, or has no
+  GDPR legal basis;
+- an app uses the baukit telemetry client and `[reports]` is empty. The rule looks for a TypeScript
+  or JavaScript file that imports `@baukit/telemetry-web` or `@baukit/telemetry-native` and names
+  `createTelemetryClient` or `otlpLogsRequest`. It skips comments and tests. A dependency on the package
+  alone is no finding, because the package also holds the error screen;
+- `baukit.toml` sets `[release] live = true` and a report has `linked = "undecided"`. Before that it
+  is a note;
 - `mobile/privacy-manifest.json` differs from what the inventory produces, or
   `mobile/app.config.ts` does not pass it to Expo;
 - `[store].accessed_apis` names a category or reason code Apple does not define;
@@ -149,7 +244,7 @@ The render merges the product controls into the baukit catalog and writes:
 | `control-matrix.md` | Every SOC 2 Trust Services Criterion and every ISO/IEC 27001:2022 Annex A control with the controls that map to it, and the VDA ISA (TISAX) chapters by their ISO 27001 controls. |
 | `asvs-l2-checklist.md` | Every ASVS 5.0 level 1 and level 2 requirement, checked when a control maps to it. |
 | `component-definition.json` | The merged catalog as an OSCAL 1.1.3 component definition. |
-| `record-of-processing.md` | The GDPR Art. 30(1) record: purposes, personal columns, recipients, transfers, erasure and export. |
+| `record-of-processing.md` | The GDPR Art. 30(1) record: purposes, personal columns, reports, recipients, transfers, erasure and export. |
 | `subprocessors.md` | Recipients with the `subprocessor` role. |
 | `play-data-safety.md` | Answers for the Play Console Data safety form. |
 | `PrivacyInfo.xcprivacy` | The iOS privacy manifest. |
