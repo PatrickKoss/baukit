@@ -305,7 +305,8 @@ crates and packages your product uses.
 35. Sign-in with Keycloak: copy `accessibility.js` in `keycloak/themes/baukit-accessible/login/resources/js/` and
     `theme.properties` in `keycloak/themes/baukit-accessible/login/`, also in every other place that holds a copy of
     the theme. From `scripts/`, copy `test-keycloak-theme-patches.sh`, `keycloak-theme.browser.mjs`, the new
-    `keycloak-theme-realm.mjs` and `tests/keycloak_accessibility.test.mjs`. If your own theme styles the message under an empty field through
+    `keycloak-theme-realm.mjs` and `tests/keycloak_accessibility.test.mjs`. In `compose.yaml`, set both digests of
+    Keycloak 26.8.4 to the one in that script. If your own theme styles the message under an empty field through
     `[data-baukit-client-error]`, delete those rules: the message now has the classes of Keycloak's errors. In your
     stylesheet leave at least 7 px between a field and `.pf-v5-c-form__helper-text`, or a focus ring of 3 px with an
     offset of 3 px cuts through the text. If your theme draws such a ring outside the fields, also add

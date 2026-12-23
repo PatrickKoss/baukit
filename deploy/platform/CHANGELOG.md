@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The `keycloak` base runs the rebuilt image of Keycloak 26.8.4 (`sha256:d6fa62cd...54bb165`). Upstream updated the NSS and NSPR libraries, which fixes CVE-2026-149235 (high). The files of Keycloak are the same.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed
