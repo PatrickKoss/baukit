@@ -10,7 +10,7 @@
 
 ### Changed
 
-- When `onUnauthorized` rejects, the caller gets a `NetworkError` with that error as its `cause`. Before, the error was dropped and the caller got the 401, so a failed token renewal looked like a refusal. The request is not sent again and `onUnauthorizedExhausted` does not run. The 401 stays when the session is over: the hook returns `'handled'`, or it rejects and `tokenProvider` then answers `null`. If your hook throws to say that the session is over, let it return `'handled'`.
+- When `onUnauthorized` rejects, the caller gets a `NetworkError` with that error as its `cause`. Before, the error was dropped and the caller got the 401, so a failed token renewal looked like a refusal. The same goes for a `tokenProvider` that rejects after the hook returned `'retry-once'`. The request is not sent again and `onUnauthorizedExhausted` does not run. The 401 stays when the session is over: the hook returns `'handled'`, or one of the two rejects and `tokenProvider` then answers `null`. If your hook throws to say that the session is over, let it return `'handled'`.
 - With `sessionSubject`, the runtime calls `tokenProvider` again after a 401, a second time when it answers none, and compares the unverified `sub` with that of the refused token. When they differ, the request fails with `account_changed` and no hook runs. When the token was renewed while the request ran, the request is replayed with it and `onUnauthorized` is not called. When a token is opaque, the subject must be set and unchanged for a replay. With session cookies and no `tokenProvider`, a 401 is replayed only while the subject is set and unchanged.
 
 ### Added

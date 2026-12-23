@@ -42,6 +42,31 @@ function device(options: Partial<ApiRuntimeOptions> = {}) {
 
 const rejectWith = (cause: Error) => () => Promise.reject(cause);
 
+/** The hook asks for a replay, and from then on `answer` is what the token provider does. */
+function replayWith(answer: () => Promise<string | null>): Partial<ApiRuntimeOptions> {
+  let isReplay = false;
+  return {
+    tokenProvider: () => (isReplay ? answer() : Promise.resolve(TOKEN)),
+    onUnauthorized: () => {
+      isReplay = true;
+      return 'retry-once';
+    },
+  };
+}
+
+/** Rejects once, then answers `next`. */
+function rejectOnce(next: string | null): () => Promise<string | null> {
+  let hasRejected = false;
+  return () => {
+    if (hasRejected) return Promise.resolve(next);
+    hasRejected = true;
+    return Promise.reject(new SignInServiceError(503));
+  };
+}
+
+const jwt = (sub: string) =>
+  `header.${btoa(JSON.stringify({ sub })).replace(/=+$/u, '')}.signature`;
+
 describe('a 401 whose token could not be renewed', () => {
   it.each([
     ['answers 503', new SignInServiceError(503)],
@@ -169,8 +194,6 @@ describe('a 401 stays the answer', () => {
   );
 
   it('when only the token says that another account signed in', async () => {
-    const jwt = (sub: string) =>
-      `header.${btoa(JSON.stringify({ sub })).replace(/=+$/u, '')}.signature`;
     let token = jwt('account-a');
     const { failureOf, refuse } = device({
       sessionSubject: () => undefined,
@@ -224,5 +247,126 @@ describe('a hook that throws after something else ended the request', () => {
     refuse();
 
     await expect(failureOf('/items')).resolves.toMatchObject({ code: 'account_changed' });
+  });
+});
+
+describe('a token provider that rejects for the replay', () => {
+  it.each([
+    ['answers 503', new SignInServiceError(503)],
+    ['answers 429', new SignInServiceError(429)],
+    ['does not answer', new TypeError('fetch failed')],
+    ['is given up on after a time limit', new DOMException('too slow', 'AbortError')],
+    ['is called through an API runtime of its own', new NetworkError('offline', 'request-2', null)],
+  ])('is a network failure with its cause when the sign-in service %s', async (_what, cause) => {
+    const { failureOf, onUnauthorizedExhausted, refuse, transport } = device(
+      replayWith(rejectWith(cause)),
+    );
+    refuse();
+
+    const failure = await failureOf('/items');
+    expect(failure).toBeInstanceOf(NetworkError);
+    expect(failure).toMatchObject({ aborted: false, cause });
+    expect(failure).toHaveProperty('requestId', transport.requests[0]?.headers.get('x-request-id'));
+    expect(onUnauthorizedExhausted).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a read', { method: 'GET' }, new SignInServiceError(503)],
+    ['a read', { method: 'GET' }, new NetworkError('offline', 'request-2', null)],
+    ['a PUT that may be retried', { method: 'PUT', body: '{}' }, new SignInServiceError(503)],
+    [
+      'a keyed POST that may be retried',
+      { method: 'POST', body: '{}', headers: { [IDEMPOTENCY_KEY_HEADER]: 'key-1' } },
+      new NetworkError('offline', 'request-2', null),
+    ],
+  ])('sends %s only once', async (_what, init, cause) => {
+    const { failureOf, refuse, sleep, transport } = device(replayWith(rejectWith(cause)));
+    refuse();
+
+    await expect(failureOf('/items', init)).resolves.toMatchObject({ name: 'NetworkError', cause });
+    expect(transport.requests).toHaveLength(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each([new SignInServiceError(503), new NetworkError('offline', 'request-2', null)])(
+    'does not count against the API, which answered (%s)',
+    async (cause) => {
+      let isServiceDown = true;
+      const { failureOf, fetch, refuse, transport } = device({
+        ...replayWith(() => (isServiceDown ? Promise.reject(cause) : Promise.resolve(TOKEN))),
+        cooldown: { networkFailureThreshold: 1 },
+      });
+      refuse();
+      await failureOf('/items');
+      isServiceDown = false;
+      transport.enqueue(new Response('{}'));
+
+      await expect(fetch('/items')).resolves.toHaveProperty('ok', true);
+    },
+  );
+
+  it.each([
+    ['the session ended', {}, null],
+    ['the session of a set subject ended', { sessionSubject: () => 'profile-a' }, null],
+    [
+      'only the token says that another account signed in',
+      { sessionSubject: () => undefined },
+      'b',
+    ],
+  ])('leaves the 401 when %s', async (_what, options, next) => {
+    const answer = rejectOnce(next === null ? null : jwt(next));
+    let isReplay = false;
+    const { failureOf, onUnauthorizedExhausted, refuse, transport } = device({
+      ...options,
+      tokenProvider: () => (isReplay ? answer() : Promise.resolve(jwt('a'))),
+      onUnauthorized: () => {
+        isReplay = true;
+        return 'retry-once';
+      },
+    });
+    refuse();
+
+    await expect(failureOf('/items')).resolves.toMatchObject({ status: UNAUTHORIZED });
+    expect(onUnauthorizedExhausted).not.toHaveBeenCalled();
+    expect(transport.requests).toHaveLength(1);
+  });
+
+  it('leaves an aborted request aborted', async () => {
+    const controller = new AbortController();
+    const { failureOf, refuse, transport } = device(
+      replayWith(() => {
+        controller.abort(new Error('left the screen'));
+        return Promise.reject(new SignInServiceError(503));
+      }),
+    );
+    refuse();
+
+    await expect(failureOf('/items', { signal: controller.signal })).resolves.toMatchObject({
+      name: 'NetworkError',
+      aborted: true,
+    });
+    expect(transport.requests).toHaveLength(1);
+  });
+
+  it('says that the account changed', async () => {
+    let profile = 'profile-a';
+    const { failureOf, refuse } = device({
+      ...replayWith(() => {
+        profile = 'profile-b';
+        return Promise.reject(new SignInServiceError(503));
+      }),
+      sessionSubject: () => profile,
+    });
+    refuse();
+
+    await expect(failureOf('/items')).resolves.toMatchObject({ code: 'account_changed' });
+  });
+
+  it('passes on that the provider itself found another account', async () => {
+    const cause = new CodedError('account_changed');
+    const { failureOf, refuse } = device(replayWith(rejectWith(cause)));
+    refuse();
+
+    await expect(failureOf('/items')).resolves.toBe(cause);
   });
 });

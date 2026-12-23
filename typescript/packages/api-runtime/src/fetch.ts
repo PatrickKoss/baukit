@@ -369,19 +369,18 @@ async function replayWithFreshCredentials(
   failure: UnauthorizedResponse,
 ): Promise<void> {
   const { error } = failure;
+  const authorization = state.request.headers.get('authorization');
   state.unauthorizedReplayUsed = true;
   try {
-    const authorization = state.request.headers.get('authorization');
     state.request = await decorateRequest(context, replaySource.clone(), { authorization, error });
   } catch (cause) {
     throwIfAborted(state.request.signal, context.requestId);
-    if (cause instanceof NetworkError || isAccountChangedError(cause)) {
-      throw cause;
-    }
-    if (cause === error) {
-      return failExhausted(context, state, failure);
-    }
-    throw error;
+    if (cause === error) return failExhausted(context, state, failure);
+    if (isAccountChangedError(cause)) throw cause;
+    const hasEnded = await context.account.hasEnded(authorization, context.options.tokenProvider);
+    throwIfAborted(state.request.signal, context.requestId);
+    context.account.requireSame(error);
+    throw hasEnded ? error : new RenewalError(context.requestId, cause);
   }
   state.replaySource = cloneRequest(state.request);
   if (state.replaySource === undefined) {
