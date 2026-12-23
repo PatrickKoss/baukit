@@ -121,6 +121,46 @@ class MatcherTests(unittest.TestCase):
             names(gate.plan(steps, selection)), ["mobile-unit", "android-build", "android-e2e"]
         )
 
+    def test_a_replacing_glob_leaves_out_the_wider_ones(self):
+        affected = {
+            "mobile/**": ["mobile"],
+            "mobile/flows/**": ["android-e2e"],
+            "mobile/flows/screens*": ["mobile-unit"],
+        }
+        flow, screens = "mobile/flows/smoke.yaml", "mobile/flows/screens.yaml"
+        replaces = ("mobile/flows/**",)
+
+        def tokens(*paths, replaces=replaces, shared=SHARED):
+            selection = gate.select(list(paths), affected, shared, (), replaces)
+            return "full" if selection.full else selection.tokens
+
+        self.assertEqual(tokens(flow, replaces=()), {"mobile", "android-e2e"})
+        self.assertEqual(tokens(flow), {"android-e2e"})
+        self.assertEqual(tokens(screens), {"android-e2e", "mobile-unit"})
+        self.assertEqual(tokens(flow, "mobile/src/a.ts"), {"mobile", "android-e2e"})
+        self.assertEqual(tokens(flow, shared=["mobile/flows/smoke.yaml"]), "full")
+
+    def test_every_view_of_a_path_honors_the_replacing_globs(self):
+        settings = {
+            "quality": {
+                "affected": {"mobile/**": ["mobile"], "mobile/flows/**": ["android-e2e"]},
+                "affected_replaces": ["mobile/flows/**"],
+            }
+        }
+        flow = "mobile/flows/smoke.yaml"
+        inputs = gate.input_map(settings)
+        self.assertEqual(inputs.tokens_of(flow), {"android-e2e"})
+        self.assertTrue(inputs.names_every_reader(flow))
+        self.assertFalse(inputs.names_every_reader("mobile/src/a.ts"))
+        self.assertFalse(inputs.names_every_reader("unmapped"))
+        self.assertEqual(gate.tier_selection([flow], settings, "main").tokens, {"android-e2e"})
+
+    def test_a_replacing_glob_must_be_an_affected_glob(self):
+        settings = {"quality": {"affected": {"a/**": []}, "affected_replaces": ["a/**", "b/**"]}}
+        self.assertIn("b/**", gate.replacing_globs_error(settings))
+        settings["quality"]["affected"]["b/**"] = []
+        self.assertIsNone(gate.replacing_globs_error(settings))
+
     def test_shared_paths_run_the_full_gate(self):
         for path in (
             "backend/Cargo.lock",
@@ -1089,6 +1129,64 @@ class MaxCoresTests(unittest.TestCase):
         self.assertIn("images 4 is below its min_cores 6", error({"images": 4}, {"images": 6}))
 
 
+class DefaultCoreCapTests(unittest.TestCase):
+    def caps(self, quality=None, environment=None, **settings):
+        settings["quality"] = quality or {}
+        caps = gate.core_caps(settings, [step.name for step in STEPS], environment or {})
+        return caps.cores, caps.defaults
+
+    def test_a_step_that_waits_for_devices_or_browsers_has_a_default(self):
+        cores, defaults = self.caps()
+        self.assertEqual(cores["android-e2e"], 8)
+        self.assertEqual(defaults, frozenset(cores))
+        self.assertNotIn("rust-tests", cores)
+        self.assertNotIn("webkit-repeats", cores)
+
+    def test_the_value_of_the_product_wins_and_the_other_defaults_stay(self):
+        for wanted in (3, 24):
+            with self.subTest(wanted=wanted):
+                cores, defaults = self.caps({"max_cores": {"android-e2e": wanted, "images": 6}})
+                self.assertEqual((cores["android-e2e"], cores["images"]), (wanted, 6))
+                self.assertEqual(defaults & {"android-e2e", "images"}, frozenset())
+                self.assertIn("playwright", defaults)
+
+    def test_a_default_is_never_below_what_the_step_needs(self):
+        for quality, environment in (
+            ({"min_cores": {"android-e2e": 10}}, {}),
+            ({"emulator_cores": 10}, {}),
+            ({}, {"BAUKIT_GATE_EMULATOR_CORES": "10"}),
+            ({"emulator_cores": 2, "android_emulators": 5}, {}),
+            ({"emulator_cores": 2}, {"BAUKIT_QA_ANDROID_EMULATORS": "5"}),
+        ):
+            with self.subTest(quality=quality, environment=environment):
+                self.assertEqual(self.caps(quality, environment)[0]["android-e2e"], 10)
+
+    def test_a_product_with_more_browser_workers_keeps_them(self):
+        cores, _ = self.caps(gate={"worker-caps": {"E2E_WORKERS": 12}})
+        self.assertEqual((cores["playwright"], cores["android-e2e"]), (12, 8))
+
+    def lone_step(self, settings, directory):
+        """The runner of a gate whose only open step is android-e2e, on a pool of 24 cores."""
+        pool = {"BAUKIT_GATE_CORE_POOL": str(directory), "BAUKIT_GATE_CORES": "24"}
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        planned = [item for item in planned if item.step.name == "android-e2e"]
+        with unittest.mock.patch.dict(os.environ, pool):
+            budget = gate.worker_budget(planned, frozenset(), settings, {}, [])
+        return gate.Runner(planned, gate.RunContext([], Path(directory), {}), budget=budget)
+
+    def test_a_long_device_step_alone_leaves_cores_for_a_second_gate(self):
+        for maximums, left in (({}, 16), ({"android-e2e": 24}, 0)):
+            with self.subTest(maximums=maximums), tempfile.TemporaryDirectory() as directory:
+                runner = self.lone_step({"quality": {"max_cores": maximums}}, directory)
+                runner.cores_for(runner.planned[0].step)
+                second = gate.CoreBudget(
+                    24, None, 1024, gate.EmulatorReserve(2), gate.CorePool(Path(directory), 24)
+                )
+                self.assertEqual(second.available(), left)
+                if left:
+                    self.assertEqual(second.acquire(1), 1)
+
+
 class RunIdTests(unittest.TestCase):
     def test_each_run_gets_its_own_id_even_under_an_outer_gate(self):
         selection = gate.Selection(True, [])
@@ -1946,6 +2044,20 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("grant android-boot 4", ran)
         self.assertIn("grant b none", ran)
+
+    def test_the_plan_marks_each_cap_that_is_a_default(self):
+        result, _, _, _ = self.run_gate(
+            ["android-e2e mobile - selected -", "playwright web - selected -", "b web - always -"],
+            [],
+            "--plan",
+            settings_text="[quality.max_cores]\nplaywright = 6\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "gate: workers: most cores a step gets, step costs on top: "
+            "android-e2e 8 (default), playwright 6\n",
+            result.stdout,
+        )
 
     def test_only_emulator_steps_get_the_emulator_settings(self):
         body = 'echo "emulators $2 ${BAUKIT_QA_ANDROID_EMULATORS:-none}" >> "$(dirname "$0")/ran"\n'

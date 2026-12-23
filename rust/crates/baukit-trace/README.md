@@ -160,10 +160,14 @@ With the `postgres` feature, `baukit_trace::database` puts lines from several pr
 order. Each line goes into the `baukit_trace_events` table with a `seq` taken from the
 `baukit_trace_seq` sequence (baukit-jobs migration 0010 creates it), in the same transaction as
 the change it describes. A rolled-back change takes its line with it. `DatabaseTrace::record_next`
-takes the next `seq` and inserts the line, `DatabaseTrace::prepare` creates the table once per
-process, and `database_trace_lines` reads every line back in `seq` order for `models/trace-check.sh`
+takes the next `seq` and inserts the line, `DatabaseTrace::prepare` creates the table when it is
+missing, and `database_trace_lines` reads every line back in `seq` order for `models/trace-check.sh`
 or `baukit models trace --collect`. baukit-jobs (JobLease), baukit-erasure (ErasureSaga) and
 baukit-auth (the ErasureSaga `Login`) write through it.
+
+A login without `CREATE` on the schema cannot create the table. Call
+`baukit_trace::database::create_events_table` after the migrations, with the login that ran them, and
+grant the other login `SELECT` and `INSERT` on it.
 
 ## Writes are synchronous
 

@@ -149,9 +149,10 @@ write instead, add `recoveryTarget: {targetTime: "<RFC 3339 time>"}` under `boot
 The restored cluster does not archive WAL yet. The network policy `{{ context.app_name }}-postgres`
 selects pods by `cnpg.io/cluster`, so copy it with the new cluster name before the API connects.
 
-Switch the product over once [Verify](#verify) passes: point `{{ context.app_env }}__DATABASE__URL`
-in `{{ context.app_name }}-runtime` at the key `uri` of the Secret `$cluster-restored-app`, commit the
-change in `deploy/gitops/<environment>`, and let Flux roll the API out. Then rename the resources in
+Switch the product over once [Verify](#verify) passes. The restored cluster has the roles and passwords of
+the old one. Put the host `$cluster-restored-rw` into the key `uri` of `backing/postgres-dedicated/app-login.enc.yaml`,
+set `backing.postgres.dedicated.clusterName` to `$cluster-restored` for the migrate Job, commit both in
+`deploy/gitops/<environment>`, and let Flux roll the API out. Then rename the resources in
 `backing/postgres-dedicated/postgres.yaml` to the restored cluster, add its `plugins` entry with a new
 `serverName` so its archive does not mix with the old one, and delete the broken cluster.
 

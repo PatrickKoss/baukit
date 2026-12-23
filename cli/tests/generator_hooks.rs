@@ -352,7 +352,8 @@ fn gitops_values_with_unsafe_characters_are_rejected() -> anyhow::Result<()> {
 }
 
 const OWNER_INITDB: &str = "postgres/initdb/10-owner.sql";
-const OWNER_TEST: &str = "backend/tests/postgres_integration.rs";
+const APP_ROLE_INITDB: &str = "postgres/initdb/20-app-role.sql";
+const DATABASE_SUPPORT: &str = "backend/tests/support/database.rs";
 
 fn dedicated_cluster(root: &Path, environment: &str) -> anyhow::Result<String> {
     Ok(fs::read_to_string(root.join(format!(
@@ -373,15 +374,48 @@ fn migrations_run_as_a_non_superuser_owner_by_default() -> anyhow::Result<()> {
     let compose = fs::read_to_string(root.join("compose.yaml"))?;
     assert!(compose.contains("./postgres/initdb:/docker-entrypoint-initdb.d:ro"));
     assert!(!compose.contains("postgres://postgres:postgres@"));
-    let test = fs::read_to_string(root.join(OWNER_TEST))?;
-    assert!(test.contains("baukit_test::PostgresMigrationOwner::default(),"));
-    assert!(test.contains("owner_connection_url()"));
+    let test = fs::read_to_string(root.join(DATABASE_SUPPORT))?;
+    assert!(test.contains(".with_migration_owner(PostgresMigrationOwner::default())"));
     for environment in ["testing", "production"] {
         let cluster = dedicated_cluster(&root, environment)?;
-        assert!(cluster.contains("      owner: app\n  plugins:\n"));
-        assert!(!cluster.contains("postInitApplicationSQL"));
+        assert!(cluster.contains("      owner: app\n"));
+        assert!(!cluster.contains("ALTER ROLE app"));
     }
     assert!(!fs::read_to_string(root.join("baukit.toml"))?.contains("[postgres]"));
+    Ok(())
+}
+
+#[test]
+fn only_the_migrations_log_in_as_the_owner_of_the_tables() -> anyhow::Result<()> {
+    let seed = tempfile::tempdir()?;
+    let root = generate_new(&strict_auth_options(seed.path(), "owner-app"))?;
+
+    let initdb = fs::read_to_string(root.join(APP_ROLE_INITDB))?;
+    assert!(initdb.contains("ALTER ROLE owner_app_app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS NOCREATEROLE;"));
+    let makefile = fs::read_to_string(root.join("Makefile"))?;
+    assert!(makefile.contains("-f /docker-entrypoint-initdb.d/20-app-role.sql"));
+    let compose = fs::read_to_string(root.join("compose.yaml"))?;
+    assert!(
+        compose.contains("DATABASE__URL: postgres://owner_app_app:app@postgres:5432/owner_app")
+    );
+    let test = fs::read_to_string(root.join(DATABASE_SUPPORT))?;
+    assert!(test.contains("with_migration_grants_only()"));
+    for environment in ["testing", "production"] {
+        let cluster = dedicated_cluster(&root, environment)?;
+        assert!(
+            cluster
+                .contains("      postInitApplicationSQL:\n        - CREATE ROLE owner_app_app\n")
+        );
+        assert!(cluster.contains(
+            "      - name: owner_app_app\n        ensure: present\n        login: true\n        passwordSecret:\n          name: owner-app-postgres-login\n"
+        ));
+        let component = fs::read_to_string(root.join(format!(
+            "deploy/gitops/{environment}/backing/postgres-dedicated/kustomization.yaml"
+        )))?;
+        assert!(component.contains(
+            "              dedicated:\n                urlSecretRef:\n                  name: owner-app-postgres-login\n"
+        ));
+    }
     Ok(())
 }
 
@@ -390,14 +424,14 @@ fn owner_create_role_reaches_dev_tests_and_the_dedicated_cluster() -> anyhow::Re
     let root = render_with_manifest_edit("roles-app", "[postgres]\nowner_create_role = true\n")?;
     let initdb = fs::read_to_string(root.join(OWNER_INITDB))?;
     assert!(initdb.contains("NOBYPASSRLS CREATEROLE;"));
-    let test = fs::read_to_string(root.join(OWNER_TEST))?;
-    assert!(test.contains("baukit_test::PostgresMigrationOwner::default().with_create_role(),"));
+    let test = fs::read_to_string(root.join(DATABASE_SUPPORT))?;
+    assert!(test.contains("PostgresMigrationOwner::default().with_create_role())"));
     for environment in ["testing", "production"] {
         let cluster = dedicated_cluster(&root, environment)?;
         assert!(cluster.contains(
-            "      owner: app\n      # `[postgres] owner_create_role`. Runs once at initdb; an existing cluster needs it run by hand.\n      postInitApplicationSQL:\n        - ALTER ROLE app CREATEROLE\n  plugins:\n"
+            "      postInitApplicationSQL:\n        - CREATE ROLE roles_app_app\n        # `[postgres] owner_create_role`. An existing cluster needs it run by hand.\n        - ALTER ROLE app CREATEROLE\n"
         ));
-        assert!(!cluster.contains("managed:"));
+        assert!(!cluster.contains("- name: app\n"));
     }
     assert!(
         fs::read_to_string(root.join("baukit.toml"))?

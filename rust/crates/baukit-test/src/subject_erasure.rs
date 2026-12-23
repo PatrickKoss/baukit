@@ -141,6 +141,10 @@ fn listed(rows: &[SubjectRows]) -> String {
 /// to be clean, also one the inventory does not name. A table with `erasure = { delete = ".." }`
 /// must hold a row before `erase` runs, so seed each of them first.
 ///
+/// `pool` logs in as the owner of the tables. The scan reads every table, also `_sqlx_migrations`,
+/// which the login of the API may not read. `erase` runs with that login of the API, as in
+/// production.
+///
 /// `erase` returns when the whole erasure is over, including the jobs it enqueues.
 ///
 /// # Errors
@@ -180,6 +184,8 @@ where
 }
 
 /// Panics unless [`check_subject_erased`] passes, and returns the rows exempt tables keep.
+///
+/// `pool` logs in as the owner of the tables, because the scan reads every table.
 pub async fn assert_subject_erased<E, F>(
     pool: &PgPool,
     inventory: impl AsRef<Path>,

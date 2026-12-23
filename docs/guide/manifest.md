@@ -150,6 +150,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `android_emulators` | integer 1 to 4 | `2` | Emulators the gate boots. Mobile only. |
 | `android_wifi` | bool | `false` | Gives each emulator its own Wi-Fi network. Mobile only. |
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
+| `affected_replaces` | list of globs from `[quality.affected]` | `[]`; `baukit new` writes `mobile/.maestro/**` with mobile | Globs that replace the wider ones instead of adding to them. |
 | `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
@@ -158,10 +159,44 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `emulator_steps` | list of step names | `[]` | Read by `scripts/gate.py` only. Steps that boot emulators, on top of `android-boot` and `android-e2e`. Other steps do not get the emulator settings, such as `BAUKIT_QA_ANDROID_EMULATORS`. |
 | `emulator_cores` | integer above 0 | 2 per emulator | Read by `scripts/gate.py` only. Cores an emulator step waits for. `BAUKIT_GATE_EMULATOR_CORES` overrides it. |
 | `min_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Cores a step waits for before it starts. |
-| `max_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. |
+| `max_cores` | table of step name to integer | gate default for device and browser steps | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. `--plan` marks each default. |
 
 `baukit new` writes `android_emulator_port` from a hash of the product name into one of the 16
 blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its block.
+
+#### Globs that replace wider ones
+
+The steps of every matching glob in `[quality.affected]` add up, so a file under `mobile/.maestro/`
+would also run every step of `mobile/**`. A glob in `affected_replaces` drops the wider globs that
+contain it, for `--affected` and for the keys of the result cache. Its entry then has to name every
+step that reads its files. A narrower glob still adds its steps:
+
+```toml
+[quality]
+affected_replaces = ["mobile/.maestro/**"]
+
+[quality.affected]
+"mobile/**" = ["mobile"]
+"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]
+"mobile/.maestro/screens*" = ["mobile"]
+"mobile/.maestro/navigation-back*" = ["mobile"]
+```
+
+A changed `smoke.yaml` runs the three named steps and `android-boot`. A changed `screens.yaml` runs
+the whole mobile lane. The steps that run on every change, such as `mobile-typecheck`, run for both.
+
+The gate step `test-inventory` fails when a test or script names the folder and the entry leaves out
+the step that runs it. It follows the paths, package scripts and imports in a step's code. It misses a
+path that code builds without the folder's name, an import whose target is known only at run time, and
+files that a tool searches by itself. It prints a file that names the folder when no step leads to it.
+Add the missing step to the entry. When the file reads nothing in the folder, for example because the
+test writes its own flows, put it into `scripts/test-inventory.local.toml`:
+
+```toml
+[[not_read]]
+files = ["mobile/scripts/flows.test.mjs"]
+reason = "writes flows of its own into a temporary folder"
+```
 
 ### `[quality.gate_budget_minutes]`
 
@@ -303,6 +338,7 @@ generated product describes when it skips a step.
 | `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Android SDK |
 | `step_probes` | table of step name to list of probe names | `{}` |
 | `opt_in_probes` | list of probe names | `[]` |
+| `image_inputs` | list of globs | unset |
 
 `never` lists steps that always run because they read data outside the tree. `baukit new` writes
 `secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend.
@@ -313,6 +349,42 @@ runs. A probe in `opt_in_probes` goes only into the keys of the steps whose `ste
 so a step that reads something outside the tree, such as a release tag, keys on it without
 invalidating every other step. Doctor rejects a step name the product's gate does not list and a
 probe name `probes` does not define.
+
+The key of the step `images` holds only the files that `scripts/backend-image-inputs.py --list`
+prints, plus the files that force a full gate and those whose globs name `images`. When a script of
+the product replaces `step_images`, the key holds every tracked file until `image_inputs` names the
+files that step reads on top of the list, such as the settings of a scanner. An empty list says that
+it reads no others.
+
+The same holds when the Dockerfile copies or mounts a path that matches no tracked file, such as a
+folder that a script writes before the build and `.gitignore` excludes. The gate names the path. List
+what the folder is made from, the script that writes it included. When git tracks part of a copied
+folder, the gate counts only that part and does not notice the rest, so list the origin of the rest
+too. The step itself looks only at tracked files when it compares with the base revision, and prints
+each path that it did not check.
+
+#### Cached passes that age
+
+A pass does not expire, so a step whose result changes with time needs a probe that changes with
+time. The generated `images` step scans nothing and pins its base images by digest. A `step_images` of
+your own that scans for vulnerabilities reads a database that gets new entries. Give its pass one day
+with the date as a probe. `probes` replaces the default probes, so repeat the ones your steps need:
+
+```toml
+[quality.cache]
+image_inputs = ["deploy/scan/**", "scripts/scan-images.sh"]
+opt_in_probes = ["day"]
+
+[quality.cache.probes]
+day = "date -u +%F"
+docker = "docker version"
+python = "python3 --version"
+
+[quality.cache.step_probes]
+images = ["day", "docker", "python"]
+```
+
+With `images` in `never` the step runs in every gate instead.
 
 ### `[quality.admission]`
 

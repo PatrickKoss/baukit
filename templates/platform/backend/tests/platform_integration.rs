@@ -1,7 +1,6 @@
 use std::{
     error::Error,
     net::{Ipv4Addr, SocketAddr},
-    path::PathBuf,
     sync::Arc,
 };
 
@@ -30,8 +29,12 @@ use {{ context.app_crate }}_bin::RateLimits;
 use {{ context.app_crate }}_bin::platform::PlatformServices;
 use {{ context.app_crate }}_bin::platform::compose;
 {% if not context.auth_enabled %}use {{ context.app_crate }}_bin::rate_limited;
-{% endif %}{% if context.auth_enabled %}
-use crate::support::erasure::{FixtureErasureApi, erasure_api};
+{% endif %}
+{% if context.auth_enabled %}use crate::support::{
+    database,
+    erasure::{FixtureErasureApi, erasure_api},
+};
+{% else %}use crate::support::database;
 {% endif %}
 const SUBJECT: &str = "suite|person-123";
 const PRODUCT: &str = "{{ context.app_crate }}";
@@ -186,14 +189,7 @@ fn request(body: &str, secret: &str) -> Result<Request<Body>, axum::http::Error>
 #[ignore = "requires Docker PostgreSQL"]
 async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Result<(), Box<dyn Error>>
 {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
+    let (_fixture, pool) = database::start().await?;
     let hub = hub().await?;
     let config = settings(&hub.base);
     config.validate()?;
@@ -369,14 +365,7 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
     use {{ context.app_crate }}_postgres::ProductPlatformHandler;
     use {{ context.app_crate }}_services::LoggingPlatformEvents;
 
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
+    let (_fixture, pool) = database::start().await?;
     let hub = hub().await?;
     let config = settings(&hub.base);
     config.validate()?;

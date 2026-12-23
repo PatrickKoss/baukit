@@ -1,10 +1,11 @@
 # Lists in ../../kustomization.yaml `components` to move this environment to its own CNPG Cluster.
-# Create backup-credentials.enc.yaml first, see deploy/gitops/README.md.
+# Create backup-credentials.enc.yaml and app-login.enc.yaml first, see deploy/gitops/README.md.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:
   - postgres.yaml
   - backup-credentials.enc.yaml
+  - app-login.enc.yaml
 patches:
   - patch: |-
       apiVersion: helm.toolkit.fluxcd.io/v2
@@ -16,3 +17,6 @@ patches:
           backing:
             postgres:
               mode: dedicated
+              dedicated:
+                urlSecretRef:
+                  name: {{ context.app_name }}-postgres-login

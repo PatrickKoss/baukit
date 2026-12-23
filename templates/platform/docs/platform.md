@@ -9,7 +9,8 @@ runtime configuration and secret storage, so each deployment can choose its hub.
 ## Runtime configuration
 
 For local development, run `make setup`, `make db-up` and `make migrate` before
-`make run`. The root `.env.example` has the local PostgreSQL URL and standalone
+`make run`. The root `.env.example` has the local PostgreSQL URL for the login
+`{{ context.app_crate }}_app` and standalone
 settings. No hub is required.
 
 The backend embeds `PlatformConfig` as `ProductConfig.platform` and the ticket

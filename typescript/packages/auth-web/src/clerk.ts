@@ -50,7 +50,11 @@ export class ClerkWebClient extends VendorClient {
     try {
       await withTimeLimit(this.loaded(), VENDOR_ANSWER_MS);
       this.local.reopen(this.sdk.user?.id);
-      await this.sdk.redirectToSignIn({ signInForceRedirectUrl: this.config.redirectUri });
+      const { redirectUri } = this.config;
+      await this.sdk.redirectToSignIn({
+        signInForceRedirectUrl: redirectUri,
+        signUpForceRedirectUrl: redirectUri,
+      });
     } catch (cause) {
       throw new OidcError('authorization_failed', { retryable: !isClerkSignedOutError(cause) });
     }
