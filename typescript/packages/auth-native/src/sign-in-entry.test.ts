@@ -55,11 +55,16 @@ it.each([
   expect(requests.at(-1)?.prompt).toBe(prompt);
 });
 
-it('keeps the provider error code on the sign-in failure', async () => {
-  const { client } = makeClient({ type: 'error', error: 'already_logged_in' });
-
-  await expect(client.signIn()).rejects.toMatchObject({
-    code: 'authorization_failed',
-    providerError: 'already_logged_in',
+it.each([
+  { sent: 'already_signed_in' as const, reason: 'already_signed_in' },
+  { sent: 'access_denied' as const, reason: 'access_denied' },
+  { sent: 'other' as const, reason: 'other' },
+  { sent: undefined, reason: 'other' },
+])('rejects a refused sign-in of reason $sent with $reason', async ({ sent, reason }) => {
+  const { client } = makeClient({
+    type: 'error',
+    ...(sent === undefined ? {} : { reason: sent }),
   });
+
+  await expect(client.signIn()).rejects.toMatchObject({ code: 'authorization_failed', reason });
 });

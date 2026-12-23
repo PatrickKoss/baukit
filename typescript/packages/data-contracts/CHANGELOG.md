@@ -4,7 +4,7 @@
 
 ### Added
 
-- The transaction contract suite in `@baukit/data-contracts/vitest` has four new cases for writes that run at once and for a context used after its transaction ended.
+- The transaction contract suite in `@baukit/data-contracts/vitest` has seven new cases: writes that run at once, a context used after its transaction ended, calls from outside the callback, and calls on the store after a failed transaction.
 
 ## 0.51.4
 

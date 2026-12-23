@@ -174,7 +174,7 @@ crates and packages your product uses.
     - Add `SIGN_IN_QUERY` and `parseSignInReturn` to `web/src/routes.ts`. Name each query parameter that a page needs
       to open, or it is gone after the sign-in and nothing fails. Name none that is a secret, because
       `sessionStorage` holds it until the sign-in ends. Delete `parseAppRoute` if nothing else uses it.
-    - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn(route)` instead.
+    - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn({ returnTo: route })` instead.
 20. Products in a suite with a web build: a person who comes back to `/suite/linked` signed out has to connect the app
     again after the sign-in, because the one-time code no longer goes into `sessionStorage`. Check that your text for
     `suite_code_invalid` asks for that. Leave `/suite/linked` without an entry in `SIGN_IN_QUERY`. If you list
@@ -182,8 +182,9 @@ crates and packages your product uses.
     `SuiteLinkedMachine` itself passes `platform`.
 21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
     a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
-    storage adapter of your own has to pass the four new cases of the transaction contract suite in
-    `@baukit/data-contracts/vitest`.
+    storage adapter of your own has to pass the new cases of the transaction contract suite in
+    `@baukit/data-contracts/vitest`. A fake of `ExpoSqliteDatabase` that you wrote for tests needs
+    `isInTransactionAsync()`.
 22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
     `KeyboardAwareView`, and spread `keyboardAwareScrollProps` onto that `ScrollView`. Both come from
     `@baukit/a11y-core/native`. Remove your own `KeyboardAvoidingView` or keyboard padding there. Each `Modal` needs its
@@ -248,13 +249,50 @@ crates and packages your product uses.
       [Compliance](../guide/compliance.md#whether-a-report-is-linked-to-a-person) lists the facts for each answer.
     - Run `baukit compliance render` and commit `mobile/privacy-manifest.json`. Update the privacy answers in App
       Store Connect and the Data safety form in the Play Console, which now name crash logs and diagnostics.
-31. Web apps: copy the template-owned `properties.ts`, `dialogs.ts` and `dialogs.test.ts` from `web/e2e/explore/`, also when
-    you took `properties.ts` for 0.51.4. In `web/e2e/qa.config.ts` add the type `QaDialogException` and the
+31. Web apps: copy the template-owned `properties.ts`, `dialogs.ts`, `dialogs.test.ts`, `vite.config.ts` and
+    `vite.config.test.ts` from `web/e2e/explore/`, also when you took some of them for 0.51.4. An app whose
+    `web/vite.config.ts` exports a function no longer needs its own version of the explore config. In `web/e2e/qa.config.ts` add the type `QaDialogException` and the
     optional field `dialogsThatStayOpen` of `QaConfig` from a fresh render, or the type check of `web/e2e` fails. The
     file is yours, so no check compares it.
     - List each dialog that stays open on Escape on purpose, with its `data-testid` or accessible name and a reason.
       [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) has the rules.
     - If your `spec.ts` exports the properties by name instead of `*`, add `listedDialogsHaveAButton`.
+32. Backend products: run `baukit generate dockerfile`. A plain `docker build` of a second checkout could put the
+    program of the first one into the image, because both share a Cargo target cache and Cargo compares only file
+    times. Builds through `scripts/docker.sh` were safe. The cache has a new name, so the next image build compiles
+    everything once. `docker buildx prune` removes the old cache.
+33. If your product queued its recurring slots itself before it uses `WorkerRunner::with_recurring`, pass the
+    text in front of the slot identifier in your old idempotency keys to `RecurringJob::with_key_prefix`.
+    Otherwise each slot that is already queued runs a second time after the deploy.
+34. Web and mobile apps with sign-in: the sign-in screen says why the provider refused, for example because a signed-in
+    person opened the registration form, and offers to go on or to sign out first.
+    - Web: copy `sign-in-refusal.ts`, `sign-in-choice.tsx` and `sign-in-refusal.test.tsx` into `web/src/`, and merge
+      `App.tsx`, `auth-session.ts`, `sign-in-return.ts` and `identity-panel.tsx`. `signIn` takes
+      `{ entry, returnTo }` now, so write `signIn({ returnTo: route })` for `signIn(route)`.
+    - Mobile: copy `sign-in-refusal.ts`, `sign-in-choice.tsx` and `sign-in-refusal.test.tsx` into `mobile/src/`, and
+      merge `auth.ts` and `app/(auth)/sign-in.tsx`. `signIn` takes the entry as its second argument.
+    - With Clerk or WorkOS, or with an Expo web build, also merge the files in `src/sign-in/`.
+    - Copy the texts `createAccount` and `signInRefusal` from both languages of `src/settings/copy.ts`.
+    - Add `SIGN_IN` to `src/product.ts` of each app. If your realm allows registration, set its `openRegistration` to
+      `true`, and set `open_registration = true` under `[auth]` in `baukit.toml`. The screens then offer "Create account".
+      Keep it `false` with Clerk or WorkOS.
+    - If your realm asks people to confirm their e-mail address, the link in the mail may open a new tab. That tab
+      now shows the sign-in screen when it has no session, and the first tab signs in on its own. Delete code of
+      your own that waits for the other tab or that reads the text of `authorization_failed`.
+35. Sign-in with Keycloak: copy `accessibility.js` in `keycloak/themes/baukit-accessible/login/resources/js/` and
+    `theme.properties` in `keycloak/themes/baukit-accessible/login/`, also in every other place that holds a copy of
+    the theme. From `scripts/`, copy `test-keycloak-theme-patches.sh`, `keycloak-theme.browser.mjs` and
+    `tests/keycloak_accessibility.test.mjs`. If your own theme styles the message under an empty field through
+    `[data-baukit-client-error]`, delete those rules: the message now has the classes of Keycloak's errors. In your
+    stylesheet leave at least 7 px between a field and `.pf-v5-c-form__helper-text`, or a focus ring of 3 px with an
+    offset of 3 px cuts through the text. If your theme draws such a ring outside the fields, also add
+    `.pf-v5-c-form-control:focus-within { z-index: 1; }`, or the "Show" button covers its right edge. Delete a rule of
+    your own that adds the gap above "Try another way", and your changed copy of `test-keycloak-theme-patches.sh` if a
+    second service with a fixed host port was its reason.
+36. Web apps with `@baukit/data-contracts-dexie`: search your code for `withTransaction`. Inside the callback use only
+    the context, call it from the callback itself and await each call. A call on the store in there does not join the
+    transaction. The browser then commits what the callback wrote so far, and `withTransaction` rejects. A context call
+    from an event handler, a timer or after the callback ended rejects with `storage_closed`.
 
 ## Upgrading to 0.51.4
 
@@ -490,7 +528,10 @@ Work through the parts in order. The numbers run through all of them.
     `0027_platform.sql`. The fresh render calls that one `0028_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
-    are already stuck. Then list the ones that need work:
+    are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for
+    `ErasureService::erase`, which writes both in one transaction. If your code creates the job later than the
+    operation, leave the last `UPDATE` out of your copy, or it marks deletions that are under way as failed. Then
+    list the ones that need work:
 
     ```sql
     SELECT operation.id, job.id AS job_id

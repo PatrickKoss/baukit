@@ -145,15 +145,30 @@ describe('createExpoBrowserFlow', () => {
   });
 
   it.each([
-    { sent: 'access_denied', kept: 'access_denied' },
-    { sent: 'bad"code', kept: undefined },
-    { sent: undefined, kept: undefined },
-  ])('keeps the provider error $sent as $kept', async ({ sent, kept }) => {
-    promptResults.push({ type: 'error', params: sent === undefined ? {} : { error: sent } });
+    {
+      error: 'temporarily_unavailable',
+      error_description: 'authentication_expired',
+      reason: 'already_signed_in',
+    },
+    { error: 'temporarily_unavailable', error_description: 'maintenance', reason: 'other' },
+    { error: 'access_denied', reason: 'access_denied' },
+    { error: 'server_error', reason: 'other' },
+  ])('reports $error with $error_description as $reason', async ({ reason, ...params }) => {
+    promptResults.push({ type: 'error', params: { ...params, state: DEFAULT_STATE } });
 
-    const result = await createExpoBrowserFlow().authorize(request);
+    await expect(createExpoBrowserFlow().authorize(request)).resolves.toEqual({
+      type: 'error',
+      reason,
+    });
+  });
 
-    expect(result).toEqual(kept === undefined ? { type: 'error' } : { type: 'error', error: kept });
+  it('gives no reason of the provider for the answer to another sign-in', async () => {
+    promptResults.push({ type: 'error', params: { error: 'access_denied', state: 'foreign' } });
+
+    await expect(createExpoBrowserFlow().authorize(request)).resolves.toEqual({
+      type: 'error',
+      reason: 'other',
+    });
   });
 
   it('prefixes the decoration to a random nonce', async () => {

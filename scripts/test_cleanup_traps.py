@@ -23,23 +23,40 @@ SUITE_FEATURES = ROOT / "scripts/check-suite-features.sh"
 COMMAND_FAILED = 7
 CLEANUP_FAILED = 9
 KEYCLOAK_VERSION_COUNT = 2
+NO_OTHER_SERVICE = """'{"services": {"keycloak": {"ports": [{"target": 8080}]}}}'"""
+MAIL_SERVICES = """'{"services": {
+  "keycloak": {"depends_on": {"mail": {}}, "ports": [{"target": 8080}]},
+  "mail": {"ports": [{"target": 8025, "published": "8025"}]}}}'"""
 SIGTERM_EXIT_CODE = 128 + signal.SIGTERM
 FAKE_DOCKER = f"""#!/bin/sh
 case "$*" in
+  *" config "*) echo {NO_OTHER_SERVICE} ;;
   *" down "*) exit {CLEANUP_FAILED} ;;
   *" up "* | *" exec "*) exit {COMMAND_FAILED} ;;
 esac
 """
 THEME_DOCKER = """#!/bin/sh
+start_mail() {
+  override=$5
+  [ -n "$MAIL_PORT" ] || return 0
+  ! grep -A1 '"mail":' "$override" | grep -q 'ports: !reset \\[\\]' || return 0
+  mkdir "$MAIL_PORT" 2> /dev/null && return
+  echo 'Bind for 0.0.0.0:8025 failed: port is already allocated' >&2
+  exit 1
+}
 case "$1" in
   inspect) printf '[{"Mounts":[{"Destination":"/opt/keycloak/themes","RW":false}]}]\\n' ;;
   compose)
     case "$*" in
+      *" config "*) echo SERVICES ;;
+      *" up "*) start_mail "$@" ;;
       *" port "*) printf '127.0.0.1:32001\\n' ;;
     esac
     ;;
 esac
 """
+THEME_DOCKER_ALONE = THEME_DOCKER.replace("SERVICES", NO_OTHER_SERVICE)
+THEME_DOCKER_WITH_MAIL = THEME_DOCKER.replace("SERVICES", MAIL_SERVICES)
 FAKE_CARGO = f"""#!/bin/sh
 case "$1" in clean) exit {CLEANUP_FAILED} ;; esac
 """
@@ -86,7 +103,7 @@ class CleanupTrapTest(unittest.TestCase):
 
     def test_the_keycloak_theme_test_runs_in_a_background_process_group_with_a_tty(self) -> None:
         copy = shutil.copy(THEME_TEST, self.root / "scripts")
-        self.program(self.programs / "docker", THEME_DOCKER)
+        self.program(self.programs / "docker", THEME_DOCKER_ALONE)
         self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
         master_fd, slave_fd = pty.openpty()
         self.addCleanup(os.close, master_fd)
@@ -137,7 +154,7 @@ raise SystemExit(proc.returncode)
         self.assertEqual(list(self.temporary.iterdir()), [], run.stderr)
 
     def test_the_keycloak_theme_test_starts_its_browser_through_the_named_runner(self) -> None:
-        self.program(self.programs / "docker", THEME_DOCKER)
+        self.program(self.programs / "docker", THEME_DOCKER_ALONE)
         self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
         runner = self.programs / "runner"
         calls = self.root / "calls"
@@ -154,6 +171,20 @@ raise SystemExit(proc.returncode)
             [f"http://127.0.0.1:32001 {browser}"] * KEYCLOAK_VERSION_COUNT,
         )
 
+    def test_both_keycloaks_start_beside_a_service_with_a_fixed_host_port(self) -> None:
+        self.program(self.programs / "docker", THEME_DOCKER_WITH_MAIL)
+        self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
+        kept = self.root / "kept"
+        environment = {
+            "MAIL_PORT": str(self.root / "port-8025"),
+            "KEYCLOAK_KEEP_26_8_4_INFO": str(kept),
+            "KEYCLOAK_BROWSER_RUNNER": "",
+        }
+        with mock.patch.dict(os.environ, environment):
+            run = self.run_script("sh", THEME_TEST)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('  "mail":\n    ports: !reset []\n', Path(f"{kept}.compose.yaml").read_text())
+
     def test_the_keycloak_theme_test_kills_child_process_groups_on_sigterm(self) -> None:
         copy = shutil.copy(THEME_TEST, self.root / "scripts")
         pid_file = self.root / "grandchild.pid"
@@ -161,6 +192,7 @@ raise SystemExit(proc.returncode)
             self.programs / "docker",
             f"""#!/bin/sh
 case "$*" in
+  *" config "*) echo {NO_OTHER_SERVICE} ;;
   *" up "*)
     sleep 30 &
     echo $! >> "{pid_file}"

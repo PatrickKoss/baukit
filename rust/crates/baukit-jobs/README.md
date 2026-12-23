@@ -287,7 +287,9 @@ not parse cron expressions or run a scheduler.
 
 `RecurringJob::new(job_type, interval, max_attempts)` fixes that row shape:
 payload `{"slot": <slot start>}`, `run_after` at the slot start and the slot
-identifier as idempotency key. `job_for(slot)` builds a slot's row and
+identifier as idempotency key. `with_key_prefix("feed.refresh:")` puts a prefix
+in front of that key, for a type whose slots you queued by hand under such keys
+before. `job_for(slot)` builds a slot's row and
 `next_job(job, now)` the row the handler enqueues on success. Register it with
 `WorkerRunner::with_recurring`: when a slot fails for good, the runner enqueues
 the next slot itself, so one bad day does not stop the chain. Every

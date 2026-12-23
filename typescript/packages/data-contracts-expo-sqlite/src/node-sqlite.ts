@@ -69,6 +69,11 @@ export class NodeSqliteConnection {
     return statement.all(named, ...positional).map((row) => copyRow(row) as T);
   }
 
+  public async isInTransactionAsync(): Promise<boolean> {
+    await nextTurn();
+    return this.connection.isTransaction;
+  }
+
   private prepare(source: string, params: readonly unknown[]): PreparedCall {
     const statement = this.connection.prepare(source);
     const normalized = normalizeParams(params);

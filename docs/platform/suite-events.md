@@ -47,6 +47,10 @@ UUIDv5 under `SUITE_EVENT_NAMESPACE`, using `{type}:{natural_key}`. A product's
 live and replay builders must use the same natural key, time precision and
 payload. PostgreSQL stores timestamps at microsecond precision.
 
+The ID does not contain the account or the source app. Two links can therefore send the same ID for different
+events. A receiver with a table of its own uses the link ID and the event ID together as the key, as the baukit
+inbox does.
+
 Delivery sends these headers over the exact stored envelope bytes:
 
 | Header | Value |

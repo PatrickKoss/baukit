@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- The sign-in screen says why the provider refused a sign-in, and offers to go on with the signed-in account or to sign out first. It offers "Create account" when the registration is open.
+
 ### Fixed
 
 - A signed-in person who starts the app without network, or while the server fails, gets their local data. A token refresh no longer hides it, and a late 401 or 403 from `/me` closes it.

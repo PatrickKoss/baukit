@@ -21,7 +21,7 @@ const TEMPLATE_OWNED: &[&str] = &[
     "web/scripts/**",
     "mobile/scripts/**",
     // The `make ui-explore` checks; product properties go in `web/e2e/explore/spec.ts`.
-    "web/e2e/explore/{dialogs,dialogs.test,properties,stubs,stubs.test,texts,vite.config}.ts",
+    "web/e2e/explore/{dialogs,dialogs.test,properties,stubs,stubs.test,texts,vite.config,vite.config.test}.ts",
     // The web image's nginx config and entrypoint; products add `web/nginx/product.d/` files.
     "web/nginx/*.conf",
     "web/nginx/*.sh",

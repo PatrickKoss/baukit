@@ -2,10 +2,11 @@ import type { ReactElement } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { appearanceStateDecoration } from '@baukit/auth-native';
 
-import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
 import { productScreenStyles } from '../../src/screen-styles';
+import { SignInChoice } from '../../src/sign-in-choice';
 import { useTheme } from '../../src/theme';
 
 import { PRODUCT_NAME } from '../../src/product';
@@ -27,7 +28,7 @@ export default function SignInScreen(): ReactElement {
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Sign in</Text>
-          {auth.signInStopped === true ? (
+          {auth.signInStopped === true && auth.signInRefusal === undefined ? (
             <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
               {t('signInStopped')}
             </Text>
@@ -43,15 +44,16 @@ export default function SignInScreen(): ReactElement {
               {t('finishingSignIn')}
             </Text>
           ) : null}
-          <ActionButton
-            disabled={!auth.ready}
-            label={auth.ready ? `Sign in with ${auth.providerLabel}` : 'Preparing sign in...'}
-{% if context.pwa and not context.web %}            onPress={() => {
-              rememberSignInReturn(readReturnTo());
-              void auth.signIn(mode);
+          <SignInChoice
+            auth={auth}
+            onSignIn={(entry) => {
+{% if context.pwa and not context.web %}              rememberSignInReturn(readReturnTo());
+{% endif %}              void auth.signIn(mode, entry);
             }}
-{% else %}            onPress={() => void auth.signIn(mode)}
-{% endif %}          />
+            onSignOutAndRestart={({ signOutAndRestart }) => {
+              void signOutAndRestart({ stateDecoration: appearanceStateDecoration({ mode }) });
+            }}
+          />
         </View>
       </ScrollView>
     </View>

@@ -214,6 +214,9 @@ Users still sign in again in these cases:
 - The network between the API and PostgreSQL drops several idle connections without a reset, and the pool
   hands them out one after the other. The owner needs a second for each.
 - A failover to an asynchronous replica loses the reservation or the stored token.
+- The clock of the database server jumps forward while a request waits, by more than the request is old. The
+  session then takes its cookie for a stolen one and ends. Let the time service slew the clock (`makestep` of
+  chrony only for the first updates), so that it never jumps while the database runs.
 
 When the network drops connections in the middle of a transaction, or while they wait for the session's
 lock, the session is blocked for at most 30 seconds. With an IdP request timeout above 22 seconds it is that

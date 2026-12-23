@@ -1,6 +1,12 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, mergeConfig, type Plugin } from 'vite';
+import {
+  defineConfig,
+  mergeConfig,
+  type Plugin,
+  type UserConfigExport,
+  type UserConfigFnPromise,
+} from 'vite';
 
 import base from '../../vite.config.ts';
 import { EXPLORE_STUBS, findStub, isApiCall, MISSING_STUB_STATUS } from './stubs.ts';
@@ -31,4 +37,12 @@ const apiStubs: Plugin = {
   },
 };
 
-export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
+/** Adds the stubs to the build config of the app, which is an object or a function. */
+export function withApiStubs(app: UserConfigExport): UserConfigFnPromise {
+  return async (env) => {
+    const config = await (typeof app === 'function' ? app(env) : app);
+    return mergeConfig(config, { plugins: [apiStubs] });
+  };
+}
+
+export default defineConfig(withApiStubs(base));

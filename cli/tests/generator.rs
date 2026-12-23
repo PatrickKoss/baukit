@@ -3128,10 +3128,15 @@ fn typescript_source_is_independent_of_product_name_length() -> anyhow::Result<(
                     .expect("frontend product constants must be generated");
                 let product = String::from_utf8(product)?;
                 let expected = format!("export const PRODUCT_NAME = '{name}';\n");
+                assert!(product.starts_with(&expected), "{product}");
+                assert_eq!(
+                    product.contains("SIGN_IN = { openRegistration: false };"),
+                    auth.is_some(),
+                    "{product}"
+                );
                 if flavor == "web" {
-                    assert_eq!(product, expected);
+                    assert!(!product[expected.len()..].contains(name), "{product}");
                 } else {
-                    assert!(product.starts_with(&expected), "{product}");
                     assert!(
                         product.contains(&format!("MOBILE_OIDC_CLIENT_ID = '{name}-mobile';")),
                         "{product}"

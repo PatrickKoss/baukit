@@ -1,6 +1,7 @@
 import { type MaybePromise, StorageError } from '@baukit/data-contracts';
 
 import type { SQLiteConnection, StatementScope } from './statements.js';
+import type { TransactionConnection } from './transaction-connection.js';
 
 /**
  * Statements on an open transaction's connection. A nested scope passes its enclosing one, which
@@ -11,7 +12,7 @@ export class TransactionScope implements StatementScope {
   private readonly running = new Set<Promise<unknown>>();
 
   public constructor(
-    private readonly connection: SQLiteConnection,
+    private readonly connection: TransactionConnection,
     private readonly enclosing?: TransactionScope,
   ) {}
 
@@ -25,7 +26,7 @@ export class TransactionScope implements StatementScope {
   public run<TResult>(
     statement: (connection: SQLiteConnection) => Promise<TResult>,
   ): Promise<TResult> {
-    const result = statement(this.connection);
+    const result = this.connection.run(statement);
     this.track(result);
     return result;
   }
@@ -37,7 +38,8 @@ export class TransactionScope implements StatementScope {
   /**
    * Runs the transaction callback, then refuses new statements and waits for the running ones, so
    * the caller can commit or roll back. Rejects with the callback's error, or with the error of a
-   * statement that failed after the callback resolved.
+   * statement that failed after the callback resolved. The failure with which SQLite rolled the
+   * transaction back by itself comes before both.
    */
   public async complete<TResult>(work: () => MaybePromise<TResult>): Promise<TResult> {
     let result: TResult;
@@ -46,10 +48,12 @@ export class TransactionScope implements StatementScope {
     } catch (cause) {
       this.active = false;
       await this.settled();
+      this.connection.throwLoss();
       throw cause;
     }
     this.active = false;
     const [failure] = await this.settled();
+    this.connection.throwLoss();
     if (failure !== undefined) {
       throw failure.reason;
     }

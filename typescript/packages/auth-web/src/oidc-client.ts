@@ -1,11 +1,16 @@
 import { retryableOnce } from '@baukit/async';
-import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
 import {
-  authorizationPrompt,
-  decoratedAuthorizationState,
-  type LoginOptions,
-} from './login-options.js';
-import { OidcError, oauthErrorCode } from './oidc-errors.js';
+  demandAuthentication,
+  repeatedDemand,
+  type AuthorizationDemand,
+} from './authorization-demand.js';
+import { authorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
+import { isSilentRefusal } from './silent-refusal.js';
+import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
+import { FreshLogin } from './fresh-login.js';
+import { decoratedAuthorizationState, type LoginOptions } from './login-options.js';
+import { readTransaction, type LoginTransaction } from './login-transaction.js';
+import { OidcError } from './oidc-errors.js';
 import {
   base64UrlEncode,
   buildAuthorizationUrl,
@@ -15,7 +20,7 @@ import {
   requiredText,
   requiredUrl,
 } from './oidc-helpers.js';
-import { discoverProvider, readTransaction } from './oidc-validation.js';
+import { discoverProvider } from './oidc-validation.js';
 
 export interface OidcClientConfig {
   readonly issuer: string;
@@ -80,7 +85,10 @@ export class OidcClient {
   private readonly config: NormalizedConfig;
   private readonly environment: OidcClientEnvironment;
   private readonly transactionStorageKey: string;
-  private readonly forceLoginStorageKey: string;
+  private readonly repeatedStorageKey: string;
+  private readonly answeredElsewhereStorageKey: string;
+  private readonly freshLogin: FreshLogin;
+  private repeatable: LoginTransaction | undefined;
   private readonly metadata = retryableOnce(() =>
     discoverProvider(this.config.issuer, this.environment.fetch),
   );
@@ -93,7 +101,12 @@ export class OidcClient {
     this.environment = environment;
     this.storageKeyPrefix = this.config.storageKeyPrefix;
     this.transactionStorageKey = `${this.storageKeyPrefix}:transaction`;
-    this.forceLoginStorageKey = `${this.storageKeyPrefix}:force-login`;
+    this.repeatedStorageKey = `${this.storageKeyPrefix}:sign-in-repeated`;
+    this.answeredElsewhereStorageKey = `${this.storageKeyPrefix}:sign-in-answered-elsewhere`;
+    this.freshLogin = new FreshLogin(
+      environment.localStorage,
+      `${this.storageKeyPrefix}:force-login`,
+    );
   }
 
   public discover(): Promise<OidcProviderMetadata> {
@@ -101,7 +114,47 @@ export class OidcClient {
   }
 
   /** Stores the PKCE transaction in sessionStorage and navigates to the provider. */
-  public async login(options: LoginOptions = {}): Promise<void> {
+  public login(options: LoginOptions = {}): Promise<void> {
+    if (options.entry === 'register') return this.start(options, { prompt: 'create' });
+    const isAnsweredElsewhere =
+      this.environment.sessionStorage.getItem(this.answeredElsewhereStorageKey) !== null;
+    return this.start(options, this.freshLogin.demand(this.environment.now(), isAnsweredElsewhere));
+  }
+
+  /**
+   * Starts the sign-in again that `completeCallback()` just rejected with `already_signed_in`, and
+   * resolves `true` when the page is leaving. It resolves `false` when nothing may start again: after
+   * any other answer, and when this tab already did it since its last sign-in.
+   *
+   * The new request asks for no password that the person entered since the first one. A registration
+   * asks without a page of the provider. When the browser is signed in with an account from before,
+   * the next `completeCallback()` rejects with `already_signed_in`.
+   */
+  public async repeatLogin(): Promise<boolean> {
+    const transaction = this.repeatable;
+    this.repeatable = undefined;
+    if (transaction === undefined) return false;
+    const { options, startedAt } = transaction;
+    await this.start(
+      options,
+      repeatedDemand(
+        options.entry,
+        this.freshLogin.isRequired(),
+        startedAt,
+        this.environment.now(),
+      ),
+      () => {
+        this.environment.sessionStorage.setItem(this.repeatedStorageKey, '1');
+      },
+    );
+    return true;
+  }
+
+  private async start(
+    options: LoginOptions,
+    demand: AuthorizationDemand,
+    onLeave?: () => void,
+  ): Promise<void> {
     const metadata = await this.discover();
     const state = this.authorizationState(options);
     const verifier = randomUrlSafe(this.environment.crypto, 64);
@@ -110,20 +163,23 @@ export class OidcClient {
         await this.environment.crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
       ),
     );
+    const transaction: LoginTransaction = {
+      state,
+      verifier,
+      startedAt: this.environment.now(),
+      options,
+      isSilent: demand.prompt === 'none',
+    };
     this.environment.sessionStorage.setItem(
       this.transactionStorageKey,
-      JSON.stringify({ state, verifier }),
+      JSON.stringify(transaction),
     );
-    const authorizationUrl = buildAuthorizationUrl(
-      this.config,
-      metadata.authorizationEndpoint,
-      { state, challenge },
-      authorizationPrompt(
-        options.entry,
-        this.environment.localStorage.getItem(this.forceLoginStorageKey) !== null,
-      ),
-    );
-    this.environment.navigate(authorizationUrl.toString());
+    const authorizationUrl = buildAuthorizationUrl(this.config, metadata.authorizationEndpoint, {
+      state,
+      challenge,
+    });
+    onLeave?.();
+    this.environment.navigate(demandAuthentication(authorizationUrl, demand).toString());
   }
 
   private authorizationState(options: LoginOptions): string {
@@ -143,7 +199,9 @@ export class OidcClient {
 
   /**
    * Strips the callback parameters from the URL and checks state and issuer.
-   * Returns `undefined` when the current URL is not a callback on the configured redirect URI.
+   * Returns `undefined` when the current URL is not a callback on the configured redirect URI, and when
+   * this tab started no sign-in. Such an answer can be a link in a mail that finished the sign-in of
+   * another tab, or anybody's link, so its code is never used.
    */
   public completeCallback(): AuthorizationCallback | undefined {
     if (!this.hasCallback()) {
@@ -154,20 +212,25 @@ export class OidcClient {
     const returnedState = callback.searchParams.get('state');
     const returnedIssuer = callback.searchParams.get('iss');
     const providerError = callback.searchParams.get('error');
+    const description = callback.searchParams.get('error_description');
     this.environment.replaceUrl(withoutCallbackParameters(callback).toString());
 
     const transaction = readTransaction(
       this.environment.sessionStorage.getItem(this.transactionStorageKey),
     );
+    if (transaction === undefined) {
+      this.environment.sessionStorage.setItem(this.answeredElsewhereStorageKey, '1');
+      return undefined;
+    }
     this.clearTransaction();
-    if (returnedState === null || transaction?.state !== returnedState) {
+    if (returnedState === null || transaction.state !== returnedState) {
       throw new OidcError('callback_state_mismatch');
     }
     if (returnedIssuer !== null && normalizeIssuer(returnedIssuer) !== this.config.issuer) {
       throw new OidcError('issuer_mismatch');
     }
     if (providerError !== null) {
-      throw new OidcError('authorization_failed', { providerError: oauthErrorCode(providerError) });
+      throw this.refusal(transaction, providerError, description);
     }
     if (code === null) {
       throw new OidcError('callback_state_mismatch');
@@ -175,14 +238,35 @@ export class OidcClient {
     return { code, codeVerifier: transaction.verifier, redirectUri: this.config.redirectUri };
   }
 
+  private refusal(
+    transaction: LoginTransaction,
+    error: string,
+    description: string | null,
+  ): OidcError {
+    if (transaction.isSilent && isSilentRefusal(error)) {
+      return new OidcError('authorization_failed', { reason: 'already_signed_in' });
+    }
+    const reason = authorizationFailureReason(error, description);
+    const isRepeated = this.environment.sessionStorage.getItem(this.repeatedStorageKey) !== null;
+    if (reason === 'already_signed_in' && !isRepeated) this.repeatable = transaction;
+    return new OidcError('authorization_failed', { reason });
+  }
+
   /** Makes the next `login()` request `prompt=login`, surviving reloads. */
   public requireFreshLogin(): void {
-    this.environment.localStorage.setItem(this.forceLoginStorageKey, '1');
+    this.freshLogin.require(this.environment.now());
+    this.forgetAnswers();
   }
 
   /** Drops the fresh-login requirement after a successful sign-in. */
   public confirmFreshLogin(): void {
-    this.environment.localStorage.removeItem(this.forceLoginStorageKey);
+    this.freshLogin.confirm();
+    this.forgetAnswers();
+  }
+
+  private forgetAnswers(): void {
+    this.environment.sessionStorage.removeItem(this.repeatedStorageKey);
+    this.environment.sessionStorage.removeItem(this.answeredElsewhereStorageKey);
   }
 
   public clearTransaction(): void {
