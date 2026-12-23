@@ -38,7 +38,9 @@ export class ProviderSignOut {
       return true;
     }
     if (thenLogin === undefined) return false;
-    await this.oidc.login(thenLogin);
+    await (endIdpSession === 'always'
+      ? this.oidc.loginAfterSignOut(thenLogin)
+      : this.oidc.login(thenLogin));
     return true;
   }
 
@@ -48,6 +50,11 @@ export class ProviderSignOut {
     return returned !== null && this.announced()?.state === returned;
   }
 
+  /** Whether `resume()` opens the registration form. */
+  public opensRegistration(): boolean {
+    return this.hasReturned() && this.announced()?.login.entry === 'register';
+  }
+
   /** Starts the announced sign-in, once. */
   public async resume(): Promise<false> {
     const announced = this.announced();
@@ -55,7 +62,7 @@ export class ProviderSignOut {
     const address = new URL(this.environment.currentUrl());
     address.searchParams.delete('state');
     this.environment.replaceUrl(address.toString());
-    await this.oidc.login(announced?.login);
+    await this.oidc.loginAfterSignOut(announced?.login);
     return afterLeaving();
   }
 

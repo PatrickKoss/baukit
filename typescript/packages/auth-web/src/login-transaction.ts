@@ -11,6 +11,8 @@ export interface LoginTransaction {
   readonly options: LoginOptions;
   /** Whether the provider had to answer without showing a page. */
   readonly isSilent: boolean;
+  /** Whether it only asks if the browser is signed in at the provider, ahead of a registration. */
+  readonly isQuestion: boolean;
 }
 
 export function readLoginOptions(value: unknown): LoginOptions {
@@ -37,5 +39,6 @@ export function readTransaction(raw: string | null): LoginTransaction | undefine
     startedAt,
     options: readLoginOptions(value['options']),
     isSilent: value['isSilent'] === true,
+    isQuestion: value['isQuestion'] === true,
   };
 }

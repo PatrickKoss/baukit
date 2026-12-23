@@ -151,6 +151,8 @@ export interface ProductAuth {
   readonly ready: boolean;
   /** True while the web build finishes a sign-in, which can take over a minute. */
   readonly finishingSignIn?: boolean;
+  /** True while `finishingSignIn` is, when the page leaves for the registration form of the provider. */
+  readonly openingRegistration?: boolean;
   /** True after a sign-in of the web build stopped. The account from before stays signed in. */
   readonly signInStopped?: boolean;
   /** Why the provider refused the last sign-in, until the next one starts. */
@@ -205,6 +207,7 @@ interface ClientSessionState {
   readonly session: OidcSession | undefined;
   readonly ready: boolean;
   readonly finishingSignIn: boolean;
+  readonly openingRegistration: boolean;
   readonly notice: Notice;
   readonly setNotice: Dispatch<SetStateAction<Notice>>;
 }
@@ -223,6 +226,9 @@ function useClientSession(): ClientSessionState {
   const [session, setSession] = useState<OidcSession>();
   const [ready, setReady] = useState(false);
   const [hasCallback] = useState(() => authClient.hasCallback?.() === true);
+  const [opensRegistration] = useState(
+    () => hasCallback && authClient.opensRegistration?.() === true,
+  );
   const [notice, setNotice] = useState<Notice>({});
 
   useEffect(() => {
@@ -265,7 +271,14 @@ function useClientSession(): ClientSessionState {
     };
   }, []);
 
-  return { session, ready, finishingSignIn: hasCallback && !ready, notice, setNotice };
+  return {
+    session,
+    ready,
+    finishingSignIn: hasCallback && !ready,
+    openingRegistration: opensRegistration && !ready,
+    notice,
+    setNotice,
+  };
 }
 
 function useTokenRenewal(
@@ -302,7 +315,8 @@ async function signOutSubject(subject: string | undefined): Promise<SignOutOutco
 }
 
 function useAuthState(): ProductAuth {
-  const { session, ready, finishingSignIn, notice, setNotice } = useClientSession();
+  const { session, ready, finishingSignIn, openingRegistration, notice, setNotice } =
+    useClientSession();
   useTokenRenewal(session, setNotice);
 
   const startSignIn = useCallback(
@@ -365,6 +379,7 @@ function useAuthState(): ProductAuth {
     ...(session?.subject === undefined ? {} : { subject: session.subject }),
     ready,
     finishingSignIn,
+    openingRegistration,
     ...shownNotice,
     signInRefusal,
     sessionExpired: notice.sessionExpiredReason !== undefined,

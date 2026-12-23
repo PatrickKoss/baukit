@@ -41,7 +41,7 @@ export default function SignInScreen(): ReactElement {
           )}
           {auth.finishingSignIn === true ? (
             <Text accessibilityLiveRegion="polite" style={styles.muted}>
-              {t('finishingSignIn')}
+              {t(auth.openingRegistration === true ? 'openingRegistration' : 'finishingSignIn')}
             </Text>
           ) : null}
           <SignInChoice
