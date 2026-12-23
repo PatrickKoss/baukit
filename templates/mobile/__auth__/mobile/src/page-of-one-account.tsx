@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { useIsFocused, useRouter } from 'expo-router';
+import { pageOfOneRecord } from '@baukit/navigation/expo-router';
 
 import { useAuth } from './auth';
 import { useAccountGuard } from './next-account';
@@ -37,7 +38,18 @@ function PageOfOneAccount({ route, children }: PageProps): ReactElement | null {
   return isClosed ? null : <>{children}</>;
 }
 
-/** The `screenLayout` of the root layout. */
-export function pageOfOneAccount(props: PageProps): ReactElement {
+/**
+ * For a page of the root layout that keeps its state when its path changes, such as `setup/[step]`.
+ * It still closes the page when the session ends.
+ */
+export function flowOfOneAccount(props: PageProps): ReactElement {
   return <PageOfOneAccount {...props} />;
+}
+
+/**
+ * The `screenLayout` of the root layout. It also starts a page anew when its path names another
+ * record. The new page belongs to the account that opened it, not to the owner of the last one.
+ */
+export function pageOfOneAccount(props: PageProps): ReactElement {
+  return pageOfOneRecord({ ...props, children: flowOfOneAccount(props) });
 }

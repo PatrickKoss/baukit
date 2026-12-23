@@ -613,6 +613,10 @@ fn dedicated_postgres_product(parent: &Path) -> Result<(PathBuf, PathBuf)> {
         component.join("backup-credentials.enc.yaml"),
         "apiVersion: v1\nkind: Secret\nmetadata: {name: policy-app-postgres-backup}\nstringData: {ACCESS_KEY_ID: 'ENC[AES256_GCM,data:ciphertext]'}\nsops: {mac: 'ENC[AES256_GCM,data:ciphertext]'}\n",
     )?;
+    fs::write(
+        component.join("app-login.enc.yaml"),
+        "apiVersion: v1\nkind: Secret\nmetadata: {name: policy-app-postgres-login}\ntype: kubernetes.io/basic-auth\nstringData: {username: policy_app_app, password: 'ENC[AES256_GCM,data:ciphertext]', uri: 'ENC[AES256_GCM,data:ciphertext]'}\nsops: {mac: 'ENC[AES256_GCM,data:ciphertext]'}\n",
+    )?;
     Ok((product, component.join("postgres.yaml")))
 }
 

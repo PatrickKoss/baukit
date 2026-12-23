@@ -277,15 +277,17 @@ def run_connect_example(repository: Path, resource: str, token: str, item_name: 
     )
 
 
+def database_url(name: str, login: str) -> str:
+    return f"postgres://{login}:app@postgres:5432/{name.replace('-', '_')}"
+
+
 def backend_environment(
     name: str, prefix: str, internal_jwks: str, ports: FixturePorts
 ) -> dict[str, str]:
     environment = os.environ.copy()
     environment[f"{prefix}__HTTP__PORT"] = str(ports.api)
     environment[f"{prefix}__OPS__PORT"] = str(ports.ops)
-    environment[f"{prefix}__DATABASE__URL"] = (
-        f"postgres://app:app@postgres:5432/{name.replace('-', '_')}"
-    )
+    environment[f"{prefix}__DATABASE__URL"] = database_url(name, f"{name.replace('-', '_')}_app")
     environment[f"{prefix}__RATE_LIMIT__REDIS_URL"] = "redis://redis:6379/"
     environment[f"{prefix}__AUTH__JWKS_URI"] = internal_jwks
     environment[f"{prefix}__AUTH__AUTHORIZED_PARTIES"] = json.dumps([f"{name}-web"])
@@ -320,7 +322,9 @@ def run_backend(
     with tempfile.TemporaryFile(mode="w+") as output:
         try:
             run_process(
-                [str(fixture / "backend/target/debug/migrate")], env=environment, check=True
+                [str(fixture / "backend/target/debug/migrate")],
+                env={**environment, f"{prefix}__DATABASE__URL": database_url(name, "app")},
+                check=True,
             )
             environment.update(mcp_environment(prefix, issuer, internal_jwks, resource, ports.api))
             with ready_backend(fixture, environment, output, ports.ops):

@@ -494,6 +494,28 @@ With these grants a test passes although a migration forgot one. When the runtim
 its tables, create it with `PostgresAppRole::new(..)?.with_migration_grants_only()`. It then has only the rights
 that your migrations grant.
 
+Run the product under test with that login, not only the migrations, or a missing right shows up in production
+first:
+
+```rust,no_run
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+use baukit_test::{PostgresAppRole, PostgresMigrationOwner, PostgresTestOptions};
+
+let postgres = PostgresTestOptions::new()
+    .with_migrations("migrations")
+    .with_migration_owner(PostgresMigrationOwner::default())
+    .with_app_role(PostgresAppRole::new("shop_app", "app")?.with_migration_grants_only())
+    .start()
+    .await?;
+let product = sqlx::PgPool::connect(postgres.app_connection_url().expect("app role is set")).await?;
+# let _ = product;
+# Ok(())
+# }
+```
+
+Roles belong to the whole server. The fixture creates the role before the migrations run, and tests that start at the
+same time on one server share it. `owner_connection_url` is for `assert_subject_erased`, which reads every table.
+
 `create_database` gives one test its own database on a shared container, named
 `baukit_test_<uuid>`, with the same grants and migrations. `drop_database` drops it with
 `WITH (FORCE)` and reports errors; dropping the value without calling it runs the same statement on

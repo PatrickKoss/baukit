@@ -1787,9 +1787,9 @@ web/**/test-results
 web/**/reports
 web/**/.stryker-tmp
 
-=== 1431 .env.example
+=== 1444 .env.example
 # Backend runtime settings. Omitting hub settings selects free standalone entitlements.
-SNAPSHOT_APP__DATABASE__URL=postgres://app:app@localhost:5432/snapshot_app
+SNAPSHOT_APP__DATABASE__URL=postgres://snapshot_app_app:app@localhost:5432/snapshot_app
 SNAPSHOT_APP__PLATFORM__PRODUCT_ID=snapshot_app
 SNAPSHOT_APP__PLATFORM__STANDALONE_DEFAULT__TIER=free
 SNAPSHOT_APP__PLATFORM__STANDALONE_DEFAULT__FEATURES=[]
@@ -2043,10 +2043,11 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 3648 Makefile
+=== 3915 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check check-web lockfiles sim sim-long mutants mutants-diff ts-mutants models-inductive contract-breaking run run-worker migrate openapi openapi-client db-up db-down dev keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test keycloak-theme-browser-test
 
 BACKEND_MANIFEST := backend/Cargo.toml
+MIGRATE_DATABASE_URL ?= postgres://app:app@localhost:5432/snapshot_app
 PLAYWRIGHT_BROWSERS_PATH := $(abspath $(or $(PLAYWRIGHT_BROWSERS_PATH),$(or $(XDG_CACHE_HOME),$(HOME)/.cache)/ms-playwright))
 export PLAYWRIGHT_BROWSERS_PATH
 
@@ -2092,7 +2093,7 @@ run-worker: preflight
 
 
 migrate: preflight
-	$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin migrate
+	SNAPSHOT_APP__DATABASE__URL="$(MIGRATE_DATABASE_URL)" $(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p snapshot-app-bin --bin migrate
 
 openapi: preflight
 	sh scripts/openapi.sh
@@ -2101,7 +2102,8 @@ openapi-client:
 	sh scripts/openapi-client.sh
 
 db-up:
-	docker compose up -d postgres
+	docker compose up -d --wait postgres
+	docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d snapshot_app -f /docker-entrypoint-initdb.d/20-app-role.sql
 
 keycloak-policy:
 	python3 scripts/keycloak_policy.py --environment-class development
@@ -2570,7 +2572,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 2655 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2753 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -2601,6 +2603,7 @@ baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level", "main
 baukit-runtime.workspace = true
 baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
+baukit-trace = { workspace = true, optional = true }
 snapshot-app-api.workspace = true
 snapshot-app-domain.workspace = true
 snapshot-app-ports.workspace = true
@@ -2633,7 +2636,7 @@ tower.workspace = true
 [features]
 # Local trace runs only: `BAUKIT_TRACE_VALIDATION=1` in the compose trace
 # profile builds it, and the binary then refuses staging and production.
-trace-validation = ["baukit-telemetry/trace-validation", "baukit-sync/trace-validation", "baukit-jobs/trace-validation", "baukit-auth/trace-validation", "baukit-erasure/trace-validation", "baukit-suite/trace-validation"]
+trace-validation = ["dep:baukit-trace", "baukit-trace/postgres", "baukit-telemetry/trace-validation", "baukit-sync/trace-validation", "baukit-jobs/trace-validation", "baukit-auth/trace-validation", "baukit-erasure/trace-validation", "baukit-suite/trace-validation"]
 
 [[bin]]
 name = "api"
@@ -2660,7 +2663,7 @@ test = false
 name = "integration"
 path = "../../tests/main.rs"
 
-=== 1606 backend/crates/snapshot-app-bin/src/bin/migrate.rs
+=== 1710 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
     env,
     error::Error,
@@ -2703,6 +2706,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let migrator = sqlx::migrate::Migrator::new(migrations.clone()).await?;
     migrator.run(&pool).await?;
+    #[cfg(feature = "trace-validation")]
+    baukit_trace::database::create_events_table(&pool).await?;
     pool.close().await;
     writeln!(
         io::stdout().lock(),
@@ -4528,7 +4533,38 @@ WHERE operation.state = 'pending'
             AND lower(job.payload->>'operationId') = operation.id::text
     );
 
-=== 828 backend/migrations/0028_platform.sql
+=== 1505 backend/migrations/0031_app_role_grants.sql
+-- The api, the worker and the purges log in as a member of snapshot_app_app, or as that role. The
+-- login that runs the migrations owns the tables. A table of a later migration gets its rights
+-- from the default privileges.
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+DO $$ BEGIN
+    IF to_regrole('snapshot_app_app') IS NULL THEN
+        RAISE EXCEPTION 'role snapshot_app_app is missing: run `make db-up` for the compose database, or create the role on the server before you run the migrations again'
+            USING ERRCODE = 'undefined_object';
+    END IF;
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO snapshot_app_app', current_database());
+END $$;
+
+GRANT USAGE ON SCHEMA public TO snapshot_app_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO snapshot_app_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO snapshot_app_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO snapshot_app_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+    GRANT USAGE, SELECT ON SEQUENCES TO snapshot_app_app;
+
+REVOKE ALL ON _sqlx_migrations FROM snapshot_app_app;
+
+-- The audit purge clears expired payloads and deletes old rows. Nothing else changes an entry.
+REVOKE UPDATE ON baukit_audit_entries FROM snapshot_app_app;
+GRANT UPDATE (payload) ON baukit_audit_entries TO snapshot_app_app;
+REVOKE DELETE ON baukit_audit_heads FROM snapshot_app_app;
+REVOKE UPDATE ON consent_records FROM snapshot_app_app;
+
+=== 828 backend/migrations/0032_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -4551,16 +4587,129 @@ CREATE TABLE platform_entitlement_cache (
     PRIMARY KEY (subject, product_id)
 );
 
-=== 1599 backend/tests/browser_session_erasure.rs
+=== 3712 backend/tests/app_role.rs
+//! What the login of the API and the worker may do in the database, and what it may not.
+
 use std::{error::Error, path::PathBuf};
+
+use baukit_test::{PostgresMigrationOwner, PostgresTestOptions};
+use sqlx::{PgPool, postgres::PgListener};
+
+use crate::support::database::{self, APP_ROLE};
+
+const INSUFFICIENT_PRIVILEGE: &str = "42501";
+const REFUSED: &[&str] = &[
+    "CREATE TABLE extra (id bigint)",
+    "CREATE SCHEMA extra",
+    "ALTER TABLE items ADD COLUMN extra text",
+    "DROP TABLE items",
+    "TRUNCATE items",
+    "SET ROLE app",
+    "SELECT count(*) FROM _sqlx_migrations",
+    "DELETE FROM _sqlx_migrations",
+    "UPDATE baukit_audit_entries SET event_type = 'login'",
+    "DELETE FROM baukit_audit_heads",
+    "UPDATE consent_records SET decision = 'granted'",
+];
+
+async fn refusal(pool: &PgPool, statement: &'static str) -> Result<Option<String>, sqlx::Error> {
+    match sqlx::raw_sql(statement).execute(pool).await {
+        Ok(_) => Ok(None),
+        Err(sqlx::Error::Database(error)) => Ok(error.code().map(|code| code.into_owned())),
+        Err(error) => Err(error),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn the_app_role_reads_and_writes_rows_but_owns_nothing() -> Result<(), Box<dyn Error>> {
+    let (_fixture, pool) = database::start().await?;
+
+    for statement in REFUSED {
+        assert_eq!(
+            refusal(&pool, statement).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "{statement}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_table_of_a_later_migration_needs_no_grant_of_its_own() -> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = database::start().await?;
+    let owner = database::owner_pool(&fixture).await?;
+    sqlx::raw_sql("CREATE TABLE later (id bigserial PRIMARY KEY, name text NOT NULL)")
+        .execute(&owner)
+        .await?;
+
+    for statement in [
+        "INSERT INTO later (name) VALUES ('first')",
+        "UPDATE later SET name = 'second'",
+        "DELETE FROM later WHERE name = 'second'",
+    ] {
+        let changed = sqlx::query(statement).execute(&pool).await?.rows_affected();
+        assert_eq!(changed, 1, "{statement}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn the_app_role_listens_for_notifications() -> Result<(), Box<dyn Error>> {
+    let (_fixture, pool) = database::start().await?;
+    let mut listener = PgListener::connect_with(&pool).await?;
+    listener.listen("app_role").await?;
+
+    sqlx::query("SELECT pg_notify('app_role', 'sent')")
+        .execute(&pool)
+        .await?;
+
+    assert_eq!(listener.recv().await?.payload(), "sent");
+    Ok(())
+}
+
+/// Roles belong to the server, so a shared server may already have this one.
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; starts a server without the app role"]
+async fn the_migrations_name_the_missing_role_and_its_repair() -> Result<(), Box<dyn Error>> {
+    let error = PostgresTestOptions::new()
+        .with_own_container()
+        .with_migration_owner(PostgresMigrationOwner::default())
+        .with_migrations(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations"))
+        .start()
+        .await
+        .err()
+        .ok_or("the migrations ran without the app role")?;
+
+    let mut messages = vec![error.to_string()];
+    let mut source = error.source();
+    while let Some(cause) = source {
+        messages.push(cause.to_string());
+        source = cause.source();
+    }
+    let text = messages.join(": ");
+    assert!(
+        text.contains(&format!("role {APP_ROLE} is missing")),
+        "{text}"
+    );
+    assert!(text.contains("make db-up"), "{text}");
+    Ok(())
+}
+
+=== 1236 backend/tests/browser_session_erasure.rs
+use std::error::Error;
 
 use baukit_erasure::ProductErasure as _;
 use jiff::{SignedDuration, Timestamp};
-use sqlx::PgPool;
 
 use snapshot_app_postgres::PostgresProfileErasure;
 
-use crate::support::browser_sessions::{insert_data_key, insert_session};
+use crate::support::{
+    browser_sessions::{insert_data_key, insert_session},
+    database,
+};
 
 const ERASED: &str = "erased-subject";
 const KEPT: &str = "kept-subject";
@@ -4569,16 +4718,7 @@ const KEPT: &str = "kept-subject";
 #[ignore = "requires Docker PostgreSQL"]
 async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
 -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let container = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(),
-    )
-    .await?;
-    let owner_url = container
-        .owner_connection_url()
-        .ok_or("missing owner URL")?;
-    let pool = PgPool::connect(owner_url).await?;
+    let (_container, pool) = database::start().await?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
     insert_data_key(&pool).await?;
     insert_session(&pool, ERASED, expires_at).await?;
@@ -5343,10 +5483,11 @@ async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
     Ok(())
 }
 
-=== 702 backend/tests/main.rs
+=== 741 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod adapter_vs_fake;
+mod app_role;
 mod auth_conformance;
 mod browser_session_erasure;
 mod composed;
@@ -5369,6 +5510,7 @@ mod profile_erasure;
 mod provider_config;
 mod replay;
 mod requeue_mount;
+mod signed_in_processes;
 mod simulation;
 mod subject_erasure;
 mod support;
@@ -5509,7 +5651,7 @@ Empty sections change the same as in local, except:
 + database.idle_timeout = 600s
 + refuses to start: database.url: must be set outside local
 
-=== 3701 backend/tests/subject_erasure.rs
+=== 3777 backend/tests/subject_erasure.rs
 //! Seeds one account in every table the data inventory erases, deletes the account, and searches
 //! every column of the database for its subject and ids. A product that adds such a table adds a
 //! row to `seed`.
@@ -5525,7 +5667,7 @@ use baukit_test::{SeededSubject, assert_subject_erased};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::support::{browser_sessions, erasure};
+use crate::support::{browser_sessions, database, erasure};
 
 use snapshot_app_bin::{audit_events, consent_store};
 use snapshot_app_domain::Item;
@@ -5553,8 +5695,9 @@ async fn no_column_holds_the_subject_after_the_account_is_erased() -> Result<(),
         .with_audit_events(audit_events(pool.clone())?);
     let product = PostgresProfileErasure::default();
 
+    let owner = database::owner_pool(&fixture.container).await?;
     let kept = assert_subject_erased(
-        &pool,
+        &owner,
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../data-inventory.toml"),
         SeededSubject {
             subject: SUBJECT,
@@ -5650,8 +5793,55 @@ pub async fn insert_session(
     Ok(())
 }
 
-=== 1999 backend/tests/support/erasure.rs
-use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
+=== 1691 backend/tests/support/database.rs
+//! PostgreSQL as the product runs it. The owner runs the migrations, and the code under test logs
+//! in with the role of the API and the worker, which has only the rights the migrations grant.
+
+use baukit_test::{
+    PostgresAppRole, PostgresMigrationOwner, PostgresTestContainer, PostgresTestError,
+    PostgresTestOptions,
+};
+use sqlx::PgPool;
+
+pub const APP_ROLE: &str = "snapshot_app_app";
+const MIGRATIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations");
+
+pub fn options() -> Result<PostgresTestOptions, PostgresTestError> {
+    Ok(PostgresTestOptions::new()
+        .with_migrations(MIGRATIONS)
+        .with_migration_owner(PostgresMigrationOwner::default())
+        .with_app_role(PostgresAppRole::new(APP_ROLE, "app")?.with_migration_grants_only()))
+}
+
+/// Starts a database and connects as the app role.
+pub async fn start() -> Result<(PostgresTestContainer, PgPool), PostgresTestError> {
+    let fixture = options()?.start().await?;
+    let pool = connect(app_url(&fixture)?).await?;
+    Ok((fixture, pool))
+}
+
+pub fn app_url(fixture: &PostgresTestContainer) -> Result<&str, PostgresTestError> {
+    fixture
+        .app_connection_url()
+        .ok_or(PostgresTestError::InvalidConnectionUrl)
+}
+
+/// Connects as the owner of the tables, for what the app role must not do.
+pub async fn owner_pool(fixture: &PostgresTestContainer) -> Result<PgPool, PostgresTestError> {
+    let url = fixture
+        .owner_connection_url()
+        .ok_or(PostgresTestError::InvalidConnectionUrl)?;
+    connect(url).await
+}
+
+async fn connect(url: &str) -> Result<PgPool, PostgresTestError> {
+    PgPool::connect(url)
+        .await
+        .map_err(PostgresTestError::Connect)
+}
+
+=== 1654 backend/tests/support/erasure.rs
+use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_erasure::{
     ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
@@ -5660,6 +5850,8 @@ use baukit_erasure::{
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
+use crate::support::database;
+
 use snapshot_app_api::ErasureApi;
 use snapshot_app_postgres::PostgresProfileErasure;
 
@@ -5667,24 +5859,15 @@ pub type FixtureErasureApi = ErasureApi<Arc<FakeIdentityAccountDeleter>, Postgre
 
 pub struct ErasureFixture {
     pub erasure: FixtureErasureApi,
-    _container: PostgresTestContainer,
+    pub container: PostgresTestContainer,
 }
 
 pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let container = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(),
-    )
-    .await?;
-    let owner_url = container
-        .owner_connection_url()
-        .ok_or("missing owner URL")?;
-    let pool = PgPool::connect(owner_url).await?;
+    let (container, pool) = database::start().await?;
     started_hash_keys(&pool).await?;
     Ok(ErasureFixture {
         erasure: erasure_api(pool)?,
-        _container: container,
+        container,
     })
 }
 
@@ -5824,8 +6007,9 @@ fn consent_outage() -> baukit_data_subject::consent::ConsentError {
     )))
 }
 
-=== 238 backend/tests/support/mod.rs
+=== 256 backend/tests/support/mod.rs
 pub mod browser_sessions;
+pub mod database;
 pub mod erasure;
 pub mod failing;
 pub mod openapi_responses;
@@ -6350,25 +6534,23 @@ fn a_drain_shorter_than_the_release_reserve_is_rejected() {
     assert!(worker_drain_budget(worker.release_reserve, &worker).is_err());
 }
 
-=== 1536 backend/tests/worker_process.rs
-use std::{error::Error, path::PathBuf, time::Duration};
+=== 1315 backend/tests/worker_process.rs
+use std::{error::Error, time::Duration};
 
 use baukit_config::ShutdownConfig;
 
-use crate::support::service_process::{ServiceProcess, config_env, free_loopback_address};
+use crate::support::{
+    database,
+    service_process::{ServiceProcess, config_env, free_loopback_address},
+};
 
 const EXIT_MARGIN: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for durable worker verification"]
 async fn worker_binary_starts_with_defaults_and_drains_on_sigterm() -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(),
-    )
-    .await?;
-    let database_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
+    let fixture = database::options()?.start().await?;
+    let database_url = database::app_url(&fixture)?;
     let ops = free_loopback_address(&[])?;
     let workdir = tempfile::tempdir()?;
     let env = [
@@ -6494,7 +6676,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0028_platform.sql"
+migration = "backend/migrations/0032_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -6724,14 +6906,15 @@ resources:
   - helmrelease.yaml
   - edge.yaml
 
-=== 527 deploy/gitops/production/backing/postgres-dedicated/kustomization.yaml
+=== 680 deploy/gitops/production/backing/postgres-dedicated/kustomization.yaml
 # Lists in ../../kustomization.yaml `components` to move this environment to its own CNPG Cluster.
-# Create backup-credentials.enc.yaml first, see deploy/gitops/README.md.
+# Create backup-credentials.enc.yaml and app-login.enc.yaml first, see deploy/gitops/README.md.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:
   - postgres.yaml
   - backup-credentials.enc.yaml
+  - app-login.enc.yaml
 patches:
   - patch: |-
       apiVersion: helm.toolkit.fluxcd.io/v2
@@ -6743,6 +6926,9 @@ patches:
           backing:
             postgres:
               mode: dedicated
+              dedicated:
+                urlSecretRef:
+                  name: snapshot-app-postgres-login
 
 === 457 deploy/gitops/production/backing/redis-dedicated/kustomization.yaml
 # Lists in ../../kustomization.yaml `components` to run the chart's own Redis in this environment.
@@ -6929,14 +7115,15 @@ stringData:
   current: REPLACE_ME
   previous: REPLACE_ME
 
-=== 527 deploy/gitops/testing/backing/postgres-dedicated/kustomization.yaml
+=== 680 deploy/gitops/testing/backing/postgres-dedicated/kustomization.yaml
 # Lists in ../../kustomization.yaml `components` to move this environment to its own CNPG Cluster.
-# Create backup-credentials.enc.yaml first, see deploy/gitops/README.md.
+# Create backup-credentials.enc.yaml and app-login.enc.yaml first, see deploy/gitops/README.md.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:
   - postgres.yaml
   - backup-credentials.enc.yaml
+  - app-login.enc.yaml
 patches:
   - patch: |-
       apiVersion: helm.toolkit.fluxcd.io/v2
@@ -6948,6 +7135,9 @@ patches:
           backing:
             postgres:
               mode: dedicated
+              dedicated:
+                urlSecretRef:
+                  name: snapshot-app-postgres-login
 
 === 457 deploy/gitops/testing/backing/redis-dedicated/kustomization.yaml
 # Lists in ../../kustomization.yaml `components` to run the chart's own Redis in this environment.
@@ -8088,11 +8278,21 @@ id = "RUSTSEC-2026-0440"
 ignoreUntil = 2027-02-05
 reason = "No fix available: astral-tokio-tar is unmaintained with no patched release; reached through testcontainers in baukit-test, a backend dev-dependency. Mirrors baukit's ignore."
 
-=== 341 postgres/initdb/10-owner.sql
--- The app connects and migrates as `app`, the owner a CNPG cluster creates: not a superuser,
+=== 330 postgres/initdb/10-owner.sql
+-- The migrations run as `app`, the owner a CNPG cluster creates: not a superuser,
 -- no CREATEDB, REPLICATION or BYPASSRLS, no CREATEROLE.
 CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS NOCREATEROLE;
 DO $$ BEGIN EXECUTE format('ALTER DATABASE %I OWNER TO app', current_database()); END $$;
+
+=== 419 postgres/initdb/20-app-role.sql
+-- The login of every process except `migrate`. It owns no table; the grants come from
+-- `0031_app_role_grants.sql`. `make db-up` runs this file again, for a volume created without it.
+DO $$ BEGIN
+    IF to_regrole('snapshot_app_app') IS NULL THEN
+        CREATE ROLE snapshot_app_app;
+    END IF;
+END $$;
+ALTER ROLE snapshot_app_app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS NOCREATEROLE;
 
 === 798 ruff.toml
 target-version = "py311"
@@ -13355,7 +13555,7 @@ it('shows nothing while the items are fine', () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-=== 3749 web/src/app-panels.tsx
+=== 3773 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import { isAccountChangedError } from '@baukit/api-runtime';
@@ -13398,6 +13598,7 @@ export function ItemDetail({
   });
   return (
     <DetailRouteStateView<Item>
+      record={detailId}
       state={state}
       onExit={backToItems}
       renderReady={(item) => (
@@ -14713,11 +14914,80 @@ export function createAppQueryClient(): QueryClient {
   });
 }
 
-=== 1899 web/src/route-state-view.tsx
-import type { ReactElement, ReactNode } from 'react';
+=== 1910 web/src/route-state-view.test.tsx
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { deriveDetailRouteState } from '@baukit/navigation';
+import type { ReactElement } from 'react';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+
+import { useLocationSearch } from './app-hooks';
+import { NavigationShell } from './navigation-shell';
+import { DetailRouteStateView } from './route-state-view';
+
+function App(): ReactElement {
+  const [search, refreshSearch] = useLocationSearch();
+  const id = new URLSearchParams(search).get('item') ?? '';
+  return (
+    <>
+      <NavigationShell onLocationChange={refreshSearch} />
+      <DetailRouteStateView
+        record={id}
+        state={deriveDetailRouteState({
+          id,
+          isValidId: () => true,
+          loading: false,
+          error: null,
+          value: id,
+        })}
+        onExit={() => undefined}
+        renderReady={(item) => (
+          <>
+            <h1>{`Item ${item}`}</h1>
+            <input aria-label="Note" />
+          </>
+        )}
+      />
+    </>
+  );
+}
+
+const draft = () => screen.getByLabelText<HTMLInputElement>('Note').value;
+
+function open(address: string): void {
+  act(() => {
+    window.history.pushState(null, '', address);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/?item=1');
+  render(<App />);
+  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'typed for one' } });
+  expect(draft()).toBe('typed for one');
+});
+afterEach(cleanup);
+
+it('drops the draft when the address opens another item', () => {
+  open('/?item=2');
+  expect(screen.getByRole('heading').textContent).toBe('Item 2');
+  expect(draft()).toBe('');
+});
+
+it('keeps the draft when another part of the address changes', () => {
+  open('/?item=1&sort=name');
+  expect(draft()).toBe('typed for one');
+});
+
+=== 2091 web/src/route-state-view.tsx
+import { Fragment, type ReactElement, type ReactNode } from 'react';
 import type { DetailRouteState } from '@baukit/navigation';
 
 interface DetailRouteStateViewProps<T> {
+  /** The id from the address. Another one starts the page anew, so a draft of the last record goes. */
+  readonly record: string;
   readonly state: DetailRouteState<T>;
   readonly onExit: () => void;
   readonly renderReady: (value: T) => ReactNode;
@@ -14729,12 +14999,13 @@ interface ExitControlProps {
 }
 
 export function DetailRouteStateView<T>({
+  record,
   state,
   onExit,
   renderReady,
 }: DetailRouteStateViewProps<T>): ReactNode {
   if (state.status === 'ready') {
-    return renderReady(state.value);
+    return <Fragment key={record}>{renderReady(state.value)}</Fragment>;
   }
 
   const content = {

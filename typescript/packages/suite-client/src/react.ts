@@ -165,6 +165,7 @@ export function useSuiteAuthorize(
   const [switching, setSwitching] = useState<{
     readonly flow: SuiteAuthorizeFlow;
     readonly runtime: SuiteRuntime;
+    readonly query: string;
   }>();
 
   const next = useMemo(
@@ -185,15 +186,13 @@ export function useSuiteAuthorize(
     }),
     [runtime, query, signedIn, auth, attempt],
   );
-  const switched = signedIn && switching?.runtime !== runtime;
-  if (switched && switching !== undefined) {
-    setSwitching(undefined);
-  }
+  const isSwitching = switching?.query === query && !(signedIn && switching.runtime !== runtime);
+  if (switching !== undefined && !isSwitching) setSwitching(undefined);
   const [shown, setShown] = useState(next);
   const sessionEnded = !signedIn && shown.query === query && shown.attempt === attempt;
   const current = sessionEnded && shown.flow.outlivesSession() ? shown : next;
   if (shown !== current) setShown(current);
-  const flow = switching === undefined || switched ? current.flow : switching.flow;
+  const flow = isSwitching ? switching.flow : current.flow;
 
   useEffect(() => {
     if (!restoring) flow.start();
@@ -211,7 +210,7 @@ export function useSuiteAuthorize(
     approve: flow.approve,
     deny: flow.deny,
     switchAccount: () => {
-      setSwitching({ flow, runtime });
+      setSwitching({ flow, runtime, query });
       return flow.switchAccount();
     },
     retry: () => {
@@ -228,7 +227,12 @@ export interface SuiteLinkedModel {
   readonly retry: () => void;
 }
 
-/** Completes the link of the callback URL, which it reads once and removes from the history. */
+const connectionOf = (url: string): string | null => new URL(url).searchParams.get('state');
+
+/**
+ * Completes the link of the callback URL and removes it from the history. A router can keep the page
+ * open for the callback of the next connection, which then replaces the last one.
+ */
 export function useSuiteLinked(
   options: SuiteSignInState & {
     /** `location.href` on web, `suiteLinkedUrl` with the route parameters on native. */
@@ -240,7 +244,9 @@ export function useSuiteLinked(
 ): SuiteLinkedModel {
   const { restoring, signedIn } = options;
   const runtime = useSuiteRuntime();
-  const [url] = useState(options.url);
+  const [url, setUrl] = useState(options.url);
+  const connection = connectionOf(options.url);
+  if (connection !== null && connection !== connectionOf(url)) setUrl(options.url);
   const latest = useLatest(options);
   const [attempt, setAttempt] = useState(0);
   const { flow } = useMemo(

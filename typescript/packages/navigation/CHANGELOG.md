@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- New: `pageOfOneRecord` in `@baukit/navigation/expo-router`, the `screenLayout` of a `Stack` or of `Tabs` with pages such as `items/[id]`. The page starts anew when its path names another record, for example after a link. Expo Router alone keeps the page open there, so a form could save the draft of one record into the next. The page keeps its state when only the query changes.
+- The compact bar shows every entry at any text size. On Android and iOS it no longer scrolls sideways, which hid the last entry at large text sizes. Its labels follow the text size of the system as far as all of them fit, and are never smaller than at the normal size. If even that does not fit, the longest labels end in an ellipsis. The height of the bar and `useNavigationBarHeight` stay the same. An entry with a long label is wider than the others, and the padding beside a label is 2 instead of 8.
+- The compact bar on the web does the same when the browser enlarges only the text. New custom properties, which the bar sets itself: `--bk-navigation-label-scale` and `--bk-navigation-columns`. A style of your own for the font size in the bar has to multiply by the first one.
 - `useGoBack` and `useGoUp` throw in a development build and in tests when a route guard such as `Stack.Protected` hides their target. Expo Router ignores the action there without a message, so the button did nothing. A page that also opens signed out needs a target for both states, such as `signedIn ? '/' : '/sign-in'`. A production build behaves as before.
 - `createRouteGuard` takes `keepQuery`, the query parameters that each route keeps. The guard then drops all others and the fragment, so an app can store the result.
 - `createRouteGuard` takes `storage`, which says for each route with a placeholder whether an app may store it. The guard returns `null` for a `memory` route, such as `/invite/[token]`. A guard with options and such a route does not compile without it. New type: `RouteStorage`.
@@ -9,7 +12,7 @@
 - `startScrollHistory` saves the position of the last scroll event when the page unloads. A page that reflows while it unloads, for example after a font swap, no longer saves a position a few pixels off, also in the middle of the page where scroll anchoring moved it.
 - The open entry of the native tabs keeps `fontWeight`, 400 by default, when a font family is set without `activeFontWeight`. Android no longer shows Roboto there for a family with a single file.
 - New: `lineHeightStyle(lineHeight)` in `@baukit/navigation/native` gives any text of an app the same rule as the labels below.
-- On Android with an enlarged font size, the labels of the bar, the rail, the menus and the section picker use the line height of their font instead of `lineHeight`. Android 14 and newer enlarge the letters more than a small `lineHeight`, which cut the lower part of g, j and p. At the normal font size, on iOS and on the web nothing changes.
+- On Android with an enlarged font size, the labels of the rail, the menus and the section picker use the line height of their font instead of `lineHeight`. Android 14 and newer enlarge the letters more than a small `lineHeight`, which cut the lower part of g, j and p. At the normal font size, on iOS and on the web nothing changes.
 
 ## 0.51.4
 

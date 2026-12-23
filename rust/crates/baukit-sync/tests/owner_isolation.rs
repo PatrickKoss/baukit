@@ -163,7 +163,8 @@ async fn write(
         "INSERT INTO isolated_records (owner_id, id, lane, deleted_at, revision)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (owner_id, id) DO UPDATE
-         SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision, updated_at = now()
+         SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision,
+             updated_at = GREATEST(now(), isolated_records.updated_at + interval '1 millisecond')
          WHERE isolated_records.owner_id = EXCLUDED.owner_id",
     )
     .bind(owner)

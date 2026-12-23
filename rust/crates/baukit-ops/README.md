@@ -72,6 +72,10 @@ let maintenance = Maintenance::new(pool.clone(), purges);
 binary that a CronJob starts. A failed purge does not stop the others. The run counts deleted rows and outcomes
 by table.
 
+Each purge runs on the pool it was built with. The pool of `Maintenance` only looks up which tables exist. So a
+purge can have a login of its own, see the README of baukit-audit. Every login needs `SELECT` and `DELETE` on the
+tables it purges.
+
 ## Rotating data keys on request
 
 The `data-keys` feature has `keys_admin::rotate_keys_router(rings, token)`, which serves

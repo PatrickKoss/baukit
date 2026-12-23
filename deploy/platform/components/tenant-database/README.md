@@ -59,14 +59,14 @@ collide in the build or in Flux.
 
 | | `shop_app_a`, `shop_app_b` | `shop_migrate` |
 |---|---|---|
-| Read and change rows | yes, in tables that a migration granted to `shop_app` | yes |
+| Read and change rows | yes, with the rights that a migration granted to `shop_app` | yes |
 | Create, alter, drop or truncate a table | no | yes, as `shop_schema` |
 | Read `_sqlx_migrations` | no | yes |
 | Set database defaults such as timeouts | no | yes, as `shop_schema` |
 | Create a temporary table | yes, `PUBLIC` keeps that right | yes |
 
-A new database has no grants. The product's migrations write them once, and the default privileges cover every table
-that a later migration creates:
+A new database has no grants. The product's migrations write them once, in `0031_app_role_grants.sql` of a generated
+product, and the default privileges cover every table that a later migration creates:
 
 ```sql
 GRANT USAGE ON SCHEMA public TO shop_app;
@@ -76,6 +76,13 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE O
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO shop_app;
 REVOKE ALL ON _sqlx_migrations FROM shop_app;
 ```
+
+The generated migration also narrows three tables, when the product has them. The app login changes only the column
+`payload` of `baukit_audit_entries`, for the audit purge. It deletes nothing from `baukit_audit_heads` and updates
+nothing in `consent_records`. It keeps `DELETE` on `baukit_audit_entries`, which the purge needs, so the login can delete
+audit entries. To rule that out, run the purge with a second login, see the
+[README of baukit-audit](../../../../rust/crates/baukit-audit/README.md). `baukit check` fails when a migration gives
+an app login more than this on one of these tables. A later migration that creates such a table needs its own `REVOKE`.
 
 `ALTER DEFAULT PRIVILEGES` covers only tables of the role that ran it. Migrations therefore act as `shop_schema`.
 `baukit_ops::connect_for_migrations`, which every generated `migrate` binary uses, does that on its own. Another tool

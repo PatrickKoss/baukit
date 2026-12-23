@@ -13,6 +13,10 @@ All notable changes to `baukit-test` are documented here.
 - `baukit-test` re-exports `FirstSeen`, `IdTaken` and `postgres_timestamp` from `baukit_core::fake`.
 - Breaking: `assert_differential` and `check_differential` take a function that returns a new command generator, and call it once per seed. Write `|| generate` where you passed `generate`. A generator that keeps state, such as the ids it handed out, no longer carries it into the next seed, where it hid a planted bug.
 
+### Changed
+
+- The README shows how a product runs its tests with the login of the API, which has only the rights that the migrations grant.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

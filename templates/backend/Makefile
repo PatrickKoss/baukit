@@ -1,6 +1,7 @@
 .PHONY: setup preflight fmt lint test test-scripts check{% if context.quality_strict %} ci{% endif %}{% if context.web %} check-web{% endif %}{% if context.mobile %} check-mobile qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down{% endif %} lockfiles sim sim-long mutants mutants-diff{% if context.web or context.mobile %} ts-mutants{% endif %} models-inductive contract-breaking run{% if context.worker %} run-worker{% endif %} migrate openapi openapi-client db-up db-down{% if context.auth_enabled %} dev{% endif %}{% if context.auth_enabled %} keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test{% if context.web %} keycloak-theme-browser-test{% endif %}{% endif %}
 
 BACKEND_MANIFEST := backend/Cargo.toml
+MIGRATE_DATABASE_URL ?= postgres://app:app@localhost:{{ context.postgres_host_port }}/{{ context.app_crate }}
 PLAYWRIGHT_BROWSERS_PATH := $(abspath $(or $(PLAYWRIGHT_BROWSERS_PATH),$(or $(XDG_CACHE_HOME),$(HOME)/.cache)/ms-playwright))
 export PLAYWRIGHT_BROWSERS_PATH
 
@@ -118,7 +119,7 @@ qa-down:
 
 {% endif %}
 migrate: preflight
-	$(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --bin migrate
+	{{ context.app_env }}__DATABASE__URL="$(MIGRATE_DATABASE_URL)" $(CARGO) run --manifest-path $(BACKEND_MANIFEST) -p {{ context.app_name }}-bin --bin migrate
 
 openapi: preflight
 	sh scripts/openapi.sh
@@ -127,7 +128,8 @@ openapi-client:
 	sh scripts/openapi-client.sh
 
 db-up:
-	docker compose up -d postgres
+	docker compose up -d --wait postgres
+	docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d {{ context.app_crate }} -f /docker-entrypoint-initdb.d/20-app-role.sql
 
 {% if context.auth_enabled %}keycloak-policy:
 	python3 scripts/keycloak_policy.py --environment-class development

@@ -103,28 +103,25 @@ it.each(
         width,
       );
       const navigation = page.getByTestId('primary-navigation').element();
-      const scroll = page.getByTestId('navigation-items').element();
+      const bar = page.getByTestId('navigation-items').element();
       const targets = navigation.querySelectorAll<HTMLElement>('[role="link"]');
       expect(targets).toHaveLength(7);
-      const minimumTarget = platform === 'android' ? 48 : 44;
-      let previousRight = scroll.getBoundingClientRect().left;
+      const minimumTarget = Math.min(platform === 'android' ? 48 : 44, width / 7) - 0.1;
+      let previousRight = bar.getBoundingClientRect().left;
       for (const target of targets) {
         const box = target.getBoundingClientRect();
         expect(box.width).toBeGreaterThanOrEqual(minimumTarget);
-        expect(box.height).toBeGreaterThanOrEqual(minimumTarget);
-        expect(box.left).toBeGreaterThanOrEqual(previousRight);
+        expect(box.height).toBeGreaterThanOrEqual(platform === 'android' ? 48 : 44);
+        expect(box.left).toBeGreaterThanOrEqual(previousRight - 0.1);
         previousRight = box.right;
       }
       expect(navigation.getBoundingClientRect().width).toBe(width);
-      if (platform === 'android' && width === 320)
-        expect(scroll.scrollWidth).toBeGreaterThan(scroll.clientWidth);
-      scroll.scrollLeft = scroll.scrollWidth;
       const profile = page.getByRole('link', { name: 'Account' }).element().getBoundingClientRect();
-      const scrollBox = scroll.getBoundingClientRect();
-      expect(profile.left).toBeGreaterThanOrEqual(scrollBox.left);
-      expect(profile.right).toBeLessThanOrEqual(scrollBox.right);
+      const barBox = bar.getBoundingClientRect();
+      expect(profile.left).toBeGreaterThanOrEqual(barBox.left);
+      expect(profile.right).toBeLessThanOrEqual(barBox.right + 0.1);
       for (const target of Array.from(targets).slice(0, 6))
-        expect(target.getBoundingClientRect().right).toBeLessThanOrEqual(profile.left);
+        expect(target.getBoundingClientRect().right).toBeLessThanOrEqual(profile.left + 0.1);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     } finally {
       Platform.OS = originalPlatform;
