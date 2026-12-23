@@ -4,6 +4,7 @@
 
 ### Added
 
+- `useSessionPersistence` takes the optional `client`, a sign-in client with `subscribeSessionExpired`. A `profile_erased` event with `erased` then deletes the data of that profile at once, also when the next session arrives before React renders the end.
 - The transaction contract suite in `@baukit/data-contracts/vitest` has seven new cases: writes that run at once, a context used after its transaction ended, calls from outside the callback, and calls on the store after a failed transaction.
 
 ## 0.51.4

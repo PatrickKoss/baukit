@@ -460,8 +460,12 @@ useSessionPersistence(lifecycle, {
   sessionExpiredReason,
   account: unverifiedTokenAccount(accessToken),
   erased: sessionExpiredEvent?.erased,
+  client: authClient,
 });
 ```
+
+`client` is optional. With it the hook hears a `profile_erased` event itself and deletes the named profile
+at once. Without it, a session that arrives before React renders the end hides the event, and the data stays.
 
 `unverifiedTokenAccount` comes from `@baukit/api-runtime`, `erased` from the session event of the auth
 packages. The registry entry then records which account and token confirmed the profile, as a digest of the

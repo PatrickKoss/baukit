@@ -14,6 +14,16 @@ import type {
 export type SessionEndReason =
   'refresh_rejected' | 'refresh_unavailable' | 'signed_out' | 'profile_erased' | 'account_changed';
 
+/** The part of a sign-in client that `useSessionPersistence` listens to. */
+export interface SessionExpiryClient {
+  subscribeSessionExpired(
+    listener: (event: {
+      readonly reason: SessionEndReason;
+      readonly erased?: ErasedProfile | undefined;
+    }) => void,
+  ): () => void;
+}
+
 export interface PersistenceSession {
   /** The server profile that owns the data, once the server confirmed it. */
   readonly profileId: string | undefined;
@@ -29,6 +39,11 @@ export interface PersistenceSession {
    * Without it `profile_erased` erases the last confirmed profile, whoever was signed in.
    */
   readonly erased?: ErasedProfile | undefined;
+  /**
+   * Erases the profile that a `profile_erased` event names at once, also when the next session arrives
+   * before React renders the end. Keep the same object between renders.
+   */
+  readonly client?: SessionExpiryClient | undefined;
 }
 
 export interface SessionPersistence<TPersistence extends ClosableScopedPersistence> {
@@ -54,7 +69,8 @@ function followSession(
       : lifecycle.selectSubject(profileId, account);
   }
   if (sessionExpiredReason === 'profile_erased' && erased !== undefined) {
-    return eraseNamedProfile(lifecycle, erased, expiredProfileId);
+    const closing = namesProfile(erased, expiredProfileId) ? undefined : lifecycle.clear();
+    return Promise.all([closing, eraseNamedProfile(lifecycle, erased, expiredProfileId)]);
   }
   if (
     sessionExpiredReason === 'signed_out' ||
@@ -68,21 +84,28 @@ function followSession(
     : lifecycle.handleSessionExpired(expiredProfileId);
 }
 
+function namesProfile(
+  { profileId }: ErasedProfile,
+  expiredProfileId: string | undefined,
+): expiredProfileId is string {
+  return expiredProfileId !== undefined && profileId === expiredProfileId;
+}
+
 function eraseNamedProfile(
   lifecycle: ScopedPersistenceLifecycle<ClosableScopedPersistence>,
   erased: ErasedProfile,
   expiredProfileId: string | undefined,
 ): Promise<unknown> {
-  if (expiredProfileId !== undefined && erased.profileId === expiredProfileId) {
+  if (namesProfile(erased, expiredProfileId)) {
     return lifecycle.handleProfileErased(expiredProfileId);
   }
-  return Promise.all([lifecycle.clear(), lifecycle.handleAccountErased(erased)]);
+  return lifecycle.handleAccountErased(erased);
 }
 
 /** Opens, closes and erases the profile's partition as the session changes. */
 export function useSessionPersistence<TPersistence extends ClosableScopedPersistence>(
   lifecycle: ScopedPersistenceLifecycle<TPersistence>,
-  { profileId, sessionExpiredReason, account, erased }: PersistenceSession,
+  { profileId, sessionExpiredReason, account, erased, client }: PersistenceSession,
 ): SessionPersistence<TPersistence> {
   const subscribe = useCallback(
     (listener: () => void) => lifecycle.subscribe(listener),
@@ -98,10 +121,31 @@ export function useSessionPersistence<TPersistence extends ClosableScopedPersist
     accounts.current = { account, erased };
   }, [account, erased, profileId]);
 
+  const erasedWhileSelected = useRef<ErasedProfile | undefined>(undefined);
+  useEffect(
+    () =>
+      client?.subscribeSessionExpired(({ reason, erased: named }) => {
+        if (reason !== 'profile_erased' || named === undefined) return;
+        if (!namesProfile(named, lastProfileId.current)) erasedWhileSelected.current = named;
+        void ignoreFailure(
+          eraseNamedProfile(lifecycle, named, lastProfileId.current),
+          'the lifecycle state shows the failure',
+        );
+      }),
+    [client, lifecycle],
+  );
+
   useEffect(() => {
     const session = { profileId: selectedProfileId, sessionExpiredReason, ...accounts.current };
     void ignoreFailure(
       followSession(lifecycle, session, lastProfileId.current),
+      'the lifecycle state shows the failure',
+    );
+    const missed = erasedWhileSelected.current;
+    erasedWhileSelected.current = undefined;
+    if (missed === undefined || sessionExpiredReason !== undefined) return;
+    void ignoreFailure(
+      lifecycle.handleAccountErased(missed),
       'the lifecycle state shows the failure',
     );
   }, [lifecycle, selectedProfileId, sessionExpiredReason]);

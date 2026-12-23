@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- When another tab reports an erased account just as this tab finishes a sign-in, the data of that account is deleted here too. Pass `client: authClient` to the local data in `web/src/auth-session.ts`, and copy `web/src/account-erasure.test.tsx`.
 - The content of a detail page starts anew when the address opens another record. Before, a form there kept the draft of the last one. `DetailRouteStateView` requires `record`, the id from the address. Copy `web/src/route-state-view.tsx` and its new test, and pass `record` where you use it.
 - WorkOS: the app says why a sign-in ended when the person declined or WorkOS refused it, and offers to start over. Before, it only showed the sign-in button again.
 - The deletion of an account also deletes the record of a suite connection that the account started. A sign-out keeps it. Copy the new `web/src/suite-connection.ts`, call `eraseSuiteConnection(subject)` in the `erase` hook of `web/src/local-data.ts`, and pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`.

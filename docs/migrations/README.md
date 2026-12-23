@@ -630,14 +630,20 @@ After the bump, run the steps that release branches often miss before you start 
     - A handler of your own for `profile_erased` erases the profile that `erased` names, by `profileId` or by `account`.
       It never takes the open partition or the last account seen, because that can already be the next person.
       `useSessionPersistence` does this when it gets `erased`. Without it, it erases the last confirmed profile.
+    - `mobile/app/_layout.tsx`: pass `client: authClient` to `useSessionPersistence`, as the fresh render does through
+      `persistence`. The hook then erases at the event. Without it, a next session that arrives before React renders
+      the end hides the event, and the erased data stays on the device.
     - An app that ends the session itself after an erasure calls `clearSession({ reason: 'profile_erased', erased })`
       through `createAccountSession(authClient, subject)`, so a late answer cannot end the session of the next account.
       Erase the local data before that call, because it does nothing once another account is signed in.
-    - Copy `mobile/src/account-erasure.test.tsx`. Its last four tests fail while an app keeps both.
+    - Copy `mobile/src/account-erasure.test.tsx`. Its last four tests fail while an app keeps both,
+      and the one before them fails without `client`.
     - With an Expo web build, copy `mobile/src/web-sign-in-return.ts` and `web-sign-in-link.test.tsx`, after `auth.ts`.
     - `subscribeSessionExpired()` of the OIDC, WorkOS and Clerk clients in `@baukit/auth-native` now calls the listener
       before the device has deleted the saved session. A listener that needs the deletion to be over must wait for
       the call that ended the session.
+    - Web apps with sign-in: pass `client: authClient` in `web/src/auth-session.ts` too, and copy
+      `web/src/account-erasure.test.tsx`.
 
 ## Upgrading to 0.51.4
 

@@ -361,6 +361,26 @@ it('deletes a started suite connection when a deletion succeeds after an outage'
   expect(await suiteConnectionStorage('profile-h').load()).toBeNull();
 });
 
+it('deletes the erased account when the next session arrives before the end is rendered', async () => {
+  const { app, database } = await openApp('account-k', 'profile-k');
+  mockFetch.mockResolvedValueOnce(Response.json({ id: 'profile-l', subject: 'account-l' }));
+
+  await act(async () => {
+    mockExpire({ reason: 'profile_erased', erased: { profileId: 'profile-k' } });
+    mockPublish(signedIn('account-l', FIRST_TOKEN));
+    await authClient.accessToken();
+  });
+
+  await waitFor(() => {
+    expect(mockScreen.localData?.state).toMatchObject({
+      status: 'ready',
+      partition: { subject: 'profile-l' },
+    });
+  });
+  expect(mockDeleteDatabase.mock.calls).toEqual([[database]]);
+  await app.unmount();
+});
+
 describe.each(Object.entries(wayBack))('a session that %s', (_name, signInAgain) => {
   it.each([
     { end: { reason: 'refresh_rejected' }, deletes: false },

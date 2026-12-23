@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient } from '@tanstack/react-query';
+import { unverifiedTokenAccount } from '@baukit/api-runtime';
 import type { ProfileErasureClient } from '@baukit/api-runtime/erasure';
 import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
@@ -12,14 +13,16 @@ const mocks = vi.hoisted(() => ({
   token: undefined as string | undefined,
   listeners: new Set<ExpiredListener>(),
   fetch: vi.fn<() => Promise<Response>>(),
+  callback: undefined as Promise<boolean> | undefined,
 }));
 
 vi.mock('./auth', () => ({
   authClient: {
     providerLabel: 'local Keycloak',
     hasSession: () => mocks.token !== undefined,
-    hasCallback: () => false,
-    handleCallback: () => Promise.resolve(false),
+    hasCallback: () => mocks.callback !== undefined,
+    opensRegistration: () => false,
+    handleCallback: () => mocks.callback ?? Promise.resolve(false),
     accessToken: () => Promise.resolve(mocks.token),
     session: () => Promise.resolve(undefined),
     signIn: () => Promise.resolve(),
@@ -110,6 +113,7 @@ async function startWithErasedProfile(subject: string) {
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  mocks.callback = undefined;
 });
 afterEach(cleanup);
 
@@ -121,6 +125,32 @@ it('erases the data of an account whose profile is gone when the app starts agai
   await startWithErasedProfile('account-a');
 
   await waitFor(() => {
+    expect(storedRegistry()).not.toContain('profile-a');
+  });
+  expect(storedRegistry()).toContain('profile-b');
+});
+
+it('erases an account that another tab reports while this tab finishes a sign-in', async () => {
+  await visitAndSignOut('account-a', 'profile-a');
+  let finishSignIn: (handled: boolean) => void = () => undefined;
+  mocks.callback = new Promise((resolve) => {
+    finishSignIn = resolve;
+  });
+  const app = startApp();
+  const account = unverifiedTokenAccount(tokenOf('account-a', RENEWED_TOKEN));
+
+  await act(async () => {
+    for (const listener of mocks.listeners) {
+      listener({ type: 'session-expired', reason: 'profile_erased', erased: { account } });
+    }
+    mocks.token = tokenOf('account-b', RENEWED_TOKEN);
+    mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'profile-b', subject: 'account-b' }));
+    finishSignIn(true);
+    await mocks.callback;
+  });
+
+  await waitFor(() => {
+    expect(app.result.current.partition?.subject).toBe('profile-b');
     expect(storedRegistry()).not.toContain('profile-a');
   });
   expect(storedRegistry()).toContain('profile-b');

@@ -104,6 +104,10 @@ it in `failedErasures`, each entry with the `subject`, the `error` and `dataDele
 listeners of `subscribe` when an entry comes or goes. `dataDeleted: true` means that the data is gone and
 only the registry entry or the erasure marker is left.
 
+Pass the sign-in client as `client` as well. The hook then starts the erasure at the `profile_erased` event.
+Without it, the hook sees only what React renders, and a session that arrives before that hides the event.
+The erased data then stays on the device.
+
 Without `erased`, `profile_erased` erases the last profile that was confirmed while the app runs, whoever
 the refused request belonged to. That is the behaviour of products that don't pass it yet.
 
