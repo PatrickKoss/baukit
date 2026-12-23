@@ -104,3 +104,6 @@ pub const DATA_KEYS_MIGRATION_SQL: &str =
 /// erased person.
 pub const CREDENTIALS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0002_baukit_credentials.sql");
+
+#[cfg(test)]
+mod cut_tests;
