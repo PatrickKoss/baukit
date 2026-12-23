@@ -323,7 +323,9 @@ crates and packages your product uses.
     - Handle the new state `ended` of `SuiteAuthorizeMachine` and `useSuiteAuthorize`. Another account signed in. Show no
       error and nothing of the old account. Offer to load the page again.
     - If you use `SuiteAuthorizeMachine` without the React hook, build one per account and call `end()` when the page
-      closes or the account changes.
+      closes or the account changes. Keep the `key` or the check that starts your page over for another account. The
+      machine notices the change only when it sends a request, so an open question would stay visible without it. An
+      ended machine never starts again. An effect that runs twice, as in React's StrictMode, needs a new one.
     - Run the cases of `@baukit/suite-client/conformance` against your authorize and linked page. The package README
       describes the adapter.
     - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
