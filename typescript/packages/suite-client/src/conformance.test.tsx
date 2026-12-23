@@ -114,6 +114,35 @@ describe('the hooks with one runtime per account', () => {
     it(name, run);
 });
 
+/** Shows a refusal to whoever is signed in when it arrives. */
+function withLateErrors(adapter: SuiteAccountConformanceAdapter): SuiteAccountConformanceAdapter {
+  return {
+    origin: adapter.origin,
+    async open(scenario) {
+      let error = '';
+      const page = await adapter.open({
+        ...scenario,
+        fetch: async (input, init) => {
+          const response = await scenario.fetch(input, init);
+          if (!response.ok) error = ' This did not work.';
+          return response;
+        },
+      });
+      return { ...page, text: () => page.text() + error };
+    },
+  };
+}
+
+it('fails a product that shows a late refusal to the next account', async () => {
+  const failed: string[] = [];
+  const adapter = withLateErrors(adapterOf({ bound: true }));
+  for (const { name, run } of createSuiteAccountConformanceTests(adapter))
+    await run().catch((error: unknown) => failed.push(`${name}: ${String(error)}`));
+  expect(failed).toEqual([
+    expect.stringMatching(/refused late: .*changed the page of another account/u),
+  ]);
+});
+
 describe('a product that keeps one client for every account', () => {
   it('fails each case with an account change on the authorize page', async () => {
     const failed: string[] = [];
@@ -123,6 +152,7 @@ describe('a product that keeps one client for every account', () => {
       expect.stringMatching(/while the preview loads: .*sent without the token/u),
       expect.stringMatching(/open question away .*shows the name of the first account/u),
       expect.stringMatching(/while the approval runs: .*was redirected/u),
+      expect.stringMatching(/refused late: .*does not name Conformance Ben/u),
     ]);
   });
 });

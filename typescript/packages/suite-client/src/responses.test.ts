@@ -35,7 +35,7 @@ function apiFixture() {
   const request = vi.fn<(method: string, path: string, body?: unknown) => Promise<unknown>>(() =>
     Promise.resolve(link),
   );
-  const transport: SuiteTransport = { request };
+  const transport: SuiteTransport = { accountBound: true, request };
   return { client: new SuiteClient(transport, () => true), request };
 }
 

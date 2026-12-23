@@ -20,6 +20,12 @@ the `fetch` of the transport must come from `@baukit/api-runtime` with `sessionS
 rejects a request whose account changed while the token was read. Another `fetch` sends such a
 request with the token of the new account.
 
+The types demand this. `suiteFetchTransport` takes only a `fetch` with `accountBound: true`, which
+`createApiRuntime` and `createApiFetch` return when you pass `sessionSubject`. A wrapper around that
+`fetch` loses the mark. Add it again when the wrapper passes every call on to the same `fetch`:
+`Object.assign(wrapper, { accountBound: api.fetch.accountBound })`. A `SuiteTransport` of your own
+sets `accountBound: true` itself and then has to keep that promise.
+
 Construct one `SuiteSession` per signed-in session and share it between the native
 auth session and redirect handler. Supply `OAuthSessionCoordinator` storage, clock,
 nonce, web redirect and native session adapters from `@baukit/integrations-client`.
@@ -126,9 +132,10 @@ Use `parseSuiteAuthorizeQuery` before constructing `SuiteAuthorizeMachine`.
 Its states cover login, consent, auto-approval, account hint mismatch, denial,
 framed-page refusal and native consent that must open the web page. Render those
 states in the product UI. Build one machine per account and call `end()` when the page closes or
-the account changes. The machine then sends nothing, drops late answers and stays `failed` with
-`unauthenticated`. It ends by itself when its client finds that the account is gone. When `ended`
-is `true`, take the peer and the account name off the screen. An approval that the user did not
+the account changes. The machine then sends nothing, drops late answers and errors, and stays
+`ended`. It ends by itself when its client finds that the account is gone. In the `ended` state
+show no error, and take the peer and the account name off the screen. A tab that did not notice
+the other sign-in can offer a reload there. An approval that the user did not
 click carries `automatic: true`, and the server refuses it with `suite_link_account_mismatch`
 when the hint does not name the signed-in account. `switchSuiteAccount` logs out before starting login. The `logout` you pass must sign out
 without leaving the page and make the next login force re-authentication. With
@@ -158,7 +165,8 @@ parity is checked across `en`, `de` and `es`.
 returns plain async cases without a test runner. They open your authorize and linked page as one
 account and sign in another one while the preview loads, while the question is open, while the
 approval runs and while the code is redeemed. They fail when a request carries the token of
-the second account, when its browser is redirected or when it sees the name of the first one.
+the second account, when its browser is redirected, when it sees the name of the first one, when it
+is not asked itself, or when a late refusal of the first approval changes its page.
 
 ```ts
 import { createSuiteAccountConformanceTests } from '@baukit/suite-client/conformance';

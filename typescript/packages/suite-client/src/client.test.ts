@@ -72,7 +72,7 @@ function apiFixture() {
   const request = vi.fn<(method: string, path: string, body?: unknown) => Promise<unknown>>(
     (method, path) => Promise.resolve(respond(method, path)),
   );
-  const transport: SuiteTransport = { request };
+  const transport: SuiteTransport = { accountBound: true, request };
   return { client: new SuiteClient(transport, () => true), request };
 }
 function sessionFixture(platform: 'web' | 'native' = 'native') {

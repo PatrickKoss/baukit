@@ -65,7 +65,7 @@ export class SuiteAuthorizeFlow {
   public start(): void {
     if (this.#active) return;
     this.#active = true;
-    if (this.#machine.ended) {
+    if (this.#machine.state.type === 'ended') {
       this.#machine = this.#createMachine();
       this.#snapshot.update(INITIAL);
     }
@@ -158,7 +158,7 @@ export class SuiteAuthorizeFlow {
     );
     if (isCurrent === false) machine.end();
     if (machine !== this.#machine) return;
-    if (machine.ended) this.#accept(machine);
+    if (machine.state.type === 'ended') this.#accept(machine);
     else if (isCurrent === true) this.#snapshot.update({ displayName: displayName ?? null });
   }
 
@@ -171,11 +171,11 @@ export class SuiteAuthorizeFlow {
   }
 
   #accept(machine: SuiteAuthorizeMachine): void {
-    const { state, ended } = machine;
+    const { state } = machine;
     this.#snapshot.update({
       state,
       ...('preview' in state ? { preview: state.preview } : {}),
-      ...(ended ? { preview: null, displayName: null } : {}),
+      ...(state.type === 'ended' ? { preview: null, displayName: null } : {}),
     });
     if (state.type === 'redirect') this.options.runtime.navigate(state.url);
   }

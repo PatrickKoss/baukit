@@ -8,12 +8,16 @@
   query, so the one-time code of a connection no longer reaches `sessionStorage` during a sign-in.
 - `SuiteClient` requires a second argument, `isCurrentIdentity`, that says whether its account is still
   signed in. Every request of the client fails with `unauthenticated` once it answers `false`.
-- `SuiteAuthorizeMachine` belongs to the account of its client. When that account is gone it stays `failed`
-  with `unauthenticated`, sends nothing more, and does not return the redirect of an earlier approval again.
+- `SuiteTransport` requires `accountBound: true`, and `suiteFetchTransport` takes only a `fetch` that has it.
+  `createApiRuntime` and `createApiFetch` of `@baukit/api-runtime` return one when you pass `sessionSubject`.
+- `AuthorizeState` has the new type `ended`. `SuiteAuthorizeMachine` belongs to the account of its client.
+  When that account is gone, the machine is `ended`: it sends nothing more, reports no late error and no
+  redirect, and does not return the redirect of an earlier approval again. Before, such a page could show
+  `failed` with `unauthenticated`. Show neither an error nor anything of the old account.
 
 ### Added
 
-- `SuiteAuthorizeMachine.end()` and `ended`. An ended machine sends nothing and drops late answers.
+- `SuiteAuthorizeMachine.end()`, for a page that closes or changes its account.
 - `SuiteClient.isCurrentIdentity()` and the type `SuiteIdentityCheck`.
 - An approval that the user did not click carries `automatic: true`. The server has to be on the same release.
 - `@baukit/suite-client/conformance` checks the authorize and the linked page of a product while another

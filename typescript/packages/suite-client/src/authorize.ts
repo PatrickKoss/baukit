@@ -13,7 +13,9 @@ export type AuthorizeState =
   | { readonly type: 'loading' | 'login' | 'framed' | 'web_required' | 'invalid' | 'submitting' }
   | { readonly type: 'consent' | 'hint_mismatch'; readonly preview: AuthorizationPreview }
   | { readonly type: 'redirect'; readonly url: string }
-  | { readonly type: 'failed'; readonly code: string; readonly details?: SuiteErrorDetails };
+  | { readonly type: 'failed'; readonly code: string; readonly details?: SuiteErrorDetails }
+  /** The page closed or its account is gone. Show neither an error nor anything of that account. */
+  | { readonly type: 'ended' };
 export interface AuthorizeEnvironment {
   readonly web: boolean;
   readonly framed: boolean;
@@ -27,7 +29,6 @@ export class SuiteAuthorizeMachine {
   #state: AuthorizeState = { type: 'loading' };
   #preview: AuthorizationPreview | undefined;
   #started = false;
-  #ended = false;
   public constructor(
     private readonly client: SuiteClient,
     private readonly input: AuthorizationInput & { readonly hintDomain?: string },
@@ -36,20 +37,16 @@ export class SuiteAuthorizeMachine {
   public get state(): AuthorizeState {
     return this.#state;
   }
-  public get ended(): boolean {
-    return this.#ended;
-  }
   /**
    * Call it when the page closes or another account signs in. The machine then sends nothing, drops
-   * late answers and stays `failed` with `unauthenticated`.
+   * late answers and stays `ended`.
    */
   public end(): void {
-    this.#ended = true;
     this.#preview = undefined;
-    this.#state = { type: 'failed', code: 'unauthenticated' };
+    this.set({ type: 'ended' });
   }
   public async load(): Promise<AuthorizeState> {
-    if (this.#started || this.#ended) return this.#state;
+    if (this.#started || this.hasEnded()) return this.#state;
     this.#started = true;
     if (this.environment.framed) return this.set({ type: 'framed' });
     if (!this.environment.web) return this.set({ type: 'web_required' });
@@ -77,7 +74,6 @@ export class SuiteAuthorizeMachine {
   }
   public async deny(): Promise<AuthorizeState> {
     if (
-      this.#ended ||
       !['consent', 'hint_mismatch', 'failed'].includes(this.#state.type) ||
       this.environment.framed
     )
@@ -113,11 +109,14 @@ export class SuiteAuthorizeMachine {
   private async settle(operation: () => Promise<AuthorizeState>): Promise<AuthorizeState> {
     try {
       const next = await operation();
-      return this.#ended ? this.#state : this.set(next);
+      return this.hasEnded() ? this.#state : this.set(next);
     } catch (error) {
       if (!hasErrorCode(error, 'profile_erased') && (await this.accountIsGone())) this.end();
-      return this.#ended ? this.#state : this.set({ type: 'failed', ...suiteFailure(error) });
+      return this.hasEnded() ? this.#state : this.set({ type: 'failed', ...suiteFailure(error) });
     }
+  }
+  private hasEnded(): boolean {
+    return this.#state.type === 'ended';
   }
   private async accountIsGone(): Promise<boolean> {
     const current = await ignoreFailure(

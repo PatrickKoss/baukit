@@ -77,7 +77,7 @@ describe.each(NOTICED)('useSuiteAuthorize when b signs in from %s', (_where, not
     expect(writesOfB(sent)).toEqual([]);
     expect(navigate).not.toHaveBeenCalled();
     expect(result.current.displayName).toBe(nameShown);
-    expect(result.current.state.type).toBe(noticed ? 'consent' : 'failed');
+    expect(result.current.state.type).toBe(noticed ? 'consent' : 'ended');
   });
 
   it('does not redirect while the approval runs', async () => {
@@ -98,6 +98,37 @@ describe.each(NOTICED)('useSuiteAuthorize when b signs in from %s', (_where, not
     expect(writesOfB(sent)).toEqual([]);
     expect(navigate).not.toHaveBeenCalled();
     expect(result.current.displayName).toBe(nameShown);
+  });
+});
+
+describe.each(NOTICED)('a late refusal for a after b signed in from %s', (_where, noticed) => {
+  it.each([
+    ['approve', 'POST /suite/authorizations'],
+    ['deny', 'POST /suite/authorizations/deny'],
+  ] as const)('of %s leaves the page of b as it is', async (answer, request) => {
+    const { mount, server, sent, navigate, signInB } = authorizePageOfA();
+    const { result, rerender } = mount();
+    await settled();
+    server.failNext(request, 'suite_peer_unknown');
+    server.holdNext = 1;
+    let pending = Promise.resolve();
+    act(() => {
+      pending = result.current[answer]();
+    });
+    await settled();
+    signInB();
+    if (noticed) rerender();
+    await settled();
+    server.held[0]?.release();
+    await act(() => pending);
+    await settled();
+    expect(result.current).toMatchObject(
+      noticed
+        ? { state: { type: 'consent' }, preview, displayName: 'Ben' }
+        : { state: { type: 'ended' }, preview: null, displayName: null },
+    );
+    expect(writesOfB(sent)).toEqual([]);
+    expect(navigate).not.toHaveBeenCalled();
   });
 });
 

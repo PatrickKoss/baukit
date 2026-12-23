@@ -166,7 +166,7 @@ Suite subjects have the form `{identity_domain}|{claim}`. Build them from the au
 
 React products build one runtime per signed-in account with `createSuiteRuntime` and put it into `SuiteRuntimeProvider`. The screens then use `useConnectedApps`, `useSuiteAuthorize` and `useSuiteLinked` from `@baukit/suite-client/react`. When the account changes, build a new runtime. Requests of the old one then fail with `unauthenticated`, and its results reach no screen. That code never starts a sign-in. Only `signedIn: false` does.
 
-On web, `api` is your `@baukit/api-runtime` runtime. Set `sessionSubject` on it, so it rejects a request whose account changed while the token was read:
+On web, `api` is your `@baukit/api-runtime` runtime. Set `sessionSubject` on it, so it rejects a request whose account changed while the token was read. Without it, `suiteFetchTransport` does not compile:
 
 ```tsx
 const keyValue = {

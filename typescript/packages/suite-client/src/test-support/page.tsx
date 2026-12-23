@@ -46,6 +46,7 @@ export function renderPage<T>(
     subject = next;
     runtime = runtimeFixture(server, {
       transport: {
+        accountBound: true,
         request: (method, path) => {
           sent.push(sentRequest(subject, method, path));
           return server.request(method, path);

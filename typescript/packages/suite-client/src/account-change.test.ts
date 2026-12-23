@@ -24,7 +24,7 @@ const protocol = parseJson(
 );
 const PREVIEW = 'a GET /suite/authorizations/preview';
 const APPROVAL = 'a POST /suite/authorizations';
-const ENDED = { type: 'failed', code: 'unauthenticated' };
+const ENDED = { type: 'ended' };
 
 /** The page of account `a`. Its transport takes the token of whoever is signed in when it sends. */
 function pageOfA() {
@@ -33,6 +33,7 @@ function pageOfA() {
   const sent: string[] = [];
   const bodies: unknown[] = [];
   const transport = {
+    accountBound: true as const,
     request: (method: string, path: string, body?: unknown) => {
       sent.push(sentRequest(session.subject, method, path));
       bodies.push(body);
@@ -78,6 +79,21 @@ describe('SuiteAuthorizeMachine when another account signs in', () => {
   it.each(['approve', 'deny'] as const)('drops the late answer to %s', async (answer) => {
     const { server, session, machine } = pageOfA();
     await machine.load();
+    server.holdNext = 1;
+    const pending = machine[answer]();
+    await settle();
+    session.subject = 'b';
+    server.held[0]?.release();
+    expect(await pending).toEqual(ENDED);
+  });
+
+  it.each([
+    ['approve', 'POST /suite/authorizations'],
+    ['deny', 'POST /suite/authorizations/deny'],
+  ] as const)('reports no error when a late answer refuses %s', async (answer, request) => {
+    const { server, session, machine } = pageOfA();
+    await machine.load();
+    server.failNext(request, 'suite_peer_unknown');
     server.holdNext = 1;
     const pending = machine[answer]();
     await settle();

@@ -78,6 +78,12 @@ export interface SuiteDelivery {
  * untyped; SuiteClient validates every response and throws SuiteResponseError on a mismatch.
  */
 export interface SuiteTransport {
+  /**
+   * The transport rejects a request instead of sending it with the token of another account than the
+   * one that was signed in at the call. `suiteFetchTransport` takes this from the `fetch` of
+   * `@baukit/api-runtime`. A transport of your own has to keep that promise itself.
+   */
+  readonly accountBound: true;
   request(
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,

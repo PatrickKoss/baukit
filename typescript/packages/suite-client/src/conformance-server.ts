@@ -52,6 +52,7 @@ interface ReceivedRequest {
 /** The suite routes of a product API, in memory. It can hold back the answer to one route. */
 export class ConformanceServer {
   readonly #received: ReceivedRequest[] = [];
+  #refused: string | undefined;
   #held: { readonly route: string; readonly released: Promise<void> } | undefined;
 
   public constructor(private readonly options: { readonly autoApproveForA: boolean }) {}
@@ -72,6 +73,11 @@ export class ConformanceServer {
     if (this.#held?.route === route) await this.#held.released;
     return this.#answer(route, token);
   };
+
+  /** Answers `route` with a 409 from now on. */
+  public refuse(route: string): void {
+    this.#refused = route;
+  }
 
   /** Returns the function that lets the answer go. */
   public hold(route: string): () => void {
@@ -97,6 +103,11 @@ export class ConformanceServer {
   }
 
   #answer(route: string, token: string | undefined): Response {
+    if (route === this.#refused)
+      return Response.json(
+        { error: { code: 'suite_link_account_mismatch', message: 'refused' } },
+        { status: 409 },
+      );
     switch (route) {
       case PREVIEW:
         return Response.json({

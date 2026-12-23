@@ -312,10 +312,17 @@ crates and packages your product uses.
     with an approval the user did not click, and an older backend answers that with 422. Then, in the app:
     - Where you call `new SuiteClient(transport)`, pass a second argument that says whether the account of this client
       is still signed in, such as `() => currentSubject() === subject`. `createSuiteRuntime` does it for you.
-    - Build the transport from the `fetch` of `@baukit/api-runtime` and set `sessionSubject` there. With another `fetch`,
-      a request can still leave with the token of an account that signed in while the token was read.
+    - `suiteFetchTransport` takes only the `fetch` of an `@baukit/api-runtime` runtime with `sessionSubject`. With another
+      `fetch`, a request can leave with the token of an account that signed in while the token was read. In
+      `authenticated-api.ts` make `sessionSubject` required, pass it on without a condition and return
+      `AccountBoundApiRuntime`. In `api.ts` keep the mark on the wrapper:
+      `Object.assign(trackApiAvailability(api.fetch, apiAvailability), { accountBound: api.fetch.accountBound })`.
+    - If you implement `SuiteTransport` yourself, add `accountBound: true`, and only when its requests really go
+      through such a `fetch`.
+    - Handle the new state `ended` of `SuiteAuthorizeMachine` and `useSuiteAuthorize`. Another account signed in. Show no
+      error and nothing of the old account. Offer to load the page again.
     - If you use `SuiteAuthorizeMachine` without the React hook, build one per account and call `end()` when the page
-      closes or the account changes. Take the peer and the account name off the screen when `ended` is `true`.
+      closes or the account changes.
     - Run the cases of `@baukit/suite-client/conformance` against your authorize and linked page. The package README
       describes the adapter.
     - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.

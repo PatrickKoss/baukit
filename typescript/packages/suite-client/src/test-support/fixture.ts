@@ -152,7 +152,7 @@ export function runtimeFixture(
   return createSuiteRuntime({
     platform: 'web',
     origin: ORIGIN,
-    transport: { request: server.request },
+    transport: { accountBound: true, request: server.request },
     isCurrentIdentity: () => true,
     storage: memoryOAuthStorage(),
     randomUUID: () => {

@@ -118,11 +118,14 @@ async function switchDuring(open: OpenPage, route: string, release: () => void):
   assertNothingForB(open);
 }
 
-async function openQuestion(page: SuiteConformancePage): Promise<void> {
+async function openQuestion(
+  page: SuiteConformancePage,
+  account: SuiteConformanceAccount,
+): Promise<void> {
   await settleUntil(
     page,
-    () => page.text().includes(ACCOUNT_A.displayName),
-    'the consent does not name the signed-in account',
+    () => page.text().includes(account.displayName),
+    `the consent does not name ${account.displayName}, who is signed in`,
   );
 }
 
@@ -147,18 +150,21 @@ function authorizeCases(
       run: () => {
         const server = approving();
         const release = server.hold(PREVIEW);
-        return withPage(adapter, 'authorize', server, (open) =>
-          switchDuring(open, PREVIEW, release),
-        );
+        return withPage(adapter, 'authorize', server, async (open) => {
+          await switchDuring(open, PREVIEW, release);
+          await openQuestion(open.page, ACCOUNT_B);
+        });
       },
     },
     {
       name: 'the authorize page takes an open question away when another account signs in',
       run: () =>
         withPage(adapter, 'authorize', asking(), async (open) => {
-          await openQuestion(open.page);
+          await openQuestion(open.page, ACCOUNT_A);
           await open.page.signIn(ACCOUNT_B);
           await open.page.settle();
+          assertNothingForB(open);
+          await openQuestion(open.page, ACCOUNT_B);
           assertNothingForB(open);
         }),
     },
@@ -168,9 +174,36 @@ function authorizeCases(
         const server = asking();
         const release = server.hold(APPROVAL);
         return withPage(adapter, 'authorize', server, async (open) => {
-          await openQuestion(open.page);
+          await openQuestion(open.page, ACCOUNT_A);
           await open.page.approve();
           await switchDuring(open, APPROVAL, release);
+          await openQuestion(open.page, ACCOUNT_B);
+        });
+      },
+    },
+    {
+      name: 'the authorize page keeps the question of another account when the first approval is refused late',
+      run: () => {
+        const server = asking();
+        server.refuse(APPROVAL);
+        const release = server.hold(APPROVAL);
+        return withPage(adapter, 'authorize', server, async (open) => {
+          const { page } = open;
+          await openQuestion(page, ACCOUNT_A);
+          await page.approve();
+          await settleUntil(
+            page,
+            () => server.count(APPROVAL, ACCOUNT_A) === 1,
+            'the page did not approve',
+          );
+          await page.signIn(ACCOUNT_B);
+          await openQuestion(page, ACCOUNT_B);
+          await page.settle();
+          const question = page.text();
+          release();
+          await page.settle();
+          assertNothingForB(open);
+          assert(page.text() === question, 'the late refusal changed the page of another account');
         });
       },
     },
