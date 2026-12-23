@@ -57,6 +57,12 @@ const TabLayout = () => (
   />
 );
 const SectionLayout = () => <Stack layout={withTitle} screenLayout={pageOfOneRecord} />;
+const FlowLayout = () => (
+  <Stack
+    layout={withTitle}
+    screenLayout={(page) => (page.route.name === '[step]' ? page.children : pageOfOneRecord(page))}
+  />
+);
 
 const routes = {
   _layout: RootLayout,
@@ -72,6 +78,9 @@ const routes = {
   '(tabs)/lists/index': Page,
   '(tabs)/lists/[id]': Page,
   '(tabs)/lists/files/[...path]': Page,
+  'setup/_layout': FlowLayout,
+  'setup/[step]': Page,
+  'setup/notes/[id]': Page,
   'groups/[group]/_layout': SectionLayout,
   'groups/[group]/members/[id]': Page,
 };
@@ -146,6 +155,23 @@ describe('pageOfOneRecord', () => {
     });
     expect(front('params')).toHaveTextContent(/"hint":"page"/);
     expect(front('draft')).toHaveDisplayValue('typed');
+  });
+
+  it('keeps the state of a flow that the navigator leaves out', async () => {
+    await openWithDraft('/setup/1');
+    await act(() => {
+      followLink('/setup/2');
+    });
+    expect(front('path')).toHaveTextContent('/setup/2');
+    expect(front('draft')).toHaveDisplayValue('typed');
+  });
+
+  it('drops the draft of a page beside such a flow', async () => {
+    await openWithDraft('/setup/notes/1');
+    await act(() => {
+      followLink('/setup/notes/2');
+    });
+    expectNewPage('/setup/notes/2');
   });
 
   it.each([

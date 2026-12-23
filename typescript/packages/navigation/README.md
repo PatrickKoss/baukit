@@ -103,7 +103,8 @@ in another tab. `router.dismissTo` does nothing in both cases.
 Expo Router can keep a page such as `items/[id]` open and only swap its parameters, for example when a
 link opens another item. `pageOfOneRecord` as `screenLayout` of a `Stack` or of `Tabs` starts the page
 anew then, so a form never saves the draft of one item into the next. The page keeps its state when only
-the query changes. Set it on each navigator that has such pages.
+the query changes. Set it on each navigator that has such pages. A single screen that keeps its state,
+such as `setup/[step]`, is left out by its route name, as in the [navigation guide](../../../docs/guide/navigation.md).
 
 Call `useWebHistorySnapshot()` once in the root layout. The navigation guide explains each
 setting.
