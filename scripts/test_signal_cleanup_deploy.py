@@ -42,7 +42,7 @@ esac
 FAKE_SLEEP = """#!/bin/sh
 [ "$1" = 1 ] && [ -z "$HANGS_UNTIL" ] || exec /bin/sleep "$@"
 signal_at
-until [ -s "$FAKE_STATE/forward" ]; do /bin/sleep 0.01; done
+until [ -s "$FAKE_STATE/forward" ] || [ -e "$FAKE_STATE/signalled" ]; do /bin/sleep 0.01; done
 touch "$FAKE_STATE/slept"
 while grep -qs '^State:.[^ZX]' "/proc/$(cat "$FAKE_STATE/forward")/status"; do /bin/sleep 0.01; done
 """
