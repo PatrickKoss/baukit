@@ -182,7 +182,9 @@ async fn cancellation_stops_between_batches() {
 fn each_table_reports_its_count_and_outcome() -> Result<(), Box<dyn Error>> {
     let recorder = PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();
-    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
     let maintenance = maintenance(rows("sessions", 25).with_all(broken("broken")));
 
     metrics::with_local_recorder(&recorder, || {
