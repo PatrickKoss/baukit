@@ -167,7 +167,7 @@ revert_suitelink_fresh_prepare() {
 revert_target() {
   case $1 in
     joblease-attempt) echo "f05 JobLease Complete" ;;
-    bff-inline-refresh) echo "refresh-cancel BffSessionFamily IdpRefresh" ;;
+    bff-inline-refresh) echo "refresh-cancel BffSessionFamily BackOff" ;;
     erasure-any-not-found) echo "delete-during-sync ErasureSaga Inline" ;;
     erasure-lock-free-guard) echo "delete-during-sync ErasureSaga RequestGuarded" ;;
     membership-no-epoch) echo "membership-cache MembershipCache FinishRead" ;;
