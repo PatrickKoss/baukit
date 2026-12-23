@@ -52,8 +52,11 @@ Key the table `PRIMARY KEY (owner_id, id)` and add `CREATE INDEX <table>_sync_id
 (owner_id, revision)`. Clients choose ids, so a bare `id` key lets one owner overwrite another
 owner's row, or learn from the conflict that the id exists. `baukit check data-inventory` fails on a
 unique key of a synced table without `owner_id`, unless
-[`data-inventory.global-keys`](check-settings.md#data-inventory) gives a reason. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in the
-`WHERE`.
+[`data-inventory.global-keys`](check-settings.md#data-inventory) gives a reason. A reference to
+another synced table holds the owner too, `FOREIGN KEY (owner_id, parent_id) REFERENCES parent
+(owner_id, id)`, because a key on `parent_id` alone accepts the row of another owner and so shows
+that it exists. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in
+the `WHERE`.
 
 If clients compare `updated_at`, every update, upsert and tombstone must raise it above the row's old
 time, or a client with a pending edit skips the row. `now()` alone does not: the server's clock can go

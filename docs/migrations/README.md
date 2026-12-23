@@ -619,8 +619,8 @@ After the bump, run the steps that release branches often miss before you start 
 59. An account must not learn which IDs and keys another account uses:
     - Backends with sign-in: copy `0028_identity_erasure_subject_key_index.sql` and
       `0029_identity_erasure_subject_keys.sql` from `backend/migrations/` under your next free numbers, in this order.
-      Keep `-- no-transaction` in the first line of the first one. Apply both before the new binary starts. The old
-      binary keeps working on the new schema.
+      Keep `-- no-transaction` in the first line of the first one. They can come before or after the grants of step 52.
+      Apply both before the new binary starts. The old binary keeps working on the new schema.
     - If the second migration stops with "the unique index erasure_operations_subject_key_idx is missing or invalid",
       the index build was interrupted. Run `DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx;`,
       run the SQL of the first migration again, then the second one. It drops nothing before that.
@@ -869,7 +869,7 @@ Work through the parts in order. The numbers run through all of them.
 18. Backends with sign-in: copy `backend/migrations/0027_identity_erasure_cancelled_job.sql` under your next free
     number. sqlx refuses two migrations with one version, and a platform product can already have a
     `0027_platform.sql`. The fresh render of 0.51.4 calls that one `0028_platform.sql`, and the one of 0.52.0
-    calls it `0030_platform.sql`. Keep your file and its path in
+    calls it `0032_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
     are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for

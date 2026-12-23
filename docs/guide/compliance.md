@@ -198,13 +198,13 @@ fails when:
 [Store readiness](store-readiness.md) covers the rest of an app store submission.
 
 The migration reader understands `CREATE TABLE`, `ALTER TABLE` with `ADD COLUMN`, `DROP COLUMN`,
-`RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It reads primary keys,
-unique constraints and unique indexes. It ignores other indexes and constraints, comments,
-functions, triggers, roles, grants, row level security and policies, views (materialized ones
-too, since their columns come from classified tables), temporary tables and data statements,
-including `WITH` queries. Anything else, such as `CREATE FOREIGN TABLE` or a `DO`
-block that adds a column, fails with the file and the statement's first words. Rewrite the
-migration in a form the reader follows rather than working around the error.
+`RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It reads primary keys, unique constraints and
+unique indexes. It ignores other indexes and constraints, comments, functions, triggers, roles,
+grants, row level security and policies, views (materialized ones too, since their columns come from
+classified tables), temporary tables and data statements, including `WITH` queries. Anything else,
+such as `CREATE FOREIGN TABLE` or a `DO` block that adds a column, fails with the file and the
+statement's first words. Rewrite the migration in a form the reader follows rather than working
+around the error.
 
 Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (baukit-auth),
 `keycloak-admin` (baukit-erasure, used for every identity provider), `mcp-introspection`

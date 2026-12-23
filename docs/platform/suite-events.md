@@ -180,6 +180,13 @@ or limiter key. An unknown link ID and a wrong signature for a known link both
 consume `suite:inbound:unknown:{source}`, 20 per 60 seconds, and get the same
 answers, so an unsigned caller cannot tell whether a link exists or use up its
 limit. Signed calls consume `suite:inbound:{link_id}`, 120 per 60 seconds.
+The service charges both after it has read the link and checked the signature,
+so mount the suite router inside the product's rate limiter. The template test
+`every_route_is_limited_capped_and_hardened` checks that for each path of the
+OpenAPI document, including the merged `SuiteOpenApi`. When no root key opens
+the data key of a link, calls to every link sealed with that key answer 500,
+and an unknown ID still answers 401. That is a fault of the deployment, and a
+caller can then tell these links from unknown IDs.
 Failed exchanges consume `suite:exchange:{client}`; valid exchanges and
 authenticated retries remain usable when that bucket is exhausted.
 Rate-limited responses include `Retry-After`.

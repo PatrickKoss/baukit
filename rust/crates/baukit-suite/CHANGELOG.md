@@ -27,7 +27,7 @@
 
 ### Security
 
-- An unsigned or wrongly signed call to the event route answers the same for a known and an unknown link. Before, the two counted against different rate limits, which showed whether a link exists. Only signed calls count against the limit of the link.
+- An unsigned or wrongly signed call to the event route answers the same for a known and an unknown link. Before, the two counted against different rate limits, which showed whether a link exists. Only signed calls count against the limit of the link, so the service checks that limit after the signature. The router puts no limit in front of this route. Mount it inside the rate limiter of the product.
 
 ## [0.51.4] - 2026-12-23
 
