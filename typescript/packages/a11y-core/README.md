@@ -273,7 +273,10 @@ the same moment both reach the screen reader, also when the text is the same. Bl
 
 - Web adds each message as an element of its own to a visually hidden region and removes it after 7
   seconds. The region has `aria-atomic="false"`, so a new message does not repeat the older ones. It has
-  the urgency of the last message.
+  the urgency of the last message. The first message creates the region and follows 0.4 seconds later, because
+  Chromium does not tell a screen reader on Windows about a polite text that arrives together with its region.
+  Render an empty, visually hidden `<div id="baukit-announcer" aria-live="polite"></div>` from the start of the page
+  and the first message does not wait.
 - iOS gets `announceForAccessibilityWithOptions(message, { queue: true })`, so a message waits for the ones
   before it. With `assertive: true` it gets `announceForAccessibility(message)`, which interrupts them.
 - Android gets every message through `announceForAccessibility`. React Native ignores `queue` there and

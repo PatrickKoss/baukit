@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `createPostHogWebTransport` removes the address of the page and of the referrer from each event: `$current_url`, `$pathname`, `$referrer` and the properties for the first page of a session or person. A path can hold the code of an invitation. PostHog insights that use these properties get no new data. `options.before_send` still runs, before this step.
+- `createPostHogWebTransport` keeps the state of the SDK in memory, because the SDK stores the first address of a session. PostHog counts a session per page load now. The ID of the person and a refusal of analytics stay. `options: { persistence: 'localStorage+cookie' }` brings the old behavior back.
 - `posthog-js` has to be 1.187.0 or newer, the first version with `before_send`.
 
 ## 0.51.4

@@ -9,6 +9,7 @@
 - `WorkOsWebClient` no longer looks signed out when the page loads while WorkOS cannot be reached. `handleCallback()` and `accessToken()` reject with a retryable `refresh_failed` for a browser that had an account, and `login()` rejects with an `OidcError`. `logout()` rejects with `logout_failed` then, because AuthKit would sign the account in again at the next page load.
 - `WorkOsWebClient` notices at once that another tab signed in another user, also while WorkOS cannot be reached. It emits `account_changed`, `accessToken()` never resolves to a token of the user before, and `logout()` rejects with `logout_failed` until WorkOS confirms the new user. Before, the tab kept the user before until its next refresh got an answer.
 - `WorkOsWebClient.handleCallback()` rejects with `token_exchange_failed` when WorkOS did not finish the sign-in of this tab, because it refused the code or could not be reached. AuthKit does not tell which of the two it was. An account from before stays signed in. Before, it resolved `false`, as on a page without a sign-in.
+- `WorkOsWebClient.handleCallback()` rejects with `authorization_failed` and the `reason` `access_denied` or `other` when the person declined or WorkOS refused the sign-in of this tab, and takes the answer out of the address. A link with an `error` that this tab did not ask for only leaves the address. Before, nobody learned why the sign-in ended, and without `takeCallback()` the answer stayed in the address.
 - A sign-in that another tab finishes, for example through the link of a confirmation mail, no longer ends in an error in both tabs. The first tab starts the same sign-in once more and is signed in without a second password. A tab that gets an answer but started no sign-in drops it, and `handleCallback()` resolves `false`. Before, it rejected with `callback_state_mismatch`.
 
 ### Added
@@ -18,6 +19,7 @@
 - `WorkOsWebClient.takeCallback()` starts the sign-in with the answer of WorkOS and takes it out of the address at once. Call it before a router loads that reads the address then, such as Expo Router. Before, the router wrote `code` and `state` back after the sign-in.
 - `routedSessionEnvironment(redirectUri)` for apps whose router reads the address when it loads, such as Expo Router. Call it before the router loads and pass the result to `BrowserSessionClient`. Before, the router wrote `code` and `state` back into the address after the sign-in.
 - `logout({ endIdpSession: 'always' })` opens the sign-out page of the provider also when the backend had no session. `thenLogin` starts another sign-in afterwards, for example `{ entry: 'register' }`. `postLogoutRedirectUri` names the address the provider returns to, by default `redirectUri`.
+- `WorkOsWebClient.logout({ thenLogin })` opens the sign-in page of WorkOS after the sign-out. It takes no `entry`.
 - `OidcError.reason` says why the provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `code` stays `authorization_failed`. `already_signed_in` means that the browser has a session at the provider, so the next plain sign-in goes through without a password.
 
 ### Changed

@@ -171,6 +171,9 @@ spec:
       enabled: true
       format: json
       fields:
+        # A path can hold a code, as in /invite/CODE.
+        names:
+          RequestPath: drop
         headers:
           defaultMode: drop
         queryParameters:

@@ -5,13 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkOsWebClient } from './workos.js';
 
-const page = vi.hoisted((): { close: () => void } => ({ close: () => undefined }));
+const page = vi.hoisted((): { close: () => void; openSignIn: () => Promise<void> } => ({
+  close: () => undefined,
+  openSignIn: vi.fn(() => Promise.resolve()),
+}));
 vi.mock('@workos-inc/authkit-js', async (importOriginal) => {
   const original = await importOriginal<typeof AuthKit>();
   return {
     ...original,
     createClient: async (...parameters: Parameters<typeof original.createClient>) => {
       const sdk = await original.createClient(...parameters);
+      sdk.signIn = page.openSignIn;
       page.close = () => {
         sdk.dispose();
       };
@@ -48,6 +52,7 @@ beforeEach(() => {
       }),
     ),
   );
+  vi.mocked(page.openSignIn).mockClear();
   vi.stubGlobal('fetch', exchange);
   sessionStorage.setItem('workos:code-verifier', 'verifier');
 });
@@ -114,6 +119,87 @@ describe('a sign-in that WorkOS does not finish', () => {
     open(link);
     await expect(client().handleCallback()).resolves.toBe(false);
     expect(exchange).not.toHaveBeenCalled();
+  });
+});
+
+describe('a sign-in that WorkOS refuses', () => {
+  const DESCRIPTION = 'internal details of the tenant';
+  const refusal = (error: string) =>
+    `/?tab=one&error=${error}&error_description=${encodeURIComponent(DESCRIPTION)}&state=%7B%7D`;
+
+  it.each([
+    ['access_denied', 'access_denied'],
+    ['server_error', 'other'],
+    ['', 'other'],
+  ])('is reported for the answer "%s" and leaves the address', async (error, reason) => {
+    open(refusal(error));
+    const auth = client();
+
+    const cause: unknown = await auth.handleCallback().catch((failure: unknown) => failure);
+
+    expect(cause).toMatchObject({ name: 'OidcError', code: 'authorization_failed', reason });
+    expect(cause).toMatchObject({ retryable: false });
+    expect(String(cause) + JSON.stringify(cause)).not.toContain(DESCRIPTION);
+    expect(window.location.href).toBe(`${APP}?tab=one`);
+    await expect(auth.handleCallback()).rejects.toMatchObject({ reason });
+  });
+
+  it('is reported after the address was cleaned for the router', async () => {
+    open(refusal('access_denied'));
+    const auth = client();
+    auth.takeCallback();
+
+    expect(window.location.href).toBe(`${APP}?tab=one`);
+    await expect(auth.handleCallback()).rejects.toMatchObject({ reason: 'access_denied' });
+  });
+
+  it('keeps the account that was signed in before', async () => {
+    localStorage.setItem(
+      'baukit-workos:client_app:account',
+      JSON.stringify({ subject: 'user_alice', signedInAt: Date.now() }),
+    );
+    open(refusal('access_denied'));
+    const auth = client();
+
+    await expect(auth.handleCallback()).rejects.toMatchObject({ reason: 'access_denied' });
+
+    await expect(auth.accessToken()).resolves.toMatch(/\.signature$/u);
+    expect(auth.account()?.subject).toBe('user_alice');
+  });
+
+  it('can start over, although AuthKit has no session to sign out', async () => {
+    open(refusal('access_denied'));
+    const auth = client();
+    await expect(auth.handleCallback()).rejects.toMatchObject({ reason: 'access_denied' });
+    const onSignedOut = vi.fn();
+
+    await expect(auth.logout({ onSignedOut })).resolves.toBe(true);
+    expect(page.openSignIn).not.toHaveBeenCalled();
+
+    await auth.logout({ onSignedOut, thenLogin: { entry: 'login' } });
+    expect(onSignedOut).toHaveBeenCalledTimes(2);
+    expect(page.openSignIn).toHaveBeenCalledOnce();
+  });
+
+  it('is not reported for a link this tab did not ask for, which leaves the address too', async () => {
+    sessionStorage.clear();
+    open(refusal('access_denied'));
+    await expect(client().handleCallback()).resolves.toBe(false);
+    expect(window.location.href).toBe(`${APP}?tab=one`);
+  });
+
+  it('is reported once for one sign-in, so a later link says nothing', async () => {
+    open(refusal('access_denied'));
+    await expect(client().handleCallback()).rejects.toMatchObject({ reason: 'access_denied' });
+
+    open(refusal('access_denied'));
+    await expect(client().handleCallback()).resolves.toBe(false);
+  });
+
+  it('is not reported on another page with an error in the address', async () => {
+    open('/items?error=access_denied');
+    await expect(client().handleCallback()).resolves.toBe(false);
+    expect(window.location.href).toBe(`${APP}items?error=access_denied`);
   });
 });
 

@@ -21,7 +21,7 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
-  /** The vendor SDKs take only `onSignedOut`. */
+  /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
   logout(options?: LogoutOptions): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
 }

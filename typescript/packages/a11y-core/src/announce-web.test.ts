@@ -8,6 +8,9 @@ vi.mock('react-native', () => {
 import { announce, DEFAULT_LIVE_REGION_ID } from './announce-web.js';
 
 const LONGEST_STAY_MS = 60_000;
+/** Chromium reports page changes up to 350 ms late while the page loads. */
+const BROWSER_REPORT_MS = 350;
+const LONGEST_WAIT_MS = 1_000;
 
 function region(id: string = DEFAULT_LIVE_REGION_ID): HTMLElement | null {
   return document.getElementById(id);
@@ -17,6 +20,11 @@ function liveRegion(id: string = DEFAULT_LIVE_REGION_ID): HTMLElement {
   const element = region(id);
   if (element === null) throw new Error(`no live region ${id}`);
   return element;
+}
+
+function hear(...parameters: Parameters<typeof announce>): void {
+  announce(...parameters);
+  vi.advanceTimersByTime(LONGEST_WAIT_MS);
 }
 
 function messages(): (string | null)[] {
@@ -32,8 +40,50 @@ afterEach(() => {
 });
 
 describe('announce on web', () => {
+  describe('with a region that is new to the browser', () => {
+    it('shows the browser the empty region first, then adds the messages in order', () => {
+      announce('First');
+      vi.advanceTimersByTime(BROWSER_REPORT_MS);
+      announce('Second');
+      expect(liveRegion().getAttribute('aria-live')).toBe('polite');
+      expect(messages()).toEqual([]);
+
+      vi.advanceTimersByTime(LONGEST_WAIT_MS);
+      expect(messages()).toEqual(['First', 'Second']);
+    });
+
+    it('raises no error when a test ends its page during the wait', () => {
+      announce('First');
+      vi.stubGlobal('document', undefined);
+      try {
+        expect(() => vi.advanceTimersByTime(LONGEST_WAIT_MS)).not.toThrow();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('adds the next message at once', () => {
+      hear('First');
+      announce('Second');
+      expect(messages()).toEqual(['First', 'Second']);
+    });
+
+    it('waits in an element of the product that was no live region', () => {
+      document.body.innerHTML = '<div id="product-announcer"></div>';
+      announce('Saved', { liveRegionId: 'product-announcer' });
+      expect(liveRegion('product-announcer').getAttribute('aria-live')).toBe('polite');
+      expect(liveRegion('product-announcer').textContent).toBe('');
+    });
+
+    it('does not wait in a live region that the product rendered', () => {
+      document.body.innerHTML = '<div id="product-announcer" aria-live="polite"></div>';
+      announce('Saved', { liveRegionId: 'product-announcer' });
+      expect(liveRegion('product-announcer').textContent).toBe('Saved');
+    });
+  });
+
   it('creates one polite live region under the default id', () => {
-    announce('Import complete');
+    hear('Import complete');
 
     const live = region();
     expect(live).not.toBeNull();
@@ -44,7 +94,7 @@ describe('announce on web', () => {
   });
 
   it('keeps the region out of sight', () => {
-    announce('Saved');
+    hear('Saved');
 
     const style = region()?.style;
     expect(style?.position).toBe('absolute');
@@ -53,7 +103,7 @@ describe('announce on web', () => {
   });
 
   it('raises urgency when assertive is requested', () => {
-    announce('Sync failed', { assertive: true });
+    hear('Sync failed', { assertive: true });
 
     expect(region()?.getAttribute('aria-live')).toBe('assertive');
     expect(region()?.getAttribute('role')).toBe('alert');
@@ -61,7 +111,7 @@ describe('announce on web', () => {
 
   it('keeps two messages of the same moment in one region, each on its own', () => {
     announce('First');
-    announce('Second');
+    hear('Second');
 
     expect(document.querySelectorAll(`#${DEFAULT_LIVE_REGION_ID}`)).toHaveLength(1);
     expect(messages()).toEqual(['First', 'Second']);
@@ -69,30 +119,30 @@ describe('announce on web', () => {
 
   it('keeps an earlier message when an assertive one follows at once', () => {
     announce('Saved');
-    announce('Sync failed', { assertive: true });
+    hear('Sync failed', { assertive: true });
 
     expect(messages()).toEqual(['Saved', 'Sync failed']);
   });
 
   it('removes each message later and leaves the region for the next one', () => {
-    announce('First');
+    hear('First');
     vi.advanceTimersByTime(LONGEST_STAY_MS);
     expect(messages()).toEqual([]);
 
-    announce('Second');
+    hear('Second');
     expect(messages()).toEqual(['Second']);
   });
 
   it('changes urgency on the region it already created', () => {
     announce('Saved');
-    announce('Sync failed', { assertive: true });
+    hear('Sync failed', { assertive: true });
 
     expect(document.querySelectorAll(`#${DEFAULT_LIVE_REGION_ID}`)).toHaveLength(1);
     expect(region()?.getAttribute('aria-live')).toBe('assertive');
   });
 
   it('places the region under a product-owned id', () => {
-    announce('Saved', { liveRegionId: 'product-announcer' });
+    hear('Saved', { liveRegionId: 'product-announcer' });
 
     expect(region('product-announcer')?.textContent).toBe('Saved');
     expect(region()).toBeNull();
@@ -103,7 +153,7 @@ describe('announce on web', () => {
     own.id = 'product-announcer';
     document.body.appendChild(own);
 
-    announce('Saved', { liveRegionId: 'product-announcer' });
+    hear('Saved', { liveRegionId: 'product-announcer' });
 
     expect(document.querySelectorAll('#product-announcer')).toHaveLength(1);
     expect(own.textContent).toBe('Saved');
@@ -112,15 +162,15 @@ describe('announce on web', () => {
 
   it('adds the same message again, so it is announced twice', () => {
     announce('Set saved');
-    announce('Set saved');
+    hear('Set saved');
 
     expect(messages()).toEqual(['Set saved', 'Set saved']);
   });
 
   it('drops a blank message without disturbing the region', () => {
-    announce('Set saved');
+    hear('Set saved');
 
-    announce('   ');
+    hear('   ');
 
     expect(region()?.textContent).toBe('Set saved');
   });
