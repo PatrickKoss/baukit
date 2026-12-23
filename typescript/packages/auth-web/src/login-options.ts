@@ -24,7 +24,11 @@ export interface LoginOptions {
    * `appearanceStateDecoration({ mode: 'dark' })`. Each segment must be ASCII letters and digits.
    */
   readonly stateDecoration?: readonly string[];
-  /** Sends `prompt=create` for `register`. A pending fresh-login requirement does not override it. */
+  /**
+   * `register` first asks the provider with `prompt=none` whether the browser is signed in there. If not,
+   * it opens the registration form with `prompt=create`. If it is, `handleCallback()` rejects with the
+   * reason `already_signed_in`. A pending fresh-login requirement changes neither request.
+   */
   readonly entry?: LoginEntry;
 }
 

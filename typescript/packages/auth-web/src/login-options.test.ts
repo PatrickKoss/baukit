@@ -69,11 +69,6 @@ describe('BrowserSessionClient.login options', () => {
     expect(required(url.searchParams.get('state'))).toMatch(/^ap1\.d\.[0-9a-f]{64}$/u);
   });
 
-  it('requests registration with prompt=create', async () => {
-    const url = await authorizationUrl({ entry: 'register' });
-    expect(url.searchParams.get('prompt')).toBe('create');
-  });
-
   it('rejects a decoration that could smuggle query parameters', async () => {
     await expect(authorizationUrl({ stateDecoration: ['ap1&prompt=none'] })).rejects.toThrow(
       TypeError,

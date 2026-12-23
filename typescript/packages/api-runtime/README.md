@@ -425,6 +425,9 @@ store it.
 apart. A request of account A that gets a 401 while account B signs in is then sent again with the
 token of B, and a `POST` writes A's body into B's account.
 
+Code that must not run without the option asks for an `AccountBoundFetch`. `createApiRuntime` and
+`createApiFetch` return it when you pass `sessionSubject`, and a `fetch` without it does not compile there.
+
 `sessionSubject` must change or become unset in the same tick as the token. A value that React state or
 an effect sets later leaves a gap in which the old subject goes with the new token. In that gap a request
 that needs no replay is not stopped, and with opaque tokens a replay is not stopped either. Read the

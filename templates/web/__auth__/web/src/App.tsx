@@ -53,10 +53,11 @@ function ItemsPanel({
 }
 
 function statusText(
-  copy: { readonly signingOut: string; readonly finishingSignIn: string },
+  copy: Record<'signingOut' | 'finishingSignIn' | 'openingRegistration', string>,
   session: AuthSession,
 ): string {
   if (session.signingOut) return copy.signingOut;
+  if (session.openingRegistration) return copy.openingRegistration;
   return session.finishingSignIn ? copy.finishingSignIn : '';
 }
 

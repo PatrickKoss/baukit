@@ -13142,8 +13142,12 @@ describe('currentUser', () => {
   });
 });
 
-=== 2188 web/src/api.ts
-import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
+=== 2302 web/src/api.ts
+import {
+  OriginCooldown,
+  type AccountBoundFetch,
+  type FetchImplementation,
+} from '@baukit/api-runtime';
 import { isRecord } from '@baukit/type-guards';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
@@ -13176,7 +13180,10 @@ const api = createAuthenticatedApiRuntime({
   environment: import.meta.env.MODE,
   cooldown: apiCooldown,
 });
-export const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
+export const apiFetch: AccountBoundFetch = Object.assign(
+  trackApiAvailability(api.fetch, apiAvailability),
+  { accountBound: api.fetch.accountBound },
+);
 
 export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
   const response = await fetch('/items');
@@ -13667,11 +13674,11 @@ export const authClient: SignInPort = createSignInPort(
     }),
 );
 
-=== 2372 web/src/authenticated-api.ts
+=== 2347 web/src/authenticated-api.ts
 import { createApiRuntime } from '@baukit/api-runtime';
 import type {
+  AccountBoundApiRuntime,
   ApiEnvironmentConfig,
-  ApiRuntime,
   ApiRuntimeOptions,
   FetchImplementation,
   TokenAccount,
@@ -13697,18 +13704,20 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
   /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
-  readonly sessionSubject?: () => string | undefined;
+  readonly sessionSubject: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
 }
 
 /** Composes token refresh with the runtime's explicit one-replay 401 handshake. */
-export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions): ApiRuntime {
+export function createAuthenticatedApiRuntime(
+  options: AuthenticatedApiOptions,
+): AccountBoundApiRuntime {
   return createApiRuntime({
     baseUrl: options.baseUrl,
     environment: options.environment,
+    sessionSubject: options.sessionSubject,
     ...(options.cooldown === undefined ? {} : { cooldown: options.cooldown }),
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    ...(options.sessionSubject === undefined ? {} : { sessionSubject: options.sessionSubject }),
     ...(options.traceparentProvider === undefined
       ? {}
       : { traceparentProvider: options.traceparentProvider }),

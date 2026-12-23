@@ -1384,6 +1384,7 @@ fn assert_keycloak_theme_files(first: &Path, first_tree: &Tree) -> anyhow::Resul
             .is_file()
     );
     assert!(first.join("scripts/keycloak-theme.browser.mjs").is_file());
+    assert!(first.join("scripts/keycloak-theme-realm.mjs").is_file());
     assert!(
         first
             .join("scripts/test-keycloak-theme-patches.sh")

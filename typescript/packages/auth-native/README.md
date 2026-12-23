@@ -52,6 +52,12 @@ The default Expo entry point uses `expo-auth-session`, `expo-secure-store`, and 
 
 On Android the sign-in page opens in the task of the app. When Android ends the app during a sign-in, the next `signIn()` opens a new page. A user who returns to the app through its launcher icon closes the page and starts the sign-in again. Through the recent apps the page stays open. A `BrowserFlowPort` of your own that calls `openAuthSessionAsync` or `promptAsync` needs `createTask: false` for this.
 
+`signIn({ entry: 'register' })` opens the registration form at once, also when the browser of the sign-in page still has
+a session at the provider. If Keycloak then asks that person to confirm an e-mail address, the link in the mail ends at an
+error page, and they must sign out at Keycloak first. `@baukit/auth-web` avoids this with a question in front of the form.
+The native client does not ask, because the browser sheet closes on every answer: it would open and close once before the
+form, and iOS could ask for permission each time. This limit comes from reading the code. Nobody tested it on a device.
+
 Session and force-login keys use dot separators. The default prefix encodes the
 issuer and client ID with SecureStore-safe characters. A custom `storageKeyPrefix`
 must be non-empty and contain only ASCII letters, digits, `.`, `-` and `_`.

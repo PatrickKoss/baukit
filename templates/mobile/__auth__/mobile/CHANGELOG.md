@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- In the web build, "Create account" first asks the provider whether the browser is signed in there. The app says "Opening registration…" until the form opens. `SignInClient` has the optional method `opensRegistration()`, and `settings/copy.ts` the text `openingRegistration` (en, de). The native apps open the form at once.
+- `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
+
 ### Added
 
 - The sign-in screen says why the provider refused a sign-in, and offers to go on with the signed-in account or to sign out first. It offers "Create account" when the registration is open.

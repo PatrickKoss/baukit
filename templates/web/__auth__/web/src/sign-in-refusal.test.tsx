@@ -10,6 +10,7 @@ import type { SignInPort } from './sign-in/port';
 const browser = vi.hoisted(() => ({
   signedIn: false,
   handleCallback: vi.fn<() => Promise<boolean>>(),
+  opensRegistration: false,
   signIn: vi.fn<SignInPort['signIn']>(),
   signOut: vi.fn<SignInPort['signOut']>(),
 }));
@@ -18,7 +19,8 @@ vi.mock('./auth', () => ({
   authClient: {
     providerLabel: 'local Keycloak',
     hasSession: () => browser.signedIn,
-    hasCallback: () => false,
+    hasCallback: () => browser.opensRegistration,
+    opensRegistration: () => browser.opensRegistration,
     handleCallback: browser.handleCallback,
     accessToken: () => Promise.resolve(undefined),
     session: () => Promise.resolve(undefined),
@@ -71,6 +73,7 @@ beforeEach(() => {
   sessionStorage.clear();
   window.history.replaceState(null, '', '/');
   browser.signedIn = false;
+  browser.opensRegistration = false;
   SIGN_IN.openRegistration = true;
   browser.handleCallback.mockReset().mockResolvedValue(false);
   browser.signIn.mockReset().mockResolvedValue();
@@ -160,6 +163,43 @@ it('opens the registration form from the sign-in screen', async () => {
   await press('Create account');
 
   expect(browser.signIn).toHaveBeenCalledExactlyOnceWith({ entry: 'register' });
+});
+
+it.each([
+  ['en', 'Opening registration…', 'Create account'],
+  ['de', 'Registrierung wird geöffnet…', 'Konto erstellen'],
+] as const)(
+  'announces in %s that it opens the form, and offers it again when the page stays',
+  async (language, text, createAccount) => {
+    languageChoice.set(language);
+    browser.opensRegistration = true;
+    let stay: (isSignedIn: boolean) => void = vi.fn();
+    browser.handleCallback.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        stay = resolve;
+      }),
+    );
+    await openApp();
+
+    expect(screen.getByText(text).getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/Finishing sign-in|wird abgeschlossen/u)).toBeNull();
+    expect(hasButton(createAccount)).toBe(false);
+
+    stay(false);
+    await settled();
+    expect(screen.queryByText(text)).toBeNull();
+    expect(hasButton(createAccount)).toBe(true);
+  },
+);
+
+it('says that the form could not open, and offers it again', async () => {
+  browser.opensRegistration = true;
+  browser.handleCallback.mockRejectedValueOnce(new OidcError('discovery_failed'));
+  await openApp();
+
+  expect(screen.queryByText('Opening registration…')).toBeNull();
+  expect(alertText()).toEqual(['OIDC provider discovery failed.']);
+  expect(hasButton('Create account')).toBe(true);
 });
 
 it('offers no new account while the registration is closed', async () => {

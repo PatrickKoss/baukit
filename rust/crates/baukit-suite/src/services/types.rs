@@ -17,6 +17,9 @@ pub struct AuthorizationRequest {
     pub state: String,
     pub code_challenge: String,
     pub hint: Option<String>,
+    /// The page approved without asking the user, because the preview allowed it.
+    #[serde(default)]
+    pub automatic: bool,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -5,19 +5,15 @@ import { required } from './test-support/browser-session.js';
 import { CONFIG, sessionCalls, setup } from './test-support/session-backend.js';
 
 describe('BrowserSessionClient login options', () => {
-  it('sends the decorated state and the registration prompt to the provider', async () => {
+  it('sends the decorated state to the provider', async () => {
     const { browser, server } = setup();
     const tab = browser.tab();
     const client = new BrowserSessionClient(CONFIG, tab.environment);
 
-    await client.login({
-      stateDecoration: appearanceStateDecoration({ mode: 'dark' }),
-      entry: 'register',
-    });
+    await client.login({ stateDecoration: appearanceStateDecoration({ mode: 'dark' }) });
 
     const authorization = new URL(required(tab.navigations.at(-1)));
     const state = required(authorization.searchParams.get('state'));
-    expect(authorization.searchParams.get('prompt')).toBe('create');
     expect(state).toMatch(/^ap1\.d\.[0-9a-f]{64}$/u);
     tab.setCurrentUrl(`https://app.example.test/?code=c&state=${state}`);
     await expect(client.handleCallback()).resolves.toBe(true);

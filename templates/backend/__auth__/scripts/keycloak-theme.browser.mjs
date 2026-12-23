@@ -8,17 +8,26 @@ import {
   requiredRegistrationFields,
   requireOverlayTheme,
 } from './keycloak-theme-product.mjs';
+import {
+  adminRequest,
+  authenticateAdministrator,
+  baseUrl,
+  clientId,
+  createBrowserFlow,
+  realm,
+  realmName,
+  requiredEnvironment,
+  unlockTestUser,
+  updateRealm,
+  webClient,
+  withBrowserFlow,
+} from './keycloak-theme-realm.mjs';
 
 const productRoot = new URL('../', import.meta.url);
 const { chromium } = createRequire(import.meta.url)(playwrightEntry(productRoot));
 requireOverlayTheme(productRoot);
 
-const baseUrl = requiredEnvironment('KEYCLOAK_BASE_URL').replace(/\/$/u, '');
-const realmName = requiredEnvironment('KEYCLOAK_REALM');
-const clientId = requiredEnvironment('KEYCLOAK_CLIENT_ID');
 const loginTheme = process.env.KEYCLOAK_LOGIN_THEME ?? 'baukit-accessible';
-const adminUsername = requiredEnvironment('KEYCLOAK_ADMIN_USERNAME');
-const adminPassword = requiredEnvironment('KEYCLOAK_ADMIN_PASSWORD');
 const testUsername = requiredEnvironment('KEYCLOAK_TEST_USERNAME');
 const testPassword = requiredEnvironment('KEYCLOAK_TEST_PASSWORD');
 const PHONE = { width: 360, height: 740 };
@@ -36,70 +45,6 @@ const CHROMIUM_LAUNCH_ARGS = [
   '--no-first-run',
   '--js-flags=--max-old-space-size=512',
 ];
-
-function requiredEnvironment(name) {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is required`);
-  return value;
-}
-
-async function adminRequest(path, options = {}) {
-  const response = await fetch(`${baseUrl}${path}`, {
-    ...options,
-    headers: {
-      authorization: `Bearer ${adminRequest.token}`,
-      'content-type': 'application/json',
-      ...options.headers,
-    },
-  });
-  if (!response.ok) throw new Error(`Keycloak Admin API ${options.method ?? 'GET'} ${path} failed`);
-  if (response.status === 201 || response.status === 204) return null;
-  return response.json();
-}
-
-adminRequest.token = '';
-
-async function authenticateAdministrator() {
-  const body = new URLSearchParams({
-    client_id: 'admin-cli',
-    grant_type: 'password',
-    username: adminUsername,
-    password: adminPassword,
-  });
-  const response = await fetch(`${baseUrl}/realms/master/protocol/openid-connect/token`, {
-    method: 'POST',
-    body,
-  });
-  if (!response.ok) throw new Error('Keycloak administrator authentication failed');
-  adminRequest.token = (await response.json()).access_token;
-}
-
-async function realm() {
-  return adminRequest(`/admin/realms/${encodeURIComponent(realmName)}`);
-}
-
-async function webClient() {
-  const [client] = await adminRequest(
-    `/admin/realms/${encodeURIComponent(realmName)}/clients?clientId=${encodeURIComponent(clientId)}`,
-  );
-  if (!client) throw new Error(`Realm ${realmName} has no client ${clientId}`);
-  return client;
-}
-
-async function updateRealm(changes) {
-  const current = await realm();
-  await adminRequest(`/admin/realms/${encodeURIComponent(realmName)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ ...current, ...changes }),
-  });
-}
-
-async function unlockTestUser() {
-  await adminRequest(
-    `/admin/realms/${encodeURIComponent(realmName)}/attack-detection/brute-force/users`,
-    { method: 'DELETE' },
-  );
-}
 
 function authorizationUrl(registration = false, locale = null) {
   const endpoint = registration ? 'registrations' : 'auth';
@@ -305,70 +250,6 @@ async function testConditionalWebAuthn(page) {
   assert.equal(await page.locator('[data-baukit-client-error]').count(), 2);
   assert.equal(await username.getAttribute('autocomplete'), 'username webauthn');
   console.log('PASS conditional WebAuthn login');
-}
-
-async function createBrowserFlow(name, requirement, providers) {
-  const alias = `baukit-${name}-${Date.now()}`;
-  const response = await adminRequest(
-    `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        alias,
-        providerId: 'basic-flow',
-        topLevel: true,
-        builtIn: false,
-      }),
-    },
-  );
-  assert.equal(response, null);
-  const flows = await adminRequest(
-    `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows`,
-  );
-  const flow = flows.find((candidate) => candidate.alias === alias);
-  assert.ok(flow);
-  for (const [index, provider] of providers.entries()) {
-    const priority = (index + 1) * 10;
-    await adminRequest(
-      `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(alias)}/executions/execution`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ provider, requirement, priority }),
-      },
-    );
-    const executions = await adminRequest(
-      `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(alias)}/executions`,
-    );
-    const execution = executions.find((candidate) => candidate.providerId === provider);
-    assert.ok(execution);
-    if (execution.requirement !== requirement) {
-      await adminRequest(
-        `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(alias)}/executions`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            id: execution.id,
-            requirement,
-            priority,
-          }),
-        },
-      );
-    }
-  }
-  return flow;
-}
-
-async function withBrowserFlow(flow, originalBrowserFlow, use) {
-  try {
-    await updateRealm({ browserFlow: flow.alias });
-    await use();
-  } finally {
-    await updateRealm({ browserFlow: originalBrowserFlow });
-    await adminRequest(
-      `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(flow.id)}`,
-      { method: 'DELETE' },
-    );
-  }
 }
 
 async function testUsernameHidden(page, originalBrowserFlow) {

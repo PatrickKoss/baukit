@@ -59,16 +59,19 @@ impl SuiteReplaySource for Unused {
     }
 }
 
-fn router(pool: PgPool) -> TestResult<Router> {
+pub(crate) fn router(own: &str, peer: &str, pool: PgPool) -> TestResult<Router> {
     let mut config = SuiteConfig::default();
-    config.public_api_url = Some("https://alpha.example/api/v1".into());
-    config.public_web_url = Some("https://alpha.example".into());
+    config.public_api_url = Some(format!("https://{own}.example/api/v1"));
+    config.public_web_url = Some(format!("https://{own}.example"));
     config.peers.insert(
-        "beta".into(),
-        PeerUrls::new("https://beta.example/api/v1", "https://beta.example"),
+        peer.into(),
+        PeerUrls::new(
+            format!("https://{peer}.example/api/v1"),
+            format!("https://{peer}.example"),
+        ),
     );
     let keys = crate::ring::postgres_keys(&pool)?;
-    let settings = SuiteSettings::new("alpha", PEERS, CATALOG, &config, Some(keys))?;
+    let settings = SuiteSettings::new(own, PEERS, CATALOG, &config, Some(keys))?;
     let limiter = Arc::new(InMemoryRateLimitStore::default());
     let suite = PostgresSuite::builder(pool, settings, limiter)
         .identity(Arc::new(Unused))
@@ -201,7 +204,7 @@ async fn an_unreachable_database_asks_the_client_of_every_route_to_retry() -> Te
     let pool = PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(50))
         .connect_lazy(&format!("postgres://suite:suite@{}/suite", down.address()))?;
-    let answers = answers(&router(pool)?).await?;
+    let answers = answers(&router("alpha", "beta", pool)?).await?;
     let wrong = wrong(&answers, |answer| {
         answer.status == StatusCode::SERVICE_UNAVAILABLE
             && answer
@@ -224,7 +227,7 @@ async fn an_unreachable_database_asks_the_client_of_every_route_to_retry() -> Te
 async fn a_statement_the_database_refuses_is_a_fault_of_the_service() -> TestResult {
     let without_tables = start_postgres().await?;
     let pool = PgPool::connect(without_tables.connection_url()).await?;
-    let answers = answers(&router(pool)?).await?;
+    let answers = answers(&router("alpha", "beta", pool)?).await?;
     let wrong = wrong(&answers, |answer| {
         answer.status == StatusCode::INTERNAL_SERVER_ERROR
             && !answer.headers.contains_key(header::RETRY_AFTER)
