@@ -4,6 +4,29 @@
 
 ### Fixed
 
+- A sign-in that another tab finishes, for example through the link of a confirmation mail, no longer ends in an error in both tabs. The first tab starts the same sign-in once more and is signed in without a second password. A tab that gets an answer but started no sign-in drops it, and `handleCallback()` resolves `false`. Before, it rejected with `callback_state_mismatch`.
+
+### Added
+
+- `opensRegistration()` on `BrowserSessionClient` and `OidcClient` tells that `handleCallback()` opens the registration form instead of finishing a sign-in. Read it before that call and show "Opening registration".
+- `WorkOsWebClient.takeCallback()` starts the sign-in with the answer of WorkOS and takes it out of the address at once. Call it before a router loads that reads the address then, such as Expo Router. Before, the router wrote `code` and `state` back after the sign-in.
+- `routedSessionEnvironment(redirectUri)` for apps whose router reads the address when it loads, such as Expo Router. Call it before the router loads and pass the result to `BrowserSessionClient`. Before, the router wrote `code` and `state` back into the address after the sign-in.
+- `logout({ endIdpSession: 'always' })` opens the sign-out page of the provider also when the backend had no session. `thenLogin` starts another sign-in afterwards, for example `{ entry: 'register' }`. `postLogoutRedirectUri` names the address the provider returns to, by default `redirectUri`.
+- `OidcError.reason` says why the provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `code` stays `authorization_failed`. `already_signed_in` means that the browser has a session at the provider, so the next plain sign-in goes through without a password.
+
+### Changed
+
+- `localStorage[<storageKeyPrefix>:force-login]` holds the time of the sign-out. It was `1`.
+- `sessionStorage` has the new flags `<storageKeyPrefix>:sign-in-repeated` and `<storageKeyPrefix>:sign-in-answered-elsewhere`.
+- `OidcClient.continueLogin()` goes on after `completeCallback()` rejected: it opens the registration form for a person who is not signed in at the provider, and starts a sign-in again that ended with `already_signed_in`. `BrowserSessionClient` calls it on its own.
+- `login({ entry: 'register' })` first asks the provider with `prompt=none` whether the browser is signed in there. If it is, `handleCallback()` rejects with the reason `already_signed_in` and signs nobody in. Before, the link of the confirmation mail ended at an error page of Keycloak. No other sign-in asks. The app shows for a moment between the question and the form.
+- `OidcClientEnvironment.navigate` gets `{ replace: true }` as its second argument for the registration form after the question. An environment of your own that ignores it leaves one more entry in the history.
+- The client waits 10 seconds at most for the discovery document of the provider and then rejects with `discovery_failed`.
+
+## 0.51.4
+
+### Fixed
+
 - `BrowserSessionClient` no longer reports a sign-in when the session ended before the callback was done.
 - A call for a token never gets the token of a session that began later.
 - `logout()` of `BrowserSessionClient` ends the backend session first and signs out this tab and the others only when that worked. It repeats a 429 or 5xx twice and waits as long as `Retry-After` says, up to 5 seconds. When the session did not end, it rejects with `logout_failed` and the account stays signed in, in this tab, in the other tabs and after a reload. Before, the app looked signed out while the session went on. `ClerkWebClient` and `WorkOsWebClient` follow the same order. AuthKit for WorkOS does not report a failed logout request, so there the session at WorkOS can go on while this device is signed out.
@@ -33,11 +56,18 @@
 
 ### Added
 
-- `OidcError.providerError` holds the provider's OAuth `error` code from the callback, such as `access_denied`, when it uses only the RFC 6749 character set. `code` stays `authorization_failed`.
 - `hasCallback()` on `BrowserSessionClient` and `OidcClient` tells whether the page came back from the provider and `handleCallback()` has yet to finish the sign-in. Read it before `handleCallback()`, which removes the parameters from the address, and show "Finishing sign-in" until that call settles. It can take 65 seconds when another tab holds the session.
 - `logout({ onSignedOut })`. It runs after the session ended and before the page leaves. Close local data and mark the app signed out there, not before `logout()`. A product that keeps the old order looks signed out after a failed logout and is signed in again on reload. Show an error when `logout()` rejects. The changelog of the generated web and mobile apps lists the files to copy.
 - `ClerkWebClient` and `WorkOsWebClient` emit `account_changed`, and Clerk also `signed_out`. Handle `account_changed` by closing the old account's data and loading the profile again, not as a sign-out.
 - `clearSession({ reason: 'profile_erased', erased })`. The event carries `erased`. In `onProfileErased` pass `erased: { profileId: context.subject, account: context.refusedAccount }`, and after an account deletion in the app `erased: { profileId }`. Without `erased`, other tabs now get `signed_out` instead of `profile_erased` and keep their local data.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/api-runtime@0.51.4
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
 
 ## 0.51.3
 

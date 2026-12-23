@@ -21,11 +21,11 @@ await auth.restore(); // on load: one refresh when this browser signed in before
 const accessToken = await auth.getAccessToken(); // send as `Authorization: Bearer`
 ```
 
-| Call                            | Request                                                                  | What the client does                                                                                                                                                                                                                                       |
-| ------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                                                |
-| `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                                                |
-| `logout(options?)`              | `POST /auth/session/logout`                                              | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`. |
+| Call                            | Request                                                                  | What the client does                                                                                                                                                                                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                                                                                      |
+| `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                                                                                      |
+| `logout(options?)`              | `POST /auth/session/logout`                                              | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`, unless `endIdpSession` is `'always'`. |
 
 After a default `logout()` that resolves `true` the page is leaving for the IdP, so do not call
 `login()` or navigate. To switch accounts, call `logout({ endIdpSession: false })` and then
@@ -65,6 +65,75 @@ Session calls are the only calls with `credentials: 'include'`. Each sends `X-Ba
 (`BROWSER_SESSION_HEADER`) and `cache: 'no-store'`. API calls should keep the default
 `same-origin` credentials and send the bearer token.
 
+### Routers that read the address early
+
+Expo Router reads the address when it loads and writes it into the history again after the app has mounted. Then
+`code` and `state` come back after `handleCallback()` removed them. Create the environment of the client
+before the router loads. It cleans the address at once and keeps the answer in memory until `handleCallback()`:
+
+```ts
+const environment = routedSessionEnvironment(config.redirectUri);
+// load the router, then
+const auth = new BrowserSessionClient(config, environment);
+```
+
+Give the client the same `redirectUri`. An address that is not the redirect URI stays as it is.
+
+With WorkOS, create the `WorkOsWebClient` before the router loads and call its `takeCallback()`. It starts the sign-in
+and cleans the address, also after a refused sign-in. `handleCallback()` waits for the same sign-in.
+
+### A sign-in that another tab finishes
+
+With e-mail confirmation the link in the mail opens a new tab, and the provider finishes the sign-in there. Neither
+tab can use the answer it gets, so the client handles both cases:
+
+- The new tab has a code but started no sign-in. The client drops the code, because any foreign link can look like
+  that, and `handleCallback()` resolves `false`. Restore the session as on every load. Without one, show the sign-in
+  page and do not call `login()` on your own. When the person presses the button, the provider asks for no second
+  password.
+- The first tab gets `temporarily_unavailable` with `authentication_expired`. The client starts the same sign-in once
+  more, with the same options, and the provider answers without a form. `handleCallback()` settles when the page left or
+  after 10 seconds, so keep the return target until it does.
+
+A deliberate sign-out still counts. The new request then sends `max_age`, so the provider accepts only a password that the person
+entered since. A person with an older session at the provider who opens the registration form is not signed in with
+that account. `handleCallback()` rejects with `authorization_failed` and the `reason` `already_signed_in`. It does the
+same when the provider refuses twice in one tab. Offer to go on with a plain `login()`, or to sign out first.
+
+### Create account asks first
+
+With e-mail confirmation Keycloak cannot create an account for a person who is already signed in there: the link in
+the mail ends at an error page. `login({ entry: 'register' })` therefore first asks the provider with `prompt=none`
+whether the browser is signed in. The provider answers without a page. `login()` for a plain sign-in, `restore()` and
+the registration form after a sign-out never send that question.
+
+- Nobody is signed in. The provider sends the page back with `login_required`, and `handleCallback()` opens the
+  registration form with `prompt=create`. The form replaces that page in the history, so Back leads to the page
+  with the button.
+- The browser is signed in. `handleCallback()` rejects with `authorization_failed` and the `reason`
+  `already_signed_in`. The client drops the code and signs nobody in.
+- Any other answer. `handleCallback()` rejects with `access_denied` or `other`, and opens nothing.
+
+The person sees your app for a moment between the question and the form. `opensRegistration()` is true then. Read it
+before `handleCallback()`, like `hasCallback()`, and show "Opening registration" instead of "Finishing sign-in" until
+the call settles. It settles 10 seconds after it asked the browser to leave, also when the browser stayed, so the
+button comes back. A reload before the form is there starts nothing.
+
+### Sign out when only the provider knows the person
+
+`already_signed_in` can mean that the provider has a session and the backend has none. A plain `logout()` changes
+nothing then. This call opens the sign-out page of the provider and afterwards its registration form:
+
+```ts
+await auth.logout({ endIdpSession: 'always', thenLogin: { entry: 'register' } });
+```
+
+The provider asks for a confirmation, because no ID token names the session. It sends the page back to
+`postLogoutRedirectUri`, by default the `redirectUri`, which must be a valid post-logout redirect URI of the client. `hasCallback()` is true
+there and `handleCallback()` starts the next sign-in. `opensRegistration()` is true too when that is the registration
+form. The page then carries a random `state` that the client keeps in
+`sessionStorage[<storageKeyPrefix>:login-after-sign-out]`. Another `state` starts nothing.
+
 ### What lives where
 
 - The access token, its expiry and subject live in the client object. Reload means one refresh.
@@ -77,9 +146,12 @@ Session calls are the only calls with `credentials: 'include'`. Each sends `X-Ba
   names an account.
 - `sessionStorage[<storageKeyPrefix>:unfinished-sign-in]` is set from the callback until the backend answered it.
   It is a flag without the code or the verifier.
-- `sessionStorage[<storageKeyPrefix>:transaction]` holds the PKCE `state` and `verifier` between
-  `login()` and the callback.
-- `localStorage[<storageKeyPrefix>:force-login]` is `1` after `clearSession({ reason:
+- `sessionStorage[<storageKeyPrefix>:transaction]` holds the PKCE `state` and `verifier`, the start time and
+  the options of `login()` until the callback.
+- `sessionStorage[<storageKeyPrefix>:sign-in-repeated]` and
+  `sessionStorage[<storageKeyPrefix>:sign-in-answered-elsewhere]` are flags for the case in
+  [A sign-in that another tab finishes](#a-sign-in-that-another-tab-finishes). The next sign-in or sign-out in the tab removes them.
+- `localStorage[<storageKeyPrefix>:force-login]` holds the time of the last `logout()` or `clearSession({ reason:
 'profile_erased' })`, so the next `login()` sends `prompt=login`. A successful exchange removes it.
 
 Nothing token-shaped goes to localStorage, sessionStorage, IndexedDB or the Cache API, and the
@@ -159,8 +231,8 @@ token content.
 
 ### `OidcClient`
 
-`OidcClient` is the redirect half on its own: `discover()`, `login()`, `completeCallback()`
-(returns `{ code, codeVerifier, redirectUri }` or `undefined`), `requireFreshLogin()`,
+`OidcClient` is the redirect half on its own: `discover()`, `login()`, `hasCallback()`, `opensRegistration()`,
+`completeCallback()` (returns `{ code, codeVerifier, redirectUri }` or `undefined`), `continueLogin()`, `requireFreshLogin()`,
 `confirmFreshLogin()` and `clearTransaction()`. It never redeems a code and holds no token. The
 issuer is normalized and resolved only through `/.well-known/openid-configuration`. Pass a unique
 `storageKeyPrefix` when more than one client for the same issuer and client ID shares an origin.
@@ -204,7 +276,7 @@ authentication in the provider integration before admitting an erased subject.
 
 ## Login options
 
-`login()` takes an optional `{ stateDecoration, entry }`. `appearanceStateDecoration({ mode, primaryColor, secondaryColor })` returns the state segments the `baukit-accessible` Keycloak theme reads (`ap1.<d|l|s>[.PRIMARY.SECONDARY]`). Segments must match `[A-Za-z0-9]+` and colors must be `#RRGGBB`, otherwise `login()` throws. `entry: 'register'` sends `prompt=create`. No other authorization parameter can be set by the caller. The browser builds the authorization URL, so the `/auth/session` backend routes never see these options. They only redeem the code, and the callback rejects a state that differs from the stored one.
+`login()` takes an optional `{ stateDecoration, entry }`. `appearanceStateDecoration({ mode, primaryColor, secondaryColor })` returns the state segments the `baukit-accessible` Keycloak theme reads (`ap1.<d|l|s>[.PRIMARY.SECONDARY]`). Segments must match `[A-Za-z0-9]+` and colors must be `#RRGGBB`, otherwise `login()` throws. `entry: 'register'` asks with `prompt=none` whether the browser is signed in and then sends `prompt=create`, see [Create account asks first](#create-account-asks-first). No other authorization parameter can be set by the caller. The browser builds the authorization URL, so the `/auth/session` backend routes never see these options. They only redeem the code, and the callback rejects a state that differs from the stored one.
 
 An app with its own web client passes the mode it shows (`light`, `dark` or `system`) at every sign-in, also while nobody is signed in:
 

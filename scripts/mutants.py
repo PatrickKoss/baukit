@@ -76,7 +76,7 @@ from caught_mutants import (
     drop_outcomes,
     drop_unproven,
 )
-from process_runner import run_process, start_process
+from process_runner import run_process, running_process, wait_for_end
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
 from step_count import environment_without_counts, note
 
@@ -277,8 +277,7 @@ def terminate_group(process: subprocess.Popen) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGTERM)
         try:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(STOP_GRACE_SECONDS)
+            wait_for_end(process, time.monotonic() + STOP_GRACE_SECONDS)
         finally:
             os.killpg(process.pid, signal.SIGKILL)
 
@@ -290,8 +289,7 @@ def interrupt(process: subprocess.Popen) -> None:
         os.killpg(process.pid, signal.SIGINT)
     else:
         process.send_signal(signal.SIGINT)
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        process.wait(STOP_GRACE_SECONDS)
+    wait_for_end(process, time.monotonic() + STOP_GRACE_SECONDS)
     with contextlib.suppress(ProcessLookupError):
         if owns_group:
             os.killpg(process.pid, signal.SIGKILL)
@@ -310,17 +308,13 @@ def wait_until(
     Only the main thread sees an interrupt, so a wait in another thread needs `stopped`.
     """
     ends = math.inf if deadline is None else deadline
-    try:
-        while True:
-            left = max(0.0, ends - time.monotonic())
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                return process.wait(min(left, STOP_POLL_SECONDS))
-            if left <= STOP_POLL_SECONDS or (stopped is not None and stopped.is_set()):
-                stop(process)
-                return None
-    except BaseException:
-        stop(process)
-        raise
+    while True:
+        status = wait_for_end(process, min(ends, time.monotonic() + STOP_POLL_SECONDS))
+        if status is not None:
+            return status
+        if time.monotonic() >= ends or (stopped is not None and stopped.is_set()):
+            stop(process)
+            return None
 
 
 def load_progress(state: Path) -> dict:
@@ -681,7 +675,7 @@ def run_cargo_mutants(
     ]
     outcomes = cargo_outcomes(run.output)
     try:
-        with start_process(command, cwd=copy / workspace, env=environment) as process:
+        with running_process(command, interrupt, cwd=copy / workspace, env=environment) as process:
             status = wait_until(process, deadline, run.stopped)
         if status is not None and status not in CARGO_FINISHED:
             tests = run.package or "the workspace"
@@ -712,8 +706,9 @@ def run_without_mutant(
     path = run.output / UNMUTATED_LOG
     with (
         path.open("w") as log,
-        start_process(
+        running_process(
             command,
+            terminate_group,
             cwd=run.copy / run.workspace,
             env={**environment, **INSTA_ENVIRONMENT},
             stdout=log,
@@ -1430,8 +1425,11 @@ def run_turbo_mutate(
     filters = [f"--filter=./packages/{package}" for package in packages]
     command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
     try:
-        with start_process(
-            [*command, "--", *stryker_args], cwd=ROOT / TYPESCRIPT, start_new_session=True
+        with running_process(
+            [*command, "--", *stryker_args],
+            interrupt,
+            cwd=ROOT / TYPESCRIPT,
+            start_new_session=True,
         ) as process:
             return wait_until(process, deadline)
     finally:

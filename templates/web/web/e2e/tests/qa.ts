@@ -74,6 +74,8 @@ export async function openRoute(page: Page, path: string, authenticated = false)
 /** WCAG 2.2 level A and AA, the success criteria EN 301 549 clause 9 requires. */
 export const WCAG_AA_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] as const;
 
+type AxeFindings = Awaited<ReturnType<AxeBuilder['analyze']>>['violations'];
+
 /** Ends with the look that Playwright gives a new page. */
 const LOOKS = ['dark', 'light'] as const satisfies readonly Scheme[];
 
@@ -91,9 +93,31 @@ async function showLook(page: Page, look: Scheme): Promise<void> {
 }
 
 /**
+ * Runs `action` while the inert page behind an open dialog is hidden. For text on several lines,
+ * axe compares all elements below each line, also those that an opaque dialog covers, and gives up
+ * on the contrast when they differ.
+ */
+async function withoutInertContent<T>(page: Page, action: () => Promise<T>): Promise<T> {
+  const sheet = await page.evaluateHandle(() => {
+    const hidden = new CSSStyleSheet();
+    hidden.replaceSync('[inert], [inert] * { visibility: hidden !important; }');
+    document.adoptedStyleSheets.push(hidden);
+    return hidden;
+  });
+  try {
+    return await action();
+  } finally {
+    await sheet.evaluate((hidden) => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((each) => each !== hidden);
+    });
+  }
+}
+
+/**
  * Scans the page in dark and in light. Any WCAG A or AA violation fails, whatever
- * impact axe assigns it. The full report, including incomplete checks, is attached
- * so a failure names the offending nodes instead of a bare count.
+ * impact axe assigns it, and so does text whose contrast axe cannot measure. The full
+ * report, including incomplete checks, is attached so a failure names the offending
+ * nodes instead of a bare count.
  */
 export async function expectNoAxeViolations(
   page: Page,
@@ -106,28 +130,29 @@ export async function expectNoAxeViolations(
   }
 }
 
+function describeFindings(findings: AxeFindings): unknown[] {
+  return findings.map(({ help, id, impact, nodes }) => ({
+    help,
+    id,
+    impact,
+    nodes: nodes.map(({ failureSummary, html, target }) => ({ failureSummary, html, target })),
+  }));
+}
+
 async function scan(page: Page, testInfo: TestInfo, screen: string): Promise<void> {
-  const results = await new AxeBuilder({ page }).withTags([...WCAG_AA_TAGS]).analyze();
+  const { incomplete, violations } = await withoutInertContent(page, () =>
+    new AxeBuilder({ page }).withTags([...WCAG_AA_TAGS]).analyze(),
+  );
   await testInfo.attach(`axe-${screen}`, {
-    body: Buffer.from(
-      JSON.stringify({ incomplete: results.incomplete, violations: results.violations }, null, 2),
-    ),
+    body: Buffer.from(JSON.stringify({ incomplete, violations }, null, 2)),
     contentType: 'application/json',
   });
   expect
-    .soft(
-      results.violations.map(({ help, id, impact, nodes }) => ({
-        help,
-        id,
-        impact,
-        nodes: nodes.map(({ failureSummary, html, target }) => ({
-          failureSummary,
-          html,
-          target,
-        })),
-      })),
-      `${screen} has WCAG A or AA axe violations`,
-    )
+    .soft(describeFindings(violations), `${screen} has WCAG A or AA axe violations`)
+    .toEqual([]);
+  const unmeasured = incomplete.filter(({ id }) => id === 'color-contrast');
+  expect
+    .soft(describeFindings(unmeasured), `${screen} has text whose contrast axe cannot measure`)
     .toEqual([]);
 }
 

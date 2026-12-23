@@ -2,7 +2,7 @@ use std::{
     error::Error,
     future::Future as _,
     pin::pin,
-    task::{Context, Waker},
+    task::{Context, Poll, Waker},
 };
 
 use jiff::Timestamp;
@@ -105,15 +105,15 @@ async fn an_abandoned_insert_leaves_later_writes_in_the_transaction() -> TestRes
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = PgPool::connect(postgres.connection_url()).await?;
     let store = postgres_store(&pool).await?;
-    let (abandoned, later) = (
-        sealed_row(&store, "abandoned").await?,
-        sealed_row(&store, "later").await?,
-    );
+    let later = sealed_row(&store, "later").await?;
     let mut transaction = store.begin(&SessionAccess::Presented(later.id)).await?;
-    {
-        let mut context = Context::from_waker(Waker::noop());
-        let insert = pin!(transaction.insert(&abandoned));
-        assert!(insert.poll(&mut context).is_pending());
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        let abandoned = sealed_row(&store, "abandoned").await?;
+        match pin!(transaction.insert(&abandoned)).poll(&mut context) {
+            Poll::Ready(inserted) => inserted?,
+            Poll::Pending => break,
+        }
     }
     transaction.insert(&later).await?;
     drop(transaction);

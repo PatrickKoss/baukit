@@ -104,6 +104,7 @@ async fn linked_sides() -> Result<(Side, Side), Box<dyn Error>> {
         state: query(&started.authorize_url, "state"),
         code_challenge: query(&started.authorize_url, "code_challenge"),
         hint: None,
+        automatic: false,
     };
     let authorized = beta
         .links

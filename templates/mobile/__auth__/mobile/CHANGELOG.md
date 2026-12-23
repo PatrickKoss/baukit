@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Changed
+
+- In the web build, "Create account" first asks the provider whether the browser is signed in there. The app says "Opening registration…" until the form opens. `SignInClient` has the optional method `opensRegistration()`, and `settings/copy.ts` the text `openingRegistration` (en, de). The native apps open the form at once.
+- `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
+
+### Added
+
+- The sign-in screen says why the provider refused a sign-in, and offers to go on with the signed-in account or to sign out first. It offers "Create account" when the registration is open.
+
+### Fixed
+
+- A signed-in person who starts the app without network, or while the server fails, gets their local data. A token refresh no longer hides it, and a late 401 or 403 from `/me` closes it.
+- The Expo web build opens a link after the sign-in, also when the session expired on a page. A sign-out drops the page. The browser keeps the path without the query.
+- The address of the Expo web build no longer keeps the `code` and `state` of the provider after a sign-in. `mobile/index.ts` takes them out before Expo Router loads. With Clerk this is about the local and lab sign-in, because a Clerk production instance puts neither into the address.
+- The web build of the mobile app stays on the opened page when the session comes back before the router has left that page. Before, it could open the start screen when the session came back at once. Copy `mobile/src/sign-in-return.ts`, `session-restore.test.tsx` and the new `session-before-router.test.tsx`.
+- When another account signs in and the one before never signed out, Android does not open the link of the one before again. Before, it could when the change came in a React transition. `useLinkForOneAccount` takes the subject of the signed-in account instead of a boolean. Copy `mobile/src/sign-in-return.ts` and the new `mobile/src/link-next-account.test.tsx`, and change the call in `mobile/app/_layout.tsx`.
+- Android no longer opens the link that started the app for the next account, when the account before had opened another link in the running app. This could happen when Android created the activity anew without ending the app. A newer link that waits for the sign-in stays when Android creates the activity anew. Before, it was lost. Copy `mobile/src/opened-link.ts`, `opened-link.test.ts` and `link-next-account.test.tsx`.
+
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - The PWA loads the next account when another tab signs in, instead of showing the signed-out screen.

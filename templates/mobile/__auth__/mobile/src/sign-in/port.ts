@@ -1,4 +1,5 @@
 import type {
+  AuthorizationFailureReason,
   ClearSessionOptions,
   OidcSession,
   SessionExpiredEvent,
@@ -18,7 +19,11 @@ export type SignInOutcome = SignInResult | { readonly status: 'redirecting' };
  * still signed in, and `subscribe` already published it.
  */
 export class SignInStoppedError extends Error {
-  public constructor(options?: ErrorOptions) {
+  /** `refusal` says why, when it was the provider that refused. */
+  public constructor(
+    options?: ErrorOptions,
+    public readonly refusal?: AuthorizationFailureReason,
+  ) {
     super('The sign-in did not finish.', options);
     this.name = 'SignInStoppedError';
   }
@@ -29,6 +34,8 @@ export interface SignInClient {
   readonly session: () => OidcSession | undefined;
   /** Whether `initialize` finishes a sign-in of the web build. Read it before that call. */
   readonly hasCallback?: () => boolean;
+  /** Whether `initialize` opens the registration form instead. Only while `hasCallback` is true. */
+  readonly opensRegistration?: () => boolean;
   /** Rejects with `SignInStoppedError` when a sign-in of the web build stopped. */
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
@@ -38,6 +45,11 @@ export interface SignInClient {
   }) => Promise<string | undefined>;
   readonly signIn: (options?: SignInOptions) => Promise<SignInOutcome>;
   readonly signOut: () => Promise<SignOutResult>;
+  /**
+   * Ends the session of the provider, also one that the app does not know, and opens the form of
+   * `options` after that. Only the web build has it, because its page leaves for the sign-out.
+   */
+  readonly signOutThenSignIn?: (options: SignInOptions) => Promise<void>;
   readonly clearSession: (options?: ClearSessionOptions) => Promise<void>;
 }
 

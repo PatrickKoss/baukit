@@ -108,6 +108,13 @@ The memory inbox is a test adapter and loses receipts on restart.
 | 413, 415, 422 | Body too large, wrong content type, or invalid known event. Permanent rejection. |
 | 503 | Handler or storage unavailable. Retry. |
 
+A hub sends a product only the events that name this product in `product`, and the
+events without a `product`. `EntitlementEventHandler` answers `entitlements.changed`
+for another product with 422, which the hub counts as a permanent failure. So a hub
+that sends one account's plan changes to all of its products gets one failure per
+change from each of the others. The seat events also name a `product`, but they go to
+your `PlatformEventHandler` unchecked. Compare it there with your own product id.
+
 Unknown types are acknowledged and deduplicated without dispatch. Known payloads
 reject unknown fields, nulls, unsupported schemas and mismatched owners through
 the mirrored catalog. The envelope `userId` must equal the type's natural key:

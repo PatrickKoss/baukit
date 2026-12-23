@@ -8,7 +8,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::model::{Category, Erasure, Inventory, RecipientRole, StorePurpose};
+use super::{
+    model::{Category, Erasure, Inventory, RecipientRole, StorePurpose},
+    reports::{ReportData, disclosures},
+};
 
 /// Apple's collected data type for a category, or `None` when Apple has no matching type.
 fn apple_type(category: Category) -> Option<&'static str> {
@@ -29,12 +32,21 @@ fn apple_type(category: Category) -> Option<&'static str> {
     })
 }
 
-/// Apple files fraud prevention and account management under app functionality.
+const fn apple_report_type(data: ReportData) -> &'static str {
+    match data {
+        ReportData::Crash => "NSPrivacyCollectedDataTypeCrashData",
+        ReportData::Diagnostics => "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+    }
+}
+
+/// Apple files fraud prevention, account management and finding errors under app functionality:
+/// <https://developer.apple.com/app-store/app-privacy-details/>, read on 2026-12-23.
 fn apple_purpose(purpose: StorePurpose) -> &'static str {
     match purpose {
         StorePurpose::AppFunctionality
         | StorePurpose::AccountManagement
-        | StorePurpose::FraudPrevention => "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+        | StorePurpose::FraudPrevention
+        | StorePurpose::Diagnostics => "NSPrivacyCollectedDataTypePurposeAppFunctionality",
         StorePurpose::Analytics => "NSPrivacyCollectedDataTypePurposeAnalytics",
         StorePurpose::ProductPersonalization => {
             "NSPrivacyCollectedDataTypePurposeProductPersonalization"
@@ -67,10 +79,19 @@ fn play_type(category: Category) -> Option<&'static str> {
     })
 }
 
+const fn play_report_type(data: ReportData) -> &'static str {
+    match data {
+        ReportData::Crash => "App info and performance: Crash logs",
+        ReportData::Diagnostics => "App info and performance: Diagnostics",
+    }
+}
+
+/// Google files finding errors under analytics:
+/// <https://support.google.com/googleplay/android-developer/answer/10787469>, read on 2026-12-23.
 fn play_purpose(purpose: StorePurpose) -> &'static str {
     match purpose {
         StorePurpose::AppFunctionality => "App functionality",
-        StorePurpose::Analytics => "Analytics",
+        StorePurpose::Analytics | StorePurpose::Diagnostics => "Analytics",
         StorePurpose::ProductPersonalization => "Personalization",
         StorePurpose::DeveloperAdvertising | StorePurpose::ThirdPartyAdvertising => {
             "Advertising or marketing"
@@ -118,19 +139,22 @@ fn privacy_manifest(inventory: Option<&Inventory>) -> Value {
             "NSPrivacyTrackingDomains": [],
         });
     };
-    let mut types = Vec::new();
-    for (category, purposes) in collected(inventory) {
-        let Some(apple) = apple_type(category) else {
-            continue;
-        };
+    let entry = |apple: &str, linked: bool, purposes: BTreeSet<StorePurpose>| {
         let purposes: BTreeSet<&str> = purposes.into_iter().map(apple_purpose).collect();
-        types.push(json!({
+        json!({
             "NSPrivacyCollectedDataType": apple,
-            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeLinked": linked,
             "NSPrivacyCollectedDataTypeTracking": inventory.store.tracking,
             "NSPrivacyCollectedDataTypePurposes": purposes,
-        }));
-    }
+        })
+    };
+    let columns = collected(inventory)
+        .into_iter()
+        .filter_map(|(category, purposes)| Some(entry(apple_type(category)?, true, purposes)));
+    let reports = disclosures(inventory)
+        .into_iter()
+        .map(|(data, answer)| entry(apple_report_type(data), answer.linked, answer.purposes));
+    let types: Vec<Value> = columns.chain(reports).collect();
     let apis: Vec<Value> = inventory
         .store
         .accessed_apis
@@ -201,6 +225,13 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+struct PlayRow {
+    data_type: &'static str,
+    shared: bool,
+    required: bool,
+    purposes: BTreeSet<StorePurpose>,
+}
+
 /// Answers for the Google Play Console Data safety form, as Markdown.
 #[must_use]
 pub fn play_data_safety(inventory: &Inventory) -> String {
@@ -215,12 +246,23 @@ pub fn play_data_safety(inventory: &Inventory) -> String {
         .tables
         .values()
         .any(|table| matches!(table.erasure, Some(Erasure::Delete { .. })));
-    let rows: Vec<(&str, Category, &BTreeSet<StorePurpose>)> = collected
-        .iter()
-        .filter_map(|(category, purposes)| {
-            play_type(*category).map(|play| (play, *category, purposes))
+    let columns = collected.into_iter().filter_map(|(category, purposes)| {
+        Some(PlayRow {
+            data_type: play_type(category)?,
+            shared: shared.contains(&category),
+            required: true,
+            purposes,
         })
-        .collect();
+    });
+    let reports = disclosures(inventory)
+        .into_iter()
+        .map(|(data, answer)| PlayRow {
+            data_type: play_report_type(data),
+            shared: false,
+            required: answer.required,
+            purposes: answer.purposes,
+        });
+    let rows: Vec<PlayRow> = columns.chain(reports).collect();
     let yes_no = |flag: bool| if flag { "Yes" } else { "No" };
     let mut out = String::from(
         "# Google Play Data safety answers\n\nGenerated by `baukit compliance render` from `data-inventory.toml`. Enter these answers in the Play Console under App content, Data safety.\n\n## Data collection and security\n\n",
@@ -248,12 +290,14 @@ pub fn play_data_safety(inventory: &Inventory) -> String {
         return out;
     }
     out.push_str("| Data type | Collected | Shared | Processed ephemerally | Required | Purposes |\n|---|---|---|---|---|---|\n");
-    for (play, category, purposes) in rows {
-        let purposes: BTreeSet<&str> = purposes.iter().copied().map(play_purpose).collect();
+    for row in rows {
+        let purposes: BTreeSet<&str> = row.purposes.into_iter().map(play_purpose).collect();
         let _ = writeln!(
             out,
-            "| {play} | Yes | {} | No | Yes | {} |",
-            yes_no(shared.contains(&category)),
+            "| {} | Yes | {} | No | {} | {} |",
+            row.data_type,
+            yes_no(row.shared),
+            yes_no(row.required),
             purposes.into_iter().collect::<Vec<_>>().join(", ")
         );
     }
@@ -348,6 +392,100 @@ accessed_apis = [{ category = "NSPrivacyAccessedAPICategoryUserDefaults", reason
         assert!(answers.contains("| App activity: Other user-generated content | Yes | Yes | No | Yes | App functionality |"));
         assert!(answers.contains("| Personal info: User IDs | Yes | No | No | Yes | Fraud prevention, security, and compliance |"));
         assert!(answers.contains("request that their data is deleted? Yes"));
+        Ok(())
+    }
+
+    const REPORTS: &str = r#"
+[purposes.diagnostics]
+description = "Find errors."
+store = "diagnostics"
+
+[reports.screen-errors]
+purpose = "diagnostics"
+description = "Error reports."
+data = ["crash", "diagnostics"]
+linked = false
+optional = true
+retention = "14 days"
+legal_basis = "Art. 6(1)(f) GDPR"
+"#;
+
+    const SECOND_REPORT: &str = r#"
+[reports.job-errors]
+purpose = "service"
+description = "Errors of background work."
+data = ["diagnostics"]
+linked = true
+optional = false
+retention = "14 days"
+legal_basis = "Art. 6(1)(f) GDPR"
+"#;
+
+    fn with_reports(reports: &str) -> anyhow::Result<Inventory> {
+        Ok(toml::from_str(&format!("{INVENTORY}{reports}"))?)
+    }
+
+    fn manifest_entry(inventory: &Inventory, name: &str) -> Vec<Value> {
+        privacy_manifest(Some(inventory))["NSPrivacyCollectedDataTypes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["NSPrivacyCollectedDataType"] == name)
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn a_report_adds_its_data_types_to_the_manifest() -> anyhow::Result<()> {
+        let inventory = with_reports(REPORTS)?;
+        for name in [
+            "NSPrivacyCollectedDataTypeCrashData",
+            "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+        ] {
+            assert_eq!(
+                manifest_entry(&inventory, name),
+                [json!({
+                    "NSPrivacyCollectedDataType": name,
+                    "NSPrivacyCollectedDataTypeLinked": false,
+                    "NSPrivacyCollectedDataTypeTracking": false,
+                    "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+                })]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn two_reports_with_the_same_data_give_one_answer_that_covers_both() -> anyhow::Result<()> {
+        let inventory = with_reports(&format!("{REPORTS}{SECOND_REPORT}"))?;
+        let diagnostics =
+            manifest_entry(&inventory, "NSPrivacyCollectedDataTypeOtherDiagnosticData");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0]["NSPrivacyCollectedDataTypeLinked"], true);
+        let crash = manifest_entry(&inventory, "NSPrivacyCollectedDataTypeCrashData");
+        assert_eq!(crash[0]["NSPrivacyCollectedDataTypeLinked"], false);
+        let answers = play_data_safety(&inventory);
+        assert!(answers.contains(
+            "| App info and performance: Diagnostics | Yes | No | No | Yes | Analytics, App functionality |"
+        ), "{answers}");
+        assert!(
+            answers.contains(
+                "| App info and performance: Crash logs | Yes | No | No | No | Analytics |"
+            ),
+            "{answers}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_product_that_only_sends_reports_collects_data_for_play() -> anyhow::Result<()> {
+        let processing = INVENTORY.split("[tables.items]").next().unwrap_or_default();
+        let inventory = toml::from_str(&format!("{processing}{REPORTS}"))?;
+        let answers = play_data_safety(&inventory);
+        assert!(
+            answers.contains("required user data types? Yes"),
+            "{answers}"
+        );
         Ok(())
     }
 }

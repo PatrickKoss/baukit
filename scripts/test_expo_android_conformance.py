@@ -79,7 +79,7 @@ class ExpoAndroidPhaseTest(unittest.TestCase):
         return [
             "sdk-setup",
             f"pnpm --dir {self.root}/typescript install --frozen-lockfile",
-            f"pnpm --dir {self.root}/typescript --filter @baukit/data-contracts run build",
+            f"pnpm --dir {self.root}/typescript --filter @baukit/data-contracts... run build",
             f"pnpm --dir {self.example} install --frozen-lockfile",
             f"pnpm --dir {self.example} run typecheck",
             f"pnpm --dir {self.example} exec expo prebuild --clean --platform android",
@@ -366,6 +366,7 @@ esac
         "signal.signal(name, lambda *_: sys.exit(1)); "
         "os.killpg(int(sys.argv[1]), name); time.sleep(0.2)"
     )
+    WITH_KVM = "expo_android_can_use_kvm() { true; }\n"
     WITHOUT_KVM = "expo_android_can_use_kvm() { false; }\n"
     CONTAINER_RUNS = 'until compgen -G "$EVENTS.containers/*" >/dev/null; do sleep 0.02; done\n'
     KILLED_WITH_CLIENT = CONTAINER_RUNS + 'kill -KILL "$emulator_pid" $$\n'
@@ -398,7 +399,7 @@ esac
         self.events.unlink(missing_ok=True)
         driver = (
             'set -euo pipefail\nsource "$1"\nexpo_android_init "$2" dev.baukit.conformance\n'
-            f"trap {trap} EXIT\n{before}expo_android_boot\n{after}"
+            f"trap {trap} EXIT\n{self.WITH_KVM}{before}expo_android_boot\n{after}"
         )
         return run_process(
             [
@@ -751,6 +752,7 @@ source "$1"
 expo_android_boot() { echo boot >> "$EVENTS"; android_serial=emulator-5554; }
 expo_android_install() { echo install >> "$EVENTS"; }
 expo_android_start_metro() { echo metro >> "$EVENTS"; }
+expo_android_check_keyboard() { echo keyboard >> "$EVENTS"; return "${KEYBOARD_STATUS:-0}"; }
 corepack() {
   printf 'corepack %s\n' "$*" >> "$EVENTS"
   if [[ "$*" == *"exec expo prebuild"* ]]; then
@@ -838,6 +840,7 @@ expo_android_run_device "$2"
             self.assertEqual(events.count("boot"), 1)
             self.assertEqual(events.count("install"), 1)
             self.assertEqual(events.count("metro"), 1)
+            self.assertEqual(events.count("keyboard"), 1)
             self.assertIn(
                 "adb shell pm grant dev.baukit.deviceconformance "
                 "android.permission.POST_NOTIFICATIONS",
@@ -918,6 +921,7 @@ done
         self.assertIn("@baukit/data-contracts-expo-sqlite", output["sqlite"])
         self.assertIn("@baukit/notifications-expo", output["notifications"])
         for pkg in (
+            "@baukit/a11y-core",
             "@baukit/async",
             "@baukit/data-contracts",
             "@baukit/data-contracts-expo-sqlite",

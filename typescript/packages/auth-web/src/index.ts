@@ -1,3 +1,4 @@
+export type { AuthorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
 export { BrowserSessionClient, type BrowserSessionClientConfig } from './browser-session-client.js';
 export type {
   AccountHint,
@@ -23,6 +24,7 @@ export {
 } from './oidc-client.js';
 export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-errors.js';
 export { buildAuthorizationUrl, normalizeIssuer } from './oidc-helpers.js';
+export { routedSessionEnvironment } from './routed-environment.js';
 export { BROWSER_SESSION_HEADER, BROWSER_SESSION_PATH } from './session-backend.js';
 export type {
   ClearSessionOptions,

@@ -1,7 +1,7 @@
 import { createApiRuntime } from '@baukit/api-runtime';
 import type {
+  AccountBoundApiRuntime,
   ApiEnvironmentConfig,
-  ApiRuntime,
   ApiRuntimeOptions,
   FetchImplementation,
   TokenAccount,
@@ -27,18 +27,20 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
   /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
-  readonly sessionSubject?: () => string | undefined;
+  readonly sessionSubject: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
 }
 
 /** Composes token refresh with the runtime's explicit one-replay 401 handshake. */
-export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions): ApiRuntime {
+export function createAuthenticatedApiRuntime(
+  options: AuthenticatedApiOptions,
+): AccountBoundApiRuntime {
   return createApiRuntime({
     baseUrl: options.baseUrl,
     environment: options.environment,
+    sessionSubject: options.sessionSubject,
     ...(options.cooldown === undefined ? {} : { cooldown: options.cooldown }),
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    ...(options.sessionSubject === undefined ? {} : { sessionSubject: options.sessionSubject }),
     ...(options.traceparentProvider === undefined
       ? {}
       : { traceparentProvider: options.traceparentProvider }),

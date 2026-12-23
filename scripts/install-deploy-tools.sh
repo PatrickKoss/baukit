@@ -139,7 +139,7 @@ install_pip() {
 install_download() {
   local name=$1 url=$2 expected=$3 member=$4
   local download=$work_dir/$name.download actual
-  if ! curl --fail --silent --show-error --location --retry 3 --output "$download" "$url"; then
+  if ! curl --fail --silent --show-error --location --retry 3 --retry-all-errors --output "$download" "$url"; then
     printf 'ERROR: cannot download %s from %s\n' "$name" "$url" >&2
     exit 1
   fi

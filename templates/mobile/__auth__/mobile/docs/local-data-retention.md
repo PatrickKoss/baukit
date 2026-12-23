@@ -2,15 +2,27 @@
 
 This generated product uses **retain** as its logout policy. Logout unmounts user-scoped work, closes SQLite, resets in-memory state and analytics identity, then keeps the partition for the same server profile to reopen later. When the sign-out fails and the account is still signed in, the partition stays open, the app shows an error and the person can sign out again.
 
-The partition key is `CurrentUser.id` from `/me`, not the identity provider's subject. A product that keeps the identity account after erasure can admit the same subject after fresh authentication. Its new profile has a new ID, so even a device that missed the erasure opens a fresh database without restoring old data or an old outbox. The template confirms the profile before opening SQLite and rejects a `/me` response for another auth subject. Identity-scoped preference records also use the server profile ID.
+The partition key is `CurrentUser.id` from `/me`, not the identity provider's subject. A product that keeps the identity account after erasure can admit the same subject after fresh authentication. Its new profile has a new ID, so even a device that missed the erasure opens a fresh database without restoring old data or an old outbox. The app opens SQLite only for a profile that the server confirmed, now or at an earlier start, and rejects a `/me` response for another auth subject. Identity-scoped preference records also use the server profile ID.
 
 The profile-to-database registry is versioned and stored in Expo SecureStore, outside the domain database. A corrupt registry blocks initialization; it never falls back to a shared database. Database filenames contain a SHA-256 digest, not the profile ID. Expo Crypto supplies SHA-256 because React Native does not expose Web Crypto by default.
+
+## Start without the server
+
+`src/server-profile.ts` keeps the ID and the auth subject of the last confirmed profile in the secure store. A signed-in person who starts the app without network gets their local data from it. The same happens at once when the server answers 429 or a 5xx, and after 5 seconds when it does not answer. The app keeps asking `/me` meanwhile.
+
+- A profile that comes from the device has `profileId` and no `profile`. Treat every field of the profile as unknown then. Do not read a missing field as "no", and do not write it over cached data.
+- A 401 or 403 from `/me` closes the local data and erases the entry, also when it comes late. A sign-out, another account, an account deletion and an expired session erase it too.
+- When the server names another profile for the same subject, the app switches to it.
+- An account that was revoked keeps its local data on a device that reaches neither the server nor the sign-in provider. It loses access with the first answer.
+- The web build saves no profile, because `src/auth-storage.ts` refuses the browser.
+
+## Checks and cleanup
 
 Before sync adoption or pushing an outbox, compare the server profile ID with the partition's key through `recheckServerSubjectBeforeSyncAdoption`. The helper calls that key `subject`; pass the profile ID on both sides.
 
 A `session-expired` event with reason `profile_erased` closes and deletes the active database, removes its registry entry, and blocks local data. Other expiry reasons only close and block. `ScopedPersistenceLifecycle.handleProfileErased(subject)` keeps the last selected partition context after token clearing closes storage. It serializes erasure with other transitions and blocks with reason `profile-erased`. The `cleanup` field is `pending` while queued or running, `complete` after erasure or when there is no partition to erase, and `failed` if closing or erasing fails or no erase hook is configured. Only `cleanup === 'failed'` warrants a cleanup-failure alert. Failed cleanup preserves the registry entry and puts the cause in `error`; otherwise `error` holds a sign-in reminder. Selecting the erased profile again preserves the cleanup outcome and error.
 
-The event names the profile and the account of the refused request, and only their database is deleted. After an app restart no profile is confirmed. The registry then finds the database by the account that confirmed it. Without an owner, such as for an account that was erased before the app recorded owners, the database stays. Leave `account` out of `useSessionPersistence` when a profile can have several linked logins, a login can move to another profile, or old sessions can renew tokens that have no `sid`.
+The event names the profile and the account of the refused request, and only their database is deleted. After an app restart the profile may not be confirmed yet. The registry then finds the database by the account that confirmed it. Without an owner, such as for an account that was erased before the app recorded owners, the database stays. Leave `account` out of `useSessionPersistence` when a profile can have several linked logins, a login can move to another profile, or old sessions can renew tokens that have no `sid`.
 
 A device that never receives `profile_erased` keeps the old database on disk. It cannot reopen it under the new profile ID. To remove it, add a `countUnsentChanges` hook to the lifecycle in `src/local-data.ts` and call `purgeSignedOutPartitions({ unusedForMs })` with an age you choose. The generated lifecycle has no such hook, because only the product knows its outbox and drafts. Until you add it, the purge keeps every partition. `listSignedOutPartitions` and `deleteSignedOutPartition` let a person delete one account's data, and refuse to drop unsent changes without `discardUnsentChanges: true`. `LocalDataRetention` names logout policies; it does not implement cleanup.
 

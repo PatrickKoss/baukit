@@ -355,6 +355,7 @@ async fn exchange_link(
                 state: verifier.clone(),
                 code_challenge: pkce_challenge(&verifier)?,
                 hint: None,
+                automatic: false,
             },
             Timestamp::now(),
         )
@@ -737,6 +738,7 @@ async fn assert_account_hint_matching(service: &SuiteLinkService, u: &SuiteUser)
                 state: verifier.clone(),
                 code_challenge: pkce_challenge(&verifier)?,
                 hint: Some(hint_for("one|person")),
+                automatic: true,
             },
             Timestamp::now(),
         )
@@ -3815,6 +3817,7 @@ async fn assert_erasure_invalidates_pending_exchange(
                 state: verifier.clone(),
                 code_challenge: pkce_challenge(&verifier)?,
                 hint: None,
+                automatic: false,
             },
             Timestamp::now(),
         )
@@ -4435,6 +4438,7 @@ async fn issue_exchange_request(
                 state: verifier.clone(),
                 code_challenge: pkce_challenge(&verifier)?,
                 hint: None,
+                automatic: false,
             },
             now,
         )

@@ -65,7 +65,7 @@ if [[ ! -x "$sdkmanager" ]]; then
   trap 'clean_up_and_exit 129' HUP
   trap 'clean_up_and_exit 130' INT
   trap 'clean_up_and_exit 143' TERM
-  curl --fail --location --retry 3 \
+  curl --fail --location --retry 3 --retry-all-errors \
     --output "$download_dir/command-line-tools.zip" "$command_tools_url"
   unzip -q "$download_dir/command-line-tools.zip" -d "$download_dir/unpacked"
   mkdir -p "$sdk_root/cmdline-tools/$command_tools_version"

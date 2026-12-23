@@ -34,12 +34,12 @@ describe('SuiteAuthorizeFlow', () => {
   it('does not leave the page when the user left it before the approval answered', async () => {
     const { server, navigate, flowOf } = fixture();
     const flow = flowOf(true);
-    const stop = flow.start();
+    flow.start();
     await settle();
     server.holdNext = 1;
     const approval = flow.approve();
     await settle();
-    stop();
+    flow.stop();
     server.held[0]?.release();
     await approval;
     expect(server.requests).toContain('POST /suite/authorizations');
@@ -69,10 +69,10 @@ describe('SuiteAuthorizeFlow', () => {
         }),
     });
     const first = flowOf(true);
-    const stop = first.start();
+    first.start();
     await settle();
     const switched = first.switchAccount();
-    stop();
+    first.stop();
     flowOf(false).start();
     await settle();
     expect(signIn).not.toHaveBeenCalled();

@@ -367,6 +367,12 @@ expo_android_await_markers() {
   expo_await_markers expo_android_read_result "$artifacts/result.txt" "$@"
 }
 
+expo_android_check_keyboard() {
+  rm -rf "$artifacts/keyboard"
+  mkdir -p "$artifacts/keyboard"
+  python3 "$EXPO_ANDROID_SCRIPTS/expo_keyboard_probe.py" --artifacts "$artifacts/keyboard"
+}
+
 expo_android_run_device() {
   local dir="$1"
   local device_app_id="dev.baukit.deviceconformance"
@@ -398,4 +404,5 @@ expo_android_run_device() {
     BAUKIT_HERMES_VECTORS_PASS \
     BAUKIT_NOTIFICATIONS_DENIED_PASS
   expo_record_device_counts "$artifacts/result-granted.txt" "$artifacts/result.txt"
+  expo_android_check_keyboard
 }

@@ -5,6 +5,8 @@
 mod ring;
 
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
+mod automatic_approval;
+#[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod compose;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod database_failure;

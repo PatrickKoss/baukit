@@ -12,7 +12,8 @@ import { MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, PRODUCT_NAME } from '../prod
 {% if context.pwa and not context.web %}import { browserSignInClient } from './browser-client';
 {% endif %}import { decorateSignInClient } from './client-hook';
 import type { SignInAdapter, SignInClient } from './port';
-
+{% if context.pwa and not context.web %}import { webRedirectUri, webSessionEnvironment } from './web-address';
+{% endif %}
 completeExpoAuthSession();
 
 const configuredIssuer: unknown = Constants.expoConfig?.extra?.['localOidcIssuer'];
@@ -46,17 +47,21 @@ function nativeClient(): SignInClient {
 {% if context.pwa and not context.web %}
 /** The web build redeems the code through the backend's `/auth/session`, which keeps the refresh token. */
 function browserClient(): SignInClient {
+  const environment = webSessionEnvironment();
   return browserSignInClient(
     () =>
-      new BrowserSessionClient({
-        apiBaseUrl: apiBaseUrl || window.location.origin,
-        issuer,
-        clientId: `${PRODUCT_NAME}-web`,
-        redirectUri: `${window.location.origin}/`,
-        scopes: [],
-        offlineAccess: false,
-        storageKeyPrefix: `${PRODUCT_NAME}:local-oidc`,
-      }),
+      new BrowserSessionClient(
+        {
+          apiBaseUrl,
+          issuer,
+          clientId: `${PRODUCT_NAME}-web`,
+          redirectUri: webRedirectUri(),
+          scopes: [],
+          offlineAccess: false,
+          storageKeyPrefix: `${PRODUCT_NAME}:local-oidc`,
+        },
+        environment,
+      ),
   );
 }
 {% endif %}

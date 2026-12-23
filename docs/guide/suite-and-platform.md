@@ -162,11 +162,11 @@ Suite subjects have the form `{identity_domain}|{claim}`. Build them from the au
 
 ### The client side
 
-`@baukit/suite-client` runs the link flow in web and native apps. Construct `SuiteClient` with your authenticated transport and one `SuiteSession` per signed-in session, then use `ConnectedApps` to list and connect peers. The snippet in its README shows `connectedApps.connect('beta')`. The OAuth redirect uses `OAuthSessionCoordinator` from `@baukit/integrations-client`, the same one the [integrations guide](integrations.md) uses.
+`@baukit/suite-client` runs the link flow in web and native apps. Construct `SuiteClient` with your authenticated transport, a check that its account is still signed in, and one `SuiteSession` per signed-in session, then use `ConnectedApps` to list and connect peers. The snippet in its README shows `connectedApps.connect('beta')`. The OAuth redirect uses `OAuthSessionCoordinator` from `@baukit/integrations-client`, the same one the [integrations guide](integrations.md) uses.
 
 React products build one runtime per signed-in account with `createSuiteRuntime` and put it into `SuiteRuntimeProvider`. The screens then use `useConnectedApps`, `useSuiteAuthorize` and `useSuiteLinked` from `@baukit/suite-client/react`. When the account changes, build a new runtime. Requests of the old one then fail with `unauthenticated`, and its results reach no screen. That code never starts a sign-in. Only `signedIn: false` does.
 
-On web, `api` is your `@baukit/api-runtime` runtime:
+On web, `api` is your `@baukit/api-runtime` runtime. Set `sessionSubject` on it, so it rejects a request whose account changed while the token was read. Without it, `suiteFetchTransport` does not compile:
 
 ```tsx
 const keyValue = {
@@ -213,7 +213,7 @@ createSuiteRuntime({
 });
 ```
 
-The [package README](../../typescript/packages/suite-client/README.md#react-hooks) describes the hooks.
+The [package README](../../typescript/packages/suite-client/README.md#react-hooks) describes the hooks. Its [conformance cases](../../typescript/packages/suite-client/README.md#test-your-pages-with-an-account-change) run your authorize and linked page while another account signs in.
 
 ## Sell plans on mobile
 

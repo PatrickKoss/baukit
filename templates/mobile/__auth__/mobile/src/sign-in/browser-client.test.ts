@@ -1,4 +1,5 @@
-{% if context.pwa and not context.web %}import { describe, expect, it } from '@jest/globals';
+{% if context.pwa and not context.web %}import { OidcError } from '@baukit/auth-web';
+import { describe, expect, it } from '@jest/globals';
 
 import { browserSignInClient, type BrowserProviderClient } from './browser-client';
 import { SignInStoppedError, type SignInClient } from './port';
@@ -84,12 +85,49 @@ describe('browserSignInClient', () => {
     expect(sessions).toEqual(subject === undefined ? [] : [subject]);
   });
 
+  it.each(['already_signed_in', 'access_denied', 'other'] as const)(
+    'keeps the reason %s of a refused sign-in',
+    async (reason) => {
+      const { provider } = fakeProvider();
+      provider.handleCallback.mockRejectedValue(new OidcError('authorization_failed', { reason }));
+
+      await expect(browserSignInClient(() => provider).initialize()).rejects.toMatchObject({
+        name: 'SignInStoppedError',
+        refusal: reason,
+      });
+    },
+  );
+
+  it('gives no reason for a sign-in that stopped on this side', async () => {
+    const { provider } = fakeProvider();
+    provider.handleCallback.mockRejectedValue(new OidcError('callback_state_mismatch'));
+
+    await expect(browserSignInClient(() => provider).initialize()).rejects.toMatchObject({
+      name: 'SignInStoppedError',
+      refusal: undefined,
+    });
+  });
+
+  it('ends the session of the provider before the next form, also without a session here', async () => {
+    const { provider } = fakeProvider();
+    const client = browserSignInClient(() => provider);
+
+    await client.signOutThenSignIn?.({ entry: 'register' });
+
+    expect(provider.logout).toHaveBeenCalledWith(
+      expect.objectContaining({ endIdpSession: 'always', thenLogin: { entry: 'register' } }),
+    );
+    expect(provider.login).not.toHaveBeenCalled();
+  });
+
   it('knows a returning sign-in only from a client that can tell', () => {
     const { provider } = fakeProvider();
 
     expect(browserSignInClient(() => provider).hasCallback?.()).toBe(false);
-    const returning = { ...provider, hasCallback: () => true };
+    expect(browserSignInClient(() => provider).opensRegistration?.()).toBe(false);
+    const returning = { ...provider, hasCallback: () => true, opensRegistration: () => true };
     expect(browserSignInClient(() => returning).hasCallback?.()).toBe(true);
+    expect(browserSignInClient(() => returning).opensRegistration?.()).toBe(true);
   });
 
   it('reports a started login as redirecting and a held session as success', async () => {

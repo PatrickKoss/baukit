@@ -387,7 +387,8 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     /// # Errors
     ///
     /// `Protocol(Disabled | PeerUnknown)` for an inactive client, `PayloadInvalid` for a malformed
-    /// state, code challenge or peer URL, and `Store` when persisting the code fails.
+    /// state, code challenge or peer URL, `Protocol(AccountMismatch)` for an automatic approval whose
+    /// hint does not name `user`, and `Store` when persisting the code fails.
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn authorize(
         &self,
@@ -406,6 +407,9 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             user.suite_subject.as_deref(),
             None,
         );
+        if input.automatic && !preview.auto_approve {
+            return Err(LinkProtocolError::AccountMismatch.into());
+        }
         let code = random_secret(&*self.context.secret_rng)?;
         let stored = LinkCode {
             code_hash: hash(&code),

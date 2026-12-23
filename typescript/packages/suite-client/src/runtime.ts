@@ -1,10 +1,9 @@
-import { hasErrorCode } from '@baukit/type-guards';
 import type {
   NativeAuthSessionRunner,
   OAuthSessionResult,
   OAuthSessionStorage,
 } from '@baukit/integrations-client';
-import { SuiteClient, SuiteFlowError, type SuiteTransport } from './api.js';
+import { SuiteClient, type SuiteIdentityCheck, type SuiteTransport } from './api.js';
 import { ConnectedApps } from './connected.js';
 import { SuiteConnectedAppsStore } from './connected-store.js';
 import { createDefaultLoginClaims, type SuiteLoginClaims } from './login-claims.js';
@@ -14,8 +13,7 @@ import type { SuiteAuthorizeUrlPolicy, SuiteReturnPolicy } from './urls.js';
 
 export interface SuiteRuntimeOptions extends SuiteReturnPolicy {
   readonly transport: SuiteTransport;
-  /** Whether the account this runtime was built for is still signed in. */
-  readonly isCurrentIdentity: () => boolean | Promise<boolean>;
+  readonly isCurrentIdentity: SuiteIdentityCheck;
   /** Build it with `createSuiteOAuthStorage`. */
   readonly storage: OAuthSessionStorage;
   readonly randomUUID: () => string;
@@ -43,28 +41,6 @@ export interface SuiteRuntime extends SuiteReturnPolicy {
    * `profile_erased` when the server answered that.
    */
   readonly deactivate: () => void;
-}
-
-function identityBoundTransport(
-  transport: SuiteTransport,
-  isCurrent: () => Promise<boolean>,
-): SuiteTransport {
-  const assertCurrent = async (): Promise<void> => {
-    if (!(await isCurrent())) throw new SuiteFlowError('unauthenticated');
-  };
-  return {
-    async request(method, path, body): Promise<unknown> {
-      await assertCurrent();
-      try {
-        const answer = await transport.request(method, path, body);
-        await assertCurrent();
-        return answer;
-      } catch (error) {
-        if (!hasErrorCode(error, 'profile_erased')) await assertCurrent();
-        throw error;
-      }
-    },
-  };
 }
 
 function scheduleTimeout(callback: () => void, timeoutMs: number): () => void {
@@ -96,10 +72,8 @@ export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
     });
   let active = true;
   const client = new SuiteClient(
-    identityBoundTransport(
-      options.transport,
-      async () => (await options.isCurrentIdentity()) && active,
-    ),
+    options.transport,
+    async () => (await options.isCurrentIdentity()) && active,
   );
   const session = new SuiteSession({
     client,

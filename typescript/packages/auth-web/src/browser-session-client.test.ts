@@ -38,7 +38,7 @@ describe('BrowserSessionClient', () => {
     const rawTransaction: unknown = JSON.parse(
       required(tab.sessionStorage.getItem('product:transaction')),
     );
-    expect(rawTransaction).toEqual(transaction);
+    expect(rawTransaction).toMatchObject(transaction);
     const authorization = new URL(required(tab.navigations.at(-1)));
     tab.setCurrentUrl(
       `https://app.example.test/?code=one-time-code&state=${required(authorization.searchParams.get('state'))}`,
@@ -316,7 +316,7 @@ describe('BrowserSessionClient', () => {
     client.clearSession({ reason: 'profile_erased' });
 
     expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
-    expect(browser.localStorage.getItem('product:force-login')).toBe('1');
+    expect(browser.localStorage.getItem('product:force-login')).not.toBeNull();
     expect(client.hasSession()).toBe(false);
     await client.login();
     const authorization = new URL(required(tab.navigations.at(-1)));

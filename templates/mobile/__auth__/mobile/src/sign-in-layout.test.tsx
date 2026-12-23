@@ -40,6 +40,20 @@ it('shows and announces that a sign-in finishes', async () => {
   expect(screen.getByText('Finishing sign-in…')).toHaveProp('accessibilityLiveRegion', 'polite');
 });
 
+it.each([
+  ['en', 'Opening registration…'],
+  ['de', 'Registrierung wird geöffnet…'],
+] as const)('shows and announces in %s that the registration opens', async (language, text) => {
+  await initializeI18n(language);
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  jest.mocked(useSafeAreaInsets).mockReturnValue(insets);
+  mockAuth = { ready: false, finishingSignIn: true, openingRegistration: true };
+  await render(<SignInScreen />);
+
+  expect(screen.getByText(text)).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.queryByText(/Finishing sign-in|wird abgeschlossen/u)).toBeNull();
+});
+
 it('says that a sign-in did not finish', async () => {
   const insets = { top: 0, bottom: 0, left: 0, right: 0 };
   jest.mocked(useSafeAreaInsets).mockReturnValue(insets);

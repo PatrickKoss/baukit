@@ -1,5 +1,5 @@
 import type { ExternalPathString, Href, RelativePathString } from 'expo-router';
-{% if context.auth_enabled %}import { createRouteGuard } from '@baukit/navigation';
+{% if context.auth_enabled %}import { createRouteGuard{% if context.pwa and not context.web %}, type RouteQuery{% endif %} } from '@baukit/navigation';
 {% endif %}
 /** A link to a screen in `app/`. `pnpm run routes` generates the list behind `Href`. */
 export type AppRoute = Exclude<Extract<Href, string>, ExternalPathString | RelativePathString>;
@@ -18,4 +18,17 @@ const LINKABLE_ROUTES = [
  * Add a screen to `LINKABLE_ROUTES` before anything outside the app may open it.
  */
 export const parseAppRoute: (value: unknown) => AppRoute | null = createRouteGuard(LINKABLE_ROUTES);
-{% endif %}
+{% if context.pwa and not context.web %}
+/**
+ * The query parameters that a page keeps across a sign-in in the web build, such as
+ * `{ '/items/[id]': ['tab'] }`. All others are dropped. Name none that is a secret, because
+ * `sessionStorage` holds them until the sign-in ends.
+ */
+const SIGN_IN_QUERY: RouteQuery<(typeof LINKABLE_ROUTES)[number]> = {};
+
+/** A route as the web build stores it for the time of a sign-in. */
+export const parseSignInReturn: (value: unknown) => AppRoute | null = createRouteGuard(
+  LINKABLE_ROUTES,
+  { keepQuery: SIGN_IN_QUERY },
+);
+{% endif %}{% endif %}

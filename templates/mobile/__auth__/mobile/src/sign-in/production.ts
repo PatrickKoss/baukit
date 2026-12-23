@@ -70,14 +70,13 @@ function nativeClient(): SignInClient {
 {% if context.pwa and not context.web %}
 /** The web build uses AuthKit's browser SDK, as the web template does (ADR 0006 section 6). */
 function browserClient(): SignInClient {
-  return browserSignInClient(
-    () =>
-      new WorkOsWebClient({
-        clientId: setting('workosClientId'),
-        redirectUri: `${window.location.origin}/`,
-        apiHostname,
-      }),
-  );
+  const provider = new WorkOsWebClient({
+    clientId: setting('workosClientId'),
+    redirectUri: `${window.location.origin}/`,
+    apiHostname,
+  });
+  provider.takeCallback();
+  return browserSignInClient(() => provider);
 }
 {% endif %}
 /** WorkOS AuthKit as a public PKCE client in the system browser, with rotating refresh tokens in SecureStore. */

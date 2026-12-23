@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
+- The `keycloak` base runs Keycloak 26.8.4 (`sha256:2fb894a2...778b17`), which fixes an account takeover and other security issues of 26.8.2. The image scan reports nothing for it, so its entry in `lint/image-findings.toml` is gone.
+- `lint/image-findings.toml` allows CVE-2026-144713, CVE-2026-146838 and CVE-2026-93750 for five images whose newest release does not have the fix yet. The reasons are in the file.
+- `lint/image-findings.toml` allows CVE-2026-93603 and CVE-2026-93606 for PostHog 1.43.1. Both let the code of an installed plugin leave its sandbox, and no fixed image exists. Every member of the PostHog organization can install a plugin, so give accounts only to people who may read all PostHog data.
 - The Alertmanager example groups Falco and Kyverno alerts by `k8s_ns_name` and `ka_target_namespace`, so a burst in one namespace no longer hides the alerts of another. If you keep your own `alertmanager-routing` Secret, add both labels to `group_by` of the security-pager and security-tickets routes. The lint fails without them.
 - Local and e2e clusters and the image scan pull docker.io images from mirror.gcr.io when Docker Hub refuses.
 

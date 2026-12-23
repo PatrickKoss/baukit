@@ -153,6 +153,12 @@ compose() {
   docker compose --project-name "$project" --file "$fixture/compose.yaml" --file "$override" "$@"
 }
 
+start_stack() {
+  bash scripts/docker-retry.sh docker compose --project-name "$project" \
+    --file "$fixture/compose.yaml" --file "$override" \
+    up --detach --wait postgres redis keycloak fuzz
+}
+
 remove_stack() {
   trap '' HUP INT TERM
   status=$1
@@ -191,7 +197,7 @@ run() {
   trap 'remove_stack 129' HUP
   trap 'remove_stack 130' INT
   trap 'remove_stack 143' TERM
-  compose up --detach --wait postgres redis keycloak fuzz
+  start_stack
   compose exec --no-TTY --env "BAUKIT_CONTRACT_FUZZ_SEED=$seed" \
     --env "BAUKIT_CONTRACT_FUZZ_EXAMPLES=$max_examples" --env "BAUKIT_CONTRACT_FUZZ_PHASES=$phases" \
     fuzz sh "$repo_root/scripts/schemathesis-nightly.sh" --inside \

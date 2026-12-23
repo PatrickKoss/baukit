@@ -165,6 +165,11 @@ files = ["typescript/scripts/*.test.mjs"]
 evidence = ["run test:source-maps", { file = "typescript/package.json", text = "node --test scripts/{name}" }]
 
 [[run]]
+step = "ts-check"
+files = ["typescript/packages/*/scripts/*.test.mjs"]
+evidence = ["run test:workspace", { nearest = "package.json", text = "node --test scripts/{name}" }]
+
+[[run]]
 step = "ts-browser"
 files = ["typescript/packages/**/*.browser.test.{ts,tsx}"]
 evidence = [
@@ -344,6 +349,15 @@ files = ["typescript/packages/auth-node/scripts/keycloak-conformance.mjs"]
 evidence = [
   "scripts/keycloak-browser.sh",
   { file = "scripts/keycloak-browser.sh", text = 'node "$auth_node/scripts/{name}"' },
+]
+
+[[run]]
+step = "keycloak-browser"
+files = ["typescript/packages/auth-node/scripts/keycloak-second-tab.mjs"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "scripts/keycloak-browser.sh", text = "bash scripts/keycloak-second-tab.sh" },
+  { file = "scripts/keycloak-second-tab.sh", text = "node typescript/packages/auth-node/scripts/{name}" },
 ]
 
 [[not_run]]

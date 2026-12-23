@@ -633,6 +633,7 @@ async fn the_link_api_with_an_old_cache_seals_with_the_current_key_on_postgres()
         state: TOKEN.into(),
         code_challenge: pkce_challenge(TOKEN)?,
         hint: None,
+        automatic: false,
     };
     let redirect = api.authorize(user, authorization, now).await?.redirect_url;
     let code = url::Url::parse(&redirect)?
@@ -713,6 +714,10 @@ fn link(id: Uuid, secret: EncryptedPayload) -> SuiteLink {
         revoked_at: None,
     }
 }
+
+/// PostgreSQL can answer before a poll reads the socket, so a single write that ended does not
+/// show that there is no later point to drop it at.
+const ENDED_IN_A_ROW: usize = 50;
 
 /// Polls `write` at most `polls` times and then drops it. `true` when it ended before that.
 async fn ends_within<F: Future>(polls: usize, write: F) -> bool {
@@ -837,19 +842,21 @@ async fn a_failed_or_dropped_write_leaves_the_transaction_to_its_caller() -> Tes
         assert!(late.is_err(), "{kind:?}");
         aborted.rollback().await?;
 
-        let mut polls = 1;
-        loop {
+        let (mut polls, mut ended) = (1, 0);
+        while ended < ENDED_IN_A_ROW {
             let mut transaction = pool.begin().await?;
             let write = rows.write(kind, &store, &mut transaction, open_request);
-            let ended = ends_within(polls, write).await;
+            let write_ended = ends_within(polls, write).await;
             sqlx::query(CALLER_WRITE).execute(&mut *transaction).await?;
             transaction.rollback().await?;
             let left: i64 = sqlx::query_scalar(LEFT_BEHIND).fetch_one(pool).await?;
             assert_eq!(left, 0, "{kind:?} dropped after {polls} polls");
-            if ended {
-                break;
+            if write_ended {
+                ended += 1;
+            } else {
+                ended = 0;
+                polls += 1;
             }
-            polls += 1;
         }
         assert!(polls > 2, "{kind:?} ended after {polls} polls");
     }

@@ -17,6 +17,7 @@ containers, so the count does not follow the cores a step gets, only the memory 
 from __future__ import annotations
 
 import shutil
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -30,6 +31,8 @@ COMPILER_CACHE_KEY = "compiler-cache"
 NEXTEST_THREADS_KEY = "nextest-threads"
 DEFAULT_NEXTEST_THREADS = 8
 WRAPPER_CACHE_DIRS = {"sccache": ("SCCACHE_DIR", "sccache"), "kache": ("KACHE_CACHE_DIR", "kache")}
+
+SCCACHE_FOLDER_GONE = "Failed to create temp dir"
 
 Which = Callable[[str], str | None]
 
@@ -118,6 +121,37 @@ def wrapper_identity(environment: Mapping[str, str]) -> str:
         return "none"
     result = run_process([wrapper, "--version"], capture_output=True, text=True, check=False)
     return f"{Path(wrapper).name} {result.stdout.strip()}"
+
+
+def sccache_server_error(environment: Mapping[str, str], which: Which = shutil.which) -> str | None:
+    """What to do when the sccache server lost its temporary folder, or None.
+
+    The server keeps the `TMPDIR` of the command that starts it. A compile without `TMPDIR` starts a
+    missing server with the folder of the system, and fails when a running server lost its own.
+    """
+    wrapper, rustc = environment.get(WRAPPER_VARIABLE, ""), which("rustc")
+    if Path(wrapper).name != PREFERRED_CACHE or rustc is None:
+        return None
+    lasting = {name: value for name, value in environment.items() if name != "TMPDIR"}
+    with tempfile.TemporaryDirectory(prefix="baukit-gate-sccache-") as work:
+        source, errors = Path(work, "probe.rs"), Path(work, "errors")
+        source.touch()
+        crate = ["--crate-name", "probe", "--crate-type", "lib", "--emit", "metadata"]
+        with errors.open("w") as output:
+            result = run_process(
+                [wrapper, rustc, *crate, "--out-dir", work, str(source)],
+                stdout=output,
+                stderr=output,
+                env=lasting,
+            )
+        if not result.returncode or SCCACHE_FOLDER_GONE not in errors.read_text(errors="replace"):
+            return None
+    return (
+        f"gate: the sccache server answers '{SCCACHE_FOLDER_GONE}'. It keeps the TMPDIR of the "
+        "command that started it, and that folder is gone. When no other build uses the server, "
+        "run 'sccache --stop-server' and start the gate again, which starts a server with the "
+        "temporary folder of the system. Or run the gate with --no-compiler-cache."
+    )
 
 
 def nextest_threads(settings: Mapping, memory_mb: int | None, worker_memory_mb: int) -> int:

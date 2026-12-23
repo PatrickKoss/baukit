@@ -11,6 +11,11 @@ import {
   type CaseContext,
 } from './harness';
 
+const MAX_PAGES_AT_CURRENT_SIZE = 1;
+const DEFAULT_MAX_PAGES = 1_073_741_823;
+const TOO_LARGE_LENGTH = 2_000_000;
+const RUNNING_LABELS = Array.from({ length: 20 }, (_, index) => `running-${String(index)}`);
+
 export const connectionCases: readonly Case[] = [
   {
     name: "real SQLite raw connection keeps root statements out of another caller's transaction",
@@ -200,6 +205,55 @@ CREATE TABLE raw_children (
         await store.records.get(RECORDS.second.id),
         RECORDS.second,
         'store write joined the rolled-back raw transaction',
+      );
+    },
+  },
+  {
+    name: 'real SQLite raw connection rolls back after its running statements',
+    run: async ({ database }: CaseContext): Promise<void> => {
+      const connection = new ExpoSqliteConnection(database);
+      await connection.exec('CREATE TABLE raw_running (label TEXT NOT NULL)');
+      const failure = new Error('roll back');
+      const cause = await expectReject(
+        connection.transaction((context) =>
+          Promise.all([
+            ...RUNNING_LABELS.map((label) =>
+              context.run('INSERT INTO raw_running (label) VALUES (?)', label),
+            ),
+            Promise.reject(failure),
+          ]),
+        ),
+        'failed concurrent transaction',
+      );
+      assert(cause === failure, 'callback error was replaced');
+      await hold(TRANSACTION_HOLD_MS);
+      assertDeep(
+        await connection.all('SELECT label FROM raw_running'),
+        [],
+        'a statement ran after the rollback',
+      );
+    },
+  },
+  {
+    name: 'real SQLite raw connection stores nothing after a full disk ended the transaction',
+    run: async ({ database }: CaseContext): Promise<void> => {
+      const connection = new ExpoSqliteConnection(database);
+      await connection.exec('CREATE TABLE raw_full (label TEXT NOT NULL)');
+      await connection.exec(`PRAGMA max_page_count = ${String(MAX_PAGES_AT_CURRENT_SIZE)}`);
+      const labels = ['before', 'x'.repeat(TOO_LARGE_LENGTH), 'after'];
+      await expectReject(
+        connection.transaction((context) =>
+          Promise.all(
+            labels.map((label) => context.run('INSERT INTO raw_full (label) VALUES (?)', label)),
+          ),
+        ),
+        'transaction on a full disk',
+      );
+      await connection.exec(`PRAGMA max_page_count = ${String(DEFAULT_MAX_PAGES)}`);
+      assertDeep(
+        await connection.all('SELECT label FROM raw_full'),
+        [],
+        'a statement was stored outside of its transaction',
       );
     },
   },

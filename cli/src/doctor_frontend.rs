@@ -187,6 +187,18 @@ pub(crate) fn validate_pwa_worker_build(
     Ok(())
 }
 
+fn own_entry_loads_router(root: &Path, package: &str) -> Result<bool> {
+    let entry_path = root.join("mobile/index.ts");
+    if !package.contains("\"main\": \"./index.ts\"") || !entry_path.is_file() {
+        return Ok(false);
+    }
+    let entry = fs::read_to_string(&entry_path)
+        .with_context(|| format!("could not read {}", entry_path.display()))?;
+    Ok(entry
+        .lines()
+        .any(|line| line.trim() == "import 'expo-router/entry';"))
+}
+
 pub(crate) fn validate_mobile_router_configuration(
     root: &Path,
     successes: &mut Vec<String>,
@@ -196,8 +208,13 @@ pub(crate) fn validate_mobile_router_configuration(
     if package_path.is_file() {
         let package = fs::read_to_string(&package_path)
             .with_context(|| format!("could not read {}", package_path.display()))?;
-        if !package.contains("\"main\": \"expo-router/entry\"") {
-            failures.push("mobile/package.json must set `main` to `expo-router/entry`".to_owned());
+        if !package.contains("\"main\": \"expo-router/entry\"")
+            && !own_entry_loads_router(root, &package)?
+        {
+            failures.push(
+                "mobile/package.json must set `main` to `expo-router/entry`, or to an `./index.ts` that imports it"
+                    .to_owned(),
+            );
         }
     }
 
