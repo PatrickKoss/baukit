@@ -28,29 +28,6 @@ export function fileScope(
   };
 }
 
-/** Statements on an open transaction's connection, rejected once the transaction has settled. */
-export class TransactionScope implements StatementScope {
-  private active = true;
-
-  public constructor(private readonly connection: SQLiteConnection) {}
-
-  public assertAvailable(): void {
-    if (!this.active) {
-      throw new StorageError('storage_closed', 'The transaction context is no longer active.');
-    }
-  }
-
-  public run<TResult>(
-    statement: (connection: SQLiteConnection) => Promise<TResult>,
-  ): Promise<TResult> {
-    return statement(this.connection);
-  }
-
-  public finish(): void {
-    this.active = false;
-  }
-}
-
 /**
  * Queues work on the database file and closes the handle after all accepted work, when it owns
  * the handle. Every `close()` caller gets the same promise.

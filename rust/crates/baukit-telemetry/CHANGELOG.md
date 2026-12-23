@@ -4,6 +4,8 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - The span export now redacts the error text of a span, its name, the attributes of its links and lists of

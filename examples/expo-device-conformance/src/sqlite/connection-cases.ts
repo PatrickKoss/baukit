@@ -11,6 +11,8 @@ import {
   type CaseContext,
 } from './harness';
 
+const RUNNING_LABELS = Array.from({ length: 20 }, (_, index) => `running-${String(index)}`);
+
 export const connectionCases: readonly Case[] = [
   {
     name: "real SQLite raw connection keeps root statements out of another caller's transaction",
@@ -200,6 +202,32 @@ CREATE TABLE raw_children (
         await store.records.get(RECORDS.second.id),
         RECORDS.second,
         'store write joined the rolled-back raw transaction',
+      );
+    },
+  },
+  {
+    name: 'real SQLite raw connection rolls back after its running statements',
+    run: async ({ database }: CaseContext): Promise<void> => {
+      const connection = new ExpoSqliteConnection(database);
+      await connection.exec('CREATE TABLE raw_running (label TEXT NOT NULL)');
+      const failure = new Error('roll back');
+      const cause = await expectReject(
+        connection.transaction((context) =>
+          Promise.all([
+            ...RUNNING_LABELS.map((label) =>
+              context.run('INSERT INTO raw_running (label) VALUES (?)', label),
+            ),
+            Promise.reject(failure),
+          ]),
+        ),
+        'failed concurrent transaction',
+      );
+      assert(cause === failure, 'callback error was replaced');
+      await hold(TRANSACTION_HOLD_MS);
+      assertDeep(
+        await connection.all('SELECT label FROM raw_running'),
+        [],
+        'a statement ran after the rollback',
       );
     },
   },

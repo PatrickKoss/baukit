@@ -143,7 +143,7 @@ class Sandbox:
         self.fake("docker", FAKE_DOCKER)
         self.fake("rm", FAKE_RM)
         self.fake("waited-for", FAKE_WAITED_FOR)
-        self.copy("scripts/own-session.sh")
+        self.copy("scripts/own-session.sh", "scripts/docker-retry.sh")
         self.environment = {
             **{name: value for name, value in os.environ.items() if "BAUKIT" not in name},
             "PATH": f"{self.programs}{os.pathsep}{os.environ['PATH']}",

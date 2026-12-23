@@ -165,6 +165,11 @@ files = ["typescript/scripts/*.test.mjs"]
 evidence = ["run test:source-maps", { file = "typescript/package.json", text = "node --test scripts/{name}" }]
 
 [[run]]
+step = "ts-check"
+files = ["typescript/packages/*/scripts/*.test.mjs"]
+evidence = ["run test:workspace", { nearest = "package.json", text = "node --test scripts/{name}" }]
+
+[[run]]
 step = "ts-browser"
 files = ["typescript/packages/**/*.browser.test.{ts,tsx}"]
 evidence = [

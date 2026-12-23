@@ -56,6 +56,23 @@ describe('createTelemetryClient', () => {
     expect(JSON.stringify(report)).not.toContain('someone@example.com');
   });
 
+  it('sends a report to its own origin without the cookies of the session', async () => {
+    const sent: Request[] = [];
+    const telemetry = createTelemetryClient({
+      endpoint: ENDPOINT,
+      appVersion: '1.2.3',
+      appBuild: '42',
+      fetch: (input, init) => {
+        sent.push(new Request(input, init));
+        return Promise.resolve(new Response());
+      },
+    });
+
+    await telemetry.captureError(new ApiFailure('req-1'));
+
+    expect(sent.map(({ credentials }) => credentials)).toEqual(['omit']);
+  });
+
   it('adds the debug row during a support session and drops it when the session expires', async () => {
     const recording = new RecordingFetch();
     let time = 1_000;

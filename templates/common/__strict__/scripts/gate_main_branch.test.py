@@ -28,6 +28,7 @@ class RepositoryTestCase(unittest.TestCase):
         self.base = Path(directory.name).resolve()
         self.environment = {
             "PATH": os.environ["PATH"],
+            "RUSTC_WRAPPER": "",
             "HOME": str(self.base / "home"),
             "GIT_CONFIG_NOSYSTEM": "1",
             "PYTHONDONTWRITEBYTECODE": "1",

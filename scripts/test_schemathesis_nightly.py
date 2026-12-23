@@ -45,7 +45,8 @@ class StackCleanupTest(unittest.TestCase):
                 }
             )
             (root / "scripts").mkdir()
-            shutil.copy(SCRIPT.with_name("own-session.sh"), root / "scripts")
+            for helper in ("own-session.sh", "docker-retry.sh"):
+                shutil.copy(SCRIPT.with_name(helper), root / "scripts")
             script = shutil.copy(SCRIPT, root / "scripts")
             environment = {
                 **os.environ,

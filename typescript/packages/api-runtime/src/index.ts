@@ -30,6 +30,7 @@ export {
 } from '@baukit/async';
 export {
   unverifiedTokenAccount,
+  withoutTokenCredential,
   type ClearSessionOptions,
   type ErasedProfile,
   type TokenAccount,
@@ -141,7 +142,10 @@ export interface UnauthorizedContext {
 /** Explicit outcome of a 401 hook. `handled` preserves the original normalized rejection. */
 export type UnauthorizedRecovery = 'handled' | 'retry-once';
 
-/** Backward-compatible 401 notification or explicit recovery callback. */
+/**
+ * Backward-compatible 401 notification or explicit recovery callback. A rejection means that the
+ * credentials could not be renewed: the caller gets a `NetworkError` with that cause, not the 401.
+ */
 export type UnauthorizedHandler =
   | ((context: UnauthorizedContext) => void)
   | ((context: UnauthorizedContext) => Promise<void>)

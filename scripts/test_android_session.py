@@ -1,4 +1,5 @@
 import fcntl
+import json
 import os
 import pty
 import signal
@@ -10,6 +11,8 @@ from process_runner import run_process, start_process
 
 END_TIMEOUT_SECONDS = 20
 LONG_AGO = 1_000_000
+IDLE_SECONDS = 3600
+MINUTE = 60
 
 EMULATOR = """
 trap 'exit 0' TERM
@@ -99,12 +102,35 @@ class AndroidSessionTests(unittest.TestCase):
         self.start()
         os.utime(self.session, (LONG_AGO, LONG_AGO))
         self.assert_emulators_stop_and_lock_frees()
-        self.start(BAUKIT_QA_ANDROID_POOL_LEASE_TTL_SECONDS="5")
-        for _ in range(4):
-            time.sleep(2)
-            check = self.run_script("android-env.sh", "check")
-            self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertTrue(self.lock_is_held())
+        self.start()
+        nearly_idle = time.time() - IDLE_SECONDS + MINUTE
+        os.utime(self.session, (nearly_idle, nearly_idle))
+        check = self.run_script("android-env.sh", "check")
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertGreater(self.session.stat().st_mtime, nearly_idle + MINUTE)
+        self.assert_stays_up()
+
+    def test_a_start_that_waits_for_the_host_is_not_idle(self):
+        self.lock.parent.mkdir(parents=True, exist_ok=True)
+        with self.lock.open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock.write(json.dumps({"state_dir": "/another/project"}))
+            lock.flush()
+            start = start_process(
+                ["bash", str(self.scripts / "android-env.sh"), "start"],
+                env={
+                    **self.environment,
+                    "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS": "60",
+                    "BAUKIT_QA_ANDROID_POOL_LEASE_TTL_SECONDS": "1",
+                },
+            )
+            self.addCleanup(start.wait)
+            self.addCleanup(start.kill)
+            self.assert_ends(lambda: not self.session.exists(), "the session did not start")
+            time.sleep(4)
+            self.assertTrue(self.session.exists())
+            self.assertIsNone(start.poll())
+        start.kill()
 
     def test_a_closed_terminal_ends_the_session_and_idle_time_does_not(self):
         command = f"bash {self.scripts}/android-env.sh start; echo $? > {self.root}/status; read -r"

@@ -180,20 +180,6 @@ export function throwIfAborted(signal: AbortSignal, requestId: string): void {
   }
 }
 
-export function networkError(
-  cause: unknown,
-  requestId: string,
-  signal: AbortSignal | null,
-): NetworkError {
-  const aborted = signal?.aborted === true || isAbortError(cause);
-  return new NetworkError(
-    aborted ? 'API request was aborted' : 'API network request failed',
-    requestId,
-    cause,
-    aborted,
-  );
-}
-
 export function isAbortError(value: unknown): boolean {
   return value instanceof Error && value.name === 'AbortError';
 }

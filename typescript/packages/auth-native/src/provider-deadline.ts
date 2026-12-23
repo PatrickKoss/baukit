@@ -25,3 +25,19 @@ export async function withProviderDeadline<T>(
     clearTimeout(timer);
   }
 }
+
+/** How long a start waits for the provider before it goes on with what the device knows. */
+export const START_WAIT_MS = 5_000;
+
+/** Waits for `answer`, and at most for the start limit. A late failure of `answer` is dropped. */
+export async function withinStartWait(answer: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, START_WAIT_MS);
+  });
+  try {
+    await Promise.race([answer, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

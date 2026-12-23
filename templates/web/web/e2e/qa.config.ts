@@ -149,6 +149,8 @@ export interface QaConfig {
   readonly silentCalls?: readonly QaException[];
   /** Links that load the whole document again on purpose. */
   readonly reloadingLinks?: readonly QaException[];
+  /** Dialogs that stay open on Escape on purpose. `make ui-explore` reads this list. */
+  readonly dialogsThatStayOpen?: readonly QaDialogException[];
   /** Compared with `e2e/screenshots/baselines`, light and dark. Keep this list short. */
   readonly screenshots?: readonly QaScreenshot[];
 }
@@ -174,6 +176,14 @@ export interface QaException {
   readonly path: string;
   readonly reason: string;
 }
+
+/**
+ * A dialog that needs an answer, found by the `data-testid` of the dialog element or by its exact
+ * accessible name. A test of the app has to name it, and it has to show a button that works.
+ */
+export type QaDialogException = { readonly reason: string } & (
+  { readonly testId: string } | { readonly name: string }
+);
 
 export interface QaGeometry {
   readonly fixedNavigationSelector: string;
@@ -324,6 +334,7 @@ export const qaConfig: QaConfig = {
 {% endif %}      privateText: 'Other item',
     },
   ],
+  dialogsThatStayOpen: [],
   screenshots: [
     {
       name: 'home',

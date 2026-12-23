@@ -1878,7 +1878,7 @@ max-without-model = 0
 
 === 553 baukit.toml
 schema_version = 1
-template_version = "0.51.3"
+template_version = "0.51.4"
 
 [app]
 name = "snapshot-app"
@@ -1904,7 +1904,7 @@ pwa = true
 
 [dependencies.baukit]
 source = "registry"
-version = "0.51.3"
+version = "0.51.4"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1923,7 +1923,7 @@ consumers = ["generated/openapi.d.ts"]
 # enforced_by = [{ file = "deploy/backup.yaml" }]
 # mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
 
-=== 1141 data-inventory.toml
+=== 1792 data-inventory.toml
 # Data inventory: every column the migrations create, classified. `baukit check data-inventory`
 # fails on an unclassified or stale column, a personal table without erasure and export
 # coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
@@ -1937,6 +1937,21 @@ data_subjects = "people using snapshot-app"
 [purposes.service]
 description = "Store and return the items a user saves."
 store = "app-functionality"
+
+[purposes.diagnostics]
+description = "Find and fix errors in the app."
+store = "diagnostics"
+
+# `linked` is true because the access log keeps the client address and time for as long as the report.
+# Write false only when no log or table you keep can lead from a report to the person who sent it.
+[reports.client-errors]
+purpose = "diagnostics"
+description = "The app reports the type of an error, the component, the route template, the app version and the ids of the failed request to the product's own server."
+data = ["crash", "diagnostics"]
+linked = true
+optional = false
+retention = "14 days in the server logs"
+legal_basis = "Art. 6(1)(f) GDPR"
 
 [store]
 account_deletion_url = { testing = "", production = "" }
@@ -1977,9 +1992,9 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -2205,7 +2220,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.51.3 --depth 1 \
+git clone --branch v0.51.4 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -2784,7 +2799,7 @@ export default (context: ConfigContext): ExpoConfig =>
     ? baseConfig(context)
     : withBuildVariant(baseConfig(context), buildVariant, {});
 
-=== 963 mobile/docs/store-checklist.md
+=== 1099 mobile/docs/store-checklist.md
 # Store checklist
 
 Work through this list before the first App Store or Google Play submission and again when
@@ -2806,6 +2821,8 @@ Work through this list before the first App Store or Google Play submission and 
 ## Both stores
 
 - [ ] `data-inventory.toml` has no `example.com` value left.
+- [ ] `[reports.client-errors].linked` in `data-inventory.toml` is `true`, or no log or table can lead from a
+      report to a person.
 - [ ] `[store].tracking` is true if an SDK tracks users across apps.
 - [ ] The listing has a privacy policy URL, an age rating and screenshots.
 
@@ -2952,23 +2969,23 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.51.3",
-    "@baukit/analytics-core": "0.51.3",
-    "@baukit/api-runtime": "0.51.3",
-    "@baukit/data-contracts": "0.51.3",
-    "@baukit/navigation": "0.51.3",
-    "@baukit/ui-tokens": "0.51.3",
-    "@baukit/data-contracts-expo-sqlite": "0.51.3",
-    "@baukit/localization-core": "0.51.3",
-    "@baukit/preferences-core": "0.51.3",
-    "@baukit/analytics-posthog-native": "0.51.3",
-    "@baukit/purchases-core": "0.51.3",
-    "@baukit/purchases-revenuecat": "0.51.3",
-    "@baukit/telemetry-native": "0.51.3",
-    "@baukit/async": "0.51.3",
-    "@baukit/type-guards": "0.51.3",
-    "@baukit/flags-core": "0.51.3",
-    "@baukit/pwa-web": "0.51.3",
+    "@baukit/a11y-core": "0.51.4",
+    "@baukit/analytics-core": "0.51.4",
+    "@baukit/api-runtime": "0.51.4",
+    "@baukit/data-contracts": "0.51.4",
+    "@baukit/navigation": "0.51.4",
+    "@baukit/ui-tokens": "0.51.4",
+    "@baukit/data-contracts-expo-sqlite": "0.51.4",
+    "@baukit/localization-core": "0.51.4",
+    "@baukit/preferences-core": "0.51.4",
+    "@baukit/analytics-posthog-native": "0.51.4",
+    "@baukit/purchases-core": "0.51.4",
+    "@baukit/purchases-revenuecat": "0.51.4",
+    "@baukit/telemetry-native": "0.51.4",
+    "@baukit/async": "0.51.4",
+    "@baukit/type-guards": "0.51.4",
+    "@baukit/flags-core": "0.51.4",
+    "@baukit/pwa-web": "0.51.4",
     "@expo/metro-runtime": "57.0.18",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
@@ -2995,8 +3012,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.51.3",
-    "@baukit/eslint-config": "0.51.3",
+    "@baukit/csp": "0.51.4",
+    "@baukit/eslint-config": "0.51.4",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -3196,7 +3213,7 @@ peerDependencyRules:
     'eslint-plugin-jsx-a11y>eslint': '10'
     'eslint-plugin-react-native-a11y>eslint': '10'
 
-=== 831 mobile/privacy-manifest.json
+=== 1445 mobile/privacy-manifest.json
 {
   "NSPrivacyAccessedAPITypes": [
     {
@@ -3227,7 +3244,24 @@ peerDependencyRules:
       ]
     }
   ],
-  "NSPrivacyCollectedDataTypes": [],
+  "NSPrivacyCollectedDataTypes": [
+    {
+      "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
+      "NSPrivacyCollectedDataTypeLinked": true,
+      "NSPrivacyCollectedDataTypePurposes": [
+        "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+      ],
+      "NSPrivacyCollectedDataTypeTracking": false
+    },
+    {
+      "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+      "NSPrivacyCollectedDataTypeLinked": true,
+      "NSPrivacyCollectedDataTypePurposes": [
+        "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+      ],
+      "NSPrivacyCollectedDataTypeTracking": false
+    }
+  ],
   "NSPrivacyTracking": false,
   "NSPrivacyTrackingDomains": []
 }
@@ -4019,14 +4053,15 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 2692 mobile/scripts/qa/android-session.py
+=== 2913 mobile/scripts/qa/android-session.py
 """Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
 
 Usage: android-session.py SESSION_FILE PIDS_FILE IDLE_SECONDS
 
 SESSION_FILE holds the pid of the session, which owns the device leases and the host lock.
 PIDS_FILE holds the processes in charge of the emulators: the script that starts or stops them, and
-in between the emulators themselves. Removes SESSION_FILE and exits 0 once the user is gone:
+in between the emulators themselves. The word "command" before the script's pid says that it still
+starts or stops them, which is no idle time. Removes SESSION_FILE and exits 0 once the user is gone:
 
 - the terminal of the start closed, or without a terminal, no QA command touched SESSION_FILE for
   IDLE_SECONDS
@@ -4045,6 +4080,7 @@ from pathlib import Path
 SUPERSEDED = 1
 USAGE_ERROR = 2
 ARGUMENTS = 3
+COMMAND = "command"
 POLL_SECONDS = 0.5
 
 
@@ -4074,12 +4110,15 @@ def terminal_shell() -> int | None:
 
 
 def user_gone(session: Session) -> bool:
-    pids = [int(pid) for pid in session.pids.read_text(encoding="utf-8").split()]
+    in_charge = session.pids.read_text(encoding="utf-8").split()
+    pids = [int(pid) for pid in in_charge if pid != COMMAND]
     running = running_processes()
     if pids and running.isdisjoint(pids):
         return True
     if session.terminal_shell is not None:
         return session.terminal_shell not in running
+    if COMMAND in in_charge:
+        return False
     return time.time() - session.file.stat().st_mtime > session.idle_seconds
 
 

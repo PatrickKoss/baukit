@@ -226,6 +226,63 @@ export function describeTransactionalStorageContract(
   describe('TransactionalStorageStore contract', () => {
     describeCompoundWriteCases(makeStore);
     describeTransactionFailureCases(makeStore);
+    describeConcurrentWriteCases(makeStore);
+  });
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+function describeConcurrentWriteCases(
+  makeStore: ContractStoreFactory<TransactionalStorageStore<ContractTestRecord>>,
+): void {
+  const records = [RECORDS.first, RECORDS.second, RECORDS.third];
+
+  it('commits writes that run at once', async () => {
+    const store = await makeStore();
+    await store.withTransaction((transaction) =>
+      Promise.all(records.map((record) => transaction.records.put(record))),
+    );
+    expect((await store.records.list()).items).toEqual(records);
+  });
+
+  it('stores nothing when one of several writes that run at once fails', async () => {
+    const store = await makeStore();
+    const failure = new Error('deliberate rollback');
+    await expect(
+      store.withTransaction((transaction) =>
+        Promise.all([
+          ...records.map((record) => transaction.records.put(record)),
+          Promise.reject(failure),
+        ]),
+      ),
+    ).rejects.toBe(failure);
+    await nextTask();
+    expect((await store.records.list()).items).toEqual([]);
+  });
+
+  it('commits a write the callback started but did not await', async () => {
+    const store = await makeStore();
+    await store.withTransaction((transaction) => {
+      void transaction.records.put(RECORDS.first);
+    });
+    await nextTask();
+    expect(await store.records.get(RECORDS.first.id)).toEqual(RECORDS.first);
+  });
+
+  it('refuses calls on a transaction context after its transaction has ended', async () => {
+    const store = await makeStore();
+    const retained = await store.withTransaction((transaction) => ({ transaction }));
+    await expect(retained.transaction.records.put(RECORDS.first)).rejects.toMatchObject({
+      code: 'storage_closed',
+    });
+    await expect(retained.transaction.withTransaction(() => undefined)).rejects.toMatchObject({
+      code: 'storage_closed',
+    });
+    expect(await store.records.get(RECORDS.first.id)).toBeUndefined();
   });
 }
 

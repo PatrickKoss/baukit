@@ -8,8 +8,14 @@ import {
   type SignInResult,
   type SignOutResult,
 } from './index.js';
+import { ignoreFailure } from '@baukit/async';
+import { isClerkSessionRefusal, isClerkSignedOutError } from './clerk-refusal.js';
+import { ClerkSavedSession, type ClerkSavedSessionOptions } from './clerk-saved-session.js';
+import { withinStartWait, withProviderDeadline } from './provider-deadline.js';
 import { sessionExpiredEvent } from './session-expired-event.js';
 import { tokenTiming } from './workos.js';
+
+const refreshFailed = () => new OidcError('refresh_failed', { retryable: true });
 
 export interface ClerkNativePort {
   subject(): string | undefined;
@@ -28,24 +34,70 @@ export class ClerkNativeClient {
   private signIns = 0;
   private readonly listeners = new Set<(session: OidcSession | undefined) => void>();
   private readonly expired = new Set<(event: SessionExpiredEvent) => void>();
-  private readonly ready: Promise<void>;
-  private resolveReady: (() => void) | undefined;
+  private readonly saved: ClerkSavedSession | undefined;
+  /** True while `current` comes from the device and Clerk has not confirmed it. */
+  private isRestored = false;
+  private isRefused = false;
+  /** Set when `initialize` returned before Clerk answered. The next `bind` publishes the answer. */
+  private isAnswerDue = false;
+  private isSigningOut = false;
+  private readonly loadEnded: Promise<void>;
+  private endWait: () => void = () => undefined;
+  private isWaitOver = false;
 
-  public constructor() {
-    this.ready = new Promise((resolve) => {
-      this.resolveReady = resolve;
+  /** With a storage, a person who was signed in stays signed in on a start without Clerk. */
+  public constructor(savedSession?: ClerkSavedSessionOptions) {
+    this.saved = savedSession === undefined ? undefined : new ClerkSavedSession(savedSession);
+    this.loadEnded = new Promise((resolve) => {
+      this.endWait = resolve;
     });
   }
 
+  /**
+   * Connects the SDK. A client with a saved session takes a port without a subject as signed out, so
+   * bind only when the SDK got its client from Clerk.
+   */
   public bind(port: ClerkNativePort): void {
     this.port = port;
-    this.resolveReady?.();
-    this.resolveReady = undefined;
+    this.isRefused = false;
+    this.endWait();
+    if (this.isAnswerDue) void ignoreFailure(this.accessToken(), 'the next token request retries');
   }
 
+  /**
+   * Tells the client that the SDK failed to load, so a start stops waiting. The saved session ends only
+   * when Clerk itself says that the person is signed out.
+   */
+  public async loadFailed(cause: unknown): Promise<void> {
+    this.isRefused = isClerkSignedOutError(cause);
+    this.endWait();
+    if (this.isRefused && this.isRestored) await this.expireSession('refresh_rejected');
+  }
+
+  /** Waits at most 5 s for Clerk. A session that arrives later reaches the subscribers. */
   public async initialize(): Promise<OidcSession | undefined> {
-    await this.accessToken();
+    const { transitions } = this;
+    const saved = this.saved?.read();
+    this.isAnswerDue = true;
+    try {
+      await withinStartWait(this.accessToken());
+    } catch (cause) {
+      if (!(cause instanceof OidcError && cause.retryable)) throw cause;
+    }
+    const session = await saved;
+    if (transitions === this.transitions) await this.restore(session);
     return this.current;
+  }
+
+  private async restore(session: OidcSession | undefined): Promise<void> {
+    if (session === undefined || this.current !== undefined) return;
+    const isOtherAccount = this.port !== undefined && this.port.subject() !== session.subject;
+    if (this.isRefused || isOtherAccount) {
+      await this.saved?.erase();
+      return;
+    }
+    this.isRestored = true;
+    this.setSession(session);
   }
 
   public session(): OidcSession | undefined {
@@ -69,15 +121,20 @@ export class ClerkNativeClient {
   public async accessToken(
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
-    await this.ready;
-    const port = this.port;
-    if (this.cleared || port?.subject() === undefined) {
-      this.setSession(undefined);
+    await this.whenReady();
+    const { port } = this;
+    if (this.cleared) return undefined;
+    if (port === undefined) throw refreshFailed();
+    const subject = port.subject();
+    if (subject === undefined) {
+      await this.endSignedOutSession();
       return undefined;
     }
+    if (this.isRestored && this.current?.subject !== subject) await this.clearSavedSession();
     const requestedIn = this.transitions;
-    const token = await port.getToken(options.forceRefresh ?? false);
+    const token = await this.requestToken(port, options.forceRefresh ?? false);
     if (this.transitions !== requestedIn) return undefined;
+    this.isAnswerDue = false;
     const issuedAt = Date.now();
     if (token === null) {
       const hadSession = this.current !== undefined;
@@ -87,6 +144,8 @@ export class ClerkNativeClient {
     }
     const timing = tokenTiming(token);
     if (timing.subject !== port.subject()) throw new OidcError('invalid_token_response');
+    this.isRestored = false;
+    this.saved?.save(token);
     this.setSession({
       subject: timing.subject,
       accessToken: token,
@@ -96,9 +155,40 @@ export class ClerkNativeClient {
     return token;
   }
 
+  /** Resolves to `null` when Clerk says that the session is gone. */
+  private async requestToken(port: ClerkNativePort, skipCache: boolean): Promise<string | null> {
+    try {
+      return await withProviderDeadline(() => port.getToken(skipCache), refreshFailed);
+    } catch (cause) {
+      if (isClerkSessionRefusal(cause)) return null;
+      throw refreshFailed();
+    }
+  }
+
+  /** Clerk loaded without a user. While a sign-out runs, that is no expiry. */
+  private async endSignedOutSession(): Promise<void> {
+    if (this.isSigningOut) return;
+    this.isAnswerDue = false;
+    if (this.isRestored) await this.expireSession('refresh_rejected');
+    else await this.clearSavedSession();
+  }
+
+  private async clearSavedSession(): Promise<void> {
+    this.isRestored = false;
+    this.setSession(undefined);
+    await this.saved?.erase();
+  }
+
+  /** Waits for `bind`, for a failed load or for the limit. After that it never waits again. */
+  private async whenReady(): Promise<void> {
+    if (this.port !== undefined || this.isWaitOver) return;
+    await withinStartWait(this.loadEnded);
+    this.isWaitOver = true;
+  }
+
   public async signIn(): Promise<SignInResult> {
-    await this.ready;
-    if (this.port === undefined) throw new OidcError('authorization_failed');
+    await this.whenReady();
+    if (this.port === undefined) throw new OidcError('authorization_failed', { retryable: true });
     if (!(await this.port.signIn())) return { status: 'cancelled', reason: 'cancel' };
     this.cleared = false;
     this.transitions += 1;
@@ -108,31 +198,33 @@ export class ClerkNativeClient {
     return { status: 'success', subject: this.current.subject };
   }
 
-  public clearSession(options: ClearSessionOptions = {}): Promise<void> {
-    if (options.reason !== undefined) return this.expireSession(options.reason, options.erased);
+  public async clearSession(options: ClearSessionOptions = {}): Promise<void> {
+    if (options.reason !== undefined) {
+      await this.expireSession(options.reason, options.erased);
+      return;
+    }
     this.cleared = true;
     this.transitions += 1;
-    this.setSession(undefined);
-    return Promise.resolve();
+    await this.clearSavedSession();
   }
 
   /**
-   * Ends the session at Clerk first. After `failed` the account is still signed in. An account that
+   * Ends the session at Clerk first. After `failed`, also without network, the account is still signed in. An account that
    * signs in before Clerk answers stays signed in, whatever the result is.
    */
   public async signOut(): Promise<SignOutResult> {
-    await this.ready;
-    if (this.port === undefined) {
-      await this.clearSession();
-      return { providerLogout: 'unavailable' };
-    }
-    const { signIns } = this;
-    const subject = this.port.subject();
+    await this.whenReady();
+    const { port, signIns } = this;
+    if (port === undefined) return { providerLogout: 'failed' };
+    const subject = port.subject();
     this.transitions += 1;
+    this.isSigningOut = true;
     try {
-      await this.port.signOut();
+      await port.signOut();
     } catch {
       return { providerLogout: 'failed' };
+    } finally {
+      this.isSigningOut = false;
     }
     const isReplaced =
       this.signIns !== signIns || (this.current !== undefined && this.current.subject !== subject);
@@ -147,12 +239,15 @@ export class ClerkNativeClient {
   }
 
   private async expireSession(reason: SessionExpiredReason, erased?: ErasedProfile): Promise<void> {
-    await this.clearSession();
-    for (const listener of this.expired) {
-      try {
-        listener(sessionExpiredEvent(reason, erased));
-      } catch {
-        // Observers cannot interrupt session expiry.
+    try {
+      await this.clearSession();
+    } finally {
+      for (const listener of this.expired) {
+        try {
+          listener(sessionExpiredEvent(reason, erased));
+        } catch {
+          // Observers cannot interrupt session expiry.
+        }
       }
     }
   }

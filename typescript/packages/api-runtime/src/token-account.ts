@@ -65,3 +65,42 @@ export function refusedAccount(request: Request): TokenAccount | undefined {
   if (authorization === null) return undefined;
   return unverifiedTokenAccount(authorization.replace(/^Bearer /u, ''));
 }
+
+/** What `unverifiedTokenAccount` and `unverifiedSignInSessionFromJwt` read, plus the expiry. */
+const ACCOUNT_CLAIMS = [
+  'iss',
+  'sub',
+  'iat',
+  'exp',
+  'sid',
+  'o',
+  'org_id',
+  'role',
+  'permissions',
+] as const;
+
+function base64UrlJson(value: unknown): string {
+  const ascii = JSON.stringify(value).replace(
+    /[\u0080-\uffff]/gu,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+  return btoa(ascii).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+}
+
+/**
+ * A copy of a JWT that names the same account and that no server accepts. It keeps the end of the
+ * signature and the claims that tell accounts apart, and drops the header, the rest of the signature
+ * and every other claim, such as an e-mail address. Resolves nothing for an opaque token.
+ */
+export function withoutTokenCredential(token: string): string | undefined {
+  const payload = decodeUnverifiedJwtPayload(token);
+  if (payload === undefined) return undefined;
+  const claims = Object.fromEntries(
+    ACCOUNT_CLAIMS.filter((name) => payload[name] !== undefined).map((name) => [
+      name,
+      payload[name],
+    ]),
+  );
+  const tokenId = (token.split('.')[2] ?? '').slice(-TOKEN_ID_CHARACTERS);
+  return `${base64UrlJson({ alg: 'none' })}.${base64UrlJson(claims)}.${tokenId}`;
+}
