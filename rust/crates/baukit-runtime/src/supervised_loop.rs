@@ -61,13 +61,14 @@ fn is_identifier(value: &str) -> bool {
 
 /// Runs `body` every `spec.interval` until `shutdown` is triggered.
 ///
-/// The first iteration starts at once. Each iteration runs in a `loop iteration` span. A
-/// success sets the heartbeat gauge to the current Unix time. The loop also exports its start as
+/// The first iteration starts at once. Each iteration runs in a `loop iteration` span that
+/// starts a new trace, also when the caller is in a span of its own. A success sets the
+/// heartbeat gauge to the current Unix time. The loop also exports its start as
 /// `background_loop_started_timestamp_seconds` and its interval as
 /// `background_loop_interval_seconds`, so one alert finds a stuck loop and a loop that never
 /// succeeded, whatever its interval. A failure logs a `warn` line with the loop name; the error
-/// text goes to `debug`. An iteration in progress when shutdown begins runs to completion, then the loop
-/// returns.
+/// text goes to `debug`. An iteration in progress when shutdown begins runs to completion, then
+/// the loop returns.
 pub async fn supervised_loop<F, Fut, E>(spec: LoopSpec, shutdown: &ShutdownToken, mut body: F)
 where
     F: FnMut() -> Fut,
@@ -83,7 +84,7 @@ where
             () = shutdown.cancelled() => break,
             _ = ticker.tick() => {}
         }
-        let span = tracing::info_span!("loop iteration", loop_name = spec.name);
+        let span = tracing::info_span!(parent: None, "loop iteration", loop_name = spec.name);
         match body().instrument(span.clone()).await {
             Ok(()) => record_success(&spec),
             Err(error) => span.in_scope(|| {
@@ -202,6 +203,37 @@ mod tests {
             .collect();
         assert_eq!(labels, vec![("loop", "sweep")]);
         assert!(value.into_inner() > 0.0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_iteration_gets_its_own_trace_inside_a_span_that_never_ends() {
+        let capture = baukit_telemetry::testing::TraceCapture::install();
+        let shutdown = ShutdownToken::new(Duration::from_secs(5));
+        let spec = LoopSpec::new("sweep", Duration::from_secs(10)).expect("spec");
+        let mut runs = 0;
+        let caller = tracing::info_span!("caller");
+        supervised_loop(spec, &shutdown, || {
+            runs += 1;
+            if runs == 3 {
+                shutdown.trigger();
+            }
+            async { Ok::<(), &str>(tracing::info_span!("work").in_scope(|| ())) }
+        })
+        .instrument(caller)
+        .await;
+        let spans = capture.finished_spans();
+        let traces = |name: &str| -> Vec<_> {
+            spans
+                .iter()
+                .filter(|span| span.name == name)
+                .map(|span| span.span_context.trace_id())
+                .collect()
+        };
+        let iterations = traces("loop iteration");
+        let distinct: std::collections::HashSet<_> =
+            iterations.iter().copied().chain(traces("caller")).collect();
+        assert_eq!((iterations.len(), distinct.len()), (3, 4));
+        assert_eq!(traces("work"), iterations);
     }
 
     #[tokio::test(start_paused = true)]

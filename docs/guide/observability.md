@@ -91,7 +91,7 @@ a request spent its time and where it failed.
 | Job attempt | `job {kind}` | the `baukit-jobs` runner |
 | Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
 | Public service method | named after the method | `#[tracing::instrument]` on the method |
-| Background loop iteration | one per iteration | `baukit_runtime::supervised_loop` |
+| Background loop iteration | `loop iteration`, in a new trace each time | `baukit_runtime::supervised_loop` |
 
 `egress.request` carries `server.address`. It is the host only when the client's options list it, and
 `user-chosen` otherwise, so a trace never shows the host of a user's webhook. See
