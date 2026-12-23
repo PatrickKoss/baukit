@@ -86,9 +86,9 @@ YAML
 
 run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 project_26_7_5="{{ context.app_name }}-keycloak-theme-$run_id-26-7-5"
-project_26_8_2="{{ context.app_name }}-keycloak-theme-$run_id-26-8-2"
+project_26_8_4="{{ context.app_name }}-keycloak-theme-$run_id-26-8-4"
 image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
-image_26_8_2="quay.io/keycloak/keycloak:26.8.2"
+image_26_8_4="quay.io/keycloak/keycloak:26.8.4"
 active_versions=""
 child_pids=""
 ended_pid=""
@@ -101,9 +101,9 @@ down_version() {
         return 1
       fi
       ;;
-    26.8.2)
-      if ! compose_down "$project_26_8_2" "$image_26_8_2" >/dev/null; then
-        echo "Keycloak theme test: the compose project $project_26_8_2 was not removed" >&2
+    26.8.4)
+      if ! compose_down "$project_26_8_4" "$image_26_8_4" >/dev/null; then
+        echo "Keycloak theme test: the compose project $project_26_8_4 was not removed" >&2
         return 1
       fi
       ;;
@@ -165,16 +165,16 @@ trap 'finish 129' HUP
 trap 'finish 130' INT
 trap 'finish 143' TERM
 
-active_versions="26.7.5 26.8.2"
+active_versions="26.7.5 26.8.4"
 
 spawn_pgrp env KEYCLOAK_IMAGE="$image_26_7_5" docker compose \
   -f compose.yaml -f "$theme_compose" -p "$project_26_7_5" \
   up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
 pid_up_7=$!
 child_pids=$pid_up_7
-spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_2" docker compose \
-  -f compose.yaml -f "$theme_compose" -p "$project_26_8_2" \
-  up -d --wait keycloak >"$work_dir/up-26-8-2.log" 2>&1 &
+spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_4" docker compose \
+  -f compose.yaml -f "$theme_compose" -p "$project_26_8_4" \
+  up -d --wait keycloak >"$work_dir/up-26-8-4.log" 2>&1 &
 pid_up_8=$!
 child_pids="$pid_up_7 $pid_up_8"
 
@@ -190,7 +190,7 @@ if [ "$status_7" -ne 0 ]; then
   up_status=$status_7
 fi
 if [ "$status_8" -ne 0 ]; then
-  cat "$work_dir/up-26-8-2.log" >&2
+  cat "$work_dir/up-26-8-4.log" >&2
   [ "$up_status" -ne 0 ] || up_status=$status_8
 fi
 if [ "$up_status" -ne 0 ]; then
@@ -200,7 +200,7 @@ fi
 spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.7.5" "$project_26_7_5" "$image_26_7_5" "$work_dir/binding-26-7-5" >"$work_dir/suite-26-7-5.log" 2>&1 &
 pid_suite_7=$!
 child_pids=$pid_suite_7
-spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.8.2" "$project_26_8_2" "$image_26_8_2" "$work_dir/binding-26-8-2" >"$work_dir/suite-26-8-2.log" 2>&1 &
+spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.8.4" "$project_26_8_4" "$image_26_8_4" "$work_dir/binding-26-8-4" >"$work_dir/suite-26-8-4.log" 2>&1 &
 pid_suite_8=$!
 child_pids="$pid_suite_7 $pid_suite_8"
 
@@ -213,7 +213,7 @@ child_pids=""
 ended_pid=$!
 
 cat "$work_dir/suite-26-7-5.log"
-cat "$work_dir/suite-26-8-2.log"
+cat "$work_dir/suite-26-8-4.log"
 if [ "$status_7" -ne 0 ]; then
   suite_status=$status_7
 fi
@@ -224,19 +224,19 @@ if [ "$suite_status" -ne 0 ]; then
   exit "$suite_status"
 fi
 
-if [ -n "${KEYCLOAK_KEEP_26_8_2_INFO:-}" ]; then
-  active_versions="26.8.2"
+if [ -n "${KEYCLOAK_KEEP_26_8_4_INFO:-}" ]; then
+  active_versions="26.8.4"
   if ! down_version 26.7.5; then
     exit 1
   fi
-  kept_compose="${KEYCLOAK_KEEP_26_8_2_INFO}.compose.yaml"
+  kept_compose="${KEYCLOAK_KEEP_26_8_4_INFO}.compose.yaml"
   cp "$theme_compose" "$kept_compose"
-  binding_8=$(cat "$work_dir/binding-26-8-2")
-  cat > "$KEYCLOAK_KEEP_26_8_2_INFO" <<EOF
-KEYCLOAK_26_8_2_URL=http://$binding_8
-KEYCLOAK_26_8_2_PROJECT=$project_26_8_2
-KEYCLOAK_26_8_2_IMAGE=$image_26_8_2
-KEYCLOAK_26_8_2_COMPOSE=$kept_compose
+  binding_8=$(cat "$work_dir/binding-26-8-4")
+  cat > "$KEYCLOAK_KEEP_26_8_4_INFO" <<EOF
+KEYCLOAK_26_8_4_URL=http://$binding_8
+KEYCLOAK_26_8_4_PROJECT=$project_26_8_4
+KEYCLOAK_26_8_4_IMAGE=$image_26_8_4
+KEYCLOAK_26_8_4_COMPOSE=$kept_compose
 EOF
   active_versions=""
 fi

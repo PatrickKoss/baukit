@@ -119,11 +119,11 @@ def keycloak_browser(sandbox: Sandbox) -> list[str]:
 product=.generated-fixture/keycloak-browser/keycloak-theme-fixture
 mkdir -p "$product/scripts"
 cat > "$product/scripts/test-keycloak-theme-patches.sh" <<'THEME'
-cat > "$KEYCLOAK_KEEP_26_8_2_INFO" <<INFO
-KEYCLOAK_26_8_2_URL=http://127.0.0.1:1
-KEYCLOAK_26_8_2_PROJECT=kept
-KEYCLOAK_26_8_2_IMAGE=keycloak
-KEYCLOAK_26_8_2_COMPOSE=$KEYCLOAK_KEEP_26_8_2_INFO.compose.yaml
+cat > "$KEYCLOAK_KEEP_26_8_4_INFO" <<INFO
+KEYCLOAK_26_8_4_URL=http://127.0.0.1:1
+KEYCLOAK_26_8_4_PROJECT=kept
+KEYCLOAK_26_8_4_IMAGE=keycloak
+KEYCLOAK_26_8_4_COMPOSE=$KEYCLOAK_KEEP_26_8_4_INFO.compose.yaml
 INFO
 docker compose -p kept up --wait
 THEME

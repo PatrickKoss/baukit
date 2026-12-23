@@ -470,6 +470,10 @@ so that the ports are yours.
 32. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
     `scripts/reconcile_keycloak.py`. Without them `docker compose up --wait` can give up on a busy host while
     Keycloak still starts. Remove a retry or a longer timeout of your own around the Keycloak start.
+    Also copy both `KEYCLOAK_IMAGE` defaults, in `keycloak` and in `trace-net`. They move from Keycloak 26.8.2 to
+    26.8.4, which fixes an account takeover and other security issues. If you run your own Keycloak, move it too and
+    read its [upgrading guide](https://www.keycloak.org/docs/26.8.4/upgrading/) first. A realm with the client policy
+    executor `secure-redirect-uris-enforcer` no longer treats `localhost` as a loopback address.
 33. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
     `depends_on` to `service_healthy`. With sign-in, `trace-net` now forwards to Keycloak with a small Java program
     in the Keycloak image. An own `KEYCLOAK_IMAGE` needs Java 21 or newer with its compiler, `sh`, `bash` and `cat`.
@@ -547,6 +551,8 @@ These steps are for the people who run them, not for products.
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`
       of the security-pager and security-tickets routes. Without them a burst of alerts in one namespace hides those
       of another, and the lint fails.
+    - The `keycloak` base moves to Keycloak 26.8.4. The server updates its database when it starts, so take a backup
+      first.
 
 ## Upgrading 0.51.2 to 0.51.3
 

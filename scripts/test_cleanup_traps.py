@@ -133,7 +133,7 @@ raise SystemExit(proc.returncode)
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("PASS Keycloak 26.7.5 browser suite", run.stdout)
-        self.assertIn("PASS Keycloak 26.8.2 browser suite", run.stdout)
+        self.assertIn("PASS Keycloak 26.8.4 browser suite", run.stdout)
         self.assertEqual(list(self.temporary.iterdir()), [], run.stderr)
 
     def test_the_keycloak_theme_test_starts_its_browser_through_the_named_runner(self) -> None:
