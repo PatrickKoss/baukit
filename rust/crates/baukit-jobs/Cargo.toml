@@ -33,7 +33,7 @@ trace-validation = [
 baukit-core = { workspace = true, features = ["capture", "sqlx-postgres"] }
 baukit-egress = { workspace = true, optional = true }
 baukit-resilience.workspace = true
-baukit-runtime.workspace = true
+baukit-runtime = { workspace = true, features = ["sqlx-postgres"] }
 baukit-trace = { workspace = true }
 baukit-telemetry = { workspace = true, features = ["tokio-metrics"] }
 jiff.workspace = true

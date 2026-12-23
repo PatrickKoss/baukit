@@ -36,3 +36,13 @@ spec:
       tls.crt: c2My
       tls.key: c2sy
       ca.crt: Y2E=
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: web-migrate-direct-client-cert
+      namespace: postgres
+    type: kubernetes.io/tls
+    data:
+      tls.crt: bWMy
+      tls.key: bWsy
+      ca.crt: Y2E=

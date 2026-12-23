@@ -143,8 +143,7 @@ pub struct WorkerConfig {
     /// Static queue identifier used for telemetry.
     pub queue: &'static str,
     /// Maximum number of concurrently running attempts. Keep it below the size of the
-    /// connection pool, and one lower still when [`crate::spawn_enqueue_listener`] uses
-    /// that pool. A handler can hold a connection while it runs, and the runner needs one
+    /// connection pool. A handler can hold a connection while it runs, and the runner needs one
     /// to renew leases.
     pub concurrency: usize,
     /// First delay after an empty claim or a store error. Empty claims double

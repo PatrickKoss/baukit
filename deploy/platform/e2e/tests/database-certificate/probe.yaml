@@ -62,6 +62,7 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: certificate, mountPath: /certificate, readOnly: true}
+            - {name: migrate, mountPath: /migrate, readOnly: true}
             - {name: foreign, mountPath: /foreign, readOnly: true}
             - {name: password, mountPath: /password, readOnly: true}
             - {name: probe, mountPath: /probe, readOnly: true}
@@ -70,12 +71,15 @@ spec:
         - name: certificate
           secret:
             secretName: platform-db-e2e-cert-TENANT_LETTER-direct
+        - name: migrate
+          secret:
+            secretName: platform-db-e2e-cert-TENANT_LETTER-migrate-direct
         - name: foreign
           secret:
             secretName: foreign-certificate
         - name: password
           secret:
-            secretName: platform-db-e2e-cert-TENANT_LETTER-owner
+            secretName: platform-db-e2e-cert-TENANT_LETTER-app
         - name: probe
           configMap:
             name: certificate-probe

@@ -218,6 +218,11 @@ attempt. A store error does not stop the runner. It backs off up to 30 s and rep
 stop it either. A panic while claiming does, and the supervisor then ends the process. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
 query with `LIMIT 0` and so catches a missing or incompatible table.
 
+Every store operation ends after 35 s without an answer, a cleanup batch after 5 minutes, so a dropped connection does
+not stop the runner. An enqueue that ends this way can have stored its job. Set an idempotency key and repeat the call. A
+loop of your own needs such a limit too. The [baukit-runtime README](../../rust/crates/baukit-runtime/README.md#limits-for-database-waits)
+has the helper and the limits of all background work.
+
 The generated product reads these settings from the `worker` section of its config. The defaults
 and checks live in `ProductConfig` in `backend/crates/<app>-bin/src/lib.rs`:
 
@@ -230,7 +235,7 @@ and checks live in `ProductConfig` in `backend/crates/<app>-bin/src/lib.rs`:
 
 Keep `worker.concurrency` below `database.max_connections` of the worker. A handler can hold a
 connection for its whole run, and the runner needs one to renew the leases. Without it every lease
-expires, and the jobs run again. An enqueue listener on the same pool takes one more. On a shared
+expires, and the jobs run again. An enqueue listener opens one more connection outside the pool. On a shared
 cluster the chart gives a worker with a direct connection a pool of 5.
 
 Set them with environment variables, for example `MY_PRODUCT__WORKER__CONCURRENCY=10`. The

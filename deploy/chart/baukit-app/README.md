@@ -102,7 +102,7 @@ This chart deliberately has no value that accepts secret contents; create encryp
 
 Set `redis.enabled=true` to create Redis for application-level rate limiting or other expendable product state. With the default `redis.replicas=1`, products use `redis://<release>-redis:6379`. With an odd replica count of at least three, the chart creates a Redis/Sentinel StatefulSet and products use `redis+sentinel://<release>-redis-sentinel:26379/mymaster`. For example, release `minimal-api` uses `redis://minimal-api-redis:6379` in direct mode or `redis+sentinel://minimal-api-redis-sentinel:26379/mymaster` in HA mode. A value of 2 or any even replica count is rejected because Sentinel requires a reliable majority. The application-side store switches solely on the URL scheme. The chart injects rate-limit variables only through `backing.redis.mode`.
 
-`backing` picks Postgres and Redis per environment and keeps the variable names fixed. `backing.postgres.mode=shared` labels pods `baukit.dev/postgres-client` and allows egress to `postgres/postgres-cluster`; the URL stays in `config.existingSecretRefs`. `dedicated` reads `<PREFIX>__DATABASE__URL` from key `uri` of Secret `<backing.postgres.dedicated.clusterName>-app` (default `<release>-postgres`) and allows egress to that cluster; the CNPG Cluster itself lives outside the release, because the pre-install migration hook needs the database first. `backing.redis.mode=shared` labels the API `baukit.dev/redis-client` and allows egress to `platform-redis` on 26379 and 6379, with the URL in an existing Secret; `dedicated` turns on the chart's Redis and sets `<PREFIX>__RATE_LIMIT__REDIS_URL` to it. Both Redis modes set `<PREFIX>__RATE_LIMIT__REDIS_KEY_NAMESPACE` on the API to `backing.redis.keyNamespace`, default `<product>-<deploymentEnvironment>:`. The worker gets no Redis access by default. A product whose worker uses Redis sets `worker.redis.enabled: true`, and the worker then gets the same URL, key namespace, label and egress, and the chart's Redis admits it. Migration and seed Jobs never get Redis.
+`backing` picks Postgres and Redis per environment and keeps the variable names fixed. `backing.postgres.mode=shared` labels pods `baukit.dev/postgres-client` and allows egress to `postgres/postgres-cluster`; the URL stays in `config.existingSecretRefs`. `dedicated` reads `<PREFIX>__DATABASE__URL` from key `uri` of Secret `<backing.postgres.dedicated.clusterName>-app` (default `<release>-postgres`), or from `backing.postgres.dedicated.urlSecretRef` for every process except the migrate Job, and allows egress to that cluster; the CNPG Cluster itself lives outside the release, because the pre-install migration hook needs the database first. `backing.redis.mode=shared` labels the API `baukit.dev/redis-client` and allows egress to `platform-redis` on 26379 and 6379, with the URL in an existing Secret; `dedicated` turns on the chart's Redis and sets `<PREFIX>__RATE_LIMIT__REDIS_URL` to it. Both Redis modes set `<PREFIX>__RATE_LIMIT__REDIS_KEY_NAMESPACE` on the API to `backing.redis.keyNamespace`, default `<product>-<deploymentEnvironment>:`. The worker gets no Redis access by default. A product whose worker uses Redis sets `worker.redis.enabled: true`, and the worker then gets the same URL, key namespace, label and egress, and the chart's Redis admits it. Migration and seed Jobs never get Redis.
 
 Persistence is disabled in both modes: Redis data, Sentinel configuration, and scratch paths use `emptyDir` volumes, with no PVC. HA replication covers individual pod loss, but a full StatefulSet restart resets all rate-limit buckets. This is acceptable only for expendable state.
 
@@ -120,7 +120,7 @@ backing:
   postgres:
     mode: shared
     passwordSecretRef:
-      name: platform-db-shop-owner
+      name: platform-db-shop-app
 config:
   existingSecretRefs:
     # SHOP__DATABASE__URL: postgres://postgres-cluster-pooler-rw.postgres.svc:5432/shop?sslmode=require
@@ -137,20 +137,64 @@ roles that take turns. `username` may change with every rotation, and the pod ne
 with the password of the other.
 
 The migration Job then needs `backing.postgres.shared.directUrlSecretRef`. It acts as the role that owns the
-database, so both logins can alter its tables, and a pooler in transaction mode does not keep that setting.
+database if its login may, and a pooler in transaction mode does not keep that setting.
+
+### A login of its own for the migrations
+
+A process that is taken over can do what its database login can. Give the processes a login that cannot change tables,
+and name a second login for the migrate Job only:
+
+```yaml
+backing:
+  postgres:
+    mode: shared
+    passwordSecretRef:
+      name: platform-db-shop-app
+    shared:
+      directUrlSecretRef:
+        name: shop-db-direct  # postgres://postgres-cluster-rw.postgres.svc:5432/shop?sslmode=require
+      migration:
+        passwordSecretRef:
+          name: platform-db-shop-migrate
+```
+
+`migration.clientCertificateSecretRef` takes a client certificate instead of the password. `migration.urlSecretRef` names
+another URL, and that URL may carry the login itself when neither of the other two is set. The seed Job keeps the login of the worker.
+With all three empty, the Job connects as before.
+
+The app login needs grants on the tables, also on those that a later migration creates. "What each login can do" in
+`deploy/platform/components/tenant-database/README.md` has the statements, and "Move a database whose logins own the
+schema" there has the order for a database that exists.
+
+With `mode: dedicated`, `migration` sits under `backing.postgres.dedicated`. CNPG's Secret `<clusterName>-app` holds the
+login that owns the database. Leave `migration` empty and the Job keeps it. Then give the processes a second login:
+
+```yaml
+backing:
+  postgres:
+    mode: dedicated
+    passwordSecretRef:
+      name: shop-db-app  # keys username and password of the app login
+    dedicated:
+      urlSecretRef:
+        name: shop-db-url  # postgres://shop-postgres-rw:5432/shop?sslmode=require
+```
+
+`urlSecretRef` alone works too when its URL carries the login. You create that login, for example with `managed.roles` of
+the CNPG Cluster. To go back, empty `urlSecretRef` and `passwordSecretRef`. The processes then use the owner's login again.
 
 ### Client certificate for direct connections
 
 `backing.postgres.shared.clientCertificateSecretRef.name` names a Secret with the keys `username`, `tls.crt` and
-`tls.key`. The worker, the migrations and the seed Job then log in with that certificate and follow a renewal
-without a restart. It needs `directUrlSecretRef`, because PgBouncer does not pass a client certificate on, and
+`tls.key`. The worker, the seed Job and, unless they have a login of their own, the migrations then log in with that
+certificate and follow a renewal without a restart. It needs `directUrlSecretRef`, because PgBouncer does not pass a client certificate on, and
 `config.secretDelivery: files`. The render fails without either. The API keeps the password from
 `passwordSecretRef`, and so does its notification listener, because one process has one database login. On the baukit platform,
 `deploy/platform/components/tenant-database-certificate` keeps the Secret.
 
 While the Secret or one of its keys is missing, the pod stays in `ContainerCreating` and is not ready. The
 volume carries the Secret's name, so the event starts with `MountVolume.SetUp failed for volume
-"baukit-secrets-platform-db-shop-owner"` and lists the missing keys. The pod starts on its
+"baukit-secrets-platform-db-shop-app"` and lists the missing keys. The pod starts on its
 own once the keys are there.
 
 ## Networking and scraping
@@ -393,6 +437,11 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `backing.postgres.shared.poolerName` | `""` | PgBouncer Pooler the API may reach in shared mode. Empty means `<clusterName>-pooler-rw`. |
 | `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. With it the worker also gets `<PREFIX>__DATABASE__MAX_CONNECTIONS=5`, so two worker pods fit the tenant database during a rollout. A value in `config.overrides` or `worker.env` wins. The chart cannot see a value in a Secret, in `envFrom` or in a file of the image, and its default replaces that one. |
 | `backing.postgres.shared.clientCertificateSecretRef.name` | `""` | Secret with `username`, `tls.crt` and `tls.key`, such as the copy that `deploy/platform/components/tenant-database-certificate` keeps. The worker, migrate and seed processes get `<PREFIX>__DATABASE__CREDENTIALS__METHOD=client_certificate` and the three files instead of the password. See "Client certificate for direct connections". |
+| `backing.postgres.shared.migration.urlSecretRef.name` / `key` | `""` / `uri` | Direct URL for the migrate Job only. It carries the migration login, or no user when one of the next two names it. Empty means `directUrlSecretRef`. |
+| `backing.postgres.shared.migration.passwordSecretRef.name` | `""` | Secret with `username` and `password` for the migrate Job only, such as `platform-db-<name>-migrate` of `deploy/platform/components/tenant-database`. Needs a direct URL. See "A login of its own for the migrations". |
+| `backing.postgres.shared.migration.clientCertificateSecretRef.name` | `""` | Secret with `username`, `tls.crt` and `tls.key` for the migrate Job only, such as `platform-db-<name>-migrate-direct` of `deploy/platform/components/tenant-database-certificate`. Not together with `migration.passwordSecretRef`. |
+| `backing.postgres.dedicated.urlSecretRef.name` / `key` | `""` / `uri` | URL for every process except the migrate Job in dedicated mode. `backing.postgres.passwordSecretRef` may name its login. Empty means that every process uses `<clusterName>-app`, whose login owns the database. |
+| `backing.postgres.dedicated.migration.*` | `""` | The three values of `backing.postgres.shared.migration` for dedicated mode. Empty means that the Job uses `<clusterName>-app`. The two login Secrets need `dedicated.migration.urlSecretRef` or `dedicated.urlSecretRef`. |
 | `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its three `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
 | `canary.prometheusAddress` | `""` | Prometheus API the `MetricTemplate`s query. Empty means `http://tenant-metrics-proxy.<namespace>.svc.cluster.local:8080`, which tenant namespaces require. |
 | `canary.progressDeadlineSeconds` | `600` | Flagger's progress deadline for the canary Deployment. |

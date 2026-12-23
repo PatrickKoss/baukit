@@ -1,9 +1,9 @@
-use std::{collections::BTreeMap, io, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
+use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered, answered_on};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
-use sqlx::{PgConnection, PgPool, Postgres, Transaction, pool::PoolConnection};
-use tokio::time::timeout;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::{
     DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError, ManagedKeys, PassTime,
@@ -38,20 +38,6 @@ const DELETE_SQL: &str =
 /// How long a read of the keys waits for its answer. The network may have dropped the connection.
 const LOAD_LIMIT: Duration = Duration::from_secs(5);
 
-/// A connection that closes when its read ends without an answer, also by a limit of the caller.
-struct Reading {
-    connection: PoolConnection<Postgres>,
-    answered: bool,
-}
-
-impl Drop for Reading {
-    fn drop(&mut self) {
-        if !self.answered {
-            self.connection.close_on_drop();
-        }
-    }
-}
-
 type KeyColumns = (i32, String, Vec<u8>, SqlTimestamp);
 type RingColumns = (bool, SqlTimestamp);
 
@@ -62,13 +48,23 @@ type RingColumns = (bool, SqlTimestamp);
 #[derive(Clone, Debug)]
 pub struct PostgresKeyRingStore {
     pool: PgPool,
+    answer_limit: Duration,
 }
 
 impl PostgresKeyRingStore {
     /// Uses `pool`, which has to reach the server that also holds the sealed rows.
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            answer_limit: ANSWER_LIMIT,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) const fn with_answer_limit(mut self, limit: Duration) -> Self {
+        self.answer_limit = limit;
+        self
     }
 
     async fn transaction(&self) -> Result<Transaction<'static, Postgres>, ManagedKeyError> {
@@ -108,6 +104,7 @@ impl ManagedKeys<PostgresKeyRingStore> {
 #[derive(Debug)]
 pub struct PostgresKeyRingStep {
     transaction: Transaction<'static, Postgres>,
+    answer_limit: Duration,
     ring: RingName,
     rotation_requested: bool,
     root_key_since: Timestamp,
@@ -131,10 +128,10 @@ impl PostgresKeyRingStep {
         &mut self,
         sql: &'static str,
     ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
-        let counts: Vec<(i32, i64)> = sqlx::query_as(sql)
+        let counts = sqlx::query_as(sql)
             .bind(self.ring.as_str())
-            .fetch_all(&mut *self.transaction)
-            .await?;
+            .fetch_all(&mut *self.transaction);
+        let counts: Vec<(i32, i64)> = answered(self.answer_limit, counts).await?;
         Ok(counts
             .into_iter()
             .map(|(version, rows)| (version, rows.unsigned_abs()))
@@ -146,42 +143,40 @@ impl KeyRingStore for PostgresKeyRingStore {
     type Step = PostgresKeyRingStep;
 
     async fn load(&self, ring: &RingName) -> Result<Vec<StoredKey>, ManagedKeyError> {
-        let mut reading = Reading {
-            connection: self.pool.acquire().await?,
-            answered: false,
-        };
-        let keys = timeout(LOAD_LIMIT, load(&mut reading.connection, ring))
-            .await
-            .map_err(|_| sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)))?;
-        reading.answered = true;
-        keys
+        answered_on(&self.pool, LOAD_LIMIT, async |connection| {
+            load(connection, ring).await
+        })
+        .await
     }
 
     async fn request_rotation(
         &self,
         ring: &RingName,
     ) -> Result<Option<RotationRequest>, ManagedKeyError> {
-        let mut transaction = self.transaction().await?;
-        let locked: Option<RingColumns> = sqlx::query_as(LOCK_SQL)
-            .bind(ring.as_str())
-            .fetch_optional(&mut *transaction)
-            .await?;
-        let Some((requested, _)) = locked else {
-            return Ok(None);
-        };
-        let prepared: bool = sqlx::query_scalar(PREPARED_SQL)
-            .bind(ring.as_str())
-            .fetch_one(&mut *transaction)
-            .await?;
-        if requested || prepared {
-            return Ok(Some(RotationRequest::AlreadyRunning));
-        }
-        sqlx::query(REQUEST_SQL)
-            .bind(ring.as_str())
-            .execute(&mut *transaction)
-            .await?;
-        transaction.commit().await?;
-        Ok(Some(RotationRequest::Accepted))
+        answered(self.answer_limit, async {
+            let mut transaction = self.transaction().await?;
+            let locked: Option<RingColumns> = sqlx::query_as(LOCK_SQL)
+                .bind(ring.as_str())
+                .fetch_optional(&mut *transaction)
+                .await?;
+            let Some((requested, _)) = locked else {
+                return Ok(None);
+            };
+            let prepared: bool = sqlx::query_scalar(PREPARED_SQL)
+                .bind(ring.as_str())
+                .fetch_one(&mut *transaction)
+                .await?;
+            if requested || prepared {
+                return Ok(Some(RotationRequest::AlreadyRunning));
+            }
+            sqlx::query(REQUEST_SQL)
+                .bind(ring.as_str())
+                .execute(&mut *transaction)
+                .await?;
+            transaction.commit().await?;
+            Ok(Some(RotationRequest::Accepted))
+        })
+        .await
     }
 
     async fn begin(
@@ -189,22 +184,26 @@ impl KeyRingStore for PostgresKeyRingStore {
         ring: &RingName,
         time: PassTime,
     ) -> Result<PostgresKeyRingStep, ManagedKeyError> {
-        let mut transaction = self.transaction().await?;
-        let (rotation_requested, root_key_since) = lock(&mut transaction, ring, time).await?;
-        let now = match time {
-            PassTime::At(at) => at,
-            PassTime::StoreClock => sqlx::query_scalar::<_, SqlTimestamp>(CLOCK_SQL)
-                .fetch_one(&mut *transaction)
-                .await?
-                .to_jiff(),
-        };
-        Ok(PostgresKeyRingStep {
-            transaction,
-            ring: ring.clone(),
-            rotation_requested,
-            root_key_since: root_key_since.to_jiff(),
-            now,
+        answered(self.answer_limit, async {
+            let mut transaction = self.transaction().await?;
+            let (rotation_requested, root_key_since) = lock(&mut transaction, ring, time).await?;
+            let now = match time {
+                PassTime::At(at) => at,
+                PassTime::StoreClock => sqlx::query_scalar::<_, SqlTimestamp>(CLOCK_SQL)
+                    .fetch_one(&mut *transaction)
+                    .await?
+                    .to_jiff(),
+            };
+            Ok(PostgresKeyRingStep {
+                transaction,
+                answer_limit: self.answer_limit,
+                ring: ring.clone(),
+                rotation_requested,
+                root_key_since: root_key_since.to_jiff(),
+                now,
+            })
         })
+        .await
     }
 }
 
@@ -265,48 +264,54 @@ impl KeyRingStep for PostgresKeyRingStep {
         Ok(RingState {
             rotation_requested: self.rotation_requested,
             root_key_since: self.root_key_since,
-            keys: load(&mut self.transaction, &self.ring).await?,
+            keys: answered(self.answer_limit, load(&mut self.transaction, &self.ring)).await?,
             now: self.now,
         })
     }
 
     async fn insert_key(&mut self, key: &StoredKey) -> Result<(), ManagedKeyError> {
-        sqlx::query(INSERT_SQL)
-            .bind(self.ring.as_str())
-            .bind(key.version)
-            .bind(key.state.as_str())
-            .bind(key.wrapped.as_slice())
-            .bind(key.state_changed_at.to_sqlx())
-            .execute(&mut *self.transaction)
-            .await?;
-        if key.state == KeyState::Prepared {
-            sqlx::query(CLEAR_REQUEST_SQL)
+        answered(self.answer_limit, async {
+            sqlx::query(INSERT_SQL)
                 .bind(self.ring.as_str())
+                .bind(key.version)
+                .bind(key.state.as_str())
+                .bind(key.wrapped.as_slice())
+                .bind(key.state_changed_at.to_sqlx())
                 .execute(&mut *self.transaction)
                 .await?;
-        }
-        Ok(())
+            if key.state == KeyState::Prepared {
+                sqlx::query(CLEAR_REQUEST_SQL)
+                    .bind(self.ring.as_str())
+                    .execute(&mut *self.transaction)
+                    .await?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     async fn activate(&mut self, version: i32, at: Timestamp) -> Result<(), ManagedKeyError> {
-        sqlx::query(RETIRE_SQL)
-            .bind(self.ring.as_str())
-            .bind(at.to_sqlx())
-            .execute(&mut *self.transaction)
-            .await?;
-        let activated = sqlx::query(ACTIVATE_SQL)
-            .bind(self.ring.as_str())
-            .bind(version)
-            .bind(at.to_sqlx())
-            .execute(&mut *self.transaction)
-            .await?;
-        if activated.rows_affected() == 1 {
-            return Ok(());
-        }
-        Err(ManagedKeyError::MissingKey {
-            ring: self.ring.to_string(),
-            version,
+        answered(self.answer_limit, async {
+            sqlx::query(RETIRE_SQL)
+                .bind(self.ring.as_str())
+                .bind(at.to_sqlx())
+                .execute(&mut *self.transaction)
+                .await?;
+            let activated = sqlx::query(ACTIVATE_SQL)
+                .bind(self.ring.as_str())
+                .bind(version)
+                .bind(at.to_sqlx())
+                .execute(&mut *self.transaction)
+                .await?;
+            if activated.rows_affected() == 1 {
+                return Ok(());
+            }
+            Err(ManagedKeyError::MissingKey {
+                ring: self.ring.to_string(),
+                version,
+            })
         })
+        .await
     }
 
     async fn rewrap(
@@ -315,27 +320,29 @@ impl KeyRingStep for PostgresKeyRingStep {
         wrapped: &[u8],
         at: Timestamp,
     ) -> Result<(), ManagedKeyError> {
-        sqlx::query(REWRAP_SQL)
-            .bind(self.ring.as_str())
-            .bind(version)
-            .bind(wrapped)
-            .execute(&mut *self.transaction)
-            .await?;
-        sqlx::query(ROOT_KEY_SINCE_SQL)
-            .bind(self.ring.as_str())
-            .bind(at.to_sqlx())
-            .execute(&mut *self.transaction)
-            .await?;
-        Ok(())
+        answered(self.answer_limit, async {
+            sqlx::query(REWRAP_SQL)
+                .bind(self.ring.as_str())
+                .bind(version)
+                .bind(wrapped)
+                .execute(&mut *self.transaction)
+                .await?;
+            sqlx::query(ROOT_KEY_SINCE_SQL)
+                .bind(self.ring.as_str())
+                .bind(at.to_sqlx())
+                .execute(&mut *self.transaction)
+                .await?;
+            Ok(())
+        })
+        .await
     }
 
     async fn delete_key(&mut self, version: i32) -> Result<DeleteOutcome, ManagedKeyError> {
         let deleted = sqlx::query(DELETE_SQL)
             .bind(self.ring.as_str())
             .bind(version)
-            .execute(&mut *self.transaction)
-            .await;
-        match deleted {
+            .execute(&mut *self.transaction);
+        match answered(self.answer_limit, deleted).await {
             Ok(_) => Ok(DeleteOutcome::Deleted),
             Err(error) if error.as_database_error().is_some_and(refuses_delete) => {
                 Ok(DeleteOutcome::InUse)
@@ -345,7 +352,8 @@ impl KeyRingStep for PostgresKeyRingStep {
     }
 
     async fn require_open(&mut self, hook: &'static str) -> Result<(), ManagedKeyError> {
-        Ok(require_lent_transaction(&mut self.transaction)
+        let open = require_lent_transaction(&mut self.transaction);
+        Ok(answered(self.answer_limit, open)
             .await
             .inspect_err(|error| {
                 tracing::warn!(hook, %error, "a hook left a transaction that cannot commit");
@@ -355,7 +363,7 @@ impl KeyRingStep for PostgresKeyRingStep {
     async fn commit(mut self) -> Result<(), ManagedKeyError> {
         self.require_open("KeyChangeLog::record or SealedRows::reseal")
             .await?;
-        Ok(self.transaction.commit().await?)
+        Ok(answered(self.answer_limit, self.transaction.commit()).await?)
     }
 }
 

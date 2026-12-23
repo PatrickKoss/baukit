@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: platform-db-new-owner
+  name: platform-db-new-app
   namespace: postgres
   labels:
     baukit.dev/database-credentials: resync
@@ -11,7 +11,7 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: platform-db-shop-owner
+  name: platform-db-shop-app
   namespace: postgres
   labels:
     baukit.dev/database-credentials: resync
@@ -21,7 +21,7 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: platform-db-news-owner
+  name: platform-db-news-app
   namespace: postgres
   labels:
     baukit.dev/database-credentials: resync

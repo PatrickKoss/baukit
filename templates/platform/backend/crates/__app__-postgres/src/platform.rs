@@ -1,4 +1,5 @@
-{% if not context.auth_enabled %}use baukit_suite::platform::{ErasureRequested, PlatformEventKind, PostgresEntitlementCache};
+{% if not context.auth_enabled %}use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered_on};
+use baukit_suite::platform::{ErasureRequested, PlatformEventKind, PostgresEntitlementCache};
 {% endif %}use baukit_suite::platform::{
     EventContext, PlatformError, PlatformEvent, PlatformEventHandler, Unprepared,
 };
@@ -169,21 +170,26 @@ impl PostgresPlatformErasures {
 
     /// The oldest erasures not yet reported to the hub.
     pub async fn unreported(&self, limit: u32) -> Result<Vec<Uuid>, PlatformError> {
-        sqlx::query_scalar(
+        let unreported = sqlx::query_scalar(
             "SELECT erasure_id FROM platform_erasures WHERE reported_at IS NULL ORDER BY erased_at LIMIT $1",
         )
-        .bind(i64::from(limit))
-        .fetch_all(&self.pool)
+        .bind(i64::from(limit));
+        answered_on(&self.pool, ANSWER_LIMIT, async |connection| {
+            unreported.fetch_all(connection).await
+        })
         .await
         .map_err(|error| storage(&error))
     }
 
     pub async fn mark_reported(&self, erasure_id: Uuid) -> Result<(), PlatformError> {
-        sqlx::query("UPDATE platform_erasures SET reported_at = now() WHERE erasure_id = $1")
-            .bind(erasure_id)
-            .execute(&self.pool)
-            .await
-            .map_err(|error| storage(&error))?;
+        let reported =
+            sqlx::query("UPDATE platform_erasures SET reported_at = now() WHERE erasure_id = $1")
+                .bind(erasure_id);
+        answered_on(&self.pool, ANSWER_LIMIT, async |connection| {
+            reported.execute(connection).await
+        })
+        .await
+        .map_err(|error| storage(&error))?;
         Ok(())
     }
 
@@ -193,12 +199,14 @@ impl PostgresPlatformErasures {
         cutoff: jiff::Timestamp,
         limit: u32,
     ) -> Result<u64, PlatformError> {
-        let result = sqlx::query(
+        let expired = sqlx::query(
             "DELETE FROM platform_erasures WHERE erasure_id IN (SELECT erasure_id FROM platform_erasures WHERE reported_at < $1 ORDER BY reported_at LIMIT $2)",
         )
         .bind(jiff_sqlx::Timestamp::from(cutoff))
-        .bind(i64::from(limit))
-        .execute(&self.pool)
+        .bind(i64::from(limit));
+        let result = answered_on(&self.pool, ANSWER_LIMIT, async |connection| {
+            expired.execute(connection).await
+        })
         .await
         .map_err(|error| storage(&error))?;
         Ok(result.rows_affected())

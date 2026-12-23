@@ -220,13 +220,18 @@ These cases show that requests and jobs survive disruptions of the pods and node
   accepts the new token. The old token must then get 401, from the same pod with no restart.
 - `tests/database-rotation` stamps `../components/tenant-database` for a tenant. The app pod waits with
   an event that names the empty Secret and starts once Kyverno fills it. After CNPG rotates the other
-  login, a probe moves to it without a failed login, directly and through the pooler, and alters a
-  table that the first login created. A placeholder that is deleted and created again is filled
+  login, a probe moves to it without a failed login, directly and through the pooler. A placeholder that is deleted and created again is filled
   without a rotation, and the tenant's admin cannot change the copy.
 - `tests/database-certificate` adds `../components/tenant-database-certificate` for two tenants. Each logs in
   directly with its certificate. A probe that logs in all the time must not fail while CNPG renews the
   certificate and Kyverno copies it. PostgreSQL refuses the certificate of the other tenant, one of another CA,
-  a password on the certificate login and the other database, each next to a login that works.
+  a password on the certificate login and the other database, each next to a login that works. The
+  certificate of the migration login creates a table, and that of the processes cannot act as the owner.
+- `tests/database-roles` moves a database whose logins own the schema to app logins, in the order of the
+  README of `../components/tenant-database`, with its two SQL scripts and its query. `before.yaml` is that
+  component as it was. The chart's migrate Job runs at each step. The app login must then fail to create,
+  alter, drop and truncate a table, to take the owner's role and to read `_sqlx_migrations`. Two later releases
+  each add a table, the second after a rotation of the migration login, and the app login uses both.
 
 ## Continuity records
 

@@ -102,6 +102,24 @@ fn purged(table: &'static str, deleted: u64, outcome: PurgeOutcome) -> PurgedTab
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_batch_without_an_answer_leaves_the_others_running() {
+    let silent = Purges::new().with("sessions", |_| {
+        std::future::pending::<Result<PurgeBatch, std::io::Error>>()
+    });
+    let maintenance = maintenance(silent.with_all(rows("tokens", 3)));
+
+    let report = maintenance.run(&SystemClock, || false).await;
+
+    assert_eq!(
+        report.tables(),
+        [
+            purged("sessions", 0, PurgeOutcome::Failed),
+            purged("tokens", 3, PurgeOutcome::Success),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_failed_purge_leaves_the_others_running() {
     let maintenance = maintenance(
@@ -164,7 +182,9 @@ async fn cancellation_stops_between_batches() {
 fn each_table_reports_its_count_and_outcome() -> Result<(), Box<dyn Error>> {
     let recorder = PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();
-    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
     let maintenance = maintenance(rows("sessions", 25).with_all(broken("broken")));
 
     metrics::with_local_recorder(&recorder, || {

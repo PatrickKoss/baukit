@@ -500,10 +500,12 @@ therefore issues well under one query per second. For low latency anyway, pass
 a `JobWakeup` to `WorkerRunner::with_wakeup` and start
 `spawn_enqueue_listener(pool, wakeup, shutdown)`. Every enqueue and requeue
 sends `NOTIFY job_enqueued` inside its own transaction, so the listener hears
-it after commit. The listener keeps one connection of the pool it gets, so give it
-a pool of its own with `DatabaseConfig::listener_config`, which connects to
+it after commit. The listener opens one connection with the connect options of the
+pool it gets and takes no place in that pool. Build the pool with `DatabaseConfig::listener_config`, which connects to
 PostgreSQL directly when `url` goes through a transaction-mode pooler.
-It reconnects with jittered backoff and polling continues while it is down.
+It reconnects with jittered backoff and polling continues while it is down. After
+a quiet minute it asks PostgreSQL for an answer, so it also notices a connection
+that the network dropped without an error.
 A reconnect uses the pool's current connect options. If the listener has a pool
 of its own, run `baukit_ops::refresh_credentials` for that pool too, so
 the listener follows rotated credentials.

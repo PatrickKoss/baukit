@@ -1,0 +1,60 @@
+# Both log in with a client certificate only. They join baukit_tenants_cert instead of
+# baukit_tenants, so pg_hba asks them for a certificate and refuses a password. The processes get the
+# rights of the group, and the limit fits two worker pods in a rollout.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-direct
+  namespace: postgres
+  annotations:
+    baukit.dev/credentials-namespace: product
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_direct
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 12
+  inRoles:
+    - baukit_tenants_cert
+    - product
+    - product_app
+  databaseRoleReclaimPolicy: retain
+  disablePassword: true
+  # CNPG has no revocation list, so the lifetime bounds how long a stolen key works.
+  clientCertificate:
+    enabled: true
+    duration: 168h
+    renewBefore: 72h
+---
+# The migration Job alone logs in here. lint/database_roles.py reads the label.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-migrate-direct
+  namespace: postgres
+  labels:
+    baukit.dev/database-login: migration
+  annotations:
+    baukit.dev/credentials-namespace: product
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_migrate_direct
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 2
+  inRoles:
+    - baukit_tenants_cert
+    - product
+    - product_schema
+  databaseRoleReclaimPolicy: retain
+  disablePassword: true
+  clientCertificate:
+    enabled: true
+    duration: 168h
+    renewBefore: 72h

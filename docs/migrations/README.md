@@ -5,6 +5,11 @@ crates and packages your product uses.
 
 ## Upgrading 0.51.4 to 0.52.0
 
+After the bump, run the steps that release branches often miss before you start the full gate:
+`sh scripts/quality-gate.sh --only ts-duplicates,ts-unused,web-service-worker`. An app without `web/` calls the last one
+`mobile-service-worker`. It fails when the tracked `baukit-pwa-worker.js` comes from an older release. Then run
+`build:sw` in `web` and `mobile` and commit the file.
+
 1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
    the `quantile` label of the `mcp_*` histograms to `_bucket`.
 2. Clusters that load the observability packs: burn-rate alerts also need a minimum of bad requests, 5 for the
@@ -237,6 +242,16 @@ crates and packages your product uses.
     Roboto when a family without a bold file gets a bold weight. If your family has a real bold, set
     `activeFontWeight: '700'`. For a bold family with its own name, set `activeFontFamily`. Look in your own styles
     for a weight of 600 or more, or italic, next to a family with a single file.
+    - All mobile apps: with an enlarged font size, Android draws the letters larger than a fixed line and can cut the
+      lower part of g, j and p. Copy `mutedTextStyle` in `mobile/src/screen-styles.ts`, its use in
+      `mobile/src/settings/analytics-choice.tsx` and the test `mobile/src/screen-styles.test.ts`. In your own styles
+      replace a fixed `lineHeight` on text with `...lineHeightStyle(value)` from `@baukit/navigation/native`.
+    - All mobile apps: native dialogs and the buttons of the Android navigation bar follow the look chosen in the app.
+      Add `expo-navigation-bar` 57.0.3 and copy `mobile/src/theme.ts` with `mobile/src/theme-provider.test.tsx`. This
+      needs a new native build.
+    - All mobile apps: in a release build the app ends after a fatal error once the report was sent, or after two
+      seconds. Nothing to change. A test that calls the global error handler with `isFatal` true outside `__DEV__`
+      must wait for the previous handler.
 28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
     gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
     `sccache --stop-server` when no other build uses the server.
@@ -377,6 +392,58 @@ crates and packages your product uses.
       token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
       can take it for a session.
     - The phone still opens the saved profile. Nothing changes there.
+41. Products with background loops of their own that query PostgreSQL: give each query a limit with
+    `baukit_runtime::answer_limit` (feature `sqlx-postgres`). Without one, a loop whose connection the network
+    dropped waits until the process restarts. The [baukit-runtime README](../../rust/crates/baukit-runtime/README.md#limits-for-database-waits) shows the
+    calls. Handlers that run as jobs have the timeout of the job and need nothing. Neither do the loops of the baukit
+    crates, and there is no setting. To find your loops:
+
+    ```sh
+    git grep -nE 'supervised_loop|tokio::spawn|tasks\.spawn' -- 'backend/*.rs' ':!*/tests/*'
+    ```
+
+    Platform backends without sign-in: copy the three methods `unreported`, `mark_reported` and
+    `purge_reported_before` in `backend/crates/<app>-postgres/src/platform.rs` from a fresh render, and the
+    `baukit-runtime` line in the `Cargo.toml` of that crate.
+    `spawn_enqueue_listener` now opens its connection outside the pool you pass. Count one connection more for the
+    process, and one place less for that pool.
+    `PostgresJobStore` ends its own statements after 30 s, also in a worker whose pool has a longer `statement_timeout`.
+    An enqueue outside a transaction of yours can return an error although the job is stored. If a caller repeats it,
+    set `NewJob::idempotency_key`.
+42. Products with an `EntitlementCache` of their own, which `git grep -nE 'EntitlementCache for' -- backend` finds. This
+    step replaces step 21 of 0.51.4.
+    - Rename `retained` to `stored` and return the row with a `RowVersion`. Every write gives the row a new version, also
+      a write that repeats the content and an insert after a delete. On PostgreSQL select `xmin::text`.
+    - Implement `require_revision` in one atomic step. When the row is missing or has a lower revision, write a free row
+      at that revision with `valid_until` 0. Otherwise change nothing.
+    - Implement `store_after` and `store_after_in_context` by the
+      [rules in the receiver guide](../platform/platform-receiver.md#implement-store_after-in-your-own-cache). Compare the
+      version, not the content. A cache that wraps another one passes `stored` and both calls on.
+    - Enable the `platform-conformance` feature of `baukit-test` in your dev-dependencies and call
+      `check_entitlement_cache_conformance` with your cache in a database test.
+
+    An `AccountPlan` of your own takes the `revision` of the event as a new parameter of `evict_organization`. With the
+    caches and plans of baukit there is nothing to do and no migration to run. If you grant the database login rights
+    column by column, grant it `SELECT` on the whole table `platform_entitlement_cache`. While replicas of the older
+    release still run, a held answer can bring an ended plan back until it expires.
+43. Platform operators with `components/tenant-database`: the processes of a product get database logins that cannot
+    change tables, and the migrate Job gets one that can. An update of the component alone takes the tables away from
+    the running product, so move each database first. The order is in
+    [Move a database whose logins own the schema](../../deploy/platform/components/tenant-database/README.md#move-a-database-whose-logins-own-the-schema):
+    1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
+       `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, because CNPG puts the old
+       owner back at the next change of that object.
+    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login.
+    3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update the component, and set
+       `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and
+       `backing.postgres.shared.migration.passwordSecretRef.name: platform-db-<name>-migrate` in one commit. With
+       `components/tenant-database-certificate`, set `migration.clientCertificateSecretRef.name: platform-db-<name>-migrate-direct`
+       instead of the second value.
+    4. Run `finish-move.sql`. Only this takes the owner's rights from the logins of the processes. Then run the query
+       from the README, which must return no row.
+
+    To go back after the last step, run `GRANT <database>_schema TO <database>`. A dedicated cluster changes nothing until you set
+    `backing.postgres.dedicated.urlSecretRef`.
 
 ## Upgrading to 0.51.4
 
