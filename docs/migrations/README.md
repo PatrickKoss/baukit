@@ -614,6 +614,8 @@ After the bump, run the steps that release branches often miss before you start 
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+62. Strict, with `slots` in `gate-hosts.toml`: copy `scripts/gate.py`, `scripts/gate_remote.py`,
+    `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. The gate frees a host's slot once no step needs it.
 
 ## Upgrading to 0.51.4
 
