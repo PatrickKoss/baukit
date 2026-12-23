@@ -122,7 +122,7 @@ describe('Clerk production sign-in adapter', () => {
       sessionSubject: () => undefined,
     });
     for (const path of ['/me', '/items', '/me/push-devices']) {
-      await expect(runtime.fetch(path)).rejects.toThrow('API network request failed');
+      await expect(runtime.fetch(path)).rejects.toThrow('API credentials could not be renewed');
     }
     await expect(createAccountSession(client, 'user_clerk').accessToken()).rejects.toMatchObject({
       code: 'refresh_failed',
