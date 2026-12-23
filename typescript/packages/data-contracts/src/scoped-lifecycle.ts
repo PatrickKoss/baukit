@@ -426,8 +426,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     const erase = this.options.erase;
     if (erase === undefined) return;
     this.unfinishedErasures ??= await this.registry.unfinishedErasures();
-    const closed = this.registry.markClosed(this.isSelected);
-    for (const context of (await ignoreFailure(closed, 'the next transition tries again')) ?? []) {
+    for (const context of await this.registry.markClosed(this.isSelected)) {
       this.unfinishedErasures.set(context.subject, context);
     }
     for (const context of [...this.unfinishedErasures.values()]) {

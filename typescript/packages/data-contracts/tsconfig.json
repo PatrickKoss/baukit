@@ -7,7 +7,7 @@
     "composite": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["dist", "src/**/*.test.ts", "src/**/*.test.tsx"],
+  "exclude": ["dist", "src/**/*.test.ts", "src/**/*.test.tsx", "src/test-support"],
   "references": [
     {
       "path": "../api-runtime"

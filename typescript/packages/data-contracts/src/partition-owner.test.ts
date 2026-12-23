@@ -1,62 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  InMemoryScopedPersistenceRegistryStore,
   listScopedPersistenceRegistryEntries,
   recordScopedPersistenceErasure,
-  ScopedPersistenceLifecycle,
   type ErasedProfile,
-  type ScopedPersistenceLifecycleOptions,
-  type TokenAccount,
 } from './index.js';
-
-const NAMESPACE = 'example';
-const ISSUER = 'https://issuer.example.test';
-const DAY = 86_400;
-
-function account(subject: string, tokenIssuedAt: number, more: Partial<TokenAccount> = {}) {
-  const tokenId = `${subject}-${String(tokenIssuedAt)}`;
-  return { issuer: ISSUER, subject, tokenIssuedAt, tokenId, ...more };
-}
-
-type Options = Partial<ScopedPersistenceLifecycleOptions<{ close(): Promise<void> }>>;
-
-/** The storage of one device. Every `start` is a new process or a new tab on it. */
-function device() {
-  const partitions = new Map<string, string>();
-  const registry = new InMemoryScopedPersistenceRegistryStore();
-  const start = (options: Options = {}) =>
-    new ScopedPersistenceLifecycle({
-      namespace: NAMESPACE,
-      registry,
-      open: ({ subject, storeName }) => {
-        partitions.set(storeName, subject);
-        return Promise.resolve({ close: () => Promise.resolve() });
-      },
-      erase: ({ storeName }) => {
-        partitions.delete(storeName);
-        return Promise.resolve();
-      },
-      resetUserScopedState: () => undefined,
-      ...options,
-    });
-  const left = async () => {
-    const entries = await listScopedPersistenceRegistryEntries({ namespace: NAMESPACE, registry });
-    const subjects = [...partitions.values()].sort();
-    expect(entries.map(({ subject }) => subject).sort()).toEqual(subjects);
-    return subjects;
-  };
-  return { partitions, registry, start, left };
-}
-
-async function deviceWithTwoAccounts() {
-  const disk = device();
-  const app = disk.start();
-  await app.selectSubject('profile-a', account('a', DAY));
-  await app.selectSubject('profile-b', account('b', DAY));
-  await app.clear();
-  return disk;
-}
+import {
+  account,
+  DAY,
+  device,
+  deviceWithTwoAccounts,
+  NAMESPACE,
+} from './test-support/accounts-on-device.js';
 
 describe('an account that was erased while the app was closed', () => {
   it('loses its partition on the first refused token, also when it was not used last', async () => {
@@ -189,46 +144,6 @@ describe('an account that was erased while the app was closed', () => {
     await restarted.clear();
 
     expect(await left()).toEqual(['profile-b']);
-  });
-});
-
-describe('an account that is erased while its partition is still selected', () => {
-  const erased = { profileId: 'profile-a', account: account('a', DAY) };
-
-  it('loses its partition when the next account opens', async () => {
-    const { start, left } = await deviceWithTwoAccounts();
-    const app = start();
-    await app.selectSubject('profile-a', account('a', DAY));
-
-    await app.handleAccountErased(erased);
-    expect(await left()).toEqual(['profile-a', 'profile-b']);
-    await app.selectSubject('profile-b', account('b', DAY));
-
-    expect(await left()).toEqual(['profile-b']);
-    expect(app.current()?.subject).toBe('profile-b');
-  });
-
-  it('keeps it when a newer token confirmed the profile', async () => {
-    const { start, left } = await deviceWithTwoAccounts();
-    const app = start();
-    await app.selectSubject('profile-a', account('a', DAY + 1));
-
-    await app.handleAccountErased(erased);
-    await app.clear();
-
-    expect(await left()).toEqual(['profile-a', 'profile-b']);
-  });
-
-  it('keeps a new profile that the same token confirmed', async () => {
-    const { start, left } = device();
-    const app = start();
-    await app.selectSubject('profile-new', account('a', DAY));
-
-    await app.handleAccountErased({ account: account('a', DAY) });
-    await app.handleAccountErased(erased);
-    await app.clear();
-
-    expect(await left()).toEqual(['profile-new']);
   });
 });
 

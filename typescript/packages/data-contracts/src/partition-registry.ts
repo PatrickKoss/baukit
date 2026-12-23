@@ -26,8 +26,8 @@ interface PartitionRegistryOptions {
 
 /** The registry entries of one namespace. Every call rejects when the storage does not answer in time. */
 export class PartitionRegistry {
-  /** Erased profiles whose partition was selected or could not be marked, by profile ID. */
-  private readonly unmarked = new Map<string, ErasedProfile>();
+  /** Reports with a profile ID whose partition was selected or could not be marked. */
+  private readonly unmarked = new Set<ErasedProfile>();
 
   public constructor(private readonly options: PartitionRegistryOptions) {}
 
@@ -89,26 +89,41 @@ export class PartitionRegistry {
     const { account, profileId } = erased;
     const owner = await ownerOfAccount(account, this.options);
     if (owner === undefined) return [];
-    if (profileId !== undefined) this.unmarked.set(profileId, erased);
     const refused = { owner, isProfileKnown: profileId !== undefined };
+    if (profileId === undefined) {
+      return limited(recordOwnerErasure({ ...this.options, refused, isKept }));
+    }
+    this.unmarked.add(erased);
+    let keptByUpdate: boolean | undefined;
     const marked = await limited(
       recordOwnerErasure({
         ...this.options,
         refused,
-        isKept: (subject) => isKept(subject) || (profileId !== undefined && subject !== profileId),
+        isKept: (subject) => {
+          if (subject !== profileId) return true;
+          keptByUpdate = isKept(subject);
+          return keptByUpdate;
+        },
       }),
     );
-    if (profileId !== undefined && !isKept(profileId)) this.unmarked.delete(profileId);
+    if (!(keptByUpdate ?? isKept(profileId))) this.unmarked.delete(erased);
     return marked;
   }
 
-  /** Marks and returns the partitions that `markAccountErased` had to leave and that are closed now. */
+  /**
+   * Marks and returns the partitions that `markAccountErased` had to leave and that are closed now. One
+   * that cannot be marked stays for the next call.
+   */
   public async markClosed(
     isKept: (subject: string) => boolean,
   ): Promise<readonly OpenScopedPersistenceContext[]> {
-    const closed = [...this.unmarked].filter(([profileId]) => !isKept(profileId));
-    const marked = closed.map(([, erased]) => this.markAccountErased(erased, isKept));
-    return (await Promise.all(marked)).flat();
+    const closed = [...this.unmarked].filter(
+      ({ profileId }) => profileId !== undefined && !isKept(profileId),
+    );
+    const marked = closed.map((erased) =>
+      ignoreFailure(this.markAccountErased(erased, isKept), 'the next transition tries again'),
+    );
+    return (await Promise.all(marked)).flatMap((contexts) => contexts ?? []);
   }
 
   /** Forgets a partition whose data is deleted. Returns the error that kept the marker or the entry. */
