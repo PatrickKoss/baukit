@@ -392,7 +392,9 @@ fn split_top_level(text: &str, separator: char) -> Vec<String> {
 }
 
 /// Splits `sql` into statements without comments, keeping quoted text and dollar-quoted bodies.
-fn statements(sql: &str) -> Vec<String> {
+/// The statements of `sql` without comments and terminating semicolons.
+#[must_use]
+pub fn statements(sql: &str) -> Vec<String> {
     let mut statements = Vec::new();
     let mut current = String::new();
     let mut rest = sql;

@@ -354,7 +354,11 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 - A CORS origin that does not start with `https://`, unless the file path contains `local`.
   `http://localhost`, `http://127.0.0.1` and `http://[::1]`, with any port, also pass in compose
   files, CI workflows and `e2e` directories.
-
+- A login that the migrations give rights on every table, with `ON ALL TABLES` or default privileges, and
+  that keeps `INSERT`, `UPDATE` or `DELETE` on `_sqlx_migrations`, `UPDATE` on all of
+  `baukit_audit_entries` or `consent_records`, or `DELETE` on `baukit_audit_heads`. The rule replays the
+  migrations in order, so a table created after the default privileges needs its own `REVOKE`. The message
+  has the statement. Migrations without grants pass.
 - A manifest that passes a secret through the environment, mounts one with `subPath`, projects a
   ServiceAccount token without an audience or for more than an hour, or holds a database URL without
   `sslmode=verify-full`.
