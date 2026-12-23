@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Maps every test file to the gate step that runs it, and fails on a file that no step runs.
 
+It also fails when a step reads a folder whose glob in `quality.affected_replaces` leaves the step
+out (gate_readers.py).
+
 Reads `scripts/test-inventory.toml` and, when it exists, `scripts/test-inventory.local.toml`. It
 compiles and runs nothing. `docs/quality-gate.md` describes the settings.
 """
@@ -18,9 +21,11 @@ from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 
 from gate_counts import repository_files
+from gate_readers import GateView, NotRead, Readers, find_readers
 from process_runner import run_process
 from step_count import note
 
+MANIFEST = "baukit.toml"
 CONFIGS = ("scripts/test-inventory.toml", "scripts/test-inventory.local.toml")
 TEST_NAME = re.compile(
     r"""(
@@ -186,6 +191,7 @@ class Config:
     runs: list[Run] = field(default_factory=list)
     rust: list[RustRun] = field(default_factory=list)
     not_run: list[NotRun] = field(default_factory=list)
+    not_read: list[NotRead] = field(default_factory=list)
 
     def read(self, path: str) -> None:
         data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
@@ -198,6 +204,9 @@ class Config:
             self.rust += [RustRun(**table(entry)) for entry in data.pop("rust", [])]
             self.not_run += [
                 NotRun(tuple(entry.pop("files")), **entry) for entry in data.pop("not_run", [])
+            ]
+            self.not_read += [
+                NotRead(tuple(entry.pop("files")), **entry) for entry in data.pop("not_read", [])
             ]
         except (KeyError, TypeError) as error:
             raise ConfigError(f"{path}: {error}") from error
@@ -228,6 +237,7 @@ class Gate:
         )
         if listed.returncode != 0:
             raise ConfigError(f"{scripts[0]} --list-steps failed:\n{listed.stderr.strip()}")
+        self.listing = listed.stdout
         self.steps = {line.split()[0] for line in listed.stdout.splitlines() if line.strip()}
         for workflow in Path(".github/workflows").glob("*.y*ml"):
             text = workflow.read_text(encoding="utf-8")
@@ -602,6 +612,21 @@ def take_inventory(config: Config, gate: Gate, files: list[str]) -> Inventory:
     return result
 
 
+def take_readers(config: Config, gate: Gate, result: Inventory, files: list[str]) -> Readers:
+    manifest = Path(MANIFEST)
+    settings = tomllib.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
+    view = GateView(gate.listing, gate.code, result.steps, frozenset(config.gate))
+    return find_readers(settings, view, joined_code, files, config.not_read)
+
+
+def report_readers(readers: Readers) -> int:
+    for path in readers.untraced:
+        print(f"test-inventory: {path} names a replaced folder, and no step was found that runs it")
+    for problem in (*readers.findings, *readers.errors):
+        print(f"test-inventory: {problem}", file=sys.stderr)
+    return 1 if readers.findings or readers.errors else 0
+
+
 def report(result: Inventory, listing: bool) -> int:
     if listing:
         for path, step in sorted(result.steps.items()):
@@ -634,11 +659,14 @@ def main() -> int:
             config.read(path)
         if not config.gate:
             raise ConfigError("`gate` names no gate script")
-        result = take_inventory(config, Gate(config.gate), repository_files(["*"]))
+        gate = Gate(config.gate)
+        files = repository_files(["*"])
+        result = take_inventory(config, gate, files)
+        readers = take_readers(config, gate, result, files)
     except ConfigError as error:
         print(f"test-inventory: {error}", file=sys.stderr)
         return 2
-    return report(result, arguments.list)
+    return max(report(result, arguments.list), report_readers(readers))
 
 
 if __name__ == "__main__":

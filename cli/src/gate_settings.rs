@@ -129,10 +129,7 @@ pub fn default_affected(capabilities: &Capabilities) -> BTreeMap<String, Vec<Str
     }
     if capabilities.components.mobile() {
         add("mobile/**", &["mobile"]);
-        add(
-            "mobile/.maestro/**",
-            &["mobile", "android-build", "android-e2e"],
-        );
+        maestro::add_flows(add);
     }
     affected
 }
@@ -150,6 +147,7 @@ pub fn render_quality_extras(name: &str, capabilities: &Capabilities, strict: bo
         return text;
     }
     text.push_str("shared = []\n");
+    text.push_str(&maestro::render_replaces(capabilities));
     let budget = GateBudgetMinutes::default();
     text.push_str(&format!(
         "\n[quality.gate_budget_minutes]\nfull = {}\naffected = {}\n\n{}\n[quality.affected]\n",
@@ -453,6 +451,24 @@ fn validate_resources(
     }
 }
 
+fn validate_path_globs(quality: &QualityManifest, failures: &mut Vec<String>) {
+    for (key, globs) in [
+        ("shared", quality.shared.as_slice()),
+        ("docs_only", &quality.docs_only),
+        (
+            "cache.image_inputs",
+            quality.cache.image_inputs.as_deref().unwrap_or_default(),
+        ),
+        ("shell_lint_exclude", &quality.shell_lint_exclude),
+    ] {
+        for glob in globs.iter().filter(|glob| invalid_glob(glob)) {
+            failures.push(format!(
+                "quality.{key} glob `{glob}` must be a relative path without `..`"
+            ));
+        }
+    }
+}
+
 pub fn validate(
     quality: &QualityManifest,
     capabilities: &Capabilities,
@@ -495,6 +511,7 @@ pub fn validate(
             }
         }
     }
+    maestro::validate_replaces(quality, failures);
     let lanes_and_steps: BTreeSet<String> = gate.map_or_else(
         || known.clone(),
         |gate| gate.lanes.union(&gate.steps).cloned().collect(),
@@ -527,17 +544,7 @@ pub fn validate(
         &lanes_and_steps,
         failures,
     );
-    for (key, globs) in [
-        ("shared", &quality.shared),
-        ("docs_only", &quality.docs_only),
-        ("shell_lint_exclude", &quality.shell_lint_exclude),
-    ] {
-        for glob in globs.iter().filter(|glob| invalid_glob(glob)) {
-            failures.push(format!(
-                "quality.{key} glob `{glob}` must be a relative path without `..`"
-            ));
-        }
-    }
+    validate_path_globs(quality, failures);
 }
 
 mod admission;
@@ -545,6 +552,7 @@ mod allow_empty;
 mod cache;
 mod ci;
 mod deploy_values;
+mod maestro;
 mod mutants_budget;
 mod step_costs;
 pub mod tiers;
@@ -670,10 +678,6 @@ mod tests {
         assert!(!default_affected(&capabilities(false, true, false)).contains_key("deploy/**"));
         let all = default_affected(&capabilities(true, true, true));
         assert_eq!(all["mobile/**"], ["mobile"]);
-        assert_eq!(
-            all["mobile/.maestro/**"],
-            ["mobile", "android-build", "android-e2e"]
-        );
         assert_eq!(all["web/e2e/**"], ["web-e2e"]);
         assert!(all["docs/**"].is_empty());
     }

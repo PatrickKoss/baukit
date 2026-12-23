@@ -14,7 +14,12 @@ tree, not from the changed files, so a full run and an affected run on the same 
 give a step the same key, and a pass in one counts for the other.
 
 A step that starts the product (`started_products`) reads code of other lanes than the ones that
-select it. Its inputs are every file that selects any lane, except the lanes it does not start.
+select it. Its inputs are every file that selects any lane, except the lanes it does not start and
+the files whose replacing glob names every step that reads them.
+
+A step can name the files it reads (`StepReads`, for `images` in gate_images.py). Its inputs are
+then those files, the ones whose globs name the step and the ones that force a full gate, whatever
+its mode, and its key holds only the scope variables it reads.
 `contract-breaking` compares with the last release, so its key holds the newest `v*` tag.
 
 A pass whose counts name another step in `covered_by` says that step did the work. It counts only
@@ -200,9 +205,11 @@ class StepSpec:
 
 @dataclass(frozen=True)
 class InputMap:
-    """gate.py's `--affected` decision for one path: its base tokens, or None for a full gate."""
+    """gate.py's `--affected` decision for one path: its base tokens, or None for a full gate, and
+    whether the tokens name every step that reads the path."""
 
     tokens_of: Callable[[str], frozenset[str] | None]
+    names_every_reader: Callable[[str], bool] = lambda path: False
 
 
 @dataclass(frozen=True)
@@ -211,7 +218,22 @@ class Machinery:
     files: tuple[Path, ...]
 
 
+@dataclass(frozen=True)
+class StepReads:
+    """The tracked files and the scope variables a step reads, as the step itself works them out."""
+
+    files: frozenset[str]
+    scope: frozenset[str] = SCOPE_VARIABLES
+
+
 KeyFor = Callable[[str, Mapping[str, str], str], str]
+FindReads = Callable[[Iterable[str], Iterable[str]], tuple[Mapping[str, StepReads], list[str]]]
+
+
+def no_reads(
+    steps: Iterable[str], tracked: Iterable[str]
+) -> tuple[Mapping[str, StepReads], list[str]]:
+    return {}, []
 
 
 @dataclass
@@ -428,14 +450,25 @@ def step_inputs(
     step: StepSpec,
     classes: Mapping[str, frozenset[str] | None],
     started: Mapping[str, frozenset[str]] | None = None,
+    every_reader_named: frozenset[str] = frozenset(),
+    reads: StepReads | None = None,
 ) -> list[str]:
+    """`every_reader_named` holds the paths whose tokens name every step that reads them."""
+    if reads is not None:
+        return sorted(
+            path
+            for path, tokens in classes.items()
+            if tokens is None or tokens & step.tokens or path in reads.files
+        )
     if step.mode in EVERY_CHANGE_MODES:
         return sorted(classes)
     unread = (started or {}).get(step.name)
     return sorted(
         path
         for path, tokens in classes.items()
-        if tokens is None or tokens & step.tokens or (unread is not None and tokens - unread)
+        if tokens is None
+        or tokens & step.tokens
+        or (unread is not None and path not in every_reader_named and tokens - unread)
     )
 
 
@@ -500,9 +533,11 @@ def resolved_base(value: str, git: Git) -> str:
     )
 
 
-def run_scope(environment: Mapping[str, str], git: Git) -> list[str]:
+def run_scope(
+    environment: Mapping[str, str], git: Git, names: frozenset[str] = SCOPE_VARIABLES
+) -> list[str]:
     scope = []
-    for name in sorted(SCOPE_VARIABLES):
+    for name in sorted(names):
         value = environment.get(name, "")
         if name == BASE_VARIABLE:
             value = resolved_base(value, git)
@@ -631,6 +666,7 @@ class CacheRequest:
     no_cache: bool = False
     prober: Prober = run_probe
     emulator_steps: frozenset[str] = frozenset()
+    find_reads: FindReads = no_reads
 
 
 def off_reason(request: CacheRequest, git: Git) -> str | None:
@@ -669,6 +705,11 @@ def open_cache(
     scope = run_scope(request.environment, git) if any(s.name in scoped for s in keyed) else []
     specs = {step.name: step for step in keyed}
     started = started_products(request.settings)
+    named = frozenset(path for path in blobs if request.inputs.names_every_reader(path))
+    reads, notes = request.find_reads(specs, blobs)
+    own_scopes = {
+        name: run_scope(request.environment, git, found.scope) for name, found in reads.items()
+    }
     release = f"release={newest_release(git)}" if RELEASE_STEPS & specs.keys() else ""
 
     opt_in = opt_in_probes(request.settings)
@@ -682,15 +723,16 @@ def open_cache(
             *run_context(
                 step_environment(request.environment, emulators=name in request.emulator_steps)
             ),
-            *(scope if name in scoped else []),
+            *(own_scopes.get(name, scope) if name in scoped else []),
             *([release] if name in RELEASE_STEPS else []),
             *step_tools(step, tools, request.settings, rustc_wrapper),
         ]
-        return step_key(step, parts, step_inputs(step, classes, started), blobs)
+        inputs = step_inputs(step, classes, started, named, reads.get(name))
+        return step_key(step, parts, inputs, blobs)
 
     keys = {name: key_for(name, versions, wrapper) for name in specs}
     directory = cache_root(request.environment) / repo_id(git)
-    cache = ResultCache(directory, keys, head, git, clock, key_for=key_for)
+    cache = ResultCache(directory, keys, head, git, clock, notes, key_for=key_for)
     never_text = f"; never cached: {', '.join(sorted(never))}" if never else ""
     return cache, f"cache: on in {directory}{never_text}"
 

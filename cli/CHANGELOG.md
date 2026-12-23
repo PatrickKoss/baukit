@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `[quality] affected_replaces` lists globs of `[quality.affected]` that replace the wider ones instead of adding to them, and `[quality.cache] image_inputs` lists files that a `step_images` of the product reads or that a copied, untracked folder is made from. `baukit new` writes `affected_replaces` for a strict product with a mobile app. `baukit doctor` fails for a glob that `[quality.affected]` lacks.
 - `baukit generate dockerfile`: two checkouts that share a Cargo target cache no longer get each other's program. Cargo compares only file times, and `COPY` keeps them. The build now gives every file that differs from the last build in the cache a new time. The cache id ends in `-cargo-target` instead of `-target`.
 - `data-inventory.toml` takes `[reports.<name>]` for data an app sends that ends in no table, and the store purpose `diagnostics`. `baukit compliance render` writes each report into the iOS privacy manifest, the Play answers and the record of processing. `baukit check data-inventory` fails when an app uses the baukit telemetry client without an entry.
 - `baukit doctor` also compares the local API port in `mobile/src/api-base-url.ts` of a mobile app without sign-in. The address of the API moved there from `mobile/src/api.ts`.
