@@ -1,3 +1,4 @@
+export type { AuthorizationFailureReason } from './authorization-failure.js';
 export { BrowserSessionClient, type BrowserSessionClientConfig } from './browser-session-client.js';
 export type {
   AccountHint,

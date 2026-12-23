@@ -1,11 +1,12 @@
 import { retryableOnce } from '@baukit/async';
+import { authorizationFailureReason } from './authorization-failure.js';
 import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
 import {
   authorizationPrompt,
   decoratedAuthorizationState,
   type LoginOptions,
 } from './login-options.js';
-import { OidcError, oauthErrorCode } from './oidc-errors.js';
+import { OidcError } from './oidc-errors.js';
 import {
   base64UrlEncode,
   buildAuthorizationUrl,
@@ -154,6 +155,7 @@ export class OidcClient {
     const returnedState = callback.searchParams.get('state');
     const returnedIssuer = callback.searchParams.get('iss');
     const providerError = callback.searchParams.get('error');
+    const description = callback.searchParams.get('error_description');
     this.environment.replaceUrl(withoutCallbackParameters(callback).toString());
 
     const transaction = readTransaction(
@@ -167,7 +169,9 @@ export class OidcClient {
       throw new OidcError('issuer_mismatch');
     }
     if (providerError !== null) {
-      throw new OidcError('authorization_failed', { providerError: oauthErrorCode(providerError) });
+      throw new OidcError('authorization_failed', {
+        reason: authorizationFailureReason(providerError, description),
+      });
     }
     if (code === null) {
       throw new OidcError('callback_state_mismatch');

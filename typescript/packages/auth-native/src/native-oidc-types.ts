@@ -1,5 +1,7 @@
 import type { ErasedProfile } from '@baukit/api-runtime';
 
+import type { AuthorizationFailureReason } from './authorization-failure.js';
+
 export type {
   ClearSessionOptions,
   ErasedProfile,
@@ -92,8 +94,8 @@ export type AuthorizationResult =
   | { readonly type: 'dismiss' }
   | {
       readonly type: 'error';
-      /** The provider's OAuth `error` code, when it sent one in the RFC 6749 character set. */
-      readonly error?: string;
+      /** Why the provider refused. Counts as `other` when absent. */
+      readonly reason?: AuthorizationFailureReason;
     }
   | {
       readonly type: 'success';

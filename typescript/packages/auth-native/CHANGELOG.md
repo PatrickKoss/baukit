@@ -13,7 +13,7 @@
 - `@baukit/auth-native/server-profile` with `ServerProfileConfirmation`, `ServerProfileSession` and `forgetConfirmation`. It opens the last confirmed profile while the server cannot answer.
 - `new ClerkNativeClient({ storage, storageKey })` keeps the session for a start without network, and `loadFailed(cause)` reports a failed load of the SDK. Without the argument the client saves nothing.
 - `NativeOidcClient.signIn({ entry: 'register' })` opens the provider's registration form with `prompt=create`. `AuthorizationRequest.prompt` is `'login' | 'create'`, and the Expo browser flow sends it as given.
-- `OidcError.providerError` holds the provider's OAuth `error` code, such as `access_denied` or `already_logged_in`, and an `error` result of the browser flow carries it as `error`. Codes outside the RFC 6749 character set are dropped. `code` stays `authorization_failed`.
+- `OidcError.reason` says why the provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `code` stays `authorization_failed`. A custom `BrowserFlowPort` passes it as `reason` of its `error` result.
 - Breaking: a custom `BrowserFlowPort` that switches over `AuthorizationRequest.prompt` must handle `'create'`.
 
 ### Changed

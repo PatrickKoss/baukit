@@ -42,7 +42,7 @@ describe('routedSessionEnvironment', () => {
     expect(tab.environment.currentUrl()).toBe(APP);
     await expect(client.handleCallback()).rejects.toMatchObject({
       code: 'authorization_failed',
-      providerError: 'access_denied',
+      reason: 'access_denied',
     });
   });
 
