@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- New: `pageOfOneRecord` in `@baukit/navigation/expo-router`, the `screenLayout` of a `Stack` or of `Tabs` with pages such as `items/[id]`. The page starts anew when its path names another record, for example after a link. Expo Router alone keeps the page open there, so a form could save the draft of one record into the next. The page keeps its state when only the query changes.
 - `createRouteGuard` takes `keepQuery`, the query parameters that each route keeps. The guard then drops all others and the fragment, so an app can store the result.
 - `createRouteGuard` takes `storage`, which says for each route with a placeholder whether an app may store it. The guard returns `null` for a `memory` route, such as `/invite/[token]`. A guard with options and such a route does not compile without it. New type: `RouteStorage`.
 - New: `createSignInReturn` keeps a route of the app in a storage of the browser until the sign-in ends, and checks it when it stores and when it reads.

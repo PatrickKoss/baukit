@@ -14,7 +14,7 @@ code, and only the `expo-router` entry imports a router.
 - `@baukit/navigation/native` contains those components for React Native and
   React Native Web. Use `AppNavigation` as an Expo Router custom `tabBar`.
 - `@baukit/navigation/expo-router` contains `useGoBack`, `useGoUp`, `pressSection`,
-  `fullTabHistory` and `useWebHistorySnapshot` for Expo Router apps. It needs the
+  `fullTabHistory`, `pageOfOneRecord` and `useWebHistorySnapshot` for Expo Router apps. It needs the
   optional peer `expo-router`.
 - `@baukit/navigation/web.css` styles the DOM entry with `--bk-*` variables.
 
@@ -79,6 +79,7 @@ An Expo Router app uses the hook and sets up its tabs like this:
 ```tsx
 import {
   fullTabHistory,
+  pageOfOneRecord,
   pressSection,
   useGoBack,
   useGoUp,
@@ -91,12 +92,18 @@ const backToLibrary = useGoUp('/library'); // a "Back to library" button
 <Tabs
   backBehavior="fullHistory"
   UNSTABLE_router={fullTabHistory}
+  screenLayout={pageOfOneRecord}
   tabBar={(tabs) => <TabBar onPress={(name) => pressSection(tabs, name)} />}
 />;
 ```
 
 `useGoUp` also works on a screen of `Tabs` whose folder has no `Stack` layout, and for a destination
 in another tab. `router.dismissTo` does nothing in both cases.
+
+Expo Router can keep a page such as `items/[id]` open and only swap its parameters, for example when a
+link opens another item. `pageOfOneRecord` as `screenLayout` of a `Stack` or of `Tabs` starts the page
+anew then, so a form never saves the draft of one item into the next. The page keeps its state when only
+the query changes. Set it on each navigator that has such pages.
 
 Call `useWebHistorySnapshot()` once in the root layout. The navigation guide explains each
 setting.
