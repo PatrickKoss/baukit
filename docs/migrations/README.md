@@ -256,6 +256,10 @@ crates and packages your product uses.
     - List each dialog that stays open on Escape on purpose, with its `data-testid` or accessible name and a reason.
       [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) has the rules.
     - If your `spec.ts` exports the properties by name instead of `*`, add `listedDialogsHaveAButton`.
+32. Backend products: run `baukit generate dockerfile`. A plain `docker build` of a second checkout could put the
+    program of the first one into the image, because both share a Cargo target cache and Cargo compares only file
+    times. Builds through `scripts/docker.sh` were safe. The cache has a new name, so the next image build compiles
+    everything once. `docker buildx prune` removes the old cache.
 
 ## Upgrading to 0.51.4
 
