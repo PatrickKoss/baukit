@@ -1,6 +1,6 @@
 --------------------------- MODULE ProviderGrant ---------------------------
 \* M-16: the refresh token of one connected provider, its renewals and a disconnect.
-\* Guards: rust/crates/baukit-integrations/src/token_renewal/
+\* Guards: rust/crates/baukit-integrations/src/token_renewal
 \* Guards: rust/crates/baukit-credential-vault/src/version.rs
 \* Mutant: models/ProviderGrant/ProviderGrant.tla: `/\ (claim = r \/ ~Claims)` -> `/\ TRUE`
 \* Mutant: models/ProviderGrant/ProviderGrant.tla: `vault = read[r] \/ ~Versioned` -> `vault # 0`
