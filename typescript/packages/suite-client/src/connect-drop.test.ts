@@ -13,14 +13,14 @@ import {
 
 const START = 'POST /suite/links';
 
-function connecting(platform: 'web' | 'native') {
+function connecting(platform: 'web' | 'native', storage = memoryOAuthStorage(), nonce?: string) {
   const server = new FakeSuiteServer();
-  const storage = memoryOAuthStorage();
   let close: (result: OAuthSessionResult) => void = () => undefined;
   const opened = vi.fn();
   const runtime = runtimeFixture(server, {
     platform,
     storage,
+    ...(nonce === undefined ? {} : { randomUUID: () => nonce }),
     navigate: opened,
     native: {
       run: ({ authorizationUrl }) => {
@@ -90,6 +90,63 @@ describe.each(['web', 'native'] as const)(
       expect(opened).toHaveBeenCalledTimes(1);
       expect(storage.current()).not.toBeNull();
       expect(runtime.store.getSnapshot().busyPeer).toBe('beta');
+    });
+
+    it('shows no message when the start fails after the user left', async () => {
+      const { opened, runtime, server, storage } = connecting(platform);
+      const drop = new AbortController();
+      server.holdNext = 1;
+      const dropped = runtime.store.connect('beta', { signal: drop.signal });
+      await settle();
+      drop.abort();
+      server.held[0]?.fail('rate_limited');
+      await expect(dropped).resolves.toBe('skipped');
+      expect(storage.current()).toBeNull();
+      expect(runtime.store.getSnapshot()).toMatchObject({ notice: null, error: null });
+
+      void runtime.store.connect('beta');
+      await settle();
+      expect(opened).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['session', 'connected'] as const)(
+      'starts an attempt of its own for another app through %s',
+      async (caller) => {
+        const { opened, runtime, server, storage } = connecting(platform);
+        const drop = new AbortController();
+        server.holdNext = 1;
+        void runtime[caller].connect('beta', { signal: drop.signal });
+        await settle();
+        drop.abort();
+        await settle();
+
+        void runtime[caller].connect('gamma');
+        await settle();
+        server.held[0]?.release();
+        await settle();
+
+        expect(server.requests.filter((request) => request === START)).toHaveLength(2);
+        expect(opened).toHaveBeenCalledTimes(1);
+        expect(storage.current()?.stateNonce).toBe('uuid-2');
+      },
+    );
+
+    it('keeps the record of the next account in a storage that both share', async () => {
+      const { opened, runtime, server, storage } = connecting(platform);
+      const next = connecting(platform, storage, 'next');
+      server.holdNext = 1;
+      void runtime.store.connect('beta');
+      await settle();
+
+      runtime.deactivate();
+      void next.runtime.store.connect('beta');
+      await settle();
+      server.held[0]?.release();
+      await settle();
+
+      expect(opened).not.toHaveBeenCalled();
+      expect(next.opened).toHaveBeenCalledTimes(1);
+      expect(storage.current()?.stateNonce).toBe('next');
     });
 
     it('loads the list that the dropped connect had made old', async () => {

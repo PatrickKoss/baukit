@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- A start that fails deletes its record and closes its popup. Before, both stayed. The caller gets the original error, also when the record cannot be deleted.
 - An attempt that cleans up its record no longer deletes the record that a newer attempt saves at that moment.
 
 ## 0.51.4

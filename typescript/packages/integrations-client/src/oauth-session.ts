@@ -113,6 +113,7 @@ interface OAuthAttempt {
 export class OAuthSessionCoordinator {
   readonly #options: OAuthSessionCoordinatorOptions;
   #newestRecord: string | undefined;
+  #deletion: Promise<void> = Promise.resolve();
 
   public constructor(options: OAuthSessionCoordinatorOptions) {
     if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) {
@@ -176,12 +177,14 @@ export class OAuthSessionCoordinator {
     try {
       authorizationUrl = await this.prepareAuthorization(request, attempt);
     } catch (error) {
-      if (!isDropped(request)) throw error;
+      if (!isDropped(request) && !attempt.hasTimedOut()) {
+        await this.abandon(stateNonce, popup);
+        throw error;
+      }
     }
     if (attempt.hasTimedOut()) return { type: 'timed_out' };
     if (authorizationUrl === undefined || isDropped(request)) {
-      popup?.close();
-      await ignoreFailure(this.clearIfCurrent(stateNonce), 'the record ends at its time limit');
+      await this.abandon(stateNonce, popup);
       return DROPPED;
     }
 
@@ -193,6 +196,11 @@ export class OAuthSessionCoordinator {
     return this.completeReturn(sessionResult.returnUrl, stateNonce);
   }
 
+  private async abandon(stateNonce: string, popup: BrowserPopupSession | null): Promise<void> {
+    popup?.close();
+    await ignoreFailure(this.clearIfCurrent(stateNonce), 'the record ends at its time limit');
+  }
+
   /** Returns `undefined` when the attempt ended before it had a URL. */
   private async prepareAuthorization(
     request: OAuthAuthorizationRequest,
@@ -202,6 +210,7 @@ export class OAuthSessionCoordinator {
     await this.discardStaleSession();
     if (attempt.hasTimedOut() || isDropped(request)) return undefined;
     this.#newestRecord = stateNonce;
+    await this.#deletion;
     await this.#options.storage.save({
       stateNonce,
       returnUrl: request.returnUrl,
@@ -277,7 +286,9 @@ export class OAuthSessionCoordinator {
   private async clearRecord(stateNonce: string): Promise<void> {
     if (this.#newestRecord !== undefined && this.#newestRecord !== stateNonce) return;
     this.#newestRecord = undefined;
-    await this.#options.storage.clear();
+    const deletion = this.#options.storage.clear();
+    this.#deletion = ignoreFailure(deletion, 'the attempt that deletes gets it');
+    await deletion;
   }
 
   private async withTimeout<T>(

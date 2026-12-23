@@ -226,6 +226,47 @@ describe('the record of another attempt', () => {
   });
 });
 
+describe.each(KINDS)('a %s sign-in whose preparation fails', (kind) => {
+  it.each([false, true])(
+    'reports the original error and leaves no record, broken storage %s',
+    async (storageIsBroken) => {
+      const browser = browserFor(kind);
+      const offline = new Error('offline');
+      const outcome = browser.start(() => {
+        if (storageIsBroken) browser.storage.clear = () => Promise.reject(new Error('locked'));
+        return Promise.reject(offline);
+      });
+
+      await expect(outcome).rejects.toBe(offline);
+
+      if (!storageIsBroken) expect(browser.record.value).toBeNull();
+      expect(browser.closePopup).toHaveBeenCalledTimes(kind === 'popup' ? 1 : 0);
+    },
+  );
+});
+
+it('saves a new record only after the storage deleted the old one', async () => {
+  const browser = browserFor('redirect');
+  const drop = new AbortController();
+  const dropped = browser.start(() => new Promise(() => undefined), drop.signal);
+  await settle();
+  const deletion = deferred<undefined>();
+  browser.storage.clear = async () => {
+    await deletion.promise;
+    browser.record.value = null;
+  };
+  drop.abort();
+  await settle();
+
+  void browser.start(() => new Promise(() => undefined));
+  await settle();
+  deletion.resolve(undefined);
+  await dropped;
+  await settle();
+
+  expect(browser.record.value?.stateNonce).toBe('nonce-2');
+});
+
 it('ends a dropped attempt as dropped also when the storage cannot delete its record', async () => {
   const browser = browserFor('native');
   const drop = new AbortController();

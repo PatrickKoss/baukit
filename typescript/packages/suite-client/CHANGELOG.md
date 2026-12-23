@@ -35,6 +35,7 @@
 - A connect no longer opens the other app or the sign-in window after the user left the screen or the
   account changed while it was prepared. `useConnectedApps` drops it on unmount and `deactivate()` with the
   account. The record is deleted and no notice appears.
+- A connect whose start fails leaves no record in the storage.
 - `createSuiteOAuthStorage` deletes the record of a started connection that is ten minutes old and reads it
   as none. Before, it stayed on the device until the next connect of that account.
 - `useSuiteAuthorize` sends no approval after its page closed or another account signed in, also when the
