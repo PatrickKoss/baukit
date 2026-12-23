@@ -10655,7 +10655,7 @@ test("the variant badge layers a dot over the product's own launcher icon", () =
   assert.match(icon, /<shape android:shape="oval">/u);
 });
 
-=== 927 mobile/src/accessibility.test.ts
+=== 973 mobile/src/accessibility.test.ts
 import { announce } from '@baukit/a11y-core';
 import { AccessibilityInfo, Platform } from 'react-native';
 
@@ -10681,13 +10681,15 @@ describe('announcements through @baukit/a11y-core', () => {
     'speaks a meaningful update on %s and drops a blank one',
     (platform) => {
       usePlatform(platform);
-      const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+      const spoken = jest
+        .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+        .mockImplementation();
 
       announce('Saved');
       announce('   ');
 
       expect(spoken).toHaveBeenCalledTimes(1);
-      expect(spoken).toHaveBeenCalledWith('Saved');
+      expect(spoken).toHaveBeenCalledWith('Saved', { queue: true });
     },
   );
 });
@@ -11457,7 +11459,7 @@ it('keeps the shown preferences and reports the error when the read fails', asyn
   expect(telemetry.captureError).toHaveBeenCalledWith(failure);
 });
 
-=== 3077 mobile/src/app-status.test.tsx
+=== 3119 mobile/src/app-status.test.tsx
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { AccessibilityInfo, Text } from 'react-native';
@@ -11484,7 +11486,9 @@ afterEach(() => {
 
 describe('ApiUnavailableBanner', () => {
   it('shows and announces the retry time, then disappears', async () => {
-    const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockImplementation();
     const store = createApiAvailabilityStore();
     await render(<ApiUnavailableBanner store={store} />);
     expect(screen.queryByText(/unavailable/u)).toBeNull();
@@ -11494,7 +11498,7 @@ describe('ApiUnavailableBanner', () => {
     });
     const message = `The service is unavailable. Retrying at ${formatRetryTime(RETRY_AT, 'en')}.`;
     expect(screen.getByText(message)).toBeOnTheScreen();
-    expect(spoken).toHaveBeenCalledWith(message);
+    expect(spoken).toHaveBeenCalledWith(message, { queue: true });
 
     await act(() => {
       store.markAvailable();
@@ -13672,7 +13676,7 @@ it('opens the opened route when the session comes before the path has changed', 
   expect(mockRouter.replace.mock.calls).toEqual([['/delete-profile']]);
 });
 
-=== 3020 mobile/src/session-start.ts
+=== 4088 mobile/src/session-start.ts
 import * as Network from 'expo-network';
 import { trackNetworkConnectivity } from '@baukit/api-runtime';
 import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
@@ -13689,6 +13693,8 @@ export interface SessionStartEvents {
   /** An account is remembered, but the provider gave no answer. May come again after a retry. */
   readonly onUnconfirmed: (cause: SessionUnconfirmedError) => void;
   readonly onFailed: (cause: unknown) => void;
+  /** Another tab signed in another account. One of the other events follows for its session. */
+  readonly onNextAccount: () => void;
 }
 
 export interface SessionStart {
@@ -13697,53 +13703,95 @@ export interface SessionStart {
   readonly stop: () => void;
 }
 
-/**
- * Restores the session at the start of the app. While the provider cannot be reached it asks again, with
- * growing pauses and as soon as the network returns.
- */
-export function startSession(
-  client: Pick<SignInClient, 'initialize' | 'subscribe'>,
-  { onReady, onUnconfirmed, onFailed }: SessionStartEvents,
-): SessionStart {
-  let isOver = false;
-  let isAsking = false;
+/** Asks for a retry with growing pauses, as soon as the network returns, and when another tab signs out. */
+function providerWait(
+  client: Pick<SignInClient, 'subscribe'>,
+  onRetry: () => void,
+  onSession: (session: OidcSession) => void,
+) {
   let retries = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let connectivity: NetworkConnectivity | undefined;
   let unsubscribe: (() => void) | undefined;
 
+  const retryIn = (delayMs: number): void => {
+    clearTimeout(timer);
+    timer = setTimeout(onRetry, delayMs);
+  };
+
+  return {
+    begin: (): void => {
+      retryIn(fullJitterBackoffMs(retries, RETRY_BACKOFF));
+      retries += 1;
+      connectivity ??= trackNetworkConnectivity(Network, onRetry);
+      unsubscribe ??= client.subscribe((session) => {
+        if (session === undefined) {
+          retryIn(0);
+        } else {
+          onSession(session);
+        }
+      });
+    },
+    pause: (): void => {
+      clearTimeout(timer);
+    },
+    end: (): void => {
+      retries = 0;
+      clearTimeout(timer);
+      connectivity?.dispose();
+      connectivity = undefined;
+      unsubscribe?.();
+      unsubscribe = undefined;
+    },
+  };
+}
+
+/**
+ * Restores the session at the start of the app, and again when another tab signs in another account.
+ * While the provider cannot be reached it asks again, with growing pauses and as soon as the network
+ * returns.
+ */
+export function startSession(
+  client: Pick<SignInClient, 'initialize' | 'subscribe' | 'subscribeNextAccount'>,
+  { onReady, onUnconfirmed, onFailed, onNextAccount }: SessionStartEvents,
+): SessionStart {
+  let load = () => client.initialize();
+  let isOver = false;
+  let isAsking = false;
+
+  const wait = providerWait(client, retry, (session) => {
+    if (isAsking) return;
+    finish(() => {
+      onReady(session);
+    });
+  });
+  const unsubscribeNextAccount = client.subscribeNextAccount?.(followNextAccount);
+
   const stop = (): void => {
     isOver = true;
-    clearTimeout(timer);
-    connectivity?.dispose();
-    unsubscribe?.();
+    unsubscribeNextAccount?.();
+    wait.end();
   };
 
-  const finish = (report: () => void): void => {
+  function finish(report: () => void): void {
     if (isOver) return;
-    stop();
+    isOver = true;
+    wait.end();
     report();
-  };
-
-  const waitForProvider = (cause: SessionUnconfirmedError): void => {
-    if (isOver) return;
-    timer = setTimeout(retry, fullJitterBackoffMs(retries, RETRY_BACKOFF));
-    retries += 1;
-    connectivity ??= trackNetworkConnectivity(Network, retry);
-    unsubscribe ??= client.subscribe(followOtherTab);
-    onUnconfirmed(cause);
-  };
+  }
 
   const ask = async (): Promise<void> => {
     isAsking = true;
     try {
-      const session = await client.initialize();
+      const session = await load();
       finish(() => {
         onReady(session);
       });
     } catch (cause) {
       if (cause instanceof SessionUnconfirmedError) {
-        waitForProvider(cause);
+        if (isOver) return;
+        wait.begin();
+        onUnconfirmed(cause);
       } else {
         finish(() => {
           onFailed(cause);
@@ -13756,20 +13804,17 @@ export function startSession(
 
   function retry(): void {
     if (isOver || isAsking) return;
-    clearTimeout(timer);
+    wait.pause();
     void ask();
   }
 
-  /** Another tab can sign the account out or another one in while this one waits. */
-  function followOtherTab(session: OidcSession | undefined): void {
+  function followNextAccount(restore: SignInClient['initialize']): void {
+    load = restore;
     if (isAsking) return;
-    if (session === undefined) {
-      retry();
-      return;
-    }
-    finish(() => {
-      onReady(session);
-    });
+    wait.end();
+    isOver = false;
+    onNextAccount();
+    retry();
   }
 
   retry();
@@ -14181,7 +14226,7 @@ export function decorateSignInClient(
   return base;
 }
 
-=== 3182 mobile/src/sign-in/port.ts
+=== 3501 mobile/src/sign-in/port.ts
 import type {
   AuthorizationFailureReason,
   ClearSessionOptions,
@@ -14239,6 +14284,13 @@ export interface SignInClient {
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
+  /**
+   * Tells that another tab signed in another account. The session of the one before is over then.
+   * `restore` loads the next one and rejects like `initialize`. Only the web build has it.
+   */
+  readonly subscribeNextAccount?: (
+    listener: (restore: SignInClient['initialize']) => void,
+  ) => () => void;
   readonly accessToken: (options?: {
     readonly forceRefresh?: boolean;
   }) => Promise<string | undefined>;
