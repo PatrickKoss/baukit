@@ -22,7 +22,7 @@ export interface AnnounceOptions {
 }
 
 /** The messages for each region that the browser does not know yet. */
-const waiting = new WeakMap<HTMLElement, string[]>();
+const waiting = new WeakMap<HTMLElement, HTMLElement[]>();
 
 function liveRegion(assertive: boolean, liveRegionId: string): HTMLElement | null {
   if (typeof document === 'undefined') return null;
@@ -41,17 +41,15 @@ function liveRegion(assertive: boolean, liveRegionId: string): HTMLElement | nul
 }
 
 function holdMessages(region: HTMLElement): void {
-  const held: string[] = [];
+  const held: HTMLElement[] = [];
   waiting.set(region, held);
   setTimeout(() => {
     waiting.delete(region);
-    for (const message of held) addMessage(region, message);
+    for (const entry of held) addEntry(region, entry);
   }, NEW_REGION_WAIT_MS);
 }
 
-function addMessage(region: HTMLElement, message: string): void {
-  const entry = document.createElement('div');
-  entry.textContent = message;
+function addEntry(region: HTMLElement, entry: HTMLElement): void {
   region.appendChild(entry);
   setTimeout(() => {
     entry.remove();
@@ -71,7 +69,9 @@ export function announce(
   if (!trimmed) return;
   const region = liveRegion(assertive, liveRegionId);
   if (!region) return;
+  const entry = document.createElement('div');
+  entry.textContent = trimmed;
   const held = waiting.get(region);
-  if (held === undefined) addMessage(region, trimmed);
-  else held.push(trimmed);
+  if (held === undefined) addEntry(region, entry);
+  else held.push(entry);
 }

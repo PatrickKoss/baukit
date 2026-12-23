@@ -52,6 +52,16 @@ describe('announce on web', () => {
       expect(messages()).toEqual(['First', 'Second']);
     });
 
+    it('raises no error when a test ends its page during the wait', () => {
+      announce('First');
+      vi.stubGlobal('document', undefined);
+      try {
+        expect(() => vi.advanceTimersByTime(LONGEST_WAIT_MS)).not.toThrow();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('adds the next message at once', () => {
       hear('First');
       announce('Second');
