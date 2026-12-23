@@ -11,7 +11,7 @@
 
 ### Added
 
-- `ClerkWebClient` and `WorkOsWebClient` have `account()`, as `BrowserSessionClient` does. It names the account that signed in last and was not signed out, also while the provider cannot be reached. The clients keep the user ID in `localStorage`, without a token.
+- `ClerkWebClient` and `WorkOsWebClient` have `account()`, as `BrowserSessionClient` does. It names the account that signed in last and was not signed out, also while the provider cannot be reached. The clients keep the user ID in `localStorage`, without a token. `hasSession()` is `true` for this account from the start of the page, until the provider refuses it.
 - `WorkOsWebClient.takeCallback()` starts the sign-in with the answer of WorkOS and takes it out of the address at once. Call it before a router loads that reads the address then, such as Expo Router. Before, the router wrote `code` and `state` back after the sign-in.
 - `routedSessionEnvironment(redirectUri)` for apps whose router reads the address when it loads, such as Expo Router. Call it before the router loads and pass the result to `BrowserSessionClient`. Before, the router wrote `code` and `state` back into the address after the sign-in.
 - `logout({ endIdpSession: 'always' })` opens the sign-out page of the provider also when the backend had no session. `thenLogin` starts another sign-in afterwards, for example `{ entry: 'register' }`. `postLogoutRedirectUri` names the address the provider returns to, by default `redirectUri`.

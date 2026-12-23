@@ -248,7 +248,8 @@ same session-expired event as `BrowserSessionClient`. Both adapters implement `h
 `account()` names the account that signed in last in this browser and was not signed out. The adapters
 keep its user ID in `localStorage`, without a token. When `handleCallback()` rejects with a retryable
 error and `account()` names someone, the provider could not be reached. Offer a retry instead of the
-sign-in, and call `accessToken()` or `handleCallback()` again.
+sign-in, and call `accessToken()` or `handleCallback()` again. `hasSession()` is `true` for this
+account until the provider refuses it.
 
 A sign-in in another tab can move the SDK session of this tab to another user. Both adapters then emit
 `account_changed` in the same tick, and an `accessToken()` call that began under the old user resolves
