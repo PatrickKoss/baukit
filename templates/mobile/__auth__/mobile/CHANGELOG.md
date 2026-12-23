@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- A page with a record in its path, such as `items/[id]`, starts anew when a link opens another record. Before, a page in a section or directly in the tabs stayed open with the draft of the last one. Set `screenLayout={pageOfOneRecord}` from `@baukit/navigation/expo-router` on `Tabs` in `mobile/app/(tabs)/_layout.tsx` and on the `Stack` of each section. The root `Stack` keeps `pageOfOneAccount`, which includes it. Copy `mobile/src/page-of-one-account.tsx` with its test and the new `mobile/src/record-page.test.tsx`, and take the mock of `@baukit/navigation/expo-router` in `account-erasure.test.tsx`, `authenticated-layout.test.tsx` and `memory-route.test.tsx`.
 - In the web build with WorkOS, the app says why a sign-in ended when the person declined or WorkOS refused it, and offers to start over. Before, it only showed the sign-in button again.
 - The deletion of an account also deletes the record of a suite connection that the account started. A sign-out keeps it. Copy the new `mobile/src/suite-connection.ts`, call `eraseSuiteConnection(subject)` in the `erase` hook of `mobile/src/local-data.ts`, and pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`.
 - The Expo web build keeps the account when it opens while the sign-in provider or the server cannot be reached. The sign-in screen says so, offers a retry and shows no account data. The app asks again by itself, at once when the network returns. Before, it ended at the sign-in. `useAuth()` has `sessionUnavailable` and `retrySession` for your own screens.

@@ -587,7 +587,32 @@ After the bump, run the steps that release branches often miss before you start 
     - If `baukit check` reports a grant on a guarded table, revoke that right in a new migration, as 0031 does. The
       audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
     - A `pg_dump` of one database holds no roles. Create the role before you restore one.
-53. Web and mobile apps with `@baukit/api-runtime/idempotency`: search for `.settle(`. It takes the key of the send now,
+53. Mobile and web apps: a page that shows one record starts anew when the address names another one. Before, a link
+    could swap the record under an open form, and the form saved the draft of A into B.
+    - Mobile: list your pages with `git ls-files 'mobile/app/**' | grep '\['`. Each of them with a form, a selection
+      or loaded data in its state has the fault in a section, in the tabs and in any nested navigator. On the root
+      `Stack` only `dismissTo` and `useGoUp` cause it.
+    - Set `screenLayout={pageOfOneRecord}` from `@baukit/navigation/expo-router` on `Tabs` and on the `Stack` of each
+      section. Without sign-in also set it on the root `Stack`. With sign-in keep `pageOfOneAccount` there and copy
+      `mobile/src/page-of-one-account.tsx` with its test, because it includes the new layout. In your own tests that mock
+      `@baukit/navigation/expo-router`, spread `jest.requireActual` of the module, as `memory-route.test.tsx` does.
+    - If you have such a layout of your own, replace it with the import and delete the file. Keep your tests of the
+      pages. If you combined it with another layout, pass that one as `children`, as in the guide. A `key={id}` on a
+      page can go once its navigator has the layout, but not where the id comes from the query.
+    - A flow whose steps share their state, such as `setup/[step]`, and a page that waits for an outside service must
+      keep their state. Leave them out by their route name, as the guide shows. In the root `Stack` of an app with
+      sign-in they get `flowOfOneAccount`. Look for these pages before you set the layout.
+    - The layout does not stop a request of the closed page. Check that each late write to a cache, a draft store or the
+      database uses the id it started with.
+    - Web: copy `web/src/route-state-view.tsx` and its test, and pass `record={id}` to each `DetailRouteStateView`. With
+      a router of your own, follow [Screens that show one record](../guide/navigation.md#screens-that-show-one-record).
+54. Mobile and web apps with the compact bar: the bar no longer scrolls sideways at a large text size. The labels shrink
+    until all entries fit.
+    - Remove a test or a Maestro step that scrolls the bar.
+    - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
+      `var(--bk-navigation-label-scale, 1)`.
+    - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+57. Web and mobile apps with `@baukit/api-runtime/idempotency`: search for `.settle(`. It takes the key of the send now,
     `settle(intent, key, outcome)`. Apps that only call `sendIdempotentMutation` change nothing there. If a
     `classifyError` of your own handles a code for a reused key other than `idempotency_key_reused`, return
     `'key-refused'` for it, and pass the code to `classifyMutationStatus(status, code)`. Without it the store keeps a

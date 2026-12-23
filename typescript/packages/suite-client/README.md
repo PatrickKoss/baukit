@@ -189,7 +189,8 @@ if (result === 'done') closeDialog();
   `suite_unavailable`. Show a button that calls `approve` in the `redirect` state. A browser can
   restore this page when the user presses Back, and the button then follows the same URL again.
 - `useSuiteLinked({ url, restoring, signedIn, auth, onConnectedApps })` completes the
-  callback. On native, build `url` with `suiteLinkedUrl(runtime, params)`.
+  callback. On native, build `url` with `suiteLinkedUrl(runtime, params)`. When the page stays open
+  and gets the callback of another connection, it completes that one.
 - Both page hooks have `retry`. Offer it in the `login` state too, for a user who presses Back
   at the identity provider.
 

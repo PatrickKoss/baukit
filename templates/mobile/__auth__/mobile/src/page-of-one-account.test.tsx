@@ -1,7 +1,13 @@
-import { useEffect, useSyncExternalStore, type PropsWithChildren, type ReactElement } from 'react';
-import { Linking, Platform, Text } from 'react-native';
-import { act, screen } from '@testing-library/react-native';
-import { router, Slot, useLocalSearchParams, type Href } from 'expo-router';
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type PropsWithChildren,
+  type ReactElement,
+} from 'react';
+import { Linking, Platform, Text, TextInput } from 'react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
+import { router, Slot, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
 import type { ProductAuth } from './auth';
@@ -62,7 +68,12 @@ jest.mock('expo-router/build/react-navigation/elements/useFrameSize', () => ({
   FrameSizeProvider: ({ render }: { readonly render: (frame: object) => ReactElement }) =>
     render({}),
 }));
-jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest.fn() }));
+jest.mock('@baukit/navigation/expo-router', () => ({
+  ...jest.requireActual<typeof import('@baukit/navigation/expo-router')>(
+    '@baukit/navigation/expo-router',
+  ),
+  useWebHistorySnapshot: jest.fn(),
+}));
 jest.mock('./routes', () => ({
   parseAppRoute: mockGuard(),
   parseSignInReturn: mockGuard(),
@@ -91,6 +102,7 @@ jest.mock('./theme', () => {
 import RootLayout from '../app/_layout';
 import AuthLayout from '../app/(auth)/_layout';
 import * as nativeIntent from '../app/+native-intent';
+import { flowOfOneAccount, pageOfOneAccount } from './page-of-one-account';
 import { PRODUCT_NAME } from './product';
 
 const ADA: Session = { ready: true, accessToken: 'token-of-ada', subject: 'ada' };
@@ -116,6 +128,32 @@ function Invitation(): ReactElement {
   return <Text>{`Invitation ${String(code)}`}</Text>;
 }
 
+function SetupStep(): ReactElement {
+  const { step: name } = useLocalSearchParams();
+  const [answer, setAnswer] = useState('');
+  return (
+    <>
+      <Text>{`Step ${String(name)}`}</Text>
+      <TextInput
+        accessibilityLabel="Answer"
+        accessibilityHint="Kept in all steps"
+        value={answer}
+        onChangeText={setAnswer}
+      />
+    </>
+  );
+}
+
+function LayoutWithSetup(): ReactElement {
+  return (
+    <Stack
+      screenLayout={(page) =>
+        page.route.name === 'setup/[step]' ? flowOfOneAccount(page) : pageOfOneAccount(page)
+      }
+    />
+  );
+}
+
 function showing(text: string) {
   return (): ReactElement => <Text>{text}</Text>;
 }
@@ -130,6 +168,8 @@ const app = {
   '(tabs)/profile': showing('Profile screen'),
   'delete-profile': showing('Delete profile screen'),
   invitation: Invitation,
+  'invite/[code]': Invitation,
+  terms: showing('Terms'),
 };
 
 async function step(update: () => void): Promise<void> {
@@ -295,4 +335,64 @@ it('keeps the result of the deletion open after the account has ended', async ()
   await go('/delete-profile?from=mail');
   await publish(SIGNED_OUT);
   expect(screen.getByText('Delete profile screen')).toBeOnTheScreen();
+});
+
+describe('an invitation with the code in its path, below the terms, when another account follows', () => {
+  beforeEach(async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    await openApp(null);
+    await publish(ADA);
+    await go('/invite/first');
+    await go('/terms');
+    await publish(BOB);
+    expect(screen.getByText('Terms')).toBeOnTheScreen();
+  });
+
+  it('is closed after Back', async () => {
+    await step(() => {
+      router.back();
+    });
+    expect(screen.getByText('Start screen')).toBeOnTheScreen();
+    expect(requests).toEqual(['first with token-of-ada']);
+  });
+
+  it('opens with a code of the new account', async () => {
+    await step(() => {
+      router.dismissTo('/invite/second' as Href);
+    });
+    expect(screen.getByText('Invitation second')).toBeOnTheScreen();
+    expect(requests).toEqual(['first with token-of-ada', 'second with token-of-bob']);
+    await publish(EXPIRED);
+    expect(screen.getByText('Sign-in screen')).toBeOnTheScreen();
+  });
+});
+
+describe('a flow with the step in its path', () => {
+  beforeEach(async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    mockSession = ADA;
+    await renderRouter(
+      { ...app, _layout: LayoutWithSetup, 'setup/[step]': SetupStep },
+      { initialUrl: '/setup/name' },
+    );
+    await fireEvent.changeText(screen.getByLabelText('Answer'), 'typed in the first step');
+    await go('/terms');
+    await step(() => {
+      router.dismissTo('/setup/goal' as Href);
+    });
+  });
+
+  it('keeps the answers in the next step', () => {
+    expect(screen.getByText('Step goal')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Answer')).toHaveDisplayValue('typed in the first step');
+  });
+
+  it.each([
+    ['the session ends', SIGNED_OUT, 'Sign-in screen'],
+    ['another account follows', BOB, 'Start screen'],
+  ])('closes when %s', async (_when, session, text) => {
+    await publish(session);
+    expect(screen.getByText(text)).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Answer')).toBeNull();
+  });
 });

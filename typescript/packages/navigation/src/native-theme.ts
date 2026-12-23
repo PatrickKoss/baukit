@@ -71,12 +71,6 @@ function fontFamily(typography: NavigationTypography, selected: boolean): string
   return selected ? (typography.activeFontFamily ?? typography.fontFamily) : typography.fontFamily;
 }
 
-function fontSize(typography: NavigationTypography, bar: boolean): number {
-  return bar
-    ? (typography.barFontSize ?? NAVIGATION_BAR_DIMENSIONS.labelFontSize)
-    : (typography.fontSize ?? DEFAULT_FONT_SIZE);
-}
-
 function fontWeight(typography: NavigationTypography, selected: boolean): TextStyle['fontWeight'] {
   const weight = typography.fontWeight ?? '400';
   if (!selected) return weight;
@@ -94,14 +88,27 @@ export function lineHeightStyle(lineHeight: number | undefined): TextStyle {
   return enlargedOnAndroid ? { includeFontPadding: false } : { lineHeight };
 }
 
-export function textStyle(theme: NavigationTheme, selected = false, bar = false): TextStyle {
+export function textStyle(theme: NavigationTheme, selected = false): TextStyle {
   const typography = theme.typography ?? {};
   return {
     fontFamily: fontFamily(typography, selected),
-    fontSize: fontSize(typography, bar),
+    fontSize: typography.fontSize ?? DEFAULT_FONT_SIZE,
     fontWeight: fontWeight(typography, selected),
-    ...lineHeightStyle(bar ? getNavigationBarLineHeight(barMetrics(theme)) : typography.lineHeight),
+    ...lineHeightStyle(typography.lineHeight),
     letterSpacing: typography.letterSpacing,
+  };
+}
+
+/** For a label of the compact bar, which draws at `scale` instead of at the text size of the system. */
+export function barTextStyle(theme: NavigationTheme, selected: boolean, scale: number): TextStyle {
+  const { barFontSize = NAVIGATION_BAR_DIMENSIONS.labelFontSize, letterSpacing } =
+    theme.typography ?? {};
+  return {
+    ...textStyle(theme, selected),
+    includeFontPadding: undefined,
+    fontSize: barFontSize * scale,
+    lineHeight: getNavigationBarLineHeight(barMetrics(theme)) * scale,
+    letterSpacing: letterSpacing === undefined ? undefined : letterSpacing * scale,
   };
 }
 
