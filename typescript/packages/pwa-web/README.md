@@ -23,51 +23,86 @@ decideCacheStrategy(
 
 The rules run in this order:
 
-1. A path under `/auth/session/` (`ALWAYS_NETWORK_ONLY_PATH_PREFIXES`, on any origin), a request
-   with an `Authorization` header (pass `headers`, as a service worker `Request` does), and a path
-   under any `neverCachedPathPrefixes` entry are `network-only`. Options cannot override the first
-   two: session responses and bearer-authorized responses never reach the Cache API. The
+1. A request to an origin other than `appOrigin` and `cachedOrigins`, and any method but GET, is
+   `browser`: the worker does not answer, and the browser sends the request itself.
+2. A path under `/auth/session/` (`ALWAYS_NETWORK_ONLY_PATH_PREFIXES`), a request with an
+   `Authorization` header (pass `headers`, as a service worker `Request` does), and a path under any
+   `neverCachedPathPrefixes` entry are `network-only`. Options cannot override the first two. The
    configurable list is empty by default. A sync endpoint belongs there: replaying a stale delta
    corrupts the local database.
-2. Any non-GET method is `network-only`. `createFetchListener` leaves such a request to the browser.
-3. A path under any `apiPathPrefixes` entry (default `['/api']`) gets `apiStrategy`, default
-   `network-first`.
-4. A navigation (`mode === 'navigate'`) gets `defaultStrategy`, default `network-first`. When
-   `navigationFallback` is set, `createFetchListener` looks up that app-shell path if the selected
-   strategy fails and the original request is not cached.
-5. A same-origin request whose destination, file extension, or path prefix marks it static gets
-   `staticStrategy`, default `cache-first`.
-6. Everything else gets `defaultStrategy`.
+3. A path in `storedPaths` on `appOrigin`, without a query or a fragment, is `network-first`.
+4. A navigation (`mode === 'navigate'`) is `network-first`, with `navigationFallback` and
+   `navigationTimeoutFallback` as its only cached copies. Without either, and under `apiPathPrefixes`, it
+   is `browser`.
+5. A path under any `apiPathPrefixes` entry (default `['/api']`) gets `apiStrategy`, default `browser`.
+6. A request whose destination, file extension, or path prefix marks it static gets `staticStrategy`,
+   default `cache-first`.
+7. Everything else gets `defaultStrategy`, default `browser`.
+
+In rules 5 and 7 an address with a query is `browser` when the strategy would store the answer.
+Static files keep their query, because it is often a version.
 
 Prefix matching is segment-aware: `/api` matches `/api` and `/api/v1/me` but not `/apiary`.
 Extension matching reads the last path segment only, so `/v1.2/plans` is not a static asset.
-Cross-origin assets never reach `cache-first`, because a service worker should not fill its cache
-with another origin's responses.
+Rules 5 to 7 treat an origin in `cachedOrigins` like the app. Do not name one that serves signed
+addresses.
 
 ### Options
 
-| Option                    | Default                                          | Purpose                                                         |
-| ------------------------- | ------------------------------------------------ | --------------------------------------------------------------- |
-| `appOrigin`               | required                                         | Base for relative URLs and the same-origin test                 |
-| `neverCachedPathPrefixes` | `[]`                                             | Paths that must always hit the network, such as a sync endpoint |
-| `apiPathPrefixes`         | `['/api']`                                       | Paths treated as API reads                                      |
-| `navigationFallback`      | unset                                            | Cached app-shell path used after an offline navigation miss     |
-| `staticPathPrefixes`      | `[]`                                             | Extensionless static paths, such as `/_expo/static/`            |
-| `staticDestinations`      | audio, font, image, script, style, video, worker | `Request.destination` values that mean static                   |
-| `staticExtensions`        | common web asset extensions                      | File extensions that mean static                                |
-| `apiStrategy`             | `network-first`                                  | Strategy for API reads                                          |
-| `staticStrategy`          | `cache-first`                                    | Strategy for static assets                                      |
-| `defaultStrategy`         | `network-first`                                  | Strategy for everything else                                    |
+| Option                      | Default                                          | Purpose                                                         |
+| --------------------------- | ------------------------------------------------ | --------------------------------------------------------------- |
+| `appOrigin`                 | required                                         | Base for relative URLs and the same-origin test                 |
+| `cachedOrigins`             | `[]`                                             | Other origins whose requests the worker answers                 |
+| `neverCachedPathPrefixes`   | `[]`                                             | Paths that must always hit the network, such as a sync endpoint |
+| `storedPaths`               | `[]`                                             | Exact paths of the app that work offline                        |
+| `navigationFallback`        | unset                                            | Stored page for a navigation when the network fails             |
+| `navigationTimeoutFallback` | unset                                            | Stored page for a navigation when the network is slow           |
+| `apiPathPrefixes`           | `['/api']`                                       | Paths treated as API reads                                      |
+| `staticPathPrefixes`        | `[]`                                             | Extensionless static paths, such as `/_expo/static/`            |
+| `staticDestinations`        | audio, font, image, script, style, video, worker | `Request.destination` values that mean static                   |
+| `staticExtensions`          | common web asset extensions                      | File extensions that mean static                                |
+| `apiStrategy`               | `browser`                                        | Strategy for API reads                                          |
+| `staticStrategy`            | `cache-first`                                    | Strategy for static assets                                      |
+| `defaultStrategy`           | `browser`                                        | Strategy for everything else but navigations                    |
 
 `createCacheStrategyDecider(options)` binds the options once and returns a function of the
 request, which is what an install-time asset scan wants.
 
-`navigationFallback` applies only to same-origin GET requests with `mode: 'navigate'`. API routes
-and paths in `neverCachedPathPrefixes` never use it, even if a caller supplies `mode: 'navigate'`.
-The selected `defaultStrategy` still runs first. The handler checks the fallback path only after
-that strategy cannot return a network response or a cached response for the requested URL. With no
-fallback configured, navigation misses keep the previous behavior and reject with the network
-error. The product must precache the fallback path.
+### What the cache may hold
+
+An address can hold a secret, such as the code of a sign-in return or of `/invite/CODE`. So the
+listener never stores a navigation under its own address, and it does not look for an old entry there
+either. For every other strategy it stores no answer that
+
+- says `no-store` or `private` in `Cache-Control`,
+- was redirected (`redirected` or the type `opaqueredirect`), because it belongs to another address,
+- is `opaque`, because the worker cannot read its headers. Put `crossorigin` on an element that loads
+  a file from an origin in `cachedOrigins`.
+
+`isCacheable` can refuse more answers, never allow one of these. Do not check `Cache-Control` there or in
+`putCache`: the listener has done it, and your check would also refuse the paths in `storedPaths`.
+
+`storedPaths` is the exception for files and pages that the app needs offline, such as
+`/runtime-config.json`, which the web image serves with `no-store`. The listener stores them also with
+`no-store` or `private`, and every later visit replaces the stored copy. List only answers that are the same for everybody who uses the browser. An
+entry is one exact path, not a prefix, and an address with a query or a fragment does not match.
+Rule 2 comes first, so a listed path under `neverCachedPathPrefixes` is not stored.
+
+### The navigation fallback
+
+A navigation gets `navigationFallback` when the network fails. When the network has not answered after
+`networkTimeoutMs`, it gets `navigationTimeoutFallback`. Without that option, or when that page is not
+stored, it waits for the network. A path in `storedPaths` gets its own stored copy first in both cases.
+
+A single-page app sets both options to its start page. Otherwise its pages wait without a limit on a
+slow network. An app whose fallback is an offline notice sets only `navigationFallback`, so nobody who is
+online sees the notice. Put a page that a server answers with its own content under
+`neverCachedPathPrefixes`, where no fallback applies.
+
+Store the fallback in the `install` handler. `matchCache` gets the path as you wrote it, so
+`caches.match` finds it without an entry in `storedPaths`. The stored shell stays as it is until a new
+version of `sw.js` installs and stores it again. To refresh it on every visit of the start page
+instead, name `'/'` in both fallbacks and in `storedPaths`, so all mean the same entry.
 
 ## Running the strategy
 
@@ -86,6 +121,8 @@ const fetchListener = createFetchListener({
   appOrigin: self.location.origin,
   neverCachedPathPrefixes: ['/api/v1/sync'],
   navigationFallback: '/index.html',
+  navigationTimeoutFallback: '/index.html',
+  storedPaths: ['/runtime-config.json'],
   staticPathPrefixes: ['/_expo/static/'],
   ports: {
     fetch: (request, init) => fetch(request, init),
@@ -106,8 +143,8 @@ const fetchListener = createFetchListener({
 self.addEventListener('fetch', fetchListener);
 ```
 
-The listener answers GET requests. It does not call `respondWith` for any other method, so the browser
-sends that request itself, as if the page had no worker. A worker that fetches such a request again
+For a request with the strategy `browser` the listener does not call `respondWith`, so the browser
+sends it itself, as if the page had no worker. That holds for every method but GET. A worker that fetches such a request again
 changes it: a browser posts a CSP violation report in `no-cors` mode, and a new `Request` in that mode
 [drops the content type](https://fetch.spec.whatwg.org/#dom-request) `application/csp-report`, which
 the server then answers with 415.
@@ -123,13 +160,13 @@ self.addEventListener('fetch', (event) => {
 
 Behavior per strategy:
 
-- `network-only` fetches a GET request with `cache: 'no-store'` and never writes to the cache.
-- `cache-first` returns a hit, otherwise fetches and stores a cacheable response.
-- `network-first` fetches and stores a cacheable response, and falls back to the cache when the
-  fetch throws. A fetch still pending after `networkTimeoutMs` (default 4,000 ms, `false`
-  disables it) serves the cached copy instead; the late response still updates the cache, and a
-  late failure goes to `onRevalidateError`. With nothing cached it keeps waiting for the network. If the request is an eligible navigation and its own cache entry is absent,
-  `navigationFallback` supplies one final cache lookup. With nothing cached it rethrows.
+- `browser` leaves the request to the browser and its HTTP cache.
+- `network-only` fetches with `cache: 'no-store'` and neither reads nor writes the cache.
+- `cache-first` returns a hit, otherwise fetches and stores the answer.
+- `network-first` fetches and stores the answer. When the fetch throws, or is still pending after
+  `networkTimeoutMs` (default 4,000 ms, `false` disables it), it serves the cached copy, or
+  the fallback of a navigation. A late response still updates the cache, and a late failure
+  goes to `onRevalidateError`. With nothing cached it waits for the network or rethrows its error.
 - `stale-while-revalidate` returns the cached response and refreshes in the background. On a
   miss it awaits the network. A background failure goes to `onRevalidateError`.
 
@@ -230,6 +267,22 @@ await cleanupCaches({
 a cache as deleted only when `CacheStorage.delete` resolves to `true`. A list, predicate, or delete
 failure rejects the operation. Some deletes may already have completed when another delete rejects,
 so retry cleanup before completing logout or an identity switch.
+
+### Delete what an earlier worker stored
+
+Up to 0.51.4 the worker stored navigations and API answers under their full address, so sign-in codes,
+invitation codes and private answers can lie in the caches of your users. The new worker no longer
+serves an old page entry, but it does not delete one, and `cleanupCaches` deletes whole caches by name.
+So change every cache name that `putCache` writes to, and delete the old names in the `activate`
+handler above. With the snippets on this page that means `app-static-v2`, `app-shell-v2` and
+
+```js
+const CURRENT_CACHES = ['app-static-v2', 'app-shell-v2'];
+// in cleanupCaches:
+shouldDelete: (name) => name.startsWith('app-') && !CURRENT_CACHES.includes(name),
+```
+
+A cache that keeps its name keeps its old entries.
 
 ## What this package does not do
 

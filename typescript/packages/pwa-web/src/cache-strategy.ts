@@ -1,4 +1,6 @@
 export const CACHE_STRATEGIES = {
+  /** The worker does not answer the request, so the browser sends it itself. */
+  browser: 'browser',
   cacheFirst: 'cache-first',
   networkFirst: 'network-first',
   networkOnly: 'network-only',
@@ -17,9 +19,22 @@ export interface CacheStrategyRequest {
 
 export interface CacheStrategyOptions {
   readonly appOrigin: string;
+  /** Other origins whose requests the worker answers. The browser sends all others itself. */
+  readonly cachedOrigins?: readonly string[];
+  /**
+   * Exact paths of `appOrigin` that are network-first and stored for offline use, also when the
+   * answer says `no-store` or `private`. An address with a query or a fragment never matches.
+   */
+  readonly storedPaths?: readonly string[];
   readonly apiPathPrefixes?: readonly string[];
   readonly neverCachedPathPrefixes?: readonly string[];
+  /** The stored page that a navigation gets when the network fails. */
   readonly navigationFallback?: string;
+  /**
+   * The stored page that a navigation gets when the network has not answered within
+   * `networkTimeoutMs`. Without it, or when it is not stored, the navigation waits.
+   */
+  readonly navigationTimeoutFallback?: string;
   readonly staticPathPrefixes?: readonly string[];
   readonly staticDestinations?: readonly string[];
   readonly staticExtensions?: readonly string[];
@@ -28,9 +43,17 @@ export interface CacheStrategyOptions {
   readonly defaultStrategy?: CacheStrategy;
 }
 
+/**
+ * Whether the cache may hold an entry under the address of the request. `none` neither reads nor
+ * writes one, and `named` stores also an answer whose `Cache-Control` forbids it.
+ */
+export type CacheEntry = 'none' | 'if-allowed' | 'named';
+
 export interface CacheStrategyDecision {
   readonly strategy: CacheStrategy;
+  readonly entry: CacheEntry;
   readonly navigationFallback?: string;
+  readonly navigationTimeoutFallback?: string;
 }
 
 /** Browser session routes: never cached, whatever the options say. */
@@ -114,7 +137,7 @@ function isStaticAsset(
   );
 }
 
-export function isGetRequest(request: CacheStrategyRequest): boolean {
+function isGetRequest(request: CacheStrategyRequest): boolean {
   return (request.method ?? 'GET').toUpperCase() === 'GET';
 }
 
@@ -130,45 +153,98 @@ function isNeverCached(
   );
 }
 
+const LEFT_TO_BROWSER: CacheStrategyDecision = {
+  strategy: CACHE_STRATEGIES.browser,
+  entry: 'none',
+};
+
+const NETWORK_ONLY: CacheStrategyDecision = {
+  strategy: CACHE_STRATEGIES.networkOnly,
+  entry: 'none',
+};
+
+function storesAnswers(strategy: CacheStrategy): boolean {
+  return strategy !== CACHE_STRATEGIES.browser && strategy !== CACHE_STRATEGIES.networkOnly;
+}
+
+function decideRead(url: URL, strategy: CacheStrategy): CacheStrategyDecision {
+  if (url.search !== '' && storesAnswers(strategy)) {
+    return LEFT_TO_BROWSER;
+  }
+  return { strategy, entry: 'if-allowed' };
+}
+
+function isStoredPath(url: URL, storedPaths: readonly string[]): boolean {
+  return url.search === '' && url.hash === '' && storedPaths.includes(url.pathname);
+}
+
+type NavigationFallbacks = Pick<
+  CacheStrategyOptions,
+  'navigationFallback' | 'navigationTimeoutFallback'
+>;
+
+function navigationFallbacks(options: CacheStrategyOptions): NavigationFallbacks {
+  const { navigationFallback, navigationTimeoutFallback } = options;
+  return {
+    ...(navigationFallback === undefined ? {} : { navigationFallback }),
+    ...(navigationTimeoutFallback === undefined ? {} : { navigationTimeoutFallback }),
+  };
+}
+
+function isNamedOrigin(url: URL, origins: readonly string[]): boolean {
+  return origins.some((origin) => new URL(origin).origin === url.origin);
+}
+
+/** Decides for a GET request to the app or to a named origin that no rule keeps from the cache. */
+function decideCacheable(
+  request: CacheStrategyRequest,
+  url: URL,
+  sameOrigin: boolean,
+  options: CacheStrategyOptions,
+): CacheStrategyDecision {
+  const isApi = matchesAnyPathPrefix(
+    url.pathname,
+    options.apiPathPrefixes ?? DEFAULT_API_PATH_PREFIXES,
+  );
+  const isPage = request.mode === 'navigate';
+  const fallbacks = isPage && sameOrigin && !isApi ? navigationFallbacks(options) : {};
+
+  if (sameOrigin && isStoredPath(url, options.storedPaths ?? [])) {
+    return { strategy: CACHE_STRATEGIES.networkFirst, entry: 'named', ...fallbacks };
+  }
+  if (isPage) {
+    return Object.keys(fallbacks).length === 0
+      ? LEFT_TO_BROWSER
+      : { strategy: CACHE_STRATEGIES.networkFirst, entry: 'none', ...fallbacks };
+  }
+  if (isApi) {
+    return decideRead(url, options.apiStrategy ?? CACHE_STRATEGIES.browser);
+  }
+  if (isStaticAsset(request, url.pathname, options)) {
+    return {
+      strategy: options.staticStrategy ?? CACHE_STRATEGIES.cacheFirst,
+      entry: 'if-allowed',
+    };
+  }
+  return decideRead(url, options.defaultStrategy ?? CACHE_STRATEGIES.browser);
+}
+
 export function decideCacheStrategyDecision(
   request: CacheStrategyRequest,
   options: CacheStrategyOptions,
 ): CacheStrategyDecision {
-  const {
-    appOrigin,
-    apiPathPrefixes = DEFAULT_API_PATH_PREFIXES,
-    navigationFallback,
-    neverCachedPathPrefixes = [],
-    apiStrategy = CACHE_STRATEGIES.networkFirst,
-    staticStrategy = CACHE_STRATEGIES.cacheFirst,
-    defaultStrategy = CACHE_STRATEGIES.networkFirst,
-  } = options;
+  const { cachedOrigins = [], neverCachedPathPrefixes = [] } = options;
+  const appOrigin = new URL(options.appOrigin).origin;
+  const url = new URL(request.url, appOrigin);
+  const sameOrigin = url.origin === appOrigin;
 
-  const parsed = new URL(request.url, appOrigin);
-  const { pathname } = parsed;
-  const sameOrigin = parsed.origin === appOrigin;
-
-  if (isNeverCached(request, pathname, neverCachedPathPrefixes)) {
-    return { strategy: CACHE_STRATEGIES.networkOnly };
+  if (!isGetRequest(request) || !(sameOrigin || isNamedOrigin(url, cachedOrigins))) {
+    return LEFT_TO_BROWSER;
   }
-
-  if (!isGetRequest(request)) {
-    return { strategy: CACHE_STRATEGIES.networkOnly };
+  if (isNeverCached(request, url.pathname, neverCachedPathPrefixes)) {
+    return NETWORK_ONLY;
   }
-
-  if (matchesAnyPathPrefix(pathname, apiPathPrefixes)) {
-    return { strategy: apiStrategy };
-  }
-
-  if (request.mode === 'navigate') {
-    if (navigationFallback !== undefined && sameOrigin) {
-      return { strategy: defaultStrategy, navigationFallback };
-    }
-    return { strategy: defaultStrategy };
-  }
-
-  const staticAsset = isStaticAsset(request, pathname, options);
-  return { strategy: sameOrigin && staticAsset ? staticStrategy : defaultStrategy };
+  return decideCacheable(request, url, sameOrigin, options);
 }
 
 export function decideCacheStrategy(

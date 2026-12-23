@@ -617,6 +617,35 @@ After the bump, run the steps that release branches often miss before you start 
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
 
+68. Apps with a service worker that uses `@baukit/pwa-web`: earlier workers stored every page, and every API answer
+    to a request without `Authorization`, under its full address. So sign-in codes, invitation codes and private
+    answers may lie in the browsers of your users now. The new worker stores none of them, but it does not delete the
+    old entries.
+    - Change every cache name that your `putCache` writes to, and delete the old names in the `activate` handler with
+      `cleanupCaches`. It deletes whole caches by name, so a cache that keeps its name keeps its entries. Install the
+      app shell into the new cache.
+    - Build the worker copy again with `build:sw`.
+    - Name the runtime configuration that the app needs to start offline: `storedPaths: ['/runtime-config.json']`, or
+      `/runtime-config.js` if you serve that. The web image sends it with `no-store`, so without this line the app no
+      longer starts offline. Remove the same path from `neverCachedPathPrefixes`, which comes first.
+    - Remove checks of `Cache-Control` from your own `putCache` and `isCacheable`. The listener makes them before it
+      calls either, and a check of your own would refuse the paths in `storedPaths`.
+    - Set `navigationFallback` if the app opens offline, and store that page in the `install` handler. A visit no
+      longer refreshes it. A new version of `sw.js` does, or `'/'` in both fallbacks and in `storedPaths`.
+    - A single-page app sets both `navigationFallback` and `navigationTimeoutFallback` to its start page. The first
+      one is for a failed network, the second for a network that has not answered after `networkTimeoutMs`. Without the
+      second, every page waits without a limit on a slow network, because its address is no longer stored. If your
+      fallback is an offline notice, leave the second out, so that nobody who is online sees the notice.
+    - Put pages that a server answers with its own content under `neverCachedPathPrefixes`. They get no fallback.
+    - Requests to other origins, API reads and other reads go to the browser. To store them, name the origin in
+      `cachedOrigins`, or set `apiStrategy` or `defaultStrategy`. `defaultStrategy` no longer applies to pages.
+      An answer with `no-store` or `private` is not stored then either, and `baukit-http` sends both by default.
+    - The listener reads `response.headers`. Add `headers: new Headers()` to the answers in your worker tests.
+      `decideCacheStrategy` returns `browser` for a method other than GET and for an origin that is not named.
+
+    To check it, open an address with `?code=test` in a build with the worker, and look at Cache Storage in the
+    developer tools. No entry may have that address.
+
 ## Upgrading to 0.51.4
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that

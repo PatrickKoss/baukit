@@ -43,15 +43,21 @@ assert.equal(
   'cache-first',
 );
 
+const origin = 'https://app.example.test';
 const cache = new Map([['/offline.html', { body: 'offline' }]]);
+let network = () => Promise.reject(new Error('offline'));
 const listener = pwa.createFetchListener({
-  appOrigin: 'https://app.example.test',
+  appOrigin: origin,
+  storedPaths: ['/runtime-config.json'],
   navigationFallback: '/offline.html',
   ports: {
-    fetch: () => Promise.reject(new Error('offline')),
+    fetch: () => network(),
     matchCache: (request) =>
       Promise.resolve(cache.get(typeof request === 'string' ? request : request.url)),
-    putCache: () => Promise.resolve(),
+    putCache: (_strategy, request, response) => {
+      cache.set(request.url, response);
+      return Promise.resolve();
+    },
     isCacheable: () => true,
     cloneResponse: (response) => response,
   },
@@ -73,6 +79,23 @@ assert.equal(
   responseTo({ url: 'https://app.example.test/csp-reports', method: 'POST' }),
   undefined,
   'the worker must leave a POST to the browser',
+);
+
+const noStore = { body: 'network', headers: new Headers({ 'Cache-Control': 'no-store' }) };
+network = () => Promise.resolve(noStore);
+for (const request of [
+  { url: `${origin}/callback?code=secret`, mode: 'navigate' },
+  { url: `${origin}/invite/secret`, mode: 'navigate' },
+  { url: `${origin}/icon.png` },
+  { url: `${origin}/runtime-config.json` },
+]) {
+  assert.deepEqual(await responseTo(request), noStore);
+}
+assert.equal(responseTo({ url: 'https://api.example.test/api/v1/plans' }), undefined);
+assert.deepEqual(
+  [...cache.keys()],
+  ['/offline.html', `${origin}/runtime-config.json`],
+  'the worker may store only the path that the app lists',
 );
 
 const cacheNames = [

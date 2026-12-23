@@ -1,11 +1,12 @@
 import {
   CACHE_STRATEGIES,
   decideCacheStrategyDecision,
-  isGetRequest,
   type CacheStrategy,
+  type CacheStrategyDecision,
   type CacheStrategyOptions,
   type CacheStrategyRequest,
 } from './cache-strategy.js';
+import { mayStore, type FetchLikeResponse } from './response-storage.js';
 import { createWriteOrder } from './write-order.js';
 
 export interface FetchLikeRequest extends CacheStrategyRequest {
@@ -18,7 +19,10 @@ export interface FetchLikeEvent<TRequest extends FetchLikeRequest, TResponse> {
   respondWith(response: Promise<TResponse>): void;
 }
 
-export interface FetchListenerPorts<TRequest extends FetchLikeRequest, TResponse> {
+export interface FetchListenerPorts<
+  TRequest extends FetchLikeRequest,
+  TResponse extends FetchLikeResponse,
+> {
   readonly fetch: (request: TRequest, init?: { readonly cache?: 'no-store' }) => Promise<TResponse>;
   readonly matchCache: (request: TRequest | string) => Promise<TResponse | undefined>;
   readonly putCache: (
@@ -26,20 +30,22 @@ export interface FetchListenerPorts<TRequest extends FetchLikeRequest, TResponse
     request: TRequest,
     response: TResponse,
   ) => Promise<void>;
+  /** Can only refuse more answers. The listener has already refused those that must not be kept. */
   readonly isCacheable: (response: TResponse) => boolean;
   readonly cloneResponse: (response: TResponse) => TResponse;
 }
 
 export interface FetchListenerOptions<
   TRequest extends FetchLikeRequest,
-  TResponse,
+  TResponse extends FetchLikeResponse,
 > extends CacheStrategyOptions {
   readonly ports: FetchListenerPorts<TRequest, TResponse>;
   /** Gets the failures that the page does not see: a background refresh or a cache write. */
   readonly onRevalidateError?: (error: unknown) => void;
   /**
-   * How long network-first waits before serving a cached copy, in milliseconds. The late response
-   * still updates the cache. Defaults to 4,000; `false` waits for the network.
+   * How long network-first waits before serving a cached copy, or `navigationTimeoutFallback`
+   * for a navigation, in milliseconds. The late response still updates the cache. Defaults to 4,000; `false` waits for
+   * the network.
    */
   readonly networkTimeoutMs?: number | false;
 }
@@ -80,83 +86,86 @@ async function raceTimeout<T>(
 
 type ReportError = (error: unknown) => void;
 
-type FetchAndStore<TRequest, TResponse> = (
-  strategy: CacheStrategy,
-  request: TRequest,
-) => Promise<TResponse>;
+interface CacheAccess<TResponse> {
+  /** The entry under the address of the request, when the decision allows one. */
+  readonly ownEntry: () => Promise<TResponse | undefined>;
+  readonly entryAfterFailure: () => Promise<TResponse | undefined>;
+  readonly entryAfterTimeout: () => Promise<TResponse | undefined>;
+  /** Returns the network response also when the cache refuses it, for example because it is full. */
+  readonly fetchAndStore: () => Promise<TResponse>;
+}
 
-/** Returns the network response also when the cache refuses it, for example because it is full. */
-function createFetchAndStore<TRequest extends FetchLikeRequest, TResponse>(
+function createCacheAccess<TRequest extends FetchLikeRequest, TResponse extends FetchLikeResponse>(
   ports: FetchListenerPorts<TRequest, TResponse>,
   reportError: ReportError,
-): FetchAndStore<TRequest, TResponse> {
+): (request: TRequest, decision: CacheStrategyDecision) => CacheAccess<TResponse> {
   const startTurn = createWriteOrder();
-  return async (strategy, request) => {
-    const turn = startTurn(`${strategy} ${request.url}`);
-    try {
-      const response = await ports.fetch(request);
-      if (ports.isCacheable(response)) {
-        await turn
-          .write(async () => ports.putCache(strategy, request, ports.cloneResponse(response)))
-          .catch(reportError);
+  return (request, decision) => {
+    const { strategy, entry } = decision;
+    const ownEntry = async (): Promise<TResponse | undefined> =>
+      entry === 'none' ? undefined : ports.matchCache(request);
+    const ownEntryOr = async (page: string | undefined): Promise<TResponse | undefined> =>
+      (await ownEntry()) ?? (page === undefined ? undefined : ports.matchCache(page));
+    const fetchAndStore = async (): Promise<TResponse> => {
+      const turn = startTurn(`${strategy} ${request.url}`);
+      try {
+        const response = await ports.fetch(request);
+        if (mayStore(response, entry) && ports.isCacheable(response)) {
+          await turn
+            .write(async () => ports.putCache(strategy, request, ports.cloneResponse(response)))
+            .catch(reportError);
+        }
+        return response;
+      } finally {
+        turn.end();
       }
-      return response;
-    } finally {
-      turn.end();
-    }
+    };
+    return {
+      ownEntry,
+      entryAfterFailure: () => ownEntryOr(decision.navigationFallback),
+      entryAfterTimeout: () => ownEntryOr(decision.navigationTimeoutFallback),
+      fetchAndStore,
+    };
   };
 }
 
-async function cacheFirst<TRequest extends FetchLikeRequest, TResponse>(
-  request: TRequest,
-  ports: FetchListenerPorts<TRequest, TResponse>,
-  fetchAndStore: FetchAndStore<TRequest, TResponse>,
-): Promise<TResponse> {
-  const cached = await ports.matchCache(request);
-  return cached ?? fetchAndStore(CACHE_STRATEGIES.cacheFirst, request);
+async function cacheFirst<TResponse>(cache: CacheAccess<TResponse>): Promise<TResponse> {
+  return (await cache.ownEntry()) ?? cache.fetchAndStore();
 }
 
-interface NetworkFirstOptions<TRequest, TResponse> {
-  readonly timeoutMs: number | null;
-  readonly fetchAndStore: FetchAndStore<TRequest, TResponse>;
-  readonly reportError: ReportError;
-}
-
-async function networkFirst<TRequest extends FetchLikeRequest, TResponse>(
-  request: TRequest,
-  ports: FetchListenerPorts<TRequest, TResponse>,
-  options: NetworkFirstOptions<TRequest, TResponse>,
+async function networkFirst<TResponse>(
+  cache: CacheAccess<TResponse>,
+  timeoutMs: number | null,
+  reportError: ReportError,
 ): Promise<TResponse> {
-  const network = options.fetchAndStore(CACHE_STRATEGIES.networkFirst, request);
+  const network = cache.fetchAndStore();
   let first: TResponse | typeof NETWORK_TIMEOUT;
   try {
-    first = await raceTimeout(network, options.timeoutMs);
+    first = await raceTimeout(network, timeoutMs);
   } catch (error) {
-    const cached = await ports.matchCache(request);
-    if (cached !== undefined) {
-      return cached;
+    const copy = await cache.entryAfterFailure();
+    if (copy !== undefined) {
+      return copy;
     }
     throw error;
   }
   if (first !== NETWORK_TIMEOUT) {
     return first;
   }
-  const cached = await ports.matchCache(request);
-  if (cached === undefined) {
+  const copy = await cache.entryAfterTimeout();
+  if (copy === undefined) {
     return network;
   }
-  network.catch(options.reportError);
-  return cached;
+  network.catch(reportError);
+  return copy;
 }
 
-async function staleWhileRevalidate<TRequest extends FetchLikeRequest, TResponse>(
-  request: TRequest,
-  ports: FetchListenerPorts<TRequest, TResponse>,
-  fetchAndStore: FetchAndStore<TRequest, TResponse>,
+async function staleWhileRevalidate<TResponse>(
+  cache: CacheAccess<TResponse>,
   reportError: ReportError,
 ): Promise<TResponse> {
-  const cached = await ports.matchCache(request);
-  const revalidate = fetchAndStore(CACHE_STRATEGIES.staleWhileRevalidate, request);
+  const cached = await cache.ownEntry();
+  const revalidate = cache.fetchAndStore();
 
   if (cached === undefined) {
     return revalidate;
@@ -166,55 +175,42 @@ async function staleWhileRevalidate<TRequest extends FetchLikeRequest, TResponse
   return cached;
 }
 
-function createResponder<TRequest extends FetchLikeRequest, TResponse>(
+/**
+ * Returns the `fetch` event listener of a service worker. It answers GET requests to the app and to
+ * `cachedOrigins`, and leaves every request with the strategy `browser` alone. A body fetched again
+ * can lose its content type, so that includes every other method.
+ */
+export function createFetchListener<
+  TRequest extends FetchLikeRequest,
+  TResponse extends FetchLikeResponse,
+>(
   options: FetchListenerOptions<TRequest, TResponse>,
-): (request: TRequest) => Promise<TResponse> {
+): (event: FetchLikeEvent<TRequest, TResponse>) => void {
   const { ports, onRevalidateError, networkTimeoutMs, ...strategyOptions } = options;
+  const timeoutMs = normalizeNetworkTimeout(networkTimeoutMs);
   const reportError: ReportError = (error) => {
     onRevalidateError?.(error);
   };
-  const fetchAndStore = createFetchAndStore(ports, reportError);
-  const networkFirstOptions: NetworkFirstOptions<TRequest, TResponse> = {
-    timeoutMs: normalizeNetworkTimeout(networkTimeoutMs),
-    fetchAndStore,
-    reportError,
-  };
+  const cacheFor = createCacheAccess(ports, reportError);
 
-  return async (request) => {
-    const { strategy, navigationFallback } = decideCacheStrategyDecision(request, strategyOptions);
-    try {
-      switch (strategy) {
-        case CACHE_STRATEGIES.networkOnly:
-          return await ports.fetch(request, { cache: 'no-store' });
-        case CACHE_STRATEGIES.cacheFirst:
-          return await cacheFirst(request, ports, fetchAndStore);
-        case CACHE_STRATEGIES.staleWhileRevalidate:
-          return await staleWhileRevalidate(request, ports, fetchAndStore, reportError);
-        case CACHE_STRATEGIES.networkFirst:
-          return await networkFirst(request, ports, networkFirstOptions);
-      }
-    } catch (error) {
-      if (navigationFallback !== undefined) {
-        const fallback = await ports.matchCache(navigationFallback);
-        if (fallback !== undefined) {
-          return fallback;
-        }
-      }
-      throw error;
-    }
-  };
-}
-
-/**
- * Returns the `fetch` event listener of a service worker. It answers GET requests and leaves every
- * other method to the browser, because a body fetched again can lose its content type.
- */
-export function createFetchListener<TRequest extends FetchLikeRequest, TResponse>(
-  options: FetchListenerOptions<TRequest, TResponse>,
-): (event: FetchLikeEvent<TRequest, TResponse>) => void {
-  const respond = createResponder(options);
   return (event) => {
-    if (!isGetRequest(event.request)) return;
-    event.respondWith(respond(event.request));
+    const { request } = event;
+    const decision = decideCacheStrategyDecision(request, strategyOptions);
+    switch (decision.strategy) {
+      case CACHE_STRATEGIES.browser:
+        return;
+      case CACHE_STRATEGIES.networkOnly:
+        event.respondWith(ports.fetch(request, { cache: 'no-store' }));
+        return;
+      case CACHE_STRATEGIES.cacheFirst:
+        event.respondWith(cacheFirst(cacheFor(request, decision)));
+        return;
+      case CACHE_STRATEGIES.staleWhileRevalidate:
+        event.respondWith(staleWhileRevalidate(cacheFor(request, decision), reportError));
+        return;
+      case CACHE_STRATEGIES.networkFirst:
+        event.respondWith(networkFirst(cacheFor(request, decision), timeoutMs, reportError));
+        return;
+    }
   };
 }
