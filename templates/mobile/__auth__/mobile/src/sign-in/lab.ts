@@ -47,7 +47,7 @@ function browserClient(): SignInClient {
   return browserSignInClient(
     () =>
       new BrowserSessionClient({
-        apiBaseUrl: apiBaseUrl || window.location.origin,
+        apiBaseUrl,
         issuer,
         clientId: `${PRODUCT_NAME}-web`,
         redirectUri: `${window.location.origin}/`,
