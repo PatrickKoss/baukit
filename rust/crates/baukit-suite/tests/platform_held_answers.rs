@@ -299,6 +299,29 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
         assert_eq!(self.cache.get(subject, product_id, 0).await?, None);
         self.a_held_summary_does_not_undo_a_suspension().await
     }
+
+    /// The held answer is the row itself or the same plan with less time left.
+    async fn a_held_repeat_does_not_shorten_a_paid_row(&self) -> TestResult {
+        let paid = |revision, valid_until| EntitlementSnapshot {
+            subject: "suite|person".into(),
+            product_id: PRODUCT.into(),
+            tier: "business".into(),
+            features: vec![FEATURE.into()],
+            revision,
+            valid_until,
+            grace_until: Some(valid_until + 60),
+        };
+        let (before, row) = (paid(4, START), paid(5, START + 600));
+        self.cache.store(&row).await?;
+        for seen in [None, Some(&before), Some(&row)] {
+            for held in [row.clone(), paid(5, START + 300)] {
+                self.cache.store_after(seen, &held).await?;
+                let stored = self.cache.retained(&row.subject, PRODUCT).await?;
+                assert_eq!(stored.as_ref(), Some(&row), "{seen:?} then {held:?}");
+            }
+        }
+        Ok(())
+    }
 }
 
 macro_rules! in_both_caches {
@@ -336,6 +359,7 @@ in_both_caches!(
     a_hub_that_stays_behind_the_event_gives_no_grant,
     a_summary_replaces_a_contested_row,
     a_suspension_replaces_a_contested_row,
+    a_held_repeat_does_not_shorten_a_paid_row,
 );
 
 /// The statements of the release before `require_revision`, for a product that goes back to it.
