@@ -3771,12 +3771,16 @@ fn move_keycloak_tools_and_migrations(root: &Path) -> anyhow::Result<()> {
 }
 
 fn rewrite_moved_paths(root: &Path, roles: &[&str]) -> anyhow::Result<()> {
+    const CHECKOUT: &str = "{baukit checkout}";
+    let checkout = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))?;
+    let checkout = checkout.to_str().expect("the checkout path is UTF-8");
     for (relative, contents) in read_tree(root)? {
         let Ok(source) = String::from_utf8(contents) else {
             continue;
         };
         let path = root.join(relative);
         let mut source = source
+            .replace(checkout, CHECKOUT)
             .replace("/(auth)/sign-in", "/(auth)/login")
             .replace("../../migrations", "../../../database/schema")
             .replace("backend/migrations", "database/schema")
@@ -3821,7 +3825,7 @@ fn rewrite_moved_paths(root: &Path, roles: &[&str]) -> anyhow::Result<()> {
         for role in roles {
             source = source.replace(&format!("layout-product-{role}"), &format!("sl-{role}"));
         }
-        fs::write(path, source)?;
+        fs::write(path, source.replace(CHECKOUT, checkout))?;
     }
     Ok(())
 }
