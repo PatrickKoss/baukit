@@ -239,6 +239,12 @@ that has that weight. This holds for every text of the app: next to a family tha
 `expo-font` loaded from a single static file, Android draws a `fontWeight` of 600 or
 more and `fontStyle: 'italic'` in Roboto.
 
+Don't set a fixed `lineHeight` on a text in such a font. Android 14 and newer enlarge the letters
+more than the line, and some fonts then lose the lower part of g, j and p. Spread
+`lineHeightStyle(21)` from `@baukit/navigation/native` into the style instead. With an
+enlarged font size on Android the text then gets the line height of its font. Everywhere else
+the value stays.
+
 The package's browser suite checks Chromium and WebKit at 320, 1023 and 1024
 pixels and heights 568 and 720. Keep product checks for actual primary actions,
 scroll containers, console messages and screen-reader behavior.

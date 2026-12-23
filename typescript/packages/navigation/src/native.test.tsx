@@ -1055,6 +1055,41 @@ it.each([1, 1.3, 2])('reserves compact navigation space at font scale %s', async
   jest.restoreAllMocks();
 });
 
+it.each([
+  { os: 'android', fontScale: 1, lineHeight: 17, includeFontPadding: undefined },
+  { os: 'android', fontScale: 1.3, lineHeight: undefined, includeFontPadding: false },
+  { os: 'android', fontScale: 2, lineHeight: undefined, includeFontPadding: false },
+  { os: 'ios', fontScale: 2, lineHeight: 17, includeFontPadding: undefined },
+] as const)(
+  'gives labels on $os at font scale $fontScale the line height $lineHeight',
+  async ({ os, fontScale, lineHeight, includeFontPadding }) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(nativeModules.PixelRatio, 'getFontScale').mockReturnValue(fontScale);
+    const typography = { fontFamily: 'ProductSans', barFontSize: 11.5, lineHeight: 17 };
+    const navigation = (width: number) => (
+      <AppNavigation
+        {...labels}
+        items={items}
+        width={width}
+        pathname="/"
+        theme={{ ...theme, typography }}
+        onNavigate={jest.fn()}
+        profile={{ label: 'Account', subtitle: 'Ada, synced', initials: 'AD', href: '/profile' }}
+      />
+    );
+    const { rerender } = await render(navigation(600));
+    expect(screen.getByText('Home')).toHaveStyle({
+      fontSize: 11.5,
+      lineHeight,
+      includeFontPadding,
+    });
+    await rerender(navigation(1024));
+    for (const label of ['Home', 'Ada, synced']) {
+      expect(screen.getByText(label)).toHaveStyle({ lineHeight, includeFontPadding });
+    }
+  },
+);
+
 it.each([600, 1024])(
   'enters a visible parent when its active child is hidden at width %s',
   async (width) => {

@@ -303,7 +303,9 @@ Native `NavigationTheme.typography` can set `fontFamily`, `activeFontFamily`, `f
 and `letterSpacing`. Selected entries use `activeFontFamily` when set and `fontFamily`
 otherwise. Set it when the font ships one file per weight, such as
 `IBMPlexSans_600SemiBold` from Expo Google Fonts, so Android renders a real
-semibold. Sizes and line height use React Native units. Omitted fields
+semibold. Sizes and line height use React Native units. On Android
+with an enlarged font size, labels use the line height of their font and ignore
+`lineHeight`, because a small value would cut the lower part of g, j and p. Omitted fields
 keep the default sizes and weights. The selected entry has weight 700 in the system
 font. In a font family of the app it has `fontWeight`, or 400 without one, unless you
 set `activeFontWeight`. A family that `expo-font` loads from a single static file
