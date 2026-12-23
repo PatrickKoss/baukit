@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from 'react';
 import type { PersistenceSession } from '@baukit/data-contracts/react';
+import { NetworkError } from '@baukit/api-runtime';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ProductAuth } from './auth';
 
@@ -15,6 +16,14 @@ const mockAppShell = jest.fn(
 jest.mock('./auth', () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
   useAuth: () => mockAuth,
+}));
+const mockStorage = new Map<string, string>();
+jest.mock('./auth-storage', () => ({
+  authStorage: {
+    get: (key: string) => Promise.resolve(mockStorage.get(key) ?? null),
+    set: (key: string, value: string) => Promise.resolve(void mockStorage.set(key, value)),
+    delete: (key: string) => Promise.resolve(void mockStorage.delete(key)),
+  },
 }));
 jest.mock('./api', () => ({ currentUser: jest.fn(), telemetry: { captureError: jest.fn() } }));
 jest.mock('./local-data', () => ({
@@ -50,6 +59,7 @@ import { currentUser, type CurrentUser } from './api';
 import { initializeI18n } from './localization/i18n';
 
 beforeEach(() => {
+  mockStorage.clear();
   mockAuth = {
     providerLabel: 'local Keycloak',
     accessToken: 'token',
@@ -84,6 +94,33 @@ it('waits for the server profile before selecting local data and preferences', a
   expect(mockAppShell).toHaveBeenLastCalledWith(
     expect.objectContaining({ preferenceSubjectId: 'server-profile' }),
   );
+});
+
+it('opens the local data of a signed-in person on a start without network', async () => {
+  await initializeI18n('en');
+  jest.mocked(currentUser).mockResolvedValueOnce({ id: 'profile', subject: 'same-subject' });
+  const online = await render(<RootLayout />);
+  await waitFor(() => {
+    expect(mockProvider).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profileId: 'profile' }),
+    );
+  });
+  await online.unmount();
+
+  jest
+    .mocked(currentUser)
+    .mockRejectedValueOnce(new NetworkError('offline', 'request', undefined));
+  await render(<RootLayout />);
+
+  await waitFor(() => {
+    expect(mockProvider).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profileId: 'profile' }),
+    );
+  });
+  expect(mockAppShell).toHaveBeenLastCalledWith(
+    expect.objectContaining({ preferenceSubjectId: 'profile' }),
+  );
+  expect(mockConsent).toHaveBeenLastCalledWith(true, undefined, true);
 });
 
 it('says that the account did not load and loads it again on request', async () => {
