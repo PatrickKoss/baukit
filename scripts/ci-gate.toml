@@ -221,7 +221,8 @@ release_run_only = ["platform-e2e-nodes"]
 full = 30
 affected = 15
 
-# mutants and ts-mutants, build included, until a full run has stored a timing.
+# mutants and ts-mutants, until a full run has stored a timing. mutants builds the unmutated tests
+# before the budget starts, for up to `build` seconds (default 900).
 [quality.mutants_budget_seconds]
 first_run = 300
 later = 60
@@ -395,10 +396,12 @@ migrations = 30
 "scripts/template_duplicates.py" = ["template-duplicates"]
 "cli/**" = ["cli", "fixtures", "native-android", "mutants", "model-traces"]
 "templates/**" = ["cli", "fixtures", "native-android"]
-# scripts/mutants.py imports the first two, and its tests run the third.
+# scripts/mutants.py and its tests use these.
 "templates/backend/scripts/caught_mutants.py" = ["mutants"]
 "templates/backend/scripts/shared_postgres.py" = ["mutants"]
 "templates/backend/scripts/mutants_cargo.py" = ["mutants"]
+"templates/backend/scripts/mutants_build.py" = ["mutants"]
+"templates/backend/scripts/mutants_progress.py" = ["mutants"]
 "scripts/keycloak-browser.sh" = ["keycloak-browser"]
 "scripts/keycloak-second-tab.sh" = ["keycloak-browser"]
 "scripts/ts-browser.sh" = ["ts-browser"]
