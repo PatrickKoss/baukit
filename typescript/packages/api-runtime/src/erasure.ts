@@ -42,6 +42,7 @@ export interface ProfileErasureClientOptions {
   readonly account: string;
   /** Durable storage, separate from tokens so a lost response survives a reload. */
   readonly storage: IdempotencyKeyStorage;
+  /** Defaults to `crypto.randomUUID`. On React Native pass `randomUUID` from `expo-crypto`. */
   readonly keyFactory?: () => string;
 }
 

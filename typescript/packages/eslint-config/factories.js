@@ -106,6 +106,7 @@ const deviceRules = (files = ['**/*.{ts,tsx}']) => ({
   files,
   ignores: [...productionFiles.ignores, '**/*.web.{ts,tsx}'],
   rules: {
+    'baukit/no-missing-device-crypto': 'error',
     'baukit/no-missing-hermes-api': 'error',
     'baukit/secure-store-key': 'error',
   },

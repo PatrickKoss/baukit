@@ -640,6 +640,12 @@ After the bump, run the steps that release branches often miss before you start 
       reason that someone reads in a variable of your own.
     - A repository with packages that its mobile app loads: name them in `deviceFiles` of the factory `library`, and
       fix what the lint rules then report.
+70. Mobile apps: fix the findings of `baukit/no-missing-device-crypto`. React Native has no global `crypto`, so
+    `crypto.randomUUID()` and `v4()` or `v7()` of `uuid` throw on a device. Use `randomUUID` from `expo-crypto`.
+    - Pass `keyFactory: randomUUID` from `expo-crypto` to every `createIdempotencyKeyStore` and
+      `createProfileErasureClient`, and `uuidFactory` to analytics. Without it each one throws on a device.
+    - Copy `mobile/src/test/native-runtime.ts`. It removes the global `crypto` in Jest, so a test fails where the
+      device would. A test that needs hashes gets them from its mock of `expo-crypto`.
 
 ## Upgrading to 0.51.4
 

@@ -27,6 +27,7 @@
 - A lost response is retried with its key also when storage dropped the write of the key, as a full `sessionStorage` does.
 - `poll`, `erase` and the wait between two status reads of the profile erasure client work with a signal on a phone. Before, `poll(id, { signal })` threw a `TypeError` before it sent a request, because React Native has no `signal.throwIfAborted`. An abort now rejects with a `NetworkError` with `aborted: true` on a phone and on the web. Code that checked for the name `AbortError` checks `aborted` instead.
 - An erasure that is aborted before its request is sent, also while the token loads, rejects with that `NetworkError`. Before, it could reject with `AmbiguousProfileErasureError` although the server never saw it.
+- An idempotency key store without `keyFactory` on a runtime without `crypto.randomUUID`, such as React Native, throws an error that names `keyFactory`. Before, it threw a `TypeError`.
 
 ## 0.51.4
 

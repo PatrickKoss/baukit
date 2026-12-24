@@ -4,7 +4,8 @@
 
 ### Added
 
-- `library` takes `deviceFiles`, globs of packages that a mobile app loads. They get `baukit/no-missing-hermes-api` and `baukit/secure-store-key`.
+- `baukit/no-missing-device-crypto` in `mobileApp` reports the global `crypto` without a test for it, and imports of `uuid` that need random bytes. React Native has no global `crypto`, so both throw on a device and pass in Jest. Use `expo-crypto`.
+- `library` takes `deviceFiles`, globs of packages that a mobile app loads. They get `baukit/no-missing-hermes-api`, `baukit/no-missing-device-crypto` and `baukit/secure-store-key`.
 
 ## 0.51.4
 

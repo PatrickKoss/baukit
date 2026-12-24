@@ -130,7 +130,7 @@ describe('severity in the app presets', () => {
     assert.equal(await severity('mobileApp', 'no-reloading-link', 'src/App.tsx'), undefined);
   });
 
-  for (const rule of ['no-missing-hermes-api', 'secure-store-key']) {
+  for (const rule of ['no-missing-device-crypto', 'no-missing-hermes-api', 'secure-store-key']) {
     it(`reports ${rule} in code that runs on a device only`, async () => {
       assert.equal(await severity('mobileApp', rule, 'src/App.tsx'), 2);
       assert.equal(await severity('mobileApp', rule, 'src/storage.ts'), 2);
