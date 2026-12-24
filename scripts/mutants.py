@@ -19,7 +19,10 @@ templates/backend/scripts/mutants_build.py. While another checkout uses them, or
 the disk, a gate tests nothing and says so. BAUKIT_MUTANTS_TARGET_DIR and
 BAUKIT_MUTANTS_USE_WORKSPACE_TARGET choose another build directory for one checkout.
 
-`rust-full` and `ts-full` mutate everything and refresh the timing file. The nightly workflow has
+`rust-full` and `ts-full` mutate everything and refresh the timing file. `ts-full --shard K/N` stops
+after STRYKER_SHARD_LIMIT_SECONDS. It then fails, names the packages it did not finish and keeps
+their results so far, and the next run continues with them. `ts-restore` fetches the results of
+earlier nightly runs. The nightly workflow has
 too little time for every Rust mutant, so `rust-full --nightly-job J` runs one of NIGHT_SHARDS
 shards, picked by the date alone: each shard runs once per cycle. Only a shard that tested all its
 mutants stores its timing, per package. `rust-full --shard N` runs one of these shards by hand.
@@ -97,6 +100,7 @@ from mutants_progress import InUse, recorded_process
 from process_runner import run_process, running_process, wait_for_end
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
 from step_count import environment_without_counts, note
+from stryker_results import job_summary, restore, saved_results
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = Path("scripts", "ci-gate.toml")
@@ -129,6 +133,44 @@ SHOWN_LOG_LINES = 30
 TARGET_DIR_VARIABLE = "BAUKIT_MUTANTS_TARGET_DIR"
 WORKSPACE_TARGET_VARIABLE = "BAUKIT_MUTANTS_USE_WORKSPACE_TARGET"
 TIMING = "timing.json"
+SUMMARY_VARIABLE = "GITHUB_STEP_SUMMARY"
+# Ends before the 45 minutes of the nightly job, so the run can still save and say what it left out.
+STRYKER_SHARD_LIMIT_SECONDS = 38 * 60
+# Seconds without earlier results on hosted runners, measured in the slowest of five nights.
+# auth-web and ui-tokens were still running after 2420 and 2560 seconds. A package missing here
+# counts by its source lines.
+STRYKER_SECONDS = {
+    "a11y-core": 847,
+    "analytics-core": 158,
+    "analytics-posthog-native": 36,
+    "analytics-posthog-web": 28,
+    "api-runtime": 1990,
+    "async": 92,
+    "auth-native": 580,
+    "auth-node": 452,
+    "auth-web": 2600,
+    "csp": 124,
+    "data-contracts": 1835,
+    "data-contracts-expo-sqlite": 214,
+    "events": 40,
+    "flags-core": 59,
+    "integrations-client": 64,
+    "localization-core": 98,
+    "notifications-core": 194,
+    "notifications-expo": 9,
+    "preferences-core": 127,
+    "purchases-core": 421,
+    "purchases-revenuecat": 13,
+    "pwa-web": 95,
+    "suite-client": 1132,
+    "sync-client": 415,
+    "telemetry-native": 41,
+    "telemetry-web": 106,
+    "trace-validation": 31,
+    "type-guards": 10,
+    "ui-tokens": 2600,
+}
+STRYKER_SECONDS_PER_LINE = 0.4
 FULL_SHARDS = 2
 NIGHT_JOBS = 12
 NIGHT_SHARDS = 144
@@ -1561,6 +1603,12 @@ def install_stryker() -> None:
     run_process(command, cwd=ROOT / STRYKER_TOOLS, check=True)
 
 
+def environment_without_summary() -> dict[str, str]:
+    """Vitest on GitHub Actions appends a report of each test run, so of each mutant, to the job
+    summary, and GitHub drops a summary over its size limit."""
+    return {name: value for name, value in os.environ.items() if name != SUMMARY_VARIABLE}
+
+
 def run_turbo_mutate(
     packages: list[str], stryker_args: list[str], deadline: float | None = None
 ) -> int | None:
@@ -1572,6 +1620,7 @@ def run_turbo_mutate(
             [*command, "--", *stryker_args],
             interrupt,
             cwd=ROOT / TYPESCRIPT,
+            env=environment_without_summary(),
             start_new_session=True,
         ) as process:
             return wait_until(process, deadline)
@@ -1710,46 +1759,89 @@ def ts_package_lines(package: str) -> int:
     return total
 
 
+def stryker_seconds(package: str) -> float:
+    measured = STRYKER_SECONDS.get(package)
+    return ts_package_lines(package) * STRYKER_SECONDS_PER_LINE if measured is None else measured
+
+
 def shard_ts_packages(packages: list[str], index: int, total: int) -> list[str]:
-    ranked = sorted(packages, key=lambda pkg: (-ts_package_lines(pkg), pkg))
-    bins: list[tuple[int, list[str]]] = [(0, []) for _ in range(total)]
+    weights = {pkg: stryker_seconds(pkg) for pkg in packages}
+    ranked = sorted(packages, key=lambda pkg: (-weights[pkg], pkg))
+    bins: list[tuple[float, list[str]]] = [(0, []) for _ in range(total)]
     for pkg in ranked:
-        weight = ts_package_lines(pkg)
+        weight = weights[pkg]
         slot = min(range(total), key=lambda i: (bins[i][0], i))
         bins[slot] = (bins[slot][0] + weight, [*bins[slot][1], pkg])
     return sorted(bins[index - 1][1])
 
 
+def ts_restore(arguments: argparse.Namespace) -> int:
+    index, total = parse_shard_spec(arguments.shard)
+    packages = shard_ts_packages(mutated_packages(), index, total)
+    restore(ROOT, os.environ["GH_REPO"], index, total, packages)
+    return 0
+
+
+def write_job_summary(title: str, reports: dict[str, dict], untested: dict[str, int]) -> None:
+    path = os.environ.get(SUMMARY_VARIABLE)
+    if not path:
+        return
+    survived = [
+        f"{survivor.path}:{survivor.line}: {survivor.description}"
+        for package, report in reports.items()
+        for survivor in survivor_policy().stryker_survivors(report, f"{PACKAGES / package}")
+    ]
+    with Path(path).open("a", encoding="utf-8") as output:
+        output.write(job_summary(title, reports, untested, survived))
+
+
 def ts_full(arguments: argparse.Namespace) -> int:
     packages = arguments.package or mutated_packages()
+    title = "ts mutants"
+    limit = math.inf
     if arguments.shard:
         index, total = parse_shard_spec(arguments.shard)
         packages = shard_ts_packages(packages, index, total)
-    had_incremental = any(
-        (ROOT / PACKAGES / package / "reports" / "stryker-incremental.json").is_file()
-        for package in packages
-    )
+        title = f"ts mutants: shard {index} of {total}"
+        limit = STRYKER_SHARD_LIMIT_SECONDS
+    had_incremental = any(saved_results(ROOT, package) for package in packages)
+    for package in packages:
+        stryker_report(package).unlink(missing_ok=True)
     started = time.monotonic()
     stryker_args = ["--force"] if arguments.force else []
-    status = run_turbo_mutate(packages, stryker_args)
+    status = run_turbo_mutate(packages, stryker_args, started + limit)
     elapsed = time.monotonic() - started
-    mutants = lines = 0
-    for package in packages:
-        if stryker_report(package).is_file():
-            report = json.loads(stryker_report(package).read_text())
-            mutants += sum(
-                len(entry.get("mutants", [])) for entry in report.get("files", {}).values()
-            )
-            lines += source_lines(package, report)
-    if mutants and lines and (arguments.force or not had_incremental):
+    reports = {
+        package: json.loads(stryker_report(package).read_text())
+        for package in packages
+        if stryker_report(package).is_file()
+    }
+    mutants = sum(
+        len(entry.get("mutants", []))
+        for report in reports.values()
+        for entry in report.get("files", {}).values()
+    )
+    lines = sum(source_lines(package, report) for package, report in reports.items())
+    unfinished = [] if status == 0 else [name for name in packages if name not in reports]
+    untested = {package: saved_results(ROOT, package) for package in unfinished}
+    timed = status == 0 if arguments.force else status in (0, None) and not had_incremental
+    if timed and mutants and lines:
         entry = {
-            "seconds_per_mutant": elapsed / mutants,
+            "seconds_per_mutant": elapsed / (mutants + sum(untested.values())),
             "mutants_per_line": mutants / lines,
             "mutants": mutants,
         }
         store_timing(ROOT / STATE, "ts", entry | ({"scope": PARTIAL} if arguments.package else {}))
     note(f"checked {mutants} mutants")
-    return 1 if status != 0 else survivors(stryker_policy(packages))
+    blocked = survivors(stryker_policy(packages))
+    write_job_summary(title, reports, untested)
+    if status == 0:
+        return blocked
+    reason = f"was cut off after {elapsed / 60:.0f} minutes" if status is None else "failed"
+    print(f"{title} {reason}. {len(reports)} of {len(packages)} packages are finished")
+    for package, saved in untested.items():
+        print(f"NOT FINISHED {package}: {saved} results saved, the next run tests the rest")
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1812,6 +1904,11 @@ def main(argv: list[str] | None = None) -> int:
         help="ignore Stryker's incremental cache and re-mutate every file",
     )
     typescript.set_defaults(handler=ts_full)
+    earlier = commands.add_parser(
+        "ts-restore", help="fetch the newest nightly Stryker results of a shard with gh"
+    )
+    earlier.add_argument("--shard", metavar="K/N", required=True)
+    earlier.set_defaults(handler=ts_restore)
     arguments = parser.parse_args(argv)
     if arguments.command == "rust-full" and not arguments.workspace:
         arguments.workspace = list(RUST_WORKSPACES)
