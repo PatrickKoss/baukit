@@ -223,7 +223,7 @@ invoices = "Tax law asks for ten years."
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `data-inventory.global-keys.<table>` | none | The reason why a synced table may have a unique key without `owner_id`. An entry without a reason, or one the check does not need, is a finding. |
+| `data-inventory.global-keys.<table>` | none | The reason why a synced table may have a unique key without the column that names the owner, `owner_id` or `user_id`. An entry without a reason, or one the check does not need, is a finding. |
 
 ```toml
 [data-inventory.global-keys]

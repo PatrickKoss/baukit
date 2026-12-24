@@ -172,8 +172,9 @@ fails when:
 
 - a column a migration creates is not classified, or a classified column no migration creates;
 - a migration uses a statement the reader does not follow;
-- a synced table, one with `owner_id`, `revision` and `deleted_at`, has a primary key, unique constraint
-  or unique index without `owner_id`. A client picks the ID, so a second account learns from the
+- a synced table has a primary key, unique constraint or unique index without its owner column. A table
+  is synced if it has `revision`, `deleted_at` and an owner column. The owner column is `owner_id`, or
+  `user_id` in a table without `owner_id`. A client picks the ID, so a second account learns from the
   conflict that the first one has it. [`data-inventory.global-keys`](check-settings.md#data-inventory)
   accepts a table with a reason;
 - a personal table lacks erasure or export, or names a delete text or route the product lacks;

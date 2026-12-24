@@ -629,9 +629,16 @@ After the bump, run the steps that release branches often miss before you start 
     - Put the owner into the idempotency key of each job whose key holds an ID that a client can pick. The template's
       `created_job_key` hashes both. A job that is already queued keeps its old key, so a request that is retried
       across the upgrade can queue a second job.
-    - Run `baukit check data-inventory`. It names each synced table with a unique key without `owner_id`. Change the
-      key to `(owner_id, id)`, together with the foreign keys and `ON CONFLICT` clauses that use it. If only the server
-      picks the value, name the table with a reason under `[data-inventory.global-keys]` in `baukit-check.toml`.
+    - Run `baukit check data-inventory`. It names each synced table with a unique key without its owner column, which is
+      `owner_id` or `user_id`. Change the key to `(owner_id, id)` or `(user_id, id)`, together with the foreign keys and
+      `ON CONFLICT` clauses that use it. If only the server picks the value, name the table with a reason under
+      `[data-inventory.global-keys]` in `baukit-check.toml`.
+    - Synced tables with `user_id`: run `baukit check maintenance` too. It skipped these tables before and now names each
+      one that nothing purges. First make sure that every client rebuilds on a 409 `resync_required`. Then add a
+      `TombstoneTable` whose selector returns `user_id AS owner_id`. `sync_revisions` and `sync_purge_horizons` must
+      have the column `owner_id`. Without a table `sync_revisions`, `baukit-sync` cannot purge, so the finding asks for
+      `Purges::with` and a delete of your own. To keep the rows, name the table with a reason under
+      `[maintenance.unpurged-tables]` in `baukit-check.toml`.
 
 ## Upgrading to 0.51.4
 

@@ -118,6 +118,45 @@ fn a_synced_table_with_a_global_client_id_fails_until_a_reason_accepts_it() -> a
     Ok(())
 }
 
+#[test]
+fn a_unique_key_must_hold_the_column_that_names_the_owner() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let options = snapshot_flavors(parent.path())
+        .find(|(flavor, _)| *flavor == "backend")
+        .map(|(_, options)| options)
+        .ok_or_else(|| anyhow::anyhow!("backend flavor"))?;
+    let root = generate_new(&options)?;
+    for (owners, key, missing) in [
+        (&["user_id"][..], "id", Some("user_id")),
+        (&["user_id"], "user_id, id", None),
+        (&["owner_id", "user_id"], "user_id, id", Some("owner_id")),
+        (&["owner_id", "user_id"], "owner_id, id", None),
+    ] {
+        let owners: String = owners
+            .iter()
+            .map(|owner| format!("{owner} uuid NOT NULL, "))
+            .collect();
+        fs::write(
+            root.join(GLOBAL_KEY),
+            format!(
+                "CREATE TABLE notes (id uuid, {owners}revision bigint NOT NULL, deleted_at timestamptz, PRIMARY KEY ({key}));\n"
+            ),
+        )?;
+        let (_, output) = check(&root)?;
+        let Some(owner) = missing else {
+            assert!(!output.contains("unique key"), "{owners}{key}: {output}");
+            continue;
+        };
+        for part in [
+            format!("synced table `notes` has a unique key without `{owner}`: `notes_pkey` ("),
+            format!("Key the table by `PRIMARY KEY ({owner}, id)`"),
+        ] {
+            assert!(output.contains(&part), "{owners}{key}: {output}");
+        }
+    }
+    Ok(())
+}
+
 fn platform_product(parent: &Path) -> anyhow::Result<std::path::PathBuf> {
     let options = snapshot_flavors(parent)
         .find(|(flavor, _)| *flavor == "platform")
