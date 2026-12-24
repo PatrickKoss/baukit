@@ -11,6 +11,9 @@ export const englishCatalog = {
     workspace: 'Workspace',
     items: 'Items',
     privacy: 'Privacy',
+    notFound: 'Page not found',
+    notFoundDetail: 'This address does not lead to a page of the app.',
+    openStart: 'Go to the start page',
   },
   bootstrap: {
     loadingItems: 'Loading items…',

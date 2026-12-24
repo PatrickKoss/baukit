@@ -35,6 +35,8 @@ interface RawDriver {
 
 const CREATE_EVENTS = 'CREATE TABLE events (label TEXT NOT NULL)';
 const INSERT_EVENT = 'INSERT INTO events (label) VALUES (?)';
+const INSERT_PARENT = 'INSERT INTO parents (id) VALUES (?)';
+const INSERT_CHILD = 'INSERT INTO children (id, parent_id) VALUES (?, ?)';
 const CREATE_FAMILY = `CREATE TABLE parents (id TEXT PRIMARY KEY NOT NULL);
 CREATE TABLE children (
   id TEXT PRIMARY KEY NOT NULL,
@@ -257,6 +259,52 @@ CREATE TABLE children (
     });
     const connection = new ExpoSqliteConnection(database);
     await expect(connection.get('PRAGMA foreign_keys')).resolves.toEqual({ foreign_keys: 1 });
+  });
+
+  it('switches foreign keys off on a handle that had them on', async () => {
+    const database = openDatabase();
+    await database.execAsync('PRAGMA foreign_keys = ON');
+    const connection = new ExpoSqliteConnection(database, { foreignKeys: false });
+    await connection.exec(CREATE_EVENTS);
+    await expect(database.getFirstAsync('PRAGMA foreign_keys')).resolves.toEqual({
+      foreign_keys: 0,
+    });
+  });
+
+  describe.each([
+    { order: 'a child before its parent in one page', pages: [['child', 'parent']] },
+    { order: 'a child whose parent comes in the next page', pages: [['child'], ['parent']] },
+  ] as const)('$order', ({ pages }) => {
+    const applyPages = async (connection: ExpoSqliteConnection): Promise<void> => {
+      for (const page of pages) {
+        await connection.transaction(async (transaction) => {
+          for (const row of page) {
+            if (row === 'child') await transaction.run(INSERT_CHILD, 'kid', 'late parent');
+            else await transaction.run(INSERT_PARENT, 'late parent');
+          }
+        });
+      }
+    };
+
+    it('commits with foreignKeys: false', async () => {
+      const connection = new ExpoSqliteConnection(openDatabase(), { foreignKeys: false });
+      await connection.exec(CREATE_FAMILY);
+      await applyPages(connection);
+      await expect(connection.all('SELECT id, parent_id FROM children')).resolves.toEqual([
+        { id: 'kid', parent_id: 'late parent' },
+      ]);
+      await expect(connection.all('SELECT id FROM parents')).resolves.toEqual([
+        { id: 'late parent' },
+      ]);
+    });
+
+    it('fails by default and stores nothing', async () => {
+      const connection = new ExpoSqliteConnection(openDatabase());
+      await connection.exec(CREATE_FAMILY);
+      await expect(applyPages(connection)).rejects.toThrow('FOREIGN KEY constraint failed');
+      await expect(connection.all('SELECT id FROM children')).resolves.toEqual([]);
+      await expect(connection.all('SELECT id FROM parents')).resolves.toEqual([]);
+    });
   });
 
   it('rejects statements on a transaction after it settles', async () => {

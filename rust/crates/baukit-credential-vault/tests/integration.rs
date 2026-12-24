@@ -19,3 +19,5 @@ mod properties;
 mod readme_examples;
 #[cfg(feature = "managed-keys")]
 mod vault_postgres;
+#[cfg(feature = "test-support")]
+mod versioned_vault;
