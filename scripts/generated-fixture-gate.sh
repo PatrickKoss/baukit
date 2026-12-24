@@ -491,7 +491,9 @@ mobile_checks() {
     fi
     if [[ "$flavor" == mobile-pwa-auth ]]; then
         ensure_playwright_browsers
-        scripts/with-loopback-network.sh node scripts/mobile-pwa-local-data.mjs "$fixture/mobile/dist"
+        local issuer
+        issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")
+        scripts/with-loopback-network.sh node scripts/mobile-pwa-local-data.mjs "$fixture/mobile/dist" "$issuer"
     fi
 }
 
