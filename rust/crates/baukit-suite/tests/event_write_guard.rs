@@ -127,7 +127,7 @@ impl World {
             "eventId": id,
             "type": "hub.organization.updated",
             "userId": "018f1234-5678-7abc-8def-012345678901",
-            "occurredAt": occurred_at.to_string(),
+            "occurredAt": format!("{occurred_at:.3}"),
             "sourceApp": "hub",
             "schemaVersion": 1,
             "payload": {
