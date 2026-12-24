@@ -89,11 +89,8 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust cargo:kani-verifier
-      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - env:
           BAUKIT_PROOF_MUTANTS_SHARD: ${{ matrix.shard }}
           BAUKIT_PROOF_MUTANTS_USE_WORKSPACE_TARGET: "1"
@@ -476,11 +473,8 @@ jobs:
           install_args: node aqua:ast-grep/ast-grep aqua:astral-sh/ruff
       - name: Install Corepack
         run: sh templates/common/scripts/install-corepack.sh
-      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - run: scripts/ci-gate.sh --step skill-tasks
   ui-explore:
     name: Random clicks through the generated web apps
