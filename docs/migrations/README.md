@@ -1107,7 +1107,8 @@ After the bump, run the steps that release branches often miss before you start 
     - With sign-in: copy the new `device-storage.ts`, `partition-storage.ts` and `local-data-failure.ts`, and merge
       `delete-profile.ts`, `erasure-marker.ts`, `local-data.ts` and their tests. The persistence in
       `AuthenticatedLocalData` is a `TransactionalStorageStore<Item>` instead of an `ExpoSqliteStore<Item>`. If you added
-      stores or migrations to `open`, move them into `openPartition`.
+      stores or migrations to `open`, move them into `openPartition`. If `baukit.toml` names a file for
+      `mobile_local_data` under `[doctor.sources]`, change it to `mobile/src/partition-storage.ts`.
     - With the web build: copy the `*.web.ts` files and their tests, and add `@baukit/data-contracts-dexie`, `dexie` and,
       for the tests, `fake-indexeddb` to `mobile/package.json`, and the `.web.ts` entries to `mobile/knip.json`. Give each
       native store of your own a `.web.ts` file with the same exports. Remove the `wasm` line from
