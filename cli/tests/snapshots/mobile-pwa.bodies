@@ -2977,7 +2977,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3669 mobile/package.json
+=== 3702 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2999,7 +2999,7 @@ export default config;
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
     "lint": "pnpm run routes && eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/fresh-start-link.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/check-js-bundle.test.mjs scripts/fresh-start-link.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
@@ -3783,6 +3783,140 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   process.exitCode = problems.length === 0 ? 0 : 1;
 }
+
+=== 2485 mobile/scripts/check-js-bundle.mjs
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+
+import ts from 'typescript';
+
+const HERMES_BYTECODE_MAGIC = 'c61fbc03c103191f';
+const MAGIC_BYTES = HERMES_BYTECODE_MAGIC.length / 2;
+const SNIPPET_LENGTH = 120;
+
+const isSimple = ({ dotDotDotToken, initializer, name }) =>
+  dotDotDotToken === undefined && initializer === undefined && ts.isIdentifier(name);
+
+const isAsync = ({ modifiers }) =>
+  modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ?? false;
+
+/**
+ * Lists the async arrow functions with a default, destructured or rest parameter in `code`.
+ * Hermes compiles them wrongly: the first `await` gives `undefined` without waiting, and a function
+ * without an `await` returns `undefined`. See https://github.com/facebook/hermes/issues/1761.
+ */
+export function brokenAsyncArrows(code, file = 'bundle.js') {
+  new Script(code, { filename: file });
+  const source = ts.createSourceFile(file, code, {
+    languageVersion: ts.ScriptTarget.Latest,
+    jsDocParsingMode: ts.JSDocParsingMode.ParseNone,
+  });
+  const found = [];
+  const visit = (node) => {
+    if (ts.isArrowFunction(node) && isAsync(node) && !node.parameters.every(isSimple)) {
+      const start = node.getStart(source);
+      const { line, character } = source.getLineAndCharacterOfPosition(start);
+      const snippet = code.slice(start, start + SNIPPET_LENGTH).replaceAll(/\s+/g, ' ');
+      found.push({ line: line + 1, column: character + 1, snippet });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+function readBundle(file) {
+  const bytes = readFileSync(file);
+  if (bytes.subarray(0, MAGIC_BYTES).toString('hex') === HERMES_BYTECODE_MAGIC) {
+    throw new Error(`${file} is Hermes bytecode; check the JavaScript it was compiled from`);
+  }
+  return bytes.toString('utf8');
+}
+
+if (import.meta.main) {
+  const [file] = process.argv.slice(2);
+  if (file === undefined) {
+    console.error('usage: node scripts/check-js-bundle.mjs BUNDLE');
+    process.exit(2);
+  }
+  const found = brokenAsyncArrows(readBundle(file), file);
+  for (const { line, column, snippet } of found) {
+    console.error(`js bundle: ${file}:${line}:${column}: ${snippet}`);
+  }
+  if (found.length > 0) {
+    console.error(
+      `js bundle: Hermes breaks ${found.length} async arrow function(s) with a default, destructured or rest parameter. ` +
+        'Terser makes them, so build the bundle with `--minify false`.',
+    );
+    process.exitCode = 1;
+  }
+}
+
+=== 2618 mobile/scripts/check-js-bundle.test.mjs
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { brokenAsyncArrows } from './check-js-bundle.mjs';
+
+const CHECK = fileURLToPath(new URL('check-js-bundle.mjs', import.meta.url));
+
+for (const [title, code] of [
+  ['a default parameter', 'const list = async (all = false) => (await read()).filter(all);'],
+  ['a destructured parameter', 'const list = async ({ all }) => (await read()).filter(all);'],
+  ['a rest parameter', 'const list = async (...keys) => (await read()).filter(keys);'],
+  ['no await', 'const list = async (all = false) => all;'],
+  ['a place inside another function', 'const outer = () => { return async ([key]) => key; };'],
+]) {
+  test(`finds an async arrow function with ${title}`, () => {
+    assert.equal(brokenAsyncArrows(code).length, 1);
+  });
+}
+
+test('accepts what Hermes compiles correctly', () => {
+  const code = `
+    const simple = async (all) => (await read()).filter(all);
+    const notAsync = (all = false, { key }, ...rest) => [all, key, rest];
+    const api = { async list(all = false) { return (await read()).filter(all); } };
+    async function list({ all }) { return all; }
+  `;
+  assert.deepEqual(brokenAsyncArrows(code), []);
+});
+
+function check(contents) {
+  const directory = mkdtempSync(join(tmpdir(), 'js-bundle-test-'));
+  const bundle = join(directory, 'index.android.bundle');
+  try {
+    writeFileSync(bundle, contents);
+    const { status, stderr } = spawnSync(process.execPath, [CHECK, bundle], { encoding: 'utf8' });
+    return { status, stderr };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('the command fails and names the place of a broken function', () => {
+  assert.deepEqual(check('const list = async (all) => all;'), { status: 0, stderr: '' });
+
+  const { status, stderr } = check('var a;\nvar b = async (all = !1) => all;');
+  assert.equal(status, 1);
+  assert.match(stderr, /index\.android\.bundle:2:9: async \(all = !1\) => all/);
+  assert.match(stderr, /--minify false/);
+});
+
+test('the command fails on a bundle it cannot read as JavaScript', () => {
+  const bytecode = check(Buffer.from('c61fbc03c103191f00', 'hex'));
+  assert.equal(bytecode.status, 1);
+  assert.match(bytecode.stderr, /is Hermes bytecode/);
+
+  const cutOff = check('const list = async (all = false) => {');
+  assert.equal(cutOff.status, 1);
+  assert.match(cutOff.stderr, /SyntaxError/);
+});
 
 === 2747 mobile/scripts/csp.mjs
 #!/usr/bin/env node
@@ -7871,6 +8005,62 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 # redirects Keycloak returns; every URL comes from the developer's command line or that server.
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
+
+=== 2509 scripts/docker-retry.sh
+#!/usr/bin/env bash
+# Usage: docker-retry.sh COMMAND [ARGUMENT ...]
+# Runs a Docker command that may pull images and reruns it, at most three times in all, only when
+# a registry answered 429 or 5xx or the network failed. Docker Hub's token server sometimes answers
+# 502, and one such answer fails the whole command. A missing image, a refused login and every other
+# error end it at once. The exception is an image named by digest. When its connection is reset,
+# BuildKit asks for the digest as a blob, and the registry reports it missing although it exists. So
+# the script asks once more, without a delay, and stops when the same digest is missing again.
+# Docker reports a failed pull before it creates a container, so a rerun of `docker run` or
+# `docker compose up` starts from the same state. Stdout stays the command's own.
+set -uo pipefail
+
+readonly ATTEMPTS=3
+readonly REGISTRY_FAILED='toomanyrequests|too many requests|(unexpected|received).* status.*[: ](429|5[0-9][0-9])( |$)'
+readonly NETWORK_FAILED='TLS handshake timeout|Client\.Timeout|i/o timeout|no such host|connection (refused|reset by peer|timed out)|network is unreachable|failure in name resolution|unexpected EOF'
+readonly DIGEST_MISSING='@sha256:[0-9a-f]{64}: not found|/blobs/sha256:[0-9a-f]{64}: 40[134]( |$)'
+readonly DAEMON_SOCKET='dial unix'
+delay=${DOCKER_RETRY_DELAY_SECONDS:-15}
+missing_before=
+
+if (($# < 1)); then
+  echo "usage: docker-retry.sh COMMAND [ARGUMENT ...]" >&2
+  exit 64
+fi
+
+print_and_keep() {
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    printf '%s\n' "$line" >&4
+    printf '%s\n' "$line"
+  done
+}
+
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+exec 3>&1 4>&2
+
+for ((attempt = 1; attempt <= ATTEMPTS; attempt++)); do
+  errors=$("$@" 2>&1 >&3 3>&- 4>&- | print_and_keep; exit "${PIPESTATUS[0]}")
+  status=$?
+  ((status == 0)) && exit 0
+  if ! reasons=$(grep -Ei "$REGISTRY_FAILED|$NETWORK_FAILED" <<<"$errors" | grep -v "$DAEMON_SOCKET"); then
+    missing=$(grep -Eo "$DIGEST_MISSING" <<<"$errors" | grep -Eo 'sha256:[0-9a-f]+' | sort -u)
+    [[ -n "$missing" && "$missing" != "$missing_before" ]] || exit "$status"
+    missing_before=$missing
+    echo "docker-retry: attempt $attempt of $ATTEMPTS found no ${missing%%$'\n'*}, which a reset connection can cause" >&2
+    continue
+  fi
+  echo "docker-retry: attempt $attempt of $ATTEMPTS failed at the registry or the network: ${reasons%%$'\n'*}" >&2
+  ((attempt < ATTEMPTS)) || break
+  sleep "$delay"
+done
+exit "$status"
 
 === 365 scripts/install-corepack.sh
 #!/bin/sh
