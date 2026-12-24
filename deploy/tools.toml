@@ -6,9 +6,10 @@
 # is the path inside a tar.gz; a tool without `member` downloads a bare binary. Every sha256 comes from
 # the upstream checksum file of that release, not from hashing a local download.
 #
-# yamllint has no standalone release build, so it installs from PyPI wheels with
-# `pip --require-hashes --only-binary :all:`. The hashes are the PyPI wheel digests; PyYAML lists one
-# wheel per CPython 3.11 to 3.14 on each platform (tomllib already needs 3.11).
+# A tool with `requirements` is a Python package. It installs from PyPI wheels with
+# `pip --require-hashes --only-binary :all:` below .tools/lib, and `baukit_use_tools` puts it first on
+# PYTHONPATH. The hashes are the PyPI wheel digests; pyyaml lists one wheel per CPython 3.11 to 3.14 on
+# each platform (tomllib already needs 3.11).
 
 schema = 1
 platforms = ["linux-amd64", "linux-arm64", "darwin-arm64"]
@@ -122,12 +123,9 @@ arch_names = { amd64 = "x86_64" }
 version_args = ["--version"]
 sha256 = { linux-amd64 = "7effe16905cfae78590bea387109fe26cfc0a1d03e79ad2dd260f8b1f0ab9025", linux-arm64 = "2a5032d79419fd6fd5d84a3ebd3c83400ebc6da6dd5d0ba95ca060b0f22b67b4", darwin-arm64 = "8a8c11443634f365e0ed49206fab6d8079a77db993476d8753a3cb347c47ca26" }
 
-[tools.yamllint]
-version = "1.38.0"
-version_args = ["--version"]
+[tools.pyyaml]
+version = "6.0.3"
 requirements = [
-  "yamllint==1.38.0 --hash=sha256:fc394a5b3be980a4062607b8fdddc0843f4fa394152b6da21722f5d59013c220",
-  "pathspec==1.1.1 --hash=sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
   "pyyaml==6.0.3 --hash=sha256:b8bb0864c5a28024fac8a632c443c87c5aa6f215c0b126c449ae1a150412f31d --hash=sha256:10892704fc220243f5305762e276552a0395f7beb4dbf9b14ec8fd43b57f126c --hash=sha256:652cb6edd41e718550aad172851962662ff2681490a8a711af6a4d288dd96824 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc --hash=sha256:9149cad251584d5fb4981be1ecde53a1ca46c891a79788c0df828d2f166bda28 --hash=sha256:fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0 --hash=sha256:0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6 --hash=sha256:ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c --hash=sha256:2283a07e2c21a2aa78d9c4442724ec1eb15f5e42a723b99cb3d822d48f5f7ad1 --hash=sha256:c458b6d084f9b935061bc36216e8a69a7e293a2f1e68bf956dcd9e6cbcd143f5 --hash=sha256:501a031947e3a9025ed4405a168e6ef5ae3126c59f90ce0cd6f2bfc477be31b7 --hash=sha256:34d5fcd24b8445fadc33f9cf348c1047101756fd760b4dacb5c3e99755703310",
 ]
 
@@ -152,7 +150,7 @@ member = "apalache-{version}/lib/apalache.jar"
 sha256 = { linux-amd64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df", linux-arm64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df", darwin-arm64 = "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df" }
 
 # Z3's Python bindings for the policy-smt gate step, from PyPI wheels with `pip --require-hashes`.
-# One wheel per platform; the step imports the package from .tools/lib/z3.
+# One wheel per platform.
 [tools.z3]
 version = "5.5.0.0"
 requirements = [

@@ -171,6 +171,10 @@ if [[ -n $pre_rendered ]]; then
   fi
 fi
 
+if [[ -z $render_output ]]; then
+  baukit_use_tools "$repo_root" pyyaml
+fi
+
 pinned_flux_version=v$(baukit_tool_version "$repo_root" flux)
 tools_root=${BAUKIT_TOOLS_DIR:-$repo_root/.tools}
 max_jobs=${BAUKIT_GATE_WORKERS:-$(nproc 2>/dev/null || echo 4)}

@@ -1582,8 +1582,6 @@ so that the ports are yours.
 These steps are for the people who run them, not for products.
 
 43. Hosts and platforms, not products:
-    - A host that runs gate steps for others needs PyYAML in its first `python3`, or the GitOps checks fail there.
-      See [remote gate steps](gate-remote-steps.md).
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`
       of the security-pager and security-tickets routes. Without them a burst of alerts in one namespace hides those
       of another, and the lint fails.
