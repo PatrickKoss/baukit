@@ -193,6 +193,23 @@ function darkMode(page) {
   return page.getByTestId('settings-appearance').getByRole('radio', { name: 'Dark', exact: true });
 }
 
+function textColor(page) {
+  return page
+    .getByText('App settings', { exact: true })
+    .first()
+    .evaluate((element) => getComputedStyle(element).color);
+}
+
+async function untilTextColor(page, description, accepts) {
+  const deadline = Date.now() + STEP_TIMEOUT_MS;
+  for (;;) {
+    const color = await textColor(page);
+    if (accepts(color)) return color;
+    if (Date.now() > deadline) throw new Error(`${description}. The text is ${color}`);
+    await page.waitForTimeout(100);
+  }
+}
+
 async function checkLocalData(context, step) {
   const page = await context.newPage();
   step('sign in');
@@ -206,7 +223,9 @@ async function checkLocalData(context, step) {
 
   step('save a preference');
   await page.goto(`${ORIGIN}/settings`);
+  const light = await textColor(page);
   await darkMode(page).click();
+  const dark = await untilTextColor(page, 'The app did not turn dark', (color) => color !== light);
   await untilStored(
     page,
     'The partition or the preference was not saved',
@@ -217,7 +236,7 @@ async function checkLocalData(context, step) {
 
   step('reload');
   await page.reload();
-  await page.locator('[role=radio][aria-checked=true]', { hasText: 'Dark' }).waitFor();
+  await untilTextColor(page, 'The app forgot the dark mode', (color) => color === dark);
   await page.goto(ORIGIN);
   await expectReadyLocalData(page);
 
