@@ -1264,7 +1264,7 @@ step_mobile_service_worker() {
     return
   fi
 {% if context.pwa %}  corepack "$pnpm_package" --dir mobile exec expo export --platform web --max-workers "$workers"
-  corepack "$pnpm_package" --dir mobile run build:sw
+  sh mobile/scripts/build-tracked-worker.sh corepack "$pnpm_package" --dir mobile run build:sw
 {% endif %}  corepack "$pnpm_package" --dir mobile run build:sw:check
   count checked 1 service workers
 }

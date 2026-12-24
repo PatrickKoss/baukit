@@ -4,22 +4,34 @@ import { CACHE_STRATEGIES } from './cache-strategy.js';
 import {
   createFetchListener,
   type FetchLikeRequest,
-  type FetchListenerOptions,
+  type FetchListenerPorts,
 } from './fetch-handler.js';
 
 const APP_ORIGIN = 'https://app.example.com';
 const PAGE: FetchLikeRequest = { url: `${APP_ORIGIN}/plans`, mode: 'navigate' };
+const STORED_PAGE = { appOrigin: APP_ORIGIN, storedPaths: ['/plans'] };
 const ICON: FetchLikeRequest = { url: `${APP_ORIGIN}/icon.png` };
 const QUOTA = new Error('quota exceeded');
 
-type Listener = ReturnType<typeof createFetchListener<FetchLikeRequest, string>>;
+interface Answer {
+  readonly body: string;
+  readonly headers: Headers;
+}
+
+function answerOf(body: string): Answer {
+  return { body, headers: new Headers() };
+}
+
+type Listener = ReturnType<typeof createFetchListener<FetchLikeRequest, Answer>>;
 
 function answer(listener: Listener, request: FetchLikeRequest): Promise<string> {
   return new Promise((resolve, reject) => {
     listener({
       request,
       respondWith: (response) => {
-        response.then(resolve, reject);
+        response.then(({ body }) => {
+          resolve(body);
+        }, reject);
       },
     });
   });
@@ -27,13 +39,13 @@ function answer(listener: Listener, request: FetchLikeRequest): Promise<string> 
 
 /** A cache with one entry per URL, and a network that the test answers. */
 function browser(cached: Readonly<Record<string, string>> = {}) {
-  const cache = new Map(Object.entries(cached));
-  const requests: { readonly resolve: (response: string) => void }[] = [];
-  const putCache = vi.fn((_strategy: unknown, request: FetchLikeRequest, response: string) => {
+  const cache = new Map(Object.entries(cached).map(([url, body]) => [url, answerOf(body)]));
+  const requests: { readonly resolve: (response: Answer) => void }[] = [];
+  const putCache = vi.fn((_strategy: unknown, request: FetchLikeRequest, response: Answer) => {
     cache.set(request.url, response);
     return Promise.resolve();
   });
-  const ports: FetchListenerOptions<FetchLikeRequest, string>['ports'] = {
+  const ports: FetchListenerPorts<FetchLikeRequest, Answer> = {
     fetch: () =>
       new Promise((resolve) => {
         requests.push({ resolve });
@@ -44,11 +56,11 @@ function browser(cached: Readonly<Record<string, string>> = {}) {
     isCacheable: () => true,
     cloneResponse: (response) => response,
   };
-  const respond = async (index: number, response: string): Promise<void> => {
+  const respond = async (index: number, body: string): Promise<void> => {
     await vi.waitFor(() => {
       expect(requests.length).toBeGreaterThan(index);
     });
-    requests[index]?.resolve(response);
+    requests[index]?.resolve(answerOf(body));
   };
   return { cache, ports, putCache, respond };
 }
@@ -69,7 +81,7 @@ describe('a cache that refuses the write', () => {
       putCache.mockRejectedValue(QUOTA);
       const onRevalidateError = vi.fn();
       const listener = createFetchListener({
-        appOrigin: APP_ORIGIN,
+        ...STORED_PAGE,
         staticStrategy,
         ports,
         onRevalidateError,
@@ -87,7 +99,7 @@ describe('a cache that refuses the write', () => {
 describe('answers that arrive in another order than their requests', () => {
   it('keeps the newer page when a slow older request answers after it', async () => {
     const { cache, ports, respond } = browser({ [PAGE.url]: 'old page' });
-    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports, networkTimeoutMs: 0 });
+    const listener = createFetchListener({ ...STORED_PAGE, ports, networkTimeoutMs: 0 });
 
     await expect(answer(listener, PAGE)).resolves.toBe('old page');
     const reload = answer(listener, PAGE);
@@ -96,7 +108,7 @@ describe('answers that arrive in another order than their requests', () => {
     await respond(0, 'page 1');
     await settled();
 
-    expect(cache.get(PAGE.url)).toBe('page 2');
+    expect(cache.get(PAGE.url)?.body).toBe('page 2');
   });
 
   it('keeps the newer file when an older background refresh answers after it', async () => {
@@ -114,12 +126,12 @@ describe('answers that arrive in another order than their requests', () => {
     await respond(0, 'icon 1');
     await settled();
 
-    expect(cache.get(ICON.url)).toBe('icon 2');
+    expect(cache.get(ICON.url)?.body).toBe('icon 2');
   });
 
   it('stores the older answer when the newer request fails to be stored', async () => {
     const { cache, ports, putCache, respond } = browser({ [PAGE.url]: 'old page' });
-    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports, networkTimeoutMs: 0 });
+    const listener = createFetchListener({ ...STORED_PAGE, ports, networkTimeoutMs: 0 });
     putCache.mockRejectedValueOnce(QUOTA);
 
     await answer(listener, PAGE);
@@ -129,6 +141,6 @@ describe('answers that arrive in another order than their requests', () => {
     await respond(0, 'page 1');
     await settled();
 
-    expect(cache.get(PAGE.url)).toBe('page 1');
+    expect(cache.get(PAGE.url)?.body).toBe('page 1');
   });
 });

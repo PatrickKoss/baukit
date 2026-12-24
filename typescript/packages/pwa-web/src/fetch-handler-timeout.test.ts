@@ -9,10 +9,18 @@ import {
 } from './fetch-handler.js';
 
 const APP_ORIGIN = 'https://app.example.com';
+const OPTIONS = { appOrigin: APP_ORIGIN, storedPaths: ['/plans'] };
 const REQUEST: FetchLikeRequest = { url: `${APP_ORIGIN}/plans`, mode: 'navigate' };
+
+const NO_HEADERS = new Headers();
 
 interface TestResponse {
   readonly body: string;
+  readonly headers: Headers;
+}
+
+function answer(body: string): TestResponse {
+  return { body, headers: NO_HEADERS };
 }
 
 function pending<T>(): {
@@ -74,8 +82,8 @@ describe('networkFirst network timeout', () => {
   it('serves the cache after the default 4 s and still stores the late response', async () => {
     vi.useFakeTimers();
     const network = pending<TestResponse>();
-    const harness = ports(network.promise, { body: 'cached' });
-    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports: harness.ports });
+    const harness = ports(network.promise, answer('cached'));
+    const listener = createFetchListener({ ...OPTIONS, ports: harness.ports });
 
     let settled = false;
     const result = dispatch(listener, REQUEST)?.then((response) => {
@@ -85,9 +93,9 @@ describe('networkFirst network timeout', () => {
     await vi.advanceTimersByTimeAsync(3_999);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    await expect(result).resolves.toEqual({ body: 'cached' });
+    await expect(result).resolves.toEqual(answer('cached'));
 
-    network.resolve({ body: 'late' });
+    network.resolve(answer('late'));
     await vi.advanceTimersByTimeAsync(0);
     expect(harness.puts).toEqual([{ strategy: CACHE_STRATEGIES.networkFirst, body: 'late' }]);
   });
@@ -96,15 +104,15 @@ describe('networkFirst network timeout', () => {
     vi.useFakeTimers();
     const network = pending<TestResponse>();
     const listener = createFetchListener({
-      appOrigin: APP_ORIGIN,
+      ...OPTIONS,
       ports: ports(network.promise, undefined).ports,
       networkTimeoutMs: 100,
     });
 
     const result = dispatch(listener, REQUEST);
     await vi.advanceTimersByTimeAsync(100);
-    network.resolve({ body: 'slow network' });
-    await expect(result).resolves.toEqual({ body: 'slow network' });
+    network.resolve(answer('slow network'));
+    await expect(result).resolves.toEqual(answer('slow network'));
   });
 
   it('reports a late network failure after serving the cache', async () => {
@@ -112,15 +120,15 @@ describe('networkFirst network timeout', () => {
     const network = pending<TestResponse>();
     const onRevalidateError = vi.fn();
     const listener = createFetchListener({
-      appOrigin: APP_ORIGIN,
-      ports: ports(network.promise, { body: 'cached' }).ports,
+      ...OPTIONS,
+      ports: ports(network.promise, answer('cached')).ports,
       networkTimeoutMs: 100,
       onRevalidateError,
     });
 
     const result = dispatch(listener, REQUEST);
     await vi.advanceTimersByTimeAsync(100);
-    await expect(result).resolves.toEqual({ body: 'cached' });
+    await expect(result).resolves.toEqual(answer('cached'));
     const failure = new Error('offline');
     network.reject(failure);
     await vi.advanceTimersByTimeAsync(0);
@@ -131,22 +139,22 @@ describe('networkFirst network timeout', () => {
     vi.useFakeTimers();
     const network = pending<TestResponse>();
     const listener = createFetchListener({
-      appOrigin: APP_ORIGIN,
-      ports: ports(network.promise, { body: 'cached' }).ports,
+      ...OPTIONS,
+      ports: ports(network.promise, answer('cached')).ports,
       networkTimeoutMs: false,
     });
 
     const result = dispatch(listener, REQUEST);
     await vi.advanceTimersByTimeAsync(60_000);
-    network.resolve({ body: 'network' });
-    await expect(result).resolves.toEqual({ body: 'network' });
+    network.resolve(answer('network'));
+    await expect(result).resolves.toEqual(answer('network'));
   });
 
   it('rejects an invalid timeout', () => {
     expect(() =>
       createFetchListener({
-        appOrigin: APP_ORIGIN,
-        ports: ports(Promise.resolve({ body: 'x' }), undefined).ports,
+        ...OPTIONS,
+        ports: ports(Promise.resolve(answer('x')), undefined).ports,
         networkTimeoutMs: -1,
       }),
     ).toThrow(RangeError);

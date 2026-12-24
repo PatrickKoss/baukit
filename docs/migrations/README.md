@@ -846,6 +846,35 @@ After the bump, run the steps that release branches often miss before you start 
       with their tests and `web/src/delete-profile-route.tsx`. Pass the profile whose local data is open.
     - In `authenticated-api.ts`, type `clearSession` of `AuthTokenClient` with `ClearSessionOptions` from
       `@baukit/api-runtime`, and remove your own `ErasedProfile`.
+68. Apps with a service worker that uses `@baukit/pwa-web`: earlier workers stored every page, and every API answer
+    to a request without `Authorization`, under its full address. So sign-in codes, invitation codes and private
+    answers may lie in the browsers of your users now. The new worker stores none of them, but it does not delete the
+    old entries.
+    - Change every cache name that your `putCache` writes to, and delete the old names in the `activate` handler with
+      `cleanupCaches`. It deletes whole caches by name, so a cache that keeps its name keeps its entries. Install the
+      app shell into the new cache.
+    - Build the worker copy again with `build:sw`.
+    - Name the runtime configuration that the app needs to start offline: `storedPaths: ['/runtime-config.json']`, or
+      `/runtime-config.js` if you serve that. The web image sends it with `no-store`, so without this line the app no
+      longer starts offline. Remove the same path from `neverCachedPathPrefixes`, which comes first.
+    - Remove checks of `Cache-Control` from your own `putCache` and `isCacheable`. The listener makes them before it
+      calls either, and a check of your own would refuse the paths in `storedPaths`.
+    - Set `navigationFallback` if the app opens offline, and store that page in the `install` handler. A visit no
+      longer refreshes it. A new version of `sw.js` does, or `'/'` in both fallbacks and in `storedPaths`.
+    - A single-page app sets both `navigationFallback` and `navigationTimeoutFallback` to its start page. The first
+      one is for a failed network, the second for a network that has not answered after `networkTimeoutMs`. Without the
+      second, every page waits without a limit on a slow network, because its address is no longer stored. If your
+      fallback is an offline notice, leave the second out, so that nobody who is online sees the notice.
+    - Put pages that a server answers with its own content under `neverCachedPathPrefixes`. They get no fallback.
+    - Requests to other origins, API reads and other reads go to the browser. To store them, name the origin in
+      `cachedOrigins`, or set `apiStrategy` or `defaultStrategy`. `defaultStrategy` no longer applies to pages.
+      An answer with `no-store` or `private` is not stored then either, and `baukit-http` sends both by default.
+    - The listener reads `response.headers`. Add `headers: new Headers()` to the answers in your worker tests.
+      `decideCacheStrategy` returns `browser` for a method other than GET and for an origin that is not named.
+
+    To check it, open an address with `?code=test` in a build with the worker, and look at Cache Storage in the
+    developer tools. No entry may have that address.
+
 69. Mobile and web apps: search for `AbortError` near `poll`, `erase` and `recheckServerSubjectBeforeSyncAdoption`.
     An abort of these calls is now a `NetworkError` with `aborted: true`, so check `error.aborted`. On a phone the
     page after an account deletion can now read the status, before that every read with a `signal` failed there.
@@ -881,9 +910,16 @@ After the bump, run the steps that release branches often miss before you start 
     - The folders of all products on a host together take at most 20 GB. A host that runs the gates of many products
       builds less often with a higher `BAUKIT_MUTANTS_CACHE_GB`.
     - Delete `.mutants/target` and `.mutants/tree` in your checkouts. Only `make mutants` still uses them.
+73. Apps whose mobile app serves the PWA, so without a web app: copy `mobile/scripts/build-tracked-worker.sh` and
+    `scripts/quality-gate.sh`, and in `.github/workflows/ci.yml` the step "Export and verify the mobile PWA". Before, the
+    gate built the worker and then compared it with itself, so a stale worker in git never failed. Now
+    `mobile-service-worker` fails when `build:sw` changes a file that git tracks. If you commit the worker, for example
+    in `mobile/public/`, run `corepack pnpm --dir mobile run build:sw` and commit the file. A worker that is only in
+    `mobile/dist/` needs nothing else.
 75. Web apps with the strict gate: an empty `quality.critical_paths` no longer passes unseen. The gate shows
     `webkit-repeats` as `not tested` and repeats that in its last lines. Copy `scripts/quality-gate.sh`, and list the
     specs of the paths your users need most, such as `critical_paths = ["e2e/tests/checkout.spec.ts"]`.
+
 
 ## Upgrading to 0.51.4
 

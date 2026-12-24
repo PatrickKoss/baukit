@@ -550,7 +550,7 @@ jobs:
           # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
           EXPO_OFFLINE=1 corepack pnpm exec expo install --check
           corepack pnpm exec expo export --platform web --max-workers 4
-          corepack pnpm run build:sw
+          sh scripts/build-tracked-worker.sh corepack pnpm run build:sw
           corepack pnpm run build:sw:check
 {% endif %}
   mobile-coverage:

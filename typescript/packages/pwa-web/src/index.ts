@@ -20,3 +20,4 @@ export {
   type FetchListenerOptions,
   type FetchListenerPorts,
 } from './fetch-handler.js';
+export { type FetchLikeResponse } from './response-storage.js';
