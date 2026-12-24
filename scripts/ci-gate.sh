@@ -514,8 +514,9 @@ step_model_traces() {
     --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile model-traces
   count junit rust/target/nextest/model-traces/junit.xml
   # C-02 in data-contracts and the account switch tests in auth-native and api-runtime write
-  # ClientAccountSwitch traces, and the conformance kit in sync-client writes ClientSync traces, all
-  # through @baukit/trace-validation. They run against the built packages.
+  # ClientAccountSwitch traces, the conformance kit in sync-client writes ClientSync traces, and the
+  # idempotency test in api-runtime writes IdempotencyLifecycle traces, all through
+  # @baukit/trace-validation. They run against the built packages.
   corepack pnpm --dir typescript install --frozen-lockfile
   (cd typescript && corepack pnpm exec turbo run build --concurrency=2 \
     --filter '@baukit/data-contracts^...' --filter '@baukit/auth-native^...' \
@@ -529,7 +530,8 @@ step_model_traces() {
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/api-runtime exec \
-    vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
+    vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts \
+    src/idempotency-trace.property.test.ts
   cli_built fixture-cli
   [ -n "${BAUKIT_CLI_BUILT:-}" ] || cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
   counted cli/target/debug/baukit models coverage "$traces"

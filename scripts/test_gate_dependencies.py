@@ -77,12 +77,25 @@ LIBRARY_ONLY_STEPS = {
 CLI_WITHOUT_EMBEDS_STEPS = {"model-traces"}
 
 TRACE_TESTS = re.compile(r'^trace_tests="([^"]*)"', re.MULTILINE)
+TYPESCRIPT_TRACE_CALL = re.compile(
+    r"BAUKIT_TRACE_DIR=\$traces corepack pnpm\b.*?--filter @baukit/(\S+) exec((?:.*\\\n)*.*)"
+)
 
 
 def trace_test_pairs(script: str) -> list[tuple[str, str]]:
     listed = TRACE_TESTS.search(script)
     pairs = (pair.partition(":") for pair in (listed.group(1).split() if listed else []))
     return [(crate, target) for crate, _, target in pairs]
+
+
+def typescript_trace_tests(script: str) -> set[str]:
+    """The Vitest files that model-traces runs with BAUKIT_TRACE_DIR set."""
+    calls = TYPESCRIPT_TRACE_CALL.findall(step_bodies(script)["model-traces"])
+    return {
+        f"typescript/packages/{package}/{path}"
+        for package, arguments in calls
+        for path in re.findall(r"src/\S+", arguments)
+    }
 
 
 def trace_test_packages(script: str) -> set[str]:
@@ -459,6 +472,19 @@ class BuildInputTests(unittest.TestCase):
                 self.assertTrue(
                     trace_filter_matches(directory, target), "the filter names no test or module"
                 )
+
+    def test_every_typescript_test_that_writes_traces_runs_in_model_traces(self):
+        script = (REPOSITORY / "scripts/ci-gate.sh").read_text()
+        writers = {
+            path
+            for path in self.packages.files
+            if path.startswith("typescript/packages/")
+            and path.endswith(".test.ts")
+            and not path.startswith("typescript/packages/trace-validation/")
+            and "traceSinkFromEnv(" in (REPOSITORY / path).read_text()
+        }
+        self.assertTrue(writers)
+        self.assertEqual(typescript_trace_tests(script), writers)
 
     def test_every_build_input_invalidates_its_builders(self):
         gaps = []
