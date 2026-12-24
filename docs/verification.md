@@ -237,13 +237,15 @@ package, so it has no second call.
 A failing test catches a mutant only when that test also passed without it. All tests of a run share
 one PostgreSQL server, so a test that leaves a role behind can pass in the baseline of cargo-mutants
 and fail for every mutant after it. After each call the script therefore runs the tests that failed
-on the unmutated code, against the same server. They run alone five times, and once next to all
-other tests of the call. Then they run alone up to 100 times more, within a tenth of the time that
+on the unmutated code, against the same server. They run alone five times. Then the call's whole
+suite starts in its usual order, so they also run once next to all other tests. It ends as soon as
+each of them has a result. Then they run alone up to 100 times more, within a tenth of the time that
 their mutants took, a minute and the time limit. A test that fails in any of these runs is named and
 fails the run. A mutant that no other failed test caught gets no verdict, its shard does not count
-as covered, and the next `mutants` run tests it again. The check may pass the time limit by a
-minute. When it is cut off, a mutant keeps its verdict only if one of its failed tests had passed in
-both the first five runs and the run next to the others.
+as covered, and the next `mutants` run tests it again. The check may pass the time limit by four
+minutes, because it first builds the crate without its mutant. When it is cut off, a mutant keeps
+its verdict only if one of its failed tests had passed in both the first five runs and the run next
+to the others.
 
 A flaky test can still pass all these runs and count as the one that caught a mutant. A test that
 fails once in ten runs passes the five in 59 % of the cases, and further runs lower that. One that

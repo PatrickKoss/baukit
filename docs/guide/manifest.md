@@ -218,15 +218,19 @@ The gate prints a warning over budget and never fails on it.
 The seconds the `mutants` step may use. It first builds the unmutated tests for up to `build` seconds.
 The next run goes on with a build that took longer. Then it tests mutants: for `first_run` seconds
 until a run has tested one, for `later` seconds after that. A later run that has tested none by then
-goes on for up to `first_run` seconds. `later` is also the limit for the estimate from a nightly full
+goes on for up to `first_run` seconds. The check of the caught mutants without them may take up to
+`first_run` seconds more. `later` is also the limit for the estimate from a nightly full
 run. The step skips the unmutated tests.
 
 All checkouts of a product on a host share the build, in `~/.cache/baukit/mutants/<app>`, or below
-`$XDG_CACHE_HOME` when it is set. So a gate in a new worktree starts from the build of the last one.
-The folders of all products together take at most 20 GB. `BAUKIT_MUTANTS_CACHE_GB` in the environment
-sets another limit. A run that needs more empties the folders of the products that ran longest ago,
-but never one that a run uses. With `BAUKIT_MUTANTS_TARGET_DIR` or
-`BAUKIT_MUTANTS_USE_WORKSPACE_TARGET` the build stays in the directory these name.
+`$XDG_CACHE_HOME` when it is set. So a gate in a new worktree starts from the build of the last one. The
+folders of all products together take at most 20 GB. `BAUKIT_MUTANTS_CACHE_GB` in the environment sets
+another limit. One build takes 8 to 13 GB, and about 4 to 7 GB with sccache or kache, which turn
+incremental compilation off. So 20 GB hold one to four products. On a host for more, set the limit to
+the sum of their builds, or each gate may start with a first build. A run that needs more empties the
+folders of the products that ran longest ago, but never one that a run uses. With
+`BAUKIT_MUTANTS_TARGET_DIR` or `BAUKIT_MUTANTS_USE_WORKSPACE_TARGET` the build stays in the directory
+these name.
 
 A run that tests no mutant is not a pass. The gate shows the step as `not tested`, repeats the reason
 in its last lines and stores no result. The reasons are:
@@ -242,6 +246,13 @@ in its last lines and stores no result. The reasons are:
 - The step left the mutants to the nightly run, because the estimate is over `later`, or because the
   unmutated tests take at least `first_run` by the time that `make mutants-diff` or the nightly run
   stored. Raise `first_run` above that time.
+
+The three defaults come from a backend with 25,000 mutants, on 4 build jobs of a busy computer with 16 cores.
+`build` is over twice the 400 seconds of its first build. A mutant there takes 58 to 77 seconds, nearly
+all of it for the build. So `first_run` holds four of them, and `later` holds one. The check without the
+mutants took 62 seconds before the whole suite started, and `first_run` is over four times that. On a
+slower computer or in a larger workspace, set `build` to twice the time of `python3 scripts/mutants.py
+build` in an empty folder, and `first_run` to at least four times the seconds of one mutant.
 
 `scripts/mutants.py` rejects an unknown key and a value below 1.
 

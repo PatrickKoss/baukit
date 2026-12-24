@@ -1039,8 +1039,9 @@ After the bump, run the steps that release branches often miss before you start 
       raise `build`.
     - If you set `first_run` high because the build was part of it, set it back to the time your slowest crate needs
       for one mutant.
-    - The folders of all products on a host together take at most 20 GB. A host that runs the gates of many products
-      builds less often with a higher `BAUKIT_MUTANTS_CACHE_GB`.
+    - The folders of all products on a host together take at most 20 GB. One build takes 8 to 13 GB, and about 4 to
+      7 GB with sccache or kache. A host that runs the gates of many products builds less often with a higher
+      `BAUKIT_MUTANTS_CACHE_GB`.
     - Delete `.mutants/target` and `.mutants/tree` in your checkouts. Only `make mutants` still uses them.
 73. Apps whose mobile app serves the PWA, so without a web app: copy `mobile/scripts/build-tracked-worker.sh` and
     `scripts/quality-gate.sh`, and in `.github/workflows/ci.yml` the step "Export and verify the mobile PWA". Before,

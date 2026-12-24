@@ -81,8 +81,9 @@ TEST_PASSED = {"PASS", "LEAK"}
 TEST_FAILED = re.compile(r"FAIL|FAIL \+ LEAK|XFAIL|LEAK-FAIL|TIMEOUT|ABORT.*|SIG(?!TERM$)[A-Z0-9]+")
 # nextest's binary id and the name of the test in it.
 Test = tuple[str, str]
-# Runs a test command on the unmutated code: its exit status, None out of time, and its output.
-RunTests = Callable[[list[str]], tuple[int | None, str]]
+# Runs a test command on the unmutated code: its exit status, None when it was stopped, and its
+# output. It stops the run early once each of the tests has a result, unless there are none.
+RunTests = Callable[[list[str], set[Test]], tuple[int | None, str]]
 # nextest takes each of these once. The runs without a mutant set their own.
 REPORT_OPTIONS = {"--retries", "--status-level", "--no-tests", "--max-fail"}
 FAIL_FAST_FLAGS = {"--fail-fast", "--ff", "--no-fail-fast", "--nff"}
@@ -119,6 +120,15 @@ def test_results(log: str, *, cut_short: bool = False) -> tuple[set[Test], set[T
         elif TEST_FAILED.fullmatch(status):
             failed.add(test)
     return passed, failed
+
+
+def have_results(path: Path, tests: set[Test]) -> bool:
+    """Whether each of `tests` has passed or failed in the output of a nextest run so far."""
+    if not tests:
+        return False
+    whole_lines, _, _ = path.read_text(errors="replace").rpartition("\n")
+    passed, failed = test_results(whole_lines, cut_short=True)
+    return tests <= passed | failed
 
 
 def mutant_name(outcome: dict) -> str | None:
@@ -270,7 +280,7 @@ def confirm_builds(path: Path, run_tests: RunTests) -> int | None:
         return 0
     print(f"mutants: {len(unproven)} mutants did not build; building the code without a mutant")
     for command in dict.fromkeys(map(tuple, unproven.values())):
-        status, output = run_tests(list(command))
+        status, output = run_tests(list(command), set())
         if status == 0:
             continue
         drop_outcomes(path, unproven)
@@ -346,9 +356,14 @@ class Unmutated:
     cut_short: bool = False
     red: bool = False
 
-    def run(self, command: list[str]) -> tuple[int | None, set[Test], str]:
-        """One run: its exit status, None out of time, the tests that passed, and its output."""
-        status, output = self.run_tests(command)
+    def run(
+        self, command: list[str], until: Iterable[Test] = ()
+    ) -> tuple[int | None, set[Test], str]:
+        """One run, stopped once each test in `until` has a result.
+
+        Returns its exit status, None when it was stopped, the tests that passed, and its output.
+        """
+        status, output = self.run_tests(command, set(until))
         log = ANSI_STYLE.sub("", output)
         passed, failed = test_results(log, cut_short=status is None)
         if status or failed:
@@ -368,17 +383,19 @@ class Unmutated:
     ) -> None:
         """Run `tests` alone several times, once next to all others, then alone while it is cheap.
 
-        Next to the others each test also meets what those do at the same time. Out of time, the
+        Next to the others each test also meets what those do at the same time. That run starts all
+        of them in the usual order, and ends once each of `tests` has a result. Out of time, the
         tests that had passed there by then count.
         """
         status, alone, log = self.run(unmutated_command(command, tests, UNMUTATED_RUNS))
         self.built = status in (0, NEXTEST_TEST_RUN_FAILED)
         self.cut_short = status is None
-        if not tests or not self.built:
+        wanted = tests & alone
+        if not wanted or not self.built:
             return
-        status, together, _ = self.run(unmutated_command(command, None))
-        self.cut_short = status is None
-        self.reliable = tests & alone & together
+        status, together, _ = self.run(unmutated_command(command, None), wanted)
+        self.cut_short = status is None and not wanted <= together | self.failed
+        self.reliable = wanted & together
         spare = min(seconds * REPEAT_SHARE, REPEAT_SECONDS, seconds_left())
         if not self.red and not self.cut_short and (runs := further_runs(log, spare)):
             self.run(unmutated_command(command, tests, runs))

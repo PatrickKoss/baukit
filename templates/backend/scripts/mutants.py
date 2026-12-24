@@ -113,19 +113,20 @@ import sys
 import time
 import tomllib
 from collections import defaultdict
-from collections.abc import Callable, Container, Iterable, Iterator
+from collections.abc import Callable, Collection, Container, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
-from functools import partial
 from pathlib import Path, PurePosixPath
 
 from caught_mutants import (
     INSTA_ENVIRONMENT,
     REPORT_ENVIRONMENT,
     UNMUTATED_LOG,
+    Test,
     confirm_caught,
     drop_unproven,
+    have_results,
     unproven_builds,
     without_verdict,
 )
@@ -465,6 +466,14 @@ def longest_test_seconds(first_run: float) -> int:
     return max(MINIMUM_TEST_TIMEOUT_SECONDS, math.floor(first_run / 2))
 
 
+def unmutated_grace_seconds(first_run: float) -> float:
+    """How far the runs without a mutant may pass the budget.
+
+    Half is for the tests, as long as a mutant's tests get, and half for the build before them.
+    """
+    return 2 * longest_test_seconds(first_run)
+
+
 def cargo_mutants_settings() -> dict:
     path = ROOT / MUTANTS_SETTINGS
     return tomllib.loads(path.read_text()) if path.is_file() else {}
@@ -522,12 +531,17 @@ def wait_until(
     process: subprocess.Popen,
     deadline: float | None,
     stop: Callable[[subprocess.Popen], None] = interrupt,
+    done: Callable[[], bool] = lambda: False,
 ) -> int | None:
-    """The exit status, or None after stopping the process at the deadline."""
-    status = wait_for_end(process, deadline)
-    if status is None:
-        stop(process)
-    return status
+    """The exit status, or None after stopping the process at the deadline or once it is `done`."""
+    ends = math.inf if deadline is None else deadline
+    while True:
+        status = wait_for_end(process, min(ends, time.monotonic() + RESULT_POLL_SECONDS))
+        if status is not None:
+            return status
+        if time.monotonic() >= ends or done():
+            stop(process)
+            return None
 
 
 @dataclass
@@ -643,31 +657,36 @@ class Limits:
 NO_LIMITS = Limits()
 
 
-def run_without_mutant(
-    build: Build,
-    environment: dict[str, str],
-    path: Path,
-    ends: float | None,
-    command: list[str],
-) -> tuple[int | None, str]:
-    """Run a cargo command on the unmutated copy with the build of the mutants."""
-    copy_repository(build.tree)
-    command = [environment.get("CARGO", command[0]), *command[1:]]
-    with (
-        path.open("w") as log,
-        running_process(
-            command,
-            terminate_group,
-            cwd=build.tree / WORKSPACE,
-            env={**environment, **INSTA_ENVIRONMENT},
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        ) as process,
-        recorded_process(build.folder, process),
-    ):
-        status = wait_until(process, ends, terminate_group)
-    return status, path.read_text(errors="replace")
+@dataclass(frozen=True)
+class RunsWithoutMutant:
+    """Runs Cargo commands on the unmutated copy with the build of the mutants."""
+
+    build: Build
+    environment: dict[str, str]
+    log: Path
+    ends: float | None
+
+    def run(self, command: list[str], until: Collection[Test] = ()) -> tuple[int | None, str]:
+        """Run `command`, and stop it once each test in `until` has a result."""
+        copy_repository(self.build.tree)
+        command = [self.environment.get("CARGO", command[0]), *command[1:]]
+        with (
+            self.log.open("w") as output,
+            running_process(
+                command,
+                terminate_group,
+                cwd=self.build.tree / WORKSPACE,
+                env={**self.environment, **INSTA_ENVIRONMENT},
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            ) as process,
+            recorded_process(self.build.folder, process),
+        ):
+            status = wait_until(
+                process, self.ends, terminate_group, lambda: have_results(self.log, set(until))
+            )
+        return status, self.log.read_text(errors="replace")
 
 
 def cargo_environment(build: Build, started: float, outcomes: Path) -> dict[str, str]:
@@ -697,7 +716,7 @@ def build_tests(build: Build, ends: float | None = None) -> int | None:
     environment = cargo_environment(build, time.time(), log.with_name("no-outcomes.json"))
     arguments = cargo_mutants_settings().get("additional_cargo_args", [])
     command = [environment["CARGO"], "nextest", "run", "--no-run", *arguments]
-    status, output = run_without_mutant(build, environment, log, ends, command)
+    status, output = RunsWithoutMutant(build, environment, log, ends).run(command)
     if status:
         print("\n".join(output.splitlines()[-SHOWN_LOG_LINES:]), file=sys.stderr)
         print(
@@ -774,7 +793,7 @@ def confirm(build: Build, output: Path, environment: dict[str, str], limits: Lim
     unproven, before = unproven_builds(outcomes), read_outcomes(output)
     status = confirm_caught(
         outcomes,
-        partial(run_without_mutant, build, environment, output / UNMUTATED_LOG, limits.unmutated),
+        RunsWithoutMutant(build, environment, output / UNMUTATED_LOG, limits.unmutated).run,
         limits.seconds_left,
     )
     kept = {mutant["name"] for mutant in mutants_in(read_outcomes(output))}
@@ -983,7 +1002,7 @@ class BudgetedRun:
     def limits(self) -> Limits:
         """The run ends later while no mutant was tested, so a slow first one is not in vain."""
         first = None if self.tested else self.first_deadline
-        grace = longest_test_seconds(self.first_run)
+        grace = unmutated_grace_seconds(self.first_run)
         return Limits(self.deadline, max(self.deadline, first or 0) + grace, first)
 
     def in_time(self) -> bool:

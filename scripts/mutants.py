@@ -67,7 +67,7 @@ import sys
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -82,9 +82,11 @@ from caught_mutants import (
     INSTA_ENVIRONMENT,
     REPORT_ENVIRONMENT,
     UNMUTATED_LOG,
+    Test,
     confirm_caught,
     drop_outcomes,
     drop_unproven,
+    have_results,
 )
 from mutants_build import (
     Build,
@@ -201,8 +203,8 @@ CONFIRMATION_SHARE = 0.7
 KANI_PROOFS_EXCLUDE = ("--exclude-re", r"\bproofs::")
 # cargo-mutants: 0 all caught, 2 missed mutants, 3 timeouts. Survivors are the policy's call.
 CARGO_FINISHED = {0, 2, 3}
-# How far the unmutated run may pass the deadline.
-UNMUTATED_GRACE_SECONDS = 60
+# How far the unmutated runs may pass the deadline. They first build the crate without its mutant.
+UNMUTATED_GRACE_SECONDS = 240
 TS_SOURCE = re.compile(r"^typescript/packages/(?P<package>[^/]+)/(?P<file>src/.+\.tsx?)$")
 TS_SKIPPED = re.compile(r"\.test\.tsx?$|\.d\.ts$|/test-support(?:/|\.tsx?$)")
 # Package directory, then source file, to its changed line ranges.
@@ -365,8 +367,11 @@ def wait_until(
     deadline: float | None,
     stopped: Event | None = None,
     stop: Callable[[subprocess.Popen], None] = interrupt,
+    done: Callable[[], bool] = lambda: False,
 ) -> int | None:
-    """The exit status, or None after stopping the process at the deadline or once `stopped` is set.
+    """The exit status, or None after stopping the process.
+
+    That happens at the deadline, once `stopped` is set, or once the process is `done`.
 
     Only the main thread sees an interrupt, so a wait in another thread needs `stopped`.
     """
@@ -375,7 +380,7 @@ def wait_until(
         status = wait_for_end(process, min(ends, time.monotonic() + STOP_POLL_SECONDS))
         if status is not None:
             return status
-        if time.monotonic() >= ends or (stopped is not None and stopped.is_set()):
+        if time.monotonic() >= ends or (stopped is not None and stopped.is_set()) or done():
             stop(process)
             return None
 
@@ -763,7 +768,7 @@ def build_tests(
     environment = {"CARGO_BUILD_JOBS": jobserver_tasks(), **cargo_environment(run)}
     command = ["cargo", "nextest", "run", "--no-run", *selection]
     since = time.time()
-    status, output = run_without_mutant(run, environment, ends, log, command)
+    status, output = RunsWithoutMutant(run, environment, log, ends).run(command)
     if status:
         print("\n".join(output.splitlines()[-SHOWN_LOG_LINES:]), file=sys.stderr)
         print(
@@ -819,7 +824,7 @@ def run_cargo_mutants(
         grace = max(ends, time.monotonic() + UNMUTATED_GRACE_SECONDS)
         without_mutants = confirm_caught(
             outcomes,
-            partial(run_without_mutant, run, environment, grace, run.output / UNMUTATED_LOG),
+            RunsWithoutMutant(run, environment, run.output / UNMUTATED_LOG, grace).run,
             lambda: ends - time.monotonic(),
         )
     except BaseException:
@@ -831,28 +836,36 @@ def run_cargo_mutants(
     return status if without_mutants == 0 else without_mutants
 
 
-def run_without_mutant(
-    run: CargoRun, environment: dict[str, str], ends: float, path: Path, command: list[str]
-) -> tuple[int | None, str]:
-    """Run a test command on the unmutated copy against the server and build of the mutants."""
-    if run.stopped.is_set():
-        return None, ""
-    sync_copy(run.copy)
-    with (
-        path.open("w") as log,
-        running_process(
-            command,
-            terminate_group,
-            cwd=run.copy / run.workspace,
-            env={**environment, **INSTA_ENVIRONMENT},
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        ) as process,
-        recorded(run, process),
-    ):
-        status = wait_until(process, ends, run.stopped, terminate_group)
-    return status, path.read_text(errors="replace")
+@dataclass(frozen=True)
+class RunsWithoutMutant:
+    """Runs test commands on the unmutated copy against the server and build of the mutants."""
+
+    run_of: CargoRun
+    environment: dict[str, str]
+    log: Path
+    ends: float
+
+    def run(self, command: list[str], until: Collection[Test] = ()) -> tuple[int | None, str]:
+        """Run `command`, and stop it once each test in `until` has a result."""
+        if self.run_of.stopped.is_set():
+            return None, ""
+        sync_copy(self.run_of.copy)
+        with (
+            self.log.open("w") as output,
+            running_process(
+                command,
+                terminate_group,
+                cwd=self.run_of.copy / self.run_of.workspace,
+                env={**self.environment, **INSTA_ENVIRONMENT},
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            ) as process,
+            recorded(self.run_of, process),
+        ):
+            done = partial(have_results, self.log, set(until))
+            status = wait_until(process, self.ends, self.run_of.stopped, terminate_group, done)
+        return status, self.log.read_text(errors="replace")
 
 
 def jobserver_tasks() -> str:
