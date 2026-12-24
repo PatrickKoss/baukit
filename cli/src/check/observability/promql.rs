@@ -61,6 +61,7 @@ pub const CATALOG_METRICS: &[&str] = &[
     "erasure_steps_total",
     "data_subject_requests_total",
     "credential_vault_operations_total",
+    "integration_token_renewals_total",
     "readiness_check_status",
     "audit_chain_verifications_total",
     "audit_chain_broken_tenants",

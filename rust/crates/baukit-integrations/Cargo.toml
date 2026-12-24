@@ -18,8 +18,21 @@ workspace = true
 default = []
 # Single-use, browser-bound OAuth state with an in-memory store.
 oauth-state = ["dep:baukit-core", "dep:aws-lc-rs", "dep:base64", "dep:subtle"]
+# Renewal of provider tokens from `baukit-credential-vault`. PostgreSQL store with `postgres`.
+token-renewal = [
+    "dep:aws-lc-rs",
+    "dep:baukit-core",
+    "dep:baukit-credential-vault",
+    "dep:metrics",
+    "dep:tokio",
+    "dep:tokio-util",
+    "dep:tracing",
+    "dep:zeroize",
+]
 # PostgreSQL OAuth state store.
 postgres = ["oauth-state", "dep:sqlx", "dep:jiff-sqlx"]
+# Lets the renewal tests write ProviderGrant traces. The library does not change.
+trace-validation = ["token-renewal", "baukit-trace/trace-validation"]
 # Cookie helpers for axum routes.
 axum = ["oauth-state", "dep:axum"]
 
@@ -28,19 +41,30 @@ aws-lc-rs = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 baukit-core = { workspace = true, optional = true }
+baukit-credential-vault = { workspace = true, optional = true }
 baukit-http.workspace = true
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
+metrics = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, optional = true }
 subtle = { workspace = true, optional = true }
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 uuid.workspace = true
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
+baukit-config = { path = "../baukit-config" }
+baukit-credential-vault = { path = "../baukit-credential-vault", features = ["test-support"] }
+baukit-integrations = { path = ".", features = ["oauth-state", "postgres", "axum", "token-renewal"] }
 baukit-jobs = { path = "../baukit-jobs" }
-baukit-integrations = { path = ".", features = ["oauth-state", "postgres", "axum"] }
 baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
+baukit-trace = { path = "../baukit-trace" }
+metrics.workspace = true
+metrics-util.workspace = true
 proptest = "1.12.0"
 tokio = { workspace = true, features = ["test-util"] }

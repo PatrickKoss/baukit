@@ -252,9 +252,100 @@ To move a product to this, drop the signed user-carrying `state`, take the
 user from `complete`, and add a callback test where a second browser's
 cookie is denied.
 
+## Renew access tokens
+
+Many providers accept a refresh token once. If two jobs send the same one, or
+an answer arrives and nobody stores it, the owner has to connect again.
+`TokenRenewals` runs one renewal per connection at a time over all instances,
+in a task that a dropped job does not end. It repeats the database write but
+never the request. The write goes through
+`VersionedCredentialVault::replace_version`, so it replaces only the tokens it
+read, and a removed connection stays removed.
+
+Enable `features = ["postgres", "token-renewal"]` and copy
+`TOKEN_RENEWALS_MIGRATION_SQL` into your migrations, with the foreign key to
+your owner table that its docs show. Store the tokens of a new connection with
+`ProviderTokens::into_secrets`, which writes the field names that a renewal
+reads.
+
+```rust,no_run
+use std::time::Duration;
+
+use baukit_credential_vault::VersionedCredentialVault;
+use baukit_integrations::token_renewal::{
+    ACCESS_TOKEN, ProviderTokens, RenewalError, RenewalFailure, TokenProvider, TokenRenewals,
+    postgres::PostgresRenewalStore, read_token_answer,
+};
+# use sqlx::PgPool;
+# use uuid::Uuid;
+# struct Answer { status: u16, retry_after: Option<Duration>, body: Vec<u8> }
+# enum SendError { NotSent, NoAnswer }
+# async fn post_refresh_token(_token: &str) -> Result<Answer, SendError> { Err(SendError::NotSent) }
+# async fn call_provider(_token: Option<&[u8]>) -> u16 { 200 }
+
+struct ExampleProvider;
+
+impl TokenProvider for ExampleProvider {
+    async fn renew(&self, refresh_token: &str) -> Result<ProviderTokens, RenewalFailure> {
+        // One POST to the token endpoint through your `baukit-egress` client.
+        match post_refresh_token(refresh_token).await {
+            Ok(answer) => read_token_answer(answer.status, answer.retry_after, &answer.body),
+            Err(SendError::NotSent) => Err(RenewalFailure::TryLater { retry_after: None }),
+            Err(SendError::NoAnswer) => Err(RenewalFailure::AnswerLost),
+        }
+    }
+}
+
+# async fn example<V: VersionedCredentialVault>(
+#     vault: V,
+#     pool: PgPool,
+#     owner_id: Uuid,
+#     scope_id: Uuid,
+# ) -> Result<(), RenewalError> {
+let renewals = TokenRenewals::new(vault, PostgresRenewalStore::new(pool), ExampleProvider);
+
+// In a job, before the call to the provider.
+let mut secrets = renewals.current(owner_id, scope_id).await?;
+if call_provider(secrets.get(ACCESS_TOKEN)).await == 401 {
+    secrets = renewals.renew_refused(owner_id, scope_id, &secrets).await?;
+    call_provider(secrets.get(ACCESS_TOKEN)).await;
+}
+
+// When the owner disconnects.
+renewals.disconnect(owner_id, scope_id).await?;
+
+// At shutdown, after the job runner stopped and before the pool closes.
+renewals.pending().stored().await;
+# Ok(())
+# }
+```
+
+| What happened | The owner sees | The next renewal |
+|---|---|---|
+| `invalid_grant` | connect again | none, until the owner connects again |
+| 429, 5xx, a request that did not go out | nothing | the same refresh token after the pause or `Retry-After` |
+| no answer, a killed process, a 200 without an access token | nothing at first | the same refresh token after the pause. If the provider had used it, it answers `invalid_grant` |
+| `invalid_client` and other refusals of the request | nothing | the same refresh token after the pause, once the operator repaired the setup |
+
+The pause starts at 30 seconds and doubles up to an hour. It is stored before
+the request, so it also holds after a restart. `RenewalError::class()` and
+`health()` give the retry class and the connection health.
+
+`current` renews 5 minutes before the access token ends, or in the last quarter
+of its life when that is shorter. Without `expires_in` it never renews, and only
+`renew_refused` does, after a 401.
+
+A renewal can take 3 minutes while the database is away. Give `stored()` the
+time that your shutdown has left. What does not finish counts as a lost answer.
+
+`integration_token_renewals_total{outcome}` counts the requests. Watch
+`unreadable`, `misconfigured` and `not_stored`: the owner does not see these.
+[`models/ProviderGrant`](../../../models/ProviderGrant/README.md) is the model of
+the protocol.
+
 ## What stays in your product
 
-Per-provider persistence, token exchange and refresh, the provider-specific
+Per-provider persistence, the first token exchange, the provider-specific
 token, request and error types, endpoints, headers, required scopes, response
 parsing, account models, cursor formats, and dedupe heuristics. Deciding that
 two providers reported the same measurement is a judgement about your data.
