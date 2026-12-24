@@ -1,0 +1,6 @@
+{"v":1,"model":"ProviderGrant","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"run":"w1"},"state":{}}
+{"v":1,"model":"ProviderGrant","seq":2,"clock":2,"node":"w1","event":"Read","args":{"run":"w1"},"state":{"vault":1}}
+{"v":1,"model":"ProviderGrant","seq":3,"clock":3,"node":"w1","event":"Ask","args":{"run":"w1"},"state":{}}
+{"v":1,"model":"ProviderGrant","seq":4,"clock":4,"node":"w2","event":"Claim","args":{"run":"w2"},"state":{}}
+{"v":1,"model":"ProviderGrant","seq":5,"clock":5,"node":"w2","event":"Read","args":{"run":"w2"},"state":{"vault":1}}
+{"v":1,"model":"ProviderGrant","seq":6,"clock":6,"node":"w2","event":"Ask","args":{"run":"w2"},"state":{}}
