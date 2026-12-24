@@ -371,7 +371,7 @@ where
         operation.categories = categories;
         operation.status = result_status(subjects.is_empty(), &operation);
         operation.parts = parts.iter().map(|part| part.metadata.clone()).collect();
-        let completed_at = now_in_micros(self.store.config.erasure.clock().now())?;
+        let completed_at = self.completion_time(&operation)?;
         operation.completed_at = Some(completed_at);
         let expires_at = completed_at
             .checked_add(self.store.config.export_retention)
@@ -424,13 +424,23 @@ where
         Ok(())
     }
 
+    /// PostgreSQL's clock wrote `created_at`. A worker whose clock is behind it ends the operation at
+    /// that time, because a receipt never ends before it starts.
+    fn completion_time(
+        &self,
+        operation: &OperationResource,
+    ) -> Result<Timestamp, DataSubjectError> {
+        let now = now_in_micros(self.store.config.erasure.clock().now())?;
+        Ok(now.max(operation.created_at))
+    }
+
     fn sign_result(
         &self,
         operation: OperationResource,
     ) -> Result<store_worker::ResultRow, DataSubjectError> {
         let completed_at = match operation.completed_at {
             Some(completed_at) => completed_at,
-            None => now_in_micros(self.store.config.erasure.clock().now())?,
+            None => self.completion_time(&operation)?,
         };
         let receipt = self
             .store
