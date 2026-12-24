@@ -233,6 +233,7 @@ embed_js_bundle() {
     --entry-file "$qa_bundle_entry" \
     --bundle-output "$assets/index.android.bundle" \
     --assets-dest "$root/mobile/android/app/src/main/res"
+  node scripts/check-js-bundle.mjs "$assets/index.android.bundle"
 }
 
 if [[ -n "${BAUKIT_QA_GRADLE_LOG:-}" ]]; then

@@ -1001,7 +1001,32 @@ touch "$apk"
         gradle = [event for event in events if event.startswith("gradle")]
         self.assertEqual(len(gradle), 1)
         self.assertTrue(gradle[0].endswith("assembleDebug"))
-        self.assertLess(events.index(bundle), events.index(gradle[0]))
+        check = (
+            "node scripts/check-js-bundle.mjs "
+            f"{self.root}/mobile/android/app/src/main/assets/index.android.bundle"
+        )
+        self.assertLess(events.index(bundle), events.index(check))
+        self.assertLess(events.index(check), events.index(gradle[0]))
+
+    def test_debug_build_stops_when_hermes_would_break_the_bundle(self) -> None:
+        self.fake_build_tools()
+        self.executable(
+            self.root / "node-bin/node",
+            '[[ "$1" != scripts/check-js-bundle.mjs ]] || exit 1\n',
+        )
+        self.executable(
+            self.root / "mobile/android/gradlew", 'printf "gradle %s\\n" "$*" >> "$EVENTS"\n'
+        )
+        result = subprocess.run(
+            ["bash", str(self.scripts / "build-android.sh")],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("gradle", self.events.read_text())
 
     def test_build_uses_the_environment_port_without_hooks(self) -> None:
         self.fake_build_tools()
