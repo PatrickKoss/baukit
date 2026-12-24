@@ -13,12 +13,15 @@ All notable changes to `baukit-test` are documented here.
 - `start_postgres`, `start_redis` and `KeycloakTestContainer::start` repeat a container start that rootless Docker refuses because of a taken port, also when Docker picks the port. `start_with_stable_ports(|[]| request)` does the same for a request of your own.
 - `baukit-test` re-exports `FirstSeen`, `IdTaken` and `postgres_timestamp` from `baukit_core::fake`.
 - Breaking: `assert_differential` and `check_differential` take a function that returns a new command generator, and call it once per seed. Write `|| generate` where you passed `generate`. A generator that keeps state, such as the ids it handed out, no longer carries it into the next seed, where it hid a planted bug.
+- `protocol::lease_conformance` checks a lease table of the product: one claim wins a row, and a claim that lost it can no longer write. Implement `protocol::LeaseStore` for the table. `check_lease_conformance` returns the violation instead of a panic.
+- `CuttableLink` (feature `sqlx-postgres`) is a link to PostgreSQL that drops its connections without closing them, to test that background work ends when no answer comes.
 
 ### Changed
 
 - Breaking: `check_identity_erasure_conformance` checks that a key another subject used erases like an unused key. It no longer expects 409 for it. The check now erases `foreign_subject` at the end, so do not use that subject afterwards.
 - The Keycloak fixture runs the rebuilt image of Keycloak 26.8.4, which fixes CVE-2026-149235 in NSS.
 - The README shows how a product runs its tests with the login of the API, which has only the rights that the migrations grant.
+- Breaking: `PurgeHorizonAdapter` needs the type `Position` and the methods `push_deletion` and `pull_page`. `check_purge_horizon_conformance` now also runs a full resync over several pages, a purge between two pages, and deletions from clients with a wrong clock.
 
 ## [0.51.4] - 2026-12-23
 

@@ -6,6 +6,7 @@
 
 - An idempotency key belongs to its subject. A key that another account already used behaves like an unused one. Before, it answered with a conflict, and the request waited for the other account's erasure. `ErasureError::Conflict` is gone.
 - Copy the migrations `0008_erasure_subject_key_index.sql` (`POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL`, runs outside a transaction) and `0009_erasure_subject_keys.sql` (`POSTGRES_SUBJECT_KEYS_MIGRATION_SQL`), and apply both before the new binary starts. The binaries of the release before keep working. `0009` stops when the index of `0008` is missing or invalid, and its error says how to build the index again.
+- The error code `erasure_idempotency_conflict` no longer exists. For an `ErasureStore` of your own: `lock_key` takes the `subject` before the `key`, `KeyReceipt::same_subject` is gone, and `receipt_for_key` and `peek_receipt_for_key` return only a receipt of the subject that asks. `kernel::ReplayDecision` and `kernel::replay_decision` are gone.
 
 ### Changed
 

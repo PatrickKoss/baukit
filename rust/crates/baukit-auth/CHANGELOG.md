@@ -12,6 +12,7 @@ All notable changes to `baukit-auth` are documented here.
 
 - **Breaking:** `ClerkOAuthVerifier::new` and `ClerkOAuthVerifier::from_jwks_uri` take a list of client IDs instead of one. Pass `["client_a"]` for a single client. A token of any listed client passes. An empty list and a blank entry fail at construction.
 - A list of authorized parties, audiences, allowed clients or required scopes with an entry of only spaces fails at construction. Before, only an empty entry did.
+- The clients for the identity provider name its host in telemetry: the token verifier the hosts of the discovery document and of the JWKS, the browser session its provider.
 
 ### Fixed
 
