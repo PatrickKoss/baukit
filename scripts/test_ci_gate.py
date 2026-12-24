@@ -305,7 +305,13 @@ class CiGateTests(unittest.TestCase):
         gate = load_gate()
         settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
         shared = gate.shared_paths(settings)
-        for name in ("caught_mutants", "shared_postgres", "mutants_cargo"):
+        for name in (
+            "caught_mutants",
+            "shared_postgres",
+            "mutants_cargo",
+            "mutants_build",
+            "mutants_progress",
+        ):
             path = f"templates/backend/scripts/{name}.py"
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())
