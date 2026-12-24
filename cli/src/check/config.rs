@@ -32,6 +32,8 @@ pub struct CheckConfig {
     pub mutants: MutantsConfig,
     #[serde(default)]
     pub maintenance: MaintenanceConfig,
+    #[serde(default, rename = "data-inventory")]
+    pub data_inventory: DataInventoryConfig,
     #[serde(default)]
     pub patterns: PatternsConfig,
     #[serde(default)]
@@ -62,6 +64,16 @@ pub struct MaintenanceConfig {
     /// purge and has none.
     #[serde(default)]
     pub unpurged_tables: BTreeMap<String, String>,
+}
+
+/// Settings for `baukit check data-inventory`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct DataInventoryConfig {
+    /// Synced tables with a unique key that leaves out the owner, each with the reason why another
+    /// account learns nothing from it. Each must have such a key.
+    #[serde(default)]
+    pub global_keys: BTreeMap<String, String>,
 }
 
 /// Settings for `baukit check patterns`.

@@ -48,7 +48,7 @@ PostgresJobStore::new(self.pool.clone())
     .enqueue_in_transaction(
         &mut transaction,
         NewJob::new(ITEM_CREATED_JOB_TYPE, payload, 3)
-            .idempotency_key(format!("item-created:{}", created.id)),
+            .idempotency_key(created_job_key(owner, created.id)),
     )
     .await
     .map_err(RepositoryError::unavailable)?;
@@ -56,7 +56,10 @@ PostgresJobStore::new(self.pool.clone())
 
 `NewJob::new` takes the job type, a JSON payload and the attempt budget. The idempotency key
 deduplicates across every status for as long as the row exists, so a retried request does not
-enqueue twice.
+enqueue twice. The key is unique for its job type over all owners. When a client can pick the ID, put
+the owner in the key too, or the second account that sends the same ID gets no job. A finished job
+stays after an account is erased, so `created_job_key` hashes the owner and the ID with
+`Uuid::new_v5` and stores neither the subject nor the owner ID.
 
 Two other modes deduplicate against a narrower set:
 

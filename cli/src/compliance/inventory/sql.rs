@@ -314,7 +314,7 @@ fn temporary_tables(upper: &str) -> Vec<String> {
 }
 
 /// Drops leading keywords in `keywords`, in any order, case-insensitively.
-fn strip_keywords(items: &mut Vec<String>, keywords: &[&str]) {
+pub(super) fn strip_keywords(items: &mut Vec<String>, keywords: &[&str]) {
     while items.first().is_some_and(|word| {
         keywords
             .iter()
@@ -325,7 +325,7 @@ fn strip_keywords(items: &mut Vec<String>, keywords: &[&str]) {
 }
 
 /// The last part of a possibly schema-qualified name; quoted names keep their case.
-fn identifier(name: &str) -> String {
+pub(super) fn identifier(name: &str) -> String {
     let last = name.rsplit('.').next().unwrap_or(name);
     let trimmed = last.trim_end_matches(['(', ')', ';']);
     if let Some(quoted) = trimmed
@@ -338,7 +338,7 @@ fn identifier(name: &str) -> String {
 }
 
 /// Whitespace-separated words, with `(` and `)` as their own separators.
-fn words(text: &str) -> Vec<String> {
+pub(super) fn words(text: &str) -> Vec<String> {
     text.replace(['(', ')'], " ")
         .split_whitespace()
         .map(str::to_owned)
@@ -346,7 +346,7 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// The text inside the first balanced parentheses of `text`, which starts with `(`.
-fn parenthesized(text: &str) -> Option<&str> {
+pub(super) fn parenthesized(text: &str) -> Option<&str> {
     let mut depth = 0_usize;
     for (index, character) in text.char_indices() {
         match character {
@@ -364,7 +364,7 @@ fn parenthesized(text: &str) -> Option<&str> {
 }
 
 /// Splits `text` at `separator` outside parentheses and quotes.
-fn split_top_level(text: &str, separator: char) -> Vec<String> {
+pub(super) fn split_top_level(text: &str, separator: char) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
     let mut depth = 0_usize;

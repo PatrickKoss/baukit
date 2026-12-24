@@ -685,6 +685,29 @@ After the bump, run the steps that release branches often miss before you start 
     - Run `mise install`, then `mise exec -- node --version` and `mise exec -- corepack --version`.
     - Strict: on each host in `gate-hosts.toml`, run `mise install` in a checkout and list the mise shims first in
       `path`. The gate leaves out a host with another Node or corepack than the pinned one.
+59. An account must not learn which IDs and keys another account uses:
+    - Backends with sign-in: copy `0028_identity_erasure_subject_key_index.sql` and
+      `0029_identity_erasure_subject_keys.sql` from `backend/migrations/` under your next free numbers, in this order.
+      Keep `-- no-transaction` in the first line of the first one. They can come before or after the grants of step 52.
+      Apply both before the new binary starts. The old binary keeps working on the new schema.
+    - If the second migration stops with "the unique index erasure_operations_subject_key_idx is missing or invalid",
+      the index build was interrupted. Run `DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx;`,
+      run the SQL of the first migration again, then the second one. It drops nothing before that.
+    - Delete your code for `ErasureError::Conflict`, and the 409 `erasure_idempotency_conflict` from the erasure route.
+      Generate your OpenAPI document and its client again. A client may keep its handling while an old server runs.
+    - Put the owner into the idempotency key of each job whose key holds an ID that a client can pick. The template's
+      `created_job_key` hashes both. A job that is already queued keeps its old key, so a request that is retried
+      across the upgrade can queue a second job.
+    - Run `baukit check data-inventory`. It names each synced table with a unique key without its owner column, which is
+      `owner_id` or `user_id`. Change the key to `(owner_id, id)` or `(user_id, id)`, together with the foreign keys and
+      `ON CONFLICT` clauses that use it. If only the server picks the value, name the table with a reason under
+      `[data-inventory.global-keys]` in `baukit-check.toml`.
+    - Synced tables with `user_id`: run `baukit check maintenance` too. It skipped these tables before and now names each
+      one that nothing purges. First make sure that every client rebuilds on a 409 `resync_required`. Then add a
+      `TombstoneTable` whose selector returns `user_id AS owner_id`. `sync_revisions` and `sync_purge_horizons` must
+      have the column `owner_id`. Without a table `sync_revisions`, `baukit-sync` cannot purge, so the finding asks for
+      `Purges::with` and a delete of your own. To keep the rows, name the table with a reason under
+      `[maintenance.unpurged-tables]` in `baukit-check.toml`.
 60. Backends that renew the access tokens of connected providers themselves: replace that code with `TokenRenewals`
     from `baukit-integrations`. It renews a connection once at a time over all processes, keeps new tokens when the
     database is away for a moment, and does not bring back a connection that its owner removed.
@@ -1192,7 +1215,8 @@ Work through the parts in order. The numbers run through all of them.
 
 18. Backends with sign-in: copy `backend/migrations/0027_identity_erasure_cancelled_job.sql` under your next free
     number. sqlx refuses two migrations with one version, and a platform product can already have a
-    `0027_platform.sql`. The fresh render calls that one `0028_platform.sql`. Keep your file and its path in
+    `0027_platform.sql`. The fresh render of 0.51.4 calls that one `0028_platform.sql`, and the one of 0.52.0
+    calls it `0032_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
     are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for

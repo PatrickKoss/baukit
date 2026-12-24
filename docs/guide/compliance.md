@@ -172,6 +172,11 @@ fails when:
 
 - a column a migration creates is not classified, or a classified column no migration creates;
 - a migration uses a statement the reader does not follow;
+- a synced table has a primary key, unique constraint or unique index without its owner column. A table
+  is synced if it has `revision`, `deleted_at` and an owner column. The owner column is `owner_id`, or
+  `user_id` in a table without `owner_id`. A client picks the ID, so a second account learns from the
+  conflict that the first one has it. [`data-inventory.global-keys`](check-settings.md#data-inventory)
+  accepts a table with a reason;
 - a personal table lacks erasure or export, or names a delete text or route the product lacks;
 - a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
@@ -194,12 +199,13 @@ fails when:
 [Store readiness](store-readiness.md) covers the rest of an app store submission.
 
 The migration reader understands `CREATE TABLE`, `ALTER TABLE` with `ADD COLUMN`, `DROP COLUMN`,
-`RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It ignores indexes, constraints, comments,
-functions, triggers, roles, grants, row level security and policies, views (materialized ones
-too, since their columns come from classified tables), temporary tables and data statements,
-including `WITH` queries. Anything else, such as `CREATE FOREIGN TABLE` or a `DO`
-block that adds a column, fails with the file and the statement's first words. Rewrite the
-migration in a form the reader follows rather than working around the error.
+`RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It reads primary keys, unique constraints and
+unique indexes. It ignores other indexes and constraints, comments, functions, triggers, roles,
+grants, row level security and policies, views (materialized ones too, since their columns come from
+classified tables), temporary tables and data statements, including `WITH` queries. Anything else,
+such as `CREATE FOREIGN TABLE` or a `DO` block that adds a column, fails with the file and the
+statement's first words. Rewrite the migration in a form the reader follows rather than working
+around the error.
 
 Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (baukit-auth),
 `keycloak-admin` (baukit-erasure, used for every identity provider), `mcp-introspection`

@@ -104,7 +104,7 @@ async fn preflight_replays_each_stored_outcome_before_checking_the_fence()
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn preflight_conflict_precedes_receipt_decoding_and_the_subject_fence()
+async fn preflight_ignores_the_receipt_of_another_subject_with_the_key()
 -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = database().await?;
     let service =
@@ -122,7 +122,7 @@ async fn preflight_conflict_precedes_receipt_decoding_and_the_subject_fence()
         .await?;
     assert!(matches!(
         service.preflight("bob", None, "preflight-alice-01").await,
-        Err(ErasureError::Conflict)
+        Err(ErasureError::ProfileErased)
     ));
     assert!(matches!(
         service.preflight("alice", None, "preflight-alice-01").await,
@@ -209,12 +209,12 @@ async fn retained_identity_completes_replays_and_fences_without_a_job() -> Resul
             .await?,
         first
     );
-    assert!(matches!(
+    assert_eq!(
         service
-            .erase("bob", None, "retain-replay-key-01", &Product)
-            .await,
-        Err(ErasureError::Conflict)
-    ));
+            .preflight("bob", None, "retain-replay-key-01")
+            .await?,
+        ErasurePreflight::Proceed
+    );
     assert!(matches!(
         service
             .erase("alice", None, "retain-second-key-01", &Product)
@@ -350,7 +350,7 @@ async fn atomic_rollback_after_product_callback() -> Result<(), Box<dyn Error>> 
 }
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn completed_replay_conflict_and_fence() -> Result<(), Box<dyn Error>> {
+async fn completed_replay_and_fence() -> Result<(), Box<dyn Error>> {
     let (_container, pool, store, fake, service) = fixture().await?;
     let first = service
         .erase("alice", None, "replay-key-0000001", &Product)
@@ -362,12 +362,10 @@ async fn completed_replay_conflict_and_fence() -> Result<(), Box<dyn Error>> {
             .await?,
         first
     );
-    assert!(matches!(
-        service
-            .erase("bob", None, "replay-key-0000001", &Product)
-            .await,
-        Err(ErasureError::Conflict)
-    ));
+    assert_eq!(
+        service.preflight("bob", None, "replay-key-0000001").await?,
+        ErasurePreflight::Proceed
+    );
     assert!(matches!(
         service
             .erase("alice", None, "different-key-0001", &Product)

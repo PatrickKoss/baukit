@@ -106,7 +106,12 @@ pub fn sync_owner_id(owner_id: &str) -> Uuid {
     Uuid::new_v5(&OWNER_NAMESPACE, owner_id.as_bytes())
 }
 
-fn item_from_row(owner_id: &str, (id, name): ItemRow) -> Item {
+{% if context.worker %}fn created_job_key(owner_id: Uuid, item_id: Uuid) -> String {
+    let scoped = Uuid::new_v5(&owner_id, item_id.as_bytes());
+    format!("item-created:{scoped}")
+}
+
+{% endif %}fn item_from_row(owner_id: &str, (id, name): ItemRow) -> Item {
     Item {
         id,
         owner_id: owner_id.to_owned(),
@@ -248,7 +253,7 @@ impl ItemRepository for PostgresItemRepository {
             .enqueue_in_transaction(
                 &mut transaction,
                 NewJob::new(ITEM_CREATED_JOB_TYPE, payload, 3)
-                    .idempotency_key(format!("item-created:{}", created.id)),
+                    .idempotency_key(created_job_key(owner, created.id)),
             )
             .await
             .map_err(RepositoryError::unavailable)?;

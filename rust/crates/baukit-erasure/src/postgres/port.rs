@@ -10,8 +10,8 @@ use serde_json::Value;
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{PostgresErasureStore, SNAPSHOT_SQL, lock_value};
-use crate::hash::{KEY_DOMAIN, SUBJECT_DOMAIN, active_hash, every_hash};
+use super::{PostgresErasureStore, SNAPSHOT_SQL, lock_id_on};
+use crate::hash::{KEY_DOMAIN, SUBJECT_DOMAIN, active_hash, every_hash, key_lock_id};
 use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
 use crate::{ErasureError, ErasureOutcome};
 
@@ -62,17 +62,15 @@ impl<C: Clock> PostgresErasureStore<C> {
         key: &str,
     ) -> Result<Option<KeyReceipt>, ErasureError> {
         let keys = self.opened_keys(connection).await?;
-        let previous: Option<(Vec<u8>, Value)> = sqlx::query_as(
-            "SELECT subject_hash, response FROM erasure_operations WHERE key_hash = ANY($1)",
+        let response: Option<Value> = sqlx::query_scalar(
+            "SELECT response FROM erasure_operations \
+             WHERE subject_hash = ANY($1) AND key_hash = ANY($2)",
         )
+        .bind(every_hash(&keys, SUBJECT_DOMAIN, subject))
         .bind(every_hash(&keys, KEY_DOMAIN, key))
         .fetch_optional(connection)
         .await?;
-        let subject_hashes = every_hash(&keys, SUBJECT_DOMAIN, subject);
-        Ok(previous.map(|(owner, response)| KeyReceipt {
-            same_subject: subject_hashes.contains(&owner),
-            response,
-        }))
+        Ok(response.map(|response| KeyReceipt { response }))
     }
 }
 
@@ -113,8 +111,13 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         Ok(())
     }
 
-    async fn lock_key(&self, work: &mut PgUnitOfWork, key: &str) -> Result<(), ErasureError> {
-        lock_value(work.connection(), KEY_DOMAIN, key).await
+    async fn lock_key(
+        &self,
+        work: &mut PgUnitOfWork,
+        subject: &str,
+        key: &str,
+    ) -> Result<(), ErasureError> {
+        lock_id_on(work.connection(), key_lock_id(subject, key)).await
     }
 
     async fn receipt_for_key(

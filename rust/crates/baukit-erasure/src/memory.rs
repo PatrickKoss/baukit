@@ -16,8 +16,8 @@ use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
 use crate::hash::{
-    ErasureHashKeys, KEY_DOMAIN, KeyedHash, SUBJECT_DOMAIN, active_hash, every_hash, lock_id,
-    on_request, subject_lock_ids,
+    ErasureHashKeys, KEY_DOMAIN, KeyedHash, SUBJECT_DOMAIN, active_hash, every_hash, key_lock_id,
+    lock_id, on_request, subject_lock_ids,
 };
 use crate::kernel::{FenceRow, fence_rejects};
 use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
@@ -140,9 +140,11 @@ impl Rows {
     fn receipt(&self, key_hashes: &[Vec<u8>], subject_hashes: &[Vec<u8>]) -> Option<KeyReceipt> {
         self.operations
             .iter()
-            .find(|operation| key_hashes.contains(&operation.key_hash))
+            .find(|operation| {
+                key_hashes.contains(&operation.key_hash)
+                    && subject_hashes.contains(&operation.subject_hash)
+            })
             .map(|operation| KeyReceipt {
-                same_subject: subject_hashes.contains(&operation.subject_hash),
                 response: operation.response.clone(),
             })
     }
@@ -519,8 +521,13 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         Ok(())
     }
 
-    async fn lock_key(&self, work: &mut MemoryUnitOfWork, key: &str) -> Result<(), ErasureError> {
-        self.lock(work, lock_id(KEY_DOMAIN, key)).await;
+    async fn lock_key(
+        &self,
+        work: &mut MemoryUnitOfWork,
+        subject: &str,
+        key: &str,
+    ) -> Result<(), ErasureError> {
+        self.lock(work, key_lock_id(subject, key)).await;
         Ok(())
     }
 

@@ -1,7 +1,7 @@
 //! The erasure service: the saga's erase step and its inline identity deletion, driven
 //! through the [`ErasureStore`] port.
 
-use crate::kernel::{DeletionAnswer, ReplayDecision, replay_decision};
+use crate::kernel::DeletionAnswer;
 use crate::metrics::{Step, record_result};
 use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
 use crate::trace::Event;
@@ -162,8 +162,7 @@ where
     ///
     /// [`ErasureError::InvalidKey`] for a key that is not a 16 to 128 byte header value,
     /// [`ErasureError::Configuration`] for an empty subject, [`ErasureError::InvalidSubject`] for
-    /// any other subject the kernel rejects, [`ErasureError::Conflict`] when the
-    /// key belongs to another subject, [`ErasureError::ProfileErased`] for a fenced session, and
+    /// any other subject the kernel rejects, [`ErasureError::ProfileErased`] for a fenced session, and
     /// [`ErasureError::Database`] or [`ErasureError::Receipt`] when the lookup fails or the
     /// stored response does not decode.
     pub async fn preflight(
@@ -205,7 +204,7 @@ where
             request?;
             self.prepare_trace().await?;
             let mut work = self.store.begin().await?;
-            self.store.lock_key(&mut work, key).await?;
+            self.store.lock_key(&mut work, subject, key).await?;
             let previous = self.store.receipt_for_key(&mut work, subject, key).await?;
             if let Some(outcome) = replay_outcome(previous)? {
                 return Ok(outcome);
@@ -379,16 +378,9 @@ pub(crate) fn validate_subject(subject: &str) -> Result<(), ErasureError> {
 }
 
 fn replay_outcome(previous: Option<KeyReceipt>) -> Result<Option<ErasureOutcome>, ErasureError> {
-    let same_subject = previous
-        .as_ref()
-        .is_some_and(|receipt| receipt.same_subject);
-    match (replay_decision(previous.is_some(), same_subject), previous) {
-        (ReplayDecision::Replay, Some(receipt)) => {
-            Ok(Some(serde_json::from_value(receipt.response)?))
-        }
-        (ReplayDecision::Conflict, _) => Err(ErasureError::Conflict),
-        _ => Ok(None),
-    }
+    Ok(previous
+        .map(|receipt| serde_json::from_value(receipt.response))
+        .transpose()?)
 }
 
 #[path = "store_inline.rs"]

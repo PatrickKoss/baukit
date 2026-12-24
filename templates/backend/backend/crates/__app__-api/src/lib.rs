@@ -408,8 +408,7 @@ impl IntoParams for ErasureKeyHeader {
         (status = 200, description = "Identity and product data deleted", body = ErasureDto),
         (status = 202, description = "Product data deleted; identity deletion queued", body = ErasureDto, headers(("Location" = String, description = "Operation status URL"))),
         (status = 400, description = "erasure_idempotency_key_invalid", body = ErrorEnvelope),
-        (status = 401, description = "unauthenticated or profile_erased", body = ErrorEnvelope),
-        (status = 409, description = "erasure_idempotency_conflict", body = ErrorEnvelope)
+        (status = 401, description = "unauthenticated or profile_erased", body = ErrorEnvelope)
     )
 )]
 async fn erase_current_user<P: ApiPorts>(
@@ -738,7 +737,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
     let metadata = OpenApiMetadata::new(
         "{{ context.app_name }} API",
         env!("CARGO_PKG_VERSION"),
-{% if context.auth_enabled %}        "Generated Baukit item service. Erasure errors: erasure_idempotency_key_invalid, erasure_idempotency_conflict, erasure_operation_not_found, profile_erased.",
+{% if context.auth_enabled %}        "Generated Baukit item service. Erasure errors: erasure_idempotency_key_invalid, erasure_operation_not_found, profile_erased.",
 {% else %}        "Generated Baukit item service.",
 {% endif %}    );
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();

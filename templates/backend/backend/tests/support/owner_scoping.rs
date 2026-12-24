@@ -39,6 +39,27 @@ pub async fn assert_items_are_owner_scoped(
     assert_pulls_are_owner_scoped(repository, &item).await
 }
 
+/// Whether another owner holds an ID changes no answer: update, delete and create act as on an
+/// unused ID, and each owner keeps their own item.
+pub async fn assert_a_foreign_id_acts_like_an_unused_one(
+    repository: &impl ItemRepository,
+) -> Result<(), Box<dyn Error>> {
+    let (first, second) = ("shared-id-first", "shared-id-second");
+    let id = Uuid::now_v7();
+    let item = repository.create(Item::new(id, first, "first")?).await?;
+    for unknown in [id, Uuid::now_v7()] {
+        let update = Item::new(unknown, second, "second")?;
+        assert_eq!(repository.get(second, unknown).await?, None);
+        assert_eq!(repository.update(update.clone()).await?, None);
+        assert!(!repository.delete(second, unknown).await?);
+        assert_eq!(repository.create(update.clone()).await?, update);
+        assert_eq!(repository.get(second, unknown).await?, Some(update));
+    }
+    assert!(repository.delete(second, id).await?);
+    assert_eq!(repository.get(first, id).await?, Some(item));
+    Ok(())
+}
+
 /// A second owner's pull returns none of the first owner's changes, deletions included.
 async fn assert_pulls_are_owner_scoped(
     repository: &impl ItemRepository,
