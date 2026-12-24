@@ -18,12 +18,15 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       tailscaleContainer:
+        env:
+          - name: GOMEMLIMIT
+            value: 200MiB
         resources:
           requests:
             cpu: 10m
-            memory: 128Mi
+            memory: 256Mi
           limits:
-            memory: 128Mi
+            memory: 256Mi
       tailscaleInitContainer:
         resources:
           requests:
