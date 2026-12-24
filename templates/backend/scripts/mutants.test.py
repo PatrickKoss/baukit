@@ -639,8 +639,15 @@ if first_build:
     done = int(built.read_text()) if built.exists() else 0
     if done < plan.get("first_build_cut_short", 0):
         built.write_text(str(done + 1))
+        if plan.get("first_build_finishes_crates"):
+            unit = built.parent / f"debug/.fingerprint/app-{done}/lib-app.json"
+            unit.parent.mkdir(parents=True)
+            unit.write_text("{}")
         Path(os.environ["FAKE_CLOCK"]).write_text("AFTER_THE_BUDGET")
         time.sleep(60)
+if "--no-run" in sys.argv and not first_build and plan.get("unmutated_build_hangs"):
+    Path(os.environ["FAKE_CLOCK"]).write_text("1000")
+    time.sleep(60)
 build_fails = plan.get("unmutated_build_fails")
 if "--no-run" in sys.argv and (build_fails is True or build_fails == "later" and not first_build):
     print("failed to download a dependency")
@@ -1313,16 +1320,32 @@ class DiffStepTest(unittest.TestCase):
         self.assertIn("replace a", self.recorded())
         self.assertNotIn("replace c", self.recorded())
 
-    def test_mutants_that_do_not_build_are_progress(self) -> None:
+    def test_mutants_that_do_not_compile_are_no_verdict_but_leave_room_for_the_next(self) -> None:
         unviable = [planned(name, summary="Unviable") for name in "abc"]
-        for tested in (["a"], ["b"]):
-            stops = "b" if tested == ["a"] else "c"
+        for tested, expected in (("a", 0), ("b", 1)):
+            stops = "b" if tested == "a" else "c"
             self.plan(
                 *({**entry, "ends_budget": f" {stops} " in entry["name"]} for entry in unviable)
             )
             status, output = self.step()
-            self.assertEqual((status, self.mutated()), (0, tested), output)
-            self.assertEqual(self.not_tested(), "none of the 1 mutants of this run builds")
+            self.assertEqual((status, self.mutated()), (expected, [tested]), output)
+            self.assertIn("; 1 mutants did not compile", self.not_tested())
+        self.plan(*unviable)
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual(self.not_tested(), "none of the 1 mutants of this run compiles")
+
+    def test_mutants_whose_check_ran_out_of_time_go_behind_the_untested(self) -> None:
+        self.plan(
+            planned("a", summary="Unviable"),
+            planned("b", ends_budget=True),
+            unmutated_build_hangs=True,
+        )
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("; 1 mutants did not compile", self.not_tested())
+        self.plan(planned("a", summary="Unviable"), planned("b"))
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual(self.mutated(), ["b", "a"])
 
     def test_an_end_that_says_nothing_about_the_mutant_is_no_verdict(self) -> None:
         for ended, cause in (
@@ -1390,7 +1413,7 @@ class DiffStepTest(unittest.TestCase):
         status, output = self.step()
         self.assertEqual((status, self.recorded()), (0, ""), output)
         self.assertIn("no time left to run the failed tests without a mutant", output)
-        self.assertIn("the first mutant did not finish", self.not_tested())
+        self.assertIn("no mutant got a verdict", self.not_tested())
 
     def test_a_check_that_runs_out_of_time_stops_its_tests_when_interrupts_are_ignored(
         self,
@@ -1418,7 +1441,7 @@ class DiffStepTest(unittest.TestCase):
         status, output = self.step()
         self.assertEqual(status, 0, output)
         self.assertIn("testing for up to 2 s", output)
-        self.assertRegex(self.not_tested(), r"^the first mutant did not finish in \d+ s after the")
+        self.assertRegex(self.not_tested(), r"^no mutant got a verdict in \d+ s after the")
         self.assertFalse((self.shared / "timing.json").exists())
         status, output = self.step()
         self.assertIn("testing for up to 2 s", output)
@@ -1429,7 +1452,7 @@ class DiffStepTest(unittest.TestCase):
     def test_the_second_run_in_a_row_without_a_mutant_fails(self) -> None:
         for slow, help_with in (
             ({"builds_cut_short": 3}, "`python3 scripts/mutants.py diff --budget 1800` once"),
-            ({"first_build_cut_short": 3}, "`python3 scripts/mutants.py build` once"),
+            ({"first_build_cut_short": 3}, "the build is too short for this computer. Raise build"),
         ):
             with self.subTest(slow):
                 shutil.rmtree(self.shared, ignore_errors=True)
@@ -1439,7 +1462,7 @@ class DiffStepTest(unittest.TestCase):
                     self.assertEqual(status, expected, output)
                     self.assertEqual("runs in a row on this host" in output, bool(expected))
                     self.assertEqual(help_with in output.splitlines()[-1], bool(expected))
-                    self.assertIn("did not finish", self.not_tested())
+                    self.assertRegex(self.not_tested(), "no mutant got a verdict|finished no crate")
                 self.assertEqual(self.step()[0], 0)
                 self.assertIsNone(self.not_tested())
 
@@ -1449,11 +1472,21 @@ class DiffStepTest(unittest.TestCase):
         self.plan(planned("a", changed=True), first_build_cut_short=1)
         status, output = self.step()
         self.assertEqual((status, self.calls()), (0, []), output)
-        self.assertEqual(self.not_tested(), "the build of the tests did not finish in 30 s")
+        self.assertEqual(self.not_tested(), "the build of the tests finished no crate in 30 s")
         self.use_another_checkout()
         status, output = self.step()
         self.assertEqual((status, self.mutated()), (0, ["a"]), output)
         self.assertFalse((self.root / ".mutants/target").exists())
+
+    def test_a_build_that_got_further_is_no_empty_run(self) -> None:
+        self.plan(planned("a"), first_build_cut_short=3, first_build_finishes_crates=True)
+        for _ in range(3):
+            status, output = self.step()
+            self.assertEqual((status, self.calls()), (0, []), output)
+            self.assertIn("did not finish in 30 s; it got 1 steps further", self.not_tested())
+        self.plan(planned("a"), first_build_cut_short=5)
+        self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
+        self.assertIn("finished no crate", self.not_tested())
 
     def test_a_build_without_a_limit_ends_the_row_of_empty_runs(self) -> None:
         self.plan(planned("a"), first_build_cut_short=1)
@@ -1605,7 +1638,7 @@ class DiffStepTest(unittest.TestCase):
         status, output = self.step()
         self.assertEqual((status, self.server()), (0, ["started", "removed"]), output)
         self.assertIn("PostgreSQL server was not ready in time", output)
-        self.assertIn("the first mutant did not finish", self.not_tested())
+        self.assertIn("no mutant got a verdict", self.not_tested())
 
     def test_a_server_that_does_not_start_fails_the_run(self) -> None:
         (self.root / "scripts/quality-gate.sh").write_text("exit 1\n")

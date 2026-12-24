@@ -17,7 +17,8 @@ was tested, `later` after that. A run that tested none when `later` is over goes
 The next run goes on with a build that took longer. The command `build` finishes it without a limit.
 
 A run that tests no mutant is no pass. It tells the gate why with an `untested` count and exit 0.
-When the build or the first mutant took too long, the second such run in a row fails.
+The second run in a row fails when the build finished no crate in its time, or when it was done and
+no mutant got a verdict. A mutant that does not compile is no verdict.
 
 `diff` builds in a folder that all checkouts of the product on this host share, see
 scripts/mutants_build.py. While another run uses it, or without room on the disk, a budgeted `diff`
@@ -123,12 +124,14 @@ from caught_mutants import (
     UNMUTATED_LOG,
     confirm_caught,
     drop_unproven,
+    unproven_builds,
 )
 from mutants_build import (
     TARGET,
     Build,
     DiskShort,
     drop_stale_entries,
+    finished_units,
     link_node_modules,
     shared_build,
 )
@@ -175,6 +178,7 @@ MUTANTS_SETTINGS = Path(WORKSPACE, ".cargo", "mutants.toml")
 DEFAULT_TIMEOUT_MULTIPLIER = 5.0
 MINIMUM_TEST_TIMEOUT_SECONDS = 20
 RUNS_WITHOUT_A_MUTANT = 2
+UNPROVEN_BUILDS = "unproven-builds.json"
 SETTINGS = "baukit.toml"
 BRANCH_PATCH = "branch.diff"
 BUILD_LOG = "build.log"
@@ -732,6 +736,7 @@ def cargo_mutants(
             status = wait_for_mutants(process, limits, output)
         if status is not None and status not in CARGO_FINISHED:
             print(f"mutants: cargo mutants exited {status}", file=sys.stderr)
+        unproven = unproven_builds(outcomes)
         without_mutants = confirm_caught(
             outcomes,
             partial(
@@ -739,6 +744,9 @@ def cargo_mutants(
             ),
             limits.seconds_left,
         )
+        kept = {mutant["name"] for mutant in mutants_in(read_outcomes(output))}
+        if dropped := [name for name in unproven if name not in kept]:
+            write_json(output / UNPROVEN_BUILDS, dropped)
     finally:
         remove_leftover_containers(tree, servers.started)
     return status if without_mutants == 0 else without_mutants
@@ -912,6 +920,7 @@ class BudgetedRun:
     outcomes: dict[str, dict] = field(default_factory=dict)
     tested: int = 0
     settled: int = 0
+    uncompiled: int = 0
     failed: bool = False
 
     def results(self) -> dict:
@@ -952,13 +961,21 @@ class BudgetedRun:
                 self.recover()
                 raise
             proven = status is None or status in CARGO_FINISHED
-            settled = self.record(read_outcomes(output), keep_baseline=proven)
+            unproven = self.unproven_builds(batch) if status is None else []
+            settled = self.record(read_outcomes(output), unproven, keep_baseline=proven)
             self.failed = status is not None and (status not in CARGO_FINISHED or not settled)
             if status in CARGO_FINISHED and not settled:
                 print(
                     f"mutants: cargo-mutants gave none of {len(batch)} mutants a result, the first "
                     f"is {batch[0].name}; the run fails. Log: {output / 'mutants.out/debug.log'}"
                 )
+
+    def unproven_builds(self, batch: list[Candidate]) -> list[str]:
+        """The keys of the mutants that did not compile before the time for their check ended."""
+        path = self.output / UNPROVEN_BUILDS
+        names = json.loads(path.read_text()) if path.is_file() else []
+        self.uncompiled += len(names)
+        return [item.key for item in batch if item.name in names]
 
     def recover(self) -> None:
         """Keep what the batch in the progress file found before its run was cut short."""
@@ -1012,8 +1029,9 @@ class BudgetedRun:
             }
             self.tested += tested
             self.settled += len(names)
-            self.build.forget_empty_runs()
+            self.uncompiled += len(names) - tested
             if self.tested:
+                self.build.forget_empty_runs()
                 store_timing(self.build.folder, seconds_per_mutant(self.results()), PARTIAL)
         self.pending = [item for item in self.pending if item.name not in names]
         store_progress(self.state, self.progress)
@@ -1065,14 +1083,21 @@ class Budget:
 def build_in_time(build: Build, budget: Budget, pending: int) -> int | None:
     """Build the tests, so the budget of the mutants is theirs alone. The exit status, or None."""
     print(f"mutants: building the tests for up to {budget.build:.0f} s")
-    started = time.monotonic()
+    started, since = time.monotonic(), time.time()
     status = build_tests(build, started + budget.build)
     if status is None:
+        if finished := finished_units(build.target, since):
+            return not_tested(
+                f"the build of the tests did not finish in {budget.build:.0f} s; it got "
+                f"{finished} steps further and the next run goes on from there",
+                pending,
+            )
         return end_empty_run(
             build,
-            f"the build of the tests did not finish in {budget.build:.0f} s",
-            "run `python3 scripts/mutants.py build` once. It has no time limit, and every gate of "
-            "this product on this host starts from its result.",
+            f"the build of the tests finished no crate in {budget.build:.0f} s",
+            f"the limit of the build is too short for this computer. Raise build in "
+            f"[quality.{BUDGET_KEY}] of {SETTINGS}, or run `python3 scripts/mutants.py build` "
+            "once, which has no limit.",
             pending,
         )
     print(f"mutants: built the tests in {time.monotonic() - started:.0f} s")
@@ -1115,10 +1140,11 @@ def budgeted_diff(build: Build, order: list[Candidate], budget: Budget, baseline
             store_progress(state, progress)
         report(run.results(), ROOT)
         return 1
-    if run.settled == 0 and run.pending:
+    if run.tested == 0 and run.pending:
+        broken = f"; {run.uncompiled} mutants did not compile" if run.uncompiled else ""
         return end_empty_run(
             build,
-            f"the first mutant did not finish in {seconds:.0f} s after the build",
+            f"no mutant got a verdict in {seconds:.0f} s after the build{broken}",
             f"run `python3 scripts/mutants.py diff --budget {LONG_BUDGET_SECONDS}` once, or raise "
             f"first_run in [quality.{BUDGET_KEY}] of {SETTINGS}.",
             len(run.pending),
@@ -1131,7 +1157,7 @@ def budgeted_diff(build: Build, order: list[Candidate], budget: Budget, baseline
     )
     report_survivors_file(state)
     if run.tested == 0:
-        return not_tested(f"none of the {run.settled} mutants of this run builds", len(run.pending))
+        return not_tested(f"none of the {run.uncompiled} mutants of this run compiles")
     note(f"checked {run.tested} mutants")
     note(f"skipped {len(run.pending)} mutants left for the next run")
     return status

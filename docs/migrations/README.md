@@ -760,6 +760,8 @@ After the bump, run the steps that release branches often miss before you start 
     - A step that tests no mutant now shows as `not tested`, with the reason in the last lines of the gate. A script
       of your own that reads step statuses from `timings.json` must not count it as a pass. `deferred to nightly` is
       such a step too.
+    - When the step says that the limit of the build is too short for this computer, run the same command there, or
+      raise `build`.
     - If you set `first_run` high because the build was part of it, set it back to the time your slowest crate needs
       for one mutant.
     - The folders of all products on a host together take at most 20 GB. A host that runs the gates of many products

@@ -34,6 +34,8 @@ PRODUCT_NAME = re.compile(r"[a-z][a-z0-9-]*")
 COMPILER = "rustc.txt"
 EMPTY_RUNS = "empty-runs.json"
 TARGET = "target"
+# Cargo writes one such file for each part of a crate it has built.
+FINISHED_UNITS = ("*/.fingerprint/*/*.json", "*/*/.fingerprint/*/*.json")
 NODE_MODULES = "node_modules"
 
 
@@ -75,6 +77,20 @@ class Build:
             delete(self.target)
             self.folder.mkdir(parents=True, exist_ok=True)
             stored.write_text(compiler)
+
+
+def finished_units(target: Path, since: float) -> int:
+    """How many parts of crates Cargo finished since then, which the next build starts from.
+
+    It misses the work on a crate that did not finish, and counts one that an earlier run had built
+    from other sources.
+    """
+    found = 0
+    for pattern in FINISHED_UNITS:
+        for path in target.glob(pattern):
+            with contextlib.suppress(FileNotFoundError):
+                found += path.stat().st_mtime >= since
+    return found
 
 
 def drop_stale_entries(root: Path, tree: Path, wanted: set[str]) -> None:

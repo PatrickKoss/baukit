@@ -526,7 +526,7 @@ class SharedServerTest(MutationRun):
         for expected in (0, 1):
             status, output = self.step()
             self.assertEqual((status, self.runs(), self.docker_calls()), (expected, [], []), output)
-            self.assertIn("the build of the tests did not finish in 900 s", output)
+            self.assertIn("the build of the tests finished no crate in 900 s", output)
         self.assertIn("raise build in [quality.mutants_budget_seconds]", output)
         (self.state / "first-build-hangs").unlink()
         status, output = self.step()
@@ -577,7 +577,7 @@ class SharedServerTest(MutationRun):
         status, output = self.step("rust-diff", "--base", "HEAD", "--budget", "1")
         self.assertEqual((status, self.runs()), (0, []), output)
         self.assertIn("PostgreSQL server was not ready in time", output)
-        self.assertIn("0 mutants tested, the first mutant did not finish", output.splitlines()[-1])
+        self.assertIn("0 mutants tested, no mutant got a verdict in", output.splitlines()[-1])
         self.assertEqual(self.servers(), [])
 
     def test_a_server_that_does_not_start_fails_the_run(self) -> None:

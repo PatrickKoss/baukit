@@ -87,6 +87,7 @@ from mutants_build import (
     Build,
     DiskShort,
     drop_stale_entries,
+    finished_units,
     link_node_modules,
     shared_build,
 )
@@ -204,6 +205,7 @@ class Batch:
     missed: set[str] = field(default_factory=set)
     seconds: list[float] = field(default_factory=list)
     tested: int = 0
+    uncompiled: int = 0
     tested_against_workspace: int = 0
     policy: list[str] = field(default_factory=list)
 
@@ -365,10 +367,11 @@ class BudgetedRun:
     command: str
     unit: str
     kept: Build
-    build: Callable[[list[Candidate], float], int | None] | None = None
+    build: Callable[[list[Candidate], float], tuple[int | None, int]] | None = None
     tested: int = 0
     tested_against_workspace: int = 0
     settled: int = 0
+    uncompiled: int = 0
     failed: bool = False
     seconds: list[float] = field(default_factory=list)
     policy: list[str] = field(default_factory=list)
@@ -405,10 +408,18 @@ class BudgetedRun:
         """Build the tests of the first batch, so the budget is for mutants. The status, or None."""
         started, seconds = time.monotonic(), budget_seconds().get("build", DEFAULT_BUILD_SECONDS)
         print(f"{self.language} mutants: building the tests for up to {seconds:.0f} s")
-        status = self.build(self.next_batch(), started + seconds)
+        status, finished = self.build(self.next_batch(), started + seconds)
+        if status is None and finished:
+            self.leave_untested(
+                f"the build of the tests did not finish in {seconds:.0f} s; it got {finished} "
+                "steps further and the next run goes on from there"
+            )
+            return 0
         if status is None:
             return self.end_empty_run(
-                f"the build of the tests did not finish in {seconds:.0f} s", "build"
+                f"the build of the tests finished no crate in {seconds:.0f} s, so its limit is too "
+                "short for this computer",
+                "build",
             )
         print(f"{self.language} mutants: built the tests in {time.monotonic() - started:.0f} s")
         return 1 if status else None
@@ -447,7 +458,8 @@ class BudgetedRun:
             if item.key in batch.missed
         ]
         self.pending = [item for item in self.pending if item.key not in settled] + again
-        if self.settled:
+        self.uncompiled += batch.uncompiled
+        if self.settled > self.uncompiled:
             self.kept.forget_empty_runs()
         if self.seconds:
             mean = sum(self.seconds) / len(self.seconds)
@@ -474,11 +486,15 @@ class BudgetedRun:
         if self.failed:
             return 1
         waiting = [item.name for item in self.pending if item.missed_by_package]
-        if self.settled == 0 and len(self.pending) > len(waiting):
+        if self.settled == self.uncompiled and len(self.pending) > len(waiting):
+            broken = f"; {self.uncompiled} mutants did not compile" if self.uncompiled else ""
             return self.end_empty_run(
-                f"the first mutant did not finish in {seconds:.0f} s", "first_run"
+                f"no mutant got a verdict in {seconds:.0f} s{broken}", "first_run"
             )
         report_untested(waiting)
+        if self.settled and not self.pending and self.settled == self.uncompiled:
+            self.leave_untested(f"none of the {self.uncompiled} mutants compiles")
+            return status
         again = ""
         if self.tested_against_workspace:
             again = f", and {self.tested_against_workspace} against the whole workspace"
@@ -494,13 +510,16 @@ class BudgetedRun:
         note(f"skipped {len(self.pending)} {self.unit} left for the next run")
         return status
 
-    def end_empty_run(self, reason: str, budget: str) -> int:
-        """The second run in a row that ends without a result fails."""
-        runs = self.kept.count_empty_run()
+    def leave_untested(self, reason: str) -> None:
         self.store_progress()
         print(f"{self.language} mutants: 0 mutants tested, {reason}")
         note(f"untested {reason}")
         note(f"skipped {len(self.pending)} {self.unit} left for the next run")
+
+    def end_empty_run(self, reason: str, budget: str) -> int:
+        """The second run in a row that ends without a result fails."""
+        runs = self.kept.count_empty_run()
+        self.leave_untested(reason)
         if runs < RUNS_WITHOUT_A_MUTANT:
             return 0
         print(
@@ -677,8 +696,13 @@ def cargo_environment(run: CargoRun) -> dict[str, str]:
     }
 
 
-def build_tests(shared: Build | None, batch: list[Candidate], ends: float) -> int | None:
-    """Build the unmutated tests that `batch` needs. None when the time ended first."""
+def build_tests(
+    shared: Build | None, batch: list[Candidate], ends: float
+) -> tuple[int | None, int]:
+    """Build the unmutated tests that `batch` needs. No status when the time ended first.
+
+    The second number is how many parts of crates Cargo finished.
+    """
     workspace, package = batch[0].group, batch[0].package
     if batch[0].missed_by_package:
         selection = workspace_test_arguments(workspace)[1:]
@@ -689,6 +713,7 @@ def build_tests(shared: Build | None, batch: list[Candidate], ends: float) -> in
     run = CargoRun(workspace, package, "diff", log.parent, [], shared=shared)
     environment = {"CARGO_BUILD_JOBS": jobserver_tasks(), **cargo_environment(run)}
     command = ["cargo", "nextest", "run", "--no-run", *selection]
+    since = time.time()
     status, output = run_without_mutant(run, environment, ends, log, command)
     if status:
         print("\n".join(output.splitlines()[-SHOWN_LOG_LINES:]), file=sys.stderr)
@@ -696,7 +721,7 @@ def build_tests(shared: Build | None, batch: list[Candidate], ends: float) -> in
             f"mutants: the unmutated tests of {package} do not build, exit {status}, so no mutant "
             f"was tested; the run fails. Log: {log}"
         )
-    return status
+    return status, finished_units(cargo_target_dir(run), since)
 
 
 def run_cargo_mutants(
@@ -1058,6 +1083,7 @@ def rust_results(
             batch.tested_against_workspace += 1
         else:
             batch.tested += summary not in UNTESTED
+            batch.uncompiled += summary == "Unviable"
         if candidate.name in missed:
             batch.missed.add(candidate.key)
             continue

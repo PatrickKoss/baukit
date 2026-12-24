@@ -231,12 +231,14 @@ but never one that a run uses. With `BAUKIT_MUTANTS_TARGET_DIR` or
 A run that tests no mutant is not a pass. The gate shows the step as `not tested`, repeats the reason
 in its last lines and stores no result. The reasons are:
 
-- The build or the first mutant did not finish in time. The second such run in a row fails. It names
-  what took the time and the command that helps. For the build that is `python3 scripts/mutants.py
-  build`, which has no limit.
+- The build did not finish in time, but finished at least one more crate. The next run goes on there.
+- The build finished no crate at all, so `build` is too short for this computer. The second such run in
+  a row fails. `python3 scripts/mutants.py build` finishes the build without a limit.
+- The build is done, but no mutant got a verdict in time. This counts for the same row of two. A mutant
+  that does not compile is no verdict, and the message says how many there were.
 - Another gate of the product runs mutants on this host.
 - The disk has less space than the build needs.
-- No mutant of the run compiles.
+- None of the mutants that were left compiles.
 - The step left the mutants to the nightly run, because the estimate is over `later`, or because the
   unmutated tests take at least `first_run` by the time that `make mutants-diff` or the nightly run
   stored. Raise `first_run` above that time.

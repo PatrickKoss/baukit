@@ -159,6 +159,7 @@ class BudgetedStepTest(unittest.TestCase):
         self.now = 0.0
         self.build_seconds = 0.0
         self.build_limits: list[float] = []
+        self.finished_crates = 0
         self.packages = [{"name": "demo", "features": {}}]
         self.caught_by_the_workspace: set[str] = set()
         self.workspace_seconds = 0.0
@@ -213,9 +214,10 @@ class BudgetedStepTest(unittest.TestCase):
         self.now = min(ends, deadline)
         return ends <= deadline
 
-    def build_tests(self, _shared: object, _batch: list, ends: float) -> int | None:
+    def build_tests(self, _shared: object, _batch: list, ends: float) -> tuple[int | None, int]:
         self.build_limits.append(ends - self.now)
-        return 0 if self.in_time(self.build_seconds, ends) else None
+        status = 0 if self.in_time(self.build_seconds, ends) else None
+        return status, self.finished_crates
 
     def run_cargo(self, _database: object, run: mutants.CargoRun, deadline: float) -> int | None:
         whole_workspace = run.package is None
@@ -308,11 +310,27 @@ class BudgetedStepTest(unittest.TestCase):
             status, output = self.step()
             self.assertEqual(status, expected, output)
             self.assertIn("testing for up to 1 s", output)
-            self.assertIn("0 mutants tested, the first mutant did not finish in 1 s", output)
+            self.assertIn("0 mutants tested, no mutant got a verdict in 1 s", output)
         self.assertIn("Run `make mutants-diff` once, or raise first_run", output)
         self.mutant_seconds = 0
         self.assertEqual(self.step()[0], 0)
         self.assertEqual(len(self.tested), 3)
+
+    def test_a_build_that_got_further_is_no_empty_run(self) -> None:
+        self.build_seconds = BUILD_LIMIT_SECONDS + 1
+        self.finished_crates = 3
+        for _ in range(3):
+            status, output = self.step()
+            self.assertEqual((status, self.tested), (0, []), output)
+            self.assertIn("got 3 steps further", output)
+        self.finished_crates = 0
+        self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
+
+    def test_mutants_that_do_not_compile_are_counted_but_are_no_verdict(self) -> None:
+        self.summaries = dict.fromkeys(self.summaries, "Unviable")
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("0 mutants tested, none of the 3 mutants compiles", output)
 
     def test_the_build_of_the_tests_takes_no_time_from_the_mutants(self) -> None:
         self.build_seconds = BUILD_LIMIT_SECONDS

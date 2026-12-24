@@ -199,10 +199,11 @@ files go first. The run stores the timing it measured, prints how many are left,
 tested in `.ci-gate/mutants/progress.json`, so the next run continues with the rest. `ts-mutants`
 counts in files, because Stryker has no listing. A run that ends before the first mutant prints
 `0 mutants tested` with the reason, and the gate shows it as `not tested`. The second such run in a
-row fails.
+row fails. A mutant that does not compile is no verdict, so it does not end the row.
 
 `mutants` first builds the unmutated tests of the first package, for up to `build` seconds outside the
-budget. The next run goes on with a build that took longer. All checkouts on a host share this build,
+budget. The next run goes on with a build that took longer. Such a run is `not tested` and counts for the row
+only when the build finished no crate. All checkouts on a host share this build,
 in `~/.cache/baukit/mutants/baukit`, under the size limit that
 [manifest.md](guide/manifest.md#qualitymutants_budget_seconds) describes. A gate that finds another
 one using it tests nothing, at once, and says so. `BAUKIT_MUTANTS_TARGET_DIR` and
