@@ -81,7 +81,8 @@ to do. You need no order for this case.
 
   If the release had migrations, also set `migration.enabled: false` for this HelmRelease in the same push. The old
   migrate image does not have the new files and stops with
-  `was previously applied but is missing in the resolved migrations`. Remove the value with the next release.
+  `was previously applied but is missing in the resolved migrations`. A seed Job that calls the migrator stops in the
+  same way, so set `seed.enabled: false` too. Remove both values with the next release.
 
 ## Stop the old release before the new one starts
 

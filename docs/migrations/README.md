@@ -577,7 +577,9 @@ After the bump, run the steps that release branches often miss before you start 
     - `an unresolved refused edit does not block a full resync`, only with `fullResync`: let `isResetSafe` ignore
       recorded refusals.
     - Rows that already differ from the server stay different after the fix. Set the pull cursor to zero once on
-      each device. The pull then has to replace a row without a pending edit also at the same revision.
+      each device. That helps only if a pull then replaces a row without a pending edit also at the same revision. If
+      your client compares with `>`, change that to `>=` first. If it also skips a row because the local time is later,
+      such as `updated_at` or a hybrid clock, run your full resync once instead.
 
       Don't tie this to a change of the local schema if that change drops tables. Unsent rows and the outbox must
       survive the reset, because the server does not have them. Store a marker next to the cursor instead, and write
@@ -602,9 +604,14 @@ After the bump, run the steps that release branches often miss before you start 
       ```
 
       Use the key and the form of your own cursor. If you store `horizonRevision` with it, clear that in the same
-      transaction. Call the function for each account after its store has opened and before `SyncScheduler` starts, or
-      a pull that already runs writes the old cursor back. With tables of your own, do both writes in one
-      `transaction` of `ExpoSqliteConnection`, or in one Dexie transaction. Test it with an unsent row in the store.
+      transaction. Call the function for each account after its store has opened, before the first pull and while none
+      is under way. Otherwise the late answer of an interrupted pull writes the old cursor back. `SyncScheduler` must
+      not have started yet.
+
+      With tables of your own, do both writes in one `transaction` of `ExpoSqliteConnection`, or in one Dexie
+      transaction. Put the marker where any key is allowed. A table that is read as the list of applied schema versions
+      is the wrong place, and so is a record whose unknown fields are dropped when it is read. Test it with an unsent
+      row in the store, and open the store a second time.
     - Mobile apps whose synced tables reference each other with foreign keys: open the database with
       `new ExpoSqliteConnection(database, { foreignKeys: false })`. A pull can bring a child before its parent. With
       foreign keys on, which stays the default, that page fails at each retry and the device stops syncing. `ON DELETE`
@@ -641,20 +648,32 @@ After the bump, run the steps that release branches often miss before you start 
       If your role has another name, use it also in the files of the next point and in `managed.roles`.
     - Search your own scripts for `CREATE ROLE` and for reads of `_sqlx_migrations`. A script that builds a database,
       such as a restore drill, has to create `<product>_app` before it migrates, and only the owner can read
-      `_sqlx_migrations` now.
+      `_sqlx_migrations` now. A seed that calls the migrator has to stop doing that, because it uses the login of the
+      processes. The migrate Job runs before it.
     - `CREATE TEMP TABLE` still works for `<product>_app`. PostgreSQL gives `TEMPORARY` on a database to `PUBLIC`, and
       neither the migration nor compose, the test databases, a dedicated cluster or `components/tenant-database` take
       it away. If you revoked it yourself, grant it. This must return `t`:
       `SELECT has_database_privilege('<product>_app', current_database(), 'TEMPORARY')`. Behind the shared pooler,
       create and use the table in one transaction, with `ON COMMIT DROP`.
-    - `SET ROLE` and `SET LOCAL ROLE` work only when the login is a member of the target role. If your code switches to
-      a role of its own, the owner has to create that role in a migration and run `GRANT <role> TO <product>_app`. The
-      role needs its own rights on the tables, because the grants of 0031 do not apply after the switch.
+    - `SET ROLE` and `SET LOCAL ROLE` work only when the login is a member of the target role. The target role needs
+      its own rights on the tables, because the grants of 0031 do not apply after the switch.
+      - With `owner_create_role = true` a migration creates the role and runs `GRANT <role> TO <product>_app`. Add
+        `WITH INHERIT FALSE` when the login must have these rights only after the switch. Don't list such a role in
+        `inRoles`. CNPG grants without that option, so the login could then use the rights all the time.
+      - CNPG keeps a membership that the owner granted, although `inRoles` does not list it. PostgreSQL 16 and newer
+        store who granted a membership, and the operator's `REVOKE` covers only grants of a superuser. The log then
+        repeats the warning `has not been granted membership`, and the `Cluster` status keeps the role under
+        `pending-reconciliation`. Both are expected. So let the owner run these migrations, never a superuser.
+      - On shared PostgreSQL the owner cannot create roles. Add the role as a `DatabaseRole` with `login: false` in the
+        platform repository, and list it under `inRoles` of the group `<product>_app`. For `INHERIT FALSE` a superuser
+        then runs `GRANT <role> TO <product>_app WITH INHERIT FALSE` once. CNPG leaves that option alone while the
+        membership exists.
+      - Check the result. One line with `inherit_option` true is enough to give the login the rights:
 
-      CNPG revokes a membership that only a migration granted. List it as `inRoles: [<role>]` too. On a dedicated
-      cluster that is the entry `<product>_app` in `managed.roles`. On shared PostgreSQL it is the `DatabaseRole` of
-      the group `<product>_app` in the platform repository, and `<product>_app_a` and `<product>_app_b` get the
-      membership through the group. `<role>` has to exist before you list it, or CNPG cannot create `<product>_app`.
+        ```sql
+        SELECT roleid::regrole, grantor::regrole, inherit_option, set_option
+        FROM pg_auth_members WHERE member = '<product>_app'::regrole;
+        ```
     - Take over `postgres/initdb/10-owner.sql` and `20-app-role.sql`, the `db-up` and `migrate` targets of the
       `Makefile`, and the login `<product>_app` in `compose.yaml`, `.env.example` and, with a mobile app,
       `mobile/scripts/qa/services.sh`. Change your own `.env` too.
