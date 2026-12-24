@@ -48,11 +48,15 @@ start it. Both push the tags later than your merge, so a setting in the merge ar
 back:
 
 ```sh
-flux -n <namespace> suspend helmrelease <app>
+kubectl -n <namespace> patch helmrelease <app> --field-manager=release-stop --type merge -p '{"spec":{"suspend":true}}'
 # Merge the setting. Wait until the workflow has pushed release.yaml and Flux has applied that commit.
 kubectl -n <namespace> get helmrelease <app> -o yaml   # spec.values has the new tags and the new setting
 flux -n <namespace> resume helmrelease <app>
 ```
+
+Don't use `flux suspend` here. The platform runs kustomize-controller with `--override-manager=flux`. Flux then removes
+each field that the `flux` command or a plain `kubectl` wrote, the next time it applies the commit. The HelmRelease
+would start with the push that it has to wait for. A field manager with another name keeps `suspend`.
 
 Without the pause, the setting has to wait for the commit with the tags. Leave it out of the merge and let the script
 on your machine write the tags, as above. Make sure that no workflow has pushed them before you.
@@ -81,8 +85,8 @@ to do. You need no order for this case.
 
   If the release had migrations, also set `migration.enabled: false` for this HelmRelease in the same push. The old
   migrate image does not have the new files and stops with
-  `was previously applied but is missing in the resolved migrations`. A seed Job that calls the migrator stops in the
-  same way, so set `seed.enabled: false` too. Remove both values with the next release.
+  `Error: VersionMissing(<number>)`. A seed Job that calls the migrator stops in the same way, so set
+  `seed.enabled: false` too. Remove both values with the next release.
 
 ## Stop the old release before the new one starts
 
@@ -103,8 +107,14 @@ kubectl -n <namespace> get hpa                  # note MINPODS of <app>-api-prim
    and `spec.upgrade.remediation.retries` is 0.
 
    ```sh
-   flux -n <namespace> suspend helmrelease <app>
+   kubectl -n <namespace> patch helmrelease <app> --field-manager=release-stop --type merge \
+     -p '{"spec":{"suspend":true}}'
+   # after the push has arrived:
+   kubectl -n <namespace> get helmrelease <app> \
+     -o custom-columns='SUSPEND:.spec.suspend,RETRIES:.spec.upgrade.remediation.retries,VALUES:.spec.values'
    ```
+
+   `SUSPEND` must still be `true`. With `flux suspend` it would be empty, as [Order](#order) explains.
 
 2. Stop the old processes. An HPA does nothing while its Deployment has 0 replicas. Also suspend each CronJob and stop
    each Deployment of your own that does the same work.
@@ -153,10 +163,16 @@ kubectl -n <namespace> get hpa                  # note MINPODS of <app>-api-prim
    ```
 
 **How long it takes.** Add up the time that old pods need to end, at most 45 s for the API and 60 s for the worker with
-the chart's defaults, then the migrate Job, the start of the canary pods, two or three times `canary.analysis.interval`
-with its default of 1 minute, and the start of the primary pods. Expect several minutes and announce them. Try it in
-testing first and measure it there.
+the chart's defaults, then the migrate Job, the start of the worker, up to two times `canary.analysis.interval` with its
+default of 1 minute, and the start of the primary pods. Flagger looks once per interval. The first time it starts the
+canary pods, the second time it promotes them. If they are not ready by then, add one interval. A generated product
+with idle pods and one migration needed about 2 minutes. With an HPA, add the time until you scale the primary. Expect
+several minutes and announce them. Try it in testing first and measure it there.
 
 **When the new release fails.** `<app>-api-primary` still has the old image, so leave it at 0 and fix the new release.
 To return to the old one, stop everything new first with step 2, and check that the old code can still read what the
-new one wrote.
+new one wrote. Then follow [Going back](#going-back).
+
+If the canary is still `Progressing` when you scale `<app>-api` to 0, Flagger does not start it again. It takes 0 of 0
+pods as ready and copies the next image to `<app>-api-primary`, although no pod has run it. The primary then stays at 0
+until you scale it. Watch its first pod, because nothing has tested the image.
