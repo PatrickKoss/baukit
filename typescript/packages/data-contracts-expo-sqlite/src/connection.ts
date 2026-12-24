@@ -7,7 +7,6 @@ import { TransactionScope } from './transaction-scope.js';
 
 type BindArguments = [SQLiteBindParams] | SQLiteVariadicBindParams;
 
-const ENFORCE_FOREIGN_KEYS = 'PRAGMA foreign_keys = ON';
 const ROOT_DEPTH = 0;
 const SAVEPOINT_PREFIX = 'baukit_nested_';
 
@@ -58,6 +57,12 @@ export interface SqliteTransaction extends SqliteStatements {
 export interface ExpoSqliteConnectionOptions {
   /** Close the supplied database when this connection closes. Defaults to false. */
   readonly closeDatabase?: boolean;
+  /**
+   * Whether SQLite enforces foreign keys on the handle. Defaults to true. Pass `false` when synced
+   * tables reference each other: a pull can bring a child before its parent, which the enforcement
+   * refuses. `ON DELETE` actions then do nothing.
+   */
+  readonly foreignKeys?: boolean;
 }
 
 class ScopedStatements implements SqliteStatements {
@@ -157,11 +162,14 @@ class ConnectionTransaction extends ScopedStatements implements SqliteTransactio
   }
 }
 
-/** The root scope: queued on the database file, with foreign keys enabled before any work. */
+/** The root scope: queued on the database file, with foreign keys switched before any work. */
 class ConnectionScope implements StatementScope {
-  private foreignKeysEnforced = false;
+  private foreignKeysSwitched = false;
 
-  public constructor(public readonly queued: QueuedDatabase) {}
+  public constructor(
+    public readonly queued: QueuedDatabase,
+    private readonly foreignKeys: boolean,
+  ) {}
 
   public assertAvailable(): void {
     this.queued.assertOpen();
@@ -171,17 +179,19 @@ class ConnectionScope implements StatementScope {
     statement: (connection: SQLiteConnection) => Promise<TResult>,
   ): Promise<TResult> {
     return this.queued.enqueue(async () => {
-      await this.enforceForeignKeys();
+      await this.switchForeignKeys();
       return statement(this.queued.database);
     });
   }
 
-  private async enforceForeignKeys(): Promise<void> {
-    if (this.foreignKeysEnforced) {
+  private async switchForeignKeys(): Promise<void> {
+    if (this.foreignKeysSwitched) {
       return;
     }
-    await this.queued.database.execAsync(ENFORCE_FOREIGN_KEYS);
-    this.foreignKeysEnforced = true;
+    await this.queued.database.execAsync(
+      `PRAGMA foreign_keys = ${this.foreignKeys ? 'ON' : 'OFF'}`,
+    );
+    this.foreignKeysSwitched = true;
   }
 }
 
@@ -190,13 +200,17 @@ class ConnectionScope implements StatementScope {
  * one at a time in call order on the queue that every adapter store on the same database file
  * shares, so a root statement never runs inside another caller's transaction. Transactions run
  * `BEGIN IMMEDIATE` on the supplied handle, and the connection enables foreign keys before its
- * first statement, so they stay enforced inside transactions.
+ * first statement, so they stay enforced inside transactions. With `foreignKeys: false` it switches
+ * them off there instead.
  */
 export class ExpoSqliteConnection extends ScopedStatements {
   private readonly root: ConnectionScope;
 
   public constructor(database: ExpoSqliteDatabase, options: ExpoSqliteConnectionOptions = {}) {
-    const root = new ConnectionScope(new QueuedDatabase(database, options.closeDatabase === true));
+    const root = new ConnectionScope(
+      new QueuedDatabase(database, options.closeDatabase === true),
+      options.foreignKeys ?? true,
+    );
     super(root);
     this.root = root;
   }

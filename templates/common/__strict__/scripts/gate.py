@@ -43,7 +43,7 @@ from gate_compiler import (
     nextest_threads,
     sccache_server_error,
 )
-from gate_counts import allow_empty_error, read_counts, uncounted_steps
+from gate_counts import allow_empty_error, read_counts, uncounted_steps, untested_steps
 from gate_disk import disk_error
 from gate_host import HostSampler
 from gate_images import image_reads
@@ -184,6 +184,10 @@ HOST_LOG = "host.log"
 CACHE_STATS = "cache-stats.json"
 # A step that passed without checking anything leaves <step>.no-store in the log directory.
 NO_STORE_SUFFIX = ".no-store"
+PASSED = "passed"
+# The step ended without an error and without doing its check: an `untested` count record.
+NOT_TESTED = "not tested"
+ENDED_WELL = {PASSED, NOT_TESTED}
 NOT_RUN = "not run"
 INTERRUPTED = "interrupted"
 # Seconds a step's process tree gets after SIGTERM before SIGKILL, and lanes get to wind down.
@@ -1281,7 +1285,7 @@ class Runner:
             self.records[name].status = status
             with self.timings_file.open("a") as output:
                 output.write(f"{name} {seconds}\n")
-            if status == "passed" and history:
+            if status == PASSED and history:
                 self.save_history(name, seconds)
             self.emulators_waiting.discard(name)
             self.minimums_waiting.discard(name)
@@ -1294,7 +1298,7 @@ class Runner:
             name not in self.status
             and not (self.span and name in self.span.waiting)
             and all(
-                self.status.get(dependency) == "passed"
+                self.status.get(dependency) in ENDED_WELL
                 for dependency in step.after
                 if dependency in self.names
             )
@@ -1359,7 +1363,7 @@ class Runner:
                 continue
             if not self.wait_done(dependency):
                 return INTERRUPTED
-            if self.status[dependency] != "passed":
+            if self.status[dependency] not in ENDED_WELL:
                 return dependency
         return None
 
@@ -1414,10 +1418,10 @@ class Runner:
         detail = self.cached[step.name].describe(time.time())
         print(f"gate: [{lane}] {step.name} cached ({detail})", flush=True)
         with self.lock:
-            self.status[step.name] = "passed"
+            self.status[step.name] = PASSED
             self.records[step.name].cached = True
             self.records[step.name].counts = self.cached[step.name].counts
-            self.records[step.name].status = "passed"
+            self.records[step.name].status = PASSED
         self.done[step.name].set()
 
     def remember_pass(self, step: Step, seconds: int, log: Path) -> None:
@@ -1784,7 +1788,7 @@ class Runner:
                 pending.append(self.previous_in_lane[current])
             if current in self.cached:
                 continue
-            if self.status.get(current, "passed") != "passed":
+            if self.status.get(current, PASSED) not in ENDED_WELL:
                 return False
             pending.extend(self.after[current])
         return True
@@ -1794,7 +1798,7 @@ class Runner:
         if self.span is None or not self.span.is_open():
             return
         starter, last = self.span.starter, self.span.last
-        over = last in self.status or self.status.get(starter, "passed") != "passed"
+        over = last in self.status or self.status.get(starter, PASSED) not in ENDED_WELL
         if over or not any(
             self.can_run(name) and self.joins_span(name, starter, last) for name in self.span.steps
         ):
@@ -1938,11 +1942,20 @@ class Runner:
             self.record(step.name, seconds, INTERRUPTED)
             return False
         passed = returncode == 0
-        status = "passed" if passed else f"failed with exit {returncode}"
-        self.record(step.name, seconds, status, history=not record.hosts)
-        where = f" on {', '.join(record.hosts)}" if record.hosts else ""
+        status = PASSED if passed else f"failed with exit {returncode}"
         if passed:
             record.counts = read_counts(self.log_directory, step.name)
+            if record.counts is not None and record.counts.untested is not None:
+                status = NOT_TESTED
+        self.record(step.name, seconds, status, history=not record.hosts)
+        where = f" on {', '.join(record.hosts)}" if record.hosts else ""
+        if status == NOT_TESTED:
+            print(
+                f"gate: [{lane}] {step.name} {record.counts.describe()}{where}, after {seconds} s",
+                flush=True,
+            )
+            return True
+        if passed:
             counted = f"; {record.counts.describe()}" if record.counts else ""
             print(f"gate: [{lane}] {step.name} passed{where} in {seconds} s{counted}", flush=True)
             self.remember_pass(step, seconds, log)
@@ -2124,7 +2137,7 @@ class Runner:
             broken = [
                 f"{step.name} {self.status.get(step.name, NOT_RUN)}"
                 for step in steps
-                if self.status.get(step.name) != "passed"
+                if self.status.get(step.name) not in ENDED_WELL
             ]
             if broken:
                 failures.append(f"{lane} ({'; '.join(broken)})")
@@ -2640,6 +2653,13 @@ def report_uncounted(runner: Runner) -> None:
         print(f"gate: steps that cannot count what they checked: {'; '.join(uncounted)}")
 
 
+def report_untested(runner: Runner) -> None:
+    """The last lines of a gate, so that nobody takes its pass for these checks."""
+    untested = untested_steps({name: record.counts for name, record in runner.records.items()})
+    for step in untested:
+        print(f"gate: NOT TESTED: {step}")
+
+
 def plan_or_host_exit(
     plan_only: bool, settings: dict, planned: list[PlannedStep], environment: dict[str, str]
 ) -> int | None:
@@ -3010,8 +3030,10 @@ def run_command(arguments: argparse.Namespace) -> int:
     failures.extend(budget_failures)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))
+        report_untested(runner)
         return 1
     print(f"gate: {arguments.name} passed in {wall} s")
+    report_untested(runner)
     return 0
 
 

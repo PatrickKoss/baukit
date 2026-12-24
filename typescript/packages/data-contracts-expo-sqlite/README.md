@@ -175,6 +175,14 @@ await connection.transaction(async (transaction) => {
   `ON DELETE` actions stay enforced inside them. A step that must rebuild a
   table can still run `PRAGMA foreign_keys = OFF` as a root statement before
   its transaction and turn it back on afterwards.
+- With `{ foreignKeys: false }` the connection runs `PRAGMA foreign_keys = OFF`
+  there instead, also on a handle where other code switched them on. Use it when
+  synced tables reference each other. A pull brings rows by revision, so a child
+  can come before its parent, and the enforcement rolls that page back on every
+  retry. `ON DELETE` actions no longer fire, so delete the children yourself, in
+  the transaction that deletes the parent.
+- The setting belongs to the handle, not to the connection. Use one value for
+  all connections on one handle.
 - `close()` rejects new calls with `storage_closed`, waits for accepted work,
   and closes the handle only with `{ closeDatabase: true }`.
 - SQLite errors, including `database is locked`, pass through unchanged, and

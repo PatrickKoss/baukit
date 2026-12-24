@@ -793,6 +793,36 @@ class GateRunTests(unittest.TestCase):
         unit = next(step for step in timings["steps"] if step["name"] == "unit")
         self.assertEqual((unit["counts"]["checked"], unit["counts"]["skipped"]), (7, 2))
 
+    def test_a_step_that_did_not_do_its_check_never_looks_like_a_pass(self):
+        counter = f"{sys.executable} {SCRIPTS / 'gate_counts.py'}"
+        counted = textwrap.dedent(f"""\
+            BAUKIT_GATE_COUNTS=$BAUKIT_GATE_LOG_DIR/counts/$2
+            export BAUKIT_GATE_COUNTS
+            mkdir -p "$BAUKIT_GATE_LOG_DIR/counts"
+            kind="checked 1 files"
+            [ "$2" != build ] || kind="untested its build took too long"
+            {counter} $kind && {counter} finish "$2" settings.toml
+        """)
+        self.repository.write("steps.sh", self.script() + counted)
+        self.repository.commit()
+        for _ in range(2):
+            result, order = self.run_gate()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("build", order)
+            self.assertRegex(result.stdout, r"\[web\] build not tested: its build took too long, a")
+            self.assertNotRegex(result.stdout, r"build (passed|pass stored|cached)")
+            self.assertEqual(
+                result.stdout.splitlines()[-1],
+                "gate: NOT TESTED: build (its build took too long)",
+            )
+        timings = json.loads((self.repository.root / "logs/timings.json").read_text())
+        statuses = {step["name"]: step["status"] for step in timings["steps"]}
+        self.assertEqual((statuses["build"], statuses["unit"]), ("not tested", "passed"))
+        self.repository.write("fail-unit", "")
+        failed, _ = self.run_gate()
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("NOT TESTED: build", failed.stdout.splitlines()[-1])
+
     def test_settings_cannot_allow_an_unknown_step_to_be_empty(self):
         self.write_settings(backend='[quality.allow_empty]\nunti = "typo"\n')
         self.repository.commit()

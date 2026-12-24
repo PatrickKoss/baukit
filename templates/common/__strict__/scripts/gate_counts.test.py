@@ -134,6 +134,18 @@ class VerdictTests(StepTest):
         found = counts.StepCounts(0, 0, "", "prints text")
         self.assertEqual(counts.uncounted_steps({"lint": found}), ["lint (prints text)"])
 
+    def test_a_step_that_did_not_do_its_check_says_so_whatever_else_it_counted(self):
+        self.run_command("skipped", "9", "mutants")
+        self.run_command("checked", "0", "mutants")
+        self.run_command("untested", "no", "time", "left")
+        self.assertEqual(self.finish()[:2], (0, "gate: lint not tested: no time left\n"))
+        found = counts.StepCounts(**json.loads((self.work / "lint.json").read_text()))
+        self.assertEqual((found.untested, found.skipped), ("no time left", 9))
+        self.assertEqual(
+            counts.untested_steps({"lint": found, "unit": counts.StepCounts(1, 0, ""), "b": None}),
+            ["lint (no time left)"],
+        )
+
     def test_malformed_records_are_rejected(self):
         for record in (["checked", "many", "files"], ["checked", "3"], ["empty", " "]):
             with self.subTest(record=record):

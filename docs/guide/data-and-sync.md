@@ -175,6 +175,10 @@ the client sent. If users see the time of the client, keep it in a
 [purging section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and
 child example as a doctest.
 
+A selector keeps a row while any other synced row still points to it, also when the server has no
+foreign key for that reference. Otherwise the purge removes the target, and a device that starts from
+zero gets a row whose target never comes. Add one `NOT EXISTS` for each table that refers to the row.
+
 The generated `SYNCED_TABLES` in `backend/crates/<app>-postgres/src/lib.rs` lists them, and the daily
 [maintenance run](jobs.md#one-run-for-every-purge) purges tombstones older than 90 days with
 `tombstone_purges`. To run it yourself, call `purge_tombstones(pool, &tables, cutoff, limit)` from a
@@ -282,6 +286,18 @@ Call `validatePullPage(currentCursor, page, compare)` before following `hasMore`
 cursor that regresses or does not move. Then apply the rows with
 `commitCursorAfterLocalTransaction`, which stores the cursor only after the local transaction
 resolves. A failed local apply then cannot skip remote changes.
+
+Rows come by revision, not parents first. A parent that somebody changed later has a higher revision
+than its child, so the child comes earlier, maybe a page earlier. One page therefore can hold a row
+whose target is missing. A local foreign key between synced tables, or a check of your own that the
+target exists, fails on that page. The page rolls back, every retry gets the same rows, and the
+device stops syncing. So:
+
+- Declare no local foreign keys between synced tables, or open the database with
+  `new ExpoSqliteConnection(database, { foreignKeys: false })`. The default enforces them. Without
+  enforcement `ON DELETE` does nothing, so the app deletes the children itself.
+- Store a row whose target is missing, and show it as incomplete until the target comes. Do not
+  drop it: the cursor moves past it, and the server does not send it again.
 
 On a 409 `resync_required`, clear server-backed rows and write the zero cursor in one local
 transaction, keep pending writes and rejection records, and pull from zero. Store each page's

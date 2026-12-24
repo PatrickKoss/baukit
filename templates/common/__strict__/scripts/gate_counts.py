@@ -8,6 +8,7 @@ A step appends records to the file in BAUKIT_GATE_COUNTS, one per line:
     shard RAN of TOTAL WHAT this shard of BAUKIT_GATE_SHARD ran RAN of the step's TOTAL
     empty REASON            the run or the manifest gives the step nothing to do
     uncounted REASON        the tool reports no number
+    untested REASON         the step could not do its check; the gate says so and stores no pass
     covered NUMBER TESTS    NUMBER of its tests did the work of a later step in this gate run
     covered-by STEP         STEP did this step's work in this gate run
 
@@ -54,7 +55,7 @@ SHARD = "shard"
 COVERED = "covered"
 KINDS_WITH_NUMBER = ("checked", "skipped", SHARD, COVERED)
 COVERED_BY = "covered-by"
-KINDS = (*KINDS_WITH_NUMBER, COVERED_BY, "empty", "uncounted")
+KINDS = (*KINDS_WITH_NUMBER, COVERED_BY, "empty", "uncounted", "untested")
 USAGE_EXIT = 2
 SKIPPED_TESTS = "skipped by the test run"
 UNTRACKED_DIRECTORIES = {".git", "node_modules", "target", ".quality-gate"}
@@ -83,8 +84,11 @@ class StepCounts:
     uncounted: str | None = None
     covered: int = 0
     covered_by: str | None = None
+    untested: str | None = None
 
     def describe(self) -> str:
+        if self.untested is not None:
+            return f"not tested: {self.untested}"
         if self.uncounted is not None and self.checked == 0:
             return f"not counted: {self.uncounted}"
         detail = f" ({self.detail})" if self.detail else ""
@@ -140,6 +144,7 @@ def summarize(records: list[Record], allowed: str | None = None) -> StepCounts:
         "; ".join(uncounted) if uncounted else None,
         sum(merged(records, COVERED).values()),
         next(iter(merged(records, COVERED_BY)), None),
+        "; ".join(merged(records, "untested")) or None,
     )
 
 
@@ -150,6 +155,8 @@ def verdict(step: str, records: list[Record], allowed: str | None, settings: str
             f"gate: {step} reported no count; write 'checked NUMBER WHAT' or 'uncounted REASON' "
             f"to ${COUNTS_VARIABLE}, or call count in the step"
         )
+    if merged(records, "untested"):
+        return None
     checked = merged(records, "checked")
     zero = [what for what, number in checked.items() if number == 0]
     if any(record.kind == SHARD for record in records):
@@ -197,6 +204,14 @@ def uncounted_steps(counts: Mapping[str, StepCounts | None]) -> list[str]:
         f"{step} ({found.uncounted})"
         for step, found in counts.items()
         if found is not None and found.uncounted is not None
+    ]
+
+
+def untested_steps(counts: Mapping[str, StepCounts | None]) -> list[str]:
+    return [
+        f"{step} ({found.untested})"
+        for step, found in counts.items()
+        if found is not None and found.untested is not None
     ]
 
 

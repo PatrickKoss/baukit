@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `foreignKeys: false` in the options of `ExpoSqliteConnection` switches foreign keys off on the handle. Use it when synced tables reference each other: a pull can bring a child before its parent, and with foreign keys on that page fails on every retry. `ON DELETE` actions then no longer fire. The default stays on.
+
 ### Fixed
 
 - `ExpoSqliteStore.withTransaction` and `ExpoSqliteConnection.transaction` wait for every running statement before they commit, roll back or close. Before, one failed write among several at once rolled back while the others still ran, and on `ExpoSqliteConnection` those were stored for good.

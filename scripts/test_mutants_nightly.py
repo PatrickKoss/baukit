@@ -155,7 +155,8 @@ class NightlyRunTest(MutationRun):
     def test_a_full_run_deletes_its_builds_and_keeps_that_of_the_diff(self) -> None:
         self.step("rust-diff", "--base", "HEAD")
         self.step("rust-full")
-        self.assertEqual(self.build_directories(), ["diff"])
+        self.assertEqual(self.build_directories(), [])
+        self.assertTrue((self.shared / "target/rust/debug").is_dir())
         self.assertTrue((self.root / ".ci-gate/mutants/full-rust-1/store/mutants.out").is_dir())
 
     def test_a_shard_deletes_the_build_of_a_workspace_before_it_tests_the_next(self) -> None:
