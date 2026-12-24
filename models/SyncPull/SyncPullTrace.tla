@@ -6,7 +6,7 @@
    of one write in id order, and a row's table is its parity (TraceTableOf).
    KeyLt compares two row numbers only at one revision, so no other pair needs
    its id order. The isolation level is chosen per pull on Begin, so
-   View is replaced by TraceView. See README.md. *)
+   TraceView and TraceSnapshot replace View and Snapshot. See README.md. *)
 EXTENDS SyncPull, Naturals
 
 VARIABLES
@@ -51,6 +51,7 @@ TraceTables ==
            i \in 1..Len(TraceLog)}
 
 TraceView == IF iso = "RR" THEN snap ELSE srv
+TraceSnapshot == srv
 
 \* A table query logs its LIMIT; the pull's Finish cuts with the last one.
 TraceLimit ==

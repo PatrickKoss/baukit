@@ -72,7 +72,8 @@ same-revision writes on). Nothing is silent: every write, purge and pull step lo
 differ from `SyncPull.cfg`, besides the page size:
 
 - The isolation level is chosen per pull. `Begin` logs it, the trace spec keeps it in `iso`, and the cfg
-  replaces `View` with `TraceView`, which reads `snap` under `RR` and `srv` under `RC`.
+  replaces `View` with `TraceView`, which reads `snap` under `RR` and `srv` under `RC`. It also replaces
+  `Snapshot` with `TraceSnapshot`, because the model keeps a snapshot only with `Isolation = "RR"`.
 - Rows are `1..512` (`RowBound`). TLC evaluates a constant that a cfg replaces with a definition at every
   use, so the bound is a literal instead of the largest row in the trace. `MaxId` is 512, the row number
   that stands for `Uuid::max()` in a drained cursor.
