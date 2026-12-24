@@ -21,12 +21,16 @@
 - `isClerkSignedOutError` and `isClerkSessionRefusal` from `@baukit/api-runtime/clerk-refusal` tell whether Clerk itself ended a session. A 401 from a proxy does not count.
 - `authorizationFailureReason(error, description)` and the type `AuthorizationFailureReason` from `@baukit/api-runtime/authorization-failure` say why an OIDC provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `@baukit/auth-web` and `@baukit/auth-native` set it as the `reason` of their `OidcError`.
 - `withoutTokenCredential(token)` returns a copy of a JWT that names the same account and that no server accepts, to remember who was signed in.
+- `throwIfAborted(signal)` throws a `NetworkError` with `aborted: true` once the signal aborted. Use it instead of `signal.throwIfAborted()`, which React Native lacks.
 
 ### Fixed
 
 - After a commit, the next write with the same content gets a new idempotency key also while an asynchronous storage still deletes the old one. Before, it could carry the old key, and the server answered with the old result instead of writing.
 - Two tabs or two key stores on one storage send the same intent with one key. Before, each could create its own, and the effect could happen twice. Browsers with Web Locks are covered across tabs, other runtimes inside one JavaScript context.
 - A lost response is retried with its key also when storage dropped the write of the key, as a full `sessionStorage` does.
+- `poll`, `erase` and the wait between two status reads of the profile erasure client work with a signal on a phone. Before, `poll(id, { signal })` threw a `TypeError` before it sent a request, because React Native has no `signal.throwIfAborted`. An abort now rejects with a `NetworkError` with `aborted: true` on a phone and on the web. Code that checked for the name `AbortError` checks `aborted` instead.
+- An erasure that is aborted before its request is sent, also while the token loads, rejects with that `NetworkError`. Before, it could reject with `AmbiguousProfileErasureError` although the server never saw it.
+- An idempotency key store without `keyFactory` on a runtime without `crypto.randomUUID`, such as React Native, throws an error that names `keyFactory`. Before, it threw a `TypeError`.
 
 ## 0.51.4
 

@@ -140,7 +140,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | --- | --- | --- | --- |
 | `profile` | `"standard"` or `"strict"` | `"standard"` | Set by `--quality`. |
 | `backend_coverage_lines` | integer 1 to 100 | `70` | Line coverage floor of the backend tests. |
-| `critical_paths` | list of strings | `[]` | `e2e/tests/*.spec.ts` paths under `web/`, repeated on WebKit. Needs `web`. |
+| `critical_paths` | list of strings | `[]` | `e2e/tests/*.spec.ts` paths under `web/`, repeated on WebKit. With an empty list the gate shows `webkit-repeats` as `not tested`. Needs `web`. |
 | `webkit_repeats` | integer above 0 | `3` | Repeats per critical path. |
 | `webkit_config` | string | `e2e/playwright.config.ts` | `e2e/*.config.ts` Playwright config under `web/` that `webkit-repeats` runs. When set, the step runs on the host network and the config starts its own stack. Needs `web`. |
 | `full_stack_e2e` | bool | `false` | Runs `scripts/full-stack-e2e.sh`, which must exist. |

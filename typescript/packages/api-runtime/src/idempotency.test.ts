@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   canonicalJson,
@@ -148,6 +148,21 @@ describe('createIdempotencyKeyStore', () => {
   it('uses random UUID keys by default', async () => {
     const key = await createIdempotencyKeyStore({ ttlMs: TTL_MS }).keyFor(intent);
     expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+  });
+});
+
+describe('a runtime without a global crypto', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('names the missing keyFactory', async () => {
+    vi.stubGlobal('crypto', undefined);
+    const keys = createIdempotencyKeyStore({ ttlMs: 1_000 });
+
+    await expect(keys.keyFor({ account: 'a', operation: 'create', body: {} })).rejects.toThrow(
+      'keyFactory',
+    );
   });
 });
 

@@ -101,15 +101,16 @@ const userDayRules = {
 };
 
 /** Code that Expo bundles for a device. Metro takes a `.web` file for the browser only. */
-const deviceRules = {
+const deviceRules = (files = ['**/*.{ts,tsx}']) => ({
   ...productionFiles,
-  files: ['**/*.{ts,tsx}'],
+  files,
   ignores: [...productionFiles.ignores, '**/*.web.{ts,tsx}'],
   rules: {
+    'baukit/no-missing-device-crypto': 'error',
     'baukit/no-missing-hermes-api': 'error',
     'baukit/secure-store-key': 'error',
   },
-};
+});
 
 /** `@baukit/type-guards` declares the guards that the rule wants everyone to import. */
 const guardRules = {
@@ -188,7 +189,7 @@ export const kinds = {
     { ...productionFiles, ...reactNativeRules },
     { ...productionFiles, rules: expoRouterRules },
     userDayRules,
-    deviceRules,
+    deviceRules(),
     // Token files name their shadow levels `elevation`, like the style property the rule looks for.
     {
       ...productionFiles,
@@ -208,7 +209,10 @@ export const kinds = {
     domAccessibility(jsxFiles),
     { files: servedFiles, languageOptions: { globals: globals.webextensions } },
   ],
-  library: (options) => shared({ ...options, globals: globals.node }),
+  library: ({ deviceFiles, ...options }) => [
+    ...shared({ ...options, globals: globals.node }),
+    ...(deviceFiles === undefined ? [] : [deviceRules(deviceFiles)]),
+  ],
 };
 
 /** Config for a React app on Vite. */

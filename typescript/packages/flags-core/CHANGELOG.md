@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- The OFREP provider no longer needs `AbortSignal.timeout`. Where it was missing, every flag kept its default without a message. The time limit now also covers a body that stalls.
+
 ## 0.51.4
 
 ### Patch Changes

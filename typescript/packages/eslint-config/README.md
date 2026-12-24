@@ -83,7 +83,7 @@ release script means the UTC day.
 `mobileApp` also turns on `baukit/no-cast-env`. It reports `(process.env as Env).EXPO_PUBLIC_X`, which Expo
 does not inline. Write `process.env.EXPO_PUBLIC_X`.
 
-`mobileApp` turns on two more rules for files that Metro bundles for a device, so not for `*.web.ts` and
+`mobileApp` turns on three more rules for files that Metro bundles for a device, so not for `*.web.ts` and
 `*.web.tsx`:
 
 - `baukit/no-missing-hermes-api` reports a call to a JavaScript API that Hermes lacks. The code passes
@@ -93,6 +93,11 @@ does not inline. Write `process.env.EXPO_PUBLIC_X`.
   that tests for the API with `typeof Intl.PluralRules` or `'PluralRules' in Intl`, an optional call,
   and an `Intl` call in a `try` with a `catch`. The list matches the Hermes release in the Expo SDK of
   the mobile template. Compare it with that release's source when you change the SDK.
+- `baukit/no-missing-device-crypto` reports the global `crypto`, which React Native lacks, and imports of
+  `uuid` that need it, such as `v4` and `v7`. The Jest build of `uuid` uses Node's own crypto, so a test
+  does not notice. Use `randomUUID` from `expo-crypto`. The rule accepts a file that tests for the global
+  with `typeof crypto`, `'crypto' in globalThis` or `globalThis.crypto?.`, and the functions of `uuid`
+  that need no random bytes, such as `v5` and `validate`.
 - `baukit/secure-store-key` reports a key with a character other than letters, digits, `.`, `-` and `_`,
   because SecureStore throws on it. It follows string constants, also from another file, and reports
   `encodeURIComponent` in a key, which writes `%`. It checks calls to `expo-secure-store`, to
@@ -106,6 +111,16 @@ does not inline. Write `process.env.EXPO_PUBLIC_X`.
 - `baukit/no-hidden-parameter-tab` reports `<Tabs.Screen name="library/[id]" options={{ href: null }} />`.
   All items share that tab, so Back does not return to the one before. Put the route into a `Stack`. The
   rule reads names written as a string in the layout, not names from a list.
+
+A `library` gets the first three of these rules, down to `baukit/secure-store-key`, for the globs in
+`deviceFiles`. Name every package that a mobile app loads:
+
+```js
+export default library({
+  root: import.meta.dirname,
+  deviceFiles: ['packages/shared/src/**/*.{ts,tsx}'],
+});
+```
 
 `webApp` also turns on `baukit/no-reloading-link`. It reports an `<a>` with an `href` to a page of the same
 app and no `onClick`, because the browser then loads the whole document again and the app loses its state.
