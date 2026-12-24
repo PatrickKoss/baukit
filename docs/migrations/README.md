@@ -324,6 +324,8 @@ After the bump, run the steps that release branches often miss before you start 
       your own that expects `prompt=create` in the first request must answer it with `error=login_required` first. A
       mock of `./auth` whose `hasCallback` returns `true` needs `opensRegistration: () => false`. The native apps open
       the form at once.
+    - A `BrowserFlowPort` of your own for `@baukit/auth-native` must pass on `prompt: 'create'`, which opens the
+      registration form. Before, `prompt` was only ever `'login'`.
     - Add `SIGN_IN` to `src/product.ts` of each app. If your realm allows registration, set its `openRegistration` to
       `true`, and set `open_registration = true` under `[auth]` in `baukit.toml`. The screens then offer "Create account".
       Keep it `false` with Clerk or WorkOS.
