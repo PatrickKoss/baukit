@@ -156,7 +156,7 @@ impl PostgresSuiteLinkStore {
         .bind(owner)
         .fetch_all(&mut *connection)
         .await?;
-        sqlx::query("DELETE FROM job_outbox WHERE job_type=ANY($2) AND payload->>'link_id' IN (SELECT id::text FROM suite_links WHERE user_id=$1)")
+        sqlx::query("DELETE FROM job_outbox WHERE id=ANY(ARRAY(SELECT id FROM job_outbox WHERE job_type=ANY($2) AND payload->>'link_id' IN (SELECT id::text FROM suite_links WHERE user_id=$1) ORDER BY id FOR UPDATE))")
             .bind(owner).bind(SUITE_JOB_TYPES.as_slice()).execute(&mut *connection).await?;
         for statement in [
             "DELETE FROM suite_inbound_events WHERE user_id=$1",

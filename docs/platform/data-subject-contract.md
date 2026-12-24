@@ -419,7 +419,9 @@ Both retention periods must be positive and fit the timestamp range. Apply
 for erasure-only deployments using the updated worker. Apply
 `POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL` after it. With it, a worker that ends an
 expired job does not wait for an attempt that still works on the operation. A later
-claim ends the job once that attempt is gone.
+claim ends the job once that attempt is gone. Apply `POSTGRES_CANCELLED_JOB_MIGRATION_SQL`
+last. With it, cancelling a data subject job fails its operation with
+`data_subject_operation_failed`, and a request with a new idempotency key starts again.
 
 The migrations leave database access control to the product. Products grant
 their application, worker and purge roles the needed table privileges on

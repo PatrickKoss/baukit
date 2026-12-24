@@ -69,14 +69,15 @@ the format rules and the switching process.
 
 Copy the jobs migrations, `baukit-credential-vault`'s `migrations/0001_baukit_data_keys.sql`, the
 erasure migrations and this crate's
-`migrations/0001_data_subject.sql`, `migrations/0002_data_subject_exports.sql` and
-`migrations/0004_data_subject_expired_attempt.sql`
+`migrations/0001_data_subject.sql`, `migrations/0002_data_subject_exports.sql`,
+`migrations/0004_data_subject_expired_attempt.sql` and
+`migrations/0005_data_subject_cancelled_job.sql`
 into the product's migration sequence, in that order. `0001_data_subject.sql`
 adds a trigger to `job_outbox` and references
 `erasure_operations`, so it must run after the `baukit-jobs` and `baukit-erasure`
-migrations. `POSTGRES_MIGRATION_SQL`, `POSTGRES_EXPORTS_MIGRATION_SQL` and
-`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL` expose
-these migrations. Apply all three even for erasure-only products. Apply
+migrations. `POSTGRES_MIGRATION_SQL`, `POSTGRES_EXPORTS_MIGRATION_SQL`,
+`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL` and `POSTGRES_CANCELLED_JOB_MIGRATION_SQL` expose
+these migrations. Apply all four even for erasure-only products. Apply
 migrations at deploy time. All stores below must point to the same database.
 Products grant their application role access to `data_subject_operations` and
 `data_subject_export_parts` like any other table.

@@ -64,6 +64,38 @@ async fn a_claim_fails_the_operation_once_the_expired_attempt_has_let_go_of_it()
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
+async fn a_claim_does_not_wait_for_the_expired_attempt_of_a_cancelled_job() -> TestResult {
+    let expired = Expired::start("expired-export-key-03").await?;
+    let working = expired.f.product.work_gate.lock().await;
+    let attempt = expired.attempt();
+    expired.wait_until_exporting().await?;
+    let jobs = PostgresJobStore::new(expired.f.pool.clone());
+    assert!(
+        jobs.request_cancellation(expired.job.id, expired.claimed_at)
+            .await?
+    );
+
+    let passed = expired.claim_after_the_lease();
+    expired.wait_until_done_or_blocked(&passed).await?;
+    assert!(
+        passed.is_finished(),
+        "the claim waits for the operation that the attempt holds"
+    );
+    assert!(passed.await??.is_none());
+    assert_eq!(expired.job_status().await?, "running");
+
+    attempt.abort();
+    assert!(attempt.await.is_err(), "the attempt was dropped");
+    drop(working);
+    expired.wait_until_the_operation_is_free().await?;
+    assert!(expired.claim_after_the_lease().await??.is_none());
+    assert_eq!(expired.operation_status().await?, "failed");
+    assert_eq!(expired.job_status().await?, "cancelled");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
 async fn an_expired_job_without_a_valid_operation_id_does_not_stop_the_claims() -> TestResult {
     let f = Fixture::new(false).await?;
     let jobs = PostgresJobStore::new(f.pool.clone());

@@ -44,7 +44,9 @@ use trace::{LeaseWrite, Tracer, lease_state_columns};
 /// The claim's candidate query, exposed so tests can `EXPLAIN` it.
 #[doc(hidden)]
 pub const CLAIM_CANDIDATE_SQL: &str = claim::CANDIDATE_SQL;
-use lease::{LeaseKey, attempt_param, finish_on, heartbeat_on, lease_deadline, release_on};
+use lease::{
+    LeaseKey, attempt_param, completed_by_on, finish_on, heartbeat_on, lease_deadline, release_on,
+};
 use queue::{oldest_ready_age_on, queue_depth_on};
 
 pub(crate) use validation::validate_slot_key_prefix;
@@ -160,6 +162,18 @@ pub trait JobStore: Send + Sync + 'static {
         lease: &'a JobLease,
         now: Timestamp,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Whether the attempt of `lease` completed the job.
+    ///
+    /// The worker asks when a write under the lease matched nothing. The attempt then either lost
+    /// its lease or committed its completion before the worker saw it. A store that wraps another
+    /// one forwards the call. The default answers false, and the worker counts a lost lease.
+    fn completed_by<'a>(
+        &'a self,
+        _lease: &'a JobLease,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        std::future::ready(Ok(false))
+    }
 
     /// Extends the lease of a job this worker still owns to `now + lease_for`.
     ///
@@ -710,6 +724,12 @@ impl JobStore for PostgresJobStore {
                 let requested = requested.fetch_optional(connection).await?;
                 Ok(requested.unwrap_or(false))
             })
+            .await
+    }
+
+    async fn completed_by<'a>(&'a self, lease: &'a JobLease) -> Result<bool, StoreError> {
+        self.answers
+            .of(async |connection| completed_by_on(connection, lease).await)
             .await
     }
 

@@ -441,6 +441,10 @@ impl JobStore for StaleLeaseStore {
         self.0.cancellation_requested(job_id).await
     }
 
+    async fn completed_by<'a>(&'a self, lease: &'a JobLease) -> Result<bool, StoreError> {
+        self.0.completed_by(lease).await
+    }
+
     async fn request_cancellation(&self, job_id: Uuid, now: Timestamp) -> Result<bool, StoreError> {
         self.0.request_cancellation(job_id, now).await
     }

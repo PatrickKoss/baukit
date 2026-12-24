@@ -25,6 +25,10 @@ pub const POSTGRES_EXPORTS_MIGRATION_SQL: &str =
 /// for the attempt that still works on its operation.
 pub const POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL: &str =
     include_str!("../../migrations/0004_data_subject_expired_attempt.sql");
+/// Apply after [`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`]. A cancelled job ends its operation as
+/// failed.
+pub const POSTGRES_CANCELLED_JOB_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0005_data_subject_cancelled_job.sql");
 /// Durable job kind for export execution.
 pub const EXPORT_JOB_TYPE: &str = "data-subject.export";
 /// Durable job kind for erasure execution.

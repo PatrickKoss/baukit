@@ -3,6 +3,7 @@
 mod adapter_vs_fake;
 mod cancelled_attempt;
 mod clock_skew;
+mod completed_attempt;
 mod error_text;
 mod overflow;
 mod postgres;
@@ -19,6 +20,7 @@ mod postgres_panicking_job;
 mod postgres_pgbouncer;
 mod postgres_protocol_events;
 mod postgres_reliability;
+mod postgres_requeue_keys;
 mod postgres_runner;
 mod postgres_state_machine;
 mod postgres_tenant_payload;

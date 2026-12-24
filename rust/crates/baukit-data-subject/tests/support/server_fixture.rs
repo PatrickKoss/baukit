@@ -717,6 +717,7 @@ async fn seed_database(pool: &PgPool) -> Result<(), Box<dyn Error>> {
         POSTGRES_MIGRATION_SQL,
         POSTGRES_EXPORTS_MIGRATION_SQL,
         POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL,
+        POSTGRES_CANCELLED_JOB_MIGRATION_SQL,
         "CREATE TABLE product_subjects (id TEXT PRIMARY KEY, authentication_subject TEXT, lookup_hash BYTEA NOT NULL); CREATE TABLE legal_records (subject_id TEXT NOT NULL); INSERT INTO legal_records VALUES ('internal-restricted');",
     ] {
         sqlx::raw_sql(sql).execute(pool).await?;

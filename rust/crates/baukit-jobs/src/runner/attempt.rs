@@ -194,10 +194,10 @@ async fn settle_attempt<H: JobHandler, S: JobStore, C: Clock>(
             if store.cancel(&lease, context.clock.now()).await? {
                 Ok(Outcome::Cancelled)
             } else {
-                Err(Unsettled::LeaseLost)
+                success_unless_lost(store, &lease).await
             }
         }
-        AttemptResult::LeaseLost => Err(Unsettled::LeaseLost),
+        AttemptResult::LeaseLost => success_unless_lost(store, &lease).await,
         AttemptResult::Interrupted => release_for_shutdown(context, job).await,
         AttemptResult::TimedOut => {
             record_failure(context, job, &JobError::retryable(TIMED_OUT)).await
@@ -333,20 +333,35 @@ async fn disposition_outcome<H: JobHandler, S: JobStore, C: Clock>(
     }
 }
 
-/// A transition that matched no lease is a cancellation only when one was
-/// requested; otherwise another worker owns the job.
+/// A transition that matched no lease is a cancellation when one was requested,
+/// and a success when the attempt had completed the job already. Otherwise
+/// another worker owns the job.
 async fn cancel_after_lost_transition<H: JobHandler, S: JobStore, C: Clock>(
     context: &AttemptContext<H, S, C>,
     job: &ClaimedJob,
     now: Timestamp,
 ) -> Result<Outcome, Unsettled> {
     let store = context.store.as_ref();
-    if store.cancellation_requested(job.id).await?
-        && store.cancel(&attempt_lease(context, job), now).await?
-    {
+    let lease = attempt_lease(context, job);
+    if store.cancellation_requested(job.id).await? && store.cancel(&lease, now).await? {
         Ok(Outcome::Cancelled)
     } else {
-        Err(Unsettled::LeaseLost)
+        success_unless_lost(store, &lease).await
+    }
+}
+
+/// The completion of a dropped handler can commit after the worker stopped waiting for it.
+async fn success_unless_lost(
+    store: &impl JobStore,
+    lease: &JobLease,
+) -> Result<Outcome, Unsettled> {
+    match store.completed_by(lease).await {
+        Ok(true) => Ok(Outcome::Success),
+        Ok(false) => Err(Unsettled::LeaseLost),
+        Err(error) => {
+            tracing::warn!(job_id = %lease.job_id, %error, "could not check whether the attempt completed its job");
+            Err(Unsettled::LeaseLost)
+        }
     }
 }
 

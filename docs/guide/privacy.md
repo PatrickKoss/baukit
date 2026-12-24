@@ -297,9 +297,10 @@ in `after`. For privacy, the order is:
    The last `UPDATE` in `0007` marks pending operations without a pending or running job as failed. Leave it out if your
    product creates the job later than the operation.
 3. `baukit-data-subject`, `0001_data_subject.sql` (`POSTGRES_MIGRATION_SQL`),
-   `0002_data_subject_exports.sql` (`POSTGRES_EXPORTS_MIGRATION_SQL`) and
-   `0004_data_subject_expired_attempt.sql` (`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`). `0001` adds a
-   trigger to `job_outbox` and references `erasure_operations`. Apply all three files even for an
+   `0002_data_subject_exports.sql` (`POSTGRES_EXPORTS_MIGRATION_SQL`),
+   `0004_data_subject_expired_attempt.sql` (`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`) and
+   `0005_data_subject_cancelled_job.sql` (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`). `0001` adds a
+   trigger to `job_outbox` and references `erasure_operations`. Apply all four files even for an
    erasure-only product.
 
 `baukit-erasure` lists `baukit-jobs` and `baukit-credential-vault` under `after`, and

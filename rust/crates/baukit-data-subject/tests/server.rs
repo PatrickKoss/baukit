@@ -3,6 +3,7 @@
 
 use crate::fixture;
 
+mod cancelled_jobs;
 mod expired_attempts;
 mod exports;
 mod identity;

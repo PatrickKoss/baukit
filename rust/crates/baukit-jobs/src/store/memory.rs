@@ -568,6 +568,14 @@ impl JobStore for MemoryJobStore {
             .any(|row| row.id == job_id && row.cancel_requested_at.is_some()))
     }
 
+    async fn completed_by<'a>(&'a self, lease: &'a JobLease) -> Result<bool, StoreError> {
+        Ok(self.rows().iter().any(|row| {
+            row.id == lease.job_id
+                && row.status == JobStatus::Succeeded
+                && row.attempts == lease.attempt
+        }))
+    }
+
     async fn request_cancellation(&self, job_id: Uuid, now: Timestamp) -> Result<bool, StoreError> {
         Ok(self.request_cancellation_now(job_id, now))
     }
