@@ -1,7 +1,7 @@
 """Host pressure samples taken while a gate runs.
 
-`HostProbe` reads one sample from a `/proc` root: the 1-minute load against the usable cores,
-the runnable count, `MemAvailable`, PSI `some avg10` for cpu, memory and io where the kernel
+`HostProbe` reads one sample from a `/proc` root: the 1-minute load against the cores of the
+machine, the runnable count, `MemAvailable`, PSI `some avg10` for cpu, memory and io where the kernel
 has `/proc/pressure`, and the five processes that used the most CPU since the last sample (or
 since the probe started).
 `HostSampler` takes a sample every interval in a thread, appends it to a log, and answers which
@@ -76,11 +76,8 @@ class HostSample:
         return f"{stamp} {self.describe()}\n"
 
 
-def usable_cores() -> int:
-    try:
-        return len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        return os.cpu_count() or 1
+def machine_cores() -> int:
+    return os.cpu_count() or 1
 
 
 def read_text(path: Path) -> str | None:
@@ -138,7 +135,7 @@ class HostProbe:
         ticks_per_second: int | None = None,
     ):
         self.root = root
-        self.cores = cores or usable_cores()
+        self.cores = cores or machine_cores()
         self.clock = clock
         self.ticks_per_second = ticks_per_second or os.sysconf("SC_CLK_TCK")
         self.previous_ticks: dict[int, int] = {}
