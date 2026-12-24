@@ -202,7 +202,7 @@ class WaitTest(unittest.TestCase):
 
             def run_unmutated() -> None:
                 command = ["cargo-mutants"]
-                mutants.run_without_mutant(build, {}, root / "log", None, command)
+                mutants.RunsWithoutMutant(build, {}, root / "log", None).run(command)
 
             with (
                 unittest.mock.patch.object(mutants, "copy_repository"),
@@ -337,6 +337,12 @@ class RoomTest(unittest.TestCase):
         self.assertEqual(self.built(), ["new", "own"])
         self.assertEqual(os.listdir(self.folders / "old"), ["run.lock"])
         self.assertTrue((self.outside / "kept").exists())
+
+    def test_a_build_with_a_compiler_cache_needs_less_room(self) -> None:
+        with unittest.mock.patch.object(mutants_build, "COLD_CACHED_BUILD_BYTES", MEGABYTE):
+            for wrapper, whole in (("none", 2), ("sccache", 1), ("kache", 1), ("other", 2)):
+                identity = mutants_build.compiler_identity("rustc 1", {"RUSTC_WRAPPER": wrapper})
+                self.assertEqual(mutants_build.cold_build_bytes(identity), whole * MEGABYTE)
 
     def test_a_folder_that_a_run_uses_stays(self) -> None:
         with mutants_build.only_run(self.folders / "old"):
@@ -716,7 +722,13 @@ for turn in range(1, turns + 1):
     for test in named:
         fails = test in unstable and turn == (5 if alone else 1)
         status = 100 if fails else status
-        print(f"{'FAIL' if fails else 'PASS':>12} [   0.010s] [{turn}/{turns}] (1/1) app {test}")
+        line = f"{'FAIL' if fails else 'PASS':>12} [   0.010s] [{turn}/{turns}] (1/1) app {test}"
+        print(line, flush=True)
+if not alone and plan.get("others_go_on"):
+    signal.signal(signal.SIGTERM, stopped)
+    while step_runs():
+        time.sleep(0.05)
+        clock.write_text(str(float(clock.read_text()) + 0.5))
 sys.exit(status)
 """
 FAKE_RUSTC = """#!INTERPRETER
@@ -1027,6 +1039,18 @@ class DiffStepTest(unittest.TestCase):
         status, output = self.step()
         self.assertEqual((status, self.recorded()), (1, ""), output)
         self.assertIn("fails without a mutant too: app quiet", output)
+
+    def test_the_run_next_to_the_others_ends_with_the_results_it_is_for(self) -> None:
+        for unstable, expected in ((["reliable"], 1), ([], 0)):
+            with self.subTest(unstable=unstable):
+                self.docker({"containers": [], "networks": []})
+                self.plan(planned("route"), others_go_on=True, fail_next_to_others=unstable)
+                status, output = self.step()
+                self.assertEqual(status, expected, output)
+                self.assertEqual("replace route" in self.recorded(), not unstable)
+                self.assertIn("unmutated tests stopped", self.calls())
+                self.assertNotIn("no time left", output)
+                self.assertLess(float((self.base / "clock").read_text()), BUDGET_SECONDS)
 
     def test_nextest_settings_that_hide_a_failure_do_not_hide_what_caught_a_mutant(self) -> None:
         self.plan(planned("route"), settings_hide_the_tests=True)

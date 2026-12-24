@@ -26,8 +26,10 @@ from mutants_progress import RUN_LOCK, InUse, only_run, read_json, write_json
 LIMIT_VARIABLE = "BAUKIT_MUTANTS_CACHE_GB"
 LIMIT_GB = 20
 BYTES_PER_GB = 1024**3
-# What the first build of a generated product with all its tests takes, rounded up.
-COLD_BUILD_BYTES = 6 * BYTES_PER_GB
+# What the build of a large product with all its tests and some mutants takes, rounded up.
+COLD_BUILD_BYTES = 13 * BYTES_PER_GB
+# The same with a compiler cache, which turns incremental compilation off.
+COLD_CACHED_BUILD_BYTES = 7 * BYTES_PER_GB
 # What a run adds to a build that is there: the changed crates once more, and the test logs.
 LATER_BUILD_BYTES = 2 * BYTES_PER_GB
 BLOCK_BYTES = 512
@@ -209,17 +211,24 @@ def shared_build(product: object, compiler: str) -> Iterator[Build]:
     with only_run(folder):
         build = Build(folder, folder / TARGET)
         build.drop_other_compiler(compiler)
-        make_room(build)
+        make_room(build, cold_build_bytes(compiler))
         yield build
 
 
-def make_room(build: Build) -> None:
+def cold_build_bytes(compiler: str) -> int:
+    """What a whole build takes with the compiler that `compiler_identity` describes."""
+    wrapper = compiler.rstrip().rpartition("wrapper: ")[2]
+    cached = wrapper in (PREFERRED_CACHE, FALLBACK_CACHE)
+    return COLD_CACHED_BUILD_BYTES if cached else COLD_BUILD_BYTES
+
+
+def make_room(build: Build, whole: int) -> None:
     """Keep the folders of all products below the limit, with what this build still adds."""
     limit, own = limit_bytes(), disk_usage(build.folder)
     if own > limit:
         delete(build.target)
         own = disk_usage(build.folder)
-    adds = max(COLD_BUILD_BYTES - own, LATER_BUILD_BYTES)
+    adds = max(whole - own, LATER_BUILD_BYTES)
     others = {folder: disk_usage(folder) for folder in other_products(build.folder)}
     used = own + sum(others.values())
     for folder, size in others.items():

@@ -124,13 +124,9 @@ class ScriptStopTest(runner_tests.StopSignalCase):
             mutants.run_cargo_mutants(None, self.cargo_run())
 
         def run_unmutated() -> None:
-            mutants.run_without_mutant(
-                self.cargo_run(),
-                {},
-                time.monotonic() + SLEEP_SECONDS,
-                self.root / "out" / mutants.UNMUTATED_LOG,
-                SILENT_SLEEP,
-            )
+            log = self.root / "out" / mutants.UNMUTATED_LOG
+            ends = time.monotonic() + SLEEP_SECONDS
+            mutants.RunsWithoutMutant(self.cargo_run(), {}, log, ends).run(SILENT_SLEEP)
 
         def run_stryker() -> None:
             mutants.run_turbo_mutate(["demo"], [])
