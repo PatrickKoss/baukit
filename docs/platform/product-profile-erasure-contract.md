@@ -304,8 +304,9 @@ three clocks; the timestamp comparison alone cannot remove this residual risk.
 Shared SSO clients must use `prompt=login` after `profile_erased`. A silent login
 or refresh returns the old `auth_time`. Use
 `clearSession({ reason: 'profile_erased', erased })` in auth-web and auth-native so the
-next login requires fresh authentication. `iat` cannot replace `auth_time`
-because refresh changes the token's issuance time.
+next login requires fresh authentication. With a
+browser session, auth-web also has the backend delete the session cookie. `iat`
+cannot replace `auth_time` because refresh changes the token's issuance time.
 
 Clerk session tokens have no `auth_time`. A Retain-erased Clerk user stays fenced
 until the product adds it through a Clerk JWT template. The claim must be the

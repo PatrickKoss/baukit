@@ -53,3 +53,25 @@ export function sessionExpiredEvent(
 ): SessionExpiredEvent {
   return { type: 'session-expired', reason, ...(erased === undefined ? {} : { erased }) };
 }
+
+export class SessionListeners {
+  private readonly listeners = new Set<SessionExpiredListener>();
+
+  /** Returns the function that removes the listener. */
+  public add(listener: SessionExpiredListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public notify(event: SessionExpiredEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Observers cannot change the terminal unauthenticated result.
+      }
+    }
+  }
+}

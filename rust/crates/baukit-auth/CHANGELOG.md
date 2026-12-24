@@ -13,6 +13,10 @@ All notable changes to `baukit-auth` are documented here.
 - **Breaking:** `ClerkOAuthVerifier::new` and `ClerkOAuthVerifier::from_jwks_uri` take a list of client IDs instead of one. Pass `["client_a"]` for a single client. A token of any listed client passes. An empty list and a blank entry fail at construction.
 - A list of authorized parties, audiences, allowed clients or required scopes with an entry of only spaces fails at construction. Before, only an empty entry did.
 
+### Fixed
+
+- A refused `POST /auth/session/refresh` answers `401` without a `Set-Cookie`. Before, it deleted the cookie, and a late refusal of an old session could delete the cookie of a sign-in that finished in another tab meanwhile. `POST /auth/session/logout` still deletes the cookie.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

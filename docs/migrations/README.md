@@ -780,6 +780,15 @@ After the bump, run the steps that release branches often miss before you start 
        `SELECT field_names, count(*) FROM baukit_credentials GROUP BY field_names`.
     9. Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `misconfigured` and `not_stored`.
        The owner of the connection does not see these.
+61. Apps with a browser session (`BrowserSessionClient` and the `/auth/session` routes): a refused refresh keeps the
+    cookie, and the client has the cookie deleted after an account deletion.
+    - `POST /auth/session/refresh` answers `401` without a `Set-Cookie`. Remove the assertion from a test that expects
+      `Max-Age=0` there. `POST /auth/session/logout` still deletes the cookie.
+    - `clearSession({ reason: 'profile_erased', erased })` sends one more `POST /auth/session/logout` in the background. Let a
+      fetch double that fails on an unknown request answer it with `204`.
+    - The template calls only `clearSession` after a deletion, so there is nothing to copy. If your app also calls the
+      logout route itself to remove the cookie, drop that call. Keep a `logout()` that opens the sign-out page of the
+      provider, because `clearSession` does not open it.
 62. Strict, with `slots` in `gate-hosts.toml`: copy `scripts/gate.py`, `scripts/gate_remote.py`,
     `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. The gate frees a host's slot once no step needs it.
 63. Products with MCP: `mcp.oauth_client_ids`, a list, replaces `mcp.oauth_client_id`. Find the old key with

@@ -619,7 +619,7 @@ in memory. Setup in a generated backend is in the
 | Route | Does |
 |---|---|
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
-| `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. |
+| `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. A `401` leaves the cookie as it is, because a sign-in in another tab may have replaced it by the time the answer arrives. |
 | `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A replaced cookie that a refresh would treat as reuse revokes the family and answers `204`. |
 
 Exchange and refresh answer `accessToken`, `expiresAt`, `expiresIn` and
