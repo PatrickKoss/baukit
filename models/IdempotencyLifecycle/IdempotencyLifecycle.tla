@@ -7,7 +7,7 @@
 \* Mutant: models/IdempotencyLifecycle/IdempotencyLifecycle.tla: `/\ \A i \in 1..Len(sends) : sends[i].key = k => ~sends[i].pending` -> `/\ TRUE`
 \* Omits: rust/crates/baukit-http/src/idempotency/postgres.rs::erase_owner_idempotency_receipts (ends the owner, so no client of that owner sends again)
 \* Omits: rust/crates/baukit-http/src/idempotency/postgres.rs::with_claim_wait (a claim that gives up answers "in progress", which the client treats like a lost answer)
-\* Synced: 3d349d6d7d770484020db2b68e7407fa735a4d0f
+\* Synced: 14d51a6881332cc33c0424b992951f2a796eff86
 (* Tabs of one browser send the same write: same account, operation and body.
    They share the storage that holds the key. A server keeps effect and receipt
    in one transaction, clears the answer after a while and forgets the key much
@@ -267,6 +267,20 @@ Next ==
         \/ Forget(k)
 
 Spec == Init /\ [][Next]_vars
+
+\* A finished request that nobody waits for changes nothing any more, and no
+\* step depends on the order of the requests. States that differ only in that
+\* count as one.
+Finished == [tab |-> "", intent |-> 0, key |-> None, pending |-> FALSE,
+             answer |-> "none", waits |-> FALSE]
+
+Open(s) == IF s.pending \/ s.waits THEN s ELSE Finished
+
+SendCounts ==
+    [s \in {Open(sends[i]) : i \in DOMAIN sends} |->
+        Cardinality({i \in DOMAIN sends : Open(sends[i]) = s})]
+
+Relevant == <<client, old, server, SendCounts>>
 
 (* Invariants *)
 
