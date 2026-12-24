@@ -434,6 +434,12 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
         self.assertEqual(container["readinessProbe"]["exec"]["command"], ["false"])
 
+    def test_the_probe_pod_starts_on_a_node_that_never_ran_the_echo_image(self):
+        pod = probe.job_manifest(row(), POD)["spec"]["template"]["spec"]
+        self.assertEqual(
+            [container["imagePullPolicy"] for container in pod["containers"]], ["IfNotPresent"]
+        )
+
     def test_a_dump_torn_by_a_set_change_reads_as_not_fenced_yet(self):
         torn = "iptables-save v1.8.11 (nf_tables): Set with index 248 in kernel doesn't exist."
         results = iter([(1, "", torn), (0, RULES, "")])
