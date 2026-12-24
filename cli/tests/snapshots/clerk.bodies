@@ -11980,7 +11980,7 @@ it('does not replace the consent of the account with the device preference', asy
   expect(mockSetConsent).not.toHaveBeenCalled();
 });
 
-=== 3314 mobile/src/app-shell-sync.test.tsx
+=== 3231 mobile/src/app-shell-sync.test.tsx
 import { act, render, screen } from '@testing-library/react-native';
 import { InMemoryRecordStore } from '@baukit/data-contracts';
 import { Text } from 'react-native';
@@ -12005,11 +12005,9 @@ jest.mock('./localization/i18n', () => ({
   initializeI18n: jest.fn(() => Promise.resolve()),
   supportedLocales: ['en', 'de'],
 }));
-jest.mock('expo-sqlite', () => ({
-  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
-}));
 jest.mock('./record-store', () => ({
-  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+  openAppPreferenceStore: () =>
+    Promise.resolve({ records: mockRecords, close: () => Promise.resolve() }),
 }));
 jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
 
@@ -12559,7 +12557,7 @@ export function policyOrigins(env: BuildEnv): PolicyOrigins {
   };
 }
 
-=== 2786 mobile/src/delete-profile-cooldown.test.ts
+=== 2710 mobile/src/delete-profile-cooldown.test.ts
 import {
   HttpError,
   isApiUnavailableError,
@@ -12589,8 +12587,7 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: () => Promise.resolve(),
   deleteItemAsync: () => Promise.resolve(),
 }));
-jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
-jest.mock('./record-store', () => ({ createAppPreferenceRecordStore: jest.fn() }));
+jest.mock('./record-store', () => ({ openAppPreferenceStore: jest.fn() }));
 
 import { listItems } from './api';
 import { apiAvailability } from './api-availability';
@@ -12722,6 +12719,19 @@ it('erases the server profile partition while authorizing deletion with the auth
   expect(deleteProfile).toHaveBeenCalledWith(expect.objectContaining({ subject: 'subject' }));
 });
 
+=== 499 mobile/src/device-storage.ts
+import * as SecureStore from 'expo-secure-store';
+
+/** Small records that outlive a sign-out, one per key. They never hold a token. */
+export const deviceStorage = {
+  get: (key: string): Promise<string | null> => SecureStore.getItemAsync(key),
+  set: (key: string, value: string): Promise<void> =>
+    SecureStore.setItemAsync(key, value, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    }),
+  delete: (key: string): Promise<void> => SecureStore.deleteItemAsync(key),
+};
+
 === 209 mobile/src/erased-profiles.ts
 import { ErasedProfileReports } from '@baukit/data-contracts';
 
@@ -12791,11 +12801,11 @@ describe('profile erasure marker', () => {
   });
 });
 
-=== 979 mobile/src/erasure-marker.ts
+=== 879 mobile/src/erasure-marker.ts
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
 import type { ProfileErasureMarkerStore } from '@baukit/data-contracts';
 
+import { deviceStorage } from './device-storage';
 import { PRODUCT_NAME } from './product';
 
 async function markerKey(subject: string): Promise<string> {
@@ -12806,13 +12816,11 @@ async function markerKey(subject: string): Promise<string> {
 /** Survives a crash between the server erase and the local wipe; the lifecycle finishes the wipe. */
 export const profileErasureMarker: ProfileErasureMarkerStore = {
   mark: async (subject) => {
-    await SecureStore.setItemAsync(await markerKey(subject), '1', {
-      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    });
+    await deviceStorage.set(await markerKey(subject), '1');
   },
-  isMarked: async (subject) => (await SecureStore.getItemAsync(await markerKey(subject))) !== null,
+  isMarked: async (subject) => (await deviceStorage.get(await markerKey(subject))) !== null,
   clear: async (subject) => {
-    await SecureStore.deleteItemAsync(await markerKey(subject));
+    await deviceStorage.delete(await markerKey(subject));
   },
 };
 
@@ -13080,94 +13088,114 @@ it('offers no retry for data of another account', async () => {
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
 
-=== 4038 mobile/src/local-data.ts
+=== 1273 mobile/src/local-data-failure.ts
+import type {
+  ClosableScopedPersistence,
+  ScopedPersistenceLifecycleState,
+} from '@baukit/data-contracts';
+import type { TelemetryClient } from '@baukit/telemetry-native';
+
+const MAX_CAUSES = 5;
+
+function causeNames(error: Error): string {
+  const names: string[] = [];
+  let cause: unknown = error;
+  while (cause instanceof Error && names.length < MAX_CAUSES) {
+    const code: unknown = Reflect.get(cause, 'code');
+    names.push(typeof code === 'string' ? `${cause.name} ${code}` : cause.name);
+    cause = cause.cause;
+  }
+  return names.join(', ');
+}
+
+/**
+ * Reports why local data did not open or was not erased. The report holds only names and codes,
+ * because the message of an error can contain the profile ID or the name of its database.
+ */
+export function reportLocalDataFailure(
+  state: ScopedPersistenceLifecycleState<ClosableScopedPersistence>,
+  telemetry: Pick<TelemetryClient, 'captureError'>,
+): void {
+  if (state.status !== 'blocked' || state.reason === 'session-expired') return;
+  if (state.reason === 'profile-erased' && state.cleanup !== 'failed') return;
+  const report = new Error('Local data is blocked.');
+  report.name = causeNames(state.error);
+  void telemetry.captureError(report, { componentName: `local data ${state.reason}` });
+}
+
+=== 3758 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
   type PropsWithChildren,
   useCallback,
   useContext,
+  useEffect,
   type ReactElement,
 } from 'react';
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
-import * as SQLite from 'expo-sqlite';
 import { ignoreFailure } from '@baukit/async';
-import {
-  type OpenScopedPersistenceContext,
-  SecureStoreScopedPersistenceRegistryStore,
+import type {
+  OpenScopedPersistenceContext,
+  TransactionalStorageStore,
 } from '@baukit/data-contracts';
 import {
   type PersistenceSession,
   type SessionPersistence,
   useSessionPersistence,
 } from '@baukit/data-contracts/react';
-import { deleteExpoSqliteDatabase, ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 
-import type { Item } from './api';
+import { type Item, telemetry } from './api';
 import { loadAnalytics } from './analytics';
 import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
-import { PRODUCT_NAME } from './product';
 import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
+import { reportLocalDataFailure } from './local-data-failure';
+import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
+import { openAppPreferenceStore } from './record-store';
 import { eraseSuiteConnection } from './suite-connection';
 
 function digest(value: string): Promise<string> {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
 }
 
-const registry = new SecureStoreScopedPersistenceRegistryStore(
-  {
-    ...SecureStore,
-    setItemAsync: (key, value) =>
-      SecureStore.setItemAsync(key, value, {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      }),
-  },
-  `${PRODUCT_NAME}.local-data-registry.v1`,
-);
-
-async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
+async function erasePreferences(profileId: string): Promise<void> {
+  const store = await openAppPreferenceStore();
   try {
-    await deleteExpoSqliteDatabase(
-      {
-        openDatabase: (name) => SQLite.openDatabaseAsync(name),
-        deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
-      },
-      `${storeName}.db`,
-    );
-    (await loadAccountConsent()).forget(subject);
+    await store.records.delete(profileId);
   } finally {
-    await eraseSuiteConnection(subject);
+    await store.close();
   }
 }
 
-const localDataLifecycle = createProductPersistenceLifecycle<ExpoSqliteStore<Item>>({
-  registry,
+async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
+  const results = await Promise.allSettled([
+    deletePartition(storeName).then(async () => {
+      (await loadAccountConsent()).forget(subject);
+    }),
+    erasePreferences(subject),
+    eraseSuiteConnection(subject),
+  ]);
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure !== undefined) throw failure.reason;
+}
+
+const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({
+  registry: partitionRegistry,
   digest,
   erasureMarker: profileErasureMarker,
   erase: erasePartition,
-  open: async ({ storeName }) => {
-    const database = await SQLite.openDatabaseAsync(`${storeName}.db`);
-    const store = new ExpoSqliteStore<Item>(database, 'product', {
-      closeDatabase: true,
-    });
-    try {
-      await store.initialize();
-      return store;
-    } catch (cause) {
-      await ignoreFailure(store.close(), 'the failed open is reported');
-      throw cause;
-    }
-  },
+  open: ({ storeName }) => openPartition(storeName),
   resetUserScopedState: async () => {
     const analytics = await loadAnalytics();
     analytics.reset();
   },
 });
 
-export interface AuthenticatedLocalData extends SessionPersistence<ExpoSqliteStore<Item>> {
+export interface AuthenticatedLocalData extends SessionPersistence<
+  TransactionalStorageStore<Item>
+> {
   /** Opens the partition again after it failed with "initialization-failed". */
   readonly retry: () => void;
 }
@@ -13182,6 +13210,9 @@ export function AuthenticatedLocalDataProvider({
   ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
   const localData = useSessionPersistence(localDataLifecycle, { ...session, otherErasures });
+  useEffect(() => {
+    reportLocalDataFailure(localData.state, telemetry);
+  }, [localData.state]);
   const { profileId, account } = session;
   const retry = useCallback(() => {
     if (profileId === undefined) return;
@@ -13541,6 +13572,56 @@ export function flowOfOneAccount(props: PageProps): ReactElement {
  */
 export function pageOfOneAccount(props: PageProps): ReactElement {
   return pageOfOneRecord({ ...props, children: flowOfOneAccount(props) });
+}
+
+=== 1551 mobile/src/partition-storage.ts
+import * as SecureStore from 'expo-secure-store';
+import * as SQLite from 'expo-sqlite';
+import { ignoreFailure } from '@baukit/async';
+import {
+  type ScopedPersistenceRegistryStore,
+  SecureStoreScopedPersistenceRegistryStore,
+  type TransactionalStorageStore,
+} from '@baukit/data-contracts';
+import { deleteExpoSqliteDatabase, ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
+
+import type { Item } from './api';
+import { PRODUCT_NAME } from './product';
+
+export const partitionRegistry: ScopedPersistenceRegistryStore =
+  new SecureStoreScopedPersistenceRegistryStore(
+    {
+      ...SecureStore,
+      setItemAsync: (key, value) =>
+        SecureStore.setItemAsync(key, value, {
+          keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+        }),
+    },
+    `${PRODUCT_NAME}.local-data-registry.v1`,
+  );
+
+export async function openPartition(storeName: string): Promise<TransactionalStorageStore<Item>> {
+  const database = await SQLite.openDatabaseAsync(`${storeName}.db`);
+  const store = new ExpoSqliteStore<Item>(database, 'product', {
+    closeDatabase: true,
+  });
+  try {
+    await store.initialize();
+    return store;
+  } catch (cause) {
+    await ignoreFailure(store.close(), 'the failed open is reported');
+    throw cause;
+  }
+}
+
+export function deletePartition(storeName: string): Promise<void> {
+  return deleteExpoSqliteDatabase(
+    {
+      openDatabase: (name) => SQLite.openDatabaseAsync(name),
+      deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
+    },
+    `${storeName}.db`,
+  );
 }
 
 === 1962 mobile/src/persistence-lifecycle.test.ts
@@ -14012,20 +14093,25 @@ it.each(['/workspace', '/notes'])(
   },
 );
 
-=== 837 mobile/src/record-store.test.ts
-import { afterEach, describe, expect, it } from '@jest/globals';
+=== 1180 mobile/src/record-store.test.ts
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { NodeSqliteDatabase } from '@baukit/data-contracts-expo-sqlite/testing';
 
-import { createAppPreferenceRecordStore } from './record-store';
+const mockDatabase = new NodeSqliteDatabase();
+const mockOpenDatabase = jest.fn<(name: string) => Promise<NodeSqliteDatabase>>(() =>
+  Promise.resolve(mockDatabase),
+);
+jest.mock('expo-sqlite', () => ({ openDatabaseAsync: (name: string) => mockOpenDatabase(name) }));
 
-const database = new NodeSqliteDatabase();
+import { PRODUCT_NAME } from './product';
+import { openAppPreferenceStore } from './record-store';
 
-afterEach(() => database.closeAsync());
+afterEach(() => mockDatabase.closeAsync());
 
-describe('app preference record store', () => {
+describe('app preference store', () => {
   it('keeps app preferences in their own collection', async () => {
-    const store = await createAppPreferenceRecordStore(database);
-    await store.put({
+    const store = await openAppPreferenceStore();
+    await store.records.put({
       id: 'appearance',
       language: 'system',
       mode: 'dark',
@@ -14034,24 +14120,37 @@ describe('app preference record store', () => {
       analytics_consent: 'unknown',
     });
 
-    expect(await database.getAllAsync('SELECT namespace, id FROM baukit_records')).toEqual([
+    expect(mockOpenDatabase).toHaveBeenCalledWith(`${PRODUCT_NAME}-preferences.db`);
+    expect(await mockDatabase.getAllAsync('SELECT namespace, id FROM baukit_records')).toEqual([
       { namespace: 'app-preferences', id: 'appearance' },
     ]);
   });
 });
 
-=== 488 mobile/src/record-store.ts
-import { SqliteRecordStore, type ExpoSqliteDatabase } from '@baukit/data-contracts-expo-sqlite';
+=== 931 mobile/src/record-store.ts
+import * as SQLite from 'expo-sqlite';
+import { ignoreFailure } from '@baukit/async';
 import type { RecordStore } from '@baukit/data-contracts';
+import { SqliteRecordStore } from '@baukit/data-contracts-expo-sqlite';
 
 import type { AppPreferenceRecord } from './app-preferences';
+import { PRODUCT_NAME } from './product';
 
-export async function createAppPreferenceRecordStore(
-  database: ExpoSqliteDatabase,
-): Promise<RecordStore<AppPreferenceRecord>> {
-  const store = new SqliteRecordStore<AppPreferenceRecord>(database, 'app-preferences');
-  await store.initialize();
-  return store;
+export interface AppPreferenceStore {
+  readonly records: RecordStore<AppPreferenceRecord>;
+  readonly close: () => Promise<void>;
+}
+
+export async function openAppPreferenceStore(): Promise<AppPreferenceStore> {
+  const database = await SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`);
+  const records = new SqliteRecordStore<AppPreferenceRecord>(database, 'app-preferences');
+  try {
+    await records.initialize();
+  } catch (cause) {
+    await ignoreFailure(database.closeAsync(), 'the failed open is reported');
+    throw cause;
+  }
+  return { records, close: () => database.closeAsync() };
 }
 
 === 461 mobile/src/routes.test.ts
@@ -14798,7 +14897,7 @@ export function presetColor(id: string, mode: 'light' | 'dark'): string {
   return typeof color === 'string' ? color : color[mode];
 }
 
-=== 3326 mobile/src/settings/choice-group.tsx
+=== 3259 mobile/src/settings/choice-group.tsx
 import type { ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -14844,11 +14943,10 @@ export function ChoiceGroup<T extends string>({
       >
         {choices.map((choice) => {
           const checked = choice.value === selected;
-          const accessibilityState = { checked };
           return (
             <Pressable
               accessibilityRole="radio"
-              accessibilityState={accessibilityState}
+              aria-checked={checked}
               key={choice.value}
               onPress={() => {
                 saving.run(choice.value);
@@ -18187,7 +18285,7 @@ describe('module preloads', () => {
   });
 });
 
-=== 2667 web/e2e/explore/dialogs.ts
+=== 3026 web/e2e/explore/dialogs.ts
 import type { QaDialogException } from '../qa.config.ts';
 
 export interface OpenDialog {
@@ -18221,6 +18319,14 @@ export function escapeIsExcused(
   exceptions: readonly QaDialogException[],
 ): boolean {
   return dialogs.some((dialog) => dialog.hasFocus && isExcused(dialog, exceptions));
+}
+
+/**
+ * Chromium closes the open list of a `select` on Escape without a key event for the page, so that
+ * Escape cannot close a dialog. A browser that does not know `:open` reports no open list.
+ */
+export function hasOpenList(document: Document): boolean {
+  return CSS.supports('selector(select:open)') && document.querySelector('select:open') !== null;
 }
 
 /** The listed dialogs that leave a keyboard user without a way to answer. */

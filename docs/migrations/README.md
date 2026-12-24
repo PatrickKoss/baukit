@@ -1098,6 +1098,31 @@ After the bump, run the steps that release branches often miss before you start 
     - If such a check failed in a log that others can read, revoke the sessions of the accounts it used.
     - Run these tests with throwaway accounts only. The Playwright trace of a failed test records requests and answers,
       tokens included. If your gate runs these tests, CI uploads that trace.
+83. Mobile apps: local data has one file per storage, and the web build of a mobile app (`--mobile --pwa` without `--web`)
+    uses IndexedDB and localStorage. Before, a signed-in person saw "Could not open your local data." there, because Expo
+    SecureStore does nothing in a browser and Expo SQLite refuses file names of more than 64 bytes.
+    - All mobile apps: copy `mobile/src/record-store.ts` with its test and merge `app-shell.tsx`.
+      `openAppPreferenceStore()` replaces `createAppPreferenceRecordStore(database)` and opens the database itself. Change
+      the mock of `./record-store` in your tests of the app shell.
+    - With sign-in: copy the new `device-storage.ts`, `partition-storage.ts` and `local-data-failure.ts`, and merge
+      `delete-profile.ts`, `erasure-marker.ts`, `local-data.ts` and their tests. The persistence in
+      `AuthenticatedLocalData` is a `TransactionalStorageStore<Item>` instead of an `ExpoSqliteStore<Item>`. If you added
+      stores or migrations to `open`, move them into `openPartition`. If `baukit.toml` names a file for
+      `mobile_local_data` under `[doctor.sources]`, change it to `mobile/src/partition-storage.ts`.
+    - With the web build: copy the `*.web.ts` files and their tests, and add `@baukit/data-contracts-dexie`, `dexie` and,
+      for the tests, `fake-indexeddb` to `mobile/package.json`, and the `.web.ts` entries to `mobile/knip.json`. Give each
+      native store of your own a `.web.ts` file with the same exports. Remove the `wasm` line from
+      `mobile/metro.config.js` and the headers `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` from your
+      host, unless something else of yours needs them.
+    - Language, colors and other preferences that a browser saved start fresh. The old file stays in the private file
+      storage of the browser until the person clears the data of the site, and a deletion of the profile does not reach
+      it. The partition of a signed-in person never opened in a browser, so it holds nothing to move.
+    - With sign-in: a deleted profile no longer leaves its language, colors and analytics choice on the device, on phones
+      too. `deleteProfile` looked for the record under the account of the sign-in provider, but it has the ID of the
+      profile. Now `erasePartition` in `local-data.ts` deletes it. A record that an earlier deletion left stays until the
+      app is removed or the person clears its data.
+    - When local data does not open or cannot be deleted, the app now sends a crash report, `Local data is blocked.`, with
+      the names and codes of the errors. It has no profile ID and no database name.
 84. Mobile apps with a web build: `react-native-web` ignores `accessibilityState`, so a screen reader in the browser did
     not hear which choice in the settings is active. Copy `mobile/src/settings/choice-group.tsx`. In components of your
     own, replace `accessibilityState={{ checked }}` with `aria-checked={checked}`, and `expanded` with `aria-expanded`.

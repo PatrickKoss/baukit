@@ -1,6 +1,4 @@
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
-import * as SQLite from 'expo-sqlite';
 import { createApiRuntime, type FetchImplementation } from '@baukit/api-runtime';
 import {
   createProfileErasureClient,
@@ -15,8 +13,8 @@ import { apiCooldown } from './api';
 import { apiBaseUrl } from './api-base-url';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { authClient } from './auth';
+import { deviceStorage } from './device-storage';
 import { profileErasureMarker } from './erasure-marker';
-import { createAppPreferenceRecordStore } from './record-store';
 
 import { PRODUCT_NAME } from './product';
 
@@ -40,14 +38,12 @@ function parseStoredKey(serialized: string | null): StoredIdempotencyKey | null 
 
 function durableKeys(): IdempotencyKeyStorage {
   return {
-    get: async (slot) => parseStoredKey(await SecureStore.getItemAsync(await storageKey(slot))),
+    get: async (slot) => parseStoredKey(await deviceStorage.get(await storageKey(slot))),
     set: async (slot, value) => {
-      await SecureStore.setItemAsync(await storageKey(slot), JSON.stringify(value), {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
+      await deviceStorage.set(await storageKey(slot), JSON.stringify(value));
     },
     delete: async (slot) => {
-      await SecureStore.deleteItemAsync(await storageKey(slot));
+      await deviceStorage.delete(await storageKey(slot));
     },
   };
 }
@@ -84,21 +80,12 @@ export async function createDeleteProfileClient(subject: string): Promise<Profil
   });
 }
 
-async function erasePreferences(subject: string): Promise<void> {
-  const database = await SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`);
-  try {
-    const records = await createAppPreferenceRecordStore(database);
-    await records.delete(subject);
-  } finally {
-    await database.closeAsync();
-  }
-}
-
 export function deleteProfile(options: {
   /** The confirmed profile. A crash after the server erase and the end of the session wipe its local data. */
   readonly profileId: string;
   readonly subject: string;
   readonly client: ProfileErasureClient;
+  /** Also deletes the preferences of the profile, so it runs once the app no longer writes them. */
   readonly eraseLocalPartition: () => Promise<void>;
   readonly resetPreferenceIdentity: () => Promise<void>;
 }): ReturnType<typeof eraseProductProfile> {
@@ -115,16 +102,10 @@ export function deleteProfile(options: {
       }
     },
     eraseLocalPartition: async () => {
-      const results = await Promise.allSettled([
-        options.eraseLocalPartition(),
-        (async () => {
-          try {
-            await options.resetPreferenceIdentity();
-          } finally {
-            await erasePreferences(options.subject);
-          }
-        })(),
-      ]);
+      const results = [
+        ...(await Promise.allSettled([options.resetPreferenceIdentity()])),
+        ...(await Promise.allSettled([options.eraseLocalPartition()])),
+      ];
       const failures = results.flatMap((result) =>
         result.status === 'rejected' ? [result.reason as unknown] : [],
       );

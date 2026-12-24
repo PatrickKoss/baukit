@@ -2914,7 +2914,7 @@ module.exports = {
   transformIgnorePatterns: [],
 };
 
-=== 587 mobile/knip.json
+=== 619 mobile/knip.json
 {
   "include": [
     "files",
@@ -2933,7 +2933,8 @@ module.exports = {
     "app.config.ts!",
     "metro.config.js!",
     "plugins/*.cjs!",
-    "scripts/*.mjs!"
+    "scripts/*.mjs!",
+    "src/record-store.web.ts!"
   ],
   "project": [
     "{app,src}/**/*.{ts,tsx}!",
@@ -2948,7 +2949,7 @@ module.exports = {
   "jest": false
 }
 
-=== 1113 mobile/metro.config.js
+=== 1073 mobile/metro.config.js
 import path from 'node:path';
 import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
@@ -2963,7 +2964,6 @@ isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const config = getDefaultConfig(import.meta.dirname);
 config.cacheVersion = variantCacheVersion(process.env) ?? config.cacheVersion;
-config.resolver.assetExts.push('wasm');
 const existingBlockList = config.resolver.blockList;
 const ignoredSiblings = new RegExp(
   `^${repositoryRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?!mobile/)[^/]+/`,
@@ -2977,7 +2977,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3702 mobile/package.json
+=== 3801 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -3020,8 +3020,10 @@ export default config;
     "@baukit/type-guards": "0.51.4",
     "@baukit/flags-core": "0.51.4",
     "@baukit/pwa-web": "0.51.4",
+    "@baukit/data-contracts-dexie": "0.51.4",
     "@expo/metro-runtime": "57.0.18",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "dexie": "4.4.6",
     "expo": "57.0.33",
     "expo-build-properties": "57.0.23",
     "expo-constants": "catalog:",
@@ -3055,6 +3057,7 @@ export default config;
     "@types/jest": "29.5.14",
     "@types/react": "19.2.18",
     "eslint": "10.12.0",
+    "fake-indexeddb": "6.2.5",
     "typescript": "6.0.3",
     "jest": "29.7.0",
     "jest-expo": "57.0.6",
@@ -5788,7 +5791,7 @@ function isItem(value: unknown): value is Item {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
 
-=== 3314 mobile/src/app-shell-sync.test.tsx
+=== 3231 mobile/src/app-shell-sync.test.tsx
 import { act, render, screen } from '@testing-library/react-native';
 import { InMemoryRecordStore } from '@baukit/data-contracts';
 import { Text } from 'react-native';
@@ -5813,11 +5816,9 @@ jest.mock('./localization/i18n', () => ({
   initializeI18n: jest.fn(() => Promise.resolve()),
   supportedLocales: ['en', 'de'],
 }));
-jest.mock('expo-sqlite', () => ({
-  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
-}));
 jest.mock('./record-store', () => ({
-  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+  openAppPreferenceStore: () =>
+    Promise.resolve({ records: mockRecords, close: () => Promise.resolve() }),
 }));
 jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
 
@@ -6724,20 +6725,25 @@ it('drops the draft when a page above the tabs closes to another record', async 
   expect(screen.getByLabelText('Note')).toHaveDisplayValue('');
 });
 
-=== 837 mobile/src/record-store.test.ts
-import { afterEach, describe, expect, it } from '@jest/globals';
+=== 1180 mobile/src/record-store.test.ts
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { NodeSqliteDatabase } from '@baukit/data-contracts-expo-sqlite/testing';
 
-import { createAppPreferenceRecordStore } from './record-store';
+const mockDatabase = new NodeSqliteDatabase();
+const mockOpenDatabase = jest.fn<(name: string) => Promise<NodeSqliteDatabase>>(() =>
+  Promise.resolve(mockDatabase),
+);
+jest.mock('expo-sqlite', () => ({ openDatabaseAsync: (name: string) => mockOpenDatabase(name) }));
 
-const database = new NodeSqliteDatabase();
+import { PRODUCT_NAME } from './product';
+import { openAppPreferenceStore } from './record-store';
 
-afterEach(() => database.closeAsync());
+afterEach(() => mockDatabase.closeAsync());
 
-describe('app preference record store', () => {
+describe('app preference store', () => {
   it('keeps app preferences in their own collection', async () => {
-    const store = await createAppPreferenceRecordStore(database);
-    await store.put({
+    const store = await openAppPreferenceStore();
+    await store.records.put({
       id: 'appearance',
       language: 'system',
       mode: 'dark',
@@ -6746,24 +6752,81 @@ describe('app preference record store', () => {
       analytics_consent: 'unknown',
     });
 
-    expect(await database.getAllAsync('SELECT namespace, id FROM baukit_records')).toEqual([
+    expect(mockOpenDatabase).toHaveBeenCalledWith(`${PRODUCT_NAME}-preferences.db`);
+    expect(await mockDatabase.getAllAsync('SELECT namespace, id FROM baukit_records')).toEqual([
       { namespace: 'app-preferences', id: 'appearance' },
     ]);
   });
 });
 
-=== 488 mobile/src/record-store.ts
-import { SqliteRecordStore, type ExpoSqliteDatabase } from '@baukit/data-contracts-expo-sqlite';
+=== 931 mobile/src/record-store.ts
+import * as SQLite from 'expo-sqlite';
+import { ignoreFailure } from '@baukit/async';
 import type { RecordStore } from '@baukit/data-contracts';
+import { SqliteRecordStore } from '@baukit/data-contracts-expo-sqlite';
 
 import type { AppPreferenceRecord } from './app-preferences';
+import { PRODUCT_NAME } from './product';
 
-export async function createAppPreferenceRecordStore(
-  database: ExpoSqliteDatabase,
-): Promise<RecordStore<AppPreferenceRecord>> {
-  const store = new SqliteRecordStore<AppPreferenceRecord>(database, 'app-preferences');
-  await store.initialize();
-  return store;
+export interface AppPreferenceStore {
+  readonly records: RecordStore<AppPreferenceRecord>;
+  readonly close: () => Promise<void>;
+}
+
+export async function openAppPreferenceStore(): Promise<AppPreferenceStore> {
+  const database = await SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`);
+  const records = new SqliteRecordStore<AppPreferenceRecord>(database, 'app-preferences');
+  try {
+    await records.initialize();
+  } catch (cause) {
+    await ignoreFailure(database.closeAsync(), 'the failed open is reported');
+    throw cause;
+  }
+  return { records, close: () => database.closeAsync() };
+}
+
+=== 992 mobile/src/record-store.web.test.ts
+import 'fake-indexeddb/auto';
+import { expect, it, jest } from '@jest/globals';
+
+jest.mock('expo-sqlite', () => {
+  throw new Error('Expo SQLite is not for the browser');
+});
+
+import { PRODUCT_NAME } from './product';
+import { openAppPreferenceStore } from './record-store.web';
+
+it('keeps the preferences in the browser until their owner deletes them', async () => {
+  const first = await openAppPreferenceStore();
+  await first.records.put({
+    id: 'anna',
+    language: 'de',
+    mode: 'dark',
+    primary: 'product',
+    secondary: 'teal',
+    analytics_consent: 'unknown',
+  });
+  await first.close();
+
+  const second = await openAppPreferenceStore();
+  expect(await second.records.get('anna')).toMatchObject({ language: 'de', mode: 'dark' });
+  await second.records.delete('anna');
+  expect(await second.records.get('anna')).toBeUndefined();
+  await second.close();
+  expect((await indexedDB.databases()).map(({ name }) => name)).toEqual([
+    `${PRODUCT_NAME}-preferences`,
+  ]);
+});
+
+=== 378 mobile/src/record-store.web.ts
+import { openDexieStore } from '@baukit/data-contracts-dexie';
+
+import type { AppPreferenceRecord } from './app-preferences';
+import { PRODUCT_NAME } from './product';
+import type { AppPreferenceStore } from './record-store';
+
+export function openAppPreferenceStore(): Promise<AppPreferenceStore> {
+  return openDexieStore<AppPreferenceRecord>(`${PRODUCT_NAME}-preferences`);
 }
 
 === 267 mobile/src/routes.ts
@@ -7143,7 +7206,7 @@ export function presetColor(id: string, mode: 'light' | 'dark'): string {
   return typeof color === 'string' ? color : color[mode];
 }
 
-=== 3326 mobile/src/settings/choice-group.tsx
+=== 3259 mobile/src/settings/choice-group.tsx
 import type { ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -7189,11 +7252,10 @@ export function ChoiceGroup<T extends string>({
       >
         {choices.map((choice) => {
           const checked = choice.value === selected;
-          const accessibilityState = { checked };
           return (
             <Pressable
               accessibilityRole="radio"
-              accessibilityState={accessibilityState}
+              aria-checked={checked}
               key={choice.value}
               onPress={() => {
                 saving.run(choice.value);
@@ -7836,7 +7898,7 @@ export const tokens = {
 
 export type Tokens = typeof tokens;
 
-=== 3462 mobile/src/unsaved-choice.test.tsx
+=== 3379 mobile/src/unsaved-choice.test.tsx
 import type { ReactElement } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import type { ConsentState } from '@baukit/analytics-core';
@@ -7862,11 +7924,9 @@ jest.mock('expo-router', () => ({
   ...jest.requireActual<typeof import('expo-router')>('expo-router'),
   useFocusEffect: () => undefined,
 }));
-jest.mock('expo-sqlite', () => ({
-  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
-}));
 jest.mock('./record-store', () => ({
-  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+  openAppPreferenceStore: () =>
+    Promise.resolve({ records: mockRecords, close: () => Promise.resolve() }),
 }));
 jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
 

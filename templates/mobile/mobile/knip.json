@@ -16,9 +16,11 @@
     "app.config.ts!",
     "metro.config.js!",
     "plugins/*.cjs!",
-    "scripts/*.mjs!"{% if context.auth_enabled %},
+    "scripts/*.mjs!"{% if context.pwa and not context.web %},
+    "src/record-store.web.ts!"{% endif %}{% if context.auth_enabled %},
     "src/sign-in/qa-bootstrap.ts!",
-    "src/suite-connection.ts!"{% if not context.auth_oidc %},
+    "src/suite-connection.ts!"{% if context.pwa and not context.web %},
+    "src/{device,partition}-storage.web.ts!"{% endif %}{% if not context.auth_oidc %},
     "src/sign-in/{lab,production}.ts!"{% if context.pwa and not context.web %},
     "src/sign-in/take-web-answer.web.ts!"{% endif %}{% endif %}{% endif %}
   ],

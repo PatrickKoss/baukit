@@ -1,16 +1,21 @@
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { NodeSqliteDatabase } from '@baukit/data-contracts-expo-sqlite/testing';
 
-import { createAppPreferenceRecordStore } from './record-store';
+const mockDatabase = new NodeSqliteDatabase();
+const mockOpenDatabase = jest.fn<(name: string) => Promise<NodeSqliteDatabase>>(() =>
+  Promise.resolve(mockDatabase),
+);
+jest.mock('expo-sqlite', () => ({ openDatabaseAsync: (name: string) => mockOpenDatabase(name) }));
 
-const database = new NodeSqliteDatabase();
+import { PRODUCT_NAME } from './product';
+import { openAppPreferenceStore } from './record-store';
 
-afterEach(() => database.closeAsync());
+afterEach(() => mockDatabase.closeAsync());
 
-describe('app preference record store', () => {
+describe('app preference store', () => {
   it('keeps app preferences in their own collection', async () => {
-    const store = await createAppPreferenceRecordStore(database);
-    await store.put({
+    const store = await openAppPreferenceStore();
+    await store.records.put({
       id: 'appearance',
       language: 'system',
       mode: 'dark',
@@ -19,7 +24,8 @@ describe('app preference record store', () => {
       analytics_consent: 'unknown',
     });
 
-    expect(await database.getAllAsync('SELECT namespace, id FROM baukit_records')).toEqual([
+    expect(mockOpenDatabase).toHaveBeenCalledWith(`${PRODUCT_NAME}-preferences.db`);
+    expect(await mockDatabase.getAllAsync('SELECT namespace, id FROM baukit_records')).toEqual([
       { namespace: 'app-preferences', id: 'appearance' },
     ]);
   });

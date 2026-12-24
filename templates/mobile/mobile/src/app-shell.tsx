@@ -8,7 +8,6 @@ import {
   useState,
 } from 'react';
 import { ActivityIndicator, StyleSheet, useColorScheme, View } from 'react-native';
-import * as SQLite from 'expo-sqlite';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
 import type { ConsentNotice } from '@baukit/api-runtime/consent';
 import { ignoreFailure } from '@baukit/async';
@@ -28,7 +27,7 @@ import {
 } from './app-preference-state';
 import type { AppPreferenceRecord, AppPreferences } from './app-preferences';
 import { purchaseFlow } from './purchases';
-import { createAppPreferenceRecordStore } from './record-store';
+import { type AppPreferenceStore, openAppPreferenceStore } from './record-store';
 import { createDeviceAppearance } from './settings/device-appearance';
 import { AppThemeProvider, createTheme, resolveThemeScheme } from './theme';
 import { PRODUCT_NAME } from './product';
@@ -75,30 +74,25 @@ function usePreferenceServices(): PreferenceServices {
 
   useEffect(() => {
     let active = true;
-    let database: SQLite.SQLiteDatabase | undefined;
-    const openRecordStore = SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`)
-      .then(async (opened) => {
-        database = opened;
-        return createAppPreferenceRecordStore(opened);
-      })
-      .catch(async () => {
-        if (database !== undefined) {
-          await ignoreFailure(database.closeAsync(), 'preferences fall back to memory');
-        }
-        database = undefined;
-        return new InMemoryRecordStore<AppPreferenceRecord>();
-      });
+    let opened: AppPreferenceStore | undefined;
+    const openRecordStore = openAppPreferenceStore().then(
+      (store) => {
+        opened = store;
+        return store.records;
+      },
+      () => new InMemoryRecordStore<AppPreferenceRecord>(),
+    );
     void Promise.all([openRecordStore, loadAnalytics()]).then(([store, client]) => {
       if (active) {
         setRecordStore(store);
         setAnalytics(client);
       } else {
-        void database?.closeAsync();
+        void opened?.close();
       }
     });
     return () => {
       active = false;
-      void database?.closeAsync();
+      void opened?.close();
     };
   }, []);
 

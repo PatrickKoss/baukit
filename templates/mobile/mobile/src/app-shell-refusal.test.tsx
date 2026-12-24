@@ -27,11 +27,9 @@ jest.mock('./localization/i18n', () => ({
   initializeI18n: () => Promise.resolve(),
   supportedLocales: ['en'],
 }));
-jest.mock('expo-sqlite', () => ({
-  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
-}));
 jest.mock('./record-store', () => ({
-  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+  openAppPreferenceStore: () =>
+    Promise.resolve({ records: mockRecords, close: () => Promise.resolve() }),
 }));
 jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
 

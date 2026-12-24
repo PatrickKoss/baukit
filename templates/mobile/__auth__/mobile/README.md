@@ -93,7 +93,7 @@ The profile links to `/delete-profile`.
 signed-out visitor sees a sign-in button there. `docs/store-checklist.md` lists what the app
 stores ask about deletion. The screen requires a second explicit
 confirmation to delete the profile data and sign-in account. Its service uses
-`DELETE /me` and keeps the idempotency key in Expo SecureStore under a hashed account
+`DELETE /me` and keeps the idempotency key in Expo SecureStore{% if context.pwa and not context.web %}, or in localStorage in the web build,{% endif %} under a hashed account
 slot. A dropped response keeps local data and authentication for a safe retry.
 A completed or pending receipt removes the key from device storage.
 

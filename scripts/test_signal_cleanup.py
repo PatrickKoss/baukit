@@ -80,7 +80,13 @@ def shared_postgres(sandbox: Sandbox) -> list[str]:
 
 
 def generated_fixture_gate(sandbox: Sandbox) -> list[str]:
-    helpers = ("generated-fixture-gate", "fixture-cargo", "fixture-branches", "nextest-postgres")
+    helpers = (
+        "generated-fixture-gate",
+        "fixture-cargo",
+        "fixture-branches",
+        "nextest-postgres",
+        "playwright-browsers",
+    )
     sandbox.copy(
         "rust/Cargo.lock", "deploy/lib/tools.sh", *(f"scripts/{name}.sh" for name in helpers)
     )
@@ -123,7 +129,7 @@ def schemathesis(sandbox: Sandbox) -> list[str]:
 
 
 def ts_browser(sandbox: Sandbox) -> list[str]:
-    sandbox.copy("scripts/ts-browser.sh")
+    sandbox.copy("scripts/ts-browser.sh", "scripts/playwright-browsers.sh")
     program(sandbox.root / "scripts/with-loopback-network.sh", '#!/bin/sh\nexec "$@"\n')
     sandbox.fake("node", "#!/bin/sh\n")
     sandbox.fake("corepack", FAKE_WAITED_FOR)

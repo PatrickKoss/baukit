@@ -4,87 +4,72 @@ import {
   type PropsWithChildren,
   useCallback,
   useContext,
+  useEffect,
   type ReactElement,
 } from 'react';
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
-import * as SQLite from 'expo-sqlite';
 import { ignoreFailure } from '@baukit/async';
-import {
-  type OpenScopedPersistenceContext,
-  SecureStoreScopedPersistenceRegistryStore,
+import type {
+  OpenScopedPersistenceContext,
+  TransactionalStorageStore,
 } from '@baukit/data-contracts';
 import {
   type PersistenceSession,
   type SessionPersistence,
   useSessionPersistence,
 } from '@baukit/data-contracts/react';
-import { deleteExpoSqliteDatabase, ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 
-import type { Item } from './api';
+import { type Item, telemetry } from './api';
 import { loadAnalytics } from './analytics';
 import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
-import { PRODUCT_NAME } from './product';
 import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
+import { reportLocalDataFailure } from './local-data-failure';
+import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
+import { openAppPreferenceStore } from './record-store';
 import { eraseSuiteConnection } from './suite-connection';
 
 function digest(value: string): Promise<string> {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
 }
 
-const registry = new SecureStoreScopedPersistenceRegistryStore(
-  {
-    ...SecureStore,
-    setItemAsync: (key, value) =>
-      SecureStore.setItemAsync(key, value, {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      }),
-  },
-  `${PRODUCT_NAME}.local-data-registry.v1`,
-);
-
-async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
+async function erasePreferences(profileId: string): Promise<void> {
+  const store = await openAppPreferenceStore();
   try {
-    await deleteExpoSqliteDatabase(
-      {
-        openDatabase: (name) => SQLite.openDatabaseAsync(name),
-        deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
-      },
-      `${storeName}.db`,
-    );
-    (await loadAccountConsent()).forget(subject);
+    await store.records.delete(profileId);
   } finally {
-    await eraseSuiteConnection(subject);
+    await store.close();
   }
 }
 
-const localDataLifecycle = createProductPersistenceLifecycle<ExpoSqliteStore<Item>>({
-  registry,
+async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
+  const results = await Promise.allSettled([
+    deletePartition(storeName).then(async () => {
+      (await loadAccountConsent()).forget(subject);
+    }),
+    erasePreferences(subject),
+    eraseSuiteConnection(subject),
+  ]);
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure !== undefined) throw failure.reason;
+}
+
+const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({
+  registry: partitionRegistry,
   digest,
   erasureMarker: profileErasureMarker,
   erase: erasePartition,
-  open: async ({ storeName }) => {
-    const database = await SQLite.openDatabaseAsync(`${storeName}.db`);
-    const store = new ExpoSqliteStore<Item>(database, 'product', {
-      closeDatabase: true,
-    });
-    try {
-      await store.initialize();
-      return store;
-    } catch (cause) {
-      await ignoreFailure(store.close(), 'the failed open is reported');
-      throw cause;
-    }
-  },
+  open: ({ storeName }) => openPartition(storeName),
   resetUserScopedState: async () => {
     const analytics = await loadAnalytics();
     analytics.reset();
   },
 });
 
-export interface AuthenticatedLocalData extends SessionPersistence<ExpoSqliteStore<Item>> {
+export interface AuthenticatedLocalData extends SessionPersistence<
+  TransactionalStorageStore<Item>
+> {
   /** Opens the partition again after it failed with "initialization-failed". */
   readonly retry: () => void;
 }
@@ -99,6 +84,9 @@ export function AuthenticatedLocalDataProvider({
   ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
   const localData = useSessionPersistence(localDataLifecycle, { ...session, otherErasures });
+  useEffect(() => {
+    reportLocalDataFailure(localData.state, telemetry);
+  }, [localData.state]);
   const { profileId, account } = session;
   const retry = useCallback(() => {
     if (profileId === undefined) return;

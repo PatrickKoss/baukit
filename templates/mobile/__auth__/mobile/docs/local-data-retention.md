@@ -2,9 +2,13 @@
 
 This generated product uses **retain** as its logout policy. Logout unmounts user-scoped work, closes SQLite, resets in-memory state and analytics identity, then keeps the partition for the same server profile to reopen later. When the sign-out fails and the account is still signed in, the partition stays open, the app shows an error and the person can sign out again.
 
-The partition key is `CurrentUser.id` from `/me`, not the identity provider's subject. A product that keeps the identity account after erasure can admit the same subject after fresh authentication. Its new profile has a new ID, so even a device that missed the erasure opens a fresh database without restoring old data or an old outbox. The app opens SQLite only for a profile that the server confirmed, now or at an earlier start, and rejects a `/me` response for another auth subject. Identity-scoped preference records also use the server profile ID.
+The partition key is `CurrentUser.id` from `/me`, not the identity provider's subject. A product that keeps the identity account after erasure can admit the same subject after fresh authentication. Its new profile has a new ID, so even a device that missed the erasure opens a fresh database without restoring old data or an old outbox. The app opens SQLite only for a profile that the server confirmed, now or at an earlier start, and rejects a `/me` response for another auth subject. Identity-scoped preference records also use the server profile ID, and `erasePartition` in `src/local-data.ts` deletes them together with the partition.
 
 The profile-to-database registry is versioned and stored in Expo SecureStore, outside the domain database. A corrupt registry blocks initialization; it never falls back to a shared database. Database filenames contain a SHA-256 digest, not the profile ID. Expo Crypto supplies SHA-256 because React Native does not expose Web Crypto by default.
+{% if context.pwa and not context.web %}
+The web build stores each partition and the preferences in an IndexedDB database through Dexie. The registry, the erasure marker and the idempotency key of a deletion are in localStorage. None of them holds a token, and `src/auth-storage.ts` refuses the browser. `src/partition-storage.web.ts`, `src/record-store.web.ts` and `src/device-storage.web.ts` replace the native files of the same name. When one tab deletes a partition, Dexie closes the connection of the other tabs, so an open tab does not hold up the deletion.
+{% endif %}
+When local data does not open or cannot be deleted, `src/local-data-failure.ts` sends a crash report with the reason and the names and codes of the errors. It leaves out their messages, because those can hold the profile ID or the name of the database.
 
 ## Start without the server
 
