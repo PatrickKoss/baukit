@@ -21,7 +21,8 @@ MODEL_CHECK = "models/check.sh"
 CONFIG_SUFFIX = ".cfg"
 VIOLATION = re.compile(
     r"^FAIL  \S+ expected pass: .*?"
-    r"(?P<violation>(?:Invariant|Action property|Temporal property) \S+ (?:is|was) violated)\b"
+    r"(?P<violation>(?:Invariant|Action property|Temporal property) \S+ (?:is|was) violated"
+    r"|Temporal properties were violated)\b"
     r".*\(TLC exited (?:12|13)\)$",
     re.MULTILINE,
 )

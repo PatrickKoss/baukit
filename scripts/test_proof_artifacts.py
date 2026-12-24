@@ -134,11 +134,13 @@ class ArtifactMutantsTest(unittest.TestCase):
             (UNSAFE, "12"),
             ("Error: Action property Safe is violated.", "13"),
             ("Error: Temporal property Safe was violated.", "13"),
+            ("Error: Temporal properties were violated.", "13"),
         ):
             with self.subTest(text):
                 result, output = self.run_main(FAKE_TEXT=text, FAKE_STATUS=status)
                 self.assertEqual(result, 0, output)
-                self.assertRegex(output, r"caught M-01 Lease/Lease\.cfg .*Safe \w+ violated")
+                violation = text.removeprefix("Error: ").removesuffix(".")
+                self.assertRegex(output, rf"caught M-01 Lease/Lease\.cfg .*: {violation}")
 
     def test_a_model_that_stops_for_another_reason_catches_nothing(self) -> None:
         self.write_model()

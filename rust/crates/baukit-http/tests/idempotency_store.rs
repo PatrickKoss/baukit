@@ -329,10 +329,11 @@ async fn a_purge_leaves_the_receipt_that_a_retry_reads() -> Result<(), TestError
 
     let mut retry = shop.pool.begin().await?;
     assert!(!shop.apply(&mut retry, owner, "milk", now).await?.0);
-    assert_eq!(
-        purge_idempotency_receipts(&shop.pool, later, PURGE_BATCH).await?,
-        0
-    );
+    let purge = purge_idempotency_receipts(&shop.pool, later, PURGE_BATCH);
+    let during = tokio::time::timeout(DEADLINE, purge)
+        .await
+        .map_err(|_| "the purge waited for the retry")??;
+    assert_eq!(during, 0);
     retry.commit().await?;
     assert_eq!(
         purge_idempotency_receipts(&shop.pool, later, PURGE_BATCH).await?,
