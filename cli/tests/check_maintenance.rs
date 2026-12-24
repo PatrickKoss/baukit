@@ -112,6 +112,24 @@ fn a_new_expiring_table_needs_a_purge_or_a_reason() -> Result<()> {
 }
 
 #[test]
+fn a_synced_table_whose_owner_is_a_user_id_needs_a_purge() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generated("backend", parent.path())?;
+    fs::write(
+        root.join("backend/migrations/9001_notes.sql"),
+        "CREATE TABLE notes (id uuid, user_id uuid, revision bigint, deleted_at timestamptz, PRIMARY KEY (user_id, id));\n",
+    )?;
+    fails_once(&root, "creates `notes`")?;
+    fails_once(&root, "whose selector returns `user_id AS owner_id`")?;
+
+    let path = purge_list(&root)?;
+    let original = fs::read_to_string(&path)?;
+    let listed = "const NOTES: TombstoneTable = TombstoneTable::new(\"notes\", SELECT, DELETE);";
+    fs::write(&path, format!("{original}\n{listed}\n"))?;
+    passes(&root)
+}
+
+#[test]
 fn a_table_of_the_product_with_the_name_of_a_crate_table_passes() -> Result<()> {
     let parent = tempfile::tempdir()?;
     let root = generated("backend", parent.path())?;

@@ -21,7 +21,8 @@ struct Product {
     fenced: bool,
     operation: Option<Uuid>,
     completed: bool,
-    keys: HashMap<String, String>,
+    foreign_receipts: HashMap<(String, String), IdentityErasureResponse>,
+    refuses_foreign_keys: bool,
 }
 
 struct FakeProduct {
@@ -54,25 +55,36 @@ impl FakeProduct {
         }
     }
     async fn erase(&self, subject: &str, key: &str) -> IdentityErasureResponse {
-        let owner = self.state().keys.get(key).cloned();
-        match owner {
-            Some(owner) if owner != subject => response(
-                409,
-                json!({"error": {"code": "erasure_idempotency_conflict"}}),
-            ),
-            Some(_) => self.receipt(&self.state()),
-            None => {
-                let deleter = self.deleter.clone().expect("seeded");
-                let deleted = deleter.delete_account(subject).await.is_ok();
-                let mut product = self.state();
-                product.keys.insert(key.to_owned(), subject.to_owned());
-                product.rows = 0;
-                product.fenced = true;
-                product.operation = Some(Uuid::now_v7());
-                product.completed = deleted;
-                self.receipt(&product)
-            }
+        if subject != self.state().subject {
+            return self.erase_foreign(subject, key);
         }
+        if self.state().operation.is_some() {
+            return self.receipt(&self.state());
+        }
+        let deleter = self.deleter.clone().expect("seeded");
+        let deleted = deleter.delete_account(subject).await.is_ok();
+        let mut product = self.state();
+        product.rows = 0;
+        product.fenced = true;
+        product.operation = Some(Uuid::now_v7());
+        product.completed = deleted;
+        self.receipt(&product)
+    }
+    fn erase_foreign(&self, subject: &str, key: &str) -> IdentityErasureResponse {
+        let mut product = self.state();
+        if product.refuses_foreign_keys {
+            return response(409, json!({"error": {"code": "key_conflict"}}));
+        }
+        product
+            .foreign_receipts
+            .entry((subject.to_owned(), key.to_owned()))
+            .or_insert_with(|| {
+                response(
+                    200,
+                    json!({"status": "completed", "operationId": Uuid::now_v7(), "completedAt": COMPLETED_AT}),
+                )
+            })
+            .clone()
     }
     fn status(&self, subject: &str, operation: &str) -> IdentityErasureResponse {
         let product = self.state();
@@ -105,11 +117,10 @@ impl IdentityErasureAdapter for FakeProduct {
         fake: Arc<FakeIdentityAccountDeleter>,
     ) -> Result<(), Self::Error> {
         self.deleter = Some(fake);
-        *self.state() = Product {
-            subject: subject.to_owned(),
-            rows: 3,
-            ..Product::default()
-        };
+        let mut product = self.state();
+        product.subject = subject.to_owned();
+        product.rows = 3;
+        drop(product);
         Ok(())
     }
     async fn request(
@@ -194,6 +205,17 @@ async fn conformance_calls_the_routes_the_caller_passes() {
             .iter()
             .any(|line| line.starts_with("GET /v1/me/erasure/"))
     );
+}
+
+#[tokio::test]
+async fn conformance_fails_when_the_product_refuses_a_key_of_another_subject() {
+    let routes = IdentityErasureRoutes::default();
+    let mut product = FakeProduct::serving(&routes);
+    product.state().refuses_foreign_keys = true;
+    let error = check_identity_erasure_conformance(&mut product, &routes, "subject-a", "subject-b")
+        .await
+        .expect_err("a refused key shows that another subject used it");
+    assert!(error.to_string().contains("like an unused key"));
 }
 
 #[tokio::test]

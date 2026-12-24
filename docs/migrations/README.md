@@ -635,6 +635,18 @@ After the bump, run the steps that release branches often miss before you start 
     - The template has a page for an unknown address, `mobile/app/+not-found.tsx`. If you have one of your own, delete
       the new file and `mobile/src/not-found.test.tsx`, or merge them. Take over `mobile/scripts/screens-flow.mjs`,
       which leaves that page out of the Maestro flow.
+56. Apps with an MCP server: tools can have names for people, which a client can show next to
+    the tool name when it asks to approve a call.
+    - To set them, call `with_tool_labels` in the function that builds your `McpServices`, as in
+      [Name tools for people](../guide/mcp.md#name-tools-for-people). Labels are optional.
+    - An app with labels must change `backend/tests/tool_drift.rs` to `service_schema`. `tool_schema` and
+      `capability_schema` cannot see labels, so with them the test stays green when a label changes. Copy the test and
+      `NoItems` from the fresh copy, and let `tools_schema` in the MCP crate return
+      `service_schema(&services(Arc::new(NoItems)))`. Give the test the same function that the router gets its services
+      from.
+    - Export `backend/mcp-tools.json` again with the `mcp-tools` program and review it. It now also has resources,
+      prompts and suite tools that this function adds.
+    - A `match` on `McpConfigError` without a wildcard arm needs an arm for `ToolLabel`.
 57. Web and mobile apps with `@baukit/api-runtime/idempotency`: search for `.settle(`. It takes the key of the send now,
     `settle(intent, key, outcome)`. Apps that only call `sendIdempotentMutation` change nothing there. If a
     `classifyError` of your own handles a code for a reused key other than `idempotency_key_reused`, return
@@ -655,6 +667,10 @@ After the bump, run the steps that release branches often miss before you start 
       ends, also after the provider answered with 429 or 400. The person now waits for that, because the key stays. Test
       the checkout once after the upgrade.
     - Search your outbox and queues for code that repeats a send after every error. It must not repeat this one.
+    - Optional, backends with a replay table of their own: `baukit-http` now has a receipt store. See
+      [Keep receipts in PostgreSQL](../../rust/crates/baukit-http/README.md#keep-receipts-in-postgresql). Rows
+      of the old table are not needed in the new one, but keep the old lookup until your retention is over, or
+      switch while no client can have an open retry.
 58. Web and mobile apps: pin Node and corepack in `mise.toml`, so the local gate uses the versions of the workflows.
     - Put these lines at the start of `[tools]`, in this order. If you pinned Node yourself, replace your line. When
       `node` comes first, mise uses an older corepack that somebody installed into the Node folder. A `postinstall`
@@ -675,6 +691,29 @@ After the bump, run the steps that release branches often miss before you start 
     - Strict: copy `scripts/gate.py`, `scripts/gate.test.py` and `scripts/gate_remote.py`. On your machine the gate
       now stops with exit 2 before the first step when `node` or `corepack` is not the pinned version. Start it with
       `mise exec -- sh scripts/quality-gate.sh`, also in your own scripts.
+59. An account must not learn which IDs and keys another account uses:
+    - Backends with sign-in: copy `0028_identity_erasure_subject_key_index.sql` and
+      `0029_identity_erasure_subject_keys.sql` from `backend/migrations/` under your next free numbers, in this order.
+      Keep `-- no-transaction` in the first line of the first one. They can come before or after the grants of step 52.
+      Apply both before the new binary starts. The old binary keeps working on the new schema.
+    - If the second migration stops with "the unique index erasure_operations_subject_key_idx is missing or invalid",
+      the index build was interrupted. Run `DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx;`,
+      run the SQL of the first migration again, then the second one. It drops nothing before that.
+    - Delete your code for `ErasureError::Conflict`, and the 409 `erasure_idempotency_conflict` from the erasure route.
+      Generate your OpenAPI document and its client again. A client may keep its handling while an old server runs.
+    - Put the owner into the idempotency key of each job whose key holds an ID that a client can pick. The template's
+      `created_job_key` hashes both. A job that is already queued keeps its old key, so a request that is retried
+      across the upgrade can queue a second job.
+    - Run `baukit check data-inventory`. It names each synced table with a unique key without its owner column, which is
+      `owner_id` or `user_id`. Change the key to `(owner_id, id)` or `(user_id, id)`, together with the foreign keys and
+      `ON CONFLICT` clauses that use it. If only the server picks the value, name the table with a reason under
+      `[data-inventory.global-keys]` in `baukit-check.toml`.
+    - Synced tables with `user_id`: run `baukit check maintenance` too. It skipped these tables before and now names each
+      one that nothing purges. First make sure that every client rebuilds on a 409 `resync_required`. Then add a
+      `TombstoneTable` whose selector returns `user_id AS owner_id`. `sync_revisions` and `sync_purge_horizons` must
+      have the column `owner_id`. Without a table `sync_revisions`, `baukit-sync` cannot purge, so the finding asks for
+      `Purges::with` and a delete of your own. To keep the rows, name the table with a reason under
+      `[maintenance.unpurged-tables]` in `baukit-check.toml`.
 60. Backends that renew the access tokens of connected providers themselves: replace that code with `TokenRenewals`
     from `baukit-integrations`. It renews a connection once at a time over all processes, keeps new tokens when the
     database is away for a moment, and does not bring back a connection that its owner removed.
@@ -774,8 +813,46 @@ After the bump, run the steps that release branches often miss before you start 
        `SELECT field_names, count(*) FROM baukit_credentials GROUP BY field_names`.
     9. Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `misconfigured` and `not_stored`.
        The owner of the connection does not see these.
+61. Apps with a browser session (`BrowserSessionClient` and the `/auth/session` routes): a refused refresh keeps the
+    cookie, and the client has the cookie deleted after an account deletion.
+    - `POST /auth/session/refresh` answers `401` without a `Set-Cookie`. Remove the assertion from a test that expects
+      `Max-Age=0` there. `POST /auth/session/logout` still deletes the cookie.
+    - `clearSession({ reason: 'profile_erased', erased })` sends one more `POST /auth/session/logout` in the background. Let a
+      fetch double that fails on an unknown request answer it with `204`.
+    - The template calls only `clearSession` after a deletion, so there is nothing to copy. If your app also calls the
+      logout route itself to remove the cookie, drop that call. Keep a `logout()` that opens the sign-out page of the
+      provider, because `clearSession` does not open it.
 62. Strict, with `slots` in `gate-hosts.toml`: copy `scripts/gate.py`, `scripts/gate_remote.py`,
     `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. The gate frees a host's slot once no step needs it.
+63. Products with MCP: `mcp.oauth_client_ids`, a list, replaces `mcp.oauth_client_id`. Find the old key with
+    `git grep -niE 'oauth_client_id\b'`. It stops the start, in a file and as an environment variable. Only products
+    with Clerk set it. The code below changes in every product with MCP.
+
+    ```toml
+    # before
+    [mcp]
+    oauth_client_id = "client_a"
+    # after
+    [mcp]
+    oauth_client_ids = ["client_a"]
+    ```
+
+    - In the environment, `<PREFIX>__MCP__OAUTH_CLIENT_ID: client_a` becomes
+      `<PREFIX>__MCP__OAUTH_CLIENT_IDS: '["client_a"]'`. The chart's `config.overrides` leaves the prefix out. Change
+      the variable in the same rollout as the image, because the new image refuses the old name and the old image
+      refuses the new one.
+    - In `backend/crates/<app>-bin/src/config.rs` add `.environment_collection("mcp.oauth_client_ids")` next to
+      `mcp.allowed_origins`. Without it the variable fails the load.
+    - In `lib.rs` of that crate the check for Clerk reads `self.mcp.oauth_client_ids.is_empty()`. In `identity.rs` copy
+      the Clerk branch of `mcp_verifier`. Choose `ClerkMcpVerifier` only when the list is empty, and don't filter blank
+      entries out first. Otherwise a blank entry opens the endpoint to every client that carries the required scopes.
+    - Copy the changes of `backend/tests/config_loader.rs` and `backend/tests/provider_config.rs`, and accept the
+      renamed key in the snapshot of the effective settings.
+    - Own code that calls `ClerkOAuthVerifier::new` or `from_jwks_uri` passes a list: `["client_a"]` instead of
+      `"client_a"`.
+    - Before you list a second client, check that it is dedicated to this MCP resource. Clerk's OAuth tokens are not
+      checked against an audience, so a client that serves several products must not be listed. Grant each client only
+      the scopes it needs. See [Clerk](../guide/mcp.md#clerk).
 64. Mobile apps with sign-in: a new session no longer keeps the reason why the last one ended. Before, an app that showed
     "Your session expired" could get a session without its own sign-in button, for example from the QA link. It then
     waited on an empty page until a restart.
@@ -899,6 +976,20 @@ After the bump, run the steps that release branches often miss before you start 
       device would. A test that needs hashes gets them from its mock of `expo-crypto`. A Jest test that simulates a
       browser defines `crypto` itself, with `webcrypto` from `node:crypto`, and restores it afterwards, as
       `mobile/src/web-sign-in-storage.test.ts` in the render of an app with sign-in shows.
+71. Workers: a failed job writes a log line with `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and
+    `error_code`. It is a WARN `job failed` when the job fails for good and an INFO `job attempt failed, the job runs
+    again` for a retry. Before, the error was only in `last_error`.
+    - `error_code` is the message of the `JobError` only when it is lower-case snake case of at most 48 characters.
+      Otherwise the line says `unclassified`. Search your handlers for `JobError::` and give each error a code such
+      as `provider_unavailable`. Replace `error.to_string()` too, because it can hold personal data.
+    - Remove log lines of your own that repeat the failure of an attempt.
+    - `last_error` of the jobs in baukit is a code now, for example `job_timed_out` in place of `job timed out` and
+      `lease_expired` in place of `worker lease expired after final attempt`. `egress_job_error` writes `circuit_open`
+      without `outbound call failed: ` in front. Change the queries, alerts and tests that compare these texts. The
+      changelogs of `baukit-jobs`, `-audit`, `-ops`, `-erasure` and `-data-subject` name the changes. Rows from before
+      the upgrade keep their text.
+    - An alert or a saved search on `Suite job failed` finds nothing any more. Search for `job failed` with the
+      `job_kind` of the suite jobs.
 72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
     host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`, `scripts/gate.py`,
     `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.
@@ -922,6 +1013,10 @@ After the bump, run the steps that release branches often miss before you start 
     `mobile-service-worker` fails when `build:sw` changes a file that git tracks. If you commit the worker, for example
     in `mobile/public/`, run `corepack pnpm --dir mobile run build:sw` and commit the file. A worker that is only in
     `mobile/dist/` needs nothing else.
+74. Products that mount the data subject server: add `0004_data_subject_expired_attempt.sql` of `baukit-data-subject`
+    (`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`) to your migrations as the next file. It replaces one trigger function
+    and locks no table. Until it has run, a claim that ends an expired job waits for the attempt that still works on
+    the operation, and jobs of other types wait with it.
 75. Web apps with the strict gate: an empty `quality.critical_paths` no longer passes unseen. The gate shows
     `webkit-repeats` as `not tested` and repeats that in its last lines. Copy `scripts/quality-gate.sh`, and list the
     specs of the paths your users need most, such as `critical_paths = ["e2e/tests/checkout.spec.ts"]`.
@@ -1162,7 +1257,8 @@ Work through the parts in order. The numbers run through all of them.
 
 18. Backends with sign-in: copy `backend/migrations/0027_identity_erasure_cancelled_job.sql` under your next free
     number. sqlx refuses two migrations with one version, and a platform product can already have a
-    `0027_platform.sql`. The fresh render calls that one `0028_platform.sql`. Keep your file and its path in
+    `0027_platform.sql`. The fresh render of 0.51.4 calls that one `0028_platform.sql`, and the one of 0.52.0
+    calls it `0032_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
     are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for

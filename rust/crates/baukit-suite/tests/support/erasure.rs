@@ -111,6 +111,8 @@ impl Fixture {
             baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
             baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
             baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
+            baukit_erasure::POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL,
+            baukit_erasure::POSTGRES_SUBJECT_KEYS_MIGRATION_SQL,
             "ALTER TABLE users ADD COLUMN subject TEXT UNIQUE",
         ] {
             sqlx::raw_sql(migration).execute(&db.pool).await?;
@@ -280,18 +282,24 @@ async fn invalid_key_does_not_notify_or_revoke_links() -> TestResult {
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn foreign_key_does_not_notify_or_revoke_links() -> TestResult {
+async fn a_key_of_another_subject_erases_like_an_unused_one() -> TestResult {
     let fixture = Fixture::new().await?;
     fixture
         .service
         .erase("other-subject", None, FIRST_KEY, fixture.adapter.as_ref())
         .await?;
-    let link = fixture.onboard(SUBJECT, None).await?;
-    assert!(matches!(
-        fixture.erase(SUBJECT, None, FIRST_KEY).await,
-        Err(ErasureError::Conflict)
-    ));
-    fixture.assert_untouched(&link, 0).await
+    fixture.onboard(SUBJECT, None).await?;
+    fixture
+        .peer
+        .push_response(ScriptedWebhookResponse::new(200));
+    let receipt = fixture.erase(SUBJECT, None, FIRST_KEY).await?;
+    assert_eq!(receipt.status, ErasureState::Completed);
+    assert_eq!(
+        *fixture.notifier.subjects.lock().expect("notifier calls"),
+        [SUBJECT]
+    );
+    assert_eq!(fixture.peer.calls(), 1);
+    Ok(())
 }
 
 #[tokio::test]

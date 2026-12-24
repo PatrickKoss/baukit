@@ -33,76 +33,65 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                 worker_id: cancellation.lease().worker_id.clone(),
                 attempt: cancellation.lease().attempt,
             };
-            let result = async {
-                let action = match job.job_type.as_str() {
-                    SUITE_EVENTS_DELIVER_JOB_TYPE => {
-                        self.service
-                            .deliver(
-                                serde_json::from_value(job.payload.clone()).map_err(|_| {
-                                    JobError::permanent(
-                                        SuiteErrorCode::SuitePayloadInvalid.as_str(),
-                                    )
-                                })?,
-                                Timestamp::now(),
-                                &lease,
-                            )
-                            .await
-                    }
-                    SUITE_LINKS_REVOKE_JOB_TYPE => {
-                        self.service
-                            .revoke(
-                                serde_json::from_value(job.payload.clone()).map_err(|_| {
-                                    JobError::permanent(
-                                        SuiteErrorCode::SuitePayloadInvalid.as_str(),
-                                    )
-                                })?,
-                                Timestamp::now(),
-                            )
-                            .await
-                    }
-                    _ => {
-                        return Err(JobError::permanent(
-                            SuiteErrorCode::SuiteJobTypeUnsupported.as_str(),
-                        ));
-                    }
+            let action = match job.job_type.as_str() {
+                SUITE_EVENTS_DELIVER_JOB_TYPE => {
+                    self.service
+                        .deliver(
+                            serde_json::from_value(job.payload.clone()).map_err(|_| {
+                                JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str())
+                            })?,
+                            Timestamp::now(),
+                            &lease,
+                        )
+                        .await
                 }
-                .map_err(|error| service_job_error(&error))?;
-                match action {
-                    DeliveryAction::Retry { after: Some(delay) } => Err(JobError::retryable_after(
-                        SuiteErrorCode::SuitePeerUnreachable.as_str(),
-                        delay,
-                    )),
-                    DeliveryAction::Retry { after: None } => Err(JobError::retryable(
-                        SuiteErrorCode::SuitePeerUnreachable.as_str(),
-                    )),
-                    DeliveryAction::Deferred { after } => Err(JobError::deferred(
-                        SuiteErrorCode::SuitePeerUnreachable.as_str(),
-                        after,
-                    )),
-                    a if a.permanent_code().is_some() => Err(JobError::permanent(
-                        a.permanent_code()
-                            .unwrap_or(SuiteErrorCode::SuiteRejected.as_str()),
-                    )),
-                    DeliveryAction::Delivered if job.job_type == SUITE_EVENTS_DELIVER_JOB_TYPE => {
-                        cancellation.mark_completed_in_transaction();
-                        Ok(())
-                    }
-                    DeliveryAction::Withheld => {
-                        self.service
-                            .withhold(&lease, Timestamp::now())
-                            .await
-                            .map_err(|error| service_job_error(&error))?;
-                        cancellation.mark_completed_in_transaction();
-                        Ok(())
-                    }
-                    _ => Ok(()),
+                SUITE_LINKS_REVOKE_JOB_TYPE => {
+                    self.service
+                        .revoke(
+                            serde_json::from_value(job.payload.clone()).map_err(|_| {
+                                JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str())
+                            })?,
+                            Timestamp::now(),
+                        )
+                        .await
+                }
+                _ => {
+                    return Err(JobError::permanent(
+                        SuiteErrorCode::SuiteJobTypeUnsupported.as_str(),
+                    ));
                 }
             }
-            .await;
-            if let Err(error) = &result {
-                tracing::warn!(job_id=%job.id, code=%error, "Suite job failed");
+            .map_err(|error| service_job_error(&error))?;
+            match action {
+                DeliveryAction::Retry { after: Some(delay) } => Err(JobError::retryable_after(
+                    SuiteErrorCode::SuitePeerUnreachable.as_str(),
+                    delay,
+                )),
+                DeliveryAction::Retry { after: None } => Err(JobError::retryable(
+                    SuiteErrorCode::SuitePeerUnreachable.as_str(),
+                )),
+                DeliveryAction::Deferred { after } => Err(JobError::deferred(
+                    SuiteErrorCode::SuitePeerUnreachable.as_str(),
+                    after,
+                )),
+                a if a.permanent_code().is_some() => Err(JobError::permanent(
+                    a.permanent_code()
+                        .unwrap_or(SuiteErrorCode::SuiteRejected.as_str()),
+                )),
+                DeliveryAction::Delivered if job.job_type == SUITE_EVENTS_DELIVER_JOB_TYPE => {
+                    cancellation.mark_completed_in_transaction();
+                    Ok(())
+                }
+                DeliveryAction::Withheld => {
+                    self.service
+                        .withhold(&lease, Timestamp::now())
+                        .await
+                        .map_err(|error| service_job_error(&error))?;
+                    cancellation.mark_completed_in_transaction();
+                    Ok(())
+                }
+                _ => Ok(()),
             }
-            result
         })
     }
 }

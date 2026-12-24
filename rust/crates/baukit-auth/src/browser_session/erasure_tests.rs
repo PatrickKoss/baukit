@@ -325,6 +325,7 @@ async fn concurrent_session_requests_and_erasures_never_deadlock() -> TestResult
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let sessions = Sessions::on(postgres.connection_url()).await?;
     for round in 0..ROUNDS {
+        sessions.idp.refuses.store(false, Ordering::SeqCst);
         let mine = sessions.sign_in(QUOTED_SUBJECT).await?;
         let (_, newer) = sessions.refresh(&mine).await?;
         let newer = newer.ok_or("the refresh rotates")?;

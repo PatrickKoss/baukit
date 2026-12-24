@@ -245,4 +245,4 @@ the old code: F-40 as a deleter that accepts any 404, rejected at its `Inline(40
 ## Paired tests
 
 P-14 (erasure service state machine on Postgres, concurrent product writes through the template helper),
-K-22 (`fence_rejects`, `replay_outcome`), K-23 (`deletion_status_outcome`), fuzz Z-12.
+K-22 (`fence_rejects`), K-23 (`deletion_status_outcome`), fuzz Z-12.

@@ -70,8 +70,10 @@ refuse a token that has one with `WrongAudience`. It was made for another
 service. When your Clerk or WorkOS JWT template writes `aud`, name the audience
 with `with_audiences`. The adapter then rejects a token whose `aud` is missing or
 names none of them. `ClerkOAuthVerifier` and `ClerkMcpVerifier` do not check
-`aud`, because Clerk can put the requested resource there. `with_profile_claims` copies named profile claims, described
-below.
+`aud`, because Clerk can put the requested resource there. `ClerkOAuthVerifier`
+takes the list of OAuth clients it accepts. List only clients that are dedicated
+to the one resource it protects. `with_profile_claims` copies named profile
+claims, described below.
 
 ```rust,no_run
 use baukit_auth::{
@@ -617,7 +619,7 @@ in memory. Setup in a generated backend is in the
 | Route | Does |
 |---|---|
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
-| `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. |
+| `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. A `401` leaves the cookie as it is, because a sign-in in another tab may have replaced it by the time the answer arrives. |
 | `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A replaced cookie that a refresh would treat as reuse revokes the family and answers `204`. |
 
 Exchange and refresh answer `accessToken`, `expiresAt`, `expiresIn` and

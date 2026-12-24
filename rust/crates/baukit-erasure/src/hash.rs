@@ -133,6 +133,12 @@ pub(crate) fn lock_id(domain: &[u8], input: &str) -> i64 {
     i64::from_be_bytes(id)
 }
 
+/// The lock on the idempotency `key` of `subject`. A key is visible ASCII, so the separator keeps
+/// two pairs from sharing one input.
+pub(crate) fn key_lock_id(subject: &str, key: &str) -> i64 {
+    lock_id(KEY_DOMAIN, &format!("{key}\0{subject}"))
+}
+
 /// The locks on `subjects` in the order every transaction takes them: ascending lock id, each once.
 pub(crate) fn subject_lock_ids(subjects: &[&str]) -> BTreeSet<i64> {
     subjects

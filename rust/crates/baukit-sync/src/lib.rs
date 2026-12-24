@@ -40,9 +40,10 @@
 //! revision)` index.
 //!
 //! Key syncable tables by `PRIMARY KEY (owner_id, id)`, because clients pick
-//! `id` and two owners can send the same one. With a global `id` key, keep the
-//! owner in the `WHERE` of every write and never upsert with a bare
-//! `ON CONFLICT (id)`:
+//! `id` and two owners can send the same one. A global `id` key tells an
+//! account which IDs exist in another one, so `baukit check data-inventory`
+//! refuses it. Keep the owner in the conflict target and in the `WHERE` of
+//! every write:
 //!
 //! ```sql
 //! INSERT INTO product_records (owner_id, id, deleted_at, revision)

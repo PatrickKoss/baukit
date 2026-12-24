@@ -1,5 +1,5 @@
 #![cfg(test)]
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 use baukit_cli::{
     AuthProvider, Component,
@@ -51,6 +51,109 @@ fn every_snapshot_flavor_ships_a_complete_inventory() -> anyhow::Result<()> {
         }
     }
     assert_eq!(failures, Vec::<String>::new());
+    Ok(())
+}
+
+const GLOBAL_KEY: &str = "backend/migrations/9001_global_key.sql";
+
+fn check(root: &Path) -> anyhow::Result<(Option<i32>, String)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_baukit"))
+        .args(["check", "data-inventory", "--root"])
+        .arg(root)
+        .output()?;
+    let mut text = String::from_utf8(output.stdout)?;
+    text.push_str(&String::from_utf8(output.stderr)?);
+    Ok((output.status.code(), text))
+}
+
+#[test]
+fn a_synced_table_with_a_global_client_id_fails_until_a_reason_accepts_it() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let options = snapshot_flavors(parent.path())
+        .find(|(flavor, _)| *flavor == "backend")
+        .map(|(_, options)| options)
+        .ok_or_else(|| anyhow::anyhow!("backend flavor"))?;
+    let root = generate_new(&options)?;
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(0), "{output}");
+
+    let planted = root.join(GLOBAL_KEY);
+    fs::write(
+        &planted,
+        "CREATE TABLE notes (id uuid PRIMARY KEY, owner_id uuid NOT NULL, revision bigint NOT NULL, deleted_at timestamptz);\n",
+    )?;
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(1), "{output}");
+    let finding = "synced table `notes` has a unique key without `owner_id`: `notes_pkey` (id)";
+    assert!(output.contains(finding), "{output}");
+
+    fs::write(
+        &planted,
+        "ALTER TABLE items DROP CONSTRAINT items_pkey, ADD PRIMARY KEY (id);\n",
+    )?;
+    let config = root.join("baukit-check.toml");
+    let original = fs::read_to_string(&config).unwrap_or_default();
+    let accept = |reason: &str| {
+        fs::write(
+            &config,
+            format!("{original}\n[data-inventory.global-keys]\nitems = \"{reason}\"\n"),
+        )
+    };
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(output.contains("`items_pkey` (id)"), "{output}");
+    accept("The server creates every ID.")?;
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(0), "{output}");
+    accept(" ")?;
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(output.contains("`items` has no reason"), "{output}");
+
+    accept("The server creates every ID.")?;
+    fs::remove_file(planted)?;
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(output.contains("remove the entry"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn a_unique_key_must_hold_the_column_that_names_the_owner() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let options = snapshot_flavors(parent.path())
+        .find(|(flavor, _)| *flavor == "backend")
+        .map(|(_, options)| options)
+        .ok_or_else(|| anyhow::anyhow!("backend flavor"))?;
+    let root = generate_new(&options)?;
+    for (owners, key, missing) in [
+        (&["user_id"][..], "id", Some("user_id")),
+        (&["user_id"], "user_id, id", None),
+        (&["owner_id", "user_id"], "user_id, id", Some("owner_id")),
+        (&["owner_id", "user_id"], "owner_id, id", None),
+    ] {
+        let owners: String = owners
+            .iter()
+            .map(|owner| format!("{owner} uuid NOT NULL, "))
+            .collect();
+        fs::write(
+            root.join(GLOBAL_KEY),
+            format!(
+                "CREATE TABLE notes (id uuid, {owners}revision bigint NOT NULL, deleted_at timestamptz, PRIMARY KEY ({key}));\n"
+            ),
+        )?;
+        let (_, output) = check(&root)?;
+        let Some(owner) = missing else {
+            assert!(!output.contains("unique key"), "{owners}{key}: {output}");
+            continue;
+        };
+        for part in [
+            format!("synced table `notes` has a unique key without `{owner}`: `notes_pkey` ("),
+            format!("Key the table by `PRIMARY KEY ({owner}, id)`"),
+        ] {
+            assert!(output.contains(&part), "{owners}{key}: {output}");
+        }
+    }
     Ok(())
 }
 

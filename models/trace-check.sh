@@ -143,7 +143,7 @@ run_tlc() {
         exit_if_stopping
         cd "$dir"
         exec timeout --foreground "$budget" java -Xmx1g -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
-            tlc2.TLC -workers 1 -cleanup -noGenerateSpecTE -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
+            tlc2.TLC -workers 1 -cleanup -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
     ) >"$log" 2>&1 &
     wait "$!" || status=$?
     ended_pid=$!

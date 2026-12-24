@@ -138,8 +138,8 @@ cannot log, such as lease expiry, and leaves the cursor where it is. `baukit che
 on an action of `Next` that no trace-spec definition with `IsEvent(` names, unless a
 `\* trace: not observed (reason)` comment sits directly above its definition.
 
-Acceptance is an inverted invariant and not a `POSTCONDITION`, because TLC stops at the first behavior
-that matches the whole trace. `TraceIncomplete` is violated exactly when a behavior moved the cursor past
+Acceptance is an inverted invariant, because TLC 1.7.4 has no `POSTCONDITION`. It also lets TLC stop at the
+first behavior that matches the whole trace. `TraceIncomplete` is violated exactly when a behavior moved the cursor past
 the last line, so TLC reporting that violation (exit code 12) means the whole trace was matched, and
 `trace-check.sh` reports it as accepted. A clean TLC run ("No error has been found") means no behavior got
 there, and the trace is rejected. A prefix match never counts: one extra line no behavior can match makes

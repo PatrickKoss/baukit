@@ -50,8 +50,14 @@ for a new syncable table. Every syncable table has five columns:
 
 Key the table `PRIMARY KEY (owner_id, id)` and add `CREATE INDEX <table>_sync_idx ON <table>
 (owner_id, revision)`. Clients choose ids, so a bare `id` key lets one owner overwrite another
-owner's row. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in the
-`WHERE`.
+owner's row, or learn from the conflict that the id exists. `baukit check data-inventory` fails on a
+unique key of a synced table without the owner, unless
+[`data-inventory.global-keys`](check-settings.md#data-inventory) gives a reason. The owner column
+may also be called `user_id`. In a table with both columns, the check takes `owner_id`. A reference
+to another synced table holds the owner too, `FOREIGN KEY (owner_id, parent_id) REFERENCES parent
+(owner_id, id)`, because a key on `parent_id` alone accepts the row of another owner and so shows
+that it exists. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in
+the `WHERE`.
 
 If clients compare `updated_at`, every update, upsert and tombstone must raise it above the row's old
 time, or a client with a pending edit skips the row. `now()` alone does not: the server's clock can go
@@ -108,11 +114,11 @@ One push can stamp the same revision on several rows. The pull below handles tha
 
 A client that loses the response to a push sends it again. Give push routes an `Idempotency-Key`
 and store the first result in the same transaction as the effect. `baukit_http::IdempotencyKeyRule`
-parses the header, `baukit_test::check_replay_safe_mutation_conformance` tests the storage path,
-and the [replay-safe mutations contract](../platform/replay-safe-mutations.md) has the protocol.
+parses the header, `baukit_http::PostgresIdempotencyReceipts` stores the result,
+`baukit_test::check_replay_safe_mutation_conformance` tests the storage path, and the [replay-safe mutations contract](../platform/replay-safe-mutations.md) has the protocol.
 `baukit_test::assert_same_key_race` sends one keyed request twice and lets the second commit between the
 lookup and the write of the first.
-The replay table itself is product code.
+A product can keep a replay table of its own that follows the contract.
 
 ### Cap live rows
 
@@ -168,12 +174,13 @@ revision, gets `resync_required`, and the client rebuilds from zero.
 
 Describe each syncable table as a `baukit_sync::purge::TombstoneTable`. The selector binds the
 cutoff as `$1` and the batch limit as `$2`, returns `id`, `owner_id` and `revision`, and locks with
-`FOR UPDATE SKIP LOCKED`. The delete binds the selected ids as `$1` and their owners as `$2`. List
-children before parents. The selector compares the cutoff with a time the server set, never with one
-the client sent. If users see the time of the client, keep it in a
-[second column](../migrations/sync-pull-window.md#purge-by-the-time-of-the-server). The
-[purging section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and
-child example as a doctest.
+`FOR UPDATE SKIP LOCKED`. If the table calls its owner `user_id`, select `user_id AS owner_id`. The
+delete binds the selected ids as `$1` and their owners as `$2`. List children before parents. The
+selector compares the cutoff with a time the server set, never with one the client sent. If users
+see the time of the client, keep it in a [second
+column](../migrations/sync-pull-window.md#purge-by-the-time-of-the-server). The [purging
+section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and child
+example as a doctest.
 
 A selector keeps a row while any other synced row still points to it, also when the server has no
 foreign key for that reference. Otherwise the purge removes the target, and a device that starts from

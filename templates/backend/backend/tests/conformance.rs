@@ -337,6 +337,11 @@ async fn limit_errors_keep_measurements_in_http_responses() -> Result<(), Box<dy
 async fn in_memory_items_are_owner_scoped() -> Result<(), Box<dyn Error>> {
     owner_scoping::assert_items_are_owner_scoped(&InMemoryItemRepository::new()).await
 }
+
+#[tokio::test]
+async fn in_memory_foreign_ids_act_like_unused_ones() -> Result<(), Box<dyn Error>> {
+    owner_scoping::assert_a_foreign_id_acts_like_an_unused_one(&InMemoryItemRepository::new()).await
+}
 {% if context.auth_enabled %}
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]

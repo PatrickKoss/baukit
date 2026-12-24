@@ -5407,8 +5407,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/tests/tool_drift.rs",
-            "tools_schema",
-            "product_tools_schema",
+            "services(Arc",
+            "product_services(Arc",
         ),
         (
             "backend/crates/product-tools-mcp/src/bin/mcp-tools.rs",
@@ -5416,9 +5416,9 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
             "product_tools_schema",
         ),
         (
-            "backend/tests/tool_drift.rs",
-            "tool_definitions",
-            "product_tool_definitions",
+            "backend/crates/product-tools-mcp/src/lib.rs",
+            "&services(",
+            "&product_services(",
         ),
     ] {
         let path = root.join(relative);
@@ -6238,8 +6238,61 @@ fn doctor_requires_a_consumed_remote_mcp_dependency() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Each migration of an authenticated backend and the crate file it copies.
+const COPIED_MIGRATIONS: [(&str, &str); 12] = [
+    (
+        "0006_identity_erasure_reonboarding.sql",
+        "baukit-erasure/migrations/0002_erasure_reonboarding.sql",
+    ),
+    (
+        "0011_identity_erasure_operation_id_guard.sql",
+        "baukit-erasure/migrations/0003_erasure_operation_id_guard.sql",
+    ),
+    (
+        "0020_identity_erasure_operation_requeue.sql",
+        "baukit-erasure/migrations/0004_erasure_operation_requeue.sql",
+    ),
+    (
+        "0021_baukit_data_keys.sql",
+        "baukit-credential-vault/migrations/0001_baukit_data_keys.sql",
+    ),
+    (
+        "0022_baukit_auth_browser_session_data_keys.sql",
+        "baukit-auth/migrations/0004_baukit_auth_browser_session_data_keys.sql",
+    ),
+    (
+        "0023_baukit_auth_browser_session_data_keys_validate.sql",
+        "baukit-auth/migrations/0005_baukit_auth_browser_session_data_keys_validate.sql",
+    ),
+    (
+        "0024_baukit_auth_browser_session_data_key_index.sql",
+        "baukit-auth/migrations/0006_baukit_auth_browser_session_data_key_index.sql",
+    ),
+    (
+        "0025_identity_erasure_hash_keys.sql",
+        "baukit-erasure/migrations/0005_erasure_hash_keys.sql",
+    ),
+    (
+        "0026_identity_erasure_job_trigger.sql",
+        "baukit-erasure/migrations/0006_erasure_job_trigger.sql",
+    ),
+    (
+        "0027_identity_erasure_cancelled_job.sql",
+        "baukit-erasure/migrations/0007_erasure_cancelled_job.sql",
+    ),
+    (
+        "0028_identity_erasure_subject_key_index.sql",
+        "baukit-erasure/migrations/0008_erasure_subject_key_index.sql",
+    ),
+    (
+        "0029_identity_erasure_subject_keys.sql",
+        "baukit-erasure/migrations/0009_erasure_subject_keys.sql",
+    ),
+];
+
 #[test]
-fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()> {
+fn authenticated_backends_copy_the_crate_migrations() -> anyhow::Result<()> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust/crates");
     for provider in [
         AuthProvider::Oidc,
         AuthProvider::Clerk,
@@ -6249,75 +6302,14 @@ fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()
         let mut generated = options(parent.path(), "returning");
         generated.auth = Some(provider);
         generated.components.insert(Component::Worker);
-        let root = generate_new(&generated)?;
-        assert_eq!(
-            fs::read_to_string(
-                root.join("backend/migrations/0006_identity_erasure_reonboarding.sql")
-            )?,
-            include_str!(
-                "../../rust/crates/baukit-erasure/migrations/0002_erasure_reonboarding.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0011_identity_erasure_operation_id_guard.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0003_erasure_operation_id_guard.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0020_identity_erasure_operation_requeue.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0021_baukit_data_keys.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-credential-vault/migrations/0001_baukit_data_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(
-                root.join("backend/migrations/0022_baukit_auth_browser_session_data_keys.sql")
-            )?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0004_baukit_auth_browser_session_data_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join(
-                "backend/migrations/0023_baukit_auth_browser_session_data_keys_validate.sql"
-            ))?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0005_baukit_auth_browser_session_data_keys_validate.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(
-                root.join("backend/migrations/0024_baukit_auth_browser_session_data_key_index.sql")
-            )?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0006_baukit_auth_browser_session_data_key_index.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0025_identity_erasure_hash_keys.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0005_erasure_hash_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0026_identity_erasure_job_trigger.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0006_erasure_job_trigger.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0027_identity_erasure_cancelled_job.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0007_erasure_cancelled_job.sql"
-            )
-        );
+        let migrations = generate_new(&generated)?.join("backend/migrations");
+        for (copy, original) in COPIED_MIGRATIONS {
+            assert_eq!(
+                fs::read_to_string(migrations.join(copy))?,
+                fs::read_to_string(crates.join(original))?,
+                "{copy}"
+            );
+        }
     }
     Ok(())
 }

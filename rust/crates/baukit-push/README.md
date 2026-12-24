@@ -393,7 +393,7 @@ impl JobHandler for PollPushReceipts {
         self.pending
             .purge(now - RECEIPT_RETENTION, RECEIPT_BATCH)
             .await
-            .map_err(|error| JobError::retryable(error.to_string()))?;
+            .map_err(|_| JobError::retryable("push_store_unavailable"))?;
         loop {
             let poll = poll_pending_receipts(
                 &self.sender,
@@ -414,10 +414,10 @@ impl JobHandler for PollPushReceipts {
 fn job_error(error: ReceiptPollError) -> JobError {
     match &error {
         ReceiptPollError::Push(push) => match push.retry_after() {
-            Some(delay) => JobError::retryable_after(error.to_string(), delay),
-            None => JobError::retryable(error.to_string()),
+            Some(delay) => JobError::retryable_after("push_receipts_unavailable", delay),
+            None => JobError::retryable("push_receipts_unavailable"),
         },
-        ReceiptPollError::Store(_) => JobError::retryable(error.to_string()),
+        ReceiptPollError::Store(_) => JobError::retryable("push_store_unavailable"),
     }
 }
 ```

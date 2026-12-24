@@ -11,8 +11,8 @@ use crate::{ClaimedJob, StoreError};
 
 use super::trace::{TraceSeq, trace_seq_column};
 
+use super::failures::ended_job_columns;
 use super::row_to_job;
-use super::trace::lease_state_columns;
 
 /// Candidates whose key turned out to be full or locked by a concurrent claim
 /// before the claim gives up and reports an empty queue for this poll.
@@ -34,13 +34,13 @@ macro_rules! unlocked_expired {
 const RECLAIM_CANCELLED_SQL: &str = concat!(
     "UPDATE job_outbox SET status = 'cancelled', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, updated_at = GREATEST($1, created_at)",
     unlocked_expired!("cancel_requested_at IS NOT NULL"),
-    lease_state_columns!()
+    ended_job_columns!()
 );
 
 const FAIL_EXPIRED_FINAL_SQL: &str = concat!(
-    "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'worker lease expired after final attempt'), failure_reason = 'attempts_exhausted', updated_at = GREATEST($1, created_at)",
+    "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'lease_expired'), failure_reason = 'attempts_exhausted', updated_at = GREATEST($1, created_at)",
     unlocked_expired!("attempts >= max_attempts AND cancel_requested_at IS NULL"),
-    lease_state_columns!()
+    ended_job_columns!("'lease_expired'")
 );
 
 /// Oldest claimable row of the handler's types. With a key limit (`$2`), rows

@@ -231,7 +231,7 @@ async fn mcp_enforces_provider_token_binding_and_introspection_is_restricted()
             enabled: true,
             issuer: "https://public-issuer.example/tenant/".into(),
             jwks_uri: Some(server.jwks_url().into()),
-            oauth_client_id: Some("client_mcp".into()),
+            oauth_client_ids: vec!["client_mcp".into()],
             resource_url: "https://mcp.example/mcp".into(),
             allowed_hosts: vec!["mcp.example".into()],
             ..Default::default()
@@ -245,7 +245,7 @@ async fn mcp_enforces_provider_token_binding_and_introspection_is_restricted()
         std::fs::write(
             file.path(),
             format!(
-                "[auth]\nprovider = {provider_name:?}\nissuer = \"https://rest.example\"\nclient_id = \"client_app\"\n[mcp]\nenabled = true\nissuer = {:?}\njwks_uri = {:?}\noauth_client_id = \"client_mcp\"\nresource_url = {:?}\nallowed_hosts = [\"mcp.example\"]\n",
+                "[auth]\nprovider = {provider_name:?}\nissuer = \"https://rest.example\"\nclient_id = \"client_app\"\n[mcp]\nenabled = true\nissuer = {:?}\njwks_uri = {:?}\noauth_client_ids = [\"client_mcp\"]\nresource_url = {:?}\nallowed_hosts = [\"mcp.example\"]\n",
                 config.issuer,
                 server.jwks_url(),
                 config.resource_url,
@@ -335,6 +335,44 @@ async fn clerk_mcp_accepts_dynamically_registered_clients_with_the_required_scop
     Ok(())
 }
 
+#[tokio::test]
+async fn clerk_mcp_accepts_exactly_the_listed_clients() -> Result<(), Box<dyn Error>> {
+    let server = baukit_test::MockOidcServer::start().await?;
+    let auth = {{ context.app_crate }}_bin::AuthConfig {
+        provider: AuthProvider::Clerk,
+        ..Default::default()
+    };
+    let mut config = baukit_mcp::McpConfig {
+        issuer: "https://clerk.example".into(),
+        jwks_uri: Some(server.jwks_url().into()),
+        oauth_client_ids: vec!["client_mcp".into(), "client_assistant".into()],
+        required_scopes: vec!["items:read".into()],
+        ..Default::default()
+    };
+    let verifier = mcp_verifier(&auth, &config, STARTUP_BUDGET).await?;
+    let mut claims = server
+        .claims("user_123", "unchecked", Duration::from_secs(300))?
+        .issuer(&config.issuer);
+    claims.aud = None;
+    for client in ["client_mcp", "client_assistant"] {
+        let token = server.mint(&claims.clone().claim("client_id", client))?;
+        assert_eq!(verifier.verify(&token).await?.client_id(), Some(client));
+    }
+    let unlisted = claims
+        .claim("client_id", "client_registered")
+        .claim("scope", "items:read");
+    assert!(verifier.verify(&server.mint(&unlisted)?).await.is_err());
+
+    for clients in [vec![""], vec!["client_mcp", " "]] {
+        config.oauth_client_ids = clients.into_iter().map(Into::into).collect();
+        for jwks_uri in [None, Some(server.jwks_url().into())] {
+            config.jwks_uri = jwks_uri;
+            assert!(mcp_verifier(&auth, &config, STARTUP_BUDGET).await.is_err());
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn startup_rejects_unsupported_introspection_and_unbound_clerk_oauth() -> Result<(), Box<dyn Error>>
 {
@@ -371,7 +409,7 @@ fn startup_rejects_unsupported_introspection_and_unbound_clerk_oauth() -> Result
         .without_dotenv()
         .load::<ProductConfig>()
         .expect_err("Clerk MCP started without an OAuth client binding");
-    assert!(error.to_string().contains("dedicated OAuth client ID"));
+    assert!(error.to_string().contains("dedicated OAuth client IDs"));
     std::fs::write(
         file.path(),
         "[auth]\nprovider = \"clerk\"\nissuer = \"https://identity.example\"\n[mcp]\nenabled = true\nissuer = \"https://identity.example\"\nrequired_scopes = [\"items:read\"]\nresource_url = \"https://mcp.example/mcp\"\nallowed_hosts = [\"mcp.example\"]\n",
@@ -380,6 +418,16 @@ fn startup_rejects_unsupported_introspection_and_unbound_clerk_oauth() -> Result
         .local_file(file.path())
         .without_dotenv()
         .load::<ProductConfig>()?;
+    std::fs::write(
+        file.path(),
+        "[auth]\nprovider = \"clerk\"\nissuer = \"https://identity.example\"\n[mcp]\nenabled = true\nissuer = \"https://identity.example\"\noauth_client_ids = [\"client_mcp\", \"\"]\nrequired_scopes = [\"items:read\"]\nresource_url = \"https://mcp.example/mcp\"\nallowed_hosts = [\"mcp.example\"]\n",
+    )?;
+    let error = ConfigLoader::new("provider-startup-test", Environment::Local)?
+        .local_file(file.path())
+        .without_dotenv()
+        .load::<ProductConfig>()
+        .expect_err("a blank OAuth client ID fell back to the required scopes");
+    assert!(error.to_string().contains("oauth_client_ids"), "{error}");
     Ok(())
 }
 

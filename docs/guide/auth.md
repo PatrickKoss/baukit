@@ -107,12 +107,13 @@ The routes live under `/auth/session`:
   Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes. An
   access token served to the old cookie reports an expiry inside those 5 minutes, so an open tab
   refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
-  sign in again.
+  sign in again. A `401` leaves the cookie alone, because a sign-in in another tab may have replaced it.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
-  when it has one. Every cookie of the session ends it, also one that a newer cookie replaced. If that
-  old cookie could not refresh any more, the answer is `204` without the URL. The browser client
-  signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
-  says so.
+  when it has one, and deletes the cookie. Every cookie of the session ends it, also one that a newer
+  cookie replaced. If that old cookie could not refresh any more, the answer is `204` without the URL. The browser
+  client signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
+  says so. After an account deletion the browser client calls this route too, in the background, so
+  that the cookie of the deleted account does not stay in the browser.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 

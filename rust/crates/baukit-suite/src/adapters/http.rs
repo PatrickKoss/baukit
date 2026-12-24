@@ -909,7 +909,7 @@ async fn revoke<A: SuiteApi>(
 #[utoipa::path(
     summary = "Receive a signed suite event",
     operation_id = "suite_inbound",
-    description = "Public signed event call. Unregistered sources return 401 without a database read or limiter key. Known links are limited to 120 requests per minute per link; unknown IDs share a twenty-per-minute bucket per registered source. Known-link traffic never charges the unknown-ID bucket. Rate-limited calls return 429 with Retry-After. Verifies up to 16384 raw bytes before parsing. Commits inbox and applier work together; duplicates return 200.",
+    description = "Public signed event call. Unregistered sources return 401 without a database read or limiter key. Calls with a valid signature are limited to 120 per minute per link. Unknown IDs and wrong signatures get the same answers and share a twenty-per-minute bucket per registered source, which a valid signature never charges. Rate-limited calls return 429 with Retry-After. Verifies up to 16384 raw bytes before parsing. Commits inbox and applier work together; duplicates return 200.",
     post,
     path = "/suite/inbound/{linkId}",
     request_body = SuiteEnvelope,

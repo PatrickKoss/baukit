@@ -745,12 +745,6 @@ async fn old_secret_after_the_grace_window_revokes_the_family() -> TestResult {
     let replay = refreshed(&harness, &first).await?;
     assert_eq!(replay.status, StatusCode::UNAUTHORIZED);
     assert_eq!(replay.body["error"]["code"], "session_expired");
-    assert!(
-        replay
-            .set_cookie
-            .ok_or("no cleared cookie")?
-            .contains("Max-Age=0")
-    );
     assert!(!harness.idp.revoked().is_empty());
     assert!(
         harness
@@ -876,8 +870,15 @@ async fn logout_revokes_deletes_and_returns_the_end_session_url() -> TestResult 
         refreshed(&harness, &first).await?.status,
         StatusCode::UNAUTHORIZED
     );
-    let response = send(&harness.app, request("logout", None, None)?).await?;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    for cookie in [None, Some(first.as_str())] {
+        let response = send(&harness.app, request("logout", cookie, None)?).await?;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(
+            set_cookie(&response)
+                .ok_or("no cleared cookie")?
+                .contains("Max-Age=0")
+        );
+    }
     Ok(())
 }
 
@@ -887,7 +888,7 @@ async fn refresh_without_a_valid_cookie_is_expired() -> TestResult {
     let refreshed = refreshed(&harness, "acme-session=garbage").await?;
     assert_eq!(refreshed.status, StatusCode::UNAUTHORIZED);
     assert_eq!(refreshed.body["error"]["code"], "session_expired");
-    assert!(refreshed.set_cookie.is_some());
+    assert_eq!(refreshed.set_cookie, None);
     Ok(())
 }
 

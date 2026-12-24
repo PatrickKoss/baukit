@@ -10,6 +10,7 @@
 
 ### Changed
 
+- The suite job handler no longer writes `Suite job failed`. Its span still names the code of a failed call at WARN. The job runner writes one line for each failed attempt, with the same code in `error_code`.
 - The SuiteLink trace spec accepts a closing `Settled` line. The test driver writes it, services do not.
 
 ### Fixed
@@ -24,6 +25,10 @@
 - `StoredEntitlement` and `RowVersion` tell a cached row from a later one with the same content. `PostgresEntitlementCache` uses `xmin`, so there is no migration. The database login needs `SELECT` on the whole table `platform_entitlement_cache`.
 - `tests/entitlement_cache_vs_fake.rs` holds `InMemoryEntitlementCache` equal to `PostgresEntitlementCache` on generated command streams.
 - `POST /suite/authorizations` accepts `automatic: true` for an approval the user did not click. It answers 409 `suite_link_account_mismatch` and stores no code when the hint is missing or does not name the signed-in account. A request without the field behaves as before.
+
+### Security
+
+- An unsigned or wrongly signed call to the event route answers the same for a known and an unknown link. Before, the two counted against different rate limits, which showed whether a link exists. Only signed calls count against the limit of the link, so the service checks that limit after the signature. The router puts no limit in front of this route. Mount it inside the rate limiter of the product.
 
 ## [0.51.4] - 2026-12-23
 

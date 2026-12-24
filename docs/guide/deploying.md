@@ -121,7 +121,7 @@ The API trusts the web origin of its own environment. OIDC products sign in thro
 
 In production, the Clerk and WorkOS web images sign in with the vendor, so `AUTH__ISSUER` in `config.overrides` holds `REPLACE_ME`, and WorkOS adds `AUTH__CLIENT_ID` the same way. The values are in `config.overrides` and not in `api.env`, because the migration Job and the worker check them too. The Clerk overlay also sets `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts. A product without a web app keeps the issuer placeholders in testing too.
 
-With MCP, `mcp.issuer` holds `REPLACE_ME` in the same overlays, and the testing overlay of a web product points `mcp.issuer` and `mcp.jwksUri` at the lab realm. The Clerk overlays also set `MCP__REQUIRED_SCOPES` in `config.overrides`, because the API refuses Clerk MCP without it or `MCP__OAUTH_CLIENT_ID`.
+With MCP, `mcp.issuer` holds `REPLACE_ME` in the same overlays, and the testing overlay of a web product points `mcp.issuer` and `mcp.jwksUri` at the lab realm. The Clerk overlays also set `MCP__REQUIRED_SCOPES` in `config.overrides`, because the API refuses Clerk MCP without it or `MCP__OAUTH_CLIENT_IDS`.
 
 ### Clerk and WorkOS products on a testing cluster
 

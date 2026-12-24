@@ -29,6 +29,7 @@ protected resource metadata routes. Its arguments are:
 - `services` is a `McpServices<T>` built from any `ToolService`, `Arc<T>` included.
   `with_resources` and `with_prompts` add the optional services and change its type parameters.
   `with_initial_scopes` sets [what clients ask for first](#scopes-at-first-contact).
+  `with_tool_labels` sets [the names a person reads](#name-tools-for-people).
 - `store` is the rate-limit store for the per-principal quota.
 - `policy` is an `AuthenticationPolicy` that turns the verified principal into the effective one,
   or denies it.
@@ -61,6 +62,41 @@ The server runs on rmcp 3.9.0 in stateless HTTP mode. It speaks protocol revisio
 also accepts 2025-11-25 and 2025-06-18. There is no authenticated session cookie, so every request
 carries a token and the server verifies it every time.
 
+## Name tools for people
+
+A client that asks a person to approve a tool call has only names such as `move_item` and `target`.
+You can give it names for people, which it shows next to these. Set them with
+`McpServices::with_tool_labels`, in every language of your app:
+
+```rust
+fn tool_labels() -> ToolLabels {
+    ToolLabels::new(["de", "en"]).tool(
+        "move_item",
+        ToolLabel::new([("de", "Eintrag verschieben"), ("en", "Move item")])
+            .field("target", [("de", "Ziel"), ("en", "Target")]),
+    )
+}
+```
+
+`tools/list` sends them as `_meta["baukit/labels"]`. The client has to know this key. A title has at
+most 60 characters and a field label at most 40, both on one line and without a space at the start or
+end. Because a client may refuse a label with an invisible character, the backend refuses control and
+bidi characters, soft hyphens, zero-width characters, blank fillers, variation selectors as in some
+emoji, and tag characters. The backend does not start when a label names an unknown tool or argument,
+when a language is missing, or when two arguments of a tool have the same label. The
+[crate README](../../rust/crates/baukit-mcp/README.md#tool-labels) lists every rule and the exact
+shape.
+
+If you write a client, show the labels next to the tool name and the arguments, never in their place.
+They come from the server that asks for the approval. They are untrusted text, so render them as
+plain text, without Markdown, HTML or links.
+
+A person decides by these texts, so keep them in the code and do not build them from user data or from
+the output of a model. `mcp-tools.json` holds them, so a changed label shows up in review. The
+generated `tool_drift` test compares that file with `service_schema(&services(..))`, the same
+services that the router gets. `tool_schema` and `capability_schema` take plain tool definitions and
+do not see labels.
+
 ## Configure the endpoint
 
 `McpConfig` reads these keys from `[mcp]` or from `<PREFIX>__MCP__*` environment variables. Lists
@@ -72,8 +108,8 @@ are JSON arrays in the environment.
 | `resource_url` | empty | The canonical public URL ending in `/mcp`, used as the token audience |
 | `issuer` | empty | The authorization server named in the metadata |
 | `jwks_uri` | unset | Fetch signing keys here instead of through discovery |
-| `oauth_client_id` | unset | Clerk only: pin tokens to one OAuth client |
-| `required_scopes` | empty | Clerk only: scopes every token must carry when no client is pinned |
+| `oauth_client_ids` | empty | Clerk only: accept tokens of these OAuth clients and no others |
+| `required_scopes` | empty | Clerk only: scopes every token must carry when `oauth_client_ids` is empty |
 | `introspection_client_id` | unset | Confidential client that introspects tokens at Keycloak |
 | `introspection_client_auth` | unset | How that client authenticates: `method` and its `client_secret` or `path` |
 | `allowed_hosts` | empty | Exact `Host` values to accept |
@@ -83,9 +119,10 @@ are JSON arrays in the environment.
 | `user_requests_per_minute` | `requests_per_minute` | Quota per product user after the `AuthenticationPolicy` resolves the principal, shared by all of that user's tokens and clients |
 
 `McpConfig::validate` rejects the configuration at startup when the resource URL, issuer or an
-origin is not HTTPS or loopback HTTP, when the resource path is not `/mcp`, when `allowed_hosts` is
-empty, when the body limit is zero or when either quota is zero. Use HTTPS outside loopback development and the shared Redis
-rate-limit store outside local development.
+origin is not HTTPS or loopback HTTP, when the resource path is not `/mcp`, when `oauth_client_ids`
+has a blank entry, when `allowed_hosts` is empty, when the body limit is zero or when either quota is
+zero. Use HTTPS outside loopback development and the shared Redis rate-limit store outside local
+development.
 
 `jwks_uri` helps when containers cannot reach the public issuer. It changes where keys come from,
 not the expected issuer or the authorization server in the metadata. In the generated Compose
@@ -223,16 +260,31 @@ Set `mcp.issuer` to the Clerk Frontend API URL, choose JWT access tokens in the 
 settings and require PKCE S256. Clerk does not document how to bind a token to a resource, so the
 generated `mcp_verifier` binds it another way:
 
-- With `mcp.oauth_client_id` set, `ClerkOAuthVerifier` checks signature, exact issuer, expiry, the
-  signed `client_id` and each tool's scope. Pre-register a public client for this resource only,
-  register `items:read` as a custom scope and grant it only to that client.
+- With clients in `mcp.oauth_client_ids`, `ClerkOAuthVerifier` checks signature, exact issuer, expiry
+  and that the signed `client_id` is in the list. Each tool still checks its scope. Pre-register a
+  public client for this resource only and register `items:read` as a custom scope. A service that
+  signs in with an OAuth client of its own gets a second entry:
+
+  ```toml
+  [mcp]
+  oauth_client_ids = ["client_for_mcp_users", "client_for_the_assistant"]
+  ```
+
 - Clients that register through Clerk's dynamic registration get a new `client_id` each time. Leave
-  `mcp.oauth_client_id` unset and set `mcp.required_scopes`. `ClerkMcpVerifier` then requires a
+  `mcp.oauth_client_ids` empty and set `mcp.required_scopes`. `ClerkMcpVerifier` then requires a
   nonempty signed `client_id` and every required scope. Give the scopes a product prefix, such as
   `my-product:items:read`, so a token for another product on the same Clerk instance cannot carry
   them.
 
-Startup fails when neither key is set. The generated `config/local.toml` sets
+Every listed client must belong to this MCP resource alone. The verifier does not check an audience in
+Clerk's OAuth tokens, so a token that a listed client got for another product opens this one too. Never
+list a client that serves several products. Register one client per product instead, and grant each
+only the scopes it needs.
+
+When both keys are set, the list decides. The verifier then does not check `mcp.required_scopes`, and
+the server only names them in its 401 challenge and metadata.
+
+Startup fails when neither key is set, and when the list has a blank entry. The generated `config/local.toml` sets
 `required_scopes = ["items:read"]` against the local Keycloak realm. See
 [Clerk MCP setup](https://clerk.com/docs/expressjs/guides/ai/mcp/build-mcp-server).
 
@@ -356,8 +408,9 @@ UUID and returns at most 100 links per page:
 `sends` and `receives` are event scopes from this product's side. `status` is `active`,
 `needs_attention` or `revoked`. Results hold no tokens, secrets or remote subjects. Each page loads
 the owner's full link list through the existing suite read, so paging bounds the response but not
-the query, and there is no snapshot across concurrent changes. Add `baukit_mcp::suite_links_definition()`
-to the definitions that `mcp-tools` and `tool_drift` use, then re-export `backend/mcp-tools.json`.
+the query, and there is no snapshot across concurrent changes. `mcp-tools` and
+`tool_drift` see `list_suite_links` when `services` in the product's MCP crate adds it. Then re-export
+`backend/mcp-tools.json`.
 The [suite guide](suite-and-platform.md) explains links.
 
 ## Reference

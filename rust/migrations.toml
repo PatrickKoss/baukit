@@ -45,6 +45,10 @@ after = ["baukit-jobs", "baukit-credential-vault"]
 name = "baukit-audit"
 after = []
 
+[[crate]]
+name = "baukit-http"
+after = []
+
 # Files shipped before docs/migrations/authoring-sql-migrations.md. squawk skips them and the double-apply
 # check lets their second run fail, because sqlx checksums forbid editing them (F-58).
 # This list only shrinks: never add a new file to it.

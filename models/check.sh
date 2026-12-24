@@ -107,7 +107,7 @@ tlc() {
         exit_if_stopping
         cd "$dir"
         exec java "$@" -XX:+UseParallelGC "-Djava.io.tmpdir=$tmp_dir" -cp "$jar" tlc2.TLC \
-            -workers "$tlc_workers" -deadlock -cleanup -noGenerateSpecTE -metadir "$state_dir" \
+            -workers "$tlc_workers" -deadlock -cleanup -metadir "$state_dir" \
             -config "$cfg" "$spec.tla"
     ) >"$log" 2>&1 &
     tlc_status=0

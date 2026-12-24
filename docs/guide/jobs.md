@@ -48,7 +48,7 @@ PostgresJobStore::new(self.pool.clone())
     .enqueue_in_transaction(
         &mut transaction,
         NewJob::new(ITEM_CREATED_JOB_TYPE, payload, 3)
-            .idempotency_key(format!("item-created:{}", created.id)),
+            .idempotency_key(created_job_key(owner, created.id)),
     )
     .await
     .map_err(RepositoryError::unavailable)?;
@@ -56,7 +56,10 @@ PostgresJobStore::new(self.pool.clone())
 
 `NewJob::new` takes the job type, a JSON payload and the attempt budget. The idempotency key
 deduplicates across every status for as long as the row exists, so a retried request does not
-enqueue twice.
+enqueue twice. The key is unique for its job type over all owners. When a client can pick the ID, put
+the owner in the key too, or the second account that sends the same ID gets no job. A finished job
+stays after an account is erased, so `created_job_key` hashes the owner and the ID with
+`Uuid::new_v5` and stores neither the subject nor the owner ID.
 
 Two other modes deduplicate against a narrower set:
 
@@ -126,13 +129,13 @@ impl JobHandler for DemoJobHandler {
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
         if job.job_type != ITEM_CREATED_JOB_TYPE {
-            return Err(JobError::permanent("unsupported demo job type"));
+            return Err(JobError::permanent("unsupported_job_type"));
         }
         if cancellation.is_cancelled() {
-            return Err(JobError::retryable("demo job was cancelled"));
+            return Err(JobError::retryable("job_cancelled"));
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-            .map_err(|_| JobError::permanent("invalid item-created payload"))?;
+            .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
         tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
@@ -153,6 +156,38 @@ The error you return decides what happens next:
   may defer `WorkerConfig::max_deferrals` times (100) for free. After that each deferral costs an
   attempt. For outbound calls, `egress_job_error` picks the deferral for you, see
   [outbound HTTP](outbound-and-limits.md#handle-failures-and-retries).
+
+Pass a code as the message, such as `provider_unavailable`. The runner logs it:
+
+| Outcome | Level | Message |
+|---|---|---|
+| The job fails for good | WARN | `job failed` |
+| The job gets another attempt | INFO | `job attempt failed, the job runs again` |
+
+Both lines have `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and `error_code`, and a retry has
+`retry_in_ms`. The runner writes the line after the store recorded the outcome. Success, cancellation, a
+free deferral and a release at shutdown write none.
+
+`error_code` is the message only when it is lower-case snake case, starts with a letter and has at most
+48 characters. For any other text it is `unclassified`, and the text is only in `last_error`. A text such
+as `error.to_string()` can repeat a name or an address from the payload. Build a code from fixed words,
+never from a value of a person.
+
+The runner has codes of its own:
+
+| Code | Cause |
+|---|---|
+| `job_timed_out` | The attempt took longer than `WorkerConfig::job_timeout`. |
+| `panicked` | The handler panicked. |
+| `lease_expired` | The worker of the last attempt died or lost the database. The next claim writes the line, with this code also when `last_error` holds another text. |
+| `deferral_limit_reached` | The job used up its free deferrals, and this one cost an attempt. |
+| `deferral_out_of_range` | The delay of a deferral ends past the last timestamp. |
+
+A lease that expires while attempts are left writes no `job failed` line. The next claim runs the job again.
+
+A database trigger can fail a job that is being cancelled. When the cancellation ran in a transaction of
+the caller, as with `request_cancellation_by_key_in_transaction`, no line appears, because the store does
+not see the commit.
 
 `max_attempts` still caps retries. A job that runs out ends with `failure_reason` set to
 `attempts_exhausted`.

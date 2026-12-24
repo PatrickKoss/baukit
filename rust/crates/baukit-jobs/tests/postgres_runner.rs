@@ -105,7 +105,7 @@ async fn timeout_drops_the_handler_transaction_before_recording_the_outcome()
         );
 
         task.await??;
-        assert_outcome(&fixture.pool, job.id, "pending", Some("job timed out")).await?;
+        assert_outcome(&fixture.pool, job.id, "pending", Some("job_timed_out")).await?;
         Ok::<(), Box<dyn Error>>(())
     })
     .await

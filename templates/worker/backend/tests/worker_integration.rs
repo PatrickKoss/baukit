@@ -24,6 +24,8 @@ use crate::support::{
 };
 
 use {{ context.app_crate }}_bin::worker_operations_router;
+use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_ports::ItemRepository as _;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 {% else %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
@@ -43,8 +45,8 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
         .create("worker-owner", "worker fixture".to_owned())
         .await?;
     let (job_id, status, payload): (uuid::Uuid, String, serde_json::Value) =
-        sqlx::query_as("SELECT id, status, payload FROM job_outbox WHERE idempotency_key = $1")
-            .bind(format!("item-created:{}", item.id))
+        sqlx::query_as("SELECT id, status, payload FROM job_outbox WHERE payload->>'item_id' = $1")
+            .bind(item.id.to_string())
             .fetch_one(&pool)
             .await?;
     assert_eq!(status, "pending");
@@ -375,8 +377,8 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
     let finished = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM job_outbox WHERE idempotency_key = $1")
-                    .bind(format!("item-created:{}", item.id))
+                sqlx::query_scalar("SELECT status FROM job_outbox WHERE payload->>'item_id' = $1")
+                    .bind(item.id.to_string())
                     .fetch_optional(&pool)
                     .await?;
             if status.as_deref() == Some("succeeded") && health.is_healthy() {
@@ -389,6 +391,24 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
     shutdown.trigger();
     task.await??;
     finished??;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; run explicitly for durable worker verification"]
+async fn two_owners_with_one_item_id_each_get_their_job() -> Result<(), Box<dyn Error>> {
+    let (_fixture, pool) = database::start().await?;
+    let repository = PostgresItemRepository::new(pool.clone());
+    let id = uuid::Uuid::now_v7();
+    for owner in ["first-owner", "second-owner"] {
+        repository.create(Item::new(id, owner, "same ID")?).await?;
+    }
+    let jobs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM job_outbox WHERE payload->>'item_id' = $1")
+            .bind(id.to_string())
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(jobs, 2);
     Ok(())
 }
 

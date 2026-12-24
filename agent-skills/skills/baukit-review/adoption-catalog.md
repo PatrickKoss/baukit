@@ -10,7 +10,7 @@ page named in each row shows how to wire the unit.
 |---|---|---|
 | `baukit-runtime` | Process lifecycle, graceful drain, supervised background tasks and listener composition. | Backend |
 | `baukit-config` | Layered file and environment config with validation and secret wrappers that refuse to print. | Backend |
-| `baukit-http` | Axum middleware, the error envelope, upstream retry classification, CORS and the default cache policy. | Backend |
+| `baukit-http` | Axum middleware, the error envelope, upstream retry classification, CORS, the default cache policy and receipts of keyed writes. | Backend |
 | `baukit-ops` | Separate liveness, readiness, metrics and build-info endpoints on a private listener. | Backend |
 | `baukit-telemetry` | Structured logs, OpenTelemetry traces and Prometheus metrics from one builder. | Observability |
 | `baukit-openapi` | Utoipa metadata, deterministic schema output and drift checks. | Backend |

@@ -1,8 +1,15 @@
-import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { BrowserSessionClient, type ErasedProfile, type SessionExpiredEvent } from './index.js';
-import type { Browser } from './test-support/browser-session.js';
-import { CONFIG, setup, signIn } from './test-support/session-backend.js';
+import { problem, type Browser } from './test-support/browser-session.js';
+import {
+  CONFIG,
+  returnFromLogin,
+  sessionCalls,
+  setup,
+  signIn,
+} from './test-support/session-backend.js';
+import { ended, twoTabs as tabsWithCookie } from './test-support/two-tabs.js';
 
 const ACCOUNT = {
   issuer: 'https://issuer.example.test',
@@ -96,5 +103,121 @@ describe('an erasure that ends the session of other tabs', () => {
     await send(browser, { type: 'signed-out', cause: 'cleared', erased });
 
     expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
+  });
+});
+
+describe('the session cookie of an erased account', () => {
+  const ERASED = { reason: 'profile_erased', erased: { profileId: 'profile-a' } } as const;
+  const LONGEST_REMOVAL_MS = 45_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function signedIn() {
+    const tabs = await tabsWithCookie();
+    tabs.server.logout = tabs.deleteCookie;
+    return tabs;
+  }
+
+  const settle = () => vi.advanceTimersByTimeAsync(LONGEST_REMOVAL_MS);
+
+  it('is deleted, while this device is signed out at once', async () => {
+    const { first, jar } = await signedIn();
+
+    first.clearSession(ERASED);
+    expect(first.hasSession()).toBe(false);
+    await settle();
+
+    expect(jar.cookie).toBeUndefined();
+  });
+
+  it('stays after a plain clearing', async () => {
+    const { first, jar } = await signedIn();
+
+    first.clearSession();
+    await settle();
+
+    expect(jar.cookie).toBe('cookie of user-1');
+  });
+
+  it('is deleted by a backend that was busy at first', async () => {
+    const { first, jar, server, deleteCookie } = await signedIn();
+    const answers = [() => problem(503, 'busy'), deleteCookie];
+    server.logout = () => (answers.shift() ?? ended)();
+
+    first.clearSession(ERASED);
+    await settle();
+
+    expect(jar.cookie).toBeUndefined();
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ['cannot be reached', () => Promise.reject(new TypeError('offline'))],
+    ['refuses', () => problem(403, 'csrf_rejected')],
+    ['never answers', () => new Promise<never>(() => undefined)],
+  ])('changes nothing for the person when the backend %s', async (_name, logout) => {
+    const { first, reasons, server } = await signedIn();
+    server.logout = logout;
+
+    first.clearSession(ERASED);
+    await settle();
+
+    expect(sessionCalls(server, 'logout')).toHaveLength(1);
+    expect(reasons).toEqual(['profile_erased']);
+    expect(first.hasSession()).toBe(false);
+  });
+
+  it('is deleted after a running refresh set it again', async () => {
+    const { first, jar, server, issue } = await signedIn();
+    server.refresh = () =>
+      new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(issue('user-1')());
+        }, 1000);
+      });
+    const refresh = first.getAccessToken({ forceRefresh: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    first.clearSession(ERASED);
+    await settle();
+
+    await expect(refresh).resolves.toBeUndefined();
+    expect(jar.cookie).toBeUndefined();
+  });
+
+  it('stays when it belongs to a sign-in that this tab does not know yet', async () => {
+    const { first, jar, signInAs } = await signedIn();
+    const other = signInAs('user-2').then(() => {
+      first.clearSession(ERASED);
+    });
+    await settle();
+    await other;
+
+    expect(jar.cookie).toBe('cookie of user-2');
+  });
+
+  it('stays when somebody signs in before the backend is asked', async () => {
+    const { browser, first, jar, server, issue, openTab } = await signedIn();
+    const other = await returnFromLogin(openTab());
+    server.exchange = issue('user-2');
+    void browser.locks.request(
+      'product:refresh',
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve, 1000);
+        }),
+    );
+    const signedInAgain = other.handleCallback();
+
+    first.clearSession(ERASED);
+    await settle();
+
+    await expect(signedInAgain).resolves.toBe(true);
+    expect(other.hasSession()).toBe(true);
+    expect(jar.cookie).toBe('cookie of user-2');
   });
 });

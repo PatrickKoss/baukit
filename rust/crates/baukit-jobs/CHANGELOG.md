@@ -4,9 +4,19 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- A failed job writes a log line. The runner writes one WARN `job failed` when a job fails for good, and one INFO `job attempt failed, the job runs again` for each retry, with `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and `error_code`, for a retry also `retry_in_ms`. A claim writes the same WARN with `lease_expired` for each job whose last lease expired, and `cancel` and `request_cancellation` for a job that a trigger fails in place of cancelling it. Success, cancellation, free deferrals and releases at shutdown write nothing. Before, the error was only in `last_error`.
+- `error_code` is the message of the `JobError` when it is lower-case snake case of at most 48 characters, and `unclassified` otherwise. A message such as `error.to_string()` can hold personal data, so it stays in `last_error`.
+- The texts that the crate writes to `last_error` are codes: `job_timed_out`, `deferral_out_of_range`, `deferral_limit_reached` and `lease_expired`. Before: `job timed out`, `deferral delay is out of range`, `deferral consumed the final attempt` and `worker lease expired after final attempt`. `egress_job_error` uses the code of the `EgressError` alone, without `outbound call failed: `. Change queries and tests that compare these texts.
+
 ### Added
 
 - `RecurringJob::with_key_prefix` puts a prefix in front of the slot identifier in each idempotency key. A product that queued its slots by hand under keys such as `<job type>:fixed-utc:<slot>` sets it before it moves to `WorkerRunner::with_recurring`. Without it, the slots that are already queued get a second row and run twice.
+
+### Fixed
+
+- Two overlapping calls of `request_cancellation_by_key_prefix_in_transaction` or of `requeue_failed` can no longer deadlock. Each call locked its jobs in the order in which PostgreSQL found them, so two calls could each hold a job that the other one needed, and one of them failed with a database error. Both now lock their jobs in the order of the job ids.
 
 ## [0.51.4] - 2026-12-23
 

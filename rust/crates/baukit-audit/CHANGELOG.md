@@ -6,6 +6,7 @@ All notable changes to `baukit-audit` are documented here.
 
 ### Changed
 
+- `last_error` of the maintenance job is a code, such as `audit_chains_unavailable` or `next_slot_not_enqueued`, and the job runner logs it.
 - The README shows how the audit purge gets a database login of its own, so that the login of the API cannot delete entries.
 
 ## [0.51.4] - 2026-12-23

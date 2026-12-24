@@ -12,7 +12,7 @@ pub(crate) enum TokenProfile {
         allow_missing_azp: bool,
     },
     ClientBound {
-        client_id: String,
+        client_ids: BTreeSet<String>,
         allow_unchecked_audience: bool,
     },
     ScopeBound {
@@ -333,17 +333,20 @@ impl OidcConfig {
         self
     }
 
-    pub(crate) fn client_bound(
+    pub(crate) fn client_bound<I, T>(
         issuer: impl AsRef<str>,
-        client_id: impl Into<String>,
-    ) -> Result<Self, OidcConfigError> {
-        let client_id = client_id.into();
-        validate_nonempty("client ID", &client_id)?;
+        client_ids: I,
+    ) -> Result<Self, OidcConfigError>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        let client_ids = nonempty_values("client ID", client_ids)?;
         Ok(Self {
             issuer: issuer.as_ref().to_owned(),
             issuer_url: parsed_issuer(issuer.as_ref())?,
             audiences: BTreeSet::new(),
-            client_id: Some(client_id.clone()),
+            client_id: None,
             allowed_clients: None,
             algorithms: BTreeSet::from([SigningAlgorithm::Rs256]),
             cache_ttl: DEFAULT_JWKS_FRESH_FOR,
@@ -356,7 +359,7 @@ impl OidcConfig {
             clock_skew: Duration::from_secs(60),
             claim_mapping: PrincipalClaimMapping::client_bound(),
             token_profile: TokenProfile::ClientBound {
-                client_id,
+                client_ids,
                 allow_unchecked_audience: false,
             },
             egress_policy: None,
@@ -682,7 +685,7 @@ where
     T: Into<String>,
 {
     let values = values.into_iter().map(Into::into).collect::<BTreeSet<_>>();
-    if values.is_empty() || values.iter().any(String::is_empty) {
+    if values.is_empty() || values.iter().any(|value| value.trim().is_empty()) {
         Err(OidcConfigError::EmptyValue(name))
     } else {
         Ok(values)
@@ -737,12 +740,12 @@ impl OidcConfig {
         })
     }
 
-    pub fn fuzz_client_bound(issuer: &str, client_id: &str) -> Result<Self, OidcConfigError> {
-        Self::client_bound(issuer, client_id)
+    pub fn fuzz_client_bound(issuer: &str, client_ids: &[&str]) -> Result<Self, OidcConfigError> {
+        Self::client_bound(issuer, client_ids.iter().copied())
     }
 
-    pub fn fuzz_clerk_oauth(issuer: &str, client_id: &str) -> Result<Self, OidcConfigError> {
-        Ok(Self::client_bound(issuer, client_id)?.allowing_unchecked_audience())
+    pub fn fuzz_clerk_oauth(issuer: &str, client_ids: &[&str]) -> Result<Self, OidcConfigError> {
+        Ok(Self::client_bound(issuer, client_ids.iter().copied())?.allowing_unchecked_audience())
     }
 
     pub fn fuzz_scope_bound(issuer: &str, scopes: &[&str]) -> Result<Self, OidcConfigError> {

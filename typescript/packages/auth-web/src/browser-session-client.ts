@@ -13,7 +13,12 @@ import {
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
-import { LOGOUT_TIMEOUT_MS, requestLogout } from './logout-request.js';
+import {
+  LOGOUT_TIMEOUT_MS,
+  removeErasedCookie,
+  requestLogout,
+  type LogoutTransport,
+} from './logout-request.js';
 import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { ProviderSignOut } from './provider-sign-out.js';
@@ -26,10 +31,10 @@ import { SessionRecord } from './session-record.js';
 import { readJson } from './session-response.js';
 import {
   sessionExpiredEvent,
+  SessionListeners,
   type ClearSessionOptions,
   type ErasedProfile,
   type LogoutOptions,
-  type SessionExpiredEvent,
   type SessionExpiredListener,
 } from './session-events.js';
 import { SessionTurns } from './session-turns.js';
@@ -73,7 +78,7 @@ export class BrowserSessionClient {
   private readonly turns: SessionTurns;
   private readonly handoff = new SessionHandoff();
   private readonly channel: SessionChannel | undefined;
-  private readonly listeners = new Set<SessionExpiredListener>();
+  private readonly listeners = new SessionListeners();
   private token: MemoryToken | undefined;
   /** The account this tab shows. The account hint can already name the one from another tab. */
   private subject: string | undefined;
@@ -199,10 +204,7 @@ export class BrowserSessionClient {
    * erasure other tabs get `profile_erased` only when `clearSession()` named the erased profile.
    */
   public onSessionExpired(listener: SessionExpiredListener): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return this.listeners.add(listener);
   }
 
   public subscribeSessionExpired(listener: SessionExpiredListener): () => void {
@@ -246,7 +248,10 @@ export class BrowserSessionClient {
     return result;
   }
 
-  /** Clears local state in every tab without contacting the backend. */
+  /**
+   * Clears local state in every tab at once. With the reason `profile_erased` it also asks the backend to
+   * delete the session cookie, in the background and without reporting a failure.
+   */
   public clearSession(options: ClearSessionOptions = {}): void {
     if (options.reason !== undefined) {
       this.expire(options.reason, options.erased);
@@ -304,9 +309,7 @@ export class BrowserSessionClient {
     const endedBefore = this.record.ended();
     const isEnded = () => this.record.ended() > endedBefore;
     const answer = await requestLogout({
-      send: (signal) => this.backend.logout(signal),
-      now: () => this.environment.now(),
-      takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
+      ...this.logoutTransport(),
       replaced: () => this.replaced(subject) || (isEnded() && this.account() !== undefined),
       endedElsewhere: isEnded,
       end: () => {
@@ -321,6 +324,14 @@ export class BrowserSessionClient {
     const isNamed = response !== undefined && response.status !== HTTP_NO_CONTENT;
     const endSessionUrl = isNamed ? readEndSessionUrl(await readJson(response)) : undefined;
     return this.providerSignOut.leave(endSessionUrl, options);
+  }
+
+  private logoutTransport(): LogoutTransport {
+    return {
+      send: (signal) => this.backend.logout(signal),
+      now: () => this.environment.now(),
+      takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
+    };
   }
 
   /** Whether this browser holds the session of another account than `subject`. */
@@ -396,7 +407,7 @@ export class BrowserSessionClient {
     await this.handoff.next();
     if (this.revision === revision && this.account() === undefined) {
       this.clearLocal();
-      this.notify(sessionExpiredEvent('signed_out'));
+      this.listeners.notify(sessionExpiredEvent('signed_out'));
     }
     return this.token?.accessToken;
   }
@@ -417,7 +428,7 @@ export class BrowserSessionClient {
     }
     this.broadcast({ type: 'session', ...session });
     if (accountChanged && !options.newSignIn) {
-      this.notify(sessionExpiredEvent('account_changed'));
+      this.listeners.notify(sessionExpiredEvent('account_changed'));
     }
   }
 
@@ -444,7 +455,7 @@ export class BrowserSessionClient {
       const accountChanged = this.remember(message);
       this.handoff.arrived();
       if (accountChanged) {
-        this.notify(sessionExpiredEvent('account_changed'));
+        this.listeners.notify(sessionExpiredEvent('account_changed'));
       }
       return;
     }
@@ -453,16 +464,18 @@ export class BrowserSessionClient {
     this.token = undefined;
     this.subject = undefined;
     this.handoff.arrived();
-    this.notify(signedOutEvent(message));
+    this.listeners.notify(signedOutEvent(message));
   }
 
   private expire(reason: SignedOutReason, erased?: ErasedProfile): void {
+    const isReplaced = this.replaced(this.subject);
     this.clearLocal();
     if (reason === 'profile_erased') {
       this.oidc.requireFreshLogin();
+      void removeErasedCookie(this.logoutTransport(), () => isReplaced || this.hasSession());
     }
     this.broadcast(signedOutMessage(reason, erased));
-    this.notify(sessionExpiredEvent(reason, erased));
+    this.listeners.notify(sessionExpiredEvent(reason, erased));
   }
 
   private clearLocal(): void {
@@ -474,16 +487,6 @@ export class BrowserSessionClient {
     this.subject = undefined;
     this.record.removeAccount();
     this.oidc.clearTransaction();
-  }
-
-  private notify(event: SessionExpiredEvent): void {
-    for (const listener of this.listeners) {
-      try {
-        listener(event);
-      } catch {
-        // Observers cannot change the terminal unauthenticated result.
-      }
-    }
   }
 
   private broadcast(message: SessionMessage): void {

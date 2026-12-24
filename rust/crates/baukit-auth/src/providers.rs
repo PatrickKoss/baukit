@@ -162,12 +162,13 @@ impl IdentityVerifier for ClerkVerifier {
     }
 }
 
-/// Clerk OAuth JWT verification restricted to one pre-registered OAuth client.
+/// Clerk OAuth JWT verification restricted to a list of pre-registered OAuth clients.
 ///
 /// Clerk writes `aud` only when the instance includes it and the client asks for a
-/// resource. This verifier does not check it and requires the signed `client_id`.
-/// Dedicate that OAuth client to one MCP resource and enforce resource-specific
-/// scopes separately.
+/// resource. This verifier does not check it and requires the signed `client_id` to be
+/// in the list. List only clients that are dedicated to this MCP resource, because a
+/// token that a listed client got for another resource passes too. Enforce
+/// resource-specific scopes separately.
 #[derive(Clone, Debug)]
 pub struct ClerkOAuthVerifier {
     inner: OidcVerifier,
@@ -178,32 +179,45 @@ impl ClerkOAuthVerifier {
     ///
     /// # Errors
     ///
-    /// Returns [`ProviderVerifierError::Configuration`] for an empty `client_id` or an
-    /// invalid issuer URL, and [`ProviderVerifierError::Verification`] when the egress
-    /// client for the JWKS endpoint cannot be built.
-    pub fn new(
-        issuer: impl AsRef<str>,
-        client_id: impl Into<String>,
-    ) -> Result<Self, ProviderVerifierError> {
-        let client_id = client_id.into();
-        let config = OidcConfig::client_bound(issuer, &client_id)?;
-        let jwks = clerk_jwks_uri(&config)?;
-        Self::from_jwks_uri(config.issuer.as_str(), client_id, jwks.as_str())
+    /// Returns [`ProviderVerifierError::Configuration`] for an empty `client_ids` list, a
+    /// blank entry in it or an invalid issuer URL, and
+    /// [`ProviderVerifierError::Verification`] when the egress client for the JWKS endpoint
+    /// cannot be built.
+    pub fn new<I, T>(issuer: impl AsRef<str>, client_ids: I) -> Result<Self, ProviderVerifierError>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        let config = OidcConfig::client_bound(issuer, client_ids)?;
+        let jwks_uri = clerk_jwks_uri(&config)?;
+        Self::from_config(config, jwks_uri)
     }
 
     /// Uses an explicit signing-key endpoint with the same OAuth client binding.
     ///
     /// # Errors
     ///
-    /// Returns [`ProviderVerifierError::Configuration`] for an empty `client_id` or an
-    /// invalid issuer URL, and [`ProviderVerifierError::Verification`] when
-    /// `jwks_uri` does not parse or the egress client cannot be built.
-    pub fn from_jwks_uri(
+    /// Returns [`ProviderVerifierError::Configuration`] for an empty `client_ids` list, a
+    /// blank entry in it or an invalid issuer URL, and
+    /// [`ProviderVerifierError::Verification`] when `jwks_uri` does not parse or the egress
+    /// client cannot be built.
+    pub fn from_jwks_uri<I, T>(
         issuer: impl AsRef<str>,
-        client_id: impl Into<String>,
+        client_ids: I,
+        jwks_uri: impl AsRef<str>,
+    ) -> Result<Self, ProviderVerifierError>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        Self::from_config(OidcConfig::client_bound(issuer, client_ids)?, jwks_uri)
+    }
+
+    fn from_config(
+        config: OidcConfig,
         jwks_uri: impl AsRef<str>,
     ) -> Result<Self, ProviderVerifierError> {
-        let config = OidcConfig::client_bound(issuer, client_id)?
+        let config = config
             .allowing_unchecked_audience()
             .with_clock_skew(std::time::Duration::ZERO);
         Ok(Self {
@@ -341,7 +355,7 @@ impl WorkOsVerifier {
         client_id: impl Into<String>,
         jwks_uri: impl AsRef<str>,
     ) -> Result<Self, ProviderVerifierError> {
-        let config = OidcConfig::client_bound(issuer, client_id)?;
+        let config = OidcConfig::client_bound(issuer, [client_id])?;
         Ok(Self {
             inner: OidcVerifier::from_jwks_uri(config, jwks_uri)?,
         })

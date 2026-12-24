@@ -378,7 +378,7 @@ async fn refresh<
         return response;
     }
     let Some(credential) = credential else {
-        return state.expired();
+        return session_expired();
     };
     let issued = state.inner.service.refresh(&credential, arrived).await;
     state.issued_response(issued)
@@ -481,7 +481,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
     fn issued_response(&self, issued: Result<Issued, SessionError>) -> Response {
         let issued = match issued {
             Ok(issued) => issued,
-            Err(SessionError::SessionExpired) => return self.expired(),
+            Err(SessionError::SessionExpired) => return session_expired(),
             Err(error) => return self.error_response(error),
         };
         let body = SessionResponse {
@@ -504,18 +504,6 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
         response
     }
 
-    fn expired(&self) -> Response {
-        self.with_cleared_cookie(
-            ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "session_expired",
-                "The browser session has expired.",
-            )
-            .with_header(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))
-            .into_response(),
-        )
-    }
-
     fn with_cleared_cookie(&self, mut response: Response) -> Response {
         if let Some(cookie) = self.inner.cookie.clear() {
             response.headers_mut().append(SET_COOKIE, cookie);
@@ -525,7 +513,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
 
     fn error_response(&self, error: SessionError) -> Response {
         match error {
-            SessionError::SessionExpired => self.expired(),
+            SessionError::SessionExpired => session_expired(),
             SessionError::InvalidGrant => problem(
                 StatusCode::BAD_REQUEST,
                 "invalid_grant",
@@ -568,6 +556,16 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             }
         }
     }
+}
+
+fn session_expired() -> Response {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "session_expired",
+        "The browser session has expired.",
+    )
+    .with_header(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))
+    .into_response()
 }
 
 fn idp_retry_after(error: &IdpError) -> Duration {

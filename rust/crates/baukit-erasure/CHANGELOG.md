@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- An idempotency key belongs to its subject. A key that another account already used behaves like an unused one. Before, it answered with a conflict, and the request waited for the other account's erasure. `ErasureError::Conflict` is gone.
+- Copy the migrations `0008_erasure_subject_key_index.sql` (`POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL`, runs outside a transaction) and `0009_erasure_subject_keys.sql` (`POSTGRES_SUBJECT_KEYS_MIGRATION_SQL`), and apply both before the new binary starts. The binaries of the release before keep working. `0009` stops when the index of `0008` is missing or invalid, and its error says how to build the index again.
+
+### Changed
+
+- `last_error` of the identity deletion job is a code, such as `identity_deletion_rejected` or `identity_provider_mismatch`, and the job runner logs it. The text of a cancelled job comes from the migration and stays as it is, so the log has `unclassified` for it.
+
 ### Added
 
 - `try_begin_fenced_write_or(fallback)` begins a fenced write like `try_begin_fenced_write`, and uses the fence `fallback` outside `with_write_fence`.

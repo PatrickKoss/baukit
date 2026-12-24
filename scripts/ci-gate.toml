@@ -453,6 +453,7 @@ migrations = 30
 # `baukit models trace`, the traced services, their image and the sign-in the scenarios use.
 "cli/src/models/**" = ["trace-e2e"]
 "cli/src/tools.rs" = ["trace-e2e"]
+"templates/web/web/nginx/default.conf" = ["ts"]
 "templates/backend/compose.yaml" = ["trace-e2e"]
 "templates/backend/backend/Dockerfile.jinja" = ["trace-e2e"]
 "templates/backend/__auth__/scripts/pkce-login.py" = ["trace-e2e"]
@@ -523,7 +524,7 @@ migrations = 30
 "deploy/platform/lint/policy-smt/**" = ["policy-smt", "proof-mutants"]
 "deploy/platform/lint/helm_yaml.py" = ["proof-mutants"]
 "deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml" = ["proof-mutants"]
-# cli/src/policy/embedded.rs include_dir!s these for `baukit policy check`.
+# cli/build.rs embeds these for `baukit policy check`.
 "deploy/platform/kyverno-policies/policies/**" = ["cli", "fixtures", "native-android"]
 "deploy/platform/lint/ci-policies/bundle/**" = ["cli", "fixtures", "native-android"]
 "deploy/platform/components/tenant/kustomization.yaml" = ["cli", "fixtures", "native-android"]
