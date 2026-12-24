@@ -33,7 +33,7 @@ impl<L: AuditLog + 'static, S: JobStore> AuditMaintenanceJob<L, S> {
     /// [`JobError`] when the daily interval is rejected.
     pub fn new(log: L, store: S, policy: RetentionPolicy) -> Result<Self, JobError> {
         let interval = FixedUtcInterval::new(DAILY)
-            .map_err(|_| JobError::permanent("invalid audit maintenance interval"))?;
+            .map_err(|_| JobError::permanent("invalid_maintenance_interval"))?;
         Ok(Self {
             verification: ChainVerification::new(log),
             store,
@@ -73,7 +73,7 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> AuditMaintenanceJob<L, S, C> 
         self.recurring
             .enqueue_initial(&self.store, now)
             .await
-            .map_err(|_| JobError::retryable("could not enqueue audit maintenance"))
+            .map_err(|_| JobError::retryable("enqueue_failed"))
     }
 
     async fn verify_and_retain(&self, cancellation: &JobCancellation) -> Result<(), JobError> {
@@ -81,12 +81,12 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> AuditMaintenanceJob<L, S, C> 
         let mut pass = Pass::default();
         loop {
             if cancellation.is_cancelled() {
-                return Err(JobError::retryable("audit maintenance was cancelled"));
+                return Err(JobError::retryable("maintenance_cancelled"));
             }
             let step = pass
                 .step(&self.verification, &self.policy, now)
                 .await
-                .map_err(|_| JobError::retryable("could not verify or retain audit chains"))?;
+                .map_err(|_| JobError::retryable("audit_chains_unavailable"))?;
             if !step.more {
                 return Ok(());
             }
@@ -106,16 +106,16 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> JobHandler for AuditMaintenan
     ) -> Result<(), JobError> {
         self.recurring
             .slot_of(job)
-            .map_err(|_| JobError::permanent("invalid audit maintenance payload"))?;
+            .map_err(|_| JobError::permanent("invalid_maintenance_payload"))?;
         self.verify_and_retain(&cancellation).await?;
         let next = self
             .recurring
             .next_job(job, self.clock.now())
-            .map_err(|_| JobError::permanent("invalid next audit maintenance slot"))?;
+            .map_err(|_| JobError::permanent("invalid_next_slot"))?;
         self.store
             .enqueue(next)
             .await
-            .map_err(|_| JobError::retryable("could not enqueue next audit maintenance"))?;
+            .map_err(|_| JobError::retryable("next_slot_not_enqueued"))?;
         Ok(())
     }
 }

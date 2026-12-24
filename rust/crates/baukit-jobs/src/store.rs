@@ -16,6 +16,7 @@ use crate::{
 mod answers;
 mod claim;
 mod enqueue;
+mod failures;
 mod lease;
 mod listener;
 mod maintenance;
@@ -29,6 +30,7 @@ mod validation;
 use answers::Answers;
 use claim::{ClaimRequest, claim_on};
 use enqueue::{enqueue_deduplicated_on, enqueue_on};
+use failures::{FailedJob, ended_job_columns};
 pub use listener::{JOB_ENQUEUED_CHANNEL, spawn_enqueue_listener};
 pub use maintenance::FINISHED_JOB_RETENTION;
 #[cfg(feature = "test-support")]
@@ -612,7 +614,7 @@ impl JobStore for PostgresJobStore {
                 max_per_key,
             };
             answers.prepare(&tracer).await?;
-            answers
+            let (claimed, failed) = answers
                 .of(async |connection| {
                     let outcome = claim_on(&mut *connection, &request).await?;
                     tracer
@@ -623,9 +625,12 @@ impl JobStore for PostgresJobStore {
                             .claim(&mut *connection, job, *seq, &worker_id, now)
                             .await?;
                     }
-                    Ok(outcome.claimed.map(|(job, _)| job))
+                    let failed = FailedJob::all_of(&outcome.swept)?;
+                    Ok((outcome.claimed.map(|(job, _)| job), failed))
                 })
-                .await
+                .await?;
+            failed.iter().for_each(FailedJob::log);
+            Ok(claimed)
         })
     }
 
@@ -710,13 +715,14 @@ impl JobStore for PostgresJobStore {
 
     async fn request_cancellation(&self, job_id: Uuid, now: Timestamp) -> Result<bool, StoreError> {
         self.answers.prepare(&self.tracer).await?;
-        self.answers
+        let (requested, failed) = self
+            .answers
             .of(async |connection| {
                 let rows = sqlx::query(concat!(
                     "UPDATE job_outbox SET ",
                     cancellation_assignments!(),
                     " WHERE id = $2 AND status IN ('pending', 'running') RETURNING ",
-                    lease_state_columns!()
+                    ended_job_columns!()
                 ))
                 .bind(now.to_sqlx())
                 .bind(job_id)
@@ -724,15 +730,18 @@ impl JobStore for PostgresJobStore {
                 .await
                 .map_err(StoreError::database)?;
                 self.tracer.cancel_requests(&mut *connection, &rows).await?;
-                Ok(rows.len() == 1)
+                Ok((rows.len() == 1, FailedJob::all_of(&rows)?))
             })
-            .await
+            .await?;
+        failed.iter().for_each(FailedJob::log);
+        Ok(requested)
     }
 
     async fn cancel<'a>(&'a self, lease: &'a JobLease, now: Timestamp) -> Result<bool, StoreError> {
         validate_worker_id(&lease.worker_id)?;
         self.answers.prepare(&self.tracer).await?;
-        self.answers
+        let (cancelled, failed) = self
+            .answers
             .of(async |connection| {
                 let row = finish_on(
                     &mut *connection,
@@ -745,9 +754,11 @@ impl JobStore for PostgresJobStore {
                 self.tracer
                     .lease_write(&mut *connection, LeaseWrite::Cancel, lease, row.as_ref())
                     .await?;
-                Ok(row.is_some())
+                Ok((row.is_some(), FailedJob::all_of(row.as_slice())?))
             })
-            .await
+            .await?;
+        failed.iter().for_each(FailedJob::log);
+        Ok(cancelled)
     }
 
     async fn heartbeat<'a>(

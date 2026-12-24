@@ -153,6 +153,17 @@ Each deferral increments `worker_job_deferrals_total{job_kind}`. Terminal jobs k
 and expose `failure_reason` as `permanent` or `attempts_exhausted` alongside
 the bounded diagnostic `last_error`.
 
+The runner logs WARN `job failed` when a job fails for good, and INFO
+`job attempt failed, the job runs again` for each retry. Both have `job_kind`,
+`job_id`, `job_attempt`, `job_max_attempts` and `error_code`, and a retry has
+`retry_in_ms`. Use a code such as `provider_unavailable` as the message of a
+`JobError`: `error_code` is the message when it is lower-case snake case of at
+most 48 characters, and `unclassified` otherwise. The text of an unclassified
+error is only in `last_error`, because it can hold personal data. A job whose
+last lease expired gets the same WARN from the next claim, with `lease_expired`.
+[The jobs guide](https://github.com/PatrickKoss/baukit/blob/main/docs/guide/jobs.md#write-the-handler)
+lists the runner's own codes.
+
 ## Deduplicate against active jobs
 
 Use `PostgresJobStore::enqueue_deduplicated(job, dedupe_key)` when only one
@@ -401,14 +412,14 @@ if !store
     .check_lease_held_without_lock(&mut transaction, cancellation.lease(), clock.now())
     .await?
 {
-    return Err(JobError::retryable("job lease lost"));
+    return Err(JobError::retryable("job_lease_lost"));
 }
 write_result(&mut transaction).await?;
 if !store
     .complete_lease_in_transaction(&mut transaction, cancellation.lease(), clock.now())
     .await?
 {
-    return Err(JobError::retryable("job lease lost"));
+    return Err(JobError::retryable("job_lease_lost"));
 }
 transaction.commit().await?;
 cancellation.mark_completed_in_transaction();

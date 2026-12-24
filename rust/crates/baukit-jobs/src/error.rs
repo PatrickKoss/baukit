@@ -115,6 +115,10 @@ pub fn database_error_without_values(error: &sqlx::Error) -> String {
 }
 
 /// An error returned by product job handling.
+///
+/// Its message goes to `last_error`. Use a code such as `provider_unavailable`: the runner logs a
+/// message in lower-case snake case of at most 48 characters as `error_code`, and `unclassified` for
+/// every other text, which can hold personal data.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct JobError {

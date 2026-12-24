@@ -462,7 +462,7 @@ async fn execution_failure_rolls_back_every_subject_and_exhaustion_has_no_receip
     assert_eq!(attempts, 2);
     assert_eq!(status, "failed");
     assert_eq!(payload, json!({"operationId":operation.operation_id}));
-    assert_eq!(error.as_deref(), Some("data subject execution unavailable"));
+    assert_eq!(error.as_deref(), Some("execution_unavailable"));
     assert_eq!(f.product.resolves.load(Ordering::SeqCst), 1);
     assert_eq!(f.product.erases.load(Ordering::SeqCst), 4);
     let (status, replay) = f

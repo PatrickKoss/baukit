@@ -49,7 +49,7 @@ impl<H: JobHandler> JobHandler for OutboundJob<H> {
         self.client
             .execute(EgressRequest::post(self.url.clone()))
             .await
-            .map_err(|_| JobError::retryable("the outbound conformance call failed"))?;
+            .map_err(|_| JobError::retryable("outbound_call_failed"))?;
         self.inner.handle(job, cancellation).await
     }
 }

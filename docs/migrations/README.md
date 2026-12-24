@@ -846,6 +846,20 @@ After the bump, run the steps that release branches often miss before you start 
       with their tests and `web/src/delete-profile-route.tsx`. Pass the profile whose local data is open.
     - In `authenticated-api.ts`, type `clearSession` of `AuthTokenClient` with `ClearSessionOptions` from
       `@baukit/api-runtime`, and remove your own `ErasedProfile`.
+71. Workers: a failed job writes a log line with `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and
+    `error_code`. It is a WARN `job failed` when the job fails for good and an INFO `job attempt failed, the job runs
+    again` for a retry. Before, the error was only in `last_error`.
+    - `error_code` is the message of the `JobError` only when it is lower-case snake case of at most 48 characters.
+      Otherwise the line says `unclassified`. Search your handlers for `JobError::` and give each error a code such
+      as `provider_unavailable`. Replace `error.to_string()` too, because it can hold personal data.
+    - Remove log lines of your own that repeat the failure of an attempt.
+    - `last_error` of the jobs in baukit is a code now, for example `job_timed_out` in place of `job timed out` and
+      `lease_expired` in place of `worker lease expired after final attempt`. `egress_job_error` writes `circuit_open`
+      without `outbound call failed: ` in front. Change the queries, alerts and tests that compare these texts. The
+      changelogs of `baukit-jobs`, `-audit`, `-ops`, `-erasure` and `-data-subject` name the changes. Rows from before
+      the upgrade keep their text.
+    - An alert or a saved search on `Suite job failed` finds nothing any more. Search for `job failed` with the
+      `job_kind` of the suite jobs.
 72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
     host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`, `scripts/gate.py`,
     `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.

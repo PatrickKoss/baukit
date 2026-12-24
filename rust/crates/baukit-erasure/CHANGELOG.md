@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `last_error` of the identity deletion job is a code, such as `identity_deletion_rejected` or `identity_provider_mismatch`, and the job runner logs it. The text of a cancelled job comes from the migration and stays as it is, so the log has `unclassified` for it.
+
 ### Added
 
 - `try_begin_fenced_write_or(fallback)` begins a fenced write like `try_begin_fenced_write`, and uses the fence `fallback` outside `with_write_fence`.
