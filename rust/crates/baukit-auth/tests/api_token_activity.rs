@@ -1,14 +1,14 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, ops::RangeInclusive, sync::Arc};
 
 use baukit_auth::{
     ApiToken, ApiTokenRecord, ApiTokenService, ApiTokenStore, ApiTokenStoreError, StoredApiToken,
     hash_api_token,
 };
 use jiff::{SignedDuration, Timestamp};
-use proptest::prelude::*;
 use uuid::Uuid;
 
 const SECRET: &str = "bk_0123456789abcdefghijABCDEFGHIJ01";
+const OFFSETS: RangeInclusive<i64> = -5..=5;
 
 struct OneToken(StoredApiToken);
 
@@ -53,24 +53,36 @@ fn token(created: Timestamp, expires_in: Option<i64>, revoked_in: Option<i64>) -
     }
 }
 
-proptest! {
-    /// P-06: `ApiToken::is_active_at` agrees with `ApiTokenService::verify_at`.
-    /// Guards: baukit_auth::api_token::ApiToken::is_active_at
-    /// Mutant: crates/baukit-auth/src/api_token.rs: `expires_at > now` -> `expires_at >= now`
-    #[test]
-    fn is_active_at_matches_verify_at(
-        expires_in in proptest::option::of(-5_i64..5),
-        revoked_in in proptest::option::of(-5_i64..5),
-        now_offset in -5_i64..5,
-    ) {
-        let created = Timestamp::from_second(1_800_000_000).expect("timestamp");
-        let token = token(created, expires_in, revoked_in);
-        let now = created + SignedDuration::from_secs(now_offset);
-        let store = OneToken(StoredApiToken { token: token.clone(), secret_hash: hash_api_token(SECRET) });
-        let service = ApiTokenService::new(Arc::new(store));
-        let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
-        let verified = runtime.block_on(service.verify_at(SECRET, now));
-        prop_assert_eq!(token.is_active_at(now), verified.is_ok(), "{:?}", verified.err());
+/// Seconds around the creation time, and no time at all.
+fn optional_offsets() -> impl Iterator<Item = Option<i64>> {
+    std::iter::once(None).chain(OFFSETS.map(Some))
+}
+
+/// P-06: `ApiToken::is_active_at` agrees with `ApiTokenService::verify_at` for every expiry,
+/// revocation and current time within 5 seconds of the creation.
+/// Guards: baukit_auth::api_token::ApiToken::is_active_at
+/// Mutant: crates/baukit-auth/src/api_token.rs: `expires_at > now` -> `expires_at >= now`
+#[tokio::test]
+async fn is_active_at_matches_verify_at() {
+    let created = Timestamp::from_second(1_800_000_000).expect("timestamp");
+    for expires_in in optional_offsets() {
+        for revoked_in in optional_offsets() {
+            let token = token(created, expires_in, revoked_in);
+            let service = ApiTokenService::new(Arc::new(OneToken(StoredApiToken {
+                token: token.clone(),
+                secret_hash: hash_api_token(SECRET),
+            })));
+            for now_offset in OFFSETS {
+                let now = created + SignedDuration::from_secs(now_offset);
+                let verified = service.verify_at(SECRET, now).await;
+                assert_eq!(
+                    token.is_active_at(now),
+                    verified.is_ok(),
+                    "expires {expires_in:?}, revoked {revoked_in:?}, now {now_offset}: {:?}",
+                    verified.err()
+                );
+            }
+        }
     }
 }
 
