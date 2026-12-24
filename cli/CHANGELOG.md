@@ -14,6 +14,21 @@
 - `baukit check data-inventory` fails when a synced table has a unique key without its owner. A synced table has the columns `revision`, `deleted_at` and `owner_id` or `user_id`. With both, `owner_id` is the owner. `[data-inventory.global-keys]` in `baukit-check.toml` accepts a table with a reason.
 - `baukit check maintenance` also covers synced tables whose owner column is `user_id`, so a product with such tables can get new findings. The rule now also finds the tables of a `TombstoneTable` list that a macro builds, or that takes the names from a field.
 - The auth template adds `0028_identity_erasure_subject_key_index.sql` and `0029_identity_erasure_subject_keys.sql`, and the backend adds `0031_app_role_grants.sql`, so new platform products get `backend/migrations/0032_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
+- `baukit check protocols` is new. It fails on a table with a lease or a claim, a web lock or a `BroadcastChannel` that has no entry with a model and a test in `models/protocols.toml`. `[protocols] max-without-model` limits the entries without a model and is 0 by default. A lease table can use the shared model `baukit:Lease`.
+- `baukit check overflow` is new. It fails when a Cargo workspace does not set `overflow-checks = true` for release builds.
+- `baukit check login-theme` is new. It works out the text colors of a Keycloak login theme in light and in dark and fails below a contrast of 4.5:1.
+- `baukit check test-programs` fails on a Rust file under `tests/` that no target compiles and on one under `src/` that no `mod` line reaches.
+- `baukit check proofs` requires `Guards:` and `Mutant:` lines in each TLA+ model of a product. It also reads `Actor:`, `Store:`, `Ghost:`, `Hide:`, `States:`, `Scenario:` and `Omits:` lines and fails on one that does not follow the grammar.
+- `baukit check observability` fails when a dashboard or an alert reads `_bucket` of a product histogram without buckets.
+- Breaking: `[patterns] adapter-crates` in `baukit-check.toml` is a table with a reason for each crate, no longer a list. `[docs] max-lines` above 400 needs `max-lines-reason`, and an unknown kind under `[suppressions.max]` is a config error. An entry that no finding needs fails, for example an adapter crate or an allowlist entry for a file without a limit.
+- `protocols`, `overflow` and `login-theme` take a level, excluded paths and waivers with a reason in `baukit-check.toml`. The summary counts them, and one that hides no finding fails. `docs/guide/check-settings.md` lists every setting.
+- The rules `ob-service-span` and `ob-adapter-span` accept a method with `skip_all` whose whole body is `baukit_trace::log_failure(async { .. }).await`.
+- Every pattern rule for Rust that skips test files now skips `tests_*.rs` and `*_tests.rs`.
+- Breaking: a trace line must have every key in the `state` of its event. Name a key that can be missing in `optional`. The operator `HasKeys` in `BaukitTrace.tla` says which lines need it. See `docs/migrations/trace-state-keys.md`.
+- `baukit models coverage DIR` names every model and trace event without a line in the traces that a test run wrote under `DIR`.
+- `baukit models verify` ends with one verdict each for event names, paired traces and golden traces. Before, it could print `model-traces: ok` when the paired traces failed.
+- `baukit models check` and `baukit models trace` accept a verdict of TLC only with the matching exit status. Before, a crash after that line passed.
+- `baukit generate dockerfile` writes the `docker/dockerfile` frontend with its digest, so BuildKit asks no registry for it once it has it.
 
 ## [0.51.4] - 2026-12-23
 
