@@ -180,7 +180,7 @@ class WebSessionStackTest(unittest.TestCase):
         )
         stack = override.split("  stack:\n", 1)[1]
         self.assertIn("    image: localhost/baukit-playwright-python:", stack)
-        self.assertIn("        FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:", stack)
+        self.assertIn("        FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:", stack)
         self.assertIn("COPY --from=docker.io/library/python:", stack)
 
     def test_binaries_follow_the_cargo_target_directory(self) -> None:

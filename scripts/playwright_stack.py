@@ -14,15 +14,15 @@ from pathlib import Path
 from process_runner import run_process
 
 PLAYWRIGHT_IMAGE = (
-    "mcr.microsoft.com/playwright:v1.66.0-noble"
-    "@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"
+    "mcr.microsoft.com/playwright:v1.66.1-noble"
+    "@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199"
 )
 PYTHON_IMAGE = (
     "docker.io/library/python:3.15.3-slim-bookworm"
     "@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017"
 )
 DOCKER_RETRY = ("bash", str(Path(__file__).resolve().with_name("docker-retry.sh")))
-STACK_IMAGE = "localhost/baukit-playwright-python:v1.66.0-34fd38488e43-3.15.3-d774b04182cb"
+STACK_IMAGE = "localhost/baukit-playwright-python:v1.66.1-6e51ecafc37c-3.15.3-d774b04182cb"
 
 
 def stack_image_yaml(indent: str = "    ") -> str:
