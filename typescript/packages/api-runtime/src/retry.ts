@@ -2,6 +2,7 @@ import { fullJitterBackoffMs } from './backoff.js';
 import { NetworkError } from './errors.js';
 import { IDEMPOTENCY_KEY_HEADER } from './headers.js';
 import type { RetryableMethod, RetryOptions } from './index.js';
+import { createUuid } from './request.js';
 
 export interface NormalizedRetryOptions {
   readonly maxRetries: number;
@@ -134,19 +135,19 @@ export function nextRetryDelayMs(
 
 export async function retryDelay(
   delayMs: number,
-  retry: NormalizedRetryOptions,
-  signal: AbortSignal,
-  requestId: string,
+  sleep: NormalizedRetryOptions['sleep'],
+  signal: AbortSignal | undefined,
+  requestId?: string,
 ): Promise<void> {
   try {
-    await retry.sleep(delayMs, signal);
+    await sleep(delayMs, signal ?? null);
   } catch (cause) {
-    throw new NetworkError('API request was aborted', requestId, cause, true);
+    throw abortedError(cause, requestId);
   }
   throwIfAborted(signal, requestId);
 }
 
-function abortableSleep(delayMs: number, signal: AbortSignal | null): Promise<void> {
+export function abortableSleep(delayMs: number, signal: AbortSignal | null): Promise<void> {
   if (signal === null) {
     return new Promise((resolve) => {
       globalThis.setTimeout(resolve, delayMs);
@@ -174,10 +175,17 @@ function abortReason(signal: AbortSignal): Error {
     : new Error('API request was aborted', { cause: signal.reason });
 }
 
-export function throwIfAborted(signal: AbortSignal, requestId: string): void {
-  if (signal.aborted) {
-    throw new NetworkError('API request was aborted', requestId, signal.reason, true);
-  }
+function abortedError(cause: unknown, requestId = createUuid()): NetworkError {
+  return new NetworkError('API request was aborted', requestId, cause, true);
+}
+
+/**
+ * Throws a `NetworkError` with `aborted` once the signal aborted. Use it instead of
+ * `signal.throwIfAborted()`, which React Native lacks. The signal of React Native has no `reason`
+ * either, so the error has no `cause` there.
+ */
+export function throwIfAborted(signal: AbortSignal | undefined, requestId?: string): void {
+  if (signal?.aborted === true) throw abortedError(signal.reason, requestId);
 }
 
 export function isAbortError(value: unknown): boolean {

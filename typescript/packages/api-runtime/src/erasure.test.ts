@@ -315,7 +315,7 @@ describe('profile erasure polling', () => {
     transport.enqueueJson(pending);
     const controller = new AbortController();
     const polling = client.poll(operationId, { signal: controller.signal });
-    const rejected = expect(polling).rejects.toMatchObject({ name: 'AbortError' });
+    const rejected = expect(polling).rejects.toMatchObject({ aborted: true });
     await vi.advanceTimersByTimeAsync(0);
     controller.abort();
     await rejected;
@@ -335,9 +335,38 @@ describe('profile erasure polling', () => {
       aborted: true,
     });
     await expect(client.poll(operationId, { signal: controller.signal })).rejects.toMatchObject({
-      name: 'AbortError',
+      aborted: true,
     });
     expect(transport.requests).toHaveLength(1);
+  });
+
+  it('is not ambiguous when it is aborted while the token is loading', async () => {
+    const transport = new MockFetch();
+    const persisted = storage();
+    const controller = new AbortController();
+    const runtime = createApiRuntime({
+      baseUrl: 'https://api.example.test',
+      environment: 'test',
+      fetch: transport.fetch,
+      retry: false,
+      tokenProvider: () => {
+        controller.abort();
+        return Promise.resolve('token');
+      },
+    });
+    const client = createProfileErasureClient({
+      fetch: runtime.fetch,
+      account: 'subject-a',
+      storage: persisted,
+      keyFactory: () => key,
+    });
+
+    await expect(client.erase(controller.signal)).rejects.toMatchObject({
+      name: 'NetworkError',
+      aborted: true,
+    });
+    expect(transport.requests).toHaveLength(0);
+    expect([...persisted.entries.values()].map((entry) => entry.key)).toEqual([key]);
   });
 
   it('keeps profile_erased during polling pending rather than guessing that the IdP finished', async () => {

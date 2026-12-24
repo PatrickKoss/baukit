@@ -292,8 +292,8 @@ export class SyncTransport {
         const error = new SyncNetworkError(
           `sync request timed out after ${String(this.requestTimeoutMs)} ms`,
         );
-        controller.abort(error);
         reject(error);
+        controller.abort(error);
       }, this.requestTimeoutMs);
     });
     try {

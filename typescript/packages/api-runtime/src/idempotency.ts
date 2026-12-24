@@ -94,7 +94,10 @@ export interface IdempotencyKeyStoreOptions {
   readonly ttlMs: number;
   /** Clock seam. Defaults to `Date.now`. */
   readonly now?: () => number;
-  /** Key factory. Defaults to `crypto.randomUUID`. */
+  /**
+   * Key factory. Defaults to `crypto.randomUUID`. Required on React Native, which has no global
+   * `crypto`: pass `randomUUID` from `expo-crypto`. Without it `keyFor` throws there.
+   */
   readonly keyFactory?: () => string;
   /** Key storage. Without it the store keeps keys in memory, and a reload clears them. */
   readonly storage?: IdempotencyKeyStorage;
@@ -196,6 +199,17 @@ function memoryStorage(): IdempotencyKeyStorage {
   };
 }
 
+/** Not `createUuid`: its fallback without `crypto` is too weak for a key that must be unique. */
+function defaultKeyFactory(): string {
+  const runtime: { readonly crypto?: Partial<Crypto> } = globalThis;
+  if (runtime.crypto?.randomUUID === undefined) {
+    throw new Error(
+      'An idempotency key needs crypto.randomUUID, which React Native lacks. Pass `keyFactory: randomUUID` from expo-crypto.',
+    );
+  }
+  return runtime.crypto.randomUUID();
+}
+
 /** Creates a key store. */
 export function createIdempotencyKeyStore(
   options: IdempotencyKeyStoreOptions,
@@ -204,7 +218,7 @@ export function createIdempotencyKeyStore(
     throw new Error('ttlMs must be a finite positive number');
   }
   const now = options.now ?? Date.now;
-  const keyFactory = options.keyFactory ?? (() => globalThis.crypto.randomUUID());
+  const keyFactory = options.keyFactory ?? defaultKeyFactory;
   const storage = options.storage ?? memoryStorage();
   const classifyProductError = options.classifyError ?? (() => undefined);
   const held = new Map<string, HeldKey>();

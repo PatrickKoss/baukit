@@ -68,7 +68,8 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 | `baukit/no-hidden-parameter-tab` | a `Tabs.Screen` with a parameter in its name and `href: null`, in mobile apps only |
 | `baukit/no-hook-result-prop` | a prop typed `ReturnType<typeof useX>` |
 | `baukit/no-local-type-guard` | a local copy of `isRecord` |
-| `baukit/no-missing-hermes-api` | a call to an API that Hermes lacks, such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`, without a test for it, in mobile apps only |
+| `baukit/no-missing-device-crypto` | the global `crypto` without a test for it, and `v4`, `v7` and other random functions of `uuid`, in mobile apps and in `deviceFiles` of a library |
+| `baukit/no-missing-hermes-api` | a call to an API that Hermes lacks, such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`, without a test for it, in mobile apps and in `deviceFiles` of a library |
 | `baukit/no-number-fallback` | `Number(x) \|\| y`, which replaces a 0 |
 | `baukit/no-partial-fake` | `as unknown as T` in tests |
 | `baukit/no-react-mock` | a test that mocks `react` |
