@@ -284,6 +284,58 @@ shouldDelete: (name) => name.startsWith('app-') && !CURRENT_CACHES.includes(name
 
 A cache that keeps its name keeps its old entries.
 
+## Files of the first visit
+
+An `activate` handler often calls `clients.claim()`, so that the worker takes over the pages that are
+already open. Chromium leaves out a page whose answer arrives after that call. On a slow first visit
+the page then has no controller until the next navigation, and no error says so. The files it loads
+bypass the worker and are not stored, so they can be missing offline.
+
+Let the page tell the worker which files it loaded. The worker stores the missing ones and claims the
+page again. Run this in the page on every load, after the registration:
+
+```js
+const { active } = await navigator.serviceWorker.ready;
+
+new PerformanceObserver((list) => {
+  const addresses = list.getEntries().map((entry) => entry.name);
+  active.postMessage({ type: 'loaded-files', addresses });
+}).observe({ type: 'resource', buffered: true });
+```
+
+`buffered: true` also reports the files from before the observer started. The worker accepts only
+build files of its own origin, because the list also has API reads and files of other origins:
+
+```js
+const isBuildFile = (address) => {
+  const url = new URL(address);
+  return url.origin === self.location.origin && url.pathname.startsWith('/assets/') && !url.search;
+};
+
+const storeBuildFile = async (cache, address) => {
+  if (await cache.match(address)) return;
+  const response = await fetch(address);
+  if (response.ok && !response.redirected) await cache.put(address, response);
+};
+
+const storeLoadedFiles = async (addresses) => {
+  const cache = await caches.open(STATIC_CACHE);
+  await Promise.allSettled(
+    addresses.filter(isBuildFile).map((address) => storeBuildFile(cache, address)),
+  );
+  await self.clients.claim();
+};
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'loaded-files') {
+    event.waitUntil(storeLoadedFiles(event.data.addresses));
+  }
+});
+```
+
+Replace `/assets/` with the folder of your build, such as `/_expo/static/`. `STATIC_CACHE` is the
+cache that `putCache` uses for `cache-first`.
+
 ## What this package does not do
 
 It does not register the service worker, precache an app shell, choose cache names, define routes,
