@@ -174,7 +174,7 @@ Each attempt has a timeout of `DEFAULT_REQUEST_TIMEOUT_MS` (30 s) in `api-runtim
 client timeouts: the browser-session refresh POST aborts after `REFRESH_TIMEOUT_MS` (10 s,
 `auth-web/src/browser-session-client.ts`) and the code exchange after `EXCHANGE_TIMEOUT_MS` (20 s, same
 file), so a hanging backend cannot hold the cross-tab lock, and
-`pwa-web` `networkFirst` serves the cached copy after `DEFAULT_NETWORK_TIMEOUT_MS` (4 s,
+`pwa-web` `networkFirst` serves the cached copy or `navigationTimeoutFallback` after `DEFAULT_NETWORK_TIMEOUT_MS` (4 s,
 `pwa-web/src/fetch-handler.ts`).
 
 ## Destinations

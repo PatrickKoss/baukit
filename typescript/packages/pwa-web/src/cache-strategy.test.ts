@@ -10,27 +10,26 @@ const APP_ORIGIN = 'https://app.example.com';
 const OPTIONS = { appOrigin: APP_ORIGIN };
 
 describe('decideCacheStrategy', () => {
-  it('treats non-GET methods as network-only', () => {
+  it('leaves non-GET methods to the browser', () => {
     for (const method of ['POST', 'put', 'DELETE', 'PATCH']) {
       expect(decideCacheStrategy({ url: `${APP_ORIGIN}/plans`, method }, OPTIONS)).toBe(
-        CACHE_STRATEGIES.networkOnly,
+        CACHE_STRATEGIES.browser,
       );
     }
   });
 
   it('defaults to GET when the method is omitted', () => {
-    expect(decideCacheStrategy({ url: `${APP_ORIGIN}/api/v1/me` }, OPTIONS)).toBe(
-      CACHE_STRATEGIES.networkFirst,
+    expect(decideCacheStrategy({ url: `${APP_ORIGIN}/icon.png` }, OPTIONS)).toBe(
+      CACHE_STRATEGIES.cacheFirst,
     );
   });
 
-  it('caches no API path by default beyond network-first', () => {
-    expect(decideCacheStrategy({ url: `${APP_ORIGIN}/api` }, OPTIONS)).toBe(
-      CACHE_STRATEGIES.networkFirst,
-    );
-    expect(decideCacheStrategy({ url: `${APP_ORIGIN}/api/v1/me` }, OPTIONS)).toBe(
-      CACHE_STRATEGIES.networkFirst,
-    );
+  it('leaves API reads to the browser by default', () => {
+    for (const path of ['/api', '/api/v1/me', '/api/v1/sync']) {
+      expect(decideCacheStrategy({ url: `${APP_ORIGIN}${path}` }, OPTIONS)).toBe(
+        CACHE_STRATEGIES.browser,
+      );
+    }
   });
 
   it('does not treat a path that merely shares a prefix as an API path', () => {
@@ -49,12 +48,14 @@ describe('decideCacheStrategy', () => {
     );
     expect(
       decideCacheStrategy({ url: `${APP_ORIGIN}/api/v1/sync/push`, method: 'POST' }, options),
-    ).toBe(CACHE_STRATEGIES.networkOnly);
+    ).toBe(CACHE_STRATEGIES.browser);
   });
 
-  it('keeps browser session routes network-only on any origin, whatever the options say', () => {
+  it('keeps browser session routes network-only on every origin it answers, whatever the options say', () => {
     const options = {
       appOrigin: APP_ORIGIN,
+      cachedOrigins: ['https://api.example.com'],
+      storedPaths: ['/auth/session', '/auth/session/refresh'],
       apiPathPrefixes: ['/auth'],
       apiStrategy: CACHE_STRATEGIES.cacheFirst,
       defaultStrategy: CACHE_STRATEGIES.cacheFirst,
@@ -81,12 +82,6 @@ describe('decideCacheStrategy', () => {
     ).toBe(CACHE_STRATEGIES.cacheFirst);
   });
 
-  it('leaves the sync path unconfigured by default', () => {
-    expect(decideCacheStrategy({ url: `${APP_ORIGIN}/api/v1/sync` }, OPTIONS)).toBe(
-      CACHE_STRATEGIES.networkFirst,
-    );
-  });
-
   it('accepts a trailing slash on a configured prefix', () => {
     const options = { appOrigin: APP_ORIGIN, neverCachedPathPrefixes: ['/api/v1/sync/'] };
     expect(decideCacheStrategy({ url: `${APP_ORIGIN}/api/v1/sync` }, options)).toBe(
@@ -97,19 +92,14 @@ describe('decideCacheStrategy', () => {
   it('ignores an empty prefix entry', () => {
     const options = { appOrigin: APP_ORIGIN, neverCachedPathPrefixes: [''] };
     expect(decideCacheStrategy({ url: `${APP_ORIGIN}/plans` }, options)).toBe(
-      CACHE_STRATEGIES.networkFirst,
+      CACHE_STRATEGIES.browser,
     );
   });
 
-  it('uses network-first for navigations even when the path looks static', () => {
-    expect(
-      decideCacheStrategy({ url: `${APP_ORIGIN}/report.json`, mode: 'navigate' }, OPTIONS),
-    ).toBe(CACHE_STRATEGIES.networkFirst);
-  });
-
-  it('keeps navigation classification network-first when a fallback is configured', () => {
-    const options = { appOrigin: APP_ORIGIN, navigationFallback: '/index.html' };
-    expect(decideCacheStrategy({ url: `${APP_ORIGIN}/plans`, mode: 'navigate' }, options)).toBe(
+  it('answers a navigation only when there is a fallback', () => {
+    const request = { url: `${APP_ORIGIN}/report.json`, mode: 'navigate' };
+    expect(decideCacheStrategy(request, OPTIONS)).toBe(CACHE_STRATEGIES.browser);
+    expect(decideCacheStrategy(request, { ...OPTIONS, navigationFallback: '/index.html' })).toBe(
       CACHE_STRATEGIES.networkFirst,
     );
   });
@@ -139,13 +129,13 @@ describe('decideCacheStrategy', () => {
 
   it('does not read an extension out of a directory segment or a dotfile', () => {
     expect(decideCacheStrategy({ url: `${APP_ORIGIN}/v1.2/plans` }, OPTIONS)).toBe(
-      CACHE_STRATEGIES.networkFirst,
+      CACHE_STRATEGIES.browser,
     );
     expect(decideCacheStrategy({ url: `${APP_ORIGIN}/.png` }, OPTIONS)).toBe(
-      CACHE_STRATEGIES.networkFirst,
+      CACHE_STRATEGIES.browser,
     );
     expect(decideCacheStrategy({ url: `${APP_ORIGIN}/plans` }, OPTIONS)).toBe(
-      CACHE_STRATEGIES.networkFirst,
+      CACHE_STRATEGIES.browser,
     );
   });
 
@@ -156,13 +146,18 @@ describe('decideCacheStrategy', () => {
     );
   });
 
-  it('keeps cross-origin static assets on the default strategy', () => {
+  it('treats another origin like the app only when it is named', () => {
+    const logo = { url: 'https://cdn.example.com/logo.png', destination: 'image' };
+    expect(decideCacheStrategy(logo, OPTIONS)).toBe(CACHE_STRATEGIES.browser);
     expect(
-      decideCacheStrategy(
-        { url: 'https://cdn.example.com/logo.png', destination: 'image' },
-        OPTIONS,
-      ),
-    ).toBe(CACHE_STRATEGIES.networkFirst);
+      decideCacheStrategy(logo, { ...OPTIONS, cachedOrigins: ['https://cdn.example.com'] }),
+    ).toBe(CACHE_STRATEGIES.cacheFirst);
+  });
+
+  it('accepts an app origin with a trailing slash', () => {
+    expect(
+      decideCacheStrategy({ url: `${APP_ORIGIN}/icon.png` }, { appOrigin: `${APP_ORIGIN}/` }),
+    ).toBe(CACHE_STRATEGIES.cacheFirst);
   });
 
   it('resolves a relative URL against the app origin', () => {
@@ -201,6 +196,7 @@ describe('createCacheStrategyDecider', () => {
   it('binds options once and classifies many requests', () => {
     const decide = createCacheStrategyDecider({
       appOrigin: APP_ORIGIN,
+      navigationFallback: '/index.html',
       neverCachedPathPrefixes: ['/api/v1/sync'],
     });
 

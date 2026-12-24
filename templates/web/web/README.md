@@ -42,8 +42,8 @@ The generated manifest keeps `capabilities.pwa = false`. To add a PWA, first add
 `public/baukit-pwa-worker.js`. It does not generate `sw.js`, registration code, a manifest, icons,
 routes, cache names, offline copy, or identity partition keys.
 
-Load the copied artifact with `importScripts('/baukit-pwa-worker.js')` in a product-owned `sw.js`, and register `globalThis.BaukitPwa.createFetchListener({...})` as its `fetch` listener. The listener answers GET requests and leaves every other method to the browser, so a CSP report keeps its content type. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
-The worker must never cache `/runtime-config.json`, so add `'/runtime-config.json'` to the `neverCachedPathPrefixes` cache strategy option.
+Load the copied artifact with `importScripts('/baukit-pwa-worker.js')` in a product-owned `sw.js`, and register `globalThis.BaukitPwa.createFetchListener({...})` as its `fetch` listener. The listener answers navigations, static files and the paths you list, and leaves every other request to the browser, so a CSP report keeps its content type. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
+To start offline, the app needs `/runtime-config.json`. nginx serves it with `no-store`, so name it with `storedPaths: ['/runtime-config.json']`. The worker then asks the network first and stores the last answer. It stores no other answer with `no-store` or `private`, and no page under its own address, because the address can hold a sign-in or invitation code. Set `navigationFallback` and `navigationTimeoutFallback` to the start page, which then opens without network and on a slow one, and store that page in the `install` handler.
 Run `pnpm build:sw:check` in CI to reject a missing or stale copy. When PWA support remains disabled,
 the check verifies that no copied artifact is present.
 

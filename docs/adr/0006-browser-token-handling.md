@@ -74,7 +74,7 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   that started no sign-in is never redeemed. "Create account" first asks the IdP with `prompt=none` whether the
   browser is signed in there, and a code in that answer is never redeemed either. No other sign-in sends
   `prompt=none` as its first request. `@baukit/pwa-web` never caches
-  `/auth/session/`.
+  `/auth/session/`, and it stores no page under its own address, which can hold the code of a sign-in return.
 - `SecurityHeadersLayer` in `baukit-http` sets `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, a
   `default-src 'none'` CSP on API responses, and `no-store` on responses to requests with
   `Authorization`. `@baukit/csp` builds the web CSP the templates serve. Scripts never get
