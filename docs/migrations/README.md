@@ -184,7 +184,8 @@ After the bump, run the steps that release branches often miss before you start 
     - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
       code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
       `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
-      `'/reports': ['reportId']`. This is about the web build only. The native app keeps the whole query.
+      `'/reports': ['reportId']`. This is about the web build only. The native app
+      keeps the whole query while it runs. If Android ends it during the sign-in, the link opens without its query.
     - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret.
       Mark a route whose path holds a secret as `'memory'` in `ROUTE_STORAGE`, see step 44.
     - The address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
@@ -480,6 +481,7 @@ After the bump, run the steps that release branches often miss before you start 
       ID, `'memory'` when the path holds a secret, such as `/invite/[token]`. A `memory` route opens after the sign-in
       while the native app runs. After Android ended the process, and in the web build after the page load of the
       sign-in, the start screen opens and the person taps the link again.
+    - The device keeps a `'stored'` route for 30 minutes and without its query, because a query can hold a one-time code.
     - If you call `createRouteGuard` with `keepQuery` yourself, in the web app too, pass `storage` as soon as the list
       has a route with a placeholder.
     - Every page at the root with parameters now closes when its account ends, except `delete-profile`. If a page offers
