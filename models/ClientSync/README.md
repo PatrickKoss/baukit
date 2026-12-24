@@ -16,12 +16,15 @@ storage, so the product's own code is what a trace checks.
 | `Settle` | `local.applySubmittedBatchOutcome` |
 | `Fetch`, `ApplyPage` | `server.servePull`, then `local.applyPullPage`. The device can apply the same page twice |
 | `Rollback` | a local transaction that failed |
-| `Reset` | `fullResync.reset` |
+| `Reset`, `ResetSafe` | `fullResync.reset`, and `fullResync.isResetSafe`, the hook with which a product defers a reset |
 | `ServerWrite` | `server.seed`, and for one device also an accepted push of the other one |
 | `PurgeTombstone` | `fullResync.purgeTombstones` |
 
 While an edit is pending, only a newer row of the server replaces the row on the screen. Without a pending
 edit a row with the same time wins as well, because the server refused the device's edit with that time.
+
+The clock of the device runs ahead of its own edits, because `HybridLogicalClock` never repeats a timestamp. It
+can be behind a row of another writer. The server then refuses the edit, and the refusal brings the row back.
 
 ## Invariants
 
@@ -30,16 +33,21 @@ edit a row with the same time wins as well, because the server refused the devic
 - `PendingShown`: the device never shows something older than an edit it still has to send.
 - `AcceptedStays`: an edit that the server accepted does not disappear from the screen.
 - `Converged`: with nothing to send and nothing to pull, the device shows the server's row.
+- `ResyncPossible`: a device with a cursor behind the purge and nothing to send may reset. The server refuses
+  its pulls, so without the reset it never gets another row.
 
 ## Configs
 
 | Config | Expect |
 |---|---|
-| `ClientSync.cfg` | pass |
+| `ClientSync.cfg` | pass, 37,103 distinct states |
 | `ClientSync_settle_by_row_current.cfg` | violation of `NoLostEdit`: an answer settles every edit of the row, also the one made after the push |
 | `ClientSync_unguarded_page_current.cfg` | violation of `AcceptedStays`: a page pulled before the push was accepted replaces the edit |
 | `ClientSync_unguarded_refusal_current.cfg` | violation of `AcceptedStays`: the row of a late refusal replaces a newer edit |
 | `ClientSync_skip_pending_current.cfg` | violation of `Converged`: see below |
+| `ClientSync_refusal_without_row_current.cfg` | violation of `Converged`: the device settles a refused edit, leaves the row of the server out and keeps showing its edit |
+| `ClientSync_newer_revision_only_current.cfg` | violation of `Converged`: the device takes the row of a refusal only at a newer revision than the one it pulled. An edit from a clock behind that row stays on the screen |
+| `ClientSync_refusal_blocks_reset_current.cfg` | violation of `ResyncPossible`: the hook defers the reset as long as a refused edit is on record, and that record stays |
 
 ## A device that skips every pulled row while an edit is pending
 
@@ -57,6 +65,7 @@ the answer to a push was lost" passes for both and fails when neither does it.
 - The server's tombstone is purged only when the device has no edit to send and no open request. A device
   that keeps an edit for longer than the tombstone retention can bring a deleted row back: the server no
   longer knows the newer deletion and takes the edit as a new row.
+- `ResyncPossible` looks at refused edits only. A hook that says no for another reason, for ever, is not modelled.
 - One row. Push order between rows is checked by the conformance cases.
 
 ## Trace validation
