@@ -20,9 +20,17 @@ mutants = load("mutants")
 def write_budget(root: Path, first_run: float, later: float) -> None:
     path = root / mutants.SETTINGS
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"[quality.mutants_budget_seconds]\nfirst_run = {first_run}\nlater = {later}\n")
+    path.write_text(
+        "[quality.mutants_budget_seconds]\n"
+        f"build = {BUILD_LIMIT_SECONDS}\nfirst_run = {first_run}\nlater = {later}\n"
+    )
 
 
+def without_a_shared_build() -> contextlib.AbstractContextManager[None]:
+    return contextlib.nullcontext()
+
+
+BUILD_LIMIT_SECONDS = 900
 KILL_SECONDS = 10
 
 
@@ -75,6 +83,7 @@ class RustDiffBudgetTest(unittest.TestCase):
                 lambda workspace, *_: [{"package": "demo"}] * self.counts[workspace],
             ),
             mock.patch.object(mutants, "run_cargo_mutants", self.fake_run),
+            mock.patch.object(mutants, "diff_build", without_a_shared_build),
             mock.patch.object(mutants, "survivors", lambda _: 0),
         ]
         for patch in patches:
@@ -149,9 +158,11 @@ class BudgetedStepTest(unittest.TestCase):
         self.tested: list[str] = []
         self.now = 0.0
         self.build_seconds = 0.0
+        self.build_limits: list[float] = []
         self.packages = [{"name": "demo", "features": {}}]
         self.caught_by_the_workspace: set[str] = set()
         self.workspace_seconds = 0.0
+        self.mutant_seconds = 0.0
         self.summaries = {"a": "CaughtMutant", "b": "CaughtMutant", "guarded": "CaughtMutant"}
         policy = mutants.survivor_policy()
         for target, name, value in (
@@ -160,6 +171,8 @@ class BudgetedStepTest(unittest.TestCase):
             (mutants, "rust_diff_file", lambda workspace, *_: Path(workspace)),
             (mutants, "listed_mutants", self.listed),
             (mutants, "run_cargo_mutants", self.run_cargo),
+            (mutants, "build_tests", self.build_tests),
+            (mutants, "diff_build", without_a_shared_build),
             (mutants, "cargo_metadata", lambda _: {"packages": self.packages}),
             (mutants, "run_turbo_mutate", self.run_turbo),
             (mutants, "survivors", lambda found: policy.main(["--root", str(self.root), *found])),
@@ -200,9 +213,13 @@ class BudgetedStepTest(unittest.TestCase):
         self.now = min(ends, deadline)
         return ends <= deadline
 
+    def build_tests(self, _shared: object, _batch: list, ends: float) -> int | None:
+        self.build_limits.append(ends - self.now)
+        return 0 if self.in_time(self.build_seconds, ends) else None
+
     def run_cargo(self, _database: object, run: mutants.CargoRun, deadline: float) -> int | None:
         whole_workspace = run.package is None
-        seconds = self.workspace_seconds if whole_workspace else self.build_seconds
+        seconds = self.workspace_seconds if whole_workspace else self.mutant_seconds
         if not self.in_time(seconds, deadline):
             return None
         outcomes = [{"scenario": "Baseline", "summary": "Success"}]
@@ -286,16 +303,22 @@ class BudgetedStepTest(unittest.TestCase):
 
     def test_the_second_run_in_a_row_without_a_mutant_fails(self) -> None:
         write_budget(self.root, 1, 0.5)
-        self.build_seconds = 1000
+        self.mutant_seconds = 1000
         for expected in (0, 1):
             status, output = self.step()
             self.assertEqual(status, expected, output)
             self.assertIn("testing for up to 1 s", output)
-            self.assertIn("0 mutants tested, build not finished after", output.splitlines()[-1])
+            self.assertIn("0 mutants tested, the first mutant did not finish in 1 s", output)
         self.assertIn("Run `make mutants-diff` once, or raise first_run", output)
-        self.build_seconds = 0
+        self.mutant_seconds = 0
         self.assertEqual(self.step()[0], 0)
         self.assertEqual(len(self.tested), 3)
+
+    def test_the_build_of_the_tests_takes_no_time_from_the_mutants(self) -> None:
+        self.build_seconds = BUILD_LIMIT_SECONDS
+        self.mutant_seconds = 30
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual((self.build_limits, self.tested), ([BUILD_LIMIT_SECONDS], ["guarded"]))
 
     def miss_in_their_package(self, *names: str) -> None:
         self.packages = [{"name": name, "features": {}} for name in ("demo", "caller")]

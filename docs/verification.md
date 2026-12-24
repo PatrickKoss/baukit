@@ -191,14 +191,22 @@ The gate steps `mutants` and `ts-mutants` run on every change in their workspace
    has no mutant of gets the mean of the others.
 3. An estimate within `later` of `[quality.mutants_budget_seconds]` in `scripts/ci-gate.toml` runs
    those mutants. A larger estimate runs nothing, prints `deferred to nightly` with the make target
-   that runs the diff by hand, and passes.
+   that runs the diff by hand, and the gate shows the step as `not tested`.
 
-Without the timing of a full run, the steps test changed lines until the budget is used up, build
-included: `first_run` until a run has tested a mutant, then `later`. Proof-guarded and `kernels/`
+Without the timing of a full run, the steps test changed lines until the budget is used up:
+`first_run` until a run has tested a mutant, then `later`. Proof-guarded and `kernels/`
 files go first. The run stores the timing it measured, prints how many are left, and keeps what it
 tested in `.ci-gate/mutants/progress.json`, so the next run continues with the rest. `ts-mutants`
 counts in files, because Stryker has no listing. A run that ends before the first mutant prints
-`0 mutants tested` as its last line and passes. The second such run in a row fails.
+`0 mutants tested` with the reason, and the gate shows it as `not tested`. The second such run in a
+row fails.
+
+`mutants` first builds the unmutated tests of the first package, for up to `build` seconds outside the
+budget. The next run goes on with a build that took longer. All checkouts on a host share this build,
+in `~/.cache/baukit/mutants/baukit`, under the size limit that
+[manifest.md](guide/manifest.md#qualitymutants_budget_seconds) describes. A gate that finds another
+one using it tests nothing, at once, and says so. `BAUKIT_MUTANTS_TARGET_DIR` and
+`BAUKIT_MUTANTS_USE_WORKSPACE_TARGET` keep the build in one checkout.
 
 The nightly jobs on main save their timing file to the Actions cache, and the pull request job
 restores the newest one, so hosted runs use the last nightly's timing. Before the first nightly

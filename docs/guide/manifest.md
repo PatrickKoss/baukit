@@ -211,13 +211,36 @@ The gate prints a warning over budget and never fails on it.
 
 | Key | Type | Default |
 | --- | --- | --- |
+| `build` | integer above 0 | `900` |
 | `first_run` | integer above 0 | `300` |
 | `later` | integer above 0 | `60` |
 
-The seconds the `mutants` step may use, build included. `first_run` applies until the step has tested
-a mutant, `later` after that. `later` is also the limit for the estimate from a nightly full run.
-The step skips the unmutated tests. When their time, stored by `make mutants-diff` or the nightly run,
-is at least `first_run`, the step passes with `deferred to nightly` until `first_run` is raised above it.
+The seconds the `mutants` step may use. It first builds the unmutated tests for up to `build` seconds.
+The next run goes on with a build that took longer. Then it tests mutants: for `first_run` seconds
+until a run has tested one, for `later` seconds after that. A later run that has tested none by then
+goes on for up to `first_run` seconds. `later` is also the limit for the estimate from a nightly full
+run. The step skips the unmutated tests.
+
+All checkouts of a product on a host share the build, in `~/.cache/baukit/mutants/<app>`, or below
+`$XDG_CACHE_HOME` when it is set. So a gate in a new worktree starts from the build of the last one.
+The folders of all products together take at most 20 GB. `BAUKIT_MUTANTS_CACHE_GB` in the environment
+sets another limit. A run that needs more empties the folders of the products that ran longest ago,
+but never one that a run uses. With `BAUKIT_MUTANTS_TARGET_DIR` or
+`BAUKIT_MUTANTS_USE_WORKSPACE_TARGET` the build stays in the directory these name.
+
+A run that tests no mutant is not a pass. The gate shows the step as `not tested`, repeats the reason
+in its last lines and stores no result. The reasons are:
+
+- The build or the first mutant did not finish in time. The second such run in a row fails. It names
+  what took the time and the command that helps. For the build that is `python3 scripts/mutants.py
+  build`, which has no limit.
+- Another gate of the product runs mutants on this host.
+- The disk has less space than the build needs.
+- No mutant of the run compiles.
+- The step left the mutants to the nightly run, because the estimate is over `later`, or because the
+  unmutated tests take at least `first_run` by the time that `make mutants-diff` or the nightly run
+  stored. Raise `first_run` above that time.
+
 `scripts/mutants.py` rejects an unknown key and a value below 1.
 
 ### `mutants_first` under `[quality]`

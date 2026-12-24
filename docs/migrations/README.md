@@ -641,6 +641,20 @@ After the bump, run the steps that release branches often miss before you start 
       ends, also after the provider answered with 429 or 400. The person now waits for that, because the key stays. Test
       the checkout once after the upgrade.
     - Search your outbox and queues for code that repeats a send after every error. It must not repeat this one.
+72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
+    host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`, `scripts/gate.py`,
+    `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.
+    - Run `python3 scripts/mutants.py build` once on each host that runs the gate. It builds the unmutated tests
+      without a time limit into `~/.cache/baukit/mutants/<app>`. Without it the first gates build for up to `build`
+      seconds of `[quality.mutants_budget_seconds]` each, until the build is done.
+    - A step that tests no mutant now shows as `not tested`, with the reason in the last lines of the gate. A script
+      of your own that reads step statuses from `timings.json` must not count it as a pass. `deferred to nightly` is
+      such a step too.
+    - If you set `first_run` high because the build was part of it, set it back to the time your slowest crate needs
+      for one mutant.
+    - The folders of all products on a host together take at most 20 GB. A host that runs the gates of many products
+      builds less often with a higher `BAUKIT_MUTANTS_CACHE_GB`.
+    - Delete `.mutants/target` and `.mutants/tree` in your checkouts. Only `make mutants` still uses them.
 
 ## Upgrading to 0.51.4
 
