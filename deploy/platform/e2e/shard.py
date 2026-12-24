@@ -24,6 +24,7 @@ SUITE_WEIGHTS_SECONDS: dict[str, int] = {
     "database-certificate": 151,
     "keycloak-client-assertion": 138,
     "database-rotation": 130,
+    "stop-sequence": 125,
     "traefik-route-budgets": 120,
     "tenant-policies": 109,
     "traefik-edge": 109,
@@ -48,7 +49,15 @@ FULL_PLATFORM_SUITES: frozenset[str] = frozenset({"smoke", "netpol"})
 PRUNABLE_COMPONENTS: dict[str, frozenset[str]] = {
     "falco": frozenset({"smoke", "netpol", "falco", "falco-audit", "alert-pipeline"}),
     "flagger": frozenset(
-        {"smoke", "netpol", "admission", "flux-tenancy", "canary-promote", "canary-rollback"}
+        {
+            "smoke",
+            "netpol",
+            "admission",
+            "flux-tenancy",
+            "canary-promote",
+            "canary-rollback",
+            "stop-sequence",
+        }
     ),
     "flagger-metrics": frozenset(
         {"smoke", "netpol", "admission", "flux-tenancy", "canary-promote", "canary-rollback"}
