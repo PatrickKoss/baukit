@@ -2347,7 +2347,7 @@ architecture: ; $(BAUKIT) architecture
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
 "npm:corepack" = "0.37.0"
-node = "26.14.0"
+node = "26.15.1"
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"

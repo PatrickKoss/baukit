@@ -2893,7 +2893,7 @@ baukit-telemetry.workspace = true
 snapshot-app-domain.workspace = true
 serde_json.workspace = true
 
-=== 2556 backend/crates/snapshot-app-worker/src/lib.rs
+=== 2542 backend/crates/snapshot-app-worker/src/lib.rs
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
 use baukit_ops::maintenance::{MAINTENANCE_JOB_TYPE, Maintenance, MaintenanceJob};
 use baukit_telemetry::tracing;
@@ -2964,13 +2964,13 @@ impl JobHandler for DemoJobHandler {
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
         if job.job_type != ITEM_CREATED_JOB_TYPE {
-            return Err(JobError::permanent("unsupported demo job type"));
+            return Err(JobError::permanent("unsupported_job_type"));
         }
         if cancellation.is_cancelled() {
-            return Err(JobError::retryable("demo job was cancelled"));
+            return Err(JobError::retryable("job_cancelled"));
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-            .map_err(|_| JobError::permanent("invalid item-created payload"))?;
+            .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
         tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
@@ -4381,7 +4381,7 @@ fn documented_template(document: &Value, path: &str, method: &str) -> Option<Str
         .map(|(_, template, _)| template.clone())
 }
 
-=== 2900 backend/tests/support/outbound_job.rs
+=== 2884 backend/tests/support/outbound_job.rs
 use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_egress::{AddressPolicy, EgressOptions, EgressRequest, GuardedClient};
@@ -4433,7 +4433,7 @@ impl<H: JobHandler> JobHandler for OutboundJob<H> {
         self.client
             .execute(EgressRequest::post(self.url.clone()))
             .await
-            .map_err(|_| JobError::retryable("the outbound conformance call failed"))?;
+            .map_err(|_| JobError::retryable("outbound_call_failed"))?;
         self.inner.handle(job, cancellation).await
     }
 }
@@ -4474,7 +4474,7 @@ pub async fn run_until_drained<H: JobHandler>(
     Ok(())
 }
 
-=== 2248 backend/tests/support/owner_scoping.rs
+=== 3269 backend/tests/support/owner_scoping.rs
 use std::error::Error;
 
 use uuid::Uuid;
@@ -4514,6 +4514,27 @@ pub async fn assert_items_are_owner_scoped(
     );
     assert_eq!(repository.list("first-owner").await?, vec![item.clone()]);
     assert_pulls_are_owner_scoped(repository, &item).await
+}
+
+/// Whether another owner holds an ID changes no answer: update, delete and create act as on an
+/// unused ID, and each owner keeps their own item.
+pub async fn assert_a_foreign_id_acts_like_an_unused_one(
+    repository: &impl ItemRepository,
+) -> Result<(), Box<dyn Error>> {
+    let (first, second) = ("shared-id-first", "shared-id-second");
+    let id = Uuid::now_v7();
+    let item = repository.create(Item::new(id, first, "first")?).await?;
+    for unknown in [id, Uuid::now_v7()] {
+        let update = Item::new(unknown, second, "second")?;
+        assert_eq!(repository.get(second, unknown).await?, None);
+        assert_eq!(repository.update(update.clone()).await?, None);
+        assert!(!repository.delete(second, unknown).await?);
+        assert_eq!(repository.create(update.clone()).await?, update);
+        assert_eq!(repository.get(second, unknown).await?, Some(update));
+    }
+    assert!(repository.delete(second, id).await?);
+    assert_eq!(repository.get(first, id).await?, Some(item));
+    Ok(())
 }
 
 /// A second owner's pull returns none of the first owner's changes, deletions included.
