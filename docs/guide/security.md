@@ -427,6 +427,7 @@ report it:
 | EntitlementReconcile | an event deletes the cached entitlement, so the row falls behind the event. Free answers raise the revision, so a purchase is refused, or a late paid answer replaces a newer free one. A read that ends after an erasure stores the row again |
 | CreditSpend | a retry under a shared key gets a released hold back, and a worker runs the job although the settle failed |
 | JwksFlight | a client that hangs up during the first key fetch blocks sign-in for a cooldown, and a new key is called unknown while its fetch runs. Two rejected fixes: a fetch in its own task alone, and a cooldown stamped at the end alone. Two more: a replaced fetch that still stores its older set, and a fetch lost with its runtime that starts a cooldown |
+| ProviderGrant | two renewals ask with the same refresh token, a renewal brings a removed connection back or replaces newer tokens, and a refused refresh token is sent again and again |
 | SuiteLink, SuiteInbox | no `_current` config, only the fixed design |
 
 Each model checks small constants, such as three tabs or two replicas. A model is an abstraction,
