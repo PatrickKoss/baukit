@@ -10,6 +10,7 @@
 @baukit/auth-web
 @baukit/csp
 @baukit/data-contracts
+@baukit/data-contracts-dexie
 @baukit/data-contracts-expo-sqlite
 @baukit/flags-core
 @baukit/integrations-client

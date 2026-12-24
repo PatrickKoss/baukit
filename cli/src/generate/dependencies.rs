@@ -49,6 +49,8 @@ const PREFERENCES_PACKAGE: &str = "@baukit/preferences-core";
 const TYPE_GUARDS_PACKAGE: &str = "@baukit/type-guards";
 /// Hooks that keep the failure of a load or an action.
 const ASYNC_PACKAGE: &str = "@baukit/async";
+/// Browser storage of a mobile app that is also the PWA. Expo SQLite and SecureStore stay native.
+const DEXIE_STORAGE_PACKAGE: &str = "@baukit/data-contracts-dexie";
 const MOBILE_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-native";
 
 /// Storage of a started suite connection, which the account deletion of each client clears.
@@ -117,7 +119,7 @@ impl BaukitPackages {
             }
         }
         if pwa && mobile && !web {
-            mobile_packages.push("@baukit/pwa-web");
+            mobile_packages.extend(["@baukit/pwa-web", DEXIE_STORAGE_PACKAGE]);
             if auth_enabled {
                 mobile_packages.extend(EXPECTED_WEB_AUTH_DEPENDENCIES);
             }

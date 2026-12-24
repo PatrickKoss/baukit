@@ -38,11 +38,9 @@ jest.mock('expo-secure-store', () => ({
   },
   deleteItemAsync: (key: string) => mockRemoveKey(key),
 }));
-jest.mock('expo-sqlite', () => ({
-  openDatabaseAsync: () => Promise.resolve({ closeAsync: mockCloseDatabase }),
-}));
 jest.mock('./record-store', () => ({
-  createAppPreferenceRecordStore: () => Promise.resolve({ delete: mockDeletePreference }),
+  openAppPreferenceStore: () =>
+    Promise.resolve({ records: { delete: mockDeletePreference }, close: mockCloseDatabase }),
 }));
 
 import { createDeleteProfileClient, deleteProfile } from './delete-profile';

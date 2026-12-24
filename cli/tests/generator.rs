@@ -5111,6 +5111,7 @@ fn mobile_pwa_host_generates_expo_web_export_configuration() -> anyhow::Result<(
             ("@expo/metro-runtime", "57.0.18"),
             ("react-dom", "19.2.3"),
             ("react-native-web", "0.21.2"),
+            ("dexie", "4.4.6"),
         ] {
             if mobile_hosts_pwa {
                 assert_eq!(package["dependencies"][dependency], version, "{name}");
@@ -5144,11 +5145,22 @@ fn mobile_pwa_host_generates_expo_web_export_configuration() -> anyhow::Result<(
         let config = fs::read_to_string(root.join("mobile/app.config.ts"))?;
         assert_eq!(config.contains("output: 'single'"), mobile_hosts_pwa);
         assert_eq!(config.contains("bundler: 'metro'"), mobile_hosts_pwa);
-        let metro = fs::read_to_string(root.join("mobile/metro.config.js"))?;
         assert_eq!(
-            metro.contains("config.resolver.assetExts.push('wasm')"),
-            mobile_hosts_pwa
+            package["dependencies"]["@baukit/data-contracts-dexie"].is_string(),
+            mobile_hosts_pwa,
+            "{name}"
         );
+        for (file, expected) in [
+            ("record-store.web.ts", mobile_hosts_pwa),
+            ("partition-storage.web.ts", mobile_hosts_pwa && auth),
+            ("device-storage.web.ts", mobile_hosts_pwa && auth),
+        ] {
+            assert_eq!(
+                root.join("mobile/src").join(file).exists(),
+                expected,
+                "{name}: {file}"
+            );
+        }
         let workflow: serde_yaml_ng::Value =
             serde_yaml_ng::from_str(&fs::read_to_string(root.join(".github/workflows/ci.yml"))?)?;
         let steps = workflow["jobs"]["mobile"]["steps"]

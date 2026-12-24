@@ -23,11 +23,9 @@ jest.mock('expo-router', () => ({
   ...jest.requireActual<typeof import('expo-router')>('expo-router'),
   useFocusEffect: () => undefined,
 }));
-jest.mock('expo-sqlite', () => ({
-  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
-}));
 jest.mock('./record-store', () => ({
-  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+  openAppPreferenceStore: () =>
+    Promise.resolve({ records: mockRecords, close: () => Promise.resolve() }),
 }));
 jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
 
