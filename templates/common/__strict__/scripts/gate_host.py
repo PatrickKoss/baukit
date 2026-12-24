@@ -1,9 +1,9 @@
 """Host pressure samples taken while a gate runs.
 
 `HostProbe` reads one sample from a `/proc` root: the 1-minute load against the cores of the
-machine, the runnable count, `MemAvailable`, PSI `some avg10` for cpu, memory and io where the kernel
-has `/proc/pressure`, and the five processes that used the most CPU since the last sample (or
-since the probe started).
+machine, the runnable count, `MemAvailable`, PSI `some avg10` for cpu, memory and io where the
+kernel has `/proc/pressure`, and the five processes that used the most CPU since the last sample
+(or since the probe started).
 `HostSampler` takes a sample every interval in a thread, appends it to a log, and answers which
 sample was worst while a step ran.
 """
