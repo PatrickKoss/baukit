@@ -863,6 +863,9 @@ After the bump, run the steps that release branches often miss before you start 
     - The folders of all products on a host together take at most 20 GB. A host that runs the gates of many products
       builds less often with a higher `BAUKIT_MUTANTS_CACHE_GB`.
     - Delete `.mutants/target` and `.mutants/tree` in your checkouts. Only `make mutants` still uses them.
+75. Web apps with the strict gate: an empty `quality.critical_paths` no longer passes unseen. The gate shows
+    `webkit-repeats` as `not tested` and repeats that in its last lines. Copy `scripts/quality-gate.sh`, and list the
+    specs of the paths your users need most, such as `critical_paths = ["e2e/tests/checkout.spec.ts"]`.
 
 ## Upgrading to 0.51.4
 

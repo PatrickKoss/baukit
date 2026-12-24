@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -116,13 +117,19 @@ class ScriptStopTest(runner_tests.StopSignalCase):
         self.sleeper("bin/cargo")
         self.sleeper("bin/corepack")
         (self.root / mutants.TYPESCRIPT).mkdir()
+        (self.root / mutants.SETTINGS).parent.mkdir()
+        shutil.copy(ROOT / mutants.SETTINGS, self.root / mutants.SETTINGS)
 
         def run_cargo() -> None:
             mutants.run_cargo_mutants(None, self.cargo_run())
 
         def run_unmutated() -> None:
             mutants.run_without_mutant(
-                self.cargo_run(), {}, time.monotonic() + SLEEP_SECONDS, SILENT_SLEEP
+                self.cargo_run(),
+                {},
+                time.monotonic() + SLEEP_SECONDS,
+                self.root / "out" / mutants.UNMUTATED_LOG,
+                SILENT_SLEEP,
             )
 
         def run_stryker() -> None:
