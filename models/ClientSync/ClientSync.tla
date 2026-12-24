@@ -2,9 +2,10 @@
 \* M-11: a device that edits a row offline, pushes the edit and pulls pages.
 \* Guards: typescript/packages/sync-client/src/conformance-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-convergence-cases.ts
+\* Guards: typescript/packages/sync-client/src/conformance-resync-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-trace.ts
 \* Mutant: models/ClientSync/ClientSync.tla: `PendingSkips == {Design = "skip_pending"}` -> `PendingSkips == BOOLEAN`
-\* Synced: 137528825912265d7f7d27b931a7bdbc9a9701d1
+\* Synced: 4c903a941a9896eeb116984191c22fc87afd1ba6
 (* One device and one row. Other writers change the row at the server. The
    device shows its own edit at once, keeps it in the outbox until an answer
    settles it, and pulls pages in between. Answers can be late, lost or
@@ -18,7 +19,8 @@ CONSTANTS
     Design      \* "fixed", or one of the designs that lost data
 
 ASSUME Design \in {"fixed", "settle_by_row", "unguarded_page",
-                   "unguarded_refusal", "skip_pending"}
+                   "unguarded_refusal", "skip_pending", "refusal_without_row",
+                   "newer_revision_only", "refusal_blocks_reset"}
 
 VARIABLES
     server,     \* the row at the server
@@ -30,7 +32,7 @@ VARIABLES
     made,       \* ids of all edits
     replaced,   \* ids of edits that a later edit replaced in the outbox
     refused,    \* ids with a rejection record on the device
-    answers,    \* push answers in flight: [ids, rejected, row]
+    answers,    \* push answers in flight: [ids, rejected, row, rev]
     page,       \* the pulled page in flight: [rev, row]
     cursor,     \* revision the device pulled up to
     floor       \* newest time of an edit that an answer accepted
@@ -73,8 +75,8 @@ Merge(old, row, pending, skip) ==
     ELSE IF row.time >= old.time THEN row ELSE old
 
 \* One transaction writes the row and the outbox entry. coalesce: the new edit
-\* replaces the pending ones. The clock normally runs ahead of every row the
-\* device saw; an edit behind it may or may not be shown.
+\* replaces the pending ones. The clock can be behind the row the device shows;
+\* such an edit may or may not be shown.
 Edit(id, time, value, coalesce, shown) ==
     LET new == [id |-> id, time |-> time, value |-> value] IN
     /\ id \notin made
@@ -108,11 +110,19 @@ Submit(edits, rowOnReplay) ==
     /\ rev' = IF won = {} THEN rev ELSE rev + 1
     /\ applied' = applied \cup Ids(won)
     /\ answers' = answers \cup
-           {[ids |-> Ids(edits), rejected |-> Ids((fresh \ won) \cup behind), row |-> server]}
+           {[ids |-> Ids(edits), rejected |-> Ids((fresh \ won) \cup behind), row |-> server,
+             rev |-> rev]}
     /\ UNCHANGED <<horizon, local, outbox, made, replaced, refused, page, cursor, floor>>
 
+\* The row the device shows after the refusals of an answer.
+AfterRefusal(answer, pending, skip) ==
+    CASE Design = "unguarded_refusal" -> answer.row
+      [] Design = "refusal_without_row" -> local
+      [] Design = "newer_revision_only" /\ answer.rev <= cursor -> local
+      [] OTHER -> Merge(local, answer.row, pending, skip)
+
 \* One transaction settles exactly the submitted edits, records refusals and
-\* merges the server's row.
+\* merges the server's row, also when the device already pulled its revision.
 Settle(answer, skip) ==
     LET settled == IF Design = "settle_by_row" THEN outbox
                    ELSE {e \in outbox : e.id \in answer.ids}
@@ -123,8 +133,7 @@ Settle(answer, skip) ==
     /\ outbox' = outbox \ settled
     /\ refused' = refused \cup answer.rejected
     /\ local' = IF answer.rejected = {} THEN local
-                ELSE IF Design = "unguarded_refusal" THEN answer.row
-                ELSE Merge(local, answer.row, outbox' # {}, skip)
+                ELSE AfterRefusal(answer, outbox' # {}, skip)
     /\ floor' = IF accepted = {} THEN floor ELSE Max(floor, Newest(accepted).time)
     /\ UNCHANGED <<server, rev, horizon, applied, made, replaced, page, cursor>>
 
@@ -158,9 +167,14 @@ Rollback ==
     /\ UNCHANGED <<server, rev, horizon, applied, local, outbox, made, replaced,
                    refused, answers, cursor, floor>>
 
+\* The answer of the product's safety hook, isResetSafe. A product may put a reset
+\* off, for example while the user types. That is a Reset that has not happened yet.
+ResetSafe == Design = "refusal_blocks_reset" => refused = {}
+
 \* The device starts a full resync. A row with a pending or refused edit stays.
 Reset ==
     LET kept == outbox # {} \/ refused # {} IN
+    /\ ResetSafe
     /\ local' = IF kept THEN local ELSE NoRow
     /\ floor' = IF kept THEN floor ELSE 0
     /\ cursor' = 0
@@ -177,9 +191,11 @@ PurgeTombstone ==
                    page, cursor, floor>>
 
 Next ==
+    \* A clock runs ahead of its own edits, but not of the rows of others.
     \/ /\ Cardinality(made) < MaxEdits
        /\ \E time \in 1..MaxTime, coalesce \in BOOLEAN :
-              /\ time > local.time
+              /\ time > floor
+              /\ \A e \in outbox : time > e.time
               /\ Edit(Cardinality(made) + 1, time, "device", coalesce, TRUE)
     \/ \E time \in 1..MaxTime : ServerWrite(time, "other")
     \/ /\ Cardinality(answers) < MaxAnswers
@@ -211,5 +227,9 @@ AcceptedStays == local.time >= floor
 
 \* With nothing to send and nothing to pull, the device shows the server's row.
 Converged == (outbox = {} /\ cursor = rev /\ server # NoRow) => local = server
+
+\* The server refuses every pull from here, so only a reset helps the device.
+\* With nothing to send, nothing else will ever change what the hook answers.
+ResyncPossible == (outbox = {} /\ answers = {} /\ cursor \in 1..horizon - 1) => ResetSafe
 
 =============================================================================
