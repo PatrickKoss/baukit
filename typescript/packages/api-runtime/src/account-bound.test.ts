@@ -20,6 +20,12 @@ describe('the fetch of a runtime', () => {
   });
 });
 
+const untyped: {
+  createApiClient(options: object): unknown;
+  createApiFetch(options: object): unknown;
+  createApiRuntime(options: object): unknown;
+} = { createApiClient, createApiFetch, createApiRuntime };
+
 describe('a hook that names an account', () => {
   const hook = () => undefined;
 
@@ -30,30 +36,28 @@ describe('a hook that names an account', () => {
   ] as const)('needs sessionSubject for %s', (name, hooks) => {
     const unbound = { ...options, ...hooks };
     const message = `${name} requires sessionSubject`;
-    // @ts-expect-error -- the hook could end the session of another account
-    expect(() => createApiFetch(unbound)).toThrow(message);
-    // @ts-expect-error -- the hook could end the session of another account
-    expect(() => createApiRuntime(unbound)).toThrow(message);
-    // @ts-expect-error -- the hook could end the session of another account
-    expect(() => createApiClient(unbound)).toThrow(message);
+    expect(() => untyped.createApiFetch(unbound)).toThrow(message);
+    expect(() => untyped.createApiRuntime(unbound)).toThrow(message);
+    expect(() => untyped.createApiClient(unbound)).toThrow(message);
 
     expect(() => createApiClient({ ...unbound, sessionSubject })).not.toThrow();
   });
 
   it('cannot lose its sessionSubject on the way through ApiRuntimeOptions', () => {
-    // @ts-expect-error -- the hook could end the session of another account
-    const erased: ApiRuntimeOptions = { ...options, onProfileErased: hook };
-    // @ts-expect-error -- without a subject no profile can be told from the current one
-    const other: ApiRuntimeOptions = { ...options, onOtherProfileErased: hook };
-    // @ts-expect-error -- the hook could end the session of another account
-    const exhausted: ApiRuntimeOptions = { ...options, onUnauthorizedExhausted: hook };
     const maybeBound: { sessionSubject?: () => string | undefined } = {};
-    // @ts-expect-error -- the subject can be missing
-    const sometimes: ApiRuntimeOptions = { ...options, ...maybeBound, onProfileErased: hook };
-    const passedOn: ApiRuntimeOptions = { ...options, sessionSubject, onProfileErased: hook };
+    const erased = { ...options, onProfileErased: hook };
+    const other = { ...options, onOtherProfileErased: hook };
+    const exhausted = { ...options, onUnauthorizedExhausted: hook };
+    const sometimes = { ...options, ...maybeBound, onProfileErased: hook };
+    const passedOn = { ...options, sessionSubject, onProfileErased: hook };
 
+    expectTypeOf(erased).not.toExtend<ApiRuntimeOptions>();
+    expectTypeOf(other).not.toExtend<ApiRuntimeOptions>();
+    expectTypeOf(exhausted).not.toExtend<ApiRuntimeOptions>();
+    expectTypeOf(sometimes).not.toExtend<ApiRuntimeOptions>();
+    expectTypeOf(passedOn).toExtend<ApiRuntimeOptions>();
     for (const broken of [erased, other, exhausted, sometimes]) {
-      expect(() => createApiFetch(broken)).toThrow('requires sessionSubject');
+      expect(() => untyped.createApiFetch(broken)).toThrow('requires sessionSubject');
     }
     expect(createApiFetch(passedOn)).toHaveProperty('accountBound', true);
   });

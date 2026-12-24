@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { BrowserSessionClient, type ErasedProfile, type SessionExpiredEvent } from './index.js';
 import type { Browser } from './test-support/browser-session.js';
@@ -58,8 +58,10 @@ describe('an erasure that ends the session of other tabs', () => {
   it('is a sign-out in other tabs when a caller without types leaves out the name', async () => {
     const { client, events } = await twoTabs();
 
-    // @ts-expect-error -- the types demand `erased`, and a caller in plain JavaScript can leave it out
-    client.clearSession({ reason: 'profile_erased' });
+    const options = { reason: 'profile_erased' as const };
+    expectTypeOf(options).not.toExtend<Parameters<typeof client.clearSession>[0]>();
+    const untyped: { clearSession(options: object): void } = client;
+    untyped.clearSession(options);
     await Promise.resolve();
 
     expect(client.hasSession()).toBe(false);

@@ -1,5 +1,5 @@
 import type { ClearSessionOptions } from '@baukit/api-runtime';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { ClerkNativeClient } from './clerk.js';
 import {
@@ -165,9 +165,10 @@ it.each([
     const expired = vi.fn();
     client.subscribeSessionExpired(expired);
 
-    // @ts-expect-error -- the types demand `erased`, and a caller in plain JavaScript can leave it out
-    const options: ClearSessionOptions = { reason: 'profile_erased' };
-    await client.clearSession(options);
+    const options = { reason: 'profile_erased' as const };
+    expectTypeOf(options).not.toExtend<ClearSessionOptions>();
+    const untyped: { clearSession(options: object): Promise<void> } = client;
+    await untyped.clearSession(options);
 
     expect(client.session()).toBeUndefined();
     expect(expired).toHaveBeenCalledExactlyOnceWith({

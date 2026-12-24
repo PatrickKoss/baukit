@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { OidcError } from './index.js';
 import { ClerkWebClient } from './clerk.js';
 import { WorkOsWebClient } from './workos.js';
@@ -214,8 +214,10 @@ describe.each([
     const expired = vi.fn();
     client.subscribeSessionExpired(expired);
 
-    // @ts-expect-error -- the types demand `erased`, and a caller in plain JavaScript can leave it out
-    client.clearSession({ reason: 'profile_erased' });
+    const options = { reason: 'profile_erased' as const };
+    expectTypeOf(options).not.toExtend<Parameters<typeof client.clearSession>[0]>();
+    const untyped: { clearSession(options: object): void } = client;
+    untyped.clearSession(options);
 
     expect(client.hasSession()).toBe(false);
     expect(expired).toHaveBeenCalledExactlyOnceWith({

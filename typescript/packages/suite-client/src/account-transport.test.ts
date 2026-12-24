@@ -1,5 +1,6 @@
 import {
   createApiFetch,
+  type AccountBoundApiRuntimeOptions,
   type AccountBoundFetch,
   type FetchImplementation,
 } from '@baukit/api-runtime';
@@ -19,7 +20,10 @@ type SuiteFetch = Parameters<typeof suiteFetchTransport>[0]['fetch'];
 /** Account b signs in after the client checked its account and before the request has its token. */
 async function approveDuringSwitch(
   createFetch: (
-    options: Parameters<typeof createApiFetch>[0] & { readonly sessionSubject: () => string },
+    options: Pick<
+      AccountBoundApiRuntimeOptions,
+      'baseUrl' | 'environment' | 'fetch' | 'tokenProvider' | 'sessionSubject'
+    >,
   ) => AccountBoundFetch,
 ) {
   let account = 'a';
