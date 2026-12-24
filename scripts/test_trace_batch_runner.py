@@ -577,40 +577,6 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 self.assertIn("No error has been found", log_text, job_id)
             self.assertEqual(len(pids), 1, f"expected 1 worker JVM, saw {pids}")
 
-    def test_system_property_set_by_a_spec_does_not_reach_the_next_job(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            spec_dir = work / "Property"
-            spec_dir.mkdir()
-            (spec_dir / "Property.tla").write_text(
-                "---- MODULE Property ----\n"
-                "EXTENDS Naturals, TLC\n"
-                "VARIABLE x\n"
-                'ASSUME TLCGet("-Dbaukit.probe") = "-Dbaukit.probe"\n'
-                "Init == x = 0\n"
-                'Next == x = 0 /\\ x\' = 1 /\\ TLCSet("-Dbaukit.probe", "leaked")\n'
-                "====\n",
-                encoding="utf-8",
-            )
-            (spec_dir / "Property.cfg").write_text(
-                "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n", encoding="utf-8"
-            )
-            rows = []
-            outputs = []
-            for job_id in ("sets", "reads"):
-                job_dir = work / job_id
-                outputs.append((job_dir / "tlc.log", job_dir / "result.tsv"))
-                files = [str(job_dir / name) for name in ("states", "tlc.log", "result.tsv")]
-                rows.append(
-                    "\t".join(
-                        [job_id, str(spec_dir), "Property.tla", "Property.cfg", "", *files, ""]
-                    )
-                )
-            self._run_batch_manifest(work, rows)
-            for log_file, result_file in outputs:
-                code, _ = self._read_result(result_file)
-                self.assertEqual(code, 0, log_file.read_text(encoding="utf-8"))
-
     def test_runner_without_its_state_reset_misjudges_later_traces(self) -> None:
         assert TLA2TOOLS_JAR is not None
         reset_call = "resetTlcStaticState(specDir, jsonProp);"

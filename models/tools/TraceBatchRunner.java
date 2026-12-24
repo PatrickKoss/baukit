@@ -12,7 +12,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -24,10 +23,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import tla2sany.semantic.SemanticNode;
 import tlc2.TLC;
 import tlc2.TLCGlobals;
 import tlc2.output.EC;
 import tlc2.output.MP;
+import tlc2.output.MPRecorder;
 import tlc2.tool.TLCState;
 import tlc2.util.IdThread;
 import tlc2.value.impl.ModelValue;
@@ -42,7 +43,6 @@ public final class TraceBatchRunner {
     private static final List<String> JVM_WARNINGS_TO_STDERR =
             List.of("-Xlog:disable", "-Xlog:all=warning:stderr");
     private static final String DONE_PREFIX = "DONE\t";
-    private static final Properties STARTUP_PROPERTIES = (Properties) System.getProperties().clone();
 
     private TraceBatchRunner() {}
 
@@ -634,7 +634,6 @@ public final class TraceBatchRunner {
             String[] tlcArgs = new String[] {
                 "-workers", "1",
                 "-cleanup",
-                "-noGenerateSpecTE",
                 "-metadir", metaDir,
                 "-config", cfgFile,
                 absSpec
@@ -669,9 +668,10 @@ public final class TraceBatchRunner {
     }
 
     private static void resetTlcStaticState(String specDir, String jsonProp) {
-        restoreSystemProperties();
         if (jsonProp != null && !jsonProp.isEmpty()) {
             System.setProperty("JSON", jsonProp);
+        } else {
+            System.clearProperty("JSON");
         }
 
         // Reset variable/defn slot indices without reinitializing internTbl, which
@@ -705,6 +705,8 @@ public final class TraceBatchRunner {
         ModelValue.init();
         TLCState.Empty = null;
         IdThread.resetCurrentState();
+        SemanticNode.setError(null);
+        MP.setRecorder(new MPRecorder());
 
         ToolIO.reset();
         ToolIO.setMode(ToolIO.SYSTEM);
@@ -712,18 +714,16 @@ public final class TraceBatchRunner {
         ToolIO.setUserDir(dirWithSep);
     }
 
-    private static void restoreSystemProperties() {
-        System.setProperties((Properties) STARTUP_PROPERTIES.clone());
-    }
-
     private static void releaseTlcReferences() {
-        restoreSystemProperties();
+        System.clearProperty("JSON");
         TLCGlobals.mainChecker = null;
         TLCGlobals.simulator = null;
         TLCGlobals.metaDir = null;
         ModelValue.init();
         TLCState.Empty = null;
         IdThread.resetCurrentState();
+        SemanticNode.setError(null);
+        MP.setRecorder(new MPRecorder());
         ToolIO.reset();
     }
 
