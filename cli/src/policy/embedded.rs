@@ -5,7 +5,6 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use include_dir::Dir;
 use regex::Regex;
 use serde_json::Value;
 

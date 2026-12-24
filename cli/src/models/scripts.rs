@@ -9,6 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use include_dir::Dir;
 use tempfile::TempDir;
 
 use crate::embedded::MODELS;
