@@ -405,6 +405,8 @@ migrations = 30
 "scripts/keycloak-browser.sh" = ["keycloak-browser"]
 "scripts/keycloak-second-tab.sh" = ["keycloak-browser"]
 "scripts/ts-browser.sh" = ["ts-browser"]
+"scripts/playwright-browsers.sh" = ["ts-browser", "fixtures"]
+"scripts/mobile-pwa-local-data.mjs" = ["fixtures"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
 "templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants", "openapi-breaking"]
 "scripts/openapi-breaking.sh" = ["openapi-breaking"]
