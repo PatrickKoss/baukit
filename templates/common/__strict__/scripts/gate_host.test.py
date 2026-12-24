@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import sys
 import tempfile
 import time
@@ -65,6 +66,13 @@ class ProbeTests(unittest.TestCase):
 
     def probe(self):
         return host.HostProbe(self.proc.root, cores=8, clock=self.clock, ticks_per_second=TICKS)
+
+    @unittest.skipUnless(hasattr(os, "sched_setaffinity"), "needs CPU affinity")
+    def test_a_gate_tied_to_one_core_compares_the_load_with_every_core_of_the_machine(self):
+        allowed = os.sched_getaffinity(0)
+        self.addCleanup(os.sched_setaffinity, 0, allowed)
+        os.sched_setaffinity(0, {min(allowed)})
+        self.assertEqual(host.HostProbe(self.proc.root).sample().cores, os.cpu_count())
 
     def test_sample_reads_load_memory_and_pressure(self):
         self.proc.write("pressure/cpu", "some avg10=12.50 avg60=0 avg300=0 total=1\n")

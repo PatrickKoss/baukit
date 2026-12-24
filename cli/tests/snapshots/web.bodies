@@ -1806,7 +1806,7 @@ jobs:
           key: ${{ secrets.PRODUCT_SETUP_KEY }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh scripts/install-corepack.sh
       - run: corepack pnpm --dir web install --frozen-lockfile
@@ -2406,7 +2406,7 @@ ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
 "npm:corepack" = "0.37.0"
-node = "26.14.0"
+node = "26.15.1"
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
@@ -3003,7 +3003,7 @@ reports/
 # Build from the repository root: docker build -f web/Dockerfile .
 # The image is the same in every environment; the BAUKIT_WEB_* variables set its origins at start.
 
-ARG NODE_IMAGE=node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
+ARG NODE_IMAGE=node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.11-alpine@sha256:49e1d0154e09907c0042c8ac6c48b760c3f1a36d0859bbe29be7738134d794b8
 # The build's working directory. A build against a local Baukit checkout passes the product's own
 # path, so the absolute file: paths in package.json and the relative ones in pnpm-lock.yaml name the
