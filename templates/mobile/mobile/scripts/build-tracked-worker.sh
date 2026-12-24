@@ -12,7 +12,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 tracked_tree() {
-  cp -p "$index" "$work/index"
+  if [ -e "$index" ]; then
+    cp -p "$index" "$work/index"
+  fi
   GIT_INDEX_FILE="$work/index" git -C "$root" add --update -- mobile
   GIT_INDEX_FILE="$work/index" git -C "$root" write-tree
 }

@@ -101,6 +101,11 @@ class WorkerStepCases:
         result = self.run_step(IGNORED_WORKER)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_repository_without_an_index_passes(self):
+        self.assertFalse((self.root / ".git/index").exists())
+        result = self.run_step(TRACKED_WORKER)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_a_failed_build_fails_the_step(self):
         self.write("bin/corepack", '#!/bin/sh\ncase "$*" in *build:sw) exit 7 ;; esac\n')
         self.commit()
