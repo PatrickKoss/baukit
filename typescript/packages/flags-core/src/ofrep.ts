@@ -36,35 +36,47 @@ export interface OfrepProvider {
   ): Promise<Readonly<Record<string, FlagValue>> | undefined>;
 }
 
+interface Answer {
+  readonly ok: boolean;
+  readonly body: unknown;
+}
+
 export function createOfrepProvider(options: OfrepProviderOptions): OfrepProvider {
   const fetcher = options.fetch;
   const base = options.baseUrl.endsWith('/') ? options.baseUrl : `${options.baseUrl}/`;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  async function post(path: string, context: EvaluationContext): Promise<Response | undefined> {
+  /** The time limit covers the body too. A timer, because React Native has no `AbortSignal.timeout`. */
+  async function post(path: string, context: EvaluationContext): Promise<Answer | undefined> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
     try {
-      return await fetcher(new URL(path, base), {
+      const response = await fetcher(new URL(path, base), {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...options.headers },
         body: JSON.stringify({ context }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: controller.signal,
         credentials: 'same-origin',
       });
+      return { ok: response.ok, body: await readJson(response) };
     } catch {
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
   return {
     async evaluate(key, fallback, context = {}) {
-      const response = await post(`${EVALUATE_PATH}/${encodeURIComponent(key)}`, context);
-      if (response === undefined) return failed(key, fallback, 'PROVIDER_NOT_READY');
-      return parseEvaluation(key, fallback, await readJson(response), response.ok);
+      const answer = await post(`${EVALUATE_PATH}/${encodeURIComponent(key)}`, context);
+      if (answer === undefined) return failed(key, fallback, 'PROVIDER_NOT_READY');
+      return parseEvaluation(key, fallback, answer.body, answer.ok);
     },
     async evaluateAll(context = {}) {
-      const response = await post(EVALUATE_PATH, context);
-      if (response?.ok !== true) return undefined;
-      return parseBulk(await readJson(response));
+      const answer = await post(EVALUATE_PATH, context);
+      return answer?.ok === true ? parseBulk(answer.body) : undefined;
     },
   };
 }

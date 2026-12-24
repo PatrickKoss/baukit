@@ -1,3 +1,5 @@
+import { webcrypto } from 'node:crypto';
+
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 {% if context.pwa and not context.web %}import { appearanceStateDecoration } from '@baukit/auth-native';
 {% endif %}import * as SecureStore from 'expo-secure-store';
@@ -97,7 +99,14 @@ interface BrowserHarness {
   href: string;
 }
 
-const overridden = ['window', 'fetch', 'indexedDB', 'caches', 'BroadcastChannel'] as const;
+const overridden = [
+  'window',
+  'crypto',
+  'fetch',
+  'indexedDB',
+  'caches',
+  'BroadcastChannel',
+] as const;
 const originals = new Map<string, PropertyDescriptor | undefined>();
 
 function define(name: string, value: unknown): void {
@@ -133,6 +142,7 @@ function installBrowser(): BrowserHarness {
       },
     },
   });
+  define('crypto', webcrypto);
   define('indexedDB', {
     open: (name: string) => {
       harness.databases.push(name);

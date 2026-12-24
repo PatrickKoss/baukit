@@ -10,12 +10,14 @@ from process_runner import run_process
 
 SCRIPT = Path(__file__).with_name("schemathesis-nightly.sh")
 FUZZING_FAILED = 1
+RUN_TIMEOUT_SECONDS = 60
 FAKE_DOCKER = f"""#!/bin/sh
 echo "$*" >> "$FAKE_DOCKER_CALLS"
 case "$*" in *" exec "*) exit {FUZZING_FAILED} ;; esac
 """
-FAKE_LOGIN = """#!/bin/sh
+FAKE_READINESS_AND_LOGIN = """#!/bin/sh
 cat > /dev/null
+until [ -s "${0%/*}/api.url" ]; do sleep 0.01; done
 echo token
 """
 RECORD_URL = """#!/bin/sh
@@ -72,7 +74,7 @@ class FuzzRunsTest(unittest.TestCase):
             configs = Path(directory) / "configs"
             write_programs(
                 {
-                    programs / "python3": FAKE_LOGIN,
+                    programs / "python3": FAKE_READINESS_AND_LOGIN,
                     programs / "st": FAKE_SCHEMATHESIS,
                     programs / "migrate": RECORD_URL,
                     programs / "api": RECORD_URL,
@@ -90,6 +92,7 @@ class FuzzRunsTest(unittest.TestCase):
                 env=environment,
                 capture_output=True,
                 text=True,
+                timeout=RUN_TIMEOUT_SECONDS,
             )
             address = "postgres:5432/platform_fixture"
             for binary, login in (("migrate", "app"), ("api", "platform_fixture_app")):

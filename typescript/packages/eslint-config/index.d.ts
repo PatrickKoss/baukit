@@ -44,7 +44,15 @@ export interface WebAppOptions extends AppOptions {
   readonly tanstackRouteFiles?: string[];
 }
 
+export interface LibraryOptions extends ProjectOptions {
+  /**
+   * TypeScript files of packages that a mobile app loads. They get the rules for code on a device,
+   * such as `baukit/no-missing-hermes-api`. Tests and `.web` files stay out.
+   */
+  readonly deviceFiles?: string[];
+}
+
 export declare function webApp(options: WebAppOptions): Linter.Config[];
 export declare function mobileApp(options: AppOptions): Linter.Config[];
 export declare function extension(options: ProjectOptions): Linter.Config[];
-export declare function library(options: ProjectOptions): Linter.Config[];
+export declare function library(options: LibraryOptions): Linter.Config[];

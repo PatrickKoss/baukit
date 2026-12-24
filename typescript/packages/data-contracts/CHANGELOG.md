@@ -16,6 +16,12 @@
 - `useSessionPersistence` takes the optional `client`, a sign-in client with `subscribeSessionExpired`. A `profile_erased` event with `erased` then deletes the data of that profile at once, also when the next session arrives before React renders the end.
 - The transaction contract suite in `@baukit/data-contracts/vitest` has seven new cases: writes that run at once, a context used after its transaction ended, calls from outside the callback, and calls on the store after a failed transaction.
 
+### Fixed
+
+- `recheckServerSubjectBeforeSyncAdoption` works with a `signal` on a phone. Before, it threw a `TypeError`, because React Native has no `signal.throwIfAborted`. An abort rejects with the `NetworkError` of `@baukit/api-runtime` with `aborted: true`, where the web had an `AbortError` before.
+- When the identity moves while `adopt` runs, the recheck rejects with `PersistenceIdentityMismatchError` also when the aborted request reports only an abort. The error of the request is its `cause`. Before, the caller on a phone saw the abort and did not close the local data.
+- The package now loads `@baukit/api-runtime` at run time, before only its types.
+
 ## 0.51.4
 
 ### Fixed

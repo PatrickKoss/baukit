@@ -116,7 +116,7 @@ def keycloak_theme_with_a_slow_start(sandbox: Sandbox) -> list[str]:
     starts = 'compose\\ *" up "*) '
     text = docker.read_text()
     assert starts in text
-    docker.write_text(text.replace(starts, f"{starts}echo $$ >> processes; /bin/sleep 2; "))
+    program(docker, text.replace(starts, f"{starts}echo $$ >> processes; /bin/sleep 2; "))
     return command
 
 

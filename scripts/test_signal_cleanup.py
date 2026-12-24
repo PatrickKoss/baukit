@@ -191,7 +191,7 @@ def rust_tests_that_wait_for_their_servers(sandbox: Sandbox) -> list[str]:
     command = rust_tests(sandbox)
     docker = sandbox.programs / "docker"
     first_line, rest = docker.read_text().split("\n", 1)
-    docker.write_text(f"{first_line}\n{NEVER_READY}{rest}")
+    program(docker, f"{first_line}\n{NEVER_READY}{rest}")
     return command
 
 

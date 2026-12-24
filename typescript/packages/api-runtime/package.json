@@ -85,6 +85,7 @@
   "devDependencies": {
     "@baukit/trace-validation": "^0.51.4",
     "@types/node": "26.6.4",
+    "abort-controller": "catalog:",
     "fast-check": "catalog:",
     "typescript": "6.0.3",
     "whatwg-fetch": "3.6.20"

@@ -8,6 +8,7 @@ import noErrorMessageText from './rules/no-error-message-text.js';
 import noHiddenParameterTab from './rules/no-hidden-parameter-tab.js';
 import noHookResultProp from './rules/no-hook-result-prop.js';
 import noLocalTypeGuard from './rules/no-local-type-guard.js';
+import noMissingDeviceCrypto from './rules/no-missing-device-crypto.js';
 import noMissingHermesApi from './rules/no-missing-hermes-api.js';
 import noNumberFallback from './rules/no-number-fallback.js';
 import noPartialFake from './rules/no-partial-fake.js';
@@ -41,6 +42,7 @@ export const baukitPlugin = {
     'no-hidden-parameter-tab': noHiddenParameterTab,
     'no-hook-result-prop': noHookResultProp,
     'no-local-type-guard': noLocalTypeGuard,
+    'no-missing-device-crypto': noMissingDeviceCrypto,
     'no-missing-hermes-api': noMissingHermesApi,
     'no-number-fallback': noNumberFallback,
     'no-partial-fake': noPartialFake,

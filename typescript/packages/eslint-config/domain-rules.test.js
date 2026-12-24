@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { ESLint } from 'eslint';
-import { mobileApp, webApp } from './index.js';
+import { library, mobileApp, webApp } from './index.js';
 
 const here = import.meta.dirname;
 const RESTRICTED = ['no-restricted-imports', 'no-restricted-globals'];
@@ -130,7 +130,7 @@ describe('severity in the app presets', () => {
     assert.equal(await severity('mobileApp', 'no-reloading-link', 'src/App.tsx'), undefined);
   });
 
-  for (const rule of ['no-missing-hermes-api', 'secure-store-key']) {
+  for (const rule of ['no-missing-device-crypto', 'no-missing-hermes-api', 'secure-store-key']) {
     it(`reports ${rule} in code that runs on a device only`, async () => {
       assert.equal(await severity('mobileApp', rule, 'src/App.tsx'), 2);
       assert.equal(await severity('mobileApp', rule, 'src/storage.ts'), 2);
@@ -138,6 +138,22 @@ describe('severity in the app presets', () => {
       assert.equal(await severity('webApp', rule, 'src/storage.ts'), undefined);
     });
   }
+
+  it('reports device rules in the packages that a library names as device code', async () => {
+    const linter = new ESLint({
+      cwd: root,
+      overrideConfigFile: true,
+      overrideConfig: library({ root, deviceFiles: ['packages/sync/src/**/*.ts'] }),
+    });
+    const rulesOf = async (file) => {
+      const { rules } = await linter.calculateConfigForFile(join(root, file));
+      return rules['baukit/no-missing-hermes-api']?.[0];
+    };
+    assert.equal(await rulesOf('packages/sync/src/client.ts'), 2);
+    assert.equal(await rulesOf('packages/sync/src/client.web.ts'), undefined);
+    assert.equal(await rulesOf('packages/sync/src/client.test.ts'), undefined);
+    assert.equal(await rulesOf('packages/server/src/client.ts'), undefined);
+  });
 
   it('reports a SecureStore write without keychainAccessible in a mobile app', async () => {
     assert.equal(await severity('mobileApp', 'secure-store-accessible', 'src/storage.ts'), 2);

@@ -849,6 +849,24 @@ After the bump, run the steps that release branches often miss before you start 
       with their tests and `web/src/delete-profile-route.tsx`. Pass the profile whose local data is open.
     - In `authenticated-api.ts`, type `clearSession` of `AuthTokenClient` with `ClearSessionOptions` from
       `@baukit/api-runtime`, and remove your own `ErasedProfile`.
+69. Mobile and web apps: search for `AbortError` near `poll`, `erase` and `recheckServerSubjectBeforeSyncAdoption`.
+    An abort of these calls is now a `NetworkError` with `aborted: true`, so check `error.aborted`. On a phone the
+    page after an account deletion can now read the status, before that every read with a `signal` failed there.
+    - Your own mobile code: React Native has no `signal.throwIfAborted()` and no `signal.reason`, and
+      `controller.abort(error)` drops `error`. Use `throwIfAborted(signal)` from `@baukit/api-runtime`, and keep a
+      reason that someone reads in a variable of your own.
+    - A repository with packages that its mobile app loads: name them in `deviceFiles` of the factory `library`, and
+      fix what the lint rules then report.
+70. Mobile apps: fix the findings of `baukit/no-missing-device-crypto`. React Native has no global `crypto`, so
+    `crypto.randomUUID()` and `v4()` or `v7()` of `uuid` throw on a device. Use `randomUUID` from `expo-crypto`.
+    - Pass `keyFactory: randomUUID` from `expo-crypto` to every `createIdempotencyKeyStore` and
+      `createProfileErasureClient`. Without it the first send throws on a device. Pass `uuidFactory: randomUUID` to
+      `new AnalyticsClient`. Without it the client throws when it is created and no anonymous id is stored yet,
+      and on every `reset()`.
+    - Copy `mobile/src/test/native-runtime.ts`. It removes the global `crypto` in Jest, so a test fails where the
+      device would. A test that needs hashes gets them from its mock of `expo-crypto`. A Jest test that simulates a
+      browser defines `crypto` itself, with `webcrypto` from `node:crypto`, and restores it afterwards, as
+      `mobile/src/web-sign-in-storage.test.ts` in the render of an app with sign-in shows.
 72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
     host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`, `scripts/gate.py`,
     `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.
@@ -866,6 +884,9 @@ After the bump, run the steps that release branches often miss before you start 
     - The folders of all products on a host together take at most 20 GB. A host that runs the gates of many products
       builds less often with a higher `BAUKIT_MUTANTS_CACHE_GB`.
     - Delete `.mutants/target` and `.mutants/tree` in your checkouts. Only `make mutants` still uses them.
+75. Web apps with the strict gate: an empty `quality.critical_paths` no longer passes unseen. The gate shows
+    `webkit-repeats` as `not tested` and repeats that in its last lines. Copy `scripts/quality-gate.sh`, and list the
+    specs of the paths your users need most, such as `critical_paths = ["e2e/tests/checkout.spec.ts"]`.
 
 ## Upgrading to 0.51.4
 
