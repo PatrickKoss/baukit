@@ -18,6 +18,9 @@ After the bump, run the steps that release branches often miss before you start 
 
 1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
    the `quantile` label of the `mcp_*` histograms to `_bucket`.
+   Follow [egress-host-names.md](egress-host-names.md) too. A trace shows the host of an outbound request only when the
+   options of the client list it, and `user-chosen` otherwise. `RUST_LOG=debug` no longer shows the debug lines of
+   the HTTP and TLS libraries.
 2. Clusters that load the observability packs: burn-rate alerts also need a minimum of bad requests, 5 for the
    fast and slow pairs and 25 for the tickets. Load the recording rules together with the alerts, which read
    the new `baukit:http_requests_5xx:increase1h`, `increase6h`, `increase3d`,
