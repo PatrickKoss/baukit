@@ -2,7 +2,8 @@
 
 The shell traces each command and the trace prompt runs `signal_at`, which sends the signal to the
 process group at the commands the test names. So a signal arrives at a known command, on a loaded
-host too, and like the gate's stop it also ends the program the shell waits for.
+host too, and like the gate's stop it also ends the program the shell waits for. When a background
+program is the one that sends it, every other process waits at its next command until it arrived.
 
 At a few commands bash cannot parse its trap while it expands the prompt, reports a missing
 parenthesis and exits with 2. It also drops a trap that comes due while it expands the prompt of
@@ -57,8 +58,9 @@ echo "$number $3" >> traced
 for at in $STOP_AT; do
   if [ "$number" -ge "$at" ] && mkdir "sent-$at" 2> /dev/null; then
     echo "$number" >> signalled
-    kill "-$STOP_SIGNAL" "-$(cat group)" || rmdir "sent-$at"
+    if kill "-$STOP_SIGNAL" "-$(cat group)"; then touch "arrived-$at"; else rmdir "sent-$at"; fi
   fi
+  while [ -d "sent-$at" ] && [ ! -e "arrived-$at" ]; do /bin/sleep 0.01; done
 done
 """
 REMOVAL = """#!/bin/sh
