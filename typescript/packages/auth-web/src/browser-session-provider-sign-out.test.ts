@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { BrowserSessionClient, type BrowserSessionClientConfig } from './index.js';
-import { jsonResponse, required, type Tab } from './test-support/browser-session.js';
+import { jsonResponse, required, type Tab, FAST_POLLING } from './test-support/browser-session.js';
 import { CONFIG, sessionCalls, setup, signIn } from './test-support/session-backend.js';
 
 const APP = CONFIG.redirectUri;
@@ -38,7 +38,7 @@ async function startsLogin(tab: Tab, client: BrowserSessionClient): Promise<URLS
   void client.handleCallback();
   await vi.waitFor(() => {
     expect(tab.navigations).toHaveLength(before + 1);
-  });
+  }, FAST_POLLING);
   return lastAddress(tab).searchParams;
 }
 

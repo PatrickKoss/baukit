@@ -6,6 +6,8 @@ import type {
   SessionLocks,
 } from '../browser-session-support.js';
 
+export const FAST_POLLING = { interval: 1 };
+
 export class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>();
 

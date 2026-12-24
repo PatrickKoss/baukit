@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { appearanceStateDecoration, BrowserSessionClient } from './index.js';
-import { required, type Tab } from './test-support/browser-session.js';
+import { required, type Tab, FAST_POLLING } from './test-support/browser-session.js';
 import { CONFIG, sessionCalls, setup, signIn } from './test-support/session-backend.js';
 
 const REGISTER = {
@@ -34,7 +34,7 @@ async function openedForm(tab: Tab): Promise<void> {
   void answer(tab, { error: 'login_required' }).handleCallback();
   await vi.waitFor(() => {
     expect(request(tab).get('prompt')).toBe('create');
-  });
+  }, FAST_POLLING);
 }
 
 afterEach(() => {
