@@ -141,7 +141,7 @@ if "--list" in arguments:
     sys.exit(0)
 if "--no-run" in arguments and "build.log" in os.readlink("/proc/self/fd/1"):
     chosen = [os.environ.get(name) for name in ("RUSTC_WRAPPER", "CARGO_INCREMENTAL")]
-    (state / "compiler").write_text(json.dumps(chosen))
+    (state / "wrapper").write_text(json.dumps(chosen))
     with (state / "first-builds").open("a") as builds:
         builds.write(" ".join(arguments) + "\\n")
     if (state / "first-build-hangs").exists():
@@ -555,7 +555,7 @@ class SharedServerTest(MutationRun):
             if wrapper is not None:
                 self.environment["RUSTC_WRAPPER"] = wrapper
             self.step()
-            self.assertEqual(json.loads((self.state / "compiler").read_text()), chosen)
+            self.assertEqual(json.loads((self.state / "wrapper").read_text()), chosen)
             self.assertEqual(built.exists(), kept)
             built.parent.mkdir(exist_ok=True)
             built.touch()

@@ -442,6 +442,7 @@ echo '        FAIL [   0.010s] (1/1) demo fails' > "$2/mutants.out/a.log"
             (root / "scripts" / "install-deploy-tools.sh").write_text(
                 'mkdir -p "$BAUKIT_TOOLS_DIR/bin"\n'
             )
+            write_budget(root, 300, 60)
             mutants.run_process(["git", "init", "-q", str(root)], check=True)
             path = f"{binaries}{os.pathsep}{os.environ['PATH']}"
             with (
