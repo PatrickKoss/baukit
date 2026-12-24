@@ -373,8 +373,9 @@ After the bump, run the steps that release branches often miss before you start 
        ```
 
     5. Call every address from the first step again.
-38. Apps that link with other apps: roll the backend out before the web app. The new web app sends `automatic: true`
-    with an approval the user did not click, and an older backend answers that with 422. Then, in the app:
+38. Apps that link with other apps: roll the backend out before the web app and before the web build of the mobile app.
+    Both send `automatic: true` with an approval the user did not click, and an older backend answers that with 422. The
+    native app never sends it, because it shows no approval page. Then, in the app:
     - Where you call `new SuiteClient(transport)`, pass a second argument that says whether the account of this client
       is still signed in, such as `() => currentSubject() === subject`. `createSuiteRuntime` does it for you.
     - `suiteFetchTransport` takes only the `fetch` of an `@baukit/api-runtime` runtime with `sessionSubject`. With
@@ -576,8 +577,39 @@ After the bump, run the steps that release branches often miss before you start 
     - `an unresolved refused edit does not block a full resync`, only with `fullResync`: let `isResetSafe` ignore
       recorded refusals.
     - Rows that already differ from the server stay different after the fix. Set the pull cursor to zero once on
-      each device, for example with the next change of the local schema. The pull then has to replace a row without
-      a pending edit also at the same revision.
+      each device. The pull then has to replace a row without a pending edit also at the same revision.
+
+      Don't tie this to a change of the local schema if that change drops tables. Unsent rows and the outbox must
+      survive the reset, because the server does not have them. Store a marker next to the cursor instead, and write
+      both in one transaction. This works with `ExpoSqliteStore` and `DexieStore`:
+
+      ```ts
+      import type { StoredRecord, TransactionalStorageStore } from '@baukit/data-contracts';
+      import { FULL_RESYNC_CURSOR } from '@baukit/sync-client';
+
+      const CURSOR_KEY = 'sync:cursor';
+      const RESET_KEY = 'sync:cursor-reset:0.52.0';
+
+      export function resetPullCursorOnce<T extends StoredRecord>(
+        store: TransactionalStorageStore<T>,
+      ): Promise<void> {
+        return store.withTransaction(async ({ keyValues }) => {
+          if ((await keyValues.get(RESET_KEY)) !== undefined) return;
+          await keyValues.set(CURSOR_KEY, FULL_RESYNC_CURSOR);
+          await keyValues.set(RESET_KEY, true);
+        });
+      }
+      ```
+
+      Use the key and the form of your own cursor. If you store `horizonRevision` with it, clear that in the same
+      transaction. Call the function for each account after its store has opened and before `SyncScheduler` starts, or
+      a pull that already runs writes the old cursor back. With tables of your own, do both writes in one
+      `transaction` of `ExpoSqliteConnection`, or in one Dexie transaction. Test it with an unsent row in the store.
+    - Mobile apps whose synced tables reference each other with foreign keys: open the database with
+      `new ExpoSqliteConnection(database, { foreignKeys: false })`. A pull can bring a child before its parent. With
+      foreign keys on, which stays the default, that page fails at each retry and the device stops syncing. `ON DELETE`
+      then does nothing, so delete the children yourself. The [sync guide](../guide/data-and-sync.md#apply-a-pull-page)
+      has the rules.
     - Servers whose clients compare `updated_at`: search for `updated_at = now()` in updates, upserts and tombstones
       of synced tables. Write `GREATEST(now(), <table>.updated_at + interval '1 millisecond')` instead.
       The generated `items` statements, the erasure statement in `data-inventory.toml` and the examples in the guide
@@ -595,6 +627,34 @@ After the bump, run the steps that release branches often miss before you start 
     server before you release the migration of the first point, because the migration stops without it.
     - Copy `backend/migrations/0031_app_role_grants.sql` from the render under your next free number, and correct its
       name in the comment of `postgres/initdb/20-app-role.sql`. Add a `REVOKE` for each append-only table of your own.
+    - If a migration of your own already grants rights to `<product>_app`, don't copy the file. Compare, and put what
+      is missing into a new migration:
+      - `CONNECT` on the database and `USAGE` on the schema `public`
+      - `SELECT`, `INSERT`, `UPDATE` and `DELETE` on all tables, `USAGE` and `SELECT` on all sequences
+      - the same rights as `ALTER DEFAULT PRIVILEGES`, for the tables of later migrations. They hold only for objects
+        of the role that ran the statement, so that has to be the role that runs your migrations. `\ddp` in `psql`
+        shows it.
+      - no right on `_sqlx_migrations`
+      - with sign-in: on `baukit_audit_entries` `UPDATE` only for the column `payload`, no `DELETE` on
+        `baukit_audit_heads` and no `UPDATE` on `consent_records`
+
+      If your role has another name, use it also in the files of the next point and in `managed.roles`.
+    - Search your own scripts for `CREATE ROLE` and for reads of `_sqlx_migrations`. A script that builds a database,
+      such as a restore drill, has to create `<product>_app` before it migrates, and only the owner can read
+      `_sqlx_migrations` now.
+    - `CREATE TEMP TABLE` still works for `<product>_app`. PostgreSQL gives `TEMPORARY` on a database to `PUBLIC`, and
+      neither the migration nor compose, the test databases, a dedicated cluster or `components/tenant-database` take
+      it away. If you revoked it yourself, grant it. This must return `t`:
+      `SELECT has_database_privilege('<product>_app', current_database(), 'TEMPORARY')`. Behind the shared pooler,
+      create and use the table in one transaction, with `ON COMMIT DROP`.
+    - `SET ROLE` and `SET LOCAL ROLE` work only when the login is a member of the target role. If your code switches to
+      a role of its own, the owner has to create that role in a migration and run `GRANT <role> TO <product>_app`. The
+      role needs its own rights on the tables, because the grants of 0031 do not apply after the switch.
+
+      CNPG revokes a membership that only a migration granted. List it as `inRoles: [<role>]` too. On a dedicated
+      cluster that is the entry `<product>_app` in `managed.roles`. On shared PostgreSQL it is the `DatabaseRole` of
+      the group `<product>_app` in the platform repository, and `<product>_app_a` and `<product>_app_b` get the
+      membership through the group. `<role>` has to exist before you list it, or CNPG cannot create `<product>_app`.
     - Take over `postgres/initdb/10-owner.sql` and `20-app-role.sql`, the `db-up` and `migrate` targets of the
       `Makefile`, and the login `<product>_app` in `compose.yaml`, `.env.example` and, with a mobile app,
       `mobile/scripts/qa/services.sh`. Change your own `.env` too.
@@ -612,7 +672,9 @@ After the bump, run the steps that release branches often miss before you start 
     - Dedicated PostgreSQL: create `app-login.enc.yaml` with the Secret `<app>-postgres-login` as
       `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
       existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
-      Let that change arrive before the release with the migration.
+      Let the Secret and `managed.roles` arrive before the release with the migration, but `urlSecretRef` only in the
+      same push as the image tags. With it, a worker on the old image has no rights on its tables.
+      [Release an image together with its settings](release-order.md#order) has the order.
       Give the new login a Secret with a new name. If only the URL inside `<app>-runtime` changes, Flagger rolls the
       API, but the worker keeps the owner's login until `kubectl rollout restart deployment/<app>-worker`. The old
       pods of the API use the owner's login until the canary has the status `Succeeded`. Lower the owner's connection
@@ -840,7 +902,18 @@ After the bump, run the steps that release branches often miss before you start 
        `renew_refused`, store new connections with `ProviderTokens::into_secrets`, and remove a connection with
        `disconnect`. At shutdown run `shutdown.run_during_drain(renewals.pending().stored())` before the pool closes.
     7. For this release stop every process with the old refresh code before the first new one starts. The old code knows
-       neither the claim nor the new names, so in a rolling deploy both could send the same refresh token.
+       neither the claim nor the new names, so in a rolling deploy both could send the same refresh token. A Flagger
+       canary is such a deploy, for the API and for the worker.
+       [Stop the old release before the new one starts](release-order.md#stop-the-old-release-before-the-new-one-starts)
+       has the commands. The API is down for several minutes. If only the worker reads, stores and renews these tokens,
+       stop only the worker. The API then stays up, and its canary may run as usual.
+
+       An old process that gets a new token and is killed before it stores it loses that token, as in each deploy
+       before. Release when no renewal is due, and check that your old code ends a running one
+       within `terminationGracePeriodSeconds`. If it does not, raise that value in a release before this one.
+
+       Don't go back to the old release once `rename_fields` has converted a connection. The old code does not find its
+       fields. Fix the new release instead.
     8. Remove `rename_fields` once every connection is converted. The names are not encrypted. With
        `PostgresCredentialVault` this lists what is stored:
        `SELECT field_names, count(*) FROM baukit_credentials GROUP BY field_names`.
@@ -871,9 +944,15 @@ After the bump, run the steps that release branches often miss before you start 
     ```
 
     - In the environment, `<PREFIX>__MCP__OAUTH_CLIENT_ID: client_a` becomes
-      `<PREFIX>__MCP__OAUTH_CLIENT_IDS: '["client_a"]'`. The chart's `config.overrides` leaves the prefix out. Change
-      the variable in the same rollout as the image, because the new image refuses the old name and the old image
-      refuses the new one.
+      `<PREFIX>__MCP__OAUTH_CLIENT_IDS: '["client_a"]'`. The chart's `config.overrides` leaves the prefix out.
+    - The new image refuses the old name, and the old image refuses the new one, in the API, the worker, the purges and
+      the migrate Job. Put the variable into `environment.yaml` of each environment, not into `base/`, and let it reach
+      Flux in the same push as the image tags of that environment. During the canary, `<app>-api-primary` keeps the old
+      image and the old name. To go back, revert both in one push.
+      [Release an image together with its settings](release-order.md) has the commands, what happens when only one half
+      arrives, and the case that the variable is in a Secret.
+    - Don't remove the old name first to get around this. Without a client list, a Clerk API either stops or, with
+      `mcp.required_scopes`, accepts every client that carries these scopes.
     - In `backend/crates/<app>-bin/src/config.rs` add `.environment_collection("mcp.oauth_client_ids")` next to
       `mcp.allowed_origins`. Without it the variable fails the load.
     - In `lib.rs` of that crate the check for Clerk reads `self.mcp.oauth_client_ids.is_empty()`. In `identity.rs` copy
