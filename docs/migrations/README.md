@@ -773,6 +773,82 @@ After the bump, run the steps that release branches often miss before you start 
        The owner of the connection does not see these.
 62. Strict, with `slots` in `gate-hosts.toml`: copy `scripts/gate.py`, `scripts/gate_remote.py`,
     `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. The gate frees a host's slot once no step needs it.
+64. Mobile apps with sign-in: a new session no longer keeps the reason why the last one ended. Before, an app that showed
+    "Your session expired" could get a session without its own sign-in button, for example from the QA link. It then
+    waited on an empty page until a restart.
+    - `mobile/src/auth.ts`: keep the `AccountState` of `@baukit/auth-native` in one `useState`, and set it in the listener of
+      `subscribeAccountState(authClient, listener)`. That one call replaces `authClient.subscribe` and
+      `authClient.subscribeSessionExpired`.
+    - Remove your state for the session, `sessionExpiredReason` and `erased`, also where they are part of a `Notice`,
+      and the text "Your session expired" that you kept beside them. Read them from `session` and `ended`.
+    - Remove an effect or a listener that clears the reason when a session arrives. The page rendered once with both.
+    - When `initialize()` returns no session, leave the state as it is. The end can come during the start.
+    - When a sign-in starts, set the state to `{ session }` or `{}`. A `subscribeNextAccount` listener sets `{}`.
+    - A handler of your own for `profile_erased` erases the profile that `erased` names, by `profileId` or by `account`.
+      It never takes the open partition or the last account seen, because that can already be the next person.
+      `useSessionPersistence` does this when it gets `erased`. Without it, it erases the last confirmed profile.
+    - `mobile/app/_layout.tsx`: pass `client: authClient` to `useSessionPersistence`, as the fresh render does through
+      `persistence`. The hook then erases at the event. Without it, a next session that arrives before React renders
+      the end hides the event, and the erased data stays on the device.
+    - An app that ends the session itself after an erasure calls `clearSession({ reason: 'profile_erased', erased })`
+      through `createAccountSession(authClient, subject)`, so a late answer cannot end the session of the next account.
+      Erase the local data before that call, because it does nothing once another account is signed in.
+    - Copy `mobile/src/account-erasure.test.tsx`. Its last four tests fail while an app keeps both,
+      and the one before them fails without `client`.
+    - With an Expo web build, copy `mobile/src/web-sign-in-return.ts` and `web-sign-in-link.test.tsx`, after `auth.ts`.
+    - `subscribeSessionExpired()` of the OIDC, WorkOS and Clerk clients in `@baukit/auth-native` now calls the listener
+      before the device has deleted the saved session. A listener that needs the deletion to be over must wait for
+      the call that ended the session.
+    - Web apps with sign-in: pass `client: authClient` in `web/src/auth-session.ts` too, and copy
+      `web/src/account-erasure.test.tsx`.
+65. Web and mobile apps that pass `onProfileErased` or `onUnauthorizedExhausted` to `createApiRuntime`, `createApiFetch`
+    or `createApiClient`: both need `sessionSubject` now. Without it the code does not compile, and JavaScript gets an
+    error when it creates the runtime. Before, a late 401 of one account could end the session of the account that
+    signed in meanwhile. The generated `authenticated-api.ts` passes it already.
+    - Pass `sessionSubject` with the subject or the confirmed profile of the session that `tokenProvider` answers for,
+      or `undefined` while you don't know it. Read it from the session client, not from React state, so that it changes
+      in the same tick as the token.
+    - An account check of your own in these hooks can go then. The runtime compares before it calls them.
+    - End the session first and do everything else afterwards. The runtime does not compare again while the hook runs. A
+      hook that first waits for storage can end the session of an account that signed in during that wait. Work after
+      `clearSession` uses `context.subject` and `context.refusedAccount`, the `erased` of step 24 under 0.51.4, not the
+      account that is signed in by then.
+    - An app without accounts leaves all three options out.
+    - `ApiRuntimeOptions` is a union now. Replace `interface X extends ApiRuntimeOptions` with
+      `type X = ApiRuntimeOptions & { ... }`.
+66. Web and mobile apps with sign-in: when the server says that a profile is erased after its account signed out or the
+    next one signed in, the app now deletes the local data of that profile. Before, nothing told the app, and the data
+    stayed on the device. Do steps 64 and 65 first.
+    - Copy `src/erased-profiles.ts`. It holds one `ErasedProfileReports` of `@baukit/data-contracts`.
+    - `src/authenticated-api.ts`: take the option `onOtherProfileErased`. `src/api.ts`: pass `otherErasures.report`.
+    - `src/local-data.ts`: pass `otherErasures` to `useSessionPersistence`. An app that calls the lifecycle itself calls
+      `handleAccountErased({ profileId: subject, account: refusedAccount })`.
+    - `profileId` must be the ID that your app passes to `selectSubject` or, with the hook, as `profileId` to
+      `useSessionPersistence`. `subject` is what `sessionSubject` returned for the refused request. The confirmed profile
+      ID is right. A counter of sessions or the `sub` of the token also binds a request to its session, but names no
+      local data. Return the confirmed profile ID instead, or keep the profile ID of each request yourself and report
+      that. With another value nothing is deleted, and nothing fails. Without `profileId`, a report about the partition
+      that is still selected is lost.
+    - Test it once in your app: confirm a profile, read what your `sessionSubject` returns, sign out, and call
+      `handleAccountErased({ profileId: thatValue, account })` on the lifecycle with the account of the token. It
+      resolves `erased`, or `waits-for-close` when the partition is still open. A wrong ID gives `not-found`.
+    - `handleAccountErased` returns that result now instead of nothing. TypeScript refuses a hook that returns the call
+      directly, so write `async ({ ... }) => { await lifecycle.handleAccountErased({ ... }); }`.
+    - A handler of your own for `onOtherProfileErased` never ends the session and never touches the open partition. It
+      can run more than once for one profile.
+    - Delete what your app keeps for a profile outside the local store in the `erase` hook of the lifecycle. It
+      runs for these profiles too, with their `subject`, not the one that is signed in.
+    - With opaque access tokens nothing is deleted this way. Keep `purgeSignedOutPartitions` for them.
+    - Copy `src/account-erasure.test.tsx`. Its tests for a late refusal fail without these changes.
+67. Apps with sign-in: `clearSession({ reason: 'profile_erased', erased })` requires `erased`. Before, a call without it
+    could end the session and leave the data of the deleted profile on the device.
+    - In `onProfileErased`, pass `erased: { profileId: context.subject, account: context.refusedAccount }`.
+    - Do not read the account from the client in the event. The client has no session by then, and after a late call it
+      already has the next person.
+    - `deleteProfile` in `mobile/src/delete-profile.ts` and `web/src/delete-profile.ts` requires `profileId`. Copy both
+      with their tests and `web/src/delete-profile-route.tsx`. Pass the profile whose local data is open.
+    - In `authenticated-api.ts`, type `clearSession` of `AuthTokenClient` with `ClearSessionOptions` from
+      `@baukit/api-runtime`, and remove your own `ErasedProfile`.
 72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
     host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`, `scripts/gate.py`,
     `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.

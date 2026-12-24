@@ -231,8 +231,9 @@ describe('authClient in the browser', () => {
 it('clears local tokens for profile erasure without a logout redirect', async () => {
   vi.stubGlobal('window', { location: { origin: 'https://app.example.test' } });
   const auth = await loadAuthClient();
-  auth.clearSession({ reason: 'profile_erased' });
+  const erasure = { reason: 'profile_erased', erased: { profileId: 'profile' } } as const;
+  auth.clearSession(erasure);
   expect(oidc.clearSession).toHaveBeenCalledOnce();
-  expect(oidc.clearSession).toHaveBeenCalledWith({ reason: 'profile_erased' });
+  expect(oidc.clearSession).toHaveBeenCalledWith(erasure);
   expect(oidc.logout).not.toHaveBeenCalled();
 });

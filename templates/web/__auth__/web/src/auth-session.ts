@@ -318,6 +318,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
       sessionExpiredReason,
       account: confirmed?.account,
       erased: expired?.erased,
+      client: authClient,
     },
     queryClient,
   );

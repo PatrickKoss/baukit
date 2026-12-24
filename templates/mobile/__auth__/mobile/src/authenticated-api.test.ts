@@ -205,3 +205,27 @@ it('clears an erased profile session and uses the signed-out route without refre
   expect(accessToken).not.toHaveBeenCalledWith({ forceRefresh: true });
   expect(fetch.requests).toHaveLength(1);
 });
+
+it('reports a profile that was erased after its account left, and keeps the session', async () => {
+  let profileId = 'profile-a';
+  const fetch = new MockFetch().enqueue(() => {
+    profileId = 'profile-b';
+    const error = { ...unauthorized.error, code: 'profile_erased' };
+    return Response.json({ error }, { status: 401 });
+  });
+  const clearSession = jest.fn<(event: unknown) => void>();
+  const onOtherProfileErased = jest.fn<(event: unknown) => void>();
+  const runtime = createAuthenticatedApiRuntime({
+    auth: { accessToken: () => Promise.resolve('token'), clearSession },
+    onOtherProfileErased,
+    sessionSubject: () => profileId,
+    baseUrl: 'https://api.example.test',
+    environment: 'test',
+    fetch: fetch.fetch,
+  });
+
+  await expect(runtime.fetch('/me')).rejects.toMatchObject({ code: 'profile_erased' });
+
+  expect(onOtherProfileErased).toHaveBeenCalledWith({ profileId: 'profile-a', account: undefined });
+  expect(clearSession).not.toHaveBeenCalled();
+});

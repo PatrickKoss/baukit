@@ -1968,7 +1968,7 @@ jobs:
           key: ${{ secrets.PRODUCT_SETUP_KEY }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.14.0
       - name: Install Corepack
         run: sh scripts/install-corepack.sh
       - run: corepack pnpm --dir web install --frozen-lockfile
@@ -7716,9 +7716,11 @@ architecture: ; $(BAUKIT) architecture
 UI_EXPLORE_TIME ?= 60s
 ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 
-=== 569 mise.toml
+=== 612 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
+"npm:corepack" = "0.37.0"
+node = "26.14.0"
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
@@ -8330,7 +8332,7 @@ export default function NotFoundScreen(): ReactElement {
   );
 }
 
-=== 3453 mobile/app/_layout.tsx
+=== 3489 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
@@ -8340,7 +8342,7 @@ import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
-import { AuthProvider, useAuth } from '../src/auth';
+import { authClient, AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { useAccountGuard } from '../src/next-account';
@@ -8377,6 +8379,7 @@ function AuthGate() {
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
     sessionExpiredReason: auth.sessionExpiredReason,
     erased: auth.erased,
+    client: authClient,
   };
   const accountConsent = useAccountConsent(
     signedIn || !auth.ready,
@@ -11469,7 +11472,7 @@ export function formatRetryTime(retryAt: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
 }
 
-=== 2535 mobile/src/api.ts
+=== 2632 mobile/src/api.ts
 import * as Network from 'expo-network';
 import {
   OriginCooldown,
@@ -11484,6 +11487,7 @@ import { apiBaseUrl } from './api-base-url';
 import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
+import { otherErasures } from './erased-profiles';
 import { createAppTelemetry } from './telemetry';
 
 export interface Item {
@@ -11514,6 +11518,7 @@ const api = createAuthenticatedApiRuntime({
   baseUrl: apiBaseUrl,
   environment: __DEV__ ? 'development' : 'production',
   cooldown: apiCooldown,
+  onOtherProfileErased: otherErasures.report,
 });
 export const apiFetch: AccountBoundFetch = Object.assign(
   trackApiAvailability(api.fetch, apiAvailability),
@@ -12118,27 +12123,19 @@ export const authStorage: SecureStoragePort = {
   },
 };
 
-=== 2347 mobile/src/authenticated-api.ts
+=== 2439 mobile/src/authenticated-api.ts
 import { createApiRuntime } from '@baukit/api-runtime';
 import type {
   AccountBoundApiRuntime,
   ApiEnvironmentConfig,
   ApiRuntimeOptions,
+  ClearSessionOptions,
+  ErasedProfile,
   FetchImplementation,
-  TokenAccount,
 } from '@baukit/api-runtime';
 
-/** The profile the server erased, as the refused request knew it. */
-export interface ErasedProfile {
-  readonly profileId?: string | undefined;
-  readonly account?: TokenAccount | undefined;
-}
-
 export interface AuthTokenClient {
-  clearSession(options?: {
-    readonly reason?: 'profile_erased';
-    readonly erased?: ErasedProfile;
-  }): void | Promise<void>;
+  clearSession(options?: ClearSessionOptions): void | Promise<void>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
 }
 
@@ -12147,6 +12144,8 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly fetch?: FetchImplementation;
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
+  /** Deletes the local data of a profile that may not be signed in. It must keep the session. */
+  readonly onOtherProfileErased?: (erased: ErasedProfile) => void | Promise<void>;
   /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
   readonly sessionSubject: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
@@ -12173,6 +12172,8 @@ export function createAuthenticatedApiRuntime(
       });
       await options.onProfileErased?.();
     },
+    onOtherProfileErased: ({ subject, refusedAccount }) =>
+      options.onOtherProfileErased?.({ profileId: subject, account: refusedAccount }),
     onUnauthorized: async ({ canRetry }) => {
       if (!canRetry) {
         return 'handled';
@@ -12458,6 +12459,12 @@ it('erases the server profile partition while authorizing deletion with the auth
   expect(createDeleteProfileClient).toHaveBeenCalledWith('subject');
   expect(deleteProfile).toHaveBeenCalledWith(expect.objectContaining({ subject: 'subject' }));
 });
+
+=== 209 mobile/src/erased-profiles.ts
+import { ErasedProfileReports } from '@baukit/data-contracts';
+
+/** Tells the local data which profiles were erased while they may not be signed in. */
+export const otherErasures = new ErasedProfileReports();
 
 === 2332 mobile/src/erasure-marker.test.ts
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -12811,7 +12818,7 @@ it('offers no retry for data of another account', async () => {
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
 
-=== 3965 mobile/src/local-data.ts
+=== 4038 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
@@ -12840,6 +12847,7 @@ import { loadAnalytics } from './analytics';
 import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { PRODUCT_NAME } from './product';
+import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
 import { eraseSuiteConnection } from './suite-connection';
 
@@ -12911,7 +12919,7 @@ export function AuthenticatedLocalDataProvider({
   children,
   ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
-  const localData = useSessionPersistence(localDataLifecycle, session);
+  const localData = useSessionPersistence(localDataLifecycle, { ...session, otherErasures });
   const { profileId, account } = session;
   const retry = useCallback(() => {
     if (profileId === undefined) return;
@@ -17249,39 +17257,6 @@ class RustBuilderTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1044 scripts/rust-toolchain-pin.test.py
-#!/usr/bin/env python3
-
-import re
-import sys
-import tomllib
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[1]
-TOOLCHAIN_INPUT = re.compile(r'^\s*toolchain:\s*"?(.+?)"?\s*(?:#.*)?$', re.MULTILINE)
-MSRV_OUTPUT = "$" + "{" + "{ steps.msrv.outputs.version }" + "}"
-UNPINNED_CHANNELS = {"nightly"}
-
-
-def mise_rust_version() -> str:
-    rust = tomllib.loads((ROOT / "mise.toml").read_text())["tools"]["rust"]
-    return rust["version"] if isinstance(rust, dict) else rust
-
-
-class RustToolchainPinTest(unittest.TestCase):
-    def test_workflows_install_the_pinned_toolchain(self) -> None:
-        allowed = {mise_rust_version(), MSRV_OUTPUT, *UNPINNED_CHANNELS}
-        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            for toolchain in TOOLCHAIN_INPUT.findall(path.read_text()):
-                with self.subTest(workflow=path.name, toolchain=toolchain):
-                    self.assertIn(toolchain, allowed)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
 === 1217 scripts/setup.sh
 #!/bin/sh
 set -eu
@@ -20927,7 +20902,7 @@ describe('currentUser', () => {
   });
 });
 
-=== 2302 web/src/api.ts
+=== 2399 web/src/api.ts
 import {
   OriginCooldown,
   type AccountBoundFetch,
@@ -20940,6 +20915,7 @@ import { apiSessionSubject } from './api-session';
 import { apiBaseUrl } from './api-base-url';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
+import { otherErasures } from './erased-profiles';
 import { createAppTelemetry } from './telemetry';
 
 export interface Item {
@@ -20964,6 +20940,7 @@ const api = createAuthenticatedApiRuntime({
   baseUrl: apiBaseUrl,
   environment: import.meta.env.MODE,
   cooldown: apiCooldown,
+  onOtherProfileErased: otherErasures.report,
 });
 export const apiFetch: AccountBoundFetch = Object.assign(
   trackApiAvailability(api.fetch, apiAvailability),
@@ -21442,27 +21419,19 @@ import { createProductionSignIn } from './sign-in/production';
 export const authClient: SignInPort =
   runtimeConfig().localOidcIssuer === undefined ? createProductionSignIn() : createLocalSignIn();
 
-=== 2347 web/src/authenticated-api.ts
+=== 2439 web/src/authenticated-api.ts
 import { createApiRuntime } from '@baukit/api-runtime';
 import type {
   AccountBoundApiRuntime,
   ApiEnvironmentConfig,
   ApiRuntimeOptions,
+  ClearSessionOptions,
+  ErasedProfile,
   FetchImplementation,
-  TokenAccount,
 } from '@baukit/api-runtime';
 
-/** The profile the server erased, as the refused request knew it. */
-export interface ErasedProfile {
-  readonly profileId?: string | undefined;
-  readonly account?: TokenAccount | undefined;
-}
-
 export interface AuthTokenClient {
-  clearSession(options?: {
-    readonly reason?: 'profile_erased';
-    readonly erased?: ErasedProfile;
-  }): void | Promise<void>;
+  clearSession(options?: ClearSessionOptions): void | Promise<void>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
 }
 
@@ -21471,6 +21440,8 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly fetch?: FetchImplementation;
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
+  /** Deletes the local data of a profile that may not be signed in. It must keep the session. */
+  readonly onOtherProfileErased?: (erased: ErasedProfile) => void | Promise<void>;
   /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
   readonly sessionSubject: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
@@ -21497,6 +21468,8 @@ export function createAuthenticatedApiRuntime(
       });
       await options.onProfileErased?.();
     },
+    onOtherProfileErased: ({ subject, refusedAccount }) =>
+      options.onOtherProfileErased?.({ profileId: subject, account: refusedAccount }),
     onUnauthorized: async ({ canRetry }) => {
       if (!canRetry) {
         return 'handled';
@@ -21795,7 +21768,7 @@ it('puts a service-wide delete 503 into the app-wide cooldown and the banner', a
   expect(fetch.requests).toHaveLength(1);
 });
 
-=== 1529 web/src/delete-profile-route.tsx
+=== 1538 web/src/delete-profile-route.tsx
 import { useCallback, useRef, type ReactElement } from 'react';
 import type { ProfileErasureClient } from '@baukit/api-runtime/erasure';
 
@@ -21829,10 +21802,12 @@ export function DeleteProfileRoute({
       available={subject !== undefined && ready}
       {...(signedIn ? {} : { onSignIn })}
       erase={async () => {
-        if (subject === undefined) throw new Error('No signed-in account.');
+        if (subject === undefined || profileId === undefined) {
+          throw new Error('No confirmed profile.');
+        }
         client.current = await createDeleteProfileClient(subject);
         return deleteProfile({
-          ...(profileId === undefined ? {} : { profileId }),
+          profileId,
           client: client.current,
           eraseLocalPartition,
           onSignedOut,
@@ -21869,6 +21844,12 @@ export function createDeviceValue<T>(initial: T, save: (value: T) => void): Devi
     },
   };
 }
+
+=== 209 web/src/erased-profiles.ts
+import { ErasedProfileReports } from '@baukit/data-contracts';
+
+/** Tells the local data which profiles were erased while they may not be signed in. */
+export const otherErasures = new ErasedProfileReports();
 
 === 1544 web/src/erasure-marker.test.ts
 // @vitest-environment jsdom
@@ -22075,7 +22056,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   );
 }
 
-=== 2318 web/src/local-data.ts
+=== 2391 web/src/local-data.ts
 import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { ignoreFailure } from '@baukit/async';
@@ -22093,6 +22074,7 @@ import { analytics } from './analytics';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
+import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
 import { eraseSuiteConnection } from './suite-connection';
 
@@ -22142,7 +22124,7 @@ export function useAuthenticatedLocalData(
       'the lifecycle state shows the failure',
     );
   }, [account, lifecycle, profileId]);
-  return { ...useSessionPersistence(lifecycle, session), retry };
+  return { ...useSessionPersistence(lifecycle, { ...session, otherErasures }), retry };
 }
 
 === 959 web/src/localization/de.ts

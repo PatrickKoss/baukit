@@ -1968,7 +1968,7 @@ jobs:
           key: ${{ secrets.PRODUCT_SETUP_KEY }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.14.0
       - name: Install Corepack
         run: sh scripts/install-corepack.sh
       - run: corepack pnpm --dir web install --frozen-lockfile
@@ -6095,9 +6095,11 @@ architecture: ; $(BAUKIT) architecture
 UI_EXPLORE_TIME ?= 60s
 ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 
-=== 569 mise.toml
+=== 612 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
+"npm:corepack" = "0.37.0"
+node = "26.14.0"
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
@@ -12681,39 +12683,6 @@ class RustBuilderTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
         self.assertIn("mise.toml pins Rust 1.2.3, found 'rustc 1.0.0", result.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-=== 1044 scripts/rust-toolchain-pin.test.py
-#!/usr/bin/env python3
-
-import re
-import sys
-import tomllib
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[1]
-TOOLCHAIN_INPUT = re.compile(r'^\s*toolchain:\s*"?(.+?)"?\s*(?:#.*)?$', re.MULTILINE)
-MSRV_OUTPUT = "$" + "{" + "{ steps.msrv.outputs.version }" + "}"
-UNPINNED_CHANNELS = {"nightly"}
-
-
-def mise_rust_version() -> str:
-    rust = tomllib.loads((ROOT / "mise.toml").read_text())["tools"]["rust"]
-    return rust["version"] if isinstance(rust, dict) else rust
-
-
-class RustToolchainPinTest(unittest.TestCase):
-    def test_workflows_install_the_pinned_toolchain(self) -> None:
-        allowed = {mise_rust_version(), MSRV_OUTPUT, *UNPINNED_CHANNELS}
-        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            for toolchain in TOOLCHAIN_INPUT.findall(path.read_text()):
-                with self.subTest(workflow=path.name, toolchain=toolchain):
-                    self.assertIn(toolchain, allowed)
 
 
 if __name__ == "__main__":

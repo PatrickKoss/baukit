@@ -15,6 +15,7 @@ import { analytics } from './analytics';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
+import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
 import { eraseSuiteConnection } from './suite-connection';
 
@@ -64,5 +65,5 @@ export function useAuthenticatedLocalData(
       'the lifecycle state shows the failure',
     );
   }, [account, lifecycle, profileId]);
-  return { ...useSessionPersistence(lifecycle, session), retry };
+  return { ...useSessionPersistence(lifecycle, { ...session, otherErasures }), retry };
 }

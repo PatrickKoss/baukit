@@ -29,6 +29,7 @@ export {
 export type { AuthorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
 export * from '@baukit/api-runtime/oidc-error';
 export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
+export { subscribeAccountState, type AccountState } from './account-state.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
 import { withinStartWait, withProviderDeadline } from './provider-deadline.js';
@@ -483,9 +484,8 @@ export class NativeOidcClient {
   }
 
   private async expireSession(reason: SessionExpiredReason, erased?: ErasedProfile): Promise<void> {
-    await this.clearSession();
-    if (reason === 'profile_erased') await this.setForceLogin();
-    else if (this.currentSession !== undefined) return;
+    const cleared = this.clearSession();
+    const flagged = reason === 'profile_erased' ? this.setForceLogin() : undefined;
     const event = sessionExpiredEvent(reason, erased);
     for (const listener of this.sessionExpiredListeners) {
       try {
@@ -494,5 +494,6 @@ export class NativeOidcClient {
         // Observers cannot change the terminal unauthenticated result.
       }
     }
+    await Promise.all([cleared, flagged]);
   }
 }

@@ -53,6 +53,7 @@ describe('the refused account in the 401 hooks', () => {
       environment: 'test',
       tokenProvider: () => Promise.resolve(token),
       onProfileErased,
+      sessionSubject: () => 'profile-a',
       fetch: () =>
         Promise.resolve(
           Response.json(

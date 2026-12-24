@@ -1,25 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import type { ClearSessionOptions } from '@baukit/api-runtime';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { ClerkNativeClient } from './clerk.js';
-import { NativeOidcClient, type FetchPort, type SecureStoragePort } from './index.js';
+import {
+  clerkWithHeldStorage,
+  deferred,
+  oidcSignedInAsAlice,
+  token,
+} from './test-support/sign-in-clients.js';
 
-const ISSUER = 'https://identity.example.test';
-
-function deferred() {
-  let settle: () => void = () => undefined;
-  let fail: () => void = () => undefined;
-  const promise = new Promise<void>((resolve, reject) => {
-    settle = resolve;
-    fail = () => {
-      reject(new Error('no answer'));
-    };
-  });
-  return { promise, settle, fail };
-}
-
-function token(subject: string): string {
-  return `header.${btoa(JSON.stringify({ sub: subject, exp: 4_000_000_000 }))}.signature`;
-}
+const ERASURE = { reason: 'profile_erased', erased: { profileId: 'alice' } } as const;
 
 async function clerkSignedInAsAlice() {
   const sdk = { user: 'alice', answer: deferred() };
@@ -34,6 +24,33 @@ async function clerkSignedInAsAlice() {
   return { client, sdk };
 }
 
+it.each(['refresh_rejected', 'profile_erased'] as const)(
+  'reports %s of a Clerk session before the next account signs in',
+  async (reason) => {
+    const { client, sdk, erased } = await clerkWithHeldStorage();
+    const seen: (string | undefined)[] = [];
+    client.subscribe((session) => seen.push(session?.subject));
+    client.subscribeSessionExpired((event) => seen.push(event.reason));
+    sdk.isRevoked = reason === 'refresh_rejected';
+    const ending = sdk.isRevoked
+      ? client.accessToken({ forceRefresh: true })
+      : client.clearSession(ERASURE);
+    await vi.waitFor(() => {
+      expect(client.session()).toBeUndefined();
+    });
+    Object.assign(sdk, { user: 'bob', isRevoked: false });
+    const signingIn = client.signIn();
+    await vi.waitFor(() => {
+      expect(client.session()?.subject).toBe('bob');
+    });
+
+    erased.settle();
+
+    await Promise.all([ending, signingIn]);
+    expect(seen).toEqual([undefined, reason, 'bob']);
+  },
+);
+
 describe('Clerk sign-out that is answered late', () => {
   it.each([
     ['confirms the end', 'settle', 'completed'],
@@ -41,7 +58,7 @@ describe('Clerk sign-out that is answered late', () => {
   ] as const)('keeps the next account when it %s', async (_what, end, providerLogout) => {
     const { client, sdk } = await clerkSignedInAsAlice();
     const signingOut = client.signOut();
-    await client.clearSession({ reason: 'profile_erased' });
+    await client.clearSession(ERASURE);
     sdk.user = 'bob';
     await client.signIn();
     const changes = vi.fn();
@@ -80,83 +97,6 @@ describe('Clerk sign-out that is answered late', () => {
   });
 });
 
-/** Alice is signed in. The next sign-in is one of bob. */
-async function oidcSignedInAsAlice() {
-  const values = new Map<string, string>();
-  const removal = { answer: Promise.resolve() };
-  const storage: SecureStoragePort = {
-    get: (key) => Promise.resolve(values.get(key) ?? null),
-    set: (key, value) => {
-      values.set(key, value);
-      return Promise.resolve();
-    },
-    delete: async (key) => {
-      if (key.endsWith('.session')) await removal.answer;
-      values.delete(key);
-    },
-  };
-  let subject = 'alice';
-  const fetch: FetchPort = (url) => {
-    const body = url.endsWith('/openid-configuration')
-      ? {
-          issuer: ISSUER,
-          authorization_endpoint: `${ISSUER}/authorize`,
-          token_endpoint: `${ISSUER}/token`,
-          userinfo_endpoint: `${ISSUER}/userinfo`,
-        }
-      : url.endsWith('/token')
-        ? { access_token: `access-${subject}`, expires_in: 600 }
-        : { sub: subject };
-    return Promise.resolve(
-      new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }),
-    );
-  };
-  const browser = deferred();
-  const client = new NativeOidcClient(
-    {
-      issuer: ISSUER,
-      clientId: 'mobile',
-      redirectUri: 'product://oauth',
-      storageKeyPrefix: 'native-test',
-    },
-    {
-      fetch,
-      storage,
-      browser: {
-        authorize: async () => {
-          if (subject === 'bob') await browser.promise;
-          return {
-            type: 'success',
-            code: 'code',
-            state: 'state',
-            expectedState: 'state',
-            codeVerifier: 'verifier',
-          };
-        },
-        endSession: () => Promise.resolve(true),
-      },
-      now: () => 1_000,
-    },
-  );
-  await client.signIn();
-
-  /** Holds the delete of alice's session until bob, whose browser page is open, has signed in. */
-  const whileBobSignsIn = async (end: () => Promise<unknown>) => {
-    const held = deferred();
-    subject = 'bob';
-    const signingIn = client.signIn();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    removal.answer = held.promise;
-    const ending = end();
-    browser.settle();
-    await vi.waitFor(() => {
-      expect(client.session()?.subject).toBe('bob');
-    });
-    return { held, ending, signingIn };
-  };
-  return { client, whileBobSignsIn };
-}
-
 describe('OIDC session end that secure storage answers late', () => {
   it('does not bring back the old account over the next one when the delete fails', async () => {
     const { client, whileBobSignsIn } = await oidcSignedInAsAlice();
@@ -169,38 +109,71 @@ describe('OIDC session end that secure storage answers late', () => {
     expect(client.session()?.subject).toBe('bob');
   });
 
-  it('does not tell the next account that its session expired', async () => {
-    const { client, whileBobSignsIn } = await oidcSignedInAsAlice();
+  it.each(['refresh_rejected', 'profile_erased'] as const)(
+    'reports %s before the next account signs in',
+    async (reason) => {
+      const { client, refuseRefresh, whileBobSignsIn } = await oidcSignedInAsAlice();
+      const seen: (string | undefined)[] = [];
+      client.subscribe((session) => seen.push(session?.subject));
+      client.subscribeSessionExpired((event) => seen.push(event.reason));
+      const { held, ending, signingIn } = await whileBobSignsIn(() =>
+        reason === 'profile_erased' ? client.clearSession(ERASURE) : refuseRefresh(),
+      );
+
+      held.settle();
+
+      await Promise.all([ending, signingIn]);
+      expect(seen).toEqual([undefined, reason, 'bob']);
+    },
+  );
+
+  it('reports the erased profile when the device cannot delete its session', async () => {
+    const { client, removal } = await oidcSignedInAsAlice();
     const expired = vi.fn();
     client.subscribeSessionExpired(expired);
-    const { held, ending, signingIn } = await whileBobSignsIn(() =>
-      client.accessToken({ forceRefresh: true }),
-    );
+    const held = deferred();
+    removal.answer = held.promise;
+    const ending = client.clearSession(ERASURE);
 
-    held.settle();
+    held.fail();
 
-    await Promise.all([ending, signingIn]);
-    expect(client.session()?.subject).toBe('bob');
-    expect(expired).not.toHaveBeenCalled();
+    await expect(ending).rejects.toMatchObject({ code: 'storage_failed' });
+    expect(expired).toHaveBeenCalledExactlyOnceWith({ type: 'session-expired', ...ERASURE });
   });
 
   it('still reports the erased profile, whose local data has to go', async () => {
     const { client, whileBobSignsIn } = await oidcSignedInAsAlice();
     const expired = vi.fn();
     client.subscribeSessionExpired(expired);
-    const erased = { profileId: 'alice' };
-    const { held, ending, signingIn } = await whileBobSignsIn(() =>
-      client.clearSession({ reason: 'profile_erased', erased }),
-    );
+    const { held, ending, signingIn } = await whileBobSignsIn(() => client.clearSession(ERASURE));
 
     held.settle();
 
     await Promise.all([ending, signingIn]);
     expect(client.session()?.subject).toBe('bob');
-    expect(expired).toHaveBeenCalledWith({
-      type: 'session-expired',
-      reason: 'profile_erased',
-      erased,
-    });
+    expect(expired).toHaveBeenCalledWith({ type: 'session-expired', ...ERASURE });
   });
 });
+
+it.each([
+  ['OIDC', async () => (await oidcSignedInAsAlice()).client],
+  ['Clerk', async () => (await clerkSignedInAsAlice()).client],
+] as const)(
+  'ends the %s session of a caller without types that names nobody',
+  async (_name, signedIn) => {
+    const client = await signedIn();
+    const expired = vi.fn();
+    client.subscribeSessionExpired(expired);
+
+    const options = { reason: 'profile_erased' as const };
+    expectTypeOf(options).not.toExtend<ClearSessionOptions>();
+    const untyped: { clearSession(options: object): Promise<void> } = client;
+    await untyped.clearSession(options);
+
+    expect(client.session()).toBeUndefined();
+    expect(expired).toHaveBeenCalledExactlyOnceWith({
+      type: 'session-expired',
+      reason: 'profile_erased',
+    });
+  },
+);

@@ -219,7 +219,6 @@ it('returns to the page on which the session expired', async () => {
 
 it.each([
   ['a sign-out', SIGNED_IN, SIGNED_OUT],
-  ['a sign-out after an earlier expiry', { ...EXPIRED, signedIn: true }, EXPIRED],
   ['an erasure', SIGNED_IN, { ...SIGNED_OUT, sessionExpiredReason: 'profile_erased' }],
 ] as const)(
   'opens the start screen for the next account after %s',

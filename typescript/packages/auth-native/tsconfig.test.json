@@ -18,6 +18,9 @@
       "path": "../auth-web"
     },
     {
+      "path": "../data-contracts"
+    },
+    {
       "path": "../purchases-core"
     },
     {
