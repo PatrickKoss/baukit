@@ -95,12 +95,16 @@ family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp
 | `BffSessionFamily_failed_commit_current.cfg` | violation of `HonestNeverLoggedOut`: a commit that fails and is retried without a reservation (`Design = "unreserved"`) |
 | `BffSessionFamily_failed_commit_fixed.cfg` | pass: every invariant with `CommitFails`, `ResponseLoss` and `GraceCanLapse` on |
 | `BffSessionFamily_one_look_current.cfg` | violation of `HonestNeverLoggedOut`: a request that was held up treats its cookie as one that just arrived (`Design = "one_look"`) |
-| `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut`. `VIEW Relevant` drops values that no action reads any more, which keeps it at a few seconds |
+| `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut`. |
 | `BffSessionFamily_outages_fixed.cfg` | pass: `HonestNeverLoggedOut` and `LiveOwnerKeepsHead` with two outages of any length and `AnswerTicks = 1`. Three outages in one challenge fail. With 2 ticks one outage passes and two fail, and with 3 ticks one fails |
 | `BffSessionFamily_dead_owner_fixed.cfg` | pass: `DeadOwnerIsReplaced` with `ProcessDies` and an outage. Two rows and `Window = 3` keep it at half a minute |
 | `residual/LostResponse.cfg` | violation of `HonestNeverLoggedOut`, not run in CI (see below) |
 
 Tabs t1 to t3, up to 5 rows, or 4 with a failed commit or a crash. `check.sh` runs every `<Name>_*_fixed.cfg` as a config that must pass.
+The larger configs use `VIEW Relevant`. It leaves out the cookie that an ended request brought and a new token that is
+stored or given up. No action, invariant or action property reads them, so states that differ only there behave the
+same.
+
 `BffSessionFamily.cfg` and `BffSessionFamily_current.cfg` assume the browser receives every response it waits for and
 retries within the grace window.
 

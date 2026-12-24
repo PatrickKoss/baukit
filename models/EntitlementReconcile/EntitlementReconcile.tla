@@ -16,7 +16,7 @@
    Reads look at the row, ask the hub and store the answer, with any delay
    between the three. An event does the same and stores inside its receipt
    transaction. An erasure deletes the row. See README.md for the mapping to baukit-suite. *)
-EXTENDS Integers, Sequences
+EXTENDS Integers, Sequences, TLC
 
 CONSTANTS
     Requests,   \* concurrent reads, in any process
@@ -244,6 +244,10 @@ Next ==
     \/ \E r \in 1..MaxRev : Duplicate(r)
 
 Spec == Init /\ [][Next]_vars
+
+\* SYMMETRY of the large configurations: reads differ in nothing but their
+\* name, and so do receivers.
+SameKind == Permutations(Requests) \cup Permutations(Deliveries)
 
 (* Invariants *)
 

@@ -58,9 +58,13 @@ hub, so `HubChange` does not look at `active`.
 | `EntitlementReconcile_erasure_current.cfg` | violation of `NoRowAfterErasure`: a read stores without looking at the erasure |
 
 The bounds are those of the failing configs: `_content_current` finds its violation with three changes of the hub, and
-no failing config needs two clocks. Larger bounds passed on 2026-12-23 with the same model. `EntitlementReconcile.cfg`
+no failing config needs two clocks. Larger bounds passed on 2026-12-23 with the same model, without symmetry. `EntitlementReconcile.cfg`
 with `MaxMoves = 4` has 19,997,034 distinct states, and `EntitlementReconcile_events_fixed.cfg` with `Skew = 1` has
 13,336,834. With two workers they took 7 and 5 minutes, so the gate does not run them.
+
+The three fixed configs use `SYMMETRY SameKind`, which counts states as one when only the names of reads, or only those
+of receivers, are swapped. No action or invariant treats one name differently from another, and these configs have no
+liveness property, for which TLC does not support symmetry.
 
 Deleting the row looks safe, because the next read pulls. A read that pulled before the change and stores
 after the event then finds no row to compare with, and its old answer becomes the row. The user keeps the

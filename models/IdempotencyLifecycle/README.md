@@ -47,6 +47,25 @@ the same write, answers get lost, requests arrive late, and the server purges ol
 | `IdempotencyLifecycle_two_transactions_current.cfg` | violation of `OneIntentOneEffect`: a crash between effect and receipt |
 | `IdempotencyLifecycle_silent_expiry_current.cfg` | violation of `OneIntentOneEffect`: a key in doubt runs out and the client takes a new one without a word |
 
+`IdempotencyLifecycle.cfg` and the reload config use `VIEW Relevant`, which counts two states as one when they
+differ only in finished requests or in the order of the requests. Such states behave the same from there on:
+
+- A step reads of a request only whether it is pending or waits for an answer, and picks it with `\E`, never by its
+  place. A request that does neither can take no further step. It only counts toward `MaxSends`, and the view
+  keeps that count.
+- The invariants read `client`, `old` and `server`, and the view contains all three.
+- The configs check invariants only. A config with a `PROPERTY` must not use this view without a new argument,
+  because TLC can miss a liveness violation under a view.
+
+On 2026-12-24 `IdempotencyLifecycle.cfg` had 4,779,615 distinct states without the view and 1,050,643 with it. The
+invariants held both times. The six failing configs and both mutants broke the same invariant with the view as without.
+
+## Mutants
+
+The two `Mutant:` lines of the model cover the receipt rows. In the Postgres store, removing only the owner from the
+`WHERE` of `read_locked` changes nothing that a caller sees, because `key_digest` already contains the owner. The
+condition stays as a second guard. With the owner removed from both, the comparison test against the in-memory store fails.
+
 ## Limits
 
 - `Forget` waits until the key is older than `ttlMs` and no request with it is on its way. The code has no such
