@@ -48,9 +48,45 @@ pub fn egress_job_error(error: &EgressError) -> JobError {
 mod tests {
     use std::time::Duration;
 
-    use baukit_egress::EgressError;
+    use baukit_egress::{DestinationRejection, EgressError, UnrecordedReason};
 
     use super::egress_job_error;
+    use crate::failure_log::error_code;
+
+    /// Walks every variant. A new one does not compile until it has a place here.
+    fn after(error: &EgressError) -> Option<EgressError> {
+        Some(match error {
+            EgressError::Destination(_) => EgressError::BlockedAddress,
+            EgressError::BlockedAddress => EgressError::Resolve,
+            EgressError::Resolve => EgressError::Timeout,
+            EgressError::Timeout => EgressError::Transport("reset".into()),
+            EgressError::Transport(_) => EgressError::Status {
+                status: Default::default(),
+                class: EgressError::BlockedAddress.retry_class(),
+                body: None,
+                headers: Box::default(),
+            },
+            EgressError::Status { .. } => EgressError::CircuitOpen {
+                retry_after: Duration::ZERO,
+            },
+            EgressError::CircuitOpen { .. } => EgressError::Saturated,
+            EgressError::Saturated => EgressError::Unrecorded {
+                method: Default::default(),
+                reason: UnrecordedReason::Exhausted,
+            },
+            EgressError::Unrecorded { .. } => EgressError::ResponseTooLarge { limit: 1 },
+            EgressError::ResponseTooLarge { .. } => return None,
+        })
+    }
+
+    #[test]
+    fn every_code_reaches_the_log() {
+        let first = EgressError::Destination(DestinationRejection::Scheme);
+        for error in std::iter::successors(Some(first), after) {
+            let message = egress_job_error(&error).to_string();
+            assert_eq!(error_code(&message), error.code());
+        }
+    }
 
     #[test]
     fn open_circuit_defers_for_the_remaining_time() {

@@ -63,6 +63,36 @@ async fn a_claim_writes_one_warning_per_job_whose_last_lease_expired() -> Result
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_expired_last_lease_is_logged_as_such_when_the_row_has_an_earlier_error()
+-> Result<(), Box<dyn Error>> {
+    let (fixture, pool, store) = fixture().await?;
+    let capture = TraceCapture::install();
+    let now = Timestamp::now();
+    let job_id = run(&store, 1, now).await?.job_id;
+    sqlx::query("UPDATE job_outbox SET last_error = 'provider_busy' WHERE id = $1")
+        .bind(job_id)
+        .execute(&pool)
+        .await?;
+    let later = now + SignedDuration::try_from(LEASE)?;
+
+    store.claim("worker-b", &[OTHER_KIND], later, LEASE).await?;
+
+    let lines = failures(&capture);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_line(&lines[0], 1, 1, "lease_expired");
+    let kept: Option<String> =
+        sqlx::query_scalar("SELECT last_error FROM job_outbox WHERE id = $1")
+            .bind(job_id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(kept.as_deref(), Some("provider_busy"));
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_cancellation_that_a_trigger_turns_into_a_failure_writes_a_warning()
 -> Result<(), Box<dyn Error>> {
     let (fixture, pool, store) = fixture().await?;

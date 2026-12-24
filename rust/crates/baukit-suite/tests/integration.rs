@@ -20,6 +20,8 @@ mod entitlement_cache_vs_fake;
 mod erasure_fence;
 #[cfg(feature = "platform")]
 mod hub_organizations_trace;
+#[cfg(feature = "jobs")]
+mod job_failure_codes;
 #[cfg(feature = "delivery")]
 mod peer_breaker;
 #[cfg(feature = "platform")]

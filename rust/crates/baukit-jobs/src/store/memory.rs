@@ -608,3 +608,35 @@ impl JobStore for MemoryJobStore {
         std::future::ready(Ok(()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use baukit_telemetry::testing::TraceCapture;
+    use serde_json::json;
+
+    use super::*;
+
+    const LEASE: Duration = Duration::from_secs(60);
+
+    #[tokio::test]
+    async fn an_expired_last_lease_is_logged_as_such_when_the_row_has_an_earlier_error() {
+        let store = MemoryJobStore::new();
+        let capture = TraceCapture::install();
+        let now = Timestamp::now();
+        let job = NewJob::new_at("logged.job", json!({}), 1, now);
+        store.enqueue(job).await.expect("enqueued");
+        let claimed = store.claim("worker-a", &["logged.job"], now, LEASE).await;
+        assert!(claimed.expect("claimed").is_some());
+        store.rows()[0].last_error = Some("provider_busy".to_owned());
+
+        let later = now + LEASE;
+        let claimed = store.claim("worker-b", &["other.job"], later, LEASE).await;
+        assert!(claimed.expect("claimed").is_none());
+
+        let mut lines = capture.log_lines();
+        lines.retain(|line| line["message"] == "job failed");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["error_code"], "lease_expired");
+        assert_eq!(store.jobs()[0].last_error.as_deref(), Some("provider_busy"));
+    }
+}

@@ -48,7 +48,7 @@ impl FailedAttempt<'_> {
 
 /// `text` when it is lower-case snake case of at most [`MAX_ERROR_CODE_CHARS`] characters,
 /// otherwise [`UNCLASSIFIED`].
-fn error_code(text: &str) -> &str {
+pub(crate) fn error_code(text: &str) -> &str {
     let is_code = text.len() <= MAX_ERROR_CODE_CHARS
         && text.starts_with(|first: char| first.is_ascii_lowercase())
         && text.split('_').all(is_code_word);
