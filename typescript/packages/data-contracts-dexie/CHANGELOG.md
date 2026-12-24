@@ -10,6 +10,7 @@
 ### Changed
 
 - The context refuses calls as soon as the callback has settled.
+- Test with Playwright 1.66.1.
 
 ## 0.51.4
 

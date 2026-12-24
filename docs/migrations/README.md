@@ -1238,7 +1238,6 @@ After the bump, run the steps that release branches often miss before you start 
     screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
     your own to the same version.
 
-
 ## Upgrading to 0.51.4
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that

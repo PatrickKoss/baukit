@@ -10,6 +10,7 @@
 ### Changed
 
 - The holder also takes `tokens.json.lock`, so a tool with version 0.51 or older on the same cache still waits for it.
+- Test with Playwright 1.66.1.
 
 ## 0.51.4
 

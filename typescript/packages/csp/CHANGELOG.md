@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Test with Playwright 1.66.1.
+
 ## 0.51.4
 
 ### Patch Changes
