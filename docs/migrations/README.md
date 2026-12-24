@@ -671,6 +671,13 @@ After the bump, run the steps that release branches often miss before you start 
     To check it, open an address with `?code=test` in a build with the worker, and look at Cache Storage in the
     developer tools. No entry may have that address.
 
+73. Apps whose mobile app serves the PWA, so without a web app: copy `mobile/scripts/build-tracked-worker.sh` and
+    `scripts/quality-gate.sh`, and in `.github/workflows/ci.yml` the step "Export and verify the mobile PWA". Before, the
+    gate built the worker and then compared it with itself, so a stale worker in git never failed. Now
+    `mobile-service-worker` fails when `build:sw` changes a file that git tracks. If you commit the worker, for example
+    in `mobile/public/`, run `corepack pnpm --dir mobile run build:sw` and commit the file. A worker that is only in
+    `mobile/dist/` needs nothing else.
+
 ## Upgrading to 0.51.4
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
