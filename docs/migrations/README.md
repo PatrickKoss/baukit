@@ -548,9 +548,10 @@ After the bump, run the steps that release branches often miss before you start 
 50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,
     and it caps the cores of device and browser steps.
     - With mobile, add `affected_replaces = ["mobile/.maestro/**"]` under `[quality]`. Under `[quality.affected]` set
-      `"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]`, and add `"mobile/.maestro/screens*" =
-      ["mobile"]` and `"mobile/.maestro/navigation-back*" = ["mobile"]`. Name your own steps that read flows in the
-      first entry. If your `mobile/**` entry has extra steps, copy them into the two others.
+      `"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]`, and add
+      `"mobile/.maestro/screens*" = ["mobile"]` and `"mobile/.maestro/navigation-back*" = ["mobile"]`. Name your own
+      steps that read flows in the first entry. If your `mobile/**` entry has extra steps, copy them into the two
+      others.
     - Run `python3 scripts/test-inventory.py`. For each finding, add the step to the entry, or put the file under
       `[[not_read]]` with a reason in `scripts/test-inventory.local.toml`.
     - If your scripts replace `step_images`, list what that step reads beyond the template's list in `image_inputs`
