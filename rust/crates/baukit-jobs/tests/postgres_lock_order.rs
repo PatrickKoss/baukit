@@ -76,6 +76,26 @@ async fn two_requeues_of_failed_jobs_with_one_dedupe_key_requeue_only_the_newest
     Ok(())
 }
 
+/// Products and other crates delete the jobs of an account in the order of their ids. They don't take the
+/// lock of the job type that keeps two requeues apart.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_requeue_and_a_deletion_of_the_same_jobs_do_not_deadlock() -> Result<(), Box<dyn Error>> {
+    let database = Database::with_jobs("failed").await?;
+    let held = database.hold(HELD).await?;
+    let requeue = tokio::spawn(requeue(database.pool(BY_TABLE).await?));
+    database.wait_for_lock_waits(1).await?;
+    let deletion = tokio::spawn(delete_in_order(database.pool(BY_INDEX).await?));
+    database.wait_for_lock_waits(2).await?;
+    held.rollback().await?;
+
+    assert_eq!(requeue.await??.len(), IDS.len());
+    deletion.await??;
+    assert!(database.with_status("pending").await?.is_empty());
+    assert!(database.with_status("failed").await?.is_empty());
+    Ok(())
+}
+
 /// Runs two overlapping calls and returns the ids that they requeued, in order.
 async fn requeue_twice(database: &Database) -> Result<Vec<Uuid>, Box<dyn Error>> {
     let held = database.hold(HELD).await?;
@@ -95,6 +115,14 @@ async fn requeue(pool: PgPool) -> Result<Vec<Uuid>, baukit_jobs::StoreError> {
     PostgresJobStore::new(pool)
         .requeue_failed(BATCH, &IDS)
         .await
+}
+
+async fn delete_in_order(pool: PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM job_outbox WHERE id = ANY(ARRAY(SELECT id FROM job_outbox WHERE id = ANY($1) ORDER BY id FOR UPDATE))")
+        .bind(IDS)
+        .execute(&pool)
+        .await
+        .map(drop)
 }
 
 async fn cancel_prefix(pool: PgPool) -> Result<CancellationOutcome, baukit_jobs::StoreError> {

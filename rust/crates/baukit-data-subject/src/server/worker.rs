@@ -41,6 +41,20 @@ struct FinalizationPayload {
     check_count: u32,
 }
 
+/// What an attempt writes to its operation once it has completed its job.
+enum Outcome {
+    /// The operation had ended before the attempt.
+    Unchanged,
+    /// Somebody still deletes the identities of the operation, until the deadline.
+    Waiting(Timestamp),
+    IdentityDeletion {
+        started: store_worker::IdentityDeletion,
+        identity_operations: Vec<Uuid>,
+    },
+    Failed(&'static str),
+    Finished(store_worker::ResultRow),
+}
+
 /// Lease-aware erasure, export and identity-completion worker.
 /// Register with the product's `baukit_jobs::WorkerRunner`.
 ///
@@ -72,6 +86,8 @@ where
         Self { store, product }
     }
 
+    /// Completes the job before it writes to the operation. A failure or cancellation of the job locks
+    /// the two rows in that order too, because a trigger on the job ends the operation.
     async fn execute(
         &self,
         job: &ClaimedJob,
@@ -92,7 +108,7 @@ where
         {
             return Err(DataSubjectError::Jobs);
         }
-        let identity_deadline = self
+        let outcome = self
             .advance_operation(&mut transaction, job, id, subjects)
             .await?;
         if !jobs
@@ -106,7 +122,7 @@ where
             return Err(DataSubjectError::Jobs);
         }
         store_worker::delete_job(&mut transaction, job.id).await?;
-        if let Some(deadline) = identity_deadline {
+        if let Some(deadline) = self.write_outcome(&mut transaction, id, outcome).await? {
             self.schedule_finalization(&jobs, &mut transaction, id, check_count, deadline)
                 .await?;
         }
@@ -116,36 +132,68 @@ where
     }
 
     /// Returns the identity-deletion deadline when the operation must be checked again.
+    async fn write_outcome(
+        &self,
+        connection: &mut PgConnection,
+        id: Uuid,
+        outcome: Outcome,
+    ) -> Result<Option<Timestamp>, DataSubjectError> {
+        match outcome {
+            Outcome::Unchanged => Ok(None),
+            Outcome::Waiting(deadline) => Ok(Some(deadline)),
+            Outcome::IdentityDeletion {
+                started,
+                identity_operations,
+            } => {
+                for identity_operation in identity_operations {
+                    store_worker::link_identity_operation(connection, id, identity_operation)
+                        .await?;
+                }
+                let started_at =
+                    store_worker::start_identity_deletion(connection, id, started).await?;
+                Ok(Some(
+                    started_at + self.store.config.identity_deletion_timeout,
+                ))
+            }
+            Outcome::Failed(code) => {
+                store_worker::fail_operation(connection, id, code).await?;
+                Ok(None)
+            }
+            Outcome::Finished(row) => {
+                store_worker::write_result(connection, row).await?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Does the work of the operation, without a lock on its row.
     async fn advance_operation(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
         job: &ClaimedJob,
         id: Uuid,
         subjects: Option<Vec<LocalSubject>>,
-    ) -> Result<Option<Timestamp>, DataSubjectError> {
+    ) -> Result<Outcome, DataSubjectError> {
         let Some(operation) = load_for_execution(transaction, id).await? else {
-            return Ok(None);
+            return Ok(Outcome::Unchanged);
         };
         if operation.status != OperationStatus::Pending {
-            return Ok(None);
+            return Ok(Outcome::Unchanged);
         }
         if operation.kind == OperationKind::Export {
             if job.job_type != EXPORT_JOB_TYPE {
                 return Err(DataSubjectError::Result);
             }
-            self.export_result(
-                transaction,
-                operation,
-                subjects.ok_or(DataSubjectError::Result)?,
-            )
-            .await?;
-            return Ok(None);
+            return self
+                .export_result(
+                    transaction,
+                    operation,
+                    subjects.ok_or(DataSubjectError::Result)?,
+                )
+                .await;
         }
         match subjects {
-            Some(subjects) => {
-                self.erase_subjects(transaction, id, operation, &subjects)
-                    .await
-            }
+            Some(subjects) => self.erase_subjects(transaction, operation, &subjects).await,
             None => {
                 self.finish_identity_deletion(transaction, id, operation)
                     .await
@@ -156,10 +204,9 @@ where
     async fn erase_subjects(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
-        id: Uuid,
         mut operation: OperationResource,
         subjects: &[LocalSubject],
-    ) -> Result<Option<Timestamp>, DataSubjectError> {
+    ) -> Result<Outcome, DataSubjectError> {
         let authentication_subjects: Vec<&str> = subjects
             .iter()
             .filter_map(|subject| subject.authentication_subject.as_deref())
@@ -172,14 +219,15 @@ where
             .await
             .map_err(|_| DataSubjectError::Database)?;
         let mut fenced = HashSet::new();
-        let mut waiting = false;
+        let mut identity_operations = Vec::new();
         for subject in subjects {
             if let Some(authentication_subject) = &subject.authentication_subject
                 && fenced.insert(authentication_subject)
             {
-                waiting |= self
-                    .fence_identity(transaction, id, authentication_subject)
-                    .await?;
+                identity_operations.extend(
+                    self.fence_identity(transaction, authentication_subject)
+                        .await?,
+                );
             }
             let report = self.product.erase(transaction, subject).await?;
             require_lent_transaction(transaction)
@@ -188,31 +236,26 @@ where
             operation.categories.extend(report.categories);
             operation.restrictions.extend(report.restrictions);
         }
-        if waiting {
-            let started_at = store_worker::start_identity_deletion(
-                transaction,
-                id,
-                serde_json::to_value(operation.categories)?,
-                serde_json::to_value(operation.restrictions)?,
-                self.store.config.erasure.clock().now(),
-            )
-            .await?;
-            return Ok(Some(
-                started_at + self.store.config.identity_deletion_timeout,
-            ));
+        if !identity_operations.is_empty() {
+            return Ok(Outcome::IdentityDeletion {
+                started: store_worker::IdentityDeletion {
+                    categories: serde_json::to_value(operation.categories)?,
+                    restrictions: serde_json::to_value(operation.restrictions)?,
+                    started_at: self.store.config.erasure.clock().now(),
+                },
+                identity_operations,
+            });
         }
         operation.status = result_status(subjects.is_empty(), &operation);
-        self.sign_result(transaction, operation).await?;
-        Ok(None)
+        self.sign_result(operation).map(Outcome::Finished)
     }
 
-    /// Fences one authentication subject and returns whether its identity deletion is still pending.
+    /// Fences one authentication subject and returns its identity deletion while that is pending.
     async fn fence_identity(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
-        id: Uuid,
         authentication_subject: &str,
-    ) -> Result<bool, DataSubjectError> {
+    ) -> Result<Option<Uuid>, DataSubjectError> {
         let identity = self
             .store
             .config
@@ -220,11 +263,7 @@ where
             .fence_as_operator_in_transaction(transaction, authentication_subject)
             .await
             .map_err(|_| DataSubjectError::Database)?;
-        if identity.status != ErasureState::Pending {
-            return Ok(false);
-        }
-        store_worker::link_identity_operation(transaction, id, identity.operation_id).await?;
-        Ok(true)
+        Ok((identity.status == ErasureState::Pending).then_some(identity.operation_id))
     }
 
     async fn finish_identity_deletion(
@@ -232,7 +271,7 @@ where
         transaction: &mut Transaction<'_, Postgres>,
         id: Uuid,
         mut operation: OperationResource,
-    ) -> Result<Option<Timestamp>, DataSubjectError> {
+    ) -> Result<Outcome, DataSubjectError> {
         let started_at = store_worker::identity_deletion_started_at(transaction, id).await?;
         let deadline = started_at.ok_or(DataSubjectError::Result)?
             + self.store.config.identity_deletion_timeout;
@@ -243,15 +282,13 @@ where
         if states.iter().any(|state| state == "failed")
             || self.store.config.erasure.clock().now() >= deadline
         {
-            store_worker::fail_operation(transaction, id, codes::OPERATION_FAILED).await?;
-            return Ok(None);
+            return Ok(Outcome::Failed(codes::OPERATION_FAILED));
         }
         if states.iter().any(|state| state != "completed") {
-            return Ok(Some(deadline));
+            return Ok(Outcome::Waiting(deadline));
         }
         operation.status = result_status(false, &operation);
-        self.sign_result(transaction, operation).await?;
-        Ok(None)
+        self.sign_result(operation).map(Outcome::Finished)
     }
 
     async fn schedule_finalization(
@@ -284,14 +321,13 @@ where
         transaction: &mut Transaction<'_, Postgres>,
         operation: OperationResource,
         subjects: Vec<LocalSubject>,
-    ) -> Result<(), DataSubjectError> {
+    ) -> Result<Outcome, DataSubjectError> {
         let product = self
             .store
             .config
             .export_product
             .as_ref()
             .ok_or(DataSubjectError::Configuration)?;
-        let operation_id = operation.operation_id;
         let mut savepoint = Savepoint::open(transaction).await?;
         let written = self
             .write_export(
@@ -303,15 +339,9 @@ where
             .await;
         match savepoint.close(written, DataSubjectError::from).await {
             Err(DataSubjectError::ExportRecordTooLarge) => {
-                store_worker::fail_operation(
-                    transaction,
-                    operation_id,
-                    codes::EXPORT_RECORD_TOO_LARGE,
-                )
-                .await?;
-                Ok(())
+                Ok(Outcome::Failed(codes::EXPORT_RECORD_TOO_LARGE))
             }
-            written => written,
+            written => written.map(Outcome::Finished),
         }
     }
 
@@ -321,7 +351,7 @@ where
         product: &X,
         mut operation: OperationResource,
         subjects: &[LocalSubject],
-    ) -> Result<(), DataSubjectError> {
+    ) -> Result<store_worker::ResultRow, DataSubjectError> {
         lend_transaction(connection).await?;
         let mut categories = BTreeMap::new();
         for subject in subjects {
@@ -358,9 +388,10 @@ where
             store_worker::insert_export_part(connection, row).await?;
         }
         let operation_id = operation.operation_id;
-        self.sign_result(connection, operation).await?;
+        let row = self.sign_result(operation)?;
         self.record_exports(connection, subjects, operation_id, completed_at)
-            .await
+            .await?;
+        Ok(row)
     }
 
     /// One `data_exported` entry per exported subject, named by its authentication subject when it
@@ -393,11 +424,10 @@ where
         Ok(())
     }
 
-    async fn sign_result(
+    fn sign_result(
         &self,
-        connection: &mut PgConnection,
         operation: OperationResource,
-    ) -> Result<(), DataSubjectError> {
+    ) -> Result<store_worker::ResultRow, DataSubjectError> {
         let completed_at = match operation.completed_at {
             Some(completed_at) => completed_at,
             None => now_in_micros(self.store.config.erasure.clock().now())?,
@@ -433,18 +463,16 @@ where
             None
         };
         let status = serde_json::to_value(operation.status)?;
-        let row = store_worker::ResultRow {
+        Ok(store_worker::ResultRow {
             operation_id: operation.operation_id,
-            status: status.as_str().ok_or(DataSubjectError::Result)?,
+            status: status.as_str().ok_or(DataSubjectError::Result)?.to_owned(),
             completed_at,
             categories: serde_json::to_value(operation.categories)?,
             restrictions: serde_json::to_value(operation.restrictions)?,
             receipt: serde_json::to_value(receipt)?,
             parts: serde_json::to_value(operation.parts)?,
             export_expires_at,
-        };
-        store_worker::write_result(connection, row).await?;
-        Ok(())
+        })
     }
 }
 

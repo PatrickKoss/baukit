@@ -6,15 +6,22 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// The signed result columns of one operation.
-pub(in crate::server) struct ResultRow<'a> {
+pub(in crate::server) struct ResultRow {
     pub operation_id: Uuid,
-    pub status: &'a str,
+    pub status: String,
     pub completed_at: Timestamp,
     pub categories: Value,
     pub restrictions: Value,
     pub receipt: Value,
     pub parts: Value,
     pub export_expires_at: Option<Timestamp>,
+}
+
+/// The start of the identity deletion that an operation waits for.
+pub(in crate::server) struct IdentityDeletion {
+    pub categories: Value,
+    pub restrictions: Value,
+    pub started_at: Timestamp,
 }
 
 /// One stored export part.
@@ -41,15 +48,13 @@ pub(in crate::server) async fn delete_job(
 pub(in crate::server) async fn start_identity_deletion(
     connection: &mut PgConnection,
     id: Uuid,
-    categories: Value,
-    restrictions: Value,
-    now: Timestamp,
+    started: IdentityDeletion,
 ) -> sqlx::Result<Timestamp> {
     let started_at: jiff_sqlx::Timestamp = sqlx::query_scalar("UPDATE data_subject_operations SET categories = $2, restrictions = $3, identity_deletion_started_at = $4 WHERE id = $1 RETURNING identity_deletion_started_at")
         .bind(id)
-        .bind(categories)
-        .bind(restrictions)
-        .bind(now.to_sqlx())
+        .bind(started.categories)
+        .bind(started.restrictions)
+        .bind(started.started_at.to_sqlx())
         .fetch_one(connection)
         .await?;
     Ok(started_at.to_jiff())
@@ -122,7 +127,7 @@ pub(in crate::server) async fn insert_export_part(
 
 pub(in crate::server) async fn write_result(
     connection: &mut PgConnection,
-    row: ResultRow<'_>,
+    row: ResultRow,
 ) -> sqlx::Result<()> {
     sqlx::query("UPDATE data_subject_operations SET status = $2, completed_at = $3, categories = $4, restrictions = $5, receipt = $6, parts = $7, export_expires_at = $8 WHERE id = $1")
         .bind(row.operation_id)
