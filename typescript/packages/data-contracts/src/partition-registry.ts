@@ -18,7 +18,6 @@ import {
   recordPartitionUse,
   type OwnerErasure,
 } from './partition-owner.js';
-import type { ScopedPartitionStorage } from './signed-out-partitions.js';
 import { limited } from './storage-limit.js';
 import type {
   ErasedProfile,
@@ -34,6 +33,11 @@ interface PartitionRegistryOptions {
   readonly resolveStore?: ScopedPersistenceResolver;
 }
 
+interface FoundPartition {
+  readonly partition?: OpenScopedPersistenceContext;
+  readonly registryError?: Error;
+}
+
 /** The registry entries of one namespace. Every call rejects when the storage does not answer in time. */
 export class PartitionRegistry {
   /** Reports with a profile ID whose partition was selected or could not be marked. */
@@ -46,26 +50,22 @@ export class PartitionRegistry {
   }
 
   /**
-   * The partition of an erased subject that this process has not opened, or `undefined` without one. When
-   * the registry cannot be read, it deletes the data under the derived name, leaves every mark, and rejects.
+   * The partition of an erased subject that this process has not opened, or nothing without one. When the
+   * registry cannot be read, `partition` has the derived name, so its data can still go.
    */
-  public async findErased(
-    subject: string,
-    erase: ScopedPartitionStorage['erase'] | undefined,
-  ): Promise<OpenScopedPersistenceContext | undefined> {
+  public async findErased(subject: string): Promise<FoundPartition> {
     const { namespace, digest, resolveStore } = this.options;
     if (resolveStore !== undefined) {
       const { storeName } = await limited(Promise.resolve(resolveStore(subject)));
       requiredIdentityPart(storeName, 'Resolved persistence store name');
-      return { subject, storeName };
+      return { partition: { subject, storeName } };
     }
     try {
       const entry = (await this.entries()).find((candidate) => candidate.subject === subject);
-      return entry && { subject, storeName: entry.storeName };
+      return entry === undefined ? {} : { partition: { subject, storeName: entry.storeName } };
     } catch (cause) {
       const storeName = await deriveScopedStoreName(namespace, subject, digest);
-      await erase?.({ subject, storeName });
-      throw cause;
+      return { partition: { subject, storeName }, registryError: erasureFailure(cause) };
     }
   }
 

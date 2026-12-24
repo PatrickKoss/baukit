@@ -195,7 +195,7 @@ class ProfileErased implements fc.AsyncCommand<Model, Real> {
       real.lifecycle.handleProfileErased(this.subject),
     );
     const checked = operation.then(() => {
-      if (started && real.stored.has(this.subject)) real.leftBehind.push(this.subject);
+      if (real.stored.has(this.subject)) real.leftBehind.push(this.subject);
     });
     track(real, checked, () => {
       if (started) real.trace.respond(this.subject);

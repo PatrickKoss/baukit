@@ -234,6 +234,12 @@ the injected open/migrate/hydrate hook finishes. Product auth integration calls
 `handleSessionExpired(subject)` directly. That method closes and blocks; it does not
 erase retained data.
 
+While another profile is selected or opens, `handleProfileErased(subject)` deletes the partition of `subject` in
+the background. The open partition, the state and the user memory stay as they are. The call resolves when the
+data is gone or this device never had it. When the deletion fails, or the registry cannot be read, it rejects.
+`failedErasures` then lists it, the state does not change, and the next transition tries again. When
+`resolveStore` fails, there is no store name to try again with, so the call only rejects.
+
 The adapter-parameterized `describeScopedPersistenceContract` Vitest suite is
 exported from the test-only `@baukit/data-contracts/vitest` subpath, not the
 production entry point. Its adapter passes `open`, `erase` and `remaining`, so the suite

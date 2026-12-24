@@ -373,7 +373,7 @@ describe('scoped persistence lifecycle', () => {
           expect(open).toHaveBeenCalledTimes(2);
           expect(lifecycle.state).toMatchObject({ status: 'ready', partition: next });
         }
-        await expect(registry.read()).resolves.toContain('account-e');
+        expect((await registry.read())?.includes('account-e')).toBe(subject === 'account-e');
       },
     );
 
@@ -393,7 +393,7 @@ describe('scoped persistence lifecycle', () => {
     });
 
     it.each(['ready', 'initializing'] as const)(
-      'ignores a stale signal for a previous subject while another is %s',
+      'keeps the open partition when a signal names a previous subject while another is %s',
       async (phase) => {
         const { lifecycle, erase, close, open, registry } = createLifecycle();
         await lifecycle.selectSubject('account-e');
@@ -406,7 +406,7 @@ describe('scoped persistence lifecycle', () => {
         await lifecycle.blockIdentityMismatch('account-e', new PersistenceIdentityMismatchError());
         const next = await selection;
 
-        expect(erase).not.toHaveBeenCalled();
+        expect(erase.mock.calls.map(([erased]) => erased.subject)).toEqual(['account-e']);
         expect(close).toHaveBeenCalledOnce();
         expect(open).toHaveBeenCalledTimes(2);
         expect(lifecycle.current()).toBe(next);

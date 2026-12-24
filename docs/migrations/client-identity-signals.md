@@ -15,7 +15,10 @@ await lifecycle.handleSessionExpired(subject);
 await lifecycle.blockIdentityMismatch(partition.subject, error);
 ```
 
-Each call is a no-op while another subject is selected or ready. Pass the
+While another subject is selected or ready, `handleSessionExpired` and
+`blockIdentityMismatch` do nothing. `handleProfileErased` leaves the open partition
+alone and deletes the one of `subject` in the background. It rejects when that
+fails, `failedErasures` lists it, and the next transition tries again. Pass the
 profile ID of the session that expired. The authenticated templates keep the
 last confirmed profile ID for this.
 

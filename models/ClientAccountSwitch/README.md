@@ -71,8 +71,9 @@ also asks the server, whose fence would reject an erased subject's token, so the
 data leaving the device's control (the partition reopens and tries to sync) rather than the server
 accepting it.
 
-The model keeps a marked partition closed. The code also deletes it at the next transition
-(`finishErasures`), which is outside the model. So is a refused token whose profile this process never
+The model keeps a marked partition closed. The code also deletes it, at the next transition
+(`PartitionErasures.finishAll`) or at once while another profile is open (`eraseUnselected`). Both are
+outside the model. So is a refused token whose profile this process never
 confirmed: `handleAccountErased` looks up the partition by its owner, see
 [ErasedPartitionOwner](../ErasedPartitionOwner/README.md).
 

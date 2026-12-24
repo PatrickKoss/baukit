@@ -10,7 +10,8 @@
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `ELSE t = req[r].carries` -> `ELSE TRUE` with ClientAccountSwitch_request_fixed
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) == BindRequests /\ req[r].replayed` -> `AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)` with ClientAccountSwitch_request_fixed
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `TokensDecide /\ token \in {None, req[r].carries}` -> `TokensDecide /\ token \in {None}` with ClientAccountSwitch_request_fixed
-\* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::finishErasures (deletes a marked partition at the next transition, and the model keeps it closed)
+\* Omits: typescript/packages/data-contracts/src/partition-erasures.ts::finishAll (deletes a marked partition at the next transition, and the model keeps it closed)
+\* Omits: typescript/packages/data-contracts/src/partition-erasures.ts::eraseUnselected (deletes the closed partition of an erased profile while another one is open, and the model keeps it closed)
 \* Omits: typescript/packages/api-runtime/src/fetch.ts::runAccountHook (calls `onProfileErased`, `onOtherProfileErased` or `onUnauthorizedExhausted` after a refusal, account-hooks.test.ts covers it)
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::handleAccountErased (ErasedPartitionOwner models how it finds the partition)
 \* Synced: 74ad57f0c56135ff4f68659443a7cfd297527256
