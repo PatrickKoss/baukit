@@ -310,6 +310,22 @@ shard with survivors is covered, and fails the job when the [policy](#survivor-p
 
 `BAUKIT_MUTANTS_SHARD=N make mutants` runs one shard. `make mutants` without it runs every mutant.
 
+### Nightly Stryker shards
+
+Four nightly jobs run `ts-mutants-full`, each on its share of the packages. `STRYKER_SECONDS` in
+`scripts/mutants.py` holds the measured seconds per package, and the packages are dealt out by them.
+Stryker is incremental: it tests only mutants whose code or tests changed since the saved result.
+
+Each job uploads the results of its packages as the artifact `stryker-incremental-<shard>`, and the
+next night starts from the newest artifact that holds a package. The results are not in the Actions
+cache, because GitHub evicts entries once the cache of the repository is over its size limit. The
+step "Restore the results of earlier nights" prints which packages start from nothing.
+
+A shard stops after `STRYKER_SHARD_LIMIT_SECONDS`, before GitHub's time limit. Stryker then saves the
+mutants it has tested. The job fails and prints `NOT FINISHED` with each package it did not finish,
+and the next night tests the rest. The job summary has the counts per package and the first
+survivors. The log lists every survivor of the finished packages.
+
 ### A red night
 
 The job `report-run` of `nightly.yml` keeps one issue, "The nightly run is red". A scheduled run with

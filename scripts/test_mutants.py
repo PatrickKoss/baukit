@@ -583,13 +583,13 @@ class WorkspaceTargetAndTsFullTest(unittest.TestCase):
                 (pkg_dir / "src").mkdir(parents=True)
                 (pkg_dir / "src/index.ts").write_text("export const x = 1;\n")
                 (pkg_dir / "reports/mutation").mkdir(parents=True)
-                (pkg_dir / "reports/mutation/mutation.json").write_text(
-                    json.dumps({"files": {"src/index.ts": {"mutants": [{"status": "Killed"}]}}})
-                )
             calls: list[tuple[list[str], list[str]]] = []
+            result = json.dumps({"files": {"src/index.ts": {"mutants": [{"status": "Killed"}]}}})
 
-            def fake_turbo(pkgs: list[str], args: list[str]) -> int:
+            def fake_turbo(pkgs: list[str], args: list[str], _deadline: float) -> int:
                 calls.append((pkgs, args))
+                for pkg in pkgs:
+                    mutants.stryker_report(pkg).write_text(result)
                 return 0
 
             with (
@@ -604,7 +604,7 @@ class WorkspaceTargetAndTsFullTest(unittest.TestCase):
 
                 (root / mutants.STATE / mutants.TIMING).unlink()
                 (root / mutants.PACKAGES / "a-pkg/reports/stryker-incremental.json").write_text(
-                    "{}"
+                    result
                 )
                 self.assertEqual(mutants.main(["ts-full", "--shard", "1/2"]), 0)
                 self.assertEqual(calls[-1], (["a-pkg", "c-pkg"], []))

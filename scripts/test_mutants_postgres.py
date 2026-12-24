@@ -28,6 +28,7 @@ COPIED = (
     "own-session.sh",
     "docker-retry.sh",
     "step_count.py",
+    "stryker_results.py",
     "rust-test-features.py",
 )
 HELPERS = ("caught_mutants.py", "mutants_build.py", "mutants_progress.py", "shared_postgres.py")
