@@ -3677,7 +3677,7 @@ test('an Expo worker build requires an export and checks the deployed artifact',
   await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
 });
 
-=== 989 mobile/scripts/build-tracked-worker.sh
+=== 1091 mobile/scripts/build-tracked-worker.sh
 #!/bin/sh
 # Usage: build-tracked-worker.sh COMMAND...
 # Runs the command that builds the service worker, and fails when it changed a tracked file of the
@@ -3687,9 +3687,16 @@ set -eu
 root=$(git rev-parse --show-toplevel)
 index=$(git rev-parse --path-format=absolute --git-path index)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+finish() {
+  trap '' HUP INT TERM
+  rm -rf "$work"
+  trap - EXIT
+  exit "$1"
+}
+trap 'finish "$?"' EXIT
+trap 'finish 129' HUP
+trap 'finish 130' INT
+trap 'finish 143' TERM
 
 tracked_tree() {
   if [ -e "$index" ]; then
