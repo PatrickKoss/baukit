@@ -22,7 +22,7 @@ SUITES_ON_THE_SHARED_CLUSTER = {
 }
 DROP = re.compile(r"kubectl -n postgres delete database (.*)")
 
-# Finishes the Job with JOB_STATE and keeps what is applied. From then on, the call with FAILS fails.
+# Finishes the Job with JOB_STATE and keeps what is applied. After that, the call with FAILS fails.
 KUBECTL = """#!/usr/bin/env bash
 echo "$*" >>"$CALLS"
 [ -z "$FAILS" ] || [ ! -s "$APPLIED" ] || [[ "$*" != *"$FAILS"* ]] || exit 1
