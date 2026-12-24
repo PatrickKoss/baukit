@@ -280,6 +280,18 @@ const LISTS: TombstoneTable = TombstoneTable::new(
 const PURGE_ORDER: [TombstoneTable; 2] = [LIST_ITEMS, LISTS];
 ```
 
+The same goes for every other synced row that points to the one you purge, also without a foreign key
+on the server. If a synced table `reminders` has a `list_id`, the selector of `lists` needs a second
+condition:
+
+```sql
+AND NOT EXISTS (SELECT 1 FROM reminders reminder
+                WHERE reminder.owner_id = list.owner_id AND reminder.list_id = list.id)
+```
+
+Without it the purge removes the list and leaves the reminder. A device that starts from zero then gets
+a reminder whose list never comes.
+
 `purge_tombstones(pool, &PURGE_ORDER, cutoff, limit)` drains the tables in slice order. Each batch
 is one transaction that deletes at most `limit` rows and raises each affected owner's horizon to
 the greatest revision it removed. The upsert only raises a horizon; a batch of older tombstones
