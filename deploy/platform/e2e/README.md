@@ -42,6 +42,11 @@ own wrangler leases get 180s/150s/10s through the `CATTLE_ELECTION_*` env. `plat
 in `local-git-http.sh` prints these k3d args for this cluster and the local ones. It holds no product
 gate lock such as `android.lock` or `browser.lock`.
 
+Only this cluster also runs etcd with `unsafe-no-fsync`. etcd blocks every read and write while it syncs a commit to
+disk, so a busy host disk stalls the API server, and webhook calls time out. Without the sync, etcd keeps
+its data when k3s or its container restarts, but a crash of the host can corrupt it. The run deletes the cluster anyway.
+The local clusters live on and keep the sync.
+
 `--without NAME` drops `e2e-NAME` from the rendered overlay and from every `dependsOn` list. It is for
 debugging and for measuring while a known blocker is open; a run with it is not a passing gate. If the
 platform does not converge, the runner prints every Kustomization and HelmRelease that is not Ready
