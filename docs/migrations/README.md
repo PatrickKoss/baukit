@@ -768,6 +768,8 @@ After the bump, run the steps that release branches often miss before you start 
        `SELECT field_names, count(*) FROM baukit_credentials GROUP BY field_names`.
     9. Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `misconfigured` and `not_stored`.
        The owner of the connection does not see these.
+62. Strict, with `slots` in `gate-hosts.toml`: copy `scripts/gate.py`, `scripts/gate_remote.py`,
+    `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. The gate frees a host's slot once no step needs it.
 72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
     host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`, `scripts/gate.py`,
     `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.

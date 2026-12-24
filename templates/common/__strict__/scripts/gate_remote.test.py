@@ -597,22 +597,6 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests passed on builder", self.passing_run())
         self.assertFalse(slot.exists())
 
-    def test_the_run_keeps_its_slot_between_its_steps_and_gives_it_back_at_its_end(self):
-        slot = self.root / "slot"
-        self.hosts_file("builder", slots=[str(slot)])
-        steps = STEPS.replace("LIST\n", "later web rust-tests selected -\nLIST\n").replace(
-            "  *) count",
-            f'  later) cat {slot}/owner > "$HOME/held"; count uncounted "reads" ;;\n  *) count',
-        )
-        self.write("steps.sh", steps.replace("CHECKER", CHECKER))
-        self.commit()
-        self.assertIn("rust-tests passed on builder", self.passing_run())
-        self.assertIn("baukit gate: remote steps in ", (self.home / "held").read_text())
-        self.assertFalse(slot.exists())
-        (self.root / "hosts/builder/fail").touch()
-        self.failing_run("--no-cache")
-        self.assertFalse(slot.exists())
-
     def test_a_slot_another_run_holds_is_taken_only_once_it_stayed_idle(self):
         slot = self.root / "slot"
         held = host_side.take_slot(slot, "gate in /root for run a", "gate in /root")
@@ -793,6 +777,118 @@ class StopTests(RemoteGateCase):
         self.assertIn("lost builder: ssh ended with exit 255", output)
         self.assertNotIn("rust-tests", self.ran())
         self.assert_gone(pids)
+
+
+class SlotReturnTests(RemoteGateCase):
+    """When a run gives a host's slot back."""
+
+    GONE = 'until_gone() { n=0; while [ -e "$1" ]; do n=$((n+1)); [ $n -lt 100 ] || exit 9; sleep 0.1; done; }\n'
+
+    def setUp(self):
+        super().setUp()
+        self.slot = self.root / "slot"
+        self.hosts_file("builder", slots=[str(self.slot)])
+
+    def later_steps(self, **steps):
+        """Adds steps to the web lane, each with its shell commands."""
+        after = ["rust-tests", *steps]
+        listing = "".join(
+            f"{name} web {before} selected -\n" for before, name in zip(after, steps, strict=False)
+        )
+        cases = "".join(f"  {name}) {body}; count uncounted x ;;\n" for name, body in steps.items())
+        text = STEPS.replace("LIST\n  exit", f"{listing}LIST\n  exit", 1)
+        text = text.replace("  *) count", f"{cases}  *) count")
+        self.write("steps.sh", self.GONE + text.replace("CHECKER", CHECKER))
+
+    def test_the_slot_is_free_while_local_steps_go_on(self):
+        self.later_steps(later=f"until_gone {self.slot}")
+        self.commit()
+        output = self.passing_run()
+        self.assertIn("rust-tests passed on builder", output)
+        self.assertIn("later", self.ran())
+        (self.root / "hosts/builder/fail").touch()
+        self.failing_run("--no-cache")
+        self.assertFalse(self.slot.exists())
+
+    def test_the_run_keeps_its_slot_for_a_remote_step_that_still_waits(self):
+        self.later_steps(
+            between=f'sleep 1; cat {self.slot}/owner > "$HOME/held"',
+            later="true",
+            last=f"until_gone {self.slot}",
+        )
+        self.settings(step="[gate.remote.later]\nmemory-gib = 1\nprepare = []\n")
+        self.commit()
+        output = self.passing_run()
+        self.assertIn("baukit gate: remote steps in ", (self.home / "held").read_text())
+        self.assertIn("later passed on builder", output)
+        self.assertIn("last", self.ran())
+
+    def test_a_step_that_runs_here_after_all_does_not_keep_the_slot(self):
+        self.later_steps(
+            between=f"cat {self.slot}/owner; echo '{QUIET.strip()}' > {self.root}/proc/loadavg",
+            later=f"until_gone {self.slot}",
+        )
+        self.settings(step="[gate.remote.later]\nmemory-gib = 1\nprepare = []\n")
+        self.commit()
+        self.passing_run()
+        self.assertIn("later", self.ran())
+
+    def test_a_host_that_is_done_with_its_shard_is_free_before_the_other_one(self):
+        second = self.host("second")
+        slots = {name: self.root / f"slot-{name}" for name in ("builder", "second")}
+        (self.root / "gate-hosts.toml").write_text(
+            "".join(
+                f'[[host]]\nssh = "{name}"\nslots = ["{slot}"]\n' for name, slot in slots.items()
+            )
+        )
+        (second / "second.sh").write_text(
+            f"{self.GONE}until_gone {slots['builder']}\ncat {slots['second']}/owner\n{SECOND}"
+        )
+        self.settings(step="shards = 2\n")
+        self.commit()
+        self.assertIn("rust-tests passed on builder, second", self.passing_run())
+        self.assertEqual([slot.exists() for slot in slots.values()], [False, False])
+
+    def test_a_release_that_hangs_and_fails_holds_no_step_up(self):
+        python = self.root / "hosts/builder/bin/python3"
+        python.write_text(
+            f'#!/bin/sh\ncase "$*" in *" release "*)\n  n=0\n'
+            f"  while ! grep -q later {self.home}/ran; do\n"
+            "    n=$((n+1)); [ $n -lt 100 ] || exit 9; sleep 0.1\n  done\n"
+            f'  sleep 1; echo no release >&2; exit 1 ;;\nesac\nexec {sys.executable} "$@"\n'
+        )
+        self.later_steps(later="true")
+        self.commit()
+        output = self.passing_run()
+        line = "gate: builder keeps the slot of this run: no release"
+        self.assertIn(line, output)
+        self.assertLess(output.index("later passed"), output.index(line))
+
+    def test_a_slot_stays_while_a_host_may_still_run_the_step(self):
+        logs = self.root / "decisions"
+        host = remote.Host("builder", "builder", slots=("/slot",))
+        steps = {name: remote.RemoteStep(name, 1) for name in ("first", "second")}
+        returns = remote.SlotReturns(remote.Remote(steps, (host,)), logs)
+        remote.claim_file(logs, "first").parent.mkdir(parents=True)
+        remote.claim_file(logs, "first").write_text('["builder"]')
+        returns.sent.update(steps)
+        started = []
+
+        def return_unused():
+            with unittest.mock.patch.object(returns, "give_back", started.append):
+                returns.return_unused(lambda _: False)
+                for thread in returns.returns.values():
+                    thread.join()
+            return started
+
+        self.assertEqual(return_unused(), [], "no host reported the end of first")
+        remote.ended_file(logs, "first").write_text('["builder"]')
+        self.assertEqual(return_unused(), [], "second asks the hosts")
+        remote.claim_file(logs, "second").write_text('["builder"]')
+        self.assertEqual(return_unused(), [], "second runs there")
+        remote.ended_file(logs, "second").write_text('["builder"]')
+        self.assertEqual(return_unused(), ["builder"])
+        self.assertEqual(return_unused(), ["builder"], "one return is enough")
 
 
 class SecondRunTests(RemoteGateCase):

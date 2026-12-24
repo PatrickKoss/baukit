@@ -88,8 +88,8 @@ from gate_remote import (
     GateFacts,
     OpenRequest,
     Remote,
+    SlotReturns,
     claimed_hosts,
-    give_back_slots,
     open_remote,
     remote_error,
     remote_switch_error,
@@ -251,6 +251,7 @@ class RunContext:
     shared_history: Path | None = None
     remote: Remote = field(default_factory=Remote)
     emulator_steps: frozenset[str] = frozenset()
+    slot_returns: SlotReturns = field(default_factory=lambda: SlotReturns(Remote(), Path()))
 
 
 @dataclass(frozen=True)
@@ -1593,6 +1594,7 @@ class Runner:
         passed = self.run_elsewhere(lane, step, log)
         if passed is not None:
             return passed
+        self.context.slot_returns.stayed.add(step.name)
         if self.span is None or step.name not in self.span.steps:
             self.boots_outside_span.update({step.name} & TEARDOWNS.keys())
             return bool(self.run_admitted(lane, step, log, []))
@@ -1859,6 +1861,7 @@ class Runner:
         started = time.monotonic()
         started_at = time.time()
         command = [sys.executable, str(REMOTE_RUNNER), "run", str(request)]
+        self.context.slot_returns.sent.add(step.name)
         returncode = self.run_step_process(step, self.environment, log, "another host", command)
         seconds = round(time.monotonic() - started)
         if returncode == NO_HOST_EXIT:
@@ -2113,6 +2116,7 @@ class Runner:
                 thread.start()
             while not lanes.over(len(threads), CANCEL_POLL_SECONDS):
                 self.end_unused_span()
+                self.context.slot_returns.return_unused(self.can_run)
         except KeyboardInterrupt:
             print("gate: interrupted; stopping running steps", flush=True)
             self.cancel(interrupt_grace(self.environment))
@@ -2972,6 +2976,7 @@ def run_command(arguments: argparse.Namespace) -> int:
     if (stop := plan_or_host_exit(arguments.plan, settings, running, environment)) is not None:
         return stop
     log_directory = log_directory_for(arguments, environment)
+    slot_returns = SlotReturns(remote, log_directory)
     started = time.monotonic()
     with shared_jobserver(settings, environment, budget, log_directory) as jobs:
         runner = Runner(
@@ -2988,6 +2993,7 @@ def run_command(arguments: argparse.Namespace) -> int:
                 shared_history_file(environment, run_git),
                 remote,
                 with_emulators,
+                slot_returns,
             ),
             budget=budget,
             light=light,
@@ -2996,7 +3002,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         try:
             failures = run_interruptible(runner)
         finally:
-            give_back_slots(remote, log_directory)
+            slot_returns.return_rest()
     wall = round(time.monotonic() - started)
     save_run_record(runner, mode, arguments.affected, wall)
     if failures is None:

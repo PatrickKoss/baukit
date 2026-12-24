@@ -40,7 +40,7 @@ import tarfile
 import threading
 import time
 import tomllib
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
@@ -653,11 +653,20 @@ def claim_file(log_directory: Path, step: str) -> Path:
     return log_directory / REMOTE_DIRECTORY / f"{step}.hosts.json"
 
 
-def claimed_hosts(log_directory: Path, step: str) -> list[str]:
+def ended_file(log_directory: Path, step: str) -> Path:
+    """Holds the names of the hosts that are done with the step and cleaned up after it."""
+    return log_directory / REMOTE_DIRECTORY / f"{step}.ended.json"
+
+
+def host_names(path: Path) -> list[str]:
     try:
-        return json.loads(claim_file(log_directory, step).read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+
+
+def claimed_hosts(log_directory: Path, step: str) -> list[str]:
+    return host_names(claim_file(log_directory, step))
 
 
 class Connection:
@@ -765,6 +774,10 @@ class Connection:
             f"result {self.end['result']}"
         )
 
+    def ended_there(self) -> bool:
+        """Whether the host program came to its own end, so nothing of the step runs there."""
+        return self.end is not None and self.process.returncode == 0
+
     def records(self) -> list[Record]:
         return [parse_record(line) for line in (self.end or {}).get("records", [])]
 
@@ -859,6 +872,23 @@ def remember_host(path: Path, step: str, host: str) -> None:
     path.write_text(json.dumps(found), encoding="utf-8")
 
 
+def wait_for_ends(connections: list[Connection], ended: Path) -> list[str | None]:
+    """The failure of each connection. Names each host in `ended` as soon as it is done."""
+    names: list[str] = []
+    lock = threading.Lock()
+
+    def wait(connection: Connection) -> str | None:
+        failure = connection.failure()
+        if connection.ended_there():
+            with lock:
+                names.append(connection.host.name)
+                ended.write_text(json.dumps(names), encoding="utf-8")
+        return failure
+
+    with ThreadPoolExecutor(max_workers=len(connections)) as pool:
+        return list(pool.map(wait, connections))
+
+
 def run_request(path: Path, parent: int) -> int:
     request = json.loads(path.read_text(encoding="utf-8"))
     step, log_directory = request["step"], path.parents[1]
@@ -879,10 +909,11 @@ def run_request(path: Path, parent: int) -> int:
         if shard:
             connection.prefix = f"[{connection.host.name} {shard}] ".encode()
         connection.send({"shard": shard})
-    with ThreadPoolExecutor(max_workers=total) as pool:
-        failures = [
-            failure for failure in pool.map(lambda one: one.failure(), connections) if failure
-        ]
+    failures = [
+        failure
+        for failure in wait_for_ends(connections, ended_file(log_directory, step))
+        if failure
+    ]
     if failures:
         print("\n".join(f"gate: {failure}" for failure in failures), flush=True)
         return 1
@@ -896,18 +927,64 @@ def run_request(path: Path, parent: int) -> int:
         return 1
 
 
-def give_back_slots(remote: Remote, log_directory: Path) -> None:
-    """Frees the slots that this run kept on the hosts that took its steps."""
-    names = {name for step in remote.steps for name in claimed_hosts(log_directory, step)}
-    for host in remote.hosts:
-        if host.name not in names or not host.slots:
-            continue
-        request = {"host": host.request(), "run": remote.run.name}
-        stdin = f"{json.dumps(request)}\n".encode()
+class SlotReturns:
+    """Gives the slot of each host back once no step of this run uses the host or can still go
+    there. One thread of the gate decides that, and `return_rest` frees what is left at the end."""
+
+    def __init__(self, remote: Remote, log_directory: Path):
+        self.remote = remote
+        self.log_directory = log_directory
+        self.hosts = {host.name: host for host in remote.hosts if host.slots}
+        self.sent: set[str] = set()
+        self.stayed: set[str] = set()
+        self.returns: dict[str, threading.Thread] = {}
+        self.returned: set[str] = set()
+
+    def taken(self) -> set[str]:
+        """The hosts that took a step and have slots."""
+        steps = self.remote.steps
+        names = {name for step in steps for name in claimed_hosts(self.log_directory, step)}
+        return names & self.hosts.keys()
+
+    def used_by(self, step: str, can_run: Callable[[str], bool]) -> set[str]:
+        """The hosts whose slots the step needs now or may need later. A host that did not report
+        its end may still run the step."""
+        waiting = can_run(step)
+        if step in self.stayed:
+            return set()
+        if step in self.sent:
+            claimed = set(claimed_hosts(self.log_directory, step))
+            ended = host_names(ended_file(self.log_directory, step))
+            return claimed.difference(ended) if claimed else set(self.hosts)
+        return set(self.hosts) if waiting else set()
+
+    def return_unused(self, can_run: Callable[[str], bool]) -> None:
+        """Starts the return of every slot this run is done with, without waiting for it."""
+        candidates = self.taken() - self.returns.keys()
+        if not candidates:
+            return
+        for step in self.remote.steps:
+            candidates -= self.used_by(step, can_run)
+        for name in sorted(candidates):
+            thread = threading.Thread(target=self.give_back, args=(name,), daemon=True)
+            self.returns[name] = thread
+            thread.start()
+
+    def return_rest(self) -> None:
+        for thread in self.returns.values():
+            thread.join()
+        for name in sorted(self.taken() - self.returned):
+            self.give_back(name)
+
+    def give_back(self, name: str) -> None:
+        host, run = self.hosts[name], self.remote.run
+        stdin = f"{json.dumps({'host': host.request(), 'run': run.name})}\n".encode()
         try:
-            checked(host_program(host, remote.run, "release"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
+            checked(host_program(host, run, "release"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
         except RemoteError as error:
-            print(f"gate: {host.name} keeps the slot of this run: {error}", flush=True)
+            print(f"gate: {name} keeps the slot of this run: {error}", flush=True)
+        else:
+            self.returned.add(name)
 
 
 def locked_git_commits(git: Git) -> set[tuple[str, str]]:
