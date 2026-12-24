@@ -712,25 +712,33 @@ adb() {
   shift 2
   case "$*" in
     *"run-as dev.baukit.conformance "*) ${RUN_AS:-run_as} "${@:4}" ;;
-    "shell monkey"*) launch_app ;;
+    "shell am start -n dev.baukit.conformance/.MainActivity"*) launch_app ;;
   esac
 }
 run_as() { (cd "$device" && "$@"); }
 launch_app() {
+  [[ -z "$START_ERROR" ]] || { echo "$START_ERROR"; return 0; }
   [[ -z "$APP_RESULT" ]] || printf '%s' "$APP_RESULT" > "$device/$RESULT_FILE"
 }
 expo_android_launch
 expo_android_await_markers FAIL PASS GRANTED
 """
 
-    def run_app(self, result: str, run_as: str = "run_as") -> subprocess.CompletedProcess[str]:
+    def run_app(
+        self, result: str, run_as: str = "run_as", start_error: str = ""
+    ) -> subprocess.CompletedProcess[str]:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         example = Path(directory.name) / "examples/conformance"
         example.mkdir(parents=True)
         return run_process(
             ["bash", "-c", self.DRIVER, "test", str(SCRIPT), str(example)],
-            env={**os.environ, "APP_RESULT": result, "RUN_AS": run_as},
+            env={
+                **os.environ,
+                "APP_RESULT": result,
+                "RUN_AS": run_as,
+                "START_ERROR": start_error,
+            },
             text=True,
             capture_output=True,
             check=False,
@@ -760,6 +768,14 @@ expo_android_await_markers FAIL PASS GRANTED
         self.assertEqual(result.returncode, 1)
         self.assertIn("Timed out waiting for: PASS GRANTED", result.stderr)
         self.assertNotIn("earlier run", result.stdout + result.stderr)
+
+    def test_an_app_that_does_not_start_fails_without_the_wait_for_its_result(self) -> None:
+        error = "Error: Activity class {dev.baukit.conformance/.MainActivity} does not exist."
+        result = self.run_app("PASS\nGRANTED\n", start_error=error)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(error, result.stderr)
+        self.assertNotIn("Timed out", result.stderr)
 
     def test_launch_fails_when_the_earlier_result_stays(self) -> None:
         result = self.run_app("PASS\nGRANTED\n", run_as="false")
@@ -793,7 +809,7 @@ adb() {
     *"run-as dev.baukit.deviceconformance "*) (cd "$device" && "${@:4}") ;;
     "shell pm grant"*) echo granted > "$device/perm" ;;
     "shell pm revoke"*) echo denied > "$device/perm" ;;
-    "shell monkey"*)
+    "shell am start -n dev.baukit.deviceconformance/.MainActivity"*)
       if [[ "$(cat "$device/perm" 2>/dev/null || true)" == granted ]]; then
         printf '%s\n' "$GRANTED_RESULT" > "$device/$RESULT_FILE"
       else
