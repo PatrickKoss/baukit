@@ -71,8 +71,9 @@ also asks the server, whose fence would reject an erased subject's token, so the
 data leaving the device's control (the partition reopens and tries to sync) rather than the server
 accepting it.
 
-The model keeps a marked partition closed. The code also deletes it at the next transition
-(`finishErasures`), which is outside the model. So is a refused token whose profile this process never
+The model keeps a marked partition closed. The code also deletes it, at the next transition
+(`PartitionErasures.finishAll`) or at once while another profile is open (`eraseUnselected`). Both are
+outside the model. So is a refused token whose profile this process never
 confirmed: `handleAccountErased` looks up the partition by its owner, see
 [ErasedPartitionOwner](../ErasedPartitionOwner/README.md).
 
@@ -138,6 +139,7 @@ unsets the subject. The request gets a 401. The caller gets that 401, although A
 ## Paired tests
 
 - C-02 (fast-check `fc.commands` with `fc.scheduler` over `ScopedPersistenceLifecycle` and `InMemoryStorePool`).
+  It also checks that a `handleProfileErased(subject)` that resolved left no data of `subject`.
 - `auth-native/src/account-switch.property.test.ts` drives the real `createAccountSession`,
   `PurchaseSession`, `PushRegistration` and `AccountAnalytics` over services that answer in random order.
 - `api-runtime/src/account-switch.property.test.ts` drives the real `createApiFetch` over a token provider
