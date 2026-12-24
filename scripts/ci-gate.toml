@@ -537,6 +537,7 @@ migrations = 30
 "deploy/eslint.config.mjs" = ["ts"]
 # ts-check formats and lints every script under deploy/ and examples/.
 "deploy/platform/e2e/echo/*.js" = ["ts-check"]
+"deploy/platform/free_ports.py" = ["fixtures"]
 
 [quality.cache.step_probes]
 openapi-breaking = ["previous-release"]

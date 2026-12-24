@@ -12,6 +12,7 @@ import re
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -28,6 +29,7 @@ from stop_signals import end_on_stop_signals, run_to_its_end
 READY_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
 WEB_PORT = 5173
+FREE_PORTS = Path(__file__).resolve().parents[1] / "deploy" / "platform" / "free_ports.py"
 STACK_CPUS = 2
 REDIS_SHARED_DBS = 15
 SAFE_DB_NAME = re.compile(r"^[a-z][a-z0-9_]+$")
@@ -421,9 +423,10 @@ def delete_ephemeral_realm(services: SharedServices, realm_name: str) -> None:
 
 
 def free_loopback_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+    result = run_process(
+        [sys.executable, str(FREE_PORTS), "1"], capture_output=True, text=True, check=True
+    )
+    return int(result.stdout)
 
 
 def run_inside(

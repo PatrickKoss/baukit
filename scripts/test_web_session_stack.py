@@ -102,6 +102,11 @@ def _read_resp_frame(reader: IO[bytes]) -> list[str] | None:
     return parts
 
 
+class FreeLoopbackPortTests(unittest.TestCase):
+    def test_the_port_lies_below_the_range_that_docker_and_the_kernel_hand_out(self) -> None:
+        self.assertIn(STACK.free_loopback_port(), range(20000, 25000))
+
+
 def _start_fake_redis(test_case: unittest.TestCase) -> tuple[int, list[list[str]]]:
     commands: list[list[str]] = []
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -522,6 +527,7 @@ class WebSessionStackTest(unittest.TestCase):
             with (
                 patch.dict(STACK.os.environ, shared_env, clear=False),
                 patch.object(STACK, "fixture_ports", return_value=PORTS),
+                patch.object(STACK, "free_loopback_port", return_value=20001),
                 stack_commands_go_to(MagicMock(side_effect=fake_run_process)),
                 patch.object(STACK, "run_inside", side_effect=fake_run_inside),
             ):
