@@ -13,7 +13,7 @@
     "test": "turbo run test",
     "test:workspace": "tsc -b tsconfig.test.json && vitest run && pnpm --filter @baukit/eslint-config exec node --test && pnpm --filter @baukit/navigation exec jest --ci --config jest.config.cjs --maxWorkers=4 && pnpm --filter @baukit/navigation exec jest --ci --config jest.expo.config.cjs --maxWorkers=4 && pnpm --filter @baukit/suite-client exec node --test scripts/peers.test.cjs && pnpm --filter @baukit/pwa-web run test:artifact && pnpm --filter @baukit/pwa-web run test:package",
     "lint": "turbo run lint && pnpm run lint:root",
-    "lint:workspace": "eslint . --max-warnings=0 --cache --cache-location .eslintcache",
+    "lint:workspace": "pnpm --filter './packages/*' --no-sort --no-bail --workspace-concurrency=4 run lint && pnpm run lint:root",
     "lint:root": "eslint . --ignore-pattern 'packages/**' --max-warnings=0",
     "format:check": "turbo run format:check",
     "format:check:workspace": "prettier --check . --ignore-path ../.gitignore --ignore-path .gitignore --ignore-path .prettierignore",
