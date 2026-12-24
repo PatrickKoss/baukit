@@ -22,6 +22,7 @@ interleaving of a small instance.
 | M-13 | [CreditSpend](CreditSpend/README.md) | `rust/crates/baukit-suite/src/platform/credits.rs` | none | `credit_spend_trace.rs` |
 | M-14 | [JwksFlight](JwksFlight/README.md) | `rust/crates/baukit-auth/src/key_flight.rs` | F-03 | P-03, `verifier/trace_tests.rs` |
 | M-15 | [ErasedPartitionOwner](ErasedPartitionOwner/README.md) | `typescript/packages/data-contracts/src/partition-owner.ts` | F-38 | `partition-owner.test.ts`, its property test and `partition-owner-trace.property.test.ts` |
+| M-16 | [ProviderGrant](ProviderGrant/README.md) | `rust/crates/baukit-integrations/src/token_renewal`, `rust/crates/baukit-credential-vault/src/version.rs` | none | `token_renewal/trace.rs` |
 | M-18 | [Lease](Lease/README.md) | `rust/crates/baukit-test/src/protocol.rs`, and the lease tables of products | none | `lease_trace.rs` and `lease_conformance.rs` in `baukit-test` |
 
 ## Config convention

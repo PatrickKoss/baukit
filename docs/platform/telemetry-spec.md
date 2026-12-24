@@ -217,6 +217,17 @@ Scope ids, field names and values are never labels or fields.
 The first `CredentialCipher::parse` in a process registers every operation with the four
 cipher outcomes at zero.
 
+Renewals of provider tokens, owned by the `token-renewal` feature of `baukit-integrations`:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `integration_token_renewals_total` | counter | `outcome` (`renewed`, `superseded`, `disconnected`, `refused`, `try_later`, `answer_lost`, `unreadable`, `misconfigured`, `not_stored`) |
+
+Each request to a token endpoint counts once, when its renewal ends. `unreadable`, `misconfigured` and
+`not_stored` log at `warn`, the others at `info`, with `outcome` and `attempt`. A rising `attempt` with
+`unreadable` means that the adapter no longer understands the provider. Owners, scopes and tokens are
+never labels or fields. The first `TokenRenewals` in a process registers every outcome at zero.
+
 ### 2.16 Readiness (owned by `baukit-ops`)
 
 | Metric | Type | Labels |

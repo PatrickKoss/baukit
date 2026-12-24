@@ -40,6 +40,7 @@ app/
     _layout.tsx        tab navigator
     index.tsx          today's items screen
     settings.tsx       app settings
+  +not-found.tsx       page for an unknown address, leads to the start page
 src/
   app-shell.tsx        shared startup and analytics consent state
   app-preference-state.ts  reads, saves and applies the preferences of the current person

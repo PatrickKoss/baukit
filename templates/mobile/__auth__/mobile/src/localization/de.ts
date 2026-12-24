@@ -11,6 +11,9 @@ export const germanCatalog = {
     workspace: 'Arbeitsbereich',
     items: 'Einträge',
     privacy: 'Datenschutz',
+    notFound: 'Seite nicht gefunden',
+    notFoundDetail: 'Diese Adresse führt zu keiner Seite der App.',
+    openStart: 'Zur Startseite',
   },
   bootstrap: {
     loadingItems: 'Einträge werden geladen…',

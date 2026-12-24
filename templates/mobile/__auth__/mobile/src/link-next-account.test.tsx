@@ -264,16 +264,18 @@ describe('a start link and a link that the running app received', () => {
   });
 
   it.each([
-    ['the start link at once', PRIVACY_LINK, AT_ONCE_MS],
-    ['the start link late', PRIVACY_LINK, LATE_MS],
-    ['the later link at once', SETTINGS_LINK, AT_ONCE_MS],
-    ['the later link late', SETTINGS_LINK, LATE_MS],
-    ['no link at once', null, AT_ONCE_MS],
-    ['no link late', null, LATE_MS],
+    ['a link', 'the start link at once', PRIVACY_LINK, PRIVACY_LINK, AT_ONCE_MS],
+    ['a link', 'the start link late', PRIVACY_LINK, PRIVACY_LINK, LATE_MS],
+    ['a link', 'the later link at once', PRIVACY_LINK, SETTINGS_LINK, AT_ONCE_MS],
+    ['a link', 'the later link late', PRIVACY_LINK, SETTINGS_LINK, LATE_MS],
+    ['a link', 'no link at once', PRIVACY_LINK, null, AT_ONCE_MS],
+    ['a link', 'no link late', PRIVACY_LINK, null, LATE_MS],
+    ['the icon', 'no link at once', null, null, AT_ONCE_MS],
+    ['the icon', 'no link late', null, null, LATE_MS],
   ])(
-    'open only the newer one when Android reports %s before the sign-in',
-    async (_name, link, answerMs) => {
-      const first = await openActivity();
+    'open only the newer one after a start from %s when Android reports %s before the sign-in',
+    async (_start, _name, startLink, link, answerMs) => {
+      const first = await openActivity(AT_ONCE_MS, startLink);
       await setSession(SIGNED_OUT);
       await tapLink(SETTINGS_LINK);
       await first.unmount();
@@ -286,7 +288,7 @@ describe('a start link and a link that the running app received', () => {
       await setSession(SIGNED_OUT);
       await second.unmount();
 
-      for (const used of [PRIVACY_LINK, SETTINGS_LINK]) {
+      for (const used of [startLink, SETTINGS_LINK].filter((link) => link !== null)) {
         const next = await openActivity(answerMs, used);
         await setSession(BOB);
         await pass(LATE_MS);
