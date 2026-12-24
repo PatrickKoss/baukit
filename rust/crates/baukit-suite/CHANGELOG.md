@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- Breaking: suite protocol, `POST /suite/authorizations`. The web client of this release sends `automatic: true` for an approval that the user did not click. A server of an earlier release refuses a request with that field, so update the server before the web app. Requests of older clients work as before.
 - `AuthorizationRequest` has the field `automatic`. Set it to `false` in Rust code that builds the struct. In JSON it is optional and means `false`.
 - `EntitlementCache` has the new required methods `stored` and `require_revision`. `retained` has a default that calls `stored`. `store_after` and `store_after_in_context` take `Option<&StoredEntitlement>` in place of `Option<&EntitlementSnapshot>`.
 - `AccountPlan::evict_organization` takes the revision of the event.
