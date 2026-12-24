@@ -1143,7 +1143,7 @@ step_webkit_repeats() {
   critical=$(critical_paths)
   if [ -z "$critical" ]; then
     echo "quality gate: quality.critical_paths is empty"
-    count empty "quality.critical_paths is empty"
+    count untested "quality.critical_paths is empty"
     return
   fi
   webkit_config=$(manifest_value quality.webkit_config "")

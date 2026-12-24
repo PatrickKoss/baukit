@@ -163,6 +163,12 @@ class WebkitRepeatsTests(unittest.TestCase):
             self.gate(step, **IMAGE)
         self.assert_every_test_ran(REPEATS)
 
+    def test_no_critical_path_is_no_pass(self):
+        self.assertIn(
+            "webkit-repeats not tested: quality.critical_paths is empty",
+            self.gate("webkit-repeats", CRITICAL=""),
+        )
+
     def test_a_single_repeat_includes_the_logic_tests(self):
         for step in ("playwright", "webkit-repeats"):
             self.gate(step, repeats=1)
