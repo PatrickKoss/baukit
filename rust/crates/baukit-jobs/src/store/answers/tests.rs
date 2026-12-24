@@ -3,7 +3,8 @@ use std::{fmt::Debug, path::PathBuf, time::Duration};
 use baukit_test::{CuttableLink, PostgresTestContainer};
 use jiff::Timestamp;
 use serde_json::json;
-use tokio::time::timeout;
+use sqlx::{Connection as _, PgConnection};
+use tokio::time::{sleep, timeout};
 
 use crate::{
     ClaimedJob, FailureDisposition, JobLease, JobStore as _, NewJob, PostgresJobStore, StoreError,
@@ -18,7 +19,7 @@ const JOB_TYPE: &str = "mail.send";
 const WORKER: &str = "worker";
 
 struct Fixture {
-    _server: PostgresTestContainer,
+    server: PostgresTestContainer,
     link: CuttableLink,
     store: PostgresJobStore,
 }
@@ -34,7 +35,7 @@ impl Fixture {
             .expect("open the link");
         let pool = link.pool_of_one().await.expect("connect");
         Self {
-            _server: server,
+            server,
             link,
             store: PostgresJobStore::new(pool)
                 .with_answer_limit(LIMIT)
@@ -156,19 +157,39 @@ async fn enqueue_sampling_and_cleanup_work_after_a_cut() {
     assert_eq!(cleaned.succeeded, 0);
 }
 
-/// A trigger that makes the server sleep for longer than [`LIMIT`].
-async fn sleep_in(store: &PostgresJobStore, trigger: &'static str) {
-    sqlx::raw_sql(
-        "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql \
-         AS 'BEGIN PERFORM pg_sleep(1.5); RETURN NULL; END'",
-    )
-    .execute(store.pool())
-    .await
-    .expect("create the function");
-    sqlx::raw_sql(trigger)
-        .execute(store.pool())
-        .await
-        .expect("create the trigger");
+/// The lock that the function `slow` of a trigger waits for, until this connection closes.
+struct Gate(PgConnection);
+
+impl Gate {
+    async fn close(fixture: &Fixture, trigger: &'static str) -> Self {
+        let mut gate = PgConnection::connect(fixture.server.connection_url())
+            .await
+            .expect("connect");
+        for statement in [
+            "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql \
+             AS 'BEGIN PERFORM pg_advisory_xact_lock_shared(1); RETURN NULL; END'",
+            trigger,
+            "SELECT pg_advisory_lock(1)",
+        ] {
+            sqlx::raw_sql(statement)
+                .execute(&mut gate)
+                .await
+                .expect(statement);
+        }
+        Self(gate)
+    }
+
+    async fn is_reached(&mut self) {
+        const WAITS: &str = "SELECT EXISTS (SELECT FROM pg_stat_activity \
+             WHERE wait_event = 'advisory' AND datname = current_database())";
+        while !sqlx::query_scalar::<_, bool>(WAITS)
+            .fetch_one(&mut self.0)
+            .await
+            .expect("sessions")
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
 }
 
 #[tokio::test]
@@ -178,8 +199,8 @@ async fn a_purge_batch_may_take_longer_than_another_operation() {
     let lease = fixture.claimed().await;
     let done = fixture.store.complete(&lease, Timestamp::now()).await;
     assert!(done.expect("complete"));
-    sleep_in(
-        &fixture.store,
+    let mut gate = Gate::close(
+        &fixture,
         "CREATE TRIGGER slow AFTER DELETE ON job_outbox EXECUTE FUNCTION slow()",
     )
     .await;
@@ -191,8 +212,14 @@ async fn a_purge_batch_may_take_longer_than_another_operation() {
     };
     let store = fixture.store.clone().with_purge_limit(HANGS);
 
-    let cleaned = store.cleanup_terminal_jobs(cutoffs, 10).await;
+    let (cleaned, reached) = tokio::join!(store.cleanup_terminal_jobs(cutoffs, 10), async {
+        let reached = timeout(HANGS, gate.is_reached()).await;
+        sleep(LIMIT * 3 / 2).await;
+        drop(gate);
+        reached
+    });
 
+    reached.expect("the batch waits");
     assert_eq!(cleaned.expect("the batch ends").succeeded, 1);
 }
 
@@ -200,8 +227,8 @@ async fn a_purge_batch_may_take_longer_than_another_operation() {
 #[ignore = "requires Docker PostgreSQL"]
 async fn an_enqueue_whose_commit_got_no_answer_can_be_repeated_with_its_key() {
     let fixture = Fixture::start().await;
-    sleep_in(
-        &fixture.store,
+    let gate = Gate::close(
+        &fixture,
         "CREATE CONSTRAINT TRIGGER slow AFTER INSERT ON job_outbox \
          DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION slow()",
     )
@@ -212,6 +239,7 @@ async fn an_enqueue_whose_commit_got_no_answer_can_be_repeated_with_its_key() {
     };
 
     let error = enqueue().await.expect_err("the commit is too slow");
+    drop(gate);
     let repeated = enqueue().await.expect("the repeated call works");
 
     let StoreError::Database(sqlx::Error::Io(error)) = error else {

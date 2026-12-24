@@ -88,8 +88,9 @@ async fn sleep_on(pool: &PgPool, limit: Duration, seconds: f64) -> Result<(), sq
 async fn each_statement_of_a_pass_has_its_own_limit() {
     let (_server, _link, pool) = cuttable().await;
 
+    let started = Instant::now();
     let passed = in_transaction(&pool, LIMIT, async |connection| {
-        for _ in 0..4 {
+        while started.elapsed() <= LIMIT {
             let query = sqlx::query("SELECT pg_sleep(0.3)").execute(&mut *connection);
             answered(LIMIT, query).await?;
         }
