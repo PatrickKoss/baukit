@@ -12,20 +12,23 @@ export const CLIENT_ID = 'baukit-second-tab';
 export const REALM_URL = `${KEYCLOAK}/realms/${REALM}`;
 export const STEP_TIMEOUT_MS = 60_000;
 
+/** Every entry of the packages that the page loads, so a new import in one of them resolves too. */
+async function importsOfPackages() {
+  const imports = {};
+  for (const name of ['auth-web', 'api-runtime', 'async', 'type-guards']) {
+    const manifest = JSON.parse(await readFile(new URL(`${name}/package.json`, PACKAGES), 'utf8'));
+    for (const [entry, target] of Object.entries(manifest.exports)) {
+      imports[`${manifest.name}${entry.slice(1)}`] = `/packages/${name}/${target.import.slice(2)}`;
+    }
+  }
+  return imports;
+}
+
 const PAGE = `<!doctype html><title>App</title><body data-state="busy">
 <button id="sign-in">Sign in</button><button id="register">Register</button>
 <button id="sign-out">Sign out</button><button id="leave">Leave the app only</button>
 <button id="switch">Sign out and register</button>
-<script type="importmap">${JSON.stringify({
-  imports: Object.fromEntries(
-    [
-      ['auth-web', 'auth-web/dist/index.js'],
-      ['async', 'async/dist/index.js'],
-      ['type-guards', 'type-guards/dist/index.js'],
-      ['api-runtime/authorization-failure', 'api-runtime/dist/authorization-failure.js'],
-    ].map(([name, file]) => [`@baukit/${name}`, `/packages/${file}`]),
-  ),
-})}</script>
+<script type="importmap">${JSON.stringify({ imports: await importsOfPackages() })}</script>
 <script type="module">
 import { BrowserSessionClient } from '@baukit/auth-web';
 const client = new BrowserSessionClient({
@@ -76,6 +79,9 @@ export async function openBrowser(browser) {
     if (!request.isNavigationRequest()) return;
     const tab = context.pages().indexOf(request.frame().page());
     stack.visits.push(`tab ${String(tab)} ${request.method()} ${request.url()}`);
+  });
+  context.on('weberror', (error) => {
+    stack.visits.push(`page error: ${String(error.error())}`);
   });
   stack.server = createServer((request, response) => {
     answer(stack, request).then(
