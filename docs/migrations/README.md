@@ -621,6 +621,17 @@ After the bump, run the steps that release branches often miss before you start 
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+55. Mobile apps: a Back button on a page that opens signed in and signed out needs a target for both states.
+    `useGoBack('/')` and `useGoUp('/')` do nothing while `Stack.Protected` hides `/`.
+    - Look at the page for an unknown address, legal pages, the page to which another service returns, and the page that
+      stays open after an account was deleted. Pass `signedIn ? '/' : '/sign-in'` there, also to a `router.replace`.
+    - A development build and tests now throw an error that names the hidden target. Jest counts as a development build,
+      so a test that presses Back on such a page can fail after the bump with `a route guard hides`. The app has the same
+      dead button. Pass the target for the state of the test, and expect that page. A test that renders the page in a
+      route tree of its own needs the target there too.
+    - The template has a page for an unknown address, `mobile/app/+not-found.tsx`. If you have one of your own, delete
+      the new file and `mobile/src/not-found.test.tsx`, or merge them. Take over `mobile/scripts/screens-flow.mjs`,
+      which leaves that page out of the Maestro flow.
 57. Web and mobile apps with `@baukit/api-runtime/idempotency`: search for `.settle(`. It takes the key of the send now,
     `settle(intent, key, outcome)`. Apps that only call `sendIdempotentMutation` change nothing there. If a
     `classifyError` of your own handles a code for a reused key other than `idempotency_key_reused`, return
