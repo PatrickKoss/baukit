@@ -91,6 +91,8 @@ trait Store {
         open: &mut Self::Open,
     ) -> &mut <Self::Receipts as IdempotencyReceipts>::Connection;
     async fn commit(open: Self::Open) -> bool;
+    /// Returns once the locks of the transaction are free.
+    async fn rollback(open: Self::Open) -> Result<(), TestError>;
     async fn purge_answers(&self, now: Timestamp, limit: NonZeroU32) -> Result<u64, TestError>;
     async fn purge_receipts(&self, now: Timestamp, limit: NonZeroU32) -> Result<u64, TestError>;
     async fn erase(&self, owner: &str) -> Result<u64, TestError>;
@@ -116,6 +118,9 @@ impl Store for Rows {
     }
     async fn commit(open: Self::Open) -> bool {
         open.commit().await.is_ok()
+    }
+    async fn rollback(open: Self::Open) -> Result<(), TestError> {
+        Ok(open.rollback().await?)
     }
     async fn purge_answers(&self, now: Timestamp, limit: NonZeroU32) -> Result<u64, TestError> {
         Ok(purge_idempotency_answers(&self.pool, now, limit).await?)
@@ -143,6 +148,10 @@ impl Store for MemoryIdempotencyReceipts {
     }
     async fn commit(open: Self::Open) -> bool {
         open.commit().is_ok()
+    }
+    async fn rollback(open: Self::Open) -> Result<(), TestError> {
+        drop(open);
+        Ok(())
     }
     async fn purge_answers(&self, now: Timestamp, limit: NonZeroU32) -> Result<u64, TestError> {
         Ok(Self::purge_answers(self, now, limit))
@@ -202,6 +211,7 @@ impl<S: Store> Driver<S> {
         let finish = !matches!(end, End::Unfinished);
         let seen = self.claim(&mut open, send, finish).await?;
         if seen != (Seen::Fresh { committed: false }) || matches!(end, End::Rollback) {
+            S::rollback(open).await?;
             return Ok(seen);
         }
         Ok(Seen::Fresh {
@@ -213,11 +223,12 @@ impl<S: Store> Driver<S> {
         let mut first = self.store.open().await?;
         let seen = self.claim(&mut first, send, true).await?;
         if seen != (Seen::Fresh { committed: false }) {
+            S::rollback(first).await?;
             return Ok(seen);
         }
         let mut second = self.store.open().await?;
         let seen = self.claim(&mut second, send, true).await?;
-        drop(second);
+        S::rollback(second).await?;
         S::commit(first).await;
         Ok(Seen::Second(Box::new(seen)))
     }
