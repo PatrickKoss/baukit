@@ -143,7 +143,12 @@ describe('a profile erased before its partition is open', () => {
     await device.expectOnlyAccountBLeft();
   });
 
-  const account = { issuer: 'https://id.example', subject: 'login-a', tokenIssuedAt: 1000 };
+  const account = {
+    issuer: 'https://id.example',
+    subject: 'login-a',
+    tokenIssuedAt: 1000,
+    tokenId: 'token-a',
+  };
   it.each([
     ['no recorded account', undefined],
     ['a recorded account', account],
