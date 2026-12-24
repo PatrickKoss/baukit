@@ -16,7 +16,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 SCRIPTS = Path(__file__).resolve().parent
-COPIED = ["backend-image-smoke.sh", "docker.sh"]
+COPIED = ["backend-image-smoke.sh", "docker.sh", "docker-retry.sh"]
+RESET = "read tcp 10.0.0.2:4->10.0.0.3:443: read: connection reset by peer"
+MISSING = "docker.io/library/rust:0: not found"
 DOCKERFILE = """\
 FROM rust AS build
 RUN cargo build
@@ -33,6 +35,15 @@ echo "$*" >>"$FAKE/calls"
 if [ "$1" = buildx ] && [ "$2" = build ]; then
   shift
 fi
+case "$*" in
+  *" --call=outline "*)
+    [ -s "$FAKE/registry-failures" ] || exit 0
+    head -n 1 "$FAKE/registry-failures" >&2
+    tail -n +2 "$FAKE/registry-failures" >"$FAKE/left"
+    mv "$FAKE/left" "$FAKE/registry-failures"
+    exit 1
+    ;;
+esac
 case $1 in
   build)
     for context; do :; done
@@ -132,6 +143,27 @@ class BackendImageSmokeTest(unittest.TestCase):
     def backend_runs(self) -> list[str]:
         calls = self.recorded("calls").splitlines()
         return [call for call in calls if call.startswith("run ") and " id-" in call]
+
+    def docker_builds(self, prefix: str) -> tuple[list[str], list[str]]:
+        """The calls that only ask the registry for images, and the builds."""
+        calls = [c for c in self.recorded("calls").splitlines() if c.startswith(prefix)]
+        asks = [call for call in calls if " --call=outline " in call]
+        return asks, [call for call in calls if call not in asks]
+
+    def test_a_reset_registry_connection_does_not_fail_the_build(self) -> None:
+        self.command("registry-failures", f"{RESET}\n{RESET}\n")
+        result = self.smoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        asks, builds = self.docker_builds("build ")
+        self.assertEqual((len(asks), len(builds)), (4, 2))
+
+    def test_a_missing_image_fails_at_the_first_try(self) -> None:
+        self.command("registry-failures", f"{MISSING}\n")
+        result = self.smoke()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(MISSING, result.stderr)
+        asks, builds = self.docker_builds("build ")
+        self.assertEqual((len(asks), len(builds)), (1, 0))
 
     def test_migrates_then_starts_the_api_image_until_it_is_ready(self) -> None:
         result = self.smoke()
@@ -233,7 +265,7 @@ class BackendImageSmokeTest(unittest.TestCase):
         with (self.root / "baukit.toml").open("rb") as source:
             app = tomllib.load(source)["app"]["name"]
         checkout = hashlib.sha256(str(self.root.resolve()).encode()).hexdigest()[:12]
-        builds = [c for c in self.recorded("calls").splitlines() if c.startswith("build ")]
+        _, builds = self.docker_builds("build ")
         self.assertEqual(len(builds), 2)
         for build in builds:
             self.assertIn(f"CARGO_TARGET_CACHE_PREFIX={app}-{checkout} ", build)
@@ -303,10 +335,9 @@ class BackendImageSmokeTest(unittest.TestCase):
             }
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.recorded("calls").splitlines()
-        builds = [call for call in calls if call.startswith("buildx build ")]
-        self.assertEqual(len(builds), 2)
-        self.assertTrue(all("--builder baukit-docker-test " in call for call in builds))
+        asks, builds = self.docker_builds("buildx build ")
+        self.assertEqual((len(asks), len(builds)), (2, 2))
+        self.assertTrue(all("--builder baukit-docker-test " in call for call in asks + builds))
         self.assertTrue(
             any("--cache-from type=gha,scope=auth-image-api" in call for call in builds)
         )

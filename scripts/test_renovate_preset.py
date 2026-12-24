@@ -78,7 +78,7 @@ class RenovatePresetTests(unittest.TestCase):
         for custom in PRESET["customManagers"]:
             for name, groups in matches(custom):
                 if name == "deploy/tools.toml" and "currentDigest" not in groups:
-                    found.append((groups.get("depName", "yamllint"), groups["currentValue"]))
+                    found.append((groups["depName"], groups["currentValue"]))
         self.assertCountEqual(found, [(name, tool["version"]) for name, tool in tools.items()])
 
     def test_github_tools_resolve_to_their_repository(self):

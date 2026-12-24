@@ -9,14 +9,22 @@ All notable changes to `baukit-jobs` are documented here.
 - A failed job writes a log line. The runner writes one WARN `job failed` when a job fails for good, and one INFO `job attempt failed, the job runs again` for each retry, with `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and `error_code`, for a retry also `retry_in_ms`. A claim writes the same WARN with `lease_expired` for each job whose last lease expired, and `cancel` and `request_cancellation` for a job that a trigger fails in place of cancelling it. Success, cancellation, free deferrals and releases at shutdown write nothing. Before, the error was only in `last_error`.
 - `error_code` is the message of the `JobError` when it is lower-case snake case of at most 48 characters, and `unclassified` otherwise. A message such as `error.to_string()` can hold personal data, so it stays in `last_error`.
 - The texts that the crate writes to `last_error` are codes: `job_timed_out`, `deferral_out_of_range`, `deferral_limit_reached` and `lease_expired`. Before: `job timed out`, `deferral delay is out of range`, `deferral consumed the final attempt` and `worker lease expired after final attempt`. `egress_job_error` uses the code of the `EgressError` alone, without `outbound call failed: `. Change queries and tests that compare these texts.
+- A panic of a `JobHandler` is a failed attempt that runs again, with `panicked` in `last_error`, and the worker goes on. Before, the panic ended `run` with `RunnerError::Task`. A handler that is unusable after a panic, for example because of a poisoned lock, returns an error with `JobError::stopping_worker` on its next attempt.
+- The texts of `RunnerError::Task` and `StoreError::Task` no longer contain the text of a panic.
+- `spawn_enqueue_listener` opens one connection of its own and takes no place in the pool. The pool can be one smaller. Count the connection in the limit of your database.
 
 ### Added
 
 - `RecurringJob::with_key_prefix` puts a prefix in front of the slot identifier in each idempotency key. A product that queued its slots by hand under keys such as `<job type>:fixed-utc:<slot>` sets it before it moves to `WorkerRunner::with_recurring`. Without it, the slots that are already queued get a second row and run twice.
+- `PostgresJobStore::check_lease_held_without_lock` checks the lease in a transaction that may last longer than one lease. Renewal and cancellation go on while it is open. Complete the job in the same transaction with `complete_lease_in_transaction`, and roll back when that returns `false`.
 
 ### Fixed
 
 - Two overlapping calls of `request_cancellation_by_key_prefix_in_transaction` or of `requeue_failed` can no longer deadlock. Each call locked its jobs in the order in which PostgreSQL found them, so two calls could each hold a job that the other one needed, and one of them failed with a database error. Both now lock their jobs in the order of the job ids.
+- The worker goes on when PostgreSQL stops answering. Each call of the store ends after 35 seconds, and a purge batch after 5 minutes. After a `StoreError::Database` from `enqueue` the job can exist all the same, so set an `idempotency_key` when you repeat the call.
+- The enqueue listener notices a dead connection. After a minute without a notification it asks the database, and after another 35 seconds without an answer it connects again. It also goes on after a panic.
+- A deferral whose end lies past the last timestamp is a failed attempt. Before, it could panic and end the worker.
+- A claim that ends expired jobs skips the rows that another transaction holds. Before, it waited for them, and its worker got no job meanwhile. A later claim ends the skipped rows.
 
 ## [0.51.4] - 2026-12-23
 

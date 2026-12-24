@@ -115,6 +115,14 @@ it does, `build-cache.init.gradle` turns caching off for the manifest merge, the
 resource tasks and the native symbol extraction, because their outputs hold
 absolute paths of the checkout that stored them. All other tasks use both caches.
 
+For the debug variant the same script writes the JavaScript bundle itself and then runs
+`mobile/scripts/check-js-bundle.mjs` on it. The check fails on an async arrow function with a default,
+destructured or rest parameter, because [Hermes compiles it
+wrongly](https://github.com/facebook/hermes/issues/1761): its first `await` gives `undefined` without waiting, and
+without an `await` it returns `undefined`. Babel rewrites such functions, but Terser makes new ones, so the bundle
+is built with `--minify false`. The check does not cover the release variant, where the Gradle plugin of React Native
+writes the bundle, passes the same flag and leaves only bytecode.
+
 iOS requires macOS, Xcode 27.2, CocoaPods as selected by Expo, and available
 Simulator runtime capacity. The QA and conformance scripts also need bash 5,
 because macOS ships 3.2; `make qa-ios-setup` names each missing tool. The

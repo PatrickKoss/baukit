@@ -12,6 +12,7 @@ RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPO_ANDROID_REPO="$(cd "$EXPO_ANDROID_SCRIPTS/.." && pwd)"
 EXPO_ANDROID_QA="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa"
+EMULATOR_IMAGE=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 EMULATOR_HOST_LOCK_SCRIPT="$EXPO_ANDROID_QA/android-host-lock.py"
 EMULATOR_HOST_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock"
 # The keeper of a gate looks for containers only when the file of its session is here.
@@ -248,6 +249,8 @@ expo_android_boot() {
     else
       emulator_args+=(-snapshot "$snapshot_name" -no-snapshot-save -read-only)
     fi
+    docker image inspect "$EMULATOR_IMAGE" >/dev/null 2>&1 ||
+      bash "$EXPO_ANDROID_SCRIPTS/docker-retry.sh" docker pull --quiet "$EMULATOR_IMAGE" >/dev/null
     # Some WSL/Linux hosts expose KVM without granting the current login group
     # access. A short-lived container keeps the current uid but selects KVM's
     # gid, avoiding chmod, setfacl, group edits, or other host-system mutation.
@@ -271,7 +274,7 @@ expo_android_boot() {
         -e ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
         -e ANDROID_AVD_HOME="$ANDROID_AVD_HOME" \
         -e ANDROID_ADB_SERVER_PORT \
-        ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
+        "$EMULATOR_IMAGE" \
         "$ANDROID_SDK_ROOT/emulator/emulator" \
         "${emulator_args[@]}"
     ) >"$artifacts/emulator.log" 2>&1 &

@@ -112,13 +112,18 @@ cli_built() {
 # it. A step with no report, or one that checked nothing, fails in gate_counts.py finish. The file's
 # path stays out of the steps' environment, so a gate script that a test runs cannot write to it.
 count() {
-  PYTHONPATH="$repository_root/templates/common/scripts${count_path:+:$count_path}" BAUKIT_GATE_COUNTS=$counts_file \
+  PYTHONPATH="$repository_root/templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" BAUKIT_GATE_COUNTS=$counts_file \
     python3 "$repository_root/templates/common/__strict__/scripts/gate_counts.py" "$@"
 }
 counted() { BAUKIT_GATE_COUNTS=$counts_file "$@"; }
+use_pyyaml() {
+  scripts/install-deploy-tools.sh --only pyyaml
+  # shellcheck source=deploy/lib/tools.sh
+  . deploy/lib/tools.sh
+  baukit_use_tools "$repository_root" pyyaml
+}
 run_counted_step() {
   counts_file=$gate_log_dir/counts/$1
-  count_path=
   mkdir -p "$gate_log_dir/counts"
   rm -f "$counts_file" "$counts_file.json"
   "step_$(printf %s "$1" | tr - _)"
@@ -207,6 +212,7 @@ step_metric_names() {
 }
 step_observability_tests() {
   scripts/install-deploy-tools.sh --only promtool,pint,helm
+  use_pyyaml
   count discover deploy/observability/lint 'test_*.py'
 }
 step_observability_rules() {
@@ -214,26 +220,22 @@ step_observability_rules() {
   counted deploy/observability/lint/check-rules.sh deploy/observability deploy/observability-platform
 }
 step_platform_validate() {
-  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl,tla2tools
+  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl,tla2tools,pyyaml
   counted ./deploy/platform/validate.sh
 }
 step_kyverno_policies() {
-  scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno
+  scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno,pyyaml
   counted sh scripts/kyverno-policies.sh all
 }
 step_policy_smt() {
   scripts/install-deploy-tools.sh --only helm,z3
-  (
-    # shellcheck source=deploy/lib/tools.sh
-    . deploy/lib/tools.sh
-    baukit_use_tools "$repository_root" helm
-    z3_lib="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3"
-    count_path=$z3_lib
-    count discover deploy/platform/lint/policy-smt 'test_*.py'
-    env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/check.py
-    env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/egress.py
-    count checked 2 solver scripts
-  )
+  # shellcheck source=deploy/lib/tools.sh
+  . deploy/lib/tools.sh
+  baukit_use_tools "$repository_root" helm z3
+  count discover deploy/platform/lint/policy-smt 'test_*.py'
+  python3 deploy/platform/lint/policy-smt/check.py
+  python3 deploy/platform/lint/policy-smt/egress.py
+  count checked 2 solver scripts
 }
 step_runbook_queries() { counted scripts/runbook-queries.sh; }
 step_release_diff() { counted scripts/release-diff.sh; }
@@ -269,7 +271,7 @@ step_trace_e2e() {
     ${BAUKIT_TRACE_E2E_LANE:+--lane "$BAUKIT_TRACE_E2E_LANE"}
 }
 step_platform_images() {
-  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy
+  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy,pyyaml
   counted scripts/platform-images.sh
 }
 step_openapi_breaking() {
@@ -283,6 +285,7 @@ step_media_grants() {
   count junit "$node_report"
 }
 step_scripts_tests() {
+  use_pyyaml
   python3 scripts/list-proofs.py --check
   jar=$(tla2tools_jar)
   counted env TLA2TOOLS_JAR="$jar" python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
@@ -406,13 +409,10 @@ run_proof_mutants() {
   kani_setup
   jar=$(tla2tools_jar)
   scripts/install-deploy-tools.sh --only helm,z3
-  (
-    # shellcheck source=deploy/lib/tools.sh
-    . deploy/lib/tools.sh
-    baukit_use_tools "$repository_root" helm
-    counted env TLA2TOOLS_JAR="$jar" PYTHONPATH="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3" \
-      python3 scripts/proof-mutants.py "$@"
-  )
+  # shellcheck source=deploy/lib/tools.sh
+  . deploy/lib/tools.sh
+  baukit_use_tools "$repository_root" helm z3
+  counted env TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
 }
 no_browsers=/nonexistent
 # Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
@@ -544,6 +544,7 @@ step_migrations() {
   counted sh scripts/migrations-old-binary.sh
 }
 step_workflows() {
+  use_pyyaml
   actionlint
   zizmor --offline --persona auditor --min-severity low --config zizmor.yml .github/workflows
   counted python3 scripts/check-release-shape.py .github/workflows

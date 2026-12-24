@@ -81,7 +81,9 @@ def shared_postgres(sandbox: Sandbox) -> list[str]:
 
 def generated_fixture_gate(sandbox: Sandbox) -> list[str]:
     helpers = ("generated-fixture-gate", "fixture-cargo", "fixture-branches", "nextest-postgres")
-    sandbox.copy("rust/Cargo.lock", *(f"scripts/{name}.sh" for name in helpers))
+    sandbox.copy(
+        "rust/Cargo.lock", "deploy/lib/tools.sh", *(f"scripts/{name}.sh" for name in helpers)
+    )
     program(sandbox.root / "cli/target/debug/baukit", "#!/bin/sh\n")
     sandbox.environment |= {"BAUKIT_CLI_BUILT": "1", "BAUKIT_FIXTURE_ONLY_IMAGE": "1"}
     return ["bash", "scripts/generated-fixture-gate.sh", "backend"]

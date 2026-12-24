@@ -7,6 +7,7 @@ All notable changes to `baukit-core` are documented here.
 ### Added
 
 - `baukit_core::fake` holds two helpers for in-memory fakes that must match a PostgreSQL adapter: `FirstSeen`, a map that refuses a taken id instead of overwriting it, and `postgres_timestamp`, which cuts a timestamp to the microseconds a `timestamptz` column keeps.
+- The trait `baukit_core::refusal::ExpectedRefusal` tells which errors of a type are expected refusals and which are faults. `baukit_trace::log_failure` reads it.
 
 ## [0.51.4] - 2026-12-23
 

@@ -125,7 +125,9 @@ overrides it. These ports do not follow `port_offset`. Re-render the affected
 files after changing the manifest, then run `baukit doctor`.
 {% endif %}## Browser quality gate
 
-`pnpm test:e2e` builds the app with `--mode e2e`, serves it with `vite preview`, and runs the `qa-*` Playwright specs against Chromium and WebKit at desktop and mobile viewports. The specs stub every API path themselves, so the gate needs no backend, database, or identity provider.
+`pnpm test:e2e` builds the app with `--mode e2e`, serves it with `scripts/serve-dist.mjs`, and runs the `qa-*` Playwright specs against Chromium and WebKit at desktop and mobile viewports. The specs stub every API path themselves, so the gate needs no backend, database, or identity provider.
+
+`scripts/serve-dist.mjs` sends the cache headers of the image. If you serve the build with another test server, send `Cache-Control: public, max-age=31536000, immutable` for `/assets/`. `vite preview` does not. Without it WebKit asks for every script again each time a page is reopened, which can take seconds on a loaded host.
 
 `e2e/qa.config.ts` is the only file a product edits. It lists routes, overlays, submit targets, deep links that must land in a route state, protected routes, geometry selectors, authentication state, and API stubs. Cases can add their own stubs, mark an authenticated load, use a regular expression for a heading, select a control role, override the screen selector, or opt out of the scroll check. Each spec reads that file. Add product routes and selectors there instead of editing a spec.
 
@@ -160,7 +162,7 @@ Install the browsers once with `pnpm exec playwright install --with-deps chromiu
 
 `make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. A dialog that stays open on Escape because it needs an answer goes into `dialogsThatStayOpen` of `e2e/qa.config.ts`, with a reason. It has to show a button that works, and a test of the app has to name it. Add your own properties to `e2e/explore/spec.ts`. Baukit owns the other files in `e2e/explore`.
 
-A violation prints the actions before it, the property and the command that opens the trace with a screenshot per action. The reproduce command that Bombadil prints can diverge from the first run, and its exit 0 does not mean that the violation is fixed. Fix the finding together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week, and the quality gate does not. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
+A violation prints the actions before it, the property and the command that opens the trace with a screenshot per action. The reproduce command that Bombadil prints can diverge from the first run, and its exit 0 does not mean that the violation is fixed. Fix the finding together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week. The quality gate only checks that Bombadil can load the spec. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
 
 ## Screenshots
 

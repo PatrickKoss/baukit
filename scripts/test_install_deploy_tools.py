@@ -6,11 +6,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
 import unittest
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 from process_runner import run_process
 
@@ -32,10 +36,10 @@ REQUIRED_TOOLS = {
     "k3d",
     "flux",
     "sops",
-    "yamllint",
     "kubectl",
     "tla2tools",
     "apalache",
+    "pyyaml",
     "z3",
     "ktlint",
     "detekt",
@@ -267,6 +271,104 @@ class InstallDeployToolsTest(InstallerFixture):
         self.assertIn("unknown tool(s): three", unknown.stderr)
 
 
+class PythonPackageTest(InstallerFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "deploy").mkdir()
+        self.manifest = self.root / "deploy/tools.toml"
+        self.publish_package("1.0.0")
+
+    def publish_package(self, version: str) -> None:
+        buffer = io.BytesIO()
+        info = f"demo-{version}.dist-info"
+        with zipfile.ZipFile(buffer, "w") as wheel:
+            wheel.writestr("demo.py", f'VERSION = "{version}"\n')
+            wheel.writestr(
+                f"{info}/METADATA", f"Metadata-Version: 2.1\nName: demo\nVersion: {version}\n"
+            )
+            wheel.writestr(
+                f"{info}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+            )
+            wheel.writestr(f"{info}/RECORD", "")
+        url, digest = self.publish(f"demo-{version}-py3-none-any.whl", buffer.getvalue())
+        self.write_manifest(
+            f'[tools.demo]\nversion = "{version}"\n'
+            f'requirements = ["demo @ {url} --hash=sha256:{digest}"]\n'
+        )
+
+    def imported_version(self) -> subprocess.CompletedProcess[str]:
+        host = self.root / "host"
+        host.mkdir(exist_ok=True)
+        (host / "demo.py").write_text('VERSION = "host"\n', encoding="utf-8")
+        script = (
+            f'. "{HELPER}"; baukit_use_tools "{self.root}" demo; '
+            "python3 -c 'import demo; print(demo.VERSION)'"
+        )
+        env = {**os.environ, "BAUKIT_TOOLS_DIR": str(self.tools_dir), "PYTHONPATH": str(host)}
+        return run_process(
+            ["sh", "-c", script], capture_output=True, text=True, check=False, env=env
+        )
+
+    def test_the_pinned_package_wins_over_the_one_of_the_host(self) -> None:
+        missing = self.imported_version()
+        installed = self.run_installer()
+        found = self.imported_version()
+
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("Run: scripts/install-deploy-tools.sh --only demo\n", missing.stderr)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual(found.stdout, "1.0.0\n", found.stderr)
+
+    def test_a_new_pin_replaces_the_package(self) -> None:
+        self.assertEqual(self.run_installer().returncode, 0)
+        self.publish_package("1.1.0")
+
+        outdated = self.imported_version()
+        self.assertEqual(self.run_installer().returncode, 0)
+
+        self.assertEqual(outdated.returncode, 2)
+        self.assertEqual(self.imported_version().stdout, "1.1.0\n")
+
+    def test_an_installed_package_needs_no_download(self) -> None:
+        self.assertEqual(self.run_installer().returncode, 0)
+        for download in self.downloads.iterdir():
+            download.unlink()
+
+        result = self.run_installer()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ok demo 1.0.0 (already installed)", result.stdout)
+
+    def test_a_failed_download_names_the_package_and_installs_nothing(self) -> None:
+        for download in self.downloads.iterdir():
+            download.unlink()
+
+        result = self.run_installer()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot install the Python package demo 1.0.0 from PyPI", result.stderr)
+        self.assertEqual(list((self.tools_dir / "lib/demo").iterdir()), [])
+
+    def test_lanes_that_install_the_same_package_at_once_all_pass(self) -> None:
+        with ThreadPoolExecutor() as lanes:
+            results = list(lanes.map(lambda _: self.run_installer(), range(4)))
+
+        self.assertEqual([result.returncode for result in results], [0] * 4)
+        self.assertEqual(self.imported_version().stdout, "1.0.0\n")
+        self.assertEqual(len(list((self.tools_dir / "lib/demo").iterdir())), 1)
+
+    def test_a_python_without_pip_installs_through_a_venv(self) -> None:
+        bare = self.root / "bare"
+        run_process([sys.executable, "-m", "venv", "--without-pip", str(bare)], check=True)
+
+        with mock.patch.dict(os.environ, PATH=f"{bare}/bin{os.pathsep}{os.environ['PATH']}"):
+            result = self.run_installer()
+            found = self.imported_version()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(found.stdout, "1.0.0\n", found.stderr)
+
+
 class ToolsHelperTest(unittest.TestCase):
     def setUp(self) -> None:
         self.repo = Path(tempfile.mkdtemp())
@@ -327,7 +429,7 @@ class ToolsHelperTest(unittest.TestCase):
         found = self.use_tools(override)
 
         self.assertEqual(missing.returncode, 2)
-        self.assertIn(str(override / "bin"), missing.stderr)
+        self.assertIn(str(override), missing.stderr)
         self.assertEqual(found.returncode, 0, found.stderr)
         self.assertEqual(found.stdout.splitlines()[0], str(override / "bin" / "demo"))
 
@@ -389,14 +491,14 @@ jobs:
         with:
           version: v3.0.0
       - run: curl -LO https://github.com/kyverno/kyverno/releases/download/v1.19.0/kyverno-cli_v1.19.0_linux_x86_64.tar.gz
-      - run: pip install yamllint==1.30.0
+      - run: pip install pyyaml==6.0.1
 """
 
         conflicts = workflow_version_conflicts(self.manifest, {"ci.yml": workflow})
 
         self.assertEqual(
             sorted(conflict.split(":")[1].split()[0] for conflict in conflicts),
-            ["helm", "kubeconform", "kyverno", "yamllint"],
+            ["helm", "kubeconform", "kyverno", "pyyaml"],
         )
 
     def test_accepts_matching_workflow_pins(self) -> None:

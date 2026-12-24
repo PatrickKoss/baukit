@@ -12,6 +12,8 @@
 
 - The suite job handler no longer writes `Suite job failed`. Its span still names the code of a failed call at WARN. The job runner writes one line for each failed attempt, with the same code in `error_code`.
 - The SuiteLink trace spec accepts a closing `Settled` line. The test driver writes it, services do not.
+- The hourly cleanup revokes a link that nobody used for 7 days and tells the peer. Before, it deleted the row, and the other app still showed the link. The row goes 30 days later. `SuiteCleanupOutcome::unused_links` counts the links that were revoked.
+- The peer client of `DefaultSuitePeer` names the hosts of the configured peers in telemetry.
 
 ### Fixed
 
@@ -19,12 +21,15 @@
 - A cached free row that gets the same content again counts as a new row. Before, a held paid answer could replace it.
 - A held organization summary no longer undoes a suspension. Before, that could last 60 seconds plus the length of the hub call. The event now leaves an expired row at its revision instead of deleting the row.
 - A read that ends after an erasure no longer creates an entitlement row for the erased subject when the cache has an erasure fence.
+- The cleanup ends when PostgreSQL gives no answer to a statement for 5 minutes, and the next one starts an hour later. `run_hourly_cleanup` also goes on after a panic. Both count in `suite_cleanup_failures_total`.
 
 ### Added
 
 - `StoredEntitlement` and `RowVersion` tell a cached row from a later one with the same content. `PostgresEntitlementCache` uses `xmin`, so there is no migration. The database login needs `SELECT` on the whole table `platform_entitlement_cache`.
 - `tests/entitlement_cache_vs_fake.rs` holds `InMemoryEntitlementCache` equal to `PostgresEntitlementCache` on generated command streams.
 - `POST /suite/authorizations` accepts `automatic: true` for an approval the user did not click. It answers 409 `suite_link_account_mismatch` and stores no code when the hint is missing or does not name the signed-in account. A request without the field behaves as before.
+- `ReqwestSuitePeerClient::from_config(&config)` builds a client whose telemetry names the hosts of the configured peers. A client from `new` shows them as `user-chosen`.
+- `From<sqlx::Error>` for `SuiteStoreError`.
 
 ### Security
 

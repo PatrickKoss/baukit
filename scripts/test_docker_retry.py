@@ -1,6 +1,7 @@
 import importlib.util
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -54,11 +55,24 @@ LASTING_FAILURES = (
     "failed to bind host port 127.0.0.1:502: address already in use",
     "dial unix /var/run/docker.sock: connect: connection refused",
 )
+DIGEST = f"sha256:{'1' * 64}"
+MISSING_BY_DIGEST = (
+    f"ERROR: failed to solve: quay.io/a:1@{DIGEST}: not found",
+    "ERROR: failed to solve: unexpected status from HEAD request to "
+    f"https://public.ecr.aws/v2/a/blobs/{DIGEST}: 401 Unauthorized",
+)
 STARTERS = (
     ("postgres", "start_shared_postgres"),
     ("redis", "start_shared_redis"),
     ("keycloak", "start_shared_keycloak"),
 )
+START_POSTGRES = """
+import runpy, sys
+sys.path.insert(0, "scripts")
+check = runpy.run_path("scripts/check-migrations.py")
+with check["postgres"]("postgres:18"):
+    pass
+"""
 
 
 def load(name: str) -> ModuleType:
@@ -102,6 +116,10 @@ class DockerRetryTest(unittest.TestCase):
     def docker_run(self, failures: int, text: str) -> tuple[subprocess.CompletedProcess, int]:
         return self.run_failing(["bash", str(SCRIPT), "docker", "run", "image"], failures, text)
 
+    def test_the_repository_and_its_products_retry_with_the_same_code(self) -> None:
+        template = ROOT / "templates/common/scripts/docker-retry.sh"
+        self.assertEqual(SCRIPT.read_text(), template.read_text())
+
     def test_a_registry_or_network_error_is_retried_and_its_reason_printed(self) -> None:
         for text in PASSING_FAILURES:
             with self.subTest(text):
@@ -117,6 +135,15 @@ class DockerRetryTest(unittest.TestCase):
                 result, calls = self.docker_run(1, text)
                 self.assertEqual((result.returncode, calls), (125, 1))
                 self.assertEqual(result.stderr, f"{text}\n")
+
+    def test_an_image_reported_missing_by_digest_is_asked_for_once_more(self) -> None:
+        self.environment["DOCKER_RETRY_DELAY_SECONDS"] = "1000"
+        for text in MISSING_BY_DIGEST:
+            with self.subTest(text):
+                result, calls = self.docker_run(1, text)
+                self.assertEqual((result.returncode, calls), (0, 2), result.stderr)
+                result, calls = self.docker_run(5, text)
+                self.assertEqual((result.returncode, calls), (125, 2), result.stderr)
 
     def test_the_command_runs_three_times_at_most(self) -> None:
         result, calls = self.docker_run(5, BAD_GATEWAY)
@@ -146,6 +173,21 @@ class DockerRetryTest(unittest.TestCase):
                 self.assertEqual((result.returncode, calls), (0, 2), result.stderr)
                 result, calls = self.run_failing(["sh", "-c", command], 1, LASTING_FAILURES[0])
                 self.assertEqual((result.returncode, calls), (125, 1), result.stderr)
+
+    def test_the_migration_check_survives_one_bad_answer_of_the_registry(self) -> None:
+        for text, status, pulls in ((BAD_GATEWAY, 0, 2), (LASTING_FAILURES[0], 1, 1)):
+            with self.subTest(text):
+                command = [sys.executable, "-c", START_POSTGRES]
+                result, calls = self.run_failing(command, 1, text)
+                self.assertEqual((result.returncode, calls), (status, pulls), result.stderr)
+
+    def test_the_runbook_check_survives_one_bad_answer_of_the_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as runbooks:
+            command = ["bash", "scripts/runbook-queries.sh", runbooks]
+            _, calls = self.run_failing(command, 1, BAD_GATEWAY)
+            self.assertEqual(calls, 3)
+            result, calls = self.run_failing(command, 1, LASTING_FAILURES[0])
+            self.assertEqual((result.returncode, calls), (125, 1), result.stderr)
 
     def test_the_session_stack_survives_one_bad_answer_of_the_registry(self) -> None:
         stack = load("web-session-stack")

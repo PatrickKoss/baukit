@@ -82,20 +82,26 @@ export const totalIsNeverNegative = always(() => !total.current.startsWith('-'))
 
 Write the file extension in every relative import that `spec.ts` reaches. Bombadil does not resolve an import without it.
 
+Imports in `spec.ts`, and in every file it reaches, stand at the top. While the spec loads, it cannot use `URL`, `URLSearchParams` or `btoa`. Both are [limits of Bombadil](#limits-of-bombadil).
+
 The first violation ends the run, and the target fails. The output lists every action up to the violation, names the property with the value that broke it, and gives the path of the trace. `bombadil browser inspect` opens the trace and shows each action with a screenshot. Read the finding, then write a Playwright spec that fails on it and commit that spec with the fix, because the next random run takes another path.
+
+A run also fails when it made fewer than 2.5 steps per second that are not `Waiting`, which is 150 in 60 seconds. The template's spec waits while a page is blank, loads or still has to close a dialog, so an app that never gets out of such a state is hardly explored and shows no violation. Six apps made 6 to 19 of these steps per second, and an app whose run mostly waited made 1. The minimum lies about 2.5 times away from both, so a host at half speed still passes. When a run fails this way, open the trace with `bombadil browser inspect` and look at the page on which the waits start.
 
 Bombadil also prints a reproduce command of its own. That run can diverge from the first one, and its exit 0 does not mean that the violation is fixed.
 
 On Linux, the server and the browser run in a network namespace without a way out. The browser counts as online there, and requests to outside addresses fail at once. On macOS, or with `BAUKIT_E2E_NETWORK_ISOLATION=0`, Chrome also contacts Google hosts on its own.
 
-Bombadil has these limits:
+`.github/workflows/ui-explore.yml` runs 10 minutes every Sunday and keeps the trace of a failed run as an artifact. The schedule is weekly to save hosted runner minutes, and you can start the workflow by hand at any time. It is not part of the quality gate, because a random run can fail on code that a pull request did not touch. The gate type-checks and lints the files, and `web/scripts/ui-explore.test.mjs` loads `spec.ts` in Bombadil. Bombadil loads the spec before it starts Chrome, so this test needs neither a browser nor a server and takes about 0.1 seconds. It finds an import or a fixture that Bombadil cannot load. It does not run the code inside `extract`.
 
+### Limits of Bombadil
+
+- It turns an import into a call at the line of the import. An import below the first use of its name throws `access of uninitialized binding`, although the module standard allows it.
+- The spec loads in Bombadil's own script engine, which has no web functions. `URL`, `URLSearchParams` and `btoa` throw `is not defined` there. Build a query string with a template string. Inside `extract` and custom actions the code runs in the page and has all of them.
 - It has no build for Windows or for Macs with an Intel processor.
 - It stops its Chrome on Ctrl-C only ([issue 551](https://github.com/antithesishq/bombadil/issues/551)), so `ui-explore.mjs` stops Chrome after every other end.
 - Before the first action it waits 5 seconds for a screenshot of Chrome and [does not retry](https://github.com/antithesishq/bombadil/blob/v0.8.1/lib/bombadil-browser/src/browser.rs#L1557-L1568). `ui-explore.mjs` starts it again after that error, at most twice, and prints each restart. After the third failure the run exits 1 with Bombadil's message.
 - `bombadil browser inspect` listens on every network interface of your machine and asks for no login. Stop it when you are done.
-
-`.github/workflows/ui-explore.yml` runs 10 minutes every Sunday and keeps the trace of a failed run as an artifact. The schedule is weekly to save hosted runner minutes, and you can start the workflow by hand at any time. It is not part of the quality gate, because a random run can fail on code that a pull request did not touch. The gate only type-checks and lints the files.
 
 ## Navigation
 
