@@ -693,12 +693,14 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests passed on builder", output)
 
     def test_a_host_with_another_node_or_corepack_than_the_pinned_one_is_left_out(self):
-        self.write("mise.toml", '[tools]\n"npm:corepack" = "0.37.0"\nnode = "26.14.0"\n')
+        self.write("mise.toml", '[tools]\n"npm:corepack" = "0.37.0"\nnode = "26.15.1"\n')
         self.commit()
+        write_program(self.root / "bin/node", "print('v26.15.1')\n")
+        write_program(self.root / "bin/corepack", "print('0.37.0')\n")
         tools = self.root / "hosts/builder/bin"
         for node, corepack, problem in (
-            ("v24.19.0", "0.37.0", "node is v24.19.0, mise.toml pins 26.14.0"),
-            ("v26.14.0", "0.34.0", "corepack is 0.34.0, mise.toml pins 0.37.0"),
+            ("v24.19.0", "0.37.0", "node is v24.19.0, mise.toml pins 26.15.1"),
+            ("v26.15.1", "0.34.0", "corepack is 0.34.0, mise.toml pins 0.37.0"),
         ):
             with self.subTest(problem):
                 write_program(tools / "node", f"print({node!r})\n")

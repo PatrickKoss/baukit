@@ -34,6 +34,7 @@ import os
 import queue
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -542,14 +543,42 @@ def pinned_versions(mise_file: Path) -> dict[str, str]:
     return pins
 
 
+def differs_from_pin(version: str, pin: str) -> bool:
+    return not f"{version.removeprefix('v')}.".startswith(f"{pin}.")
+
+
+def local_version(command: str, environment: Mapping[str, str]) -> str | None:
+    program = shutil.which(command, path=environment.get("PATH"))
+    if program is None:
+        return None
+    result = run_process(
+        [program, "--version"], env=environment, capture_output=True, text=True, check=False
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def local_pins_error(mise_file: Path, environment: Mapping[str, str]) -> str | None:
+    """Names each tool on this machine that is not the one `mise.toml` pins."""
+    wrong = []
+    for command, pin in pinned_versions(mise_file).items():
+        version = local_version(command, environment)
+        if version is None or differs_from_pin(version, pin):
+            wrong.append(f"{command} is {version or 'missing'}, mise.toml pins {pin}")
+    if not wrong:
+        return None
+    return (
+        f"{'; '.join(wrong)}. Workflows use the pinned versions, so a pass here would not count "
+        "for them. Run mise install and start the gate with mise exec -- in front"
+    )
+
+
 def check_pins(versions: dict[str, str], pins: Mapping[str, str]) -> None:
     """Takes the probes of the pinned tools out of `versions`. A step on a host with another
     version would pass or fail with a tool that no workflow uses."""
     for command, pin in pins.items():
         answer = versions.pop(f"{PINNED_PROBE_PREFIX}{command}")
         code, _, output = answer.partition(":")
-        found = output.removeprefix("v")
-        if code != "0" or not f"{found}.".startswith(f"{pin}."):
+        if code != "0" or differs_from_pin(output, pin):
             raise RemoteError(
                 f"{command} is {output or answer}, mise.toml pins {pin}; run mise install in a "
                 "checkout there and list the mise shims first in its path"

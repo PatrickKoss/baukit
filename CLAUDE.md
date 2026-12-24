@@ -53,6 +53,8 @@ and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
 `--step` neither reads nor stores the result cache. To rerun a failed step locally, use
 `--only NAME[,NAME...]`: it runs the named steps and the steps they list as `after` through the
 gate, with its locks, timings and cache, so the pass counts for the next full or affected run.
+The gate exits with status 2 before the first step when `node` or `corepack` is not the version in `mise.toml`, so
+start it with `mise exec -- sh scripts/ci-gate.sh`; `--step` and `--plan` skip that check.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
 without running it. Timings (`timings.txt`, `timings.json`), lane logs and host pressure samples

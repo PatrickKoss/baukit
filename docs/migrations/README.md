@@ -659,16 +659,19 @@ After the bump, run the steps that release branches often miss before you start 
 
       ```toml
       "npm:corepack" = "0.37.0"
-      node = "26.14.0"
+      node = "26.15.1"
       ```
 
-    - Set `node-version: 26.14.0` in every workflow. `baukit generate dockerfile` already writes this version.
+    - Set `node-version: 26.15.1` in every workflow. `baukit generate dockerfile` already writes this version.
     - Copy `scripts/rust-toolchain-pin.test.py` and run `python3 scripts/rust-toolchain-pin.test.py`. It names each
       workflow, Dockerfile, `.nvmrc` and `.node-version` with another Node version, and each `package.json` whose
       `engines` exclude it. Backends without an app copy only the script.
     - Run `mise install`, then `mise exec -- node --version` and `mise exec -- corepack --version`.
     - Strict: on each host in `gate-hosts.toml`, run `mise install` in a checkout and list the mise shims first in
       `path`. The gate leaves out a host with another Node or corepack than the pinned one.
+    - Strict: copy `scripts/gate.py`, `scripts/gate.test.py` and `scripts/gate_remote.py`. On your machine the gate
+      now stops with exit 2 before the first step when `node` or `corepack` is not the pinned version. Start it with
+      `mise exec -- sh scripts/quality-gate.sh`, also in your own scripts.
 60. Backends that renew the access tokens of connected providers themselves: replace that code with `TokenRenewals`
     from `baukit-integrations`. It renews a connection once at a time over all processes, keeps new tokens when the
     database is away for a moment, and does not bring back a connection that its owner removed.

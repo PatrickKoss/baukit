@@ -376,6 +376,10 @@ The gate prints the mode, the reason for each changed file and the step list bef
 
 `[quality.lane_budget_seconds]` sets a budget per lane, for example `full = 600`. A lane that takes longer prints `gate: warning: lane <lane> took N s, over its 600 s full lane budget` next to the budget line. It fails the gate only with `enforce = true`, and the warning says which way it is set. The gate exits with status 2 on an unknown key, a budget that is not a positive integer or an `enforce` that is not a boolean.
 
+## Pinned Node and corepack
+
+Before the first step, the gate compares `node` and `corepack` with the versions in `mise.toml`. If one differs or is missing, it exits with status 2 and names both versions, because the workflows use the pinned ones and a pass with others says nothing about them. Run `mise install`, then `mise exec -- sh scripts/quality-gate.sh`. A `mise.toml` without the two pins, `--plan` and `--step NAME` skip the check.
+
 ## Disk floor
 
 Before it runs a step, the gate checks the free space on the filesystem of the checkout and, when it differs, of Docker's data root. Below the floor it exits with status 2, prints the free GB and the floor, and lists the largest `target/` directories and `docker system df` reclaimable space. It never deletes anything. `[quality.disk] floor_gb` sets the floor, 40 GB by default, and `[quality.disk.step_floor_gb]` maps step names to higher floors, such as a step that starts a local Kubernetes cluster whose kubelet evicts pods when disk runs low. A run needs the highest floor among its planned steps. `BAUKIT_GATE_DISK_FLOOR_GB` overrides the floor for one run, and 0 turns the check off. `sh scripts/quality-gate.sh --step NAME` runs one step without the check.
