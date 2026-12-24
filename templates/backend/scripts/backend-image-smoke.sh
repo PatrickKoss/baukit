@@ -3,7 +3,9 @@
 # runs the api image like the chart does, read-only and without capabilities, until /readyz answers
 # 200. The containers share the network of a running PostgreSQL container, so the run creates no
 # Docker network and publishes no port. It removes its containers and its database, also on failure
-# or interrupt, and keeps the images and the build cache.
+# or interrupt, and keeps the images and the build cache. Before each build it asks the registry for
+# the images that the Dockerfile names, with retries, because BuildKit fails the whole build with the
+# first reset connection there. An image that BuildKit holds by digest needs no request.
 # NAME=VALUE lines in backend/image-smoke.env reach both containers, for values the product needs to
 # start. @DATABASE_URL@ in a value becomes the URL of the fresh database, with the owner's login for the
 # migrate image and a login without rights of its own for the api image. Redis starts when a value names
@@ -132,6 +134,10 @@ print(spec)
 PY
 }
 
+resolve_images_with_retries() {
+  bash scripts/docker-retry.sh sh scripts/docker.sh "$@" --call=outline "$context" >/dev/null
+}
+
 build_image() {
   stage=$1
   set -- --file backend/Dockerfile --target "$stage" --build-arg BACKEND_CONTEXT=backend \
@@ -139,20 +145,23 @@ build_image() {
   if [ "$context" != . ]; then
     set -- "$@" --build-arg BAUKIT_CONTEXT=baukit --build-arg "BAUKIT_DESTINATION=$baukit_path"
   fi
-  if [ -n "${BAUKIT_BUILDKIT_CACHE_FROM:-}" ] || [ -n "${BAUKIT_BUILDKIT_CACHE_TO:-}" ]; then
-    if [ -n "${BAUKIT_BUILDX_BUILDER:-}" ]; then
-      set -- --builder "$BAUKIT_BUILDX_BUILDER" "$@"
-    fi
-    if [ -n "${BAUKIT_BUILDKIT_CACHE_FROM:-}" ]; then
-      set -- "$@" --cache-from "$(scoped_cache "$BAUKIT_BUILDKIT_CACHE_FROM" "$stage")"
-    fi
-    if [ -n "${BAUKIT_BUILDKIT_CACHE_TO:-}" ]; then
-      set -- "$@" --cache-to "$(scoped_cache "$BAUKIT_BUILDKIT_CACHE_TO" "$stage")"
-    fi
-    sh scripts/docker.sh buildx build --load "$@" "$context"
-  else
+  if [ -z "${BAUKIT_BUILDKIT_CACHE_FROM:-}${BAUKIT_BUILDKIT_CACHE_TO:-}" ]; then
+    resolve_images_with_retries build "$@"
     sh scripts/docker.sh build "$@" "$context"
+    return
   fi
+  if [ -n "${BAUKIT_BUILDX_BUILDER:-}" ]; then
+    set -- --builder "$BAUKIT_BUILDX_BUILDER" "$@"
+  fi
+  set -- buildx build --load "$@"
+  resolve_images_with_retries "$@"
+  if [ -n "${BAUKIT_BUILDKIT_CACHE_FROM:-}" ]; then
+    set -- "$@" --cache-from "$(scoped_cache "$BAUKIT_BUILDKIT_CACHE_FROM" "$stage")"
+  fi
+  if [ -n "${BAUKIT_BUILDKIT_CACHE_TO:-}" ]; then
+    set -- "$@" --cache-to "$(scoped_cache "$BAUKIT_BUILDKIT_CACHE_TO" "$stage")"
+  fi
+  sh scripts/docker.sh "$@" "$context"
 }
 
 # The labels let a test-container reaper remove the container once this shell is gone.

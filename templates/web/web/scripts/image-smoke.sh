@@ -3,6 +3,8 @@
 # headers and runtime config. Then checks that a missing or unsafe BAUKIT_WEB_API_URL stops the
 # start. Required values other than URLs, Clerk keys and the WorkOS client id come from BAUKIT_WEB_<NAME> in the caller's
 # environment. Works for a Vite build and for an Expo web export behind the same nginx files.
+# Before the build it asks the registry for the images that the Dockerfile names, with retries,
+# because BuildKit fails the whole build with the first reset connection there.
 # Usage: sh web/scripts/image-smoke.sh [APP_DIR [DOCKERFILE [NGINX_DIR]]]
 # The paths are relative to the product root and default to web, APP_DIR/Dockerfile and APP_DIR/nginx.
 set -eu
@@ -58,6 +60,10 @@ declared() {
     grep -q "^$1[[:space:]]" "$spec"
 }
 
+resolve_images_with_retries() {
+    bash "$root/scripts/docker-retry.sh" docker build "$@" --call=outline "$root" >/dev/null
+}
+
 build() {
     packages=$(sed -n 's|.*"file:\(/[^"]*\)/[^/"]*".*|\1|p' "$web/package.json" | sort -u)
     set -- -f "$dockerfile" -t "$tag"
@@ -70,6 +76,7 @@ build() {
         set -- "$@" --build-context "baukit-typescript=$work/packages" \
             --build-arg "BAUKIT_TYPESCRIPT_PACKAGES=$packages" --build-arg "BAUKIT_WORKSPACE=$root"
     fi
+    resolve_images_with_retries "$@"
     docker build "$@" "$root"
 }
 

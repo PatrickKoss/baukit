@@ -337,6 +337,13 @@ printf 'docker %s\\n' "$*" >> "$EVENTS"
 containers="$EVENTS.containers"
 mkdir -p "$containers"
 case "$1" in
+  image) [[ -z "${PULL_FAILURE:-}" ]] || exit 1 ;;
+  pull)
+    if [[ "$(grep -c '^docker pull ' "$EVENTS")" -eq 1 ]]; then
+      echo "$PULL_FAILURE" >&2
+      exit 1
+    fi
+    ;;
   run)
     while (($#)); do
       case "$1" in
@@ -462,6 +469,22 @@ esac
 
         self.assertEqual(self.boot("OK").returncode, 0)
         self.assertEqual(self.saves(), 1)
+
+    def test_a_missing_emulator_image_is_pulled_again_only_after_a_network_error(self) -> None:
+        for failure, status, pulls in (("connection reset by peer", 0, 2), ("not found", 1, 1)):
+            with self.subTest(failure):
+                boot = self.boot(
+                    "OK",
+                    self.WITHOUT_KVM,
+                    self.CONTAINER_RUNS,
+                    trap="expo_android_cleanup",
+                    PULL_FAILURE=failure,
+                    DOCKER_RETRY_DELAY_SECONDS="0",
+                )
+                self.assertEqual(boot.returncode, status, boot.stderr)
+                events = self.events.read_text()
+                self.assertEqual(events.count("docker pull "), pulls)
+                self.assertEqual(events.count("docker run "), int(status == 0))
 
     def test_a_killed_run_frees_the_host_lock_after_its_emulator_stopped(self) -> None:
         killed = self.boot("OK", after="kill -KILL $$\n")
