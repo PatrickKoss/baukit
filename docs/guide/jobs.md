@@ -300,7 +300,9 @@ with the body `{"jobType": "<type>", "ids": ["<uuid>"]}` and the header
 unset and allows 10 calls per 60 s per IP. Mount it with
 `baukit_ops::jobs_admin::requeue_failed_jobs_router` on the operations router only, never the
 public one. A requeued `identity.account.delete` job needs the baukit-erasure migration 0004, see
-[Identity deletion jobs](#identity-deletion-jobs).
+[Identity deletion jobs](#identity-deletion-jobs). A job whose dedupe key a pending or running job
+holds stays failed and is missing from the result, also when that job arrives during the call. Calls
+for one job type run one after the other.
 
 ### Split job types across deployments
 

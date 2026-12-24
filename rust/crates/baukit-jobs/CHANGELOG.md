@@ -20,6 +20,7 @@ All notable changes to `baukit-jobs` are documented here.
 
 ### Fixed
 
+- `requeue_failed` no longer fails when another call requeues or enqueues a job with the same dedupe key at the same moment. The job whose key is taken stays failed, and the call requeues the others. Before, PostgreSQL refused the second job with a unique violation or a deadlock, and the call failed with a database error and requeued nothing. Calls for the same job type now run one after the other.
 - Two overlapping calls of `request_cancellation_by_key_prefix_in_transaction` or of `requeue_failed` can no longer deadlock. Each call locked its jobs in the order in which PostgreSQL found them, so two calls could each hold a job that the other one needed, and one of them failed with a database error. Both now lock their jobs in the order of the job ids.
 - The worker goes on when PostgreSQL stops answering. Each call of the store ends after 35 seconds, and a purge batch after 5 minutes. After a `StoreError::Database` from `enqueue` the job can exist all the same, so set an `idempotency_key` when you repeat the call.
 - The enqueue listener notices a dead connection. After a minute without a notification it asks the database, and after another 35 seconds without an answer it connects again. It also goes on after a panic.

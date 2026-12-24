@@ -1,4 +1,7 @@
-use baukit_core::clock::{Clock as _, SystemClock};
+use baukit_core::{
+    clock::{Clock as _, SystemClock},
+    savepoint::Savepoint,
+};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use sqlx::PgConnection;
@@ -13,11 +16,14 @@ use super::{
 /// Largest number of ids one [`PostgresJobStore::requeue_failed`](super::PostgresJobStore::requeue_failed) call accepts.
 pub const MAX_REQUEUE_BATCH_SIZE: usize = 1000;
 
+const TYPE_LOCK_NAMESPACE: &str = "baukit-jobs:requeue:";
+const TYPE_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+const ACTIVE_DEDUPE_INDEX: &str = "job_outbox_active_dedupe_idx";
+
 /// Failed rows of the type among the ids. A row whose active dedupe key is
 /// held by a pending or running row stays failed, and of several failed rows
-/// sharing a dedupe key only the newest is requeued. The rows are chosen before
-/// they are locked, so that two calls choose the same one per key, and locked in
-/// the order of their ids, so that two calls cannot deadlock.
+/// sharing a dedupe key only the newest is requeued. The rows are locked in
+/// the order of their ids, as every other statement does that locks several jobs.
 const REQUEUE_SQL: &str = "WITH candidates AS (SELECT DISTINCT ON (COALESCE(f.dedupe_key, f.id::text)) f.id FROM job_outbox AS f WHERE f.job_type = $1 AND f.id = ANY($2) AND f.status = 'failed' AND NOT EXISTS (SELECT 1 FROM job_outbox AS a WHERE a.job_type = f.job_type AND a.dedupe_key = f.dedupe_key AND a.status IN ('pending', 'running')) ORDER BY COALESCE(f.dedupe_key, f.id::text), f.updated_at DESC, f.id) UPDATE job_outbox AS job SET status = 'pending', attempts = 0, deferrals = 0, run_after = $3, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = GREATEST($3, job.created_at) WHERE job.id = ANY(ARRAY(SELECT chosen.id FROM job_outbox AS chosen WHERE chosen.id IN (SELECT id FROM candidates) AND chosen.status = 'failed' ORDER BY chosen.id FOR UPDATE)) RETURNING job.id";
 
 pub(super) fn validate_requeue(job_type: &str, ids: &[Uuid]) -> Result<(), StoreError> {
@@ -30,18 +36,44 @@ pub(super) fn validate_requeue(job_type: &str, ids: &[Uuid]) -> Result<(), Store
     Ok(())
 }
 
+/// Lets one call at a time requeue jobs of a type, until its transaction ends. Two calls could
+/// otherwise each requeue a job of the same key, or wait for each other's keys.
+async fn lock_type(connection: &mut PgConnection, job_type: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(TYPE_LOCK_SQL)
+        .bind(format!("{TYPE_LOCK_NAMESPACE}{job_type}"))
+        .execute(connection)
+        .await
+        .map(drop)
+}
+
+/// Whether a job enqueued since the statement began holds the key of a chosen one. The next
+/// statement sees that job and leaves the chosen one out.
+fn took_an_active_key(error: &sqlx::Error) -> bool {
+    error.as_database_error().is_some_and(|error| {
+        error.is_unique_violation() && error.constraint() == Some(ACTIVE_DEDUPE_INDEX)
+    })
+}
+
 async fn requeue_failed_on(
     connection: &mut PgConnection,
     job_type: &str,
     ids: &[Uuid],
     now: Timestamp,
 ) -> Result<Vec<Uuid>, StoreError> {
-    let requeued: Vec<Uuid> = sqlx::query_scalar(REQUEUE_SQL)
-        .bind(job_type)
-        .bind(ids)
-        .bind(now.to_sqlx())
-        .fetch_all(&mut *connection)
-        .await?;
+    lock_type(connection, job_type).await?;
+    let requeued = loop {
+        let mut savepoint = Savepoint::open(connection).await?;
+        let requeued: Result<Vec<Uuid>, sqlx::Error> = sqlx::query_scalar(REQUEUE_SQL)
+            .bind(job_type)
+            .bind(ids)
+            .bind(now.to_sqlx())
+            .fetch_all(savepoint.connection())
+            .await;
+        match savepoint.close(requeued, |error| error).await {
+            Err(error) if took_an_active_key(&error) => {}
+            requeued => break requeued?,
+        }
+    };
     if !requeued.is_empty() {
         notify_enqueued(connection, job_type).await?;
     }

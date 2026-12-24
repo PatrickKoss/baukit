@@ -19,6 +19,7 @@ mod postgres_panicking_job;
 mod postgres_pgbouncer;
 mod postgres_protocol_events;
 mod postgres_reliability;
+mod postgres_requeue_keys;
 mod postgres_runner;
 mod postgres_state_machine;
 mod postgres_tenant_payload;
