@@ -135,7 +135,7 @@ async function prepareRequest(
     const request = createRequest(input, init, context.baseUrl, context.requestConstructor);
     return await decorateRequest(context, request);
   } catch (cause) {
-    if (cause instanceof NetworkError || isAccountChangedError(cause)) {
+    if (cause instanceof UnsentError || isAccountChangedError(cause)) {
       throw cause;
     }
     throw unsentError(cause, context.requestId, init?.signal ?? null);
@@ -448,7 +448,7 @@ async function backOff(
 ): Promise<void> {
   const delayMs = nextRetryDelayMs(state.retries, context.retry, retryAfterMs);
   throwIfCoolingDown(context, state, context.now() + delayMs);
-  await retryDelay(delayMs, context.retry, state.request.signal, context.requestId);
+  await retryDelay(delayMs, context.retry.sleep, state.request.signal, context.requestId);
   state.retries += 1;
 }
 

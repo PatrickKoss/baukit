@@ -51,6 +51,7 @@ export {
   type JsonValue,
   type UnavailableScope,
 } from './errors.js';
+export { throwIfAborted } from './retry.js';
 
 /** An explicitly selected API environment. */
 export interface ApiEnvironmentConfig {

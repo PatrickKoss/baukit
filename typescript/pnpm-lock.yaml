@@ -183,6 +183,9 @@ settings:
 
 catalogs:
   default:
+    abort-controller:
+      specifier: 3.0.0
+      version: 3.0.0
     fast-check:
       specifier: ^4.11.0
       version: 4.11.0
@@ -332,6 +335,9 @@ importers:
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
+      abort-controller:
+        specifier: 'catalog:'
+        version: 3.0.0
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
@@ -510,6 +516,9 @@ importers:
       '@types/react':
         specifier: 19.3.0
         version: 19.3.0
+      abort-controller:
+        specifier: 'catalog:'
+        version: 3.0.0
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
@@ -669,6 +678,9 @@ importers:
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.0)
+      abort-controller:
+        specifier: 'catalog:'
+        version: 3.0.0
       jsdom:
         specifier: 30.1.1
         version: 30.1.1(@noble/hashes@1.8.0)
@@ -997,6 +1009,9 @@ importers:
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
+      abort-controller:
+        specifier: 'catalog:'
+        version: 3.0.0
       dexie:
         specifier: 4.4.6
         version: 4.4.6

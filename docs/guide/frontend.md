@@ -242,7 +242,7 @@ export default mobileApp({ root: import.meta.dirname });
 - `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y`, `no-raw-color` and `baukit/no-reloading-link`.
 - `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`. `baukit/no-missing-hermes-api` fails on a call to an API that Hermes lacks, and `baukit/secure-store-key` on a key that SecureStore rejects. Both throw on a device and pass in Jest. Three more rules check [Back](navigation.md#back-in-an-expo-router-app).
 - `extension` is for a browser extension and includes `eslint-plugin-jsx-a11y`.
-- `library` is for packages and tools without an app.
+- `library` is for packages and tools without an app. Name the packages that a mobile app loads in `deviceFiles`, for example `['packages/shared/src/**/*.ts']`. They get the two rules for code on a device.
 
 All of them include `baukit/no-text-instant-order`, which fails on `<`, `>` and `localeCompare` between two timestamp texts. Use `compareInstants` there. The [eslint-config README](../../typescript/packages/eslint-config/README.md) lists what each rule accepts.
 

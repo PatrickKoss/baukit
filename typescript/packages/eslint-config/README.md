@@ -107,6 +107,16 @@ does not inline. Write `process.env.EXPO_PUBLIC_X`.
   All items share that tab, so Back does not return to the one before. Put the route into a `Stack`. The
   rule reads names written as a string in the layout, not names from a list.
 
+A `library` gets the first two of these rules, down to `baukit/secure-store-key`, for the globs in `deviceFiles`. Name every package that a mobile app
+loads:
+
+```js
+export default library({
+  root: import.meta.dirname,
+  deviceFiles: ['packages/shared/src/**/*.{ts,tsx}'],
+});
+```
+
 `webApp` also turns on `baukit/no-reloading-link`. It reports an `<a>` with an `href` to a page of the same
 app and no `onClick`, because the browser then loads the whole document again and the app loses its state.
 Use the router's link. Links to `/api/`, to files, with `download` or with a `target` are fine. A page

@@ -25,4 +25,5 @@ overrides:
   ws@7: 7.5.14
   ws@8: 8.23.1
 catalog:
+  abort-controller: 3.0.0
   fast-check: ^4.11.0

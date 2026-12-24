@@ -1,3 +1,4 @@
+import { throwIfAborted } from '@baukit/api-runtime';
 import type { MaybePromise } from './contracts.js';
 import {
   isPersistenceIdentityMismatchError,
@@ -239,15 +240,18 @@ export interface RecheckServerSubjectOptions<TResult> {
   readonly signal?: AbortSignal;
 }
 
-function identityMoved(): PersistenceIdentityMismatchError {
+function identityMoved(options?: ErrorOptions): PersistenceIdentityMismatchError {
   return new PersistenceIdentityMismatchError(
     'The server identity does not match the active local-data partition.',
+    options,
   );
 }
 
 /**
  * Performs the final subject check before sync adoption or an outbox push, then
  * hands `adopt` a fence bound to the lifecycle revision and the token subject.
+ * Rejects with a `PersistenceIdentityMismatchError` when `adopt` fails after the fence was lost,
+ * and with a `NetworkError` with `aborted` when the caller's signal aborted before `adopt` ran.
  */
 export async function recheckServerSubjectBeforeSyncAdoption<TResult>(
   options: RecheckServerSubjectOptions<TResult>,
@@ -258,7 +262,7 @@ export async function recheckServerSubjectBeforeSyncAdoption<TResult>(
   if (serverSubject.trim().length === 0 || serverSubject !== options.partitionSubject) {
     throw identityMoved();
   }
-  options.signal?.throwIfAborted();
+  throwIfAborted(options.signal);
   const controller = new AbortController();
   const stillOwned = (): boolean =>
     options.lifecycle?.transitionRevision === revision &&
@@ -268,15 +272,21 @@ export async function recheckServerSubjectBeforeSyncAdoption<TResult>(
     controller.abort(options.signal?.reason);
   };
   options.signal?.addEventListener('abort', forward, { once: true });
+  let moved: PersistenceIdentityMismatchError | undefined;
   const fence: SyncAdoptionFence = {
     signal: controller.signal,
     owned: () => {
-      if (!controller.signal.aborted && !stillOwned()) controller.abort(identityMoved());
+      if (!controller.signal.aborted && !stillOwned()) {
+        moved = identityMoved();
+        controller.abort(moved);
+      }
       return !controller.signal.aborted;
     },
   };
   try {
     return await options.adopt(fence);
+  } catch (cause) {
+    throw moved === undefined || cause === moved ? cause : identityMoved({ cause });
   } finally {
     options.signal?.removeEventListener('abort', forward);
   }

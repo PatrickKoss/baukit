@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `library` takes `deviceFiles`, globs of packages that a mobile app loads. They get `baukit/no-missing-hermes-api` and `baukit/secure-store-key`.
+
 ## 0.51.4
 
 ### Patch Changes

@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import {
+  AbortController as PhoneAbortController,
+  AbortSignal as PhoneAbortSignal,
+} from 'abort-controller';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createOfrepProvider, parseEvaluation } from './ofrep.js';
 
 function answering(status: number, body: unknown): typeof fetch {
@@ -83,5 +87,54 @@ describe('parseEvaluation', () => {
       value: true,
       reason: 'UNKNOWN',
     });
+  });
+});
+
+describe('the time limit without AbortSignal.timeout', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function onAPhone() {
+    vi.useFakeTimers();
+    vi.stubGlobal('AbortController', PhoneAbortController);
+    vi.stubGlobal('AbortSignal', PhoneAbortSignal);
+  }
+
+  it('reads the answer and leaves no timer', async () => {
+    onAPhone();
+    const provider = createOfrepProvider({
+      baseUrl: 'https://api.example.com',
+      fetch: answering(200, { flags: [{ key: 'a', value: 1 }] }),
+    });
+    await expect(provider.evaluateAll()).resolves.toEqual({ a: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['the server does not answer', (hangs: Promise<never>) => hangs],
+    [
+      'the body stalls',
+      (hangs: Promise<never>) =>
+        Promise.resolve(Object.assign(new Response('{}'), { json: () => hangs })),
+    ],
+  ])('returns the default when %s', async (_case, answer) => {
+    onAPhone();
+    const provider = createOfrepProvider({
+      baseUrl: 'https://api.example.com',
+      timeoutMs: 500,
+      fetch: (_input, init) =>
+        answer(
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new Error('The operation was aborted.'));
+            });
+          }),
+        ),
+    });
+    const evaluation = provider.evaluate('kill-switch', true);
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(evaluation).resolves.toMatchObject({ value: true, reason: 'ERROR' });
   });
 });

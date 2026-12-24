@@ -632,6 +632,14 @@ After the bump, run the steps that release branches often miss before you start 
       ends, also after the provider answered with 429 or 400. The person now waits for that, because the key stays. Test
       the checkout once after the upgrade.
     - Search your outbox and queues for code that repeats a send after every error. It must not repeat this one.
+69. Mobile and web apps: search for `AbortError` near `poll`, `erase` and `recheckServerSubjectBeforeSyncAdoption`.
+    An abort of these calls is now a `NetworkError` with `aborted: true`, so check `error.aborted`. On a phone the
+    page after an account deletion can now read the status, before that every read with a `signal` failed there.
+    - Your own mobile code: React Native has no `signal.throwIfAborted()` and no `signal.reason`, and
+      `controller.abort(error)` drops `error`. Use `throwIfAborted(signal)` from `@baukit/api-runtime`, and keep a
+      reason that someone reads in a variable of your own.
+    - A repository with packages that its mobile app loads: name them in `deviceFiles` of the factory `library`, and
+      fix what the lint rules then report.
 
 ## Upgrading to 0.51.4
 
