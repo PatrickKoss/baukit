@@ -47,14 +47,23 @@ const AT_RESERVATION: &str = "CREATE CONSTRAINT TRIGGER at_commit
     AFTER INSERT ON baukit_auth_browser_sessions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
     WHEN (NEW.refresh_token IS NULL) EXECUTE FUNCTION at_commit();";
 
+/// Holds the lock that commits wait for until the returned connection closes.
+pub(super) async fn closed_gate(url: &str) -> Result<sqlx::PgConnection, TestError> {
+    use sqlx::Connection as _;
+
+    let mut gate = sqlx::PgConnection::connect(url).await?;
+    sqlx::query("SELECT pg_advisory_lock(4711)")
+        .execute(&mut gate)
+        .await?;
+    Ok(gate)
+}
+
 /// Commits that fire `trigger` wait in the database until the returned connection closes.
 pub(super) async fn stall_commits(
     url: &str,
     trigger: &'static str,
 ) -> Result<sqlx::PgConnection, TestError> {
-    use sqlx::Connection as _;
-
-    let mut gate = sqlx::PgConnection::connect(url).await?;
+    let mut gate = closed_gate(url).await?;
     sqlx::raw_sql(
         "CREATE FUNCTION at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN PERFORM pg_advisory_xact_lock_shared(4711); RETURN NULL; END $$;",
@@ -62,9 +71,6 @@ pub(super) async fn stall_commits(
     .execute(&mut gate)
     .await?;
     sqlx::raw_sql(trigger).execute(&mut gate).await?;
-    sqlx::query("SELECT pg_advisory_lock(4711)")
-        .execute(&mut gate)
-        .await?;
     Ok(gate)
 }
 

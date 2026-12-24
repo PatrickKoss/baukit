@@ -874,18 +874,22 @@ async fn a_commit_that_lands_after_its_timeout_counts_once() -> TestResult {
     let site = on_postgres(&pool).await?;
     let cookie = site.sign_in(None).await?;
     sqlx::raw_sql(
-        "CREATE FUNCTION at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+        "CREATE FUNCTION at_commit() RETURNS trigger LANGUAGE plpgsql SET lock_timeout = 0 AS $$
          BEGIN
-             IF nextval('commits') = 1 THEN PERFORM pg_sleep(9); END IF;
+             IF nextval('commits') = 1 THEN PERFORM pg_advisory_xact_lock_shared(4711); END IF;
              RETURN NULL;
          END $$;",
     )
     .execute(&pool)
     .await?;
     sqlx::raw_sql(AT_COMMIT).execute(&pool).await?;
+    let gate = late_store::closed_gate(postgres.connection_url()).await?;
 
     let (status, _) = site.refresh(&cookie).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let waiting = super::erasure::waiting_in(&pool).await?;
+    assert_eq!(waiting, 1, "the first commit has not ended");
+    drop(gate);
     late_store::eventually("the commit lands", || async {
         Ok(late_store::successors(&pool).await? == 1)
     })
