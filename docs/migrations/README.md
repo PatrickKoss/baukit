@@ -593,6 +593,8 @@ After the bump, run the steps that release branches often miss before you start 
       for setup that the product itself must not do. A test that then fails with `permission denied` shows a
       statement that would fail in production too.
     - Take over `scripts/backend-image-smoke.sh`, which uses both logins.
+    - If you call `allow_outside_local` for `database.url`, `database.listen_url` or `rate_limit.redis_url`, set that
+      URL outside local too. The call now allows only an address on this host. Before, it also allowed a missing one.
     - Dedicated PostgreSQL: create `app-login.enc.yaml` with the Secret `<app>-postgres-login` as
       `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
       existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
