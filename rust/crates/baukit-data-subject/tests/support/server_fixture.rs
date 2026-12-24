@@ -28,13 +28,14 @@ use baukit_auth::{
 use baukit_config::Secret;
 use baukit_data_subject::*;
 use baukit_erasure::{
-    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
-    reject_fenced_subject, test_support::started_hash_keys,
+    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureService,
+    PostgresErasureStore, reject_fenced_subject, test_support::started_hash_keys,
 };
 use baukit_jobs::{JobHandler, PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
 use baukit_test::{
     FakeIdentityAccountDeleter, InMemoryApiTokenStore, MockOidcServer, PostgresTestContainer,
+    SimClock,
 };
 
 use serde_json::{Value, json};
@@ -275,14 +276,17 @@ impl DataSubjectExportProduct for Product {
 
 pub type Deleter = Arc<FakeIdentityAccountDeleter>;
 pub type Audit = RecordingAuditEvents;
-pub type FixtureErasure = ErasureService<Deleter, Audit>;
-pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X, Audit>;
+/// Time that ignores steps of the host's clock, so no step can end a lease of a few seconds.
+pub type FixtureClock = SimClock;
+pub type FixtureErasure = PostgresErasureService<Deleter, Audit, FixtureClock>;
+pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X, Audit, FixtureClock>;
 
 pub struct Fixture<X = NoExport> {
     pub hash_keys: ErasureHashKeys,
     pub container: PostgresTestContainer,
     pub pool: PgPool,
-    pub store: PostgresDataSubjectStore<Deleter, X, Audit>,
+    pub clock: FixtureClock,
+    pub store: PostgresDataSubjectStore<Deleter, X, Audit, FixtureClock>,
     pub erasure: FixtureErasure,
     pub audit: Audit,
     pub product: Arc<Product>,
@@ -353,7 +357,9 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let pool = PgPool::connect(container.connection_url()).await?;
         seed_database(&pool).await?;
         let hash_keys = started_hash_keys(&pool).await?;
-        let erasure_store = PostgresErasureStore::new(pool.clone(), hash_keys.clone());
+        let clock = SimClock::starting_at(Timestamp::now());
+        let erasure_store =
+            PostgresErasureStore::new(pool.clone(), hash_keys.clone()).with_clock(clock);
         let deleter = Arc::new(FakeIdentityAccountDeleter::default());
         let retention = identity_retention(delete_identity, &deleter);
         let audit = Audit::new();
@@ -387,6 +393,7 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
             hash_keys,
             container,
             pool,
+            clock,
             store,
             erasure,
             audit,
@@ -636,7 +643,8 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
             Arc::new(PostgresJobStore::new(self.pool.clone())),
             handler,
             config,
-        )?;
+        )?
+        .with_clock(self.clock);
         let shutdown = ShutdownToken::new(Duration::from_secs(1));
         let worker = tokio::spawn(runner.run(shutdown.clone()));
         let result = tokio::time::timeout(wait, async {
@@ -755,7 +763,7 @@ fn identity_retention(
 
 async fn fixture_router(
     issuer: &MockOidcServer,
-    store: &PostgresDataSubjectStore<Deleter, impl DataSubjectExportProduct, Audit>,
+    store: &PostgresDataSubjectStore<Deleter, impl DataSubjectExportProduct, Audit, FixtureClock>,
     product: &Arc<Product>,
     erasure: &FixtureErasure,
 ) -> Result<(Router, String), Box<dyn Error>> {
