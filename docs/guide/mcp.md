@@ -29,6 +29,7 @@ protected resource metadata routes. Its arguments are:
 - `services` is a `McpServices<T>` built from any `ToolService`, `Arc<T>` included.
   `with_resources` and `with_prompts` add the optional services and change its type parameters.
   `with_initial_scopes` sets [what clients ask for first](#scopes-at-first-contact).
+  `with_tool_labels` sets [the names a person reads](#name-tools-for-people).
 - `store` is the rate-limit store for the per-principal quota.
 - `policy` is an `AuthenticationPolicy` that turns the verified principal into the effective one,
   or denies it.
@@ -60,6 +61,41 @@ fails the check.
 The server runs on rmcp 3.9.0 in stateless HTTP mode. It speaks protocol revision 2026-07-28 and
 also accepts 2025-11-25 and 2025-06-18. There is no authenticated session cookie, so every request
 carries a token and the server verifies it every time.
+
+## Name tools for people
+
+A client that asks a person to approve a tool call has only names such as `move_item` and `target`.
+You can give it names for people, which it shows next to these. Set them with
+`McpServices::with_tool_labels`, in every language of your app:
+
+```rust
+fn tool_labels() -> ToolLabels {
+    ToolLabels::new(["de", "en"]).tool(
+        "move_item",
+        ToolLabel::new([("de", "Eintrag verschieben"), ("en", "Move item")])
+            .field("target", [("de", "Ziel"), ("en", "Target")]),
+    )
+}
+```
+
+`tools/list` sends them as `_meta["baukit/labels"]`. The client has to know this key. A title has at
+most 60 characters and a field label at most 40, both on one line and without a space at the start or
+end. Because a client may refuse a label with an invisible character, the backend refuses control and
+bidi characters, soft hyphens, zero-width characters, blank fillers, variation selectors as in some
+emoji, and tag characters. The backend does not start when a label names an unknown tool or argument,
+when a language is missing, or when two arguments of a tool have the same label. The
+[crate README](../../rust/crates/baukit-mcp/README.md#tool-labels) lists every rule and the exact
+shape.
+
+If you write a client, show the labels next to the tool name and the arguments, never in their place.
+They come from the server that asks for the approval. They are untrusted text, so render them as
+plain text, without Markdown, HTML or links.
+
+A person decides by these texts, so keep them in the code and do not build them from user data or from
+the output of a model. `mcp-tools.json` holds them, so a changed label shows up in review. The
+generated `tool_drift` test compares that file with `service_schema(&services(..))`, the same
+services that the router gets. `tool_schema` and `capability_schema` take plain tool definitions and
+do not see labels.
 
 ## Configure the endpoint
 
@@ -356,8 +392,9 @@ UUID and returns at most 100 links per page:
 `sends` and `receives` are event scopes from this product's side. `status` is `active`,
 `needs_attention` or `revoked`. Results hold no tokens, secrets or remote subjects. Each page loads
 the owner's full link list through the existing suite read, so paging bounds the response but not
-the query, and there is no snapshot across concurrent changes. Add `baukit_mcp::suite_links_definition()`
-to the definitions that `mcp-tools` and `tool_drift` use, then re-export `backend/mcp-tools.json`.
+the query, and there is no snapshot across concurrent changes. `mcp-tools` and
+`tool_drift` see `list_suite_links` when `services` in the product's MCP crate adds it. Then re-export
+`backend/mcp-tools.json`.
 The [suite guide](suite-and-platform.md) explains links.
 
 ## Reference

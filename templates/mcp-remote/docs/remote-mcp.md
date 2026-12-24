@@ -42,6 +42,12 @@ The HTTP layer requires all declared scopes before execution. `tools/list`
 omits tools the principal cannot call. Product authorization still belongs
 in the service. Add the scope to Keycloak and test the service and HTTP call.
 
+Name the tool and its arguments in `tool_labels`, in every language of the app. A client that asks a
+person to approve a call can show these names next to the tool name and the arguments, but not in
+their place. `ToolLabel::new` takes the title, up to 60 characters, and `field` the label of one
+argument, up to 40. Only top-level properties of the input schema can have a label. The server does not start when a label names an
+unknown tool or argument, or when a language is missing.
+
 Export the contract and review its diff:
 
 ```sh
@@ -60,9 +66,9 @@ existing output schema.
 
 The generated `services` function returns tools-only `McpServices` for the
 router's third argument. Add optional resource and prompt services there.
-`tools_schema` and `tool_drift` also record empty resource and prompt
-registries. When adding either service,
-include its definitions in that export and review `mcp-tools.json`.
+`tools_schema` and `tool_drift` read the same function, so `mcp-tools.json`
+also records resources, prompts and tool labels, and the empty registries of
+services you did not add. Export it again and review it when you add either service.
 
 ## Request cancellation
 

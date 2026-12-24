@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 #[derive(Default)]
-struct Owners {
+pub(super) struct Owners {
     mappings: Vec<(String, Uuid)>,
     principals: Mutex<Vec<Principal>>,
 }
@@ -27,7 +27,7 @@ impl SuiteOwnerResolver for Owners {
     }
 }
 
-fn owners(mappings: &[(&str, Uuid)]) -> Arc<Owners> {
+pub(super) fn owners(mappings: &[(&str, Uuid)]) -> Arc<Owners> {
     Arc::new(Owners {
         mappings: mappings
             .iter()
@@ -37,7 +37,7 @@ fn owners(mappings: &[(&str, Uuid)]) -> Arc<Owners> {
     })
 }
 
-struct Links {
+pub(super) struct Links {
     links: Vec<SuiteLink>,
     owners: Mutex<Vec<Uuid>>,
     fail: bool,
@@ -98,7 +98,7 @@ fn test_link(owner: Uuid, id: Uuid) -> SuiteLink {
     }
 }
 
-fn reader(links: Vec<SuiteLink>) -> Arc<Links> {
+pub(super) fn reader(links: Vec<SuiteLink>) -> Arc<Links> {
     Arc::new(Links {
         links,
         owners: Mutex::new(Vec::new()),

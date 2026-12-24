@@ -936,6 +936,7 @@ mod ids;
 mod initial_scopes;
 mod metadata;
 mod policy;
+mod tool_labels;
 mod user_quota;
 
 #[cfg(feature = "suite")]

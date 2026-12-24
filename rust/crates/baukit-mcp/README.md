@@ -25,7 +25,9 @@ Pass `McpServices::new(tools)` as the third argument to `router`. Register
 optional `ResourceService` and `PromptService` adapters with `with_resources`
 and `with_prompts`. Their lists filter by scope, and reads and gets use the
 same HTTP scope challenges as tools. `service_schema(&services)` exports all
-registered definitions for drift checks.
+registered definitions for a product's committed drift artifact. `tool_schema` and
+`capability_schema` take plain definitions, so their exports have no
+[tool labels](#tool-labels).
 
 Pass a baukit-ratelimit store and an `AuthenticationPolicy` to `router`.
 `JwtOnlyPolicy` preserves the verified identity and its scopes or API-token grants.
@@ -34,8 +36,7 @@ bounded token-hash cache. Disable caching for per-request revocation checks.
 Product policies can add account lookups, erasure fences and quotas, then
 return an effective principal for both discovery and execution.
 
-Use Redis across replicas and the bounded memory store in local development. `tool_schema` exports the
-registered schemas and scopes for a product's committed drift artifact.
+Use Redis across replicas and the bounded memory store in local development.
 
 See the [MCP guide](../../../docs/guide/mcp.md) for template setup and client configuration.
 
@@ -99,7 +100,59 @@ let annotations = ToolAnnotations::with_title("Duplicate item")
     .open_world(true);
 ```
 
-Review annotation changes in `tool_schema` exports alongside schemas and scopes.
+Review annotation changes in `service_schema` exports alongside schemas and scopes.
+
+### Tool labels
+
+A client that asks a person to approve a tool call has only the tool name and the argument names of
+the schema. `with_tool_labels` gives it names for people, in the languages of the product:
+
+```rust
+use baukit_mcp::{McpServices, ToolLabel, ToolLabels};
+# use baukit_mcp::ToolService;
+# fn example<T: ToolService>(tools: T) -> McpServices<T> {
+
+let labels = ToolLabels::new(["de", "en"]).tool(
+    "move_item",
+    ToolLabel::new([("de", "Eintrag verschieben"), ("en", "Move item")])
+        .field("target", [("de", "Ziel"), ("en", "Target")]),
+);
+let services = McpServices::new(tools).with_tool_labels(labels);
+# services
+# }
+```
+
+`tools/list` and `service_schema` then carry them in the `_meta` of the tool:
+
+```json
+{
+  "baukit/labels": {
+    "title": { "de": "Eintrag verschieben", "en": "Move item" },
+    "fields": { "target": { "de": "Ziel", "en": "Target" } }
+  }
+}
+```
+
+The labels come from the server that asks for the approval. A client must show them next to the tool
+name and the arguments, never in their place. They are untrusted text, so render them as plain text,
+without Markdown, HTML or links.
+
+A tool without a label has no `_meta`. An argument without a label is missing in `fields`, and
+`fields` is `{}` when none has one. `router` and `service_schema` return
+`McpConfigError::ToolLabel`, which names the tool, the field and the language, when:
+
+- no registered tool has the name, or the field is no top-level property of the input schema
+- a tool or a field has two labels
+- a text is missing in one of the languages, or given in another one
+- a text is empty, or starts or ends with a space
+- a title has more than 60 characters, or a field label more than 40
+- a text has a line break, or a control, bidi or invisible character
+- two fields of one tool have the same label in one language
+
+A client may refuse a label with an invisible character, so the server refuses soft hyphens,
+zero-width spaces and joiners, combining grapheme joiners, Hangul fillers, invisible Khmer vowels,
+Mongolian and other variation selectors (emoji with `U+FE0F` too), the blank braille pattern,
+`U+FFF0` to `U+FFFB`, musical format controls and tag characters.
 
 `ToolService::call` and `ResourceService::read` receive a `CancellationToken`
 as their final argument. Await `cancelled()` or use `run_until_cancelled()` to

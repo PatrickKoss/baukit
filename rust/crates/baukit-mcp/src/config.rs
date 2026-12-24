@@ -186,6 +186,8 @@ pub enum McpConfigError {
     #[error("invalid MCP configuration: {0}")]
     Invalid(&'static str),
     #[error(transparent)]
+    ToolLabel(#[from] crate::ToolLabelError),
+    #[error(transparent)]
     Oidc(#[from] OidcConfigError),
     #[error(transparent)]
     Verification(#[from] baukit_auth::VerificationError),
