@@ -219,6 +219,7 @@ spec:
         - script:
             timeout: 5m
             content: |
+              set -eu
               kubectl -n postgres delete cluster e2e-backup-source e2e-backup-restored --ignore-not-found --wait=true --timeout=4m
               kubectl -n postgres delete backup e2e-backup-source --ignore-not-found
               kubectl -n postgres delete objectstore e2e-backup-restore --ignore-not-found

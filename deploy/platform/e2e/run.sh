@@ -72,6 +72,7 @@ three_node_suites=(
 # default, image GC would delete it and the tenant pod fails with ErrImageNeverPull.
 kubelet_image_gc_arg='--kubelet-arg=image-gc-high-threshold=100@server:0'
 kubelet_sync_frequency_arg='--kubelet-arg=sync-frequency=5s@server:0'
+etcd_no_fsync_arg='--etcd-arg=unsafe-no-fsync=true@server:0'
 node_registration_poll_seconds=${BAUKIT_E2E_NODE_POLL_SECONDS:-2}
 failed_poll_limit=18
 gate_locks=$repo_root/templates/common/__strict__/scripts/gate_locks.py
@@ -458,6 +459,7 @@ create_cluster() {
     --registry-use "k3d-${local_registry_name}:5000" \
     --k3s-arg "$kubelet_image_gc_arg" \
     --k3s-arg "$kubelet_sync_frequency_arg" \
+    --k3s-arg "$etcd_no_fsync_arg" \
     --servers-memory "$server_memory" \
     "${node_args[@]}" \
     "${etcd_args[@]}" \

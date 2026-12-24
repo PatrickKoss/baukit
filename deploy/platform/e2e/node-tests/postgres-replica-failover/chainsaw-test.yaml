@@ -177,6 +177,7 @@ spec:
         - script:
             timeout: 6m
             content: |
+              set -eu
               kubectl -n e2e-tenant delete job e2e-replica-client --ignore-not-found --wait=false --cascade=foreground
               kubectl -n e2e-tenant delete networkpolicy e2e-replica-client e2e-replica-postgres --ignore-not-found
               kubectl -n e2e-tenant delete cluster e2e-replica-postgres --ignore-not-found --wait=true --timeout=4m
