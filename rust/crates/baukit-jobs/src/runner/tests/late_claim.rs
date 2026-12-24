@@ -101,6 +101,10 @@ impl JobStore for SlowClaimStore {
         self.rows.cancellation_requested(job_id).await
     }
 
+    async fn completed_by<'a>(&'a self, lease: &'a JobLease) -> Result<bool, StoreError> {
+        self.rows.completed_by(lease).await
+    }
+
     async fn request_cancellation(&self, job_id: Uuid, now: Timestamp) -> Result<bool, StoreError> {
         self.rows.request_cancellation(job_id, now).await
     }

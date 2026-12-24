@@ -145,6 +145,21 @@ async fn check_lease_on(
         .map_err(StoreError::database)
 }
 
+/// Whether the row ended as succeeded in the attempt of `lease`.
+pub(super) async fn completed_by_on(
+    connection: &mut PgConnection,
+    lease: &JobLease,
+) -> Result<bool, StoreError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM job_outbox WHERE id = $1 AND status = 'succeeded' AND attempts = $2)",
+    )
+    .bind(lease.job_id)
+    .bind(attempt_param(lease.attempt)?)
+    .fetch_one(connection)
+    .await
+    .map_err(StoreError::database)
+}
+
 /// Returns the row the owned-lease update changed, or `None` when the lease
 /// no longer owns the job.
 pub(super) async fn finish_on(

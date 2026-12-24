@@ -3,6 +3,7 @@
 mod adapter_vs_fake;
 mod cancelled_attempt;
 mod clock_skew;
+mod completed_attempt;
 mod error_text;
 mod overflow;
 mod postgres;
