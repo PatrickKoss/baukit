@@ -1,4 +1,4 @@
-import { MockFetch } from '@baukit/api-runtime';
+import { MockFetch, type ClearSessionOptions } from '@baukit/api-runtime';
 
 const mockKeys = new Map<string, string>();
 const mockRemoveKey = jest.fn((key: string) => {
@@ -7,9 +7,7 @@ const mockRemoveKey = jest.fn((key: string) => {
 });
 let mockSubject = 'private-subject';
 const mockReadToken = jest.fn(() => Promise.resolve('token-before-deletion'));
-const mockClearSession = jest.fn<Promise<void>, [{ readonly reason?: 'profile_erased' }?]>(() =>
-  Promise.resolve(),
-);
+const mockClearSession = jest.fn<Promise<void>, [ClearSessionOptions?]>(() => Promise.resolve());
 const mockDeletePreference = jest.fn(() => Promise.resolve());
 const mockCloseDatabase = jest.fn(() => Promise.resolve());
 
@@ -17,7 +15,7 @@ jest.mock('./auth', () => ({
   authClient: {
     session: () => ({ subject: mockSubject }),
     accessToken: () => mockReadToken(),
-    clearSession: (options?: { readonly reason?: 'profile_erased' }) => mockClearSession(options),
+    clearSession: (options?: ClearSessionOptions) => mockClearSession(options),
   },
 }));
 jest.mock('expo-crypto', () => {
@@ -65,6 +63,7 @@ function dependencies(client: Awaited<ReturnType<typeof createDeleteProfileClien
   return {
     client,
     subject: 'private-subject',
+    profileId: 'profile-a',
     eraseLocalPartition: jest.fn(() => Promise.resolve()),
     resetPreferenceIdentity: jest.fn(() => Promise.resolve()),
   };
@@ -120,7 +119,10 @@ describe('delete profile service', () => {
       expect(result.status).toBe(status === 200 ? 'erased' : 'pending');
       expect(mockKeys.size).toBe(0);
       expect(mockClearSession).toHaveBeenCalledTimes(1);
-      expect(mockClearSession).toHaveBeenCalledWith({ reason: 'profile_erased' });
+      expect(mockClearSession).toHaveBeenCalledWith({
+        reason: 'profile_erased',
+        erased: { profileId: 'profile-a' },
+      });
     },
   );
 
@@ -218,13 +220,13 @@ describe('delete profile service', () => {
       [...mockKeys.keys()].filter((key) => key.includes('profile-erasure-marker'));
     const failing = dependencies(await createDeleteProfileClient('private-subject'));
     failing.eraseLocalPartition.mockRejectedValueOnce(new Error('disk error'));
-    await expect(deleteProfile({ ...failing, profileId: 'profile-a' })).resolves.toMatchObject({
+    await expect(deleteProfile(failing)).resolves.toMatchObject({
       status: 'local-failure',
     });
     expect(markerKeys()).toHaveLength(1);
 
     const retry = dependencies(await createDeleteProfileClient('private-subject'));
-    await deleteProfile({ ...retry, profileId: 'profile-a' });
+    await deleteProfile(retry);
     expect(markerKeys()).toHaveLength(0);
   });
 });

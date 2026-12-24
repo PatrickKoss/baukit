@@ -11,7 +11,7 @@ const erased = () =>
     { status: 401, headers: { 'content-type': 'application/json' } },
   );
 
-function setup(sessionSubject?: () => string | undefined) {
+function setup(sessionSubject = () => 'account-a') {
   const transport = new MockFetch();
   const onProfileErased = vi.fn();
   const onUnauthorized = vi.fn().mockReturnValue('retry-once');
@@ -22,7 +22,7 @@ function setup(sessionSubject?: () => string | undefined) {
     tokenProvider: () => Promise.resolve('secret'),
     onProfileErased,
     onUnauthorized,
-    ...(sessionSubject === undefined ? {} : { sessionSubject }),
+    sessionSubject,
   });
   return { transport, fetch, onProfileErased, onUnauthorized };
 }

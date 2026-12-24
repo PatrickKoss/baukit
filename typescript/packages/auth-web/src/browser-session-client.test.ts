@@ -313,9 +313,13 @@ describe('BrowserSessionClient', () => {
     const expired = vi.fn();
     client.onSessionExpired(expired);
 
-    client.clearSession({ reason: 'profile_erased' });
+    client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } });
 
-    expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
+    expect(expired).toHaveBeenCalledWith({
+      type: 'session-expired',
+      reason: 'profile_erased',
+      erased: { profileId: 'profile' },
+    });
     expect(browser.localStorage.getItem('product:force-login')).not.toBeNull();
     expect(client.hasSession()).toBe(false);
     await client.login();

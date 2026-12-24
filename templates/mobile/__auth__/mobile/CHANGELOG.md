@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `clearSession({ reason: 'profile_erased', erased })` requires `erased`, and `deleteProfile` requires `profileId`. An end of the session without a name could leave the data of a deleted profile on the device. Copy `mobile/src/delete-profile.ts` and its test, and merge `AuthTokenClient` in `mobile/src/authenticated-api.ts`.
 - In the web build, "Create account" first asks the provider whether the browser is signed in there. The app says "Opening registration…" until the form opens. `SignInClient` has the optional method `opensRegistration()`, and `settings/copy.ts` the text `openingRegistration` (en, de). The native apps open the form at once.
 - `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
 
@@ -13,6 +14,8 @@
 
 ### Fixed
 
+- When the server says that an account is erased after that account signed out or the next one signed in, its local data is deleted. Before, it stayed on the device. The current session and its data stay. Copy the new `mobile/src/erased-profiles.ts` and `mobile/src/account-erasure.test.tsx`. Take `onOtherProfileErased` from `mobile/src/authenticated-api.ts` with its test and pass it in `mobile/src/api.ts`, and pass `otherErasures` to `useSessionPersistence` in `mobile/src/local-data.ts`. Follow step 66 of the upgrade guide.
+- A session that starts while the app shows "Your session expired" opens its data. Before, the app kept the old reason when the session came without a tap on "Sign in", or when the last session expired after the tap. The page then waited until a restart. `useAuth()` never has a session and `sessionExpiredReason` at the same time. `mobile/app/_layout.tsx` passes `client: authClient` to the local data, so an erasure starts at the event. It deletes the data of the profile that `erased` names, never the open partition or the last account seen, and an app ends that session through `createAccountSession(authClient, subject)`. `mobile/src/auth.ts` stores the `AccountState` of `subscribeAccountState` from `@baukit/auth-native`.
 - A page with a record in its path, such as `items/[id]`, starts anew when a link opens another record. Before, a page in a section or directly in the tabs stayed open with the draft of the last one. Set `screenLayout={pageOfOneRecord}` from `@baukit/navigation/expo-router` on `Tabs` in `mobile/app/(tabs)/_layout.tsx` and on the `Stack` of each section. The root `Stack` keeps `pageOfOneAccount`, which includes it. Copy `mobile/src/page-of-one-account.tsx` with its test and the new `mobile/src/record-page.test.tsx`, and take the mock of `@baukit/navigation/expo-router` in `account-erasure.test.tsx`, `authenticated-layout.test.tsx` and `memory-route.test.tsx`.
 - In the web build with WorkOS, the app says why a sign-in ended when the person declined or WorkOS refused it, and offers to start over. Before, it only showed the sign-in button again.
 - The deletion of an account also deletes the record of a suite connection that the account started. A sign-out keeps it. Copy the new `mobile/src/suite-connection.ts`, call `eraseSuiteConnection(subject)` in the `erase` hook of `mobile/src/local-data.ts`, and pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`.

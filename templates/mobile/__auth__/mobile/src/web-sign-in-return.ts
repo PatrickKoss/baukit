@@ -78,11 +78,6 @@ export function pathOf(route: string): string {
   return route.split('?', 1)[0] ?? route;
 }
 
-/** An expiry that was reported before the session began says nothing about how it ended. */
-function hasExpired(session: { readonly expiredBefore: boolean }, expired: boolean): boolean {
-  return expired && !session.expiredBefore;
-}
-
 /**
  * Gives the sign-in screen of the web build a `returnTo` with the page that a link opened, or on which
  * the session expired. A sign-out drops the page, so that the next account does not open it, and so
@@ -101,15 +96,15 @@ export function useWebSignInReturn(
   const expired = sessionExpiredReason === 'refresh_rejected';
   const [opened] = useState(() => parseSignInReturn(openedPage(pathname)));
   const route = useRef(opened);
-  const session = useRef<{ readonly expiredBefore: boolean } | null>(null);
+  const wasSignedIn = useRef(false);
   useEffect(() => {
     if (signedIn) {
       route.current = openPage(pathname, container);
-      session.current = { expiredBefore: expired };
+      wasSignedIn.current = true;
       return;
     }
-    if (session.current !== null && !hasExpired(session.current, expired)) route.current = null;
-    session.current = null;
+    if (wasSignedIn.current && !expired) route.current = null;
+    wasSignedIn.current = false;
   }, [container, expired, params, pathname, signedIn]);
   useEffect(() => {
     if (Platform.OS !== 'web' || signedIn || !ready) return;

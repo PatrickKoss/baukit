@@ -7,7 +7,7 @@ import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
-import { AuthProvider, useAuth } from '../src/auth';
+import { authClient, AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { useAccountGuard } from '../src/next-account';
@@ -46,6 +46,7 @@ function AuthGate() {
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
     sessionExpiredReason: auth.sessionExpiredReason,
     erased: auth.erased,
+    client: authClient,
   };
   const accountConsent = useAccountConsent(
     signedIn || !auth.ready,

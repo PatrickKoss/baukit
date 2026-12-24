@@ -285,7 +285,8 @@ describe('the saved session is erased', () => {
     { what: 'a local clearing', end: (client: ClerkNativeClient) => client.clearSession() },
     {
       what: 'the deletion of the account',
-      end: (client: ClerkNativeClient) => client.clearSession({ reason: 'profile_erased' }),
+      end: (client: ClerkNativeClient) =>
+        client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } }),
     },
   ])('by $what', async ({ end }) => {
     const { values, client } = await live();
@@ -339,7 +340,9 @@ describe('the saved session is erased', () => {
     await client.initialize();
     const expired = vi.fn();
     client.subscribeSessionExpired(expired);
-    await expect(client.clearSession({ reason: 'profile_erased' })).rejects.toMatchObject({
+    await expect(
+      client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } }),
+    ).rejects.toMatchObject({
       code: 'storage_failed',
     });
     expect(client.session()).toBeUndefined();

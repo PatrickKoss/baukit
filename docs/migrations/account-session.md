@@ -16,10 +16,12 @@ analytics users. An app that has its own version of these classes replaces it.
 
 1. Create one `createAccountSession(authClient, session.subject)` per sign-in, and pass it to everything
    that works for that account. Build the account's API runtime with
-   `tokenProvider: async () => (await account.accessToken()) ?? null`, and call `account.clearSession`
-   in `onProfileErased`.
-2. Delete the profile with that runtime, and end with `account.clearSession({ reason: 'profile_erased' })`
-   instead of `authClient.clearSession`. Bind the sign-out button with `account.signOut()`.
+   `tokenProvider: async () => (await account.accessToken()) ?? null`, and in
+   `onProfileErased` call `account.clearSession({ reason: 'profile_erased', erased })` with
+   `erased: { profileId: context.subject, account: context.refusedAccount }`.
+2. Delete the profile with that runtime, and end with
+   `account.clearSession({ reason: 'profile_erased', erased: { profileId } })` instead of
+   `authClient.clearSession`. Bind the sign-out button with `account.signOut()`.
 3. Replace calls of `flow.identify` and `flow.signOut` with one `PurchaseSession`. Call `start(backend)`
    after sign-in and `end(backend)` on sign-out, with one backend object per sign-in.
 4. Replace the push registration with one `PushRegistration`. Call `unregister(account, api)` before

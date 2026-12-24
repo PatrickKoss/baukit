@@ -6,7 +6,7 @@ import {
   MockFetch,
   NetworkError,
   createApiFetch,
-  type ApiRuntimeOptions,
+  type AccountBoundApiRuntimeOptions,
 } from './index.js';
 
 const UNAUTHORIZED = 401;
@@ -18,19 +18,25 @@ class SignInServiceError extends Error {
   }
 }
 
-function device(options: Partial<ApiRuntimeOptions> = {}) {
+type EndingHook = 'onOtherProfileErased' | 'onProfileErased' | 'onUnauthorizedExhausted';
+type DeviceOptions = Partial<Omit<AccountBoundApiRuntimeOptions, EndingHook>>;
+
+function device(options: DeviceOptions = {}, isBound = true) {
   const transport = new MockFetch();
   const sleep = vi.fn(() => Promise.resolve());
   const onUnauthorizedExhausted = vi.fn();
-  const fetch = createApiFetch({
+  const common = {
     baseUrl: 'https://api.example.test',
     environment: 'test',
     fetch: transport.fetch,
     tokenProvider: () => Promise.resolve(TOKEN),
-    onUnauthorizedExhausted,
     retry: { sleep, methods: ['GET', 'PUT', 'POST'] },
     ...options,
-  });
+  } as const;
+  const sessionSubject = () => 'profile-a';
+  const fetch = isBound
+    ? createApiFetch({ sessionSubject, ...common, onUnauthorizedExhausted })
+    : createApiFetch(common);
   const refuse = () => transport.enqueue(new Response(null, { status: UNAUTHORIZED }));
   const failureOf = (path: string, init?: RequestInit): Promise<unknown> =>
     fetch(path, init).then(
@@ -43,7 +49,7 @@ function device(options: Partial<ApiRuntimeOptions> = {}) {
 const rejectWith = (cause: Error) => () => Promise.reject(cause);
 
 /** The hook asks for a replay, and from then on `answer` is what the token provider does. */
-function replayWith(answer: () => Promise<string | null>): Partial<ApiRuntimeOptions> {
+function replayWith(answer: () => Promise<string | null>): DeviceOptions {
   let isReplay = false;
   return {
     tokenProvider: () => (isReplay ? answer() : Promise.resolve(TOKEN)),
@@ -175,23 +181,26 @@ describe('a 401 stays the answer', () => {
     await expect(failureOf('/items')).resolves.toMatchObject({ status: UNAUTHORIZED });
   });
 
-  it.each([undefined, () => undefined])(
-    'when the hook throws after the session ended (sessionSubject %s)',
-    async (sessionSubject) => {
-      let token: string | null = TOKEN;
-      const { failureOf, refuse } = device({
-        ...(sessionSubject === undefined ? {} : { sessionSubject }),
+  it.each([
+    ['no subject option', {}, false],
+    ['an unset subject', { sessionSubject: () => undefined }, true],
+  ])('when the hook throws after the session ended, with %s', async (_what, options, isBound) => {
+    let token: string | null = TOKEN;
+    const { failureOf, refuse } = device(
+      {
+        ...options,
         tokenProvider: () => Promise.resolve(token),
         onUnauthorized: () => {
           token = null;
           return Promise.reject(new Error('the ended session could not be deleted'));
         },
-      });
-      refuse();
+      },
+      isBound,
+    );
+    refuse();
 
-      await expect(failureOf('/items')).resolves.toMatchObject({ status: UNAUTHORIZED });
-    },
-  );
+    await expect(failureOf('/items')).resolves.toMatchObject({ status: UNAUTHORIZED });
+  });
 
   it('when only the token says that another account signed in', async () => {
     let token = jwt('account-a');
@@ -209,9 +218,10 @@ describe('a 401 stays the answer', () => {
   });
 
   it('when the hook reports another account and the runtime knows no subject', async () => {
-    const { failureOf, refuse } = device({
-      onUnauthorized: rejectWith(new CodedError('account_changed')),
-    });
+    const { failureOf, refuse } = device(
+      { onUnauthorized: rejectWith(new CodedError('account_changed')) },
+      false,
+    );
     refuse();
 
     await expect(failureOf('/items')).resolves.toMatchObject({ status: UNAUTHORIZED });
@@ -306,24 +316,28 @@ describe('a token provider that rejects for the replay', () => {
   );
 
   it.each([
-    ['the session ended', {}, null],
-    ['the session of a set subject ended', { sessionSubject: () => 'profile-a' }, null],
+    ['the session without a subject option ended', {}, null, false],
+    ['the session of a set subject ended', {}, null, true],
     [
       'only the token says that another account signed in',
       { sessionSubject: () => undefined },
       'b',
+      true,
     ],
-  ])('leaves the 401 when %s', async (_what, options, next) => {
+  ])('leaves the 401 when %s', async (_what, options, next, isBound) => {
     const answer = rejectOnce(next === null ? null : jwt(next));
     let isReplay = false;
-    const { failureOf, onUnauthorizedExhausted, refuse, transport } = device({
-      ...options,
-      tokenProvider: () => (isReplay ? answer() : Promise.resolve(jwt('a'))),
-      onUnauthorized: () => {
-        isReplay = true;
-        return 'retry-once';
+    const { failureOf, onUnauthorizedExhausted, refuse, transport } = device(
+      {
+        ...options,
+        tokenProvider: () => (isReplay ? answer() : Promise.resolve(jwt('a'))),
+        onUnauthorized: () => {
+          isReplay = true;
+          return 'retry-once';
+        },
       },
-    });
+      isBound,
+    );
     refuse();
 
     await expect(failureOf('/items')).resolves.toMatchObject({ status: UNAUTHORIZED });

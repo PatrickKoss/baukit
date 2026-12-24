@@ -24,12 +24,17 @@ export interface ErasedProfile {
   readonly account?: TokenAccount | undefined;
 }
 
-/** What `clearSession` of the auth clients takes. */
-export interface ClearSessionOptions {
-  readonly reason?: 'profile_erased';
-  /** Reaches the listeners with the reason `profile_erased`, so they erase this profile only. */
-  readonly erased?: ErasedProfile | undefined;
-}
+/**
+ * What `clearSession` of the auth clients takes. An erasure names the profile, because the client only
+ * knows who is signed in when the call arrives, and that can be the next person.
+ */
+export type ClearSessionOptions =
+  | { readonly reason?: undefined; readonly erased?: undefined }
+  | {
+      readonly reason: 'profile_erased';
+      /** Reaches the listeners with the reason `profile_erased`, so they erase this profile only. */
+      readonly erased: ErasedProfile;
+    };
 
 /**
  * Reads the account of a JWT that the server accepted or refused. Resolves nothing for an opaque

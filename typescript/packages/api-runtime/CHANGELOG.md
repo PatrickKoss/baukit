@@ -4,6 +4,8 @@
 
 ### Changed
 
+- `onProfileErased` and `onUnauthorizedExhausted` need `sessionSubject`. Without it a late 401 of one account ran them after another account signed in, so the hook could end that session and remove its local data. The combination no longer compiles, and `createApiRuntime`, `createApiFetch` and `createApiClient` throw for a caller without types. `ApiRuntimeOptions` is now a union type, so an interface cannot extend it. Write `ApiRuntimeOptions & { ... }`.
+- Breaking: `ClearSessionOptions` is a union that requires `erased` with the reason `profile_erased`. An interface can no longer extend it.
 - Idempotency keys: a rejected send no longer drops the key of its intent. Before, a 4xx for one send took the key away from another send of the same intent whose answer was lost, and the retry could repeat the effect. The store now drops a key only after a commit and when the server refuses the key itself. For that there is a fourth outcome, `key-refused`, which `classifyMutationStatus` and `classifyMutationError` return for the code `idempotency_key_reused`. If your code compares outcomes, add it. A `classifyError` of your own must return it for your code of a reused key.
 - `IdempotencyKeyStore.settle` takes the key of the send as its second argument: `settle(intent, key, outcome)`. A late answer no longer drops the key of a newer intent. `sendIdempotentMutation` passes it for you.
 - A key that is older than `ttlMs` while no send with it is known to have succeeded is no longer replaced in silence. `keyFor` and `sendIdempotentMutation` reject once with the code `idempotency_key_expired`, and the next call starts with a new key. The error comes also when every send was rejected, because a rejected send can hide an earlier try. A server answer with the same code counts as `key-refused`. `isIdempotencyKeyExpired(error)` recognizes both. The write may have happened, so do not repeat it without a look at the server's state or a question to the user. Before, the retry with the new key could apply the effect twice.
@@ -12,6 +14,7 @@
 
 ### Added
 
+- `onOtherProfileErased` runs when a `profile_erased` answer is not provably about the current profile, for example because another account signed in while the request was open. Before, no hook ran, so the app never heard of it and the local data of the erased profile stayed on the device. The hook gets `subject` and `refusedAccount`, needs `sessionSubject`, and must keep the session.
 - `isIdempotencyKeyExpired` and `IDEMPOTENCY_KEY_EXPIRED_CODE` from `@baukit/api-runtime/idempotency`.
 - With `sessionSubject`, `createApiRuntime` and `createApiFetch` return an `AccountBoundFetch`, which has `accountBound: true`. Code that must never send a request with the token of another account can demand it by type. New types `AccountBoundApiRuntime` and `AccountBoundApiRuntimeOptions`.
 - `OidcError`, `safeAuthErrorMessage` and `OidcErrorCode` from `@baukit/api-runtime/oidc-error` are the one error of the sign-in packages. `@baukit/auth-web` and `@baukit/auth-native` export them under the same names. `instanceof OidcError` compares the shape, so it also accepts the error of another installed copy.

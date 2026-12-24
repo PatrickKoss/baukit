@@ -230,7 +230,8 @@ describe('Clerk native local clearing', () => {
     ['a sign-out', (client: ClerkNativeClient) => client.signOut()],
     [
       'an erasure',
-      (client: ClerkNativeClient) => client.clearSession({ reason: 'profile_erased' as const }),
+      (client: ClerkNativeClient) =>
+        client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } }),
     ],
   ])('drops a token that arrives after %s', async (_name, end) => {
     const { client, hold, answer } = heldToken();
@@ -351,9 +352,13 @@ it('persists WorkOS fresh authentication across erasure, reload, failed exchange
   await client.signIn();
   expect(authorize.mock.calls.at(-1)?.[0].prompt).toBeUndefined();
 
-  await client.clearSession({ reason: 'profile_erased' });
+  await client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } });
   expect(expired).toHaveBeenCalledTimes(1);
-  expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
+  expect(expired).toHaveBeenCalledWith({
+    type: 'session-expired',
+    reason: 'profile_erased',
+    erased: { profileId: 'profile' },
+  });
   expect(client.session()).toBeUndefined();
   expect(values.has('workos-test.session')).toBe(false);
   expect(values.get('workos-test.force-login')).toBe('1');

@@ -12,6 +12,7 @@ import { requiredIdentityPart } from './identity-error.js';
 import { resolveScopedStore } from './identity.js';
 import { PartitionRegistry } from './partition-registry.js';
 import type {
+  AccountErasure,
   ClosableScopedPersistence,
   ErasedProfile,
   ErasedProfileOutcome,
@@ -37,6 +38,7 @@ import {
 } from './signed-out-partitions.js';
 
 export type {
+  AccountErasure,
   ClosableScopedPersistence,
   ErasedProfile,
   FailedErasure,
@@ -177,16 +179,16 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
 
   /**
    * Erases the partitions that `erased.account` owns, also when this process never opened them. With a
-   * `profileId` only that one. It never touches the selected partition, one without a recorded owner,
-   * or one that a newer token confirmed. When it fails, it rejects, the state reports `cleanup: 'failed'`
-   * unless another profile is selected, and the next transition tries again. A failure of an earlier
-   * account is only in `failedErasures`.
+   * `profileId`, the ID passed to `selectSubject`, only that one. Never the selected one: it goes when it
+   * closes if `profileId` names it, else it stays. `AccountErasure` lists the cases. When it fails, it
+   * rejects, the state reports `cleanup: 'failed'` unless another profile is selected, and the next
+   * transition tries again. A failure of an earlier account is only in `failedErasures`.
    */
-  public handleAccountErased(erased: ErasedProfile): Promise<void> {
+  public handleAccountErased(erased: ErasedProfile): Promise<AccountErasure> {
     const revision = this.revision;
     return this.enqueue(async () => {
       try {
-        await this.eraseAccount(erased);
+        return await this.eraseAccount(erased);
       } catch (cause) {
         const { status } = this.lifecycleState;
         const isAnotherSelected = status === 'ready' || status === 'initializing';
@@ -264,7 +266,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     const { countUnsentChanges, erase } = this.options;
     return {
       entries: () => this.registry.entries(),
-      isSelected: (subject) => this.isSelected(subject),
+      isSelected: this.isSelected,
       countUnsentChanges,
       erase: (context) => {
         if (erase === undefined) return Promise.reject(missingEraseHook());
@@ -275,13 +277,13 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     };
   }
 
-  private isSelected(subject: string): boolean {
+  private readonly isSelected = (subject: string): boolean => {
     const state = this.lifecycleState;
     return (
       this.activePartition?.subject === subject ||
       (state.status === 'initializing' && state.subject === subject)
     );
-  }
+  };
 
   private now(): number {
     return this.options.now?.() ?? Date.now();
@@ -389,19 +391,18 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return true;
   }
 
-  private async eraseAccount(refused: ErasedProfile): Promise<void> {
-    if (refused.account === undefined) return;
+  private async eraseAccount(refused: ErasedProfile): Promise<AccountErasure> {
+    if (refused.account === undefined) return 'not-found';
     if (this.options.erase === undefined) throw missingEraseHook();
     this.unfinishedErasures ??= await this.registry.unfinishedErasures();
-    const erased = await this.registry.markAccountErased(refused, (subject) =>
-      this.isSelected(subject),
-    );
+    const { outcome, erased } = await this.registry.markAccountErased(refused, this.isSelected);
     for (const context of erased) this.unfinishedErasures.set(context.subject, context);
     await this.finishErasures();
     for (const { subject } of erased) {
       const failure = this.failures.get(subject);
       if (failure !== undefined) throw failure.error;
     }
+    return outcome;
   }
 
   /** The mark starts first, so the next start finishes what stops here. No deletion depends on it. */
@@ -428,6 +429,9 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     const erase = this.options.erase;
     if (erase === undefined) return;
     this.unfinishedErasures ??= await this.registry.unfinishedErasures();
+    for (const context of await this.registry.markClosed(this.isSelected)) {
+      this.unfinishedErasures.set(context.subject, context);
+    }
     for (const context of [...this.unfinishedErasures.values()]) {
       await ignoreFailure(this.finishErasure(context, erase), 'kept in failedErasures');
     }

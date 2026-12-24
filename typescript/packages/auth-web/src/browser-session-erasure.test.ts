@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { BrowserSessionClient, type ErasedProfile, type SessionExpiredEvent } from './index.js';
 import type { Browser } from './test-support/browser-session.js';
@@ -46,12 +46,25 @@ describe('an erasure that ends the session of other tabs', () => {
     expect(other.hasSession()).toBe(false);
   });
 
-  it.each([undefined, {}])('is a sign-out in other tabs without a name: %j', async (erased) => {
+  it('is a sign-out in other tabs when the refused request knew nobody', async () => {
     const { client, events } = await twoTabs();
 
-    client.clearSession({ reason: 'profile_erased', erased });
+    client.clearSession({ reason: 'profile_erased', erased: {} });
     await Promise.resolve();
 
+    expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
+  });
+
+  it('is a sign-out in other tabs when a caller without types leaves out the name', async () => {
+    const { client, events } = await twoTabs();
+
+    const options = { reason: 'profile_erased' as const };
+    expectTypeOf(options).not.toExtend<Parameters<typeof client.clearSession>[0]>();
+    const untyped: { clearSession(options: object): void } = client;
+    untyped.clearSession(options);
+    await Promise.resolve();
+
+    expect(client.hasSession()).toBe(false);
     expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
   });
 

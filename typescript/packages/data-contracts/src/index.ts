@@ -1,5 +1,6 @@
 export * from './contracts.js';
 export * from './erasure.js';
+export * from './erased-profile-reports.js';
 export * from './export.js';
 export * from './identity.js';
 export * from './registry-stores.js';

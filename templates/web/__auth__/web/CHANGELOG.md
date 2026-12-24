@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- When the server says that an account is erased after that account signed out or the next one signed in, its local data is deleted. Before, it stayed on the device. The current session and its data stay. Copy the new `web/src/erased-profiles.ts` and `web/src/account-erasure.test.tsx`. Take `onOtherProfileErased` from `web/src/authenticated-api.ts` with its test and pass it in `web/src/api.ts`, and pass `otherErasures` to `useSessionPersistence` in `web/src/local-data.ts`. Follow step 66 of the upgrade guide.
+- When another tab reports an erased account just as this tab finishes a sign-in, the data of that account is deleted here too. Pass `client: authClient` to the local data in `web/src/auth-session.ts`, and copy `web/src/account-erasure.test.tsx`.
 - The content of a detail page starts anew when the address opens another record. Before, a form there kept the draft of the last one. `DetailRouteStateView` requires `record`, the id from the address. Copy `web/src/route-state-view.tsx` and its new test, and pass `record` where you use it.
 - WorkOS: the app says why a sign-in ended when the person declined or WorkOS refused it, and offers to start over. Before, it only showed the sign-in button again.
 - The deletion of an account also deletes the record of a suite connection that the account started. A sign-out keeps it. Copy the new `web/src/suite-connection.ts`, call `eraseSuiteConnection(subject)` in the `erase` hook of `web/src/local-data.ts`, and pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`.
@@ -11,6 +13,7 @@
 
 ### Changed
 
+- `clearSession({ reason: 'profile_erased', erased })` requires `erased`, and `deleteProfile` requires `profileId`. An end of the session without a name could leave the data of a deleted profile on the device. Copy `web/src/delete-profile.ts`, its test, `web/src/delete-profile-route.tsx`, and merge `AuthTokenClient` in `web/src/authenticated-api.ts`.
 - "Create account" first asks the provider whether the browser is signed in there. The app says "Opening registration…" until the form opens. `sign-in/port.ts` has the new method `opensRegistration()`, and `settings/copy.ts` the text `openingRegistration` (en, de).
 - `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
 
