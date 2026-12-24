@@ -336,7 +336,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | `migration.env` | `[]` | Raw migration container environment entries. |
 | `migration.existingSecretRefs` | `[]` | Existing Secrets that only the migration Job gets, with the fields of `config.existingSecretRefs`. |
 | `migration.volumes` / `migration.volumeMounts` | `[]` / `[]` | Migration Job pod volumes and matching mounts. |
-| `migration.networkPolicy.additionalEgress` | `[]` | Egress rules selecting migration pods. On an initial Helm install, hook ordering may require namespace-level policy to already admit migration dependencies. |
+| `migration.networkPolicy.additionalEgress` | `[]` | Egress rules selecting migration pods. The policies that select only the migrate Job are hooks: Helm creates them before the Job and deletes them after it. The DNS rule belongs to the release, so in a namespace that denies egress by default the first install needs a DNS policy from the namespace. |
 | `migration.backoffLimit` / `migration.activeDeadlineSeconds` | `2` / `600` | Migration retry and deadline bounds. |
 | `migration.ttlSecondsAfterFinished` | `86400` | Delete a finished migration Job after a day. |
 | `migration.resources.requests.cpu` / `memory` / `ephemeral-storage` | `50m` / `128Mi` / `64Mi` | Requests. |

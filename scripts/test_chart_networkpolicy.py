@@ -10,6 +10,7 @@ CHART = Path(__file__).resolve().parents[1] / "deploy/chart/baukit-app"
 ALL_OPTIONS = CHART / "tests/all-options-values.yaml"
 TRAEFIK_RELEASE = Path(__file__).resolve().parents[1] / "deploy/platform/traefik/helm-release.yaml"
 RELEASE = "netpol-test"
+MIGRATE_JOB_HOOK_WEIGHT = -5
 TRAEFIK_PEER = {
     "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "traefik"}},
     "podSelector": {
@@ -25,14 +26,26 @@ PROMETHEUS_PEER = {
 }
 
 
-def render(*args: str) -> dict[str, dict]:
+def render_policies(*args: str) -> dict[str, dict]:
     result = helm_template("helm", "template", RELEASE, str(CHART), "-f", str(ALL_OPTIONS), *args)
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return {
-        doc["metadata"]["name"].removeprefix("chart-options-"): doc["spec"]
+        doc["metadata"]["name"].removeprefix("chart-options-"): doc
         for doc in yaml.safe_load_all(result.stdout)
         if doc and doc["kind"] == "NetworkPolicy"
+    }
+
+
+def render(*args: str) -> dict[str, dict]:
+    return {name: policy["spec"] for name, policy in render_policies(*args).items()}
+
+
+def hook_of(policy: dict) -> dict[str, str]:
+    return {
+        key.removeprefix("helm.sh/"): value
+        for key, value in policy["metadata"].get("annotations", {}).items()
+        if key.startswith("helm.sh/hook")
     }
 
 
@@ -95,6 +108,20 @@ class NetworkPolicyTest(unittest.TestCase):
             policies["worker-egress"]["egress"][0]["ports"],
             [{"protocol": "TCP", "port": 22}, {"protocol": "TCP", "port": 9418}],
         )
+
+    def test_migrate_egress_exists_before_the_migrate_job_starts(self) -> None:
+        policies = render_policies("--set", "backing.postgres.mode=shared")
+        for name in ("migrate-egress", "migrate-backing-egress"):
+            with self.subTest(policy=name):
+                hook = hook_of(policies[name])
+                self.assertEqual(hook.get("hook"), "pre-install,pre-upgrade")
+                self.assertLess(int(hook["hook-weight"]), MIGRATE_JOB_HOOK_WEIGHT)
+                self.assertEqual(
+                    hook["hook-delete-policy"], "before-hook-creation,hook-succeeded"
+                )
+        for name in ("api-backing-egress", "worker-backing-egress", "seed-egress"):
+            with self.subTest(policy=name):
+                self.assertEqual(hook_of(policies[name]), {})
 
     def test_shared_egress_allows_dns_first(self) -> None:
         egress = render("--set", "networkPolicy.dns.k3sCompatible=false")["egress"]["egress"]

@@ -66,6 +66,13 @@ baukit.dev/process: {{ .process }}
 baukit.dev/process: {{ .process }}
 {{- end }}
 
+{{/* Helm creates the egress policies of the migrate Job before the Job and deletes them after it. */}}
+{{- define "baukit-app.migrateEgressHook" -}}
+helm.sh/hook: pre-install,pre-upgrade
+helm.sh/hook-weight: "-10"
+helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+{{- end -}}
+
 {{/* Deployment selector: process labels plus the baukit.dev/workload label Flagger rewrites to <name>-primary. */}}
 {{- define "baukit-app.workloadSelectorLabels" -}}
 {{ include "baukit-app.processSelectorLabels" . }}

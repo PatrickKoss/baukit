@@ -126,6 +126,10 @@ metadata:
   name: {{ include "baukit-app.fullname" $ }}-{{ $process }}-backing-egress
   labels:
     {{- include "baukit-app.processLabels" (dict "root" $ "process" $process) | nindent 4 }}
+  {{- if eq $process "migrate" }}
+  annotations:
+    {{- include "baukit-app.migrateEgressHook" $ | nindent 4 }}
+  {{- end }}
 spec:
   podSelector:
     matchLabels:
@@ -363,6 +367,8 @@ metadata:
   name: {{ include "baukit-app.fullname" $ }}-migrate-egress
   labels:
     {{- include "baukit-app.processLabels" (dict "root" $ "process" "migrate") | nindent 4 }}
+  annotations:
+    {{- include "baukit-app.migrateEgressHook" $ | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
