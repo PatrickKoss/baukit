@@ -2590,6 +2590,74 @@ ONLY_STEPS = (
 )
 
 
+class PinnedToolTests(unittest.TestCase):
+    PINS = '"npm:corepack" = "0.37.0"\nnode = "26.15.1"\n'
+
+    def gate(self, pins, versions, *extra):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "mise.toml").write_text(f"[tools]\n{pins}")
+            (root / "settings.toml").write_text("")
+            (root / "steps.sh").write_text(
+                "if [ \"$1\" = --list-steps ]; then echo 'a fast - always -'; exit 0; fi\n"
+                'echo "$2" >> ran\n'
+            )
+            programs = root / "programs"
+            programs.mkdir()
+            for tool in ("sh", "git"):
+                (programs / tool).symlink_to(shutil.which(tool))
+            for command, version in versions.items():
+                program = programs / command
+                program.write_text(f"#!/bin/sh\necho {version}\n")
+                program.chmod(0o755)
+            command = [sys.executable, str(SCRIPT), "run", "--script", f"sh {root}/steps.sh"]
+            result = subprocess.run(
+                [*command, "--settings", "settings.toml", "--log-dir", "logs", *extra],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+                env={
+                    "PATH": str(programs),
+                    "XDG_CACHE_HOME": str(root / "cache"),
+                    "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                    "BAUKIT_GATE_CACHE": "off",
+                    "BAUKIT_GATE_ADMISSION": "off",
+                },
+            )
+            return result, (root / "ran").exists()
+
+    def test_another_node_or_corepack_stops_the_gate_before_the_first_step(self):
+        for versions, message in (
+            (
+                {"node": "v26.10.0", "corepack": "0.37.0"},
+                "node is v26.10.0, mise.toml pins 26.15.1",
+            ),
+            ({"node": "v26.15.10", "corepack": "0.37.0"}, "node is v26.15.10, mise.toml pins"),
+            ({"node": "v26.15.1", "corepack": "0.34.0"}, "corepack is 0.34.0, mise.toml pins"),
+            ({"node": "v26.15.1"}, "corepack is missing, mise.toml pins 0.37.0"),
+        ):
+            with self.subTest(message=message):
+                result, ran = self.gate(self.PINS, versions)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertIn("mise install", result.stderr)
+                self.assertFalse(ran)
+
+    def test_the_pinned_tools_and_a_repository_without_pins_run(self):
+        pinned = {"node": "v26.15.1", "corepack": "0.37.0"}
+        for pins, versions in ((self.PINS, pinned), ('rust = "1.100.1"\n', {})):
+            with self.subTest(pins=pins):
+                result, ran = self.gate(pins, versions)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(ran)
+
+    def test_a_plan_needs_no_pinned_tools(self):
+        result, ran = self.gate(self.PINS, {}, "--plan")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(ran)
+
+
 class OnlyTests(unittest.TestCase):
     SETTINGS = textwrap.dedent("""\
         [quality]

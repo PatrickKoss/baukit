@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-- `baukit new` with a web or mobile app writes a `mise.toml` that pins Node 26.14.0 and corepack 0.37.0, and its workflows install the same Node as the web image. Before, `mise.toml` pinned neither, the workflows used Node 26.10.0 and the image 26.14.0.
+- `baukit new` with a web or mobile app writes a `mise.toml` that pins Node 26.15.1 and corepack 0.37.0, and its workflows and web image use the same Node. Before, `mise.toml` pinned neither, the workflows used Node 26.10.0 and the image 26.14.0.
+- A cache folder that git ignores, such as `.ruff_cache`, no longer gets from the templates of the checkout into the program. Before, `baukit new` failed with `is not UTF-8`.
 - `baukit check` reports a migration that lets a login other than the owner change `_sqlx_migrations`, `baukit_audit_entries`, `baukit_audit_heads` or `consent_records`. The audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
 - `[quality] affected_replaces` lists globs of `[quality.affected]` that replace the wider ones instead of adding to them, and `[quality.cache] image_inputs` lists files that a `step_images` of the product reads or that a copied, untracked folder is made from. `baukit new` writes `affected_replaces` for a strict product with a mobile app. `baukit doctor` fails for a glob that `[quality.affected]` lacks.
 - `baukit generate dockerfile`: two checkouts that share a Cargo target cache no longer get each other's program. Cargo compares only file times, and `COPY` keeps them. The build now gives every file that differs from the last build in the cache a new time. The cache id ends in `-cargo-target` instead of `-target`.

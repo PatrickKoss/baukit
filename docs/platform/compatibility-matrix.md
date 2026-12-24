@@ -13,7 +13,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 |---|---|---|
 | Baukit | 0.51.4 | Crates, packages, templates and the chart release together at this version |
 | Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.1 from `mise.toml` |
-| Node | 26.10.0 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
+| Node | 26.15.1 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
 | Corepack | 0.37.0 | installed through mise locally and npm in CI; Node 26 does not bundle it |
 | Java | Temurin 25.0.4.1+1 | `mise.toml`, every Android CI job and the TLA+ models job pin the same build as `25.0.4+101.0.LTS`, the Adoptium API version. Generated builds and Expo conformance builds grant native access to Android's Prefab tool. |
 | Swift | 6.4.0 | pinned via `mise.toml`; compiler version checked on Linux |

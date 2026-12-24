@@ -1,7 +1,8 @@
 """Every file a Rust build reads is a cache input of each step that builds it.
 
 The gate cache trusts [quality.affected] in scripts/ci-gate.toml. This test finds build inputs
-mechanically (include_str!/include_bytes!/include_dir! targets and Cargo path dependencies),
+mechanically (include_str!/include_bytes!/include_dir! targets, the directories that cli/build.rs
+embeds, and Cargo path dependencies),
 maps each package to the steps that run its manifest, and fails when an input would not
 invalidate one of those steps.
 """
@@ -28,6 +29,8 @@ RUST_TOKEN = re.compile(
     """,
     re.S | re.X,
 )
+EMBEDDED_TABLE = re.compile(r"^const EMBEDDED_DIRS\b.*?^\];", re.M | re.S)
+EMBEDDED_ENTRY = re.compile(r'\(\s*"\w+",\s*"([^"]+)",?\s*\)')
 MANIFEST_FLAG = re.compile(r"--manifest-path\s+(\S*Cargo\.toml)")
 STEP_FUNCTION = re.compile(r"^step_(\w+)\(\)\s*\{\n(.*?)^\}", re.M | re.S)
 ONE_LINE_STEP = re.compile(r"^step_(\w+)\(\)\s*\{(.*)\}\s*$", re.M)
@@ -130,7 +133,7 @@ def tracked() -> list[str]:
 
 
 def built_in_place(path: str) -> bool:
-    # templates/ are rendered into products first; the CLI include_dir!s them whole.
+    # templates/ are rendered into products first; the CLI embeds them whole.
     return not path.startswith("templates/")
 
 
@@ -252,6 +255,12 @@ def include_targets(packages: Packages, source: str) -> Iterable[str]:
         else:
             target = PurePosixPath(source).parent / literal
         yield normalize(target)
+
+
+def embedded_directories(build_script: str) -> list[str]:
+    """The directories that a build script embeds through its EMBEDDED_DIRS table."""
+    table = EMBEDDED_TABLE.search(build_script)
+    return EMBEDDED_ENTRY.findall(table[0]) if table else []
 
 
 def generator_source(generator: dict) -> str:
@@ -416,10 +425,22 @@ class BuildInputTests(unittest.TestCase):
             for target in include_targets(self.packages, source):
                 for path in self.packages.files_of(target) or [target]:
                     inputs[path] = inputs.get(path, True) and is_test_only(package, source)
+        build_script = REPOSITORY / package / "build.rs"
+        if build_script.is_file():
+            for directory in embedded_directories(build_script.read_text()):
+                inputs.update({path: False for path in self.packages.files_of(directory)})
         for pattern in EXTRA_INPUTS.get(package, []):
             regex = self.glob(pattern)
             inputs.update({path: False for path in self.packages.files if regex.fullmatch(path)})
         return inputs
+
+    def test_embedded_directories_hold_tracked_files(self):
+        directories = embedded_directories((REPOSITORY / "cli/build.rs").read_text())
+        self.assertIn("templates/common", directories)
+        self.assertIn("deploy/platform/lint/ci-policies/bundle", directories)
+        for directory in directories:
+            with self.subTest(directory=directory):
+                self.assertTrue(self.packages.files_of(directory))
 
     def test_include_targets_exist(self):
         sources = (path for path in self.packages.files if path.endswith(".rs"))

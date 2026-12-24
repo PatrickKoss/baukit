@@ -9,9 +9,10 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use include_dir::{Dir, include_dir};
+use include_dir::Dir;
 use tempfile::TempDir;
 
+use crate::embedded::MODELS;
 use crate::tools::{Fetch, TLA2TOOLS, ToolPin, host_platform, install};
 
 pub(super) const CHECK_SCRIPT: &str = "check.sh";
@@ -21,7 +22,6 @@ const SPEC_EXTENSIONS: [&str; 3] = ["tla", "cfg", "project"];
 /// Directories under `models/` that hold no model.
 const NOT_MODELS: [&str; 2] = ["lib", "smoke"];
 
-static MODELS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../models");
 const TRACE_CONVERTER: &str = include_str!("../../../scripts/trace_to_tla.py");
 
 /// Where the TLC jar comes from: `fetch` downloads it into `<tools>/bin/tla2tools`.

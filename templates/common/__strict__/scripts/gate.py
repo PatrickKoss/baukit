@@ -81,6 +81,7 @@ from gate_locks import (
 from gate_main_branch import MainState, check_main
 from gate_processes import LockBusyError, end_process_trees, never
 from gate_remote import (
+    MISE_FILE,
     NO_HOST_EXIT,
     REMOTE_DIRECTORY,
     SWITCH_PREFER,
@@ -90,6 +91,7 @@ from gate_remote import (
     Remote,
     SlotReturns,
     claimed_hosts,
+    local_pins_error,
     open_remote,
     remote_error,
     remote_switch_error,
@@ -2668,7 +2670,7 @@ def plan_or_host_exit(
     names = [item.step.name for item in planned]
     problem = disk_error(settings, names, Path.cwd(), environment)
     if problem is None and names:
-        problem = sccache_server_error(environment)
+        problem = local_pins_error(MISE_FILE, environment) or sccache_server_error(environment)
     if problem:
         print(problem, file=sys.stderr)
         return 2

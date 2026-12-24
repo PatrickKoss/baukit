@@ -1,12 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
-use include_dir::{Dir, DirEntry, include_dir};
+use include_dir::{Dir, DirEntry};
 
 use super::render::RenderedFiles;
-use crate::Components;
-
-static AGENT_SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../agent-skills/skills");
+use crate::{Components, embedded::AGENT_SKILLS};
 
 /// Skills every generated product receives.
 const PRODUCT_SKILLS: &[&str] = &[

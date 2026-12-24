@@ -34,8 +34,11 @@ Rust, the linters, the scanners and cosign, and for a web or mobile app also Nod
 `#[ignore]` tests and the gate runs them. Then:
 
 ```sh
-sh scripts/quality-gate.sh
+mise exec -- sh scripts/quality-gate.sh
 ```
+
+The gate exits with status 2 before the first step when `node` or `corepack` is not the version in
+`mise.toml`. `--plan`, `--step` and a product without these pins skip that check.
 
 For the migration guard and the OpenAPI comparison, set `BAUKIT_BASE_REVISION` to the pull
 request base. Without it the gate uses the merge base with `origin/main`, then `HEAD^`, then the

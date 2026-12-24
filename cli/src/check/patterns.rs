@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, path::Path, process::Command};
 
 use anyhow::{Context, Result, bail, ensure};
-use include_dir::{Dir, include_dir};
 use serde::Deserialize;
 
 use super::{
@@ -11,6 +10,7 @@ use super::{
     suppressions::{missing_reason, scan_tree},
     walk,
 };
+use crate::embedded::AST_GREP_RULES;
 
 mod adapter_crates;
 mod global_tables;
@@ -23,7 +23,6 @@ const SCANNED_EXTENSIONS: [&str; 5] = ["rs", "ts", "tsx", "mts", "cts"];
 const FILES_PER_SCAN: usize = 400;
 /// The general pattern rules; the `ob-` rules belong to `baukit check operability`.
 const PATTERN_RULE_IDS: &str = "^(rust|ts)-";
-static RULES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../lint/ast-grep");
 
 pub struct Patterns;
 
@@ -90,7 +89,7 @@ pub(super) fn ast_grep_matches_in(
 ) -> Result<Vec<Match>> {
     ensure_version()?;
     let rules = tempfile::tempdir().context("failed to create a temp dir for ast-grep rules")?;
-    RULES
+    AST_GREP_RULES
         .extract(rules.path())
         .context("failed to write the embedded ast-grep rules")?;
     let scan_config = ScanConfig {
@@ -242,7 +241,7 @@ mod tests {
     #[test]
     fn a_rust_rule_that_skips_tests_skips_every_name_of_a_test_file() -> Result<()> {
         let mut skipping = 0;
-        for file in RULES.get_dir("rules").context("no rules")?.files() {
+        for file in AST_GREP_RULES.get_dir("rules").context("no rules")?.files() {
             let rule = file.contents_utf8().context("not UTF-8")?;
             if !rule.contains("- \"**/tests.rs\"") {
                 continue;

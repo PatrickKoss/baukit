@@ -5,16 +5,12 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use include_dir::{Dir, include_dir};
 use regex::Regex;
 use serde_json::Value;
 
 use super::report::Mode;
+use crate::embedded::{BUNDLE_POLICIES, CLUSTER_POLICIES};
 
-static CLUSTER_POLICIES: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/../deploy/platform/kyverno-policies/policies");
-static BUNDLE_POLICIES: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/../deploy/platform/lint/ci-policies/bundle");
 const TENANT_COMPONENT: &str =
     include_str!("../../../deploy/platform/components/tenant/kustomization.yaml");
 /// Policies that read cluster state no render carries: the registry allowlist ConfigMap and

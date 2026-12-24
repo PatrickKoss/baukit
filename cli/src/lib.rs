@@ -26,6 +26,7 @@ mod doctor_screens;
 mod doctor_tests;
 mod doctor_walk;
 mod doctor_web_api;
+mod embedded;
 pub mod evidence;
 mod gate_remote;
 mod gate_settings;
@@ -68,16 +69,12 @@ pub use manifest::{
 pub use openapi_client::generate_openapi_client;
 pub use release_age::release_age_excludes;
 
-use include_dir::{Dir, include_dir};
+use embedded::{
+    BACKEND_TEMPLATE, COMMON_TEMPLATE, MCP_REMOTE_TEMPLATE, MOBILE_TEMPLATE, PLATFORM_TEMPLATE,
+    WEB_TEMPLATE, WORKER_TEMPLATE,
+};
 
-static BACKEND_TEMPLATE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../templates/backend");
-static COMMON_TEMPLATE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../templates/common");
-static MOBILE_TEMPLATE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../templates/mobile");
-static MCP_REMOTE_TEMPLATE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../templates/mcp-remote");
-static WEB_TEMPLATE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../templates/web");
-static PLATFORM_TEMPLATE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../templates/platform");
 const STRICT_GATE_TEMPLATE: &str = "__strict__/scripts/quality-gate.sh";
-static WORKER_TEMPLATE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../templates/worker");
 const REMOTE_MCP_CLIENT_SCOPES: &str = include_str!("../resources/remote-mcp-client-scopes.json");
 
 pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_ascii();

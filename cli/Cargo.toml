@@ -73,6 +73,9 @@ sha2 = "0.11.0"
 tempfile = "3.27.0"
 toml = "1.1.6"
 
+[build-dependencies]
+ignore = "0.4.25"
+
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["filters", "json", "yaml"] }
 similar = "3.2.1"
