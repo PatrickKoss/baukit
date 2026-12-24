@@ -15,7 +15,7 @@ export const ACCOUNT_A = { ...TOKEN, subject: 'account-a' };
 export const ACCOUNT_B = { ...TOKEN, subject: 'account-b' };
 
 type Listener = Parameters<SessionExpiryClient['subscribeSessionExpired']>[0];
-interface Persistence {
+export interface Persistence {
   readonly close: () => Promise<void>;
 }
 
@@ -46,7 +46,7 @@ export function waitUntil(check: () => void): Promise<void> {
   return waitFor(check, { interval: POLL_MS });
 }
 
-function createLifecycle(): LifecycleSetup {
+export function createLifecycle(): LifecycleSetup {
   const close = vi.fn(() => Promise.resolve());
   const erase = vi.fn((_partition: unknown) => Promise.resolve());
   const lifecycle = new ScopedPersistenceLifecycle({

@@ -96,8 +96,8 @@ describe('useSessionPersistence', () => {
     });
   });
 
-  it('keeps the open profile of a tab when another profile was erased', async () => {
-    const { result, rerender, erase } = setUp('profile-b', ACCOUNT_B);
+  it('closes the open profile of a tab and keeps its data when another profile was erased', async () => {
+    const { result, rerender, erase, close } = setUp('profile-b', ACCOUNT_B);
     await waitUntil(() => {
       expect(result.current.state.status).toBe('ready');
     });
@@ -108,6 +108,7 @@ describe('useSessionPersistence', () => {
     await waitUntil(() => {
       expect(result.current.state.status).toBe('signed-out');
     });
+    expect(close).toHaveBeenCalledOnce();
     expect(erase).not.toHaveBeenCalled();
   });
 

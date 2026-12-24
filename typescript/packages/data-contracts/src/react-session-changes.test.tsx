@@ -101,3 +101,74 @@ describe('an end that erases nothing', () => {
     expect(erase).not.toHaveBeenCalled();
   });
 });
+
+it.each(KEEPING_REASONS)(
+  'keeps the data when the rendered end %s names a profile',
+  async (reason) => {
+    const { rerender, erase, close, lifecycle } = await opened(A);
+
+    rerender({
+      ...NOBODY,
+      sessionExpiredReason: reason,
+      erased: { profileId: 'profile-a', account: ACCOUNT_A },
+    });
+    await waitUntil(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+    await lifecycle.listSignedOutPartitions();
+
+    expect(erase).not.toHaveBeenCalled();
+  },
+);
+
+it('erases the open profile at once when the event names only its ID', async () => {
+  const { client, end } = sessionExpiryClient();
+  const { result, erase } = await opened({ ...A, client });
+
+  act(() => {
+    end({ reason: 'profile_erased', erased: { profileId: 'profile-a' } });
+  });
+
+  expect(result.current.state).toMatchObject({ reason: 'profile-erased', cleanup: 'pending' });
+  await waitUntil(() => {
+    expect(result.current.state).toMatchObject({ cleanup: 'complete' });
+  });
+  expect(erase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ subject: 'profile-a' }));
+});
+
+it('keeps the new profile of an account whose earlier profile was erased', async () => {
+  const { client, end } = sessionExpiryClient();
+  const { result, rerender, erase, lifecycle } = await opened({ ...A, client });
+  act(() => {
+    end({ reason: 'profile_erased', erased: { account: ACCOUNT_A } });
+    rerender({ ...NOBODY, client });
+  });
+  await waitUntil(() => {
+    expect(erase).toHaveBeenCalledOnce();
+  });
+
+  rerender({ ...A, profileId: 'profile-new', client });
+  await waitUntil(() => {
+    expect(result.current.state).toMatchObject({ partition: { subject: 'profile-new' } });
+  });
+  rerender({ ...NOBODY, client });
+
+  await expect(lifecycle.listSignedOutPartitions()).resolves.toMatchObject([
+    { subject: 'profile-new' },
+  ]);
+  expect(erase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ subject: 'profile-a' }));
+});
+
+it.each([
+  ['refresh_rejected', undefined],
+  ['profile_erased', undefined],
+  ['profile_erased', { account: ACCOUNT_A }],
+] as const)(
+  'starts signed out when %s ended a session with no known profile, naming %o',
+  async (sessionExpiredReason, erased) => {
+    const { result, lifecycle } = renderSession({ ...NOBODY, sessionExpiredReason, erased });
+    await act(() => lifecycle.listSignedOutPartitions());
+
+    expect(result.current.state).toEqual({ status: 'signed-out' });
+  },
+);
