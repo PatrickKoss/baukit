@@ -3,6 +3,7 @@
 # Ends every session on the databases of the shared postgres-cluster and waits until each is gone. PgBouncer keeps the
 # server connections of clients that left for 10 minutes, and PostgreSQL refuses DROP DATABASE until then. Run it when
 # no client is left. The superuser runs in a namespace of its own, since Falco reports an exec into postgres.
+# A run that a signal ends leaves its objects behind, and the next one removes them first.
 set -euo pipefail
 
 [[ $# -gt 0 ]] || { printf 'usage: %s DATABASE...\n' "${0##*/}" >&2; exit 2; }
@@ -13,6 +14,7 @@ role=e2e_end_${1#e2e_}
 name=${role//_/-}
 databases=$(printf ",'%s'" "$@")
 job_seconds=120
+connect_seconds=90
 
 remove() {
   kubectl delete namespace "$name" --ignore-not-found --wait=true --timeout=3m &&
@@ -20,21 +22,14 @@ remove() {
     kubectl -n postgres delete secret "$name" --ignore-not-found
 }
 
-finish() {
-  local status=$?
-  trap - EXIT
-  remove || status=1
-  exit "$status"
-}
-
 login_secret() {
   kubectl create secret generic "$name" --type=kubernetes.io/basic-auth --from-literal=username="$role" \
     --from-literal=password="$password" --dry-run=client -o yaml
 }
 
-remove
-trap finish EXIT
-image=$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')
+end_sessions() (
+  set -e
+  image=$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')
 password=$(openssl rand -hex 18)
 login_secret | kubectl -n postgres apply -f -
 kubectl apply -f - <<YAML
@@ -113,11 +108,16 @@ spec:
       containers:
         - name: psql
           image: $image
-          command: [psql, -X, -v, ON_ERROR_STOP=1, -c]
+          command: [bash, -euc]
           args:
-            - >-
-              SELECT datname, usename, application_name, pg_terminate_backend(pid, 10000) AS ended
-              FROM pg_stat_activity WHERE datname IN (${databases#,})
+            # k3s refuses a new pod's connections until its network policy controller has seen the pod.
+            - |
+              until refused=\$(psql -XtAq -c 'SELECT 1' 2>&1); do
+                ((SECONDS < $connect_seconds)) || { printf '%s\n' "\$refused" >&2; exit 1; }
+                sleep 1
+              done
+              exec psql -X -v ON_ERROR_STOP=1 -c "SELECT datname, usename, application_name,
+                pg_terminate_backend(pid, 10000) AS ended FROM pg_stat_activity WHERE datname IN (${databases#,})"
           env:
             - {name: PGHOST, value: postgres-cluster-rw.postgres}
             - {name: PGDATABASE, value: postgres}
@@ -144,3 +144,11 @@ until ended=$(kubectl -n "$name" get job end-sessions -o jsonpath='{.status.cond
 done
 kubectl -n "$name" logs job/end-sessions || true
 [[ " $ended " == *' Complete '* ]] || { kubectl -n "$name" describe job,pod >&2; exit 1; }
+)
+
+remove
+set +e
+end_sessions
+status=$?
+remove || status=1
+exit "$status"
