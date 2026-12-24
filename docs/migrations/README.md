@@ -391,6 +391,9 @@ After the bump, run the steps that release branches often miss before you start 
     - Run the cases of `@baukit/suite-client/conformance` against your authorize and linked page. The package README
       describes the adapter.
     - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
+    - `cleanup` of the suite links now revokes an unused link and enqueues `suite.links.revoke`, so the other product
+      ends its side too. Before, it deleted the link. A `SuiteLinkStore` of your own that deletes unused links must do
+      the same.
     - Generate your OpenAPI document and its client again. `POST /suite/authorizations` has a new optional field and
       a 409 answer.
 39. Web and mobile apps with sign-in: `@baukit/auth-web` and `@baukit/auth-native` export the same `OidcError`, so
