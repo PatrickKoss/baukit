@@ -133,5 +133,27 @@ class WorkflowStepTests(WorkerStepCases, unittest.TestCase):
         return "set -e\ncd mobile\n" + step.group(1)
 
 
+class StoppedBuildTest(unittest.TestCase):
+    def test_a_stopped_build_leaves_no_folder_behind(self):
+        for name, status in (("HUP", 129), ("INT", 130), ("TERM", 143)):
+            with self.subTest(signal=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "temporary").mkdir()
+                (root / "mobile").mkdir()
+                script = root / BUILD_SCRIPT.name
+                script.write_text(rendered(BUILD_SCRIPT.read_text()))
+                run_process(["git", "init", "--quiet"], cwd=root, check=True)
+                result = run_process(
+                    ["sh", str(script), "sh", "-c", f"kill -{name} $PPID"],
+                    cwd=root,
+                    env={"PATH": os.environ["PATH"], "TMPDIR": str(root / "temporary")},
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(list((root / "temporary").iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()
