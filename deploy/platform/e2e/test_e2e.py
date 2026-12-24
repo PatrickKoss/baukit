@@ -1320,7 +1320,7 @@ class SpeedupBehaviorTests(unittest.TestCase):
 
     def test_local_registry_is_cluster_scoped_and_deleted_on_cleanup(self):
         body = (
-            "free_port() { echo 39123; }\n"
+            "free_ports() { echo 39123; }\n"
             'k3d() { printf "k3d %s\\n" "$*" >>"$CALLS"; }\n'
             "curl() { return 0; }\n"
             "docker() { return 1; }\n"
