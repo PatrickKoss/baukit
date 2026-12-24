@@ -14,6 +14,7 @@ mod postgres_failure_log;
 mod postgres_lease;
 mod postgres_lease_checks;
 mod postgres_lease_renewal;
+mod postgres_lock_order;
 mod postgres_panicking_job;
 mod postgres_pgbouncer;
 mod postgres_protocol_events;

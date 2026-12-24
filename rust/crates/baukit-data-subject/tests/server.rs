@@ -3,6 +3,7 @@
 
 use crate::fixture;
 
+mod expired_attempts;
 mod exports;
 mod identity;
 mod lent_transaction;

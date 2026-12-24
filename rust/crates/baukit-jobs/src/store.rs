@@ -876,7 +876,7 @@ async fn request_cancellation_by_key_prefix_on(
     let statuses: Vec<String> = sqlx::query_scalar(concat!(
         "UPDATE job_outbox SET ",
         cancellation_assignments!(),
-        " WHERE job_type = $2 AND left(idempotency_key, char_length($3)) = $3 AND status IN ('pending', 'running') RETURNING status"
+        " WHERE id = ANY(ARRAY(SELECT id FROM job_outbox WHERE job_type = $2 AND left(idempotency_key, char_length($3)) = $3 AND status IN ('pending', 'running') ORDER BY id FOR UPDATE)) RETURNING status"
     ))
     .bind(now.to_sqlx())
     .bind(job_type)
