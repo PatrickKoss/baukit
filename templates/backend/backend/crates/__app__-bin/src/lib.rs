@@ -116,11 +116,7 @@ impl Validate for ProductConfig {
         }
         if self.mcp.enabled
             && self.auth.provider == AuthProvider::Clerk
-            && self
-                .mcp
-                .oauth_client_id
-                .as_deref()
-                .is_none_or(|id| id.trim().is_empty())
+            && self.mcp.oauth_client_ids.is_empty()
             && self
                 .mcp
                 .required_scopes
@@ -128,8 +124,8 @@ impl Validate for ProductConfig {
                 .all(|scope| scope.trim().is_empty())
         {
             errors.push(ValidationError::new(
-                "mcp.oauth_client_id",
-                "Clerk MCP requires a dedicated OAuth client ID or required_scopes for dynamically registered clients",
+                "mcp.oauth_client_ids",
+                "Clerk MCP requires dedicated OAuth client IDs or required_scopes for dynamically registered clients",
             ));
         }
         if self.mcp.enabled

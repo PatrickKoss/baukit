@@ -15,8 +15,12 @@ pub struct McpConfig {
     pub enabled: bool,
     pub resource_url: String,
     pub issuer: String,
-    pub oauth_client_id: Option<String>,
-    /// Scopes every token must grant when Clerk clients register dynamically.
+    /// Clerk OAuth clients whose tokens are accepted. Each must be dedicated to this resource,
+    /// because Clerk tokens are not checked against an audience. Empty accepts every client whose
+    /// token grants all of `required_scopes`.
+    pub oauth_client_ids: Vec<String>,
+    /// Scopes every token must grant when Clerk clients register dynamically. The verifier does
+    /// not check them when `oauth_client_ids` has an entry.
     pub required_scopes: Vec<String>,
     /// Optional key-fetch URL, including an internal HTTP endpoint.
     /// Token issuer checks and public discovery still use `issuer`.
@@ -41,7 +45,7 @@ impl Default for McpConfig {
             enabled: false,
             resource_url: String::new(),
             issuer: String::new(),
-            oauth_client_id: None,
+            oauth_client_ids: Vec::new(),
             required_scopes: Vec::new(),
             jwks_uri: None,
             introspection_client_id: None,
@@ -62,8 +66,8 @@ impl McpConfig {
     ///
     /// [`McpConfigError::Invalid`] naming the first rejected field: a resource URL, issuer or
     /// allowed origin that is not HTTPS (or loopback HTTP) without credentials, query or
-    /// fragment, a resource path other than `/mcp`, an invalid JWKS URL, an empty or
-    /// non-exact allowed host, an origin with a path, or a zero body limit.
+    /// fragment, a resource path other than `/mcp`, an invalid JWKS URL, a blank
+    /// OAuth client ID, an empty or non-exact allowed host, an origin with a path, or a zero body limit.
     /// [`McpConfigError::Quota`] when `requests_per_minute` or `user_requests_per_minute` is not
     /// a valid quota.
     pub fn validate(&self) -> Result<(), McpConfigError> {
@@ -85,6 +89,11 @@ impl McpConfig {
                     "JWKS URL requires HTTP or HTTPS without credentials, query, or fragment",
                 ));
             }
+        }
+        if self.oauth_client_ids.iter().any(|id| id.trim().is_empty()) {
+            return Err(McpConfigError::Invalid(
+                "oauth_client_ids must not contain a blank entry",
+            ));
         }
         if self.allowed_hosts.is_empty() {
             return Err(McpConfigError::Invalid("allowed_hosts must not be empty"));
@@ -288,6 +297,23 @@ mod tests {
             valid().metadata(vec!["items:read".into()]).scopes_supported,
             ["items:read"]
         );
+    }
+
+    #[test]
+    fn oauth_clients_are_a_list_without_blank_entries() {
+        let error =
+            serde_json::from_value::<McpConfig>(serde_json::json!({"oauth_client_id": "client_a"}))
+                .expect_err("the key for a single client must fail");
+        assert!(error.to_string().contains("`oauth_client_id`"));
+
+        let mut config = valid();
+        config.oauth_client_ids = vec!["client_a".into(), "client_b".into()];
+        assert!(config.validate().is_ok());
+        for blank in ["", " "] {
+            config.oauth_client_ids = vec!["client_a".into(), blank.into()];
+            let error = config.validate().expect_err("blank client ID");
+            assert!(error.to_string().contains("oauth_client_ids"), "{error}");
+        }
     }
 
     #[test]

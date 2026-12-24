@@ -20,10 +20,10 @@ pub(crate) fn validate_clerk_authorized_party(
 
 pub(crate) fn validate_client_id(
     client_id: Option<&Value>,
-    expected: Option<&str>,
+    allowed: Option<&BTreeSet<String>>,
 ) -> Result<(), VerificationError> {
-    match (client_id, expected) {
-        (Some(Value::String(value)), Some(expected)) if value == expected => Ok(()),
+    match (client_id, allowed) {
+        (Some(Value::String(value)), Some(allowed)) if allowed.contains(value) => Ok(()),
         (Some(Value::String(value)), None) if !value.is_empty() => Ok(()),
         (Some(Value::String(_)) | None | Some(Value::Null), _) => {
             Err(VerificationError::WrongClientId)

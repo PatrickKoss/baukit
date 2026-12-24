@@ -38,6 +38,8 @@ enum Profile {
     IdToken,
 }
 
+const CLIENTS: [&str; 2] = ["cli", "assistant"];
+
 const PROFILES: [Profile; 10] = [
     Profile::Oidc,
     Profile::OidcTyped,
@@ -71,8 +73,10 @@ fn config(profile: Profile) -> OidcConfig {
         Profile::Clerk { allow_missing } => {
             OidcConfig::fuzz_clerk(ISSUER, &["https://app"], allow_missing).expect("clerk")
         }
-        Profile::ClientBound => OidcConfig::fuzz_client_bound(ISSUER, "cli").expect("client bound"),
-        Profile::ClerkOAuth => OidcConfig::fuzz_clerk_oauth(ISSUER, "cli").expect("Clerk OAuth"),
+        Profile::ClientBound => {
+            OidcConfig::fuzz_client_bound(ISSUER, &CLIENTS).expect("client bound")
+        }
+        Profile::ClerkOAuth => OidcConfig::fuzz_clerk_oauth(ISSUER, &CLIENTS).expect("Clerk OAuth"),
         Profile::ScopeBound => {
             OidcConfig::fuzz_scope_bound(ISSUER, &["read"]).expect("scope bound")
         }
@@ -143,6 +147,7 @@ fn case(input: &mut Unstructured<'_>) -> ArbitraryResult<Case> {
         json!("api"),
         json!("web"),
         json!("cli"),
+        json!("assistant"),
         json!("https://app"),
         json!("other"),
         json!(""),
@@ -257,9 +262,9 @@ fn is_string(value: Option<&Value>, expected: &str) -> bool {
     value.and_then(Value::as_str) == Some(expected)
 }
 
-fn client_id_rule(value: Option<&Value>, expected: Option<&str>) -> Outcome {
-    match (value, expected) {
-        (Some(Value::String(id)), Some(expected)) if id == expected => Ok(()),
+fn client_id_rule(value: Option<&Value>, allowed: Option<&[&str]>) -> Outcome {
+    match (value, allowed) {
+        (Some(Value::String(id)), Some(allowed)) if allowed.contains(&id.as_str()) => Ok(()),
         (Some(Value::String(id)), None) if !id.is_empty() => Ok(()),
         (Some(Value::String(_) | Value::Null) | None, _) => Err("WrongClientId"),
         (Some(_), _) => Err("InvalidPrincipalContext"),
@@ -338,7 +343,7 @@ fn profile_rule(profile: Profile, claims: &Map<String, Value>, typ: Option<&str>
             Some(_) => Err("InvalidPrincipalContext"),
         },
         Profile::ClientBound | Profile::ClerkOAuth => {
-            client_id_rule(claims.get("client_id"), Some("cli"))
+            client_id_rule(claims.get("client_id"), Some(&CLIENTS))
         }
         Profile::ScopeBound => {
             client_id_rule(claims.get("client_id"), None)?;

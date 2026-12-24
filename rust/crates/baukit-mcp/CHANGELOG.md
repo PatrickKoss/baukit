@@ -7,6 +7,10 @@
 - `McpServices::with_tool_labels` names tools and their arguments for people, in every language of the product. `tools/list` and `service_schema` carry the names in `_meta["baukit/labels"]`. A tool without a label is sent as before.
 - `McpConfigError::ToolLabel` names the tool, the field and the language of a refused label. A `match` on `McpConfigError` without a wildcard arm needs this new arm.
 
+### Changed
+
+- **Breaking:** `McpConfig::oauth_client_ids`, a list, replaces `oauth_client_id`. The old key fails the load, in the file and in the environment. `McpConfig::validate` refuses a blank entry.
+
 ## [0.51.4] - 2026-12-23
 
 ### Changed

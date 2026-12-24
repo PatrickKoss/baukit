@@ -782,6 +782,35 @@ After the bump, run the steps that release branches often miss before you start 
        The owner of the connection does not see these.
 62. Strict, with `slots` in `gate-hosts.toml`: copy `scripts/gate.py`, `scripts/gate_remote.py`,
     `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. The gate frees a host's slot once no step needs it.
+63. Products with MCP: `mcp.oauth_client_ids`, a list, replaces `mcp.oauth_client_id`. Find the old key with
+    `git grep -niE 'oauth_client_id\b'`. It stops the start, in a file and as an environment variable. Only products
+    with Clerk set it. The code below changes in every product with MCP.
+
+    ```toml
+    # before
+    [mcp]
+    oauth_client_id = "client_a"
+    # after
+    [mcp]
+    oauth_client_ids = ["client_a"]
+    ```
+
+    - In the environment, `<PREFIX>__MCP__OAUTH_CLIENT_ID: client_a` becomes
+      `<PREFIX>__MCP__OAUTH_CLIENT_IDS: '["client_a"]'`. The chart's `config.overrides` leaves the prefix out. Change
+      the variable in the same rollout as the image, because the new image refuses the old name and the old image
+      refuses the new one.
+    - In `backend/crates/<app>-bin/src/config.rs` add `.environment_collection("mcp.oauth_client_ids")` next to
+      `mcp.allowed_origins`. Without it the variable fails the load.
+    - In `lib.rs` of that crate the check for Clerk reads `self.mcp.oauth_client_ids.is_empty()`. In `identity.rs` copy
+      the Clerk branch of `mcp_verifier`. Choose `ClerkMcpVerifier` only when the list is empty, and don't filter blank
+      entries out first. Otherwise a blank entry opens the endpoint to every client that carries the required scopes.
+    - Copy the changes of `backend/tests/config_loader.rs` and `backend/tests/provider_config.rs`, and accept the
+      renamed key in the snapshot of the effective settings.
+    - Own code that calls `ClerkOAuthVerifier::new` or `from_jwks_uri` passes a list: `["client_a"]` instead of
+      `"client_a"`.
+    - Before you list a second client, check that it is dedicated to this MCP resource. Clerk's OAuth tokens are not
+      checked against an audience, so a client that serves several products must not be listed. Grant each client only
+      the scopes it needs. See [Clerk](../guide/mcp.md#clerk).
 64. Mobile apps with sign-in: a new session no longer keeps the reason why the last one ended. Before, an app that showed
     "Your session expired" could get a session without its own sign-in button, for example from the QA link. It then
     waited on an empty page until a restart.
