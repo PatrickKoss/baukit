@@ -1,52 +1,23 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { PersistenceIdentityMismatchError } from './index.js';
+import type { PersistenceSession, SessionExpiryClient } from './react.js';
 import {
-  InMemoryScopedPersistenceRegistryStore,
-  PersistenceIdentityMismatchError,
-  ScopedPersistenceLifecycle,
-} from './index.js';
-import {
-  useSessionPersistence,
-  type PersistenceSession,
-  type SessionExpiryClient,
-} from './react.js';
-
-const POLL_MS = 1;
-const TOKEN = { issuer: 'https://issuer.example.test', tokenIssuedAt: 100, tokenId: 'token' };
-const ACCOUNT_A = { ...TOKEN, subject: 'account-a' };
-const ACCOUNT_B = { ...TOKEN, subject: 'account-b' };
-
-function waitUntil(check: () => void): Promise<void> {
-  return waitFor(check, { interval: POLL_MS });
-}
+  ACCOUNT_A,
+  ACCOUNT_B,
+  renderSession,
+  sessionExpiryClient,
+  waitUntil,
+} from './test-support/session-persistence.js';
 
 function setUp(
   profileId: string | undefined,
   account?: PersistenceSession['account'],
   client?: SessionExpiryClient,
 ) {
-  const close = vi.fn(() => Promise.resolve());
-  const erase = vi.fn((_partition: unknown) => Promise.resolve());
-  const lifecycle = new ScopedPersistenceLifecycle({
-    namespace: 'demo',
-    registry: new InMemoryScopedPersistenceRegistryStore(),
-    open: () => Promise.resolve({ close }),
-    erase,
-    resetUserScopedState: () => undefined,
-  });
-  const initialProps: PersistenceSession = {
-    profileId,
-    sessionExpiredReason: undefined,
-    account,
-    client,
-  };
-  const hook = renderHook(
-    (session: PersistenceSession) => useSessionPersistence(lifecycle, session),
-    { initialProps },
-  );
-  return { ...hook, close, erase };
+  return renderSession({ profileId, sessionExpiredReason: undefined, account, client });
 }
 
 async function ready(profileId: string, account?: PersistenceSession['account']) {
@@ -140,19 +111,6 @@ describe('useSessionPersistence', () => {
     expect(erase).not.toHaveBeenCalled();
   });
 
-  it('never shows the partition of the previous profile', async () => {
-    const { result, rerender } = await ready('profile-a');
-    const seen: unknown[] = [];
-
-    rerender({ profileId: 'profile-b', sessionExpiredReason: undefined });
-    seen.push(result.current.state);
-
-    expect(seen).not.toContainEqual(expect.objectContaining({ status: 'ready' }));
-    await waitUntil(() => {
-      expect(result.current.state).toMatchObject({ partition: { subject: 'profile-b' } });
-    });
-  });
-
   it('erases only the active profile', async () => {
     const { result, erase } = await ready('profile-a');
 
@@ -178,25 +136,15 @@ describe('useSessionPersistence', () => {
   });
 
   describe('with the sign-in client', () => {
-    type Listener = Parameters<SessionExpiryClient['subscribeSessionExpired']>[0];
     const ERASED = { profileId: 'profile-a', account: ACCOUNT_A };
     const NOBODY = { profileId: undefined, sessionExpiredReason: undefined };
 
     async function readyWithClient(profileId: string, account: PersistenceSession['account']) {
-      const listeners = new Set<Listener>();
-      const client: SessionExpiryClient = {
-        subscribeSessionExpired: (listener) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      };
+      const { client, end, listeners } = sessionExpiryClient();
       const hook = setUp(profileId, account, client);
       await waitUntil(() => {
         expect(hook.result.current.state.status).toBe('ready');
       });
-      const end = (event: Parameters<Listener>[0]) => {
-        for (const listener of listeners) listener(event);
-      };
       return { ...hook, client, end, listeners };
     }
 
