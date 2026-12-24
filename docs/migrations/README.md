@@ -1123,6 +1123,11 @@ After the bump, run the steps that release branches often miss before you start 
       app is removed or the person clears its data.
     - When local data does not open or cannot be deleted, the app now sends a crash report, `Local data is blocked.`, with
       the names and codes of the errors. It has no profile ID and no database name.
+84. Mobile apps with a web build: `react-native-web` ignores `accessibilityState`, so a screen reader in the browser did
+    not hear which choice in the settings is active. Copy `mobile/src/settings/choice-group.tsx`. In components of your
+    own, replace `accessibilityState={{ checked }}` with `aria-checked={checked}`, and `expanded` with `aria-expanded`.
+    React Native turns both into the same state on Android and iOS. Do not turn `selected` into `aria-selected` on a
+    button, link or menu item, where ARIA does not allow it. Add `aria-current` there on the web.
 
 
 ## Upgrading to 0.51.4

@@ -7090,7 +7090,7 @@ export function presetColor(id: string, mode: 'light' | 'dark'): string {
   return typeof color === 'string' ? color : color[mode];
 }
 
-=== 3326 mobile/src/settings/choice-group.tsx
+=== 3259 mobile/src/settings/choice-group.tsx
 import type { ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -7136,11 +7136,10 @@ export function ChoiceGroup<T extends string>({
       >
         {choices.map((choice) => {
           const checked = choice.value === selected;
-          const accessibilityState = { checked };
           return (
             <Pressable
               accessibilityRole="radio"
-              accessibilityState={accessibilityState}
+              aria-checked={checked}
               key={choice.value}
               onPress={() => {
                 saving.run(choice.value);

@@ -53,7 +53,7 @@ export function SectionPicker<Route extends string>({
           : {})}
         accessibilityRole="button"
         accessibilityLabel={`${item.label}, ${active?.label ?? ''}`}
-        accessibilityState={{ expanded: open }}
+        aria-expanded={open}
         onPress={() => {
           setOpen(true);
         }}

@@ -13,6 +13,7 @@
 - The open entry of the native tabs keeps `fontWeight`, 400 by default, when a font family is set without `activeFontWeight`. Android no longer shows Roboto there for a family with a single file.
 - New: `lineHeightStyle(lineHeight)` in `@baukit/navigation/native` gives any text of an app the same rule as the labels below.
 - On Android with an enlarged font size, the labels of the rail, the menus and the section picker use the line height of their font instead of `lineHeight`. Android 14 and newer enlarge the letters more than a small `lineHeight`, which cut the lower part of g, j and p. At the normal font size, on iOS and on the web nothing changes.
+- In a web build with `react-native-web`, the navigation of `@baukit/navigation/native` tells a screen reader which sections, menus and section pickers are open, with `aria-expanded`. A button for the open section, or for a profile menu with the open page, has `aria-current="true"`. Before, `react-native-web` dropped both states. Links and menu entries keep `aria-current="page"`, and Android and iOS announce the same as before.
 
 ## 0.51.4
 

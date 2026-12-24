@@ -110,6 +110,9 @@ export function webLink(
     ? { href, 'aria-current': active ? ('page' as const) : undefined }
     : {};
 }
+function webCurrent(active: boolean): { 'aria-current'?: 'true' } {
+  return Platform.OS === 'web' && active ? { 'aria-current': 'true' } : {};
+}
 export function follow<Route extends string>(
   href: Route,
   event: GestureResponderEvent,
@@ -214,7 +217,6 @@ export function Target(props: TargetProps): ReactNode {
   const ancestor = props.ancestor ?? false;
   const bar = props.bar ?? false;
   const collapsed = props.collapsed ?? false;
-  const expanded = props.expanded;
   return (
     <FocusablePressable
       theme={theme}
@@ -222,11 +224,12 @@ export function Target(props: TargetProps): ReactNode {
       selected={selected && !ancestor}
       {...{ dataSet: { active: activeMarker(selected, ancestor) } }}
       {...roving}
-      {...(href === undefined ? {} : webLink(href, selected))}
+      {...(href === undefined ? webCurrent(selected) : webLink(href, selected))}
       {...webTargetProps(label, props)}
       accessibilityLabel={subtitle === undefined ? label : `${label}, ${subtitle}`}
       accessibilityRole={href === undefined ? 'button' : 'link'}
-      accessibilityState={{ selected, ...(expanded === undefined ? {} : { expanded }) }}
+      accessibilityState={{ selected }}
+      aria-expanded={props.expanded}
       ref={(node) => {
         roving?.ref(node);
         if (triggerRef !== undefined) triggerRef.current = node;
