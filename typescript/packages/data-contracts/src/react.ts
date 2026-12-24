@@ -127,12 +127,14 @@ export function useSessionPersistence<TPersistence extends ClosableScopedPersist
     accounts.current = { account, erased };
   }, [account, erased, profileId]);
 
-  const erasedByAccount = useRef<ErasedProfile | undefined>(undefined);
+  const erasedByAccount = useRef<readonly ErasedProfile[]>([]);
   useEffect(
     () =>
       client?.subscribeSessionExpired(({ reason, erased: named }) => {
         if (reason !== 'profile_erased' || named === undefined) return;
-        if (named.profileId === undefined) erasedByAccount.current = named;
+        if (named.profileId === undefined) {
+          erasedByAccount.current = [...erasedByAccount.current, named];
+        }
         void ignoreFailure(
           eraseNamedProfile(lifecycle, named, lastProfileId.current),
           'the lifecycle state shows the failure',
@@ -148,12 +150,13 @@ export function useSessionPersistence<TPersistence extends ClosableScopedPersist
       'the lifecycle state shows the failure',
     );
     const missed = erasedByAccount.current;
-    erasedByAccount.current = undefined;
-    if (missed === undefined || sessionExpiredReason !== undefined) return;
-    void ignoreFailure(
-      lifecycle.handleAccountErased(missed),
-      'the lifecycle state shows the failure',
-    );
+    erasedByAccount.current = [];
+    for (const named of missed) {
+      void ignoreFailure(
+        lifecycle.handleAccountErased(named),
+        'failedErasures lists it, and the next transition tries again',
+      );
+    }
   }, [lifecycle, selectedProfileId, sessionExpiredReason]);
 
   useEffect(
