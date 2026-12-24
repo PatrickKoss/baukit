@@ -68,6 +68,7 @@
 {% endif %}{% if context.backend and context.auth_enabled %}- New test `backend/tests/composed/foreign_item.rs`: an item of another account answers like an unused ID. Copy it and add it to `backend/tests/composed/mod.rs`.
 {% endif %}{% if context.worker %}- The job key of a created item hashes the owner and the item ID, so each owner of an ID gets its own job. Copy `created_job_key` in `backend/crates/<app>-postgres/src/lib.rs`.
 {% endif %}{% if context.web %}- `web/README.md` names `scripts/serve-dist.mjs` as the server of `pnpm test:e2e`. If you test with a server of your own, send `Cache-Control: public, max-age=31536000, immutable` for `/assets/`. Without it WebKit asks for every script again each time a page is reopened.
+{% endif %}{% if context.mobile %}- A release build of `mobile/scripts/qa/build-android.sh` always bundles the JavaScript again. Before, the APK kept the old bundle when only files in `node_modules` had changed, for example with a local Baukit path. Copy the script and `mobile/scripts/qa/test_android.py`.
 {% endif %}
 
 ## [0.51.4] - 2026-12-23

@@ -478,6 +478,28 @@ touch "$apk"
             ],
         )
 
+    def test_a_release_build_never_reuses_the_bundle_of_an_earlier_build(self) -> None:
+        self.fake_build_tools()
+        self.environment["BAUKIT_QA_APK_VARIANT"] = "release"
+        self.executable(
+            self.root / "mobile/android/gradlew",
+            r"""
+app="$(dirname "$0")/app/build"
+bundle="$app/generated/assets/react/release/index.android.bundle"
+[[ -f "$bundle" ]] || { mkdir -p "$(dirname "$bundle")"; cp "$PACKAGE" "$bundle"; }
+mkdir -p "$app/outputs/apk/release"
+cp "$bundle" "$app/outputs/apk/release/app-release.apk"
+""",
+        )
+        package = self.root / "mobile/node_modules/library/dist/index.js"
+        package.parent.mkdir(parents=True)
+        self.environment["PACKAGE"] = str(package)
+        apk = self.root / "mobile/android/app/build/outputs/apk/release/app-release.apk"
+        for text in ("first", "second"):
+            package.write_text(text)
+            self.run_script("build-android.sh")
+            self.assertEqual(apk.read_text(), text)
+
     def test_builds_isolate_the_metro_cache_per_public_environment(self) -> None:
         self.fake_build_tools()
         self.executable(
