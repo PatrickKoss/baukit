@@ -1121,6 +1121,10 @@ After the bump, run the steps that release branches often miss before you start 
       too. `deleteProfile` looked for the record under the account of the sign-in provider, but it has the ID of the
       profile. Now `erasePartition` in `local-data.ts` deletes it. A record that an earlier deletion left stays until the
       app is removed or the person clears its data.
+    - If your app keeps preferences in the partition or already deletes them in the `erase` of its lifecycle, do not add a
+      second delete. Then list the keys that your own code writes to AsyncStorage, SecureStore, localStorage and files.
+      `erase` must delete every key of a person. A key without an owner, such as a draft, shows its content to the next
+      person on the device, so put the profile ID in it or delete it at sign-out too.
     - When local data does not open or cannot be deleted, the app now sends a crash report, `Local data is blocked.`, with
       the names and codes of the errors. It has no profile ID and no database name.
 84. Mobile apps with a web build: `react-native-web` ignores `accessibilityState`, so a screen reader in the browser did

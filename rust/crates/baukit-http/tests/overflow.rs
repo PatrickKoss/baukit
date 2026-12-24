@@ -34,7 +34,7 @@ async fn an_overflow_answers_500_and_the_next_request_is_served() -> Result<(), 
     }
     let output = Command::new(std::env::current_exe()?)
         .env(CHILD_PROCESS, "1")
-        .args(["--exact", TEST, "--nocapture"])
+        .args(["--exact", TEST, "--quiet", "--nocapture"])
         .output()?;
     let stdout = String::from_utf8(output.stdout)?;
     let stderr = String::from_utf8(output.stderr)?;
