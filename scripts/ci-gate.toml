@@ -351,6 +351,7 @@ migrations = 30
 "rust/crates/baukit-suite/**" = ["models", "model-traces"]
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
 "rust/crates/baukit-credential-vault/**" = ["models", "model-traces"]
+"rust/crates/baukit-integrations/**" = ["models", "model-traces"]
 "rust/crates/baukit-push/src/**" = ["models", "model-traces"]
 "rust/crates/baukit-push/tests/**" = ["model-traces"]
 "rust/crates/baukit-trace/tests/**" = ["model-traces"]

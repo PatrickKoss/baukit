@@ -168,7 +168,10 @@ class Sandbox:
         text = (ROOT / name).read_text()
         for expression, value in values.items():
             text = text.replace(f"{{{{ {expression} }}}}", value)
-        program(self.root / target, re.sub(r"\{%.*?%\}", "", text))
+        text = re.sub(r"\{%.*?%\}", "", text)
+        if unfilled := sorted(set(re.findall(r"\{\{ .*? \}\}", text))):
+            raise AssertionError(f"{name} has placeholders without a value: {', '.join(unfilled)}")
+        program(self.root / target, text)
 
     def left(self) -> list[str]:
         """What the script did not remove, once the processes it stopped had time to end."""

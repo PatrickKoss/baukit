@@ -6,7 +6,7 @@ import { writeOrCheckFlow } from './generated-flow.mjs';
 const ROUTE_TYPES = new URL('../.expo/types/router.d.ts', import.meta.url);
 const FLOW = new URL('../.maestro/screens.yaml', import.meta.url);
 const SKIPPED = new URL('../.maestro/screens-skip.txt', import.meta.url);
-const EXPO_SITEMAP = '/_sitemap';
+const PAGES_WITHOUT_ADDRESS = new Set(['/_sitemap', '/+not-found']);
 const SIGNED_OUT_GROUP = '/(auth)';
 
 /** Reads the paths that redirect instead of rendering a screen, one per line, `#` for comments. */
@@ -26,7 +26,7 @@ export function staticScreens(types, skipped = new Set()) {
   const signedOutByPath = new Map();
   for (const [, pathname] of inputs.matchAll(/pathname: (`[^;]*`)[;,]/g)) {
     const path = /`([^`]*)`$/.exec(pathname)[1];
-    if (path === EXPO_SITEMAP || path.includes('[') || skipped.has(path)) continue;
+    if (PAGES_WITHOUT_ADDRESS.has(path) || path.includes('[') || skipped.has(path)) continue;
     const signedOut = pathname.includes(SIGNED_OUT_GROUP);
     signedOutByPath.set(path, signedOut && (signedOutByPath.get(path) ?? true));
   }
