@@ -10,7 +10,7 @@ const script = new URL('./playwright-image.sh', import.meta.url);
 
 async function checkout(
   t,
-  { version = '1.66.0', securityOptions = '["name=seccomp"]', cpus = 16 } = {},
+  { version = '1.66.1', securityOptions = '["name=seccomp"]', cpus = 16 } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'baukit-playwright-image-'));
   t.after(() => rm(root, { recursive: true }));
@@ -68,7 +68,7 @@ test('runs the Playwright CLI in the pinned image without a network', async (t) 
   const { stdout } = run(['test', '--grep', 'two words'], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
   const args = await dockerArguments();
   const image = args.findIndex((arg) =>
-    arg.startsWith('mcr.microsoft.com/playwright:v1.66.0-noble@sha256:'),
+    arg.startsWith('mcr.microsoft.com/playwright:v1.66.1-noble@sha256:'),
   );
   assert.deepEqual(args.slice(-3), ['test', '--grep', 'two words']);
   assert.deepEqual(JSON.parse(stdout), ['test', '--grep', 'two words']);

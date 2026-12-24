@@ -1232,6 +1232,11 @@ After the bump, run the steps that release branches often miss before you start 
     own, replace `accessibilityState={{ checked }}` with `aria-checked={checked}`, and `expanded` with `aria-expanded`.
     React Native turns both into the same state on Android and iOS. Do not turn `selected` into `aria-selected` on a
     button, link or menu item, where ARIA does not allow it. Add `aria-current` there on the web.
+85. Web apps: set `@playwright/test` in `web/package.json` to 1.66.1 in the same commit as the new
+    `web/scripts/playwright-image.sh`, and run `corepack pnpm install`. The script refuses an image whose version differs
+    from the installed package. Chromium moves from 160 to 161 and WebKit to a newer build of 27.2, so compare your
+    screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
+    your own to the same version.
 
 
 ## Upgrading to 0.51.4
