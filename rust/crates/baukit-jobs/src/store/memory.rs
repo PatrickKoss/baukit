@@ -241,7 +241,7 @@ impl MemoryJobStore {
                     .get_or_insert_with(|| EXPIRED_FINAL_ATTEMPT_ERROR.to_owned());
                 row.failure_reason = Some(JobFailureReason::AttemptsExhausted);
                 touch(row, now);
-                log_if_failed(row);
+                log_failed(row, EXPIRED_FINAL_ATTEMPT_ERROR);
             }
         }
     }
@@ -454,15 +454,18 @@ fn new_row(job: NewJob) -> Job {
 
 /// Writes the log line of a job that ended as failed outside [`JobStore::record_failure`].
 fn log_if_failed(row: &Job) {
-    if row.status != JobStatus::Failed {
-        return;
+    if row.status == JobStatus::Failed {
+        log_failed(row, row.last_error.as_deref().unwrap_or_default());
     }
+}
+
+fn log_failed(row: &Job, error: &str) {
     FailedAttempt {
         job_id: row.id,
         job_kind: &row.job_type,
         attempt: i64::from(row.attempts),
         max_attempts: i64::from(row.max_attempts),
-        last_error: row.last_error.as_deref().unwrap_or_default(),
+        error,
     }
     .log_final();
 }

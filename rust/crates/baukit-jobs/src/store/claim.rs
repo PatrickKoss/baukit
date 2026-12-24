@@ -40,7 +40,7 @@ const RECLAIM_CANCELLED_SQL: &str = concat!(
 const FAIL_EXPIRED_FINAL_SQL: &str = concat!(
     "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'lease_expired'), failure_reason = 'attempts_exhausted', updated_at = GREATEST($1, created_at)",
     unlocked_expired!("attempts >= max_attempts AND cancel_requested_at IS NULL"),
-    ended_job_columns!()
+    ended_job_columns!("'lease_expired'")
 );
 
 /// Oldest claimable row of the handler's types. With a key limit (`$2`), rows

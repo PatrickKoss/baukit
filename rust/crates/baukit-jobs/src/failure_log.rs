@@ -18,7 +18,7 @@ pub(crate) struct FailedAttempt<'a> {
     pub(crate) attempt: i64,
     pub(crate) max_attempts: i64,
     /// Written to the log only when it is a code.
-    pub(crate) last_error: &'a str,
+    pub(crate) error: &'a str,
 }
 
 impl FailedAttempt<'_> {
@@ -28,7 +28,7 @@ impl FailedAttempt<'_> {
             job_kind = self.job_kind,
             job_attempt = self.attempt,
             job_max_attempts = self.max_attempts,
-            error_code = error_code(self.last_error),
+            error_code = error_code(self.error),
             "job failed"
         );
     }
@@ -39,7 +39,7 @@ impl FailedAttempt<'_> {
             job_kind = self.job_kind,
             job_attempt = self.attempt,
             job_max_attempts = self.max_attempts,
-            error_code = error_code(self.last_error),
+            error_code = error_code(self.error),
             retry_in_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
             "job attempt failed, the job runs again"
         );

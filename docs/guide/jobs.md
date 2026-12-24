@@ -176,9 +176,11 @@ The runner has codes of its own:
 |---|---|
 | `job_timed_out` | The attempt took longer than `WorkerConfig::job_timeout`. |
 | `panicked` | The handler panicked. |
-| `lease_expired` | The worker of the last attempt died or lost the database. The next claim writes the line. |
+| `lease_expired` | The worker of the last attempt died or lost the database. The next claim writes the line, with this code also when `last_error` holds another text. |
 | `deferral_limit_reached` | The job used up its free deferrals, and this one cost an attempt. |
 | `deferral_out_of_range` | The delay of a deferral ends past the last timestamp. |
+
+A lease that expires while attempts are left writes no `job failed` line. The next claim runs the job again.
 
 A database trigger can fail a job that is being cancelled. When the cancellation ran in a transaction of
 the caller, as with `request_cancellation_by_key_in_transaction`, no line appears, because the store does

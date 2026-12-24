@@ -5,12 +5,18 @@ use uuid::Uuid;
 
 use crate::{StoreError, failure_log::FailedAttempt};
 
-/// [`super::trace::lease_state_columns`] and what the log line of a failed job needs.
+/// [`super::trace::lease_state_columns`] and what the log line of a failed job needs. `$cause` is
+/// the SQL expression of the error to log.
 macro_rules! ended_job_columns {
     () => {
+        $crate::store::failures::ended_job_columns!("last_error")
+    };
+    ($cause:literal) => {
         concat!(
             $crate::store::trace::lease_state_columns!(),
-            ", job_type, max_attempts, last_error"
+            ", job_type, max_attempts, ",
+            $cause,
+            " AS failure_cause"
         )
     };
 }
@@ -23,7 +29,7 @@ pub(super) struct FailedJob {
     job_type: String,
     attempts: i32,
     max_attempts: i32,
-    last_error: Option<String>,
+    cause: Option<String>,
 }
 
 impl FailedJob {
@@ -38,7 +44,7 @@ impl FailedJob {
             job_type: row.try_get("job_type")?,
             attempts: row.try_get("attempts")?,
             max_attempts: row.try_get("max_attempts")?,
-            last_error: row.try_get("last_error")?,
+            cause: row.try_get("failure_cause")?,
         }))
     }
 
@@ -55,7 +61,7 @@ impl FailedJob {
             job_kind: &self.job_type,
             attempt: i64::from(self.attempts),
             max_attempts: i64::from(self.max_attempts),
-            last_error: self.last_error.as_deref().unwrap_or_default(),
+            error: self.cause.as_deref().unwrap_or_default(),
         }
         .log_final();
     }

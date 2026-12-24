@@ -308,7 +308,7 @@ fn log_failed_attempt(
         job_kind: &job.job_type,
         attempt: i64::from(job.attempts),
         max_attempts: i64::from(job.max_attempts),
-        last_error,
+        error: last_error,
     };
     match disposition {
         Some(FailureDisposition::Retry) => failed.log_retry(delay),
