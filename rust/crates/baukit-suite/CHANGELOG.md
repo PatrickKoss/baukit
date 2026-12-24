@@ -7,6 +7,7 @@
 - `AuthorizationRequest` has the field `automatic`. Set it to `false` in Rust code that builds the struct. In JSON it is optional and means `false`.
 - `EntitlementCache` has the new required methods `stored` and `require_revision`. `retained` has a default that calls `stored`. `store_after` and `store_after_in_context` take `Option<&StoredEntitlement>` in place of `Option<&EntitlementSnapshot>`.
 - `AccountPlan::evict_organization` takes the revision of the event.
+- `EntitlementEventHandler` answers a `seat.changed` event for another product with 422 and does not pass it to the product's handler. Before, the handler had to compare the product itself.
 
 ### Changed
 
@@ -25,6 +26,7 @@
 
 ### Added
 
+- `EventWriteGuard` keeps a product's own `PlatformEventHandler` from writing rows for an erased person. It locks all people of an event at once, skips the erased ones and lets the rest through. A person who comes back gets rows from events after the erasure. The product says with `SubjectAccounts` who has an account.
 - `StoredEntitlement` and `RowVersion` tell a cached row from a later one with the same content. `PostgresEntitlementCache` uses `xmin`, so there is no migration. The database login needs `SELECT` on the whole table `platform_entitlement_cache`.
 - `tests/entitlement_cache_vs_fake.rs` holds `InMemoryEntitlementCache` equal to `PostgresEntitlementCache` on generated command streams.
 - `POST /suite/authorizations` accepts `automatic: true` for an approval the user did not click. It answers 409 `suite_link_account_mismatch` and stores no code when the hint is missing or does not name the signed-in account. A request without the field behaves as before.

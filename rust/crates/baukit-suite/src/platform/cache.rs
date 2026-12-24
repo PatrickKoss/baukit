@@ -840,6 +840,20 @@ impl<C: EntitlementCache> PlatformEventHandler for PreparedEntitlements<C> {
             .await
     }
 }
+impl<C, S, N> EntitlementEventHandler<C, S, N> {
+    fn reject_another_product(&self, event: &PlatformEvent) -> Result<(), PlatformError> {
+        let product = match event.kind() {
+            PlatformEventKind::EntitlementsChanged(changed) => &changed.product,
+            PlatformEventKind::SeatChanged(changed) => &changed.product,
+            _ => return Ok(()),
+        };
+        if *product == self.product_id {
+            Ok(())
+        } else {
+            Err(PlatformError::Invalid)
+        }
+    }
+}
 impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> PlatformEventHandler
     for EntitlementEventHandler<C, S, N>
 {
@@ -855,10 +869,8 @@ impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> Platfor
         event: &PlatformEvent,
         now: jiff::Timestamp,
     ) -> Result<Option<Self::Prepared>, PlatformError> {
+        self.reject_another_product(event)?;
         if let PlatformEventKind::EntitlementsChanged(changed) = event.kind() {
-            if changed.product != self.product_id {
-                return Err(PlatformError::Invalid);
-            }
             let seen = self
                 .cache
                 .stored(&changed.suite_subject, &self.product_id)
@@ -889,6 +901,7 @@ impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> Platfor
         event: &PlatformEvent,
         context: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
+        self.reject_another_product(event)?;
         if matches!(event.kind(), PlatformEventKind::EntitlementsChanged(_)) {
             // A custom inbox that skipped preparation must leave the event retryable.
             return Err(PlatformError::Unavailable);

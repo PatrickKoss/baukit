@@ -1054,6 +1054,12 @@ After the bump, run the steps that release branches often miss before you start 
 75. Web apps with the strict gate: an empty `quality.critical_paths` no longer passes unseen. The gate shows
     `webkit-repeats` as `not tested` and repeats that in its last lines. Copy `scripts/quality-gate.sh`, and list the
     specs of the paths your users need most, such as `critical_paths = ["e2e/tests/checkout.spec.ts"]`.
+76. Backends whose `PlatformEventHandler` stores rows about people, such as seat holders: write those rows through
+    `EventWriteGuard` of `baukit-suite`, as
+    [the receiver guide](../platform/platform-receiver.md#rows-about-people-in-your-own-handler) shows. Before, a late
+    event could store a row of a person who had erased the account. Check your tables for rows that such events left.
+    `EntitlementEventHandler` now rejects `seat.changed` for another product, so you can delete your own comparison of
+    the product.
 77. Mobile apps: copy `mobile/scripts/check-js-bundle.mjs`, its test and `mobile/scripts/qa/build-android.sh`, and add
     `scripts/check-js-bundle.test.mjs` to `test:scripts` in `mobile/package.json`. A debug build for the Android tests
     now stops when Hermes would run a function of the bundle wrongly. If it does, look for a tool of your own that
@@ -1063,6 +1069,16 @@ After the bump, run the steps that release branches often miss before you start 
     `URL`, `URLSearchParams` or `btoa` outside `extract` and custom actions. Then run `make ui-explore` once. It fails
     with fewer than 2.5 steps per second that are not `Waiting`.
     [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) says how to find the cause.
+79. Products with the platform receiver and without auth: a hub erasure and an `entitlements.changed` event that ran at
+    once could leave an entitlement row of the erased person.
+    - Copy `backend/crates/<app>-postgres/src/platform.rs` and the new tests in `backend/tests/platform_integration.rs`.
+      Keep your own deletes in `erase_subject`.
+    - Call `forget_if_erased(subject)` after each `entitlements.current(subject, now)`, and drop the answer when it
+      returns `true`.
+    - If your `PlatformEvents` stores rows about people, call `lock_and_find_erased` before it writes and skip the people
+      that it returns.
+    - When every replica runs the new version, delete the rows that are left:
+      `DELETE FROM platform_entitlement_cache WHERE sha256(convert_to(subject, 'UTF8')) IN (SELECT subject_digest FROM platform_erasures);`
 80. Backends and web apps: run `baukit generate dockerfile`. The Dockerfiles now pin the `docker/dockerfile` frontend by
     digest, so BuildKit asks no registry for it once it has it. Copy the new `scripts/docker-retry.sh` together with
     `scripts/backend-image-smoke.sh`, `scripts/backend-image-smoke.test.py` and `web/scripts/image-smoke.sh`, which

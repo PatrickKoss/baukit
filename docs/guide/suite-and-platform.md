@@ -78,7 +78,7 @@ Set the hub settings in runtime config. All keys start with the app prefix, as `
 
 Partial hub configuration fails validation at startup. In hub mode the API merges `POST /platform/inbound` outside user authentication. The HMAC over the raw body is the authentication. Like every route, it sits inside the rate limiter.
 
-When an `entitlements.changed` event arrives, `EntitlementEventHandler` pulls a fresh snapshot from the hub before it opens the receipt transaction, then stores the snapshot inside it. Every other event goes to your `PlatformEvents` handler, which gets an `EventContext`. Use `context.postgres()` for writes that must commit with the receipt.
+When an `entitlements.changed` event arrives, `EntitlementEventHandler` pulls a fresh snapshot from the hub before it opens the receipt transaction, then stores the snapshot inside it. Every other event goes to your `PlatformEvents` handler, which gets an `EventContext`. Use `context.postgres()` for writes that must commit with the receipt, and `EventWriteGuard` for [rows about people](../platform/platform-receiver.md#rows-about-people-in-your-own-handler). A `seat.changed` event for another product gets 422 and never reaches your handler.
 
 Reads pull from the hub on a cache miss or expiry. A failed pull returns an error. It never falls back to an expired paid grant. The hub does not backfill, so pull current state for active subjects when you first enable the receiver.
 

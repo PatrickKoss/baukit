@@ -277,6 +277,9 @@ consent store and the suite services open fenced writes of their own, so the rul
 them. `try_begin_fenced_write(&pool)` returns `None` instead of waiting, for a cache that can skip
 its write. `lock_and_check_erased(connection, subject)` tells an event handler whether the subject
 was ever erased and holds the subject lock until its transaction ends.
+`lock_and_find_erased(connection, subjects, known_at)` does it for several subjects, locks them in
+one order and tells whether the information is older than the erasure. A handler of hub events uses
+it through `EventWriteGuard` of `baukit-suite`.
 
 The [privacy guide](../../../docs/guide/privacy.md) lists the baukit writes that check the fence and shows a job that does.
 

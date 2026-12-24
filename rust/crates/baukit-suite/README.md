@@ -35,6 +35,11 @@ erasure stores nothing. The suite subject has to be the
 erased subject or one that `ProductErasure::further_subjects` returns. Inside
 `with_write_fence`, the link services and the cache write through the fence. Do not
 call a link service while the request has a fenced write of its own open.
+A product handler that stores rows about people writes them through
+`EventWriteGuard::new(erasures, accounts)`. `lock(context, known_at, subjects)` locks all
+people of the event, and `connection_for(subject)` returns `None` for one who was erased
+and has not come back. The [receiver guide](../../../docs/platform/platform-receiver.md)
+has an example.
 After a change that is not an erasure, use
 `EntitlementCache::require_revision(subject, product_id, revision)`. It keeps an
 expired row at that revision, so an older answer that arrives late is not stored.

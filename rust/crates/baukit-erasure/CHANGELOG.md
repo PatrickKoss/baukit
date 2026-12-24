@@ -15,6 +15,7 @@
 ### Added
 
 - `try_begin_fenced_write_or(fallback)` begins a fenced write like `try_begin_fenced_write`, and uses the fence `fallback` outside `with_write_fence`.
+- `PostgresErasureStore::lock_and_find_erased(connection, subjects, known_at)` locks several subjects in one order and returns an `ErasedSubject` for each one that was ever erased. `outdated` tells whether the information is from before the erasure.
 
 ## [0.51.4] - 2026-12-23
 
