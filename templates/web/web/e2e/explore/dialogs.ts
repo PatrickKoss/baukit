@@ -33,6 +33,14 @@ export function escapeIsExcused(
   return dialogs.some((dialog) => dialog.hasFocus && isExcused(dialog, exceptions));
 }
 
+/**
+ * Chromium closes the open list of a `select` on Escape without a key event for the page, so that
+ * Escape cannot close a dialog. A browser that does not know `:open` reports no open list.
+ */
+export function hasOpenList(document: Document): boolean {
+  return CSS.supports('selector(select:open)') && document.querySelector('select:open') !== null;
+}
+
 /** The listed dialogs that leave a keyboard user without a way to answer. */
 export function dialogsWithoutAnswer(
   dialogs: readonly OpenDialog[],

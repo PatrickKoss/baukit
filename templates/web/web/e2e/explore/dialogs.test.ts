@@ -2,13 +2,14 @@
 
 import { globSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { qaConfig, type QaDialogException } from '../qa.config.ts';
 import {
   dialogsWithoutAnswer,
   escapeIsExcused,
   exceptionProblems,
+  hasOpenList,
   hasUsableButton,
   strictDialogs,
   type OpenDialog,
@@ -51,6 +52,32 @@ describe('escapeIsExcused', () => {
         listed,
       ),
     ).toBe(false);
+  });
+});
+
+describe('hasOpenList', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['an open list', document.createElement('select'), true],
+    ['no open list', null, false],
+  ])('sees %s', (_case, match, expected) => {
+    vi.stubGlobal('CSS', { supports: () => true });
+    vi.spyOn(document, 'querySelector').mockReturnValue(match);
+
+    expect(hasOpenList(document)).toBe(expected);
+  });
+
+  it('reports no open list in a browser that does not know the selector', () => {
+    vi.stubGlobal('CSS', { supports: () => false });
+    vi.spyOn(document, 'querySelector').mockImplementation(() => {
+      throw new SyntaxError('unknown pseudo-class');
+    });
+
+    expect(hasOpenList(document)).toBe(false);
   });
 });
 

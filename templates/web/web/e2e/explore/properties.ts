@@ -19,6 +19,7 @@ import { qaConfig } from '../qa.config.ts';
 import {
   dialogsWithoutAnswer,
   escapeIsExcused,
+  hasOpenList,
   hasUsableButton,
   strictDialogs,
 } from './dialogs.ts';
@@ -80,11 +81,14 @@ const openDialogs = extract(({ document }) =>
       return { testId, name, hasFocus, hasUsableButton: hasUsableButton(dialog) };
     }),
 );
+const listIsOpen = extract(({ document }) => hasOpenList(document));
 const dialogsThatStayOpen = qaConfig.dialogsThatStayOpen ?? [];
 const strictCount = () => strictDialogs(openDialogs.current, dialogsThatStayOpen).length;
 /** How many dialogs the next Escape could close if every one of them follows the rule. */
 const closableCount = () =>
-  escapeIsExcused(openDialogs.current, dialogsThatStayOpen) ? 0 : strictCount();
+  listIsOpen.current || escapeIsExcused(openDialogs.current, dialogsThatStayOpen)
+    ? 0
+    : strictCount();
 const hasDialogWithoutAnswer = () =>
   dialogsWithoutAnswer(openDialogs.current, dialogsThatStayOpen).length > 0;
 const lastAction = extract(({ lastAction: action }) => {

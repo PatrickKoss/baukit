@@ -56,7 +56,7 @@ These properties come with the template:
 | `noRawValues` | a text contains `undefined`, `NaN` or `[object Object]` |
 | `noTranslationKeys` | a text is a key of the translation catalog, such as `status.retry` |
 | `noHorizontalOverflow` | the page is wider than the window |
-| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape, unless `dialogsThatStayOpen` lists it |
+| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape, unless `dialogsThatStayOpen` lists it or Escape closed an open `select` list |
 | `listedDialogsHaveAButton` | a dialog in `dialogsThatStayOpen` shows no enabled button in the tab order for 5 seconds |
 | `everyApiCallHasAStub` | the app calls an API path that `qa.config.ts` does not stub. The output names the method and the path |
 
