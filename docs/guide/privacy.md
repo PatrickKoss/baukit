@@ -165,9 +165,13 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | `baukit_token_renewals` | the row of a renewal stays unless `ProductErasure` calls `erase_owner_renewals`. A renewal that starts during the erasure deletes its row itself, unless the process is killed first |
 | `push_devices`, `push_pending_receipts`, `push_delivery_claims` | a registration or a send that ends after the erasure leaves a row with a device token or a claim |
 | `api_tokens` | a token created by a late request stays in the table |
+| `baukit_idempotency_receipts` | the answer of a write that ends after the erasure stays until its retention ends |
 
 With the key, the late insert fails because the owner is gone. For API tokens you can also call
-`insert_api_token` on the connection of a `begin_fenced_write` transaction.
+`insert_api_token` on the connection of a `begin_fenced_write` transaction. Claim an idempotency key the
+same way. Its receipts have a text owner, so a key to a table with another type needs a generated column. The
+[baukit-http README](../../rust/crates/baukit-http/README.md#keep-receipts-in-postgresql) has the SQL.
+Delete the receipts in `ProductErasure` with `erase_owner_idempotency_receipts`.
 
 `oauth_states` has no owner key, because its `user_id` is text that the product chooses. A row
 that a request starts just before the erasure can outlive it until `expires_at`, 10 minutes by

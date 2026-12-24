@@ -15,6 +15,12 @@ autotests = false
 [lints]
 workspace = true
 
+[features]
+# `PostgresIdempotencyReceipts` over the table in migrations/.
+idempotency-postgres = ["dep:sqlx", "dep:jiff-sqlx", "baukit-core/sqlx-postgres"]
+# `MemoryIdempotencyReceipts`, held equal to PostgreSQL by tests/idempotency_store_vs_fake.rs.
+test-support = []
+
 [dependencies]
 aws-lc-rs.workspace = true
 axum.workspace = true
@@ -28,8 +34,10 @@ opentelemetry.workspace = true
 serde.workspace = true
 serde_html_form.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
+sqlx = { workspace = true, features = ["derive"], optional = true }
 thiserror.workspace = true
 jiff.workspace = true
+jiff-sqlx = { workspace = true, optional = true }
 time = { workspace = true, features = ["parsing"] }
 tokio.workspace = true
 tower.workspace = true
@@ -39,9 +47,10 @@ tracing-opentelemetry.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+baukit-http = { path = ".", features = ["idempotency-postgres", "test-support"] }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 insta.workspace = true
-baukit-test = { path = "../baukit-test", default-features = false }
+baukit-test = { path = "../baukit-test", default-features = false, features = ["sqlx-postgres"] }
 metrics-util.workspace = true
 tempfile.workspace = true
 opentelemetry_sdk.workspace = true

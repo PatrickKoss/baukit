@@ -1,0 +1,10 @@
+{"v":1,"model":"IdempotencyLifecycle","seq":1,"clock":1,"node":"t0","event":"Mint","args":{"key":1,"tab":"t0"},"state":{}}
+{"v":1,"model":"IdempotencyLifecycle","seq":2,"clock":2,"node":"t0","event":"Send","args":{"intent":1,"key":1,"send":1,"tab":"t0"},"state":{}}
+{"v":1,"model":"IdempotencyLifecycle","seq":3,"clock":3,"node":"server","event":"Commit","args":{"send":1},"state":{"receipt":"answer"}}
+{"v":1,"model":"IdempotencyLifecycle","seq":4,"clock":4,"node":"t0","event":"GiveUp","args":{"send":1},"state":{}}
+{"v":1,"model":"IdempotencyLifecycle","seq":5,"clock":5,"node":"t0","event":"Send","args":{"intent":1,"key":1,"send":2,"tab":"t0"},"state":{}}
+{"v":1,"model":"IdempotencyLifecycle","seq":6,"clock":6,"node":"server","event":"Reject","args":{"send":2},"state":{}}
+{"v":1,"model":"IdempotencyLifecycle","seq":7,"clock":7,"node":"t0","event":"Hear","args":{"answer":"rejected","send":2},"state":{"intent":1}}
+{"v":1,"model":"IdempotencyLifecycle","seq":8,"clock":8,"node":"t0","event":"Mint","args":{"key":2,"tab":"t0"},"state":{}}
+{"v":1,"model":"IdempotencyLifecycle","seq":9,"clock":9,"node":"t0","event":"Send","args":{"intent":1,"key":2,"send":3,"tab":"t0"},"state":{}}
+{"v":1,"model":"IdempotencyLifecycle","seq":10,"clock":10,"node":"server","event":"Commit","args":{"send":3},"state":{"receipt":"answer"}}

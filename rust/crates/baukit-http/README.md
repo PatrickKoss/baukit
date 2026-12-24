@@ -366,9 +366,8 @@ outside the `Revision` range converts into a 500 through `RevisionOutOfRange`.
 
 A client that loses the response to a create resends it with the same `Idempotency-Key`, and the
 server replays the stored result instead of creating a second row. `IdempotencyKeyRule` parses the
-header with bounds the route chooses. Storage, the fingerprint, and the replay stay in the product;
-[replay-safe mutations](../../../docs/platform/replay-safe-mutations.md) is the protocol they
-follow.
+header with bounds the route chooses. `IdempotencyReceipts` stores the results.
+[Replay-safe mutations](../../../docs/platform/replay-safe-mutations.md) is the protocol.
 
 ```rust
 use axum::http::{HeaderMap, StatusCode};
@@ -402,9 +401,128 @@ panics on bad bounds, which is a compile error in a `const`; `try_new` returns
 | Repeated header, empty, too short, too long, or a byte outside visible ASCII | 400 | `invalid_idempotency_key` | `reason`, one of the `InvalidIdempotencyKey::reason` values |
 | Same key and scope with a different fingerprint | 409 | `idempotency_key_reused` | none |
 | The first request with the key is still running | 409 | `idempotency_key_in_progress` | none |
+| The first request committed, and its answer is gone | 409 | `idempotency_key_expired` | none |
 
-The product returns `IdempotencyError::Reused` or `InProgress` from its replay lookup. The
-`baukit-test` replay-safe mutation check proves that lookup against real PostgreSQL.
+A product with a replay table of its own returns `IdempotencyError::Reused`, `InProgress` or
+`Expired` from its lookup. The `baukit-test` replay-safe mutation check proves that lookup against
+real PostgreSQL.
+
+### Keep receipts in PostgreSQL
+
+Turn on `idempotency-postgres` and copy `POSTGRES_IDEMPOTENCY_RECEIPTS_MIGRATION_SQL` into a
+migration of the product. The logins of the API and of the maintenance run need `SELECT`, `INSERT`,
+`UPDATE` and `DELETE` on `baukit_idempotency_receipts`. Neither needs to own it.
+
+```rust
+use axum::http::StatusCode;
+use baukit_http::{
+    ApiError, ClaimError, Claimed, IdempotencyKey, IdempotencyReceipts,
+    PostgresIdempotencyReceipts, ReceiptRequest, StoredAnswer,
+};
+use jiff::Timestamp;
+use sqlx::PgPool;
+
+async fn create_note(
+    pool: &PgPool,
+    receipts: &PostgresIdempotencyReceipts,
+    owner: &str,
+    key: &IdempotencyKey<'_>,
+    title: &str,
+) -> Result<StoredAnswer, ApiError> {
+    let request = ReceiptRequest::new(owner, "create_note", key, title.as_bytes());
+    let mut transaction = pool.begin().await.map_err(ApiError::internal)?;
+    let claimed = receipts
+        .claim(&mut *transaction, &request, Timestamp::now())
+        .await
+        .map_err(|error| match error {
+            ClaimError::Refused(refusal) => refusal.into(),
+            ClaimError::Store(error) => ApiError::internal(error),
+        })?;
+    let claim = match claimed {
+        Claimed::Replay(answer) => return Ok(answer),
+        Claimed::Fresh(claim) => claim,
+    };
+    sqlx::query("INSERT INTO notes (owner, title) VALUES ($1, $2)")
+        .bind(owner)
+        .bind(title)
+        .execute(&mut *transaction)
+        .await
+        .map_err(ApiError::internal)?;
+    let answer = StoredAnswer::new(StatusCode::CREATED, br#"{"created":true}"#.to_vec())
+        .map_err(ApiError::internal)?;
+    receipts
+        .finish(&mut *transaction, claim, &answer)
+        .await
+        .map_err(ApiError::internal)?;
+    transaction.commit().await.map_err(ApiError::internal)?;
+    Ok(answer)
+}
+# let _ = create_note;
+```
+
+A real handler passes the target and the normalized body as the last argument of
+`ReceiptRequest::new`, as the protocol describes under "Fingerprint".
+
+- Claim before the statements that take locks, and before every check that can answer with a
+  conflict. The claim runs in a savepoint with its own `lock_timeout`. After a refusal the
+  transaction still works, and later statements keep the `lock_timeout` from before.
+- Return an error after the claim and let the transaction roll back when you reject the request.
+  That removes the receipt, so the next send of the key runs. `StoredAnswer::new` refuses a status
+  outside 2xx.
+- A transaction with a claim that was not finished cannot commit. PostgreSQL answers with 23000.
+- Use `READ COMMITTED`, the default. Under a stricter level a claim that waited for a parallel
+  request ends with the serialization failure 40001, and the caller has to repeat the transaction.
+- Add `idempotency_purges(pool)` to the maintenance run. `baukit check` fails without it.
+
+A receipt answers for 24 hours. Then the purge clears the answer, and the row refuses its key with
+`idempotency_key_expired` for 30 more days. Choose others with `ReceiptRetention`. A client has to
+stop using a key before both are over, because after that the effect runs again.
+
+### Receipts and erasure
+
+An answer can hold personal data. Give the table an entry in `data-inventory.toml`:
+
+```toml
+[tables.baukit_idempotency_receipts]
+purpose = "service"
+retention = "answer 24 hours, row 31 days"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "DELETE FROM baukit_idempotency_receipts WHERE owner = $1" }
+export = { exempt = "copies of answers that the account's own records already hold" }
+
+[tables.baukit_idempotency_receipts.columns]
+owner = { category = "user-id", personal = true }
+operation = { category = "operational", personal = false }
+key_digest = { category = "operational", personal = false }
+fingerprint = { category = "operational", personal = false }
+finished = { category = "operational", personal = false }
+status = { category = "operational", personal = false }
+body = { category = "user-content", personal = true }
+expires_at = { category = "operational", personal = false }
+forget_at = { category = "operational", personal = false }
+```
+
+Call `erase_owner_idempotency_receipts` in the erasure. It does not see a claim that another
+transaction has not committed yet. One of two things stops that claim from leaving a receipt behind:
+
+- Open the transaction of the handler with `baukit_erasure::begin_fenced_write(&pool)` instead of
+  `pool.begin()`. The erasure waits for it, and a write that starts later is refused.
+- Or add a foreign key in the migration of the product. This one fits owners that are uuids:
+
+```sql
+ALTER TABLE baukit_idempotency_receipts
+    ADD COLUMN owner_id uuid GENERATED ALWAYS AS (owner::uuid) STORED
+    REFERENCES owners (id) ON DELETE CASCADE;
+```
+
+With the key, a claim after the erasure fails with 23503.
+
+### Unit tests
+
+`MemoryIdempotencyReceipts` (feature `test-support`) keeps receipts in memory. `begin` opens a
+transaction, and dropping it without `commit` rolls back. It does not wait for a parallel request but
+answers `idempotency_key_in_progress` at once. A service that is generic over `IdempotencyReceipts`
+runs on both. The port and its types need one of the two features.
 
 ## Outbound retries
 

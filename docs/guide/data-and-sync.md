@@ -108,11 +108,11 @@ One push can stamp the same revision on several rows. The pull below handles tha
 
 A client that loses the response to a push sends it again. Give push routes an `Idempotency-Key`
 and store the first result in the same transaction as the effect. `baukit_http::IdempotencyKeyRule`
-parses the header, `baukit_test::check_replay_safe_mutation_conformance` tests the storage path,
-and the [replay-safe mutations contract](../platform/replay-safe-mutations.md) has the protocol.
+parses the header, `baukit_http::PostgresIdempotencyReceipts` stores the result,
+`baukit_test::check_replay_safe_mutation_conformance` tests the storage path, and the [replay-safe mutations contract](../platform/replay-safe-mutations.md) has the protocol.
 `baukit_test::assert_same_key_race` sends one keyed request twice and lets the second commit between the
 lookup and the write of the first.
-The replay table itself is product code.
+A product can keep a replay table of its own that follows the contract.
 
 ### Cap live rows
 
