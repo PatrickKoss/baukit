@@ -237,6 +237,10 @@ These cases show that requests and jobs survive disruptions of the pods and node
   The SQL runs as a superuser that lives for this suite, from a pod in its own namespace, so that the
   suite execs into no pod of `postgres`.
 
+The four suites with a database on the shared `postgres-cluster` drop it when they end. They delete their namespace, and
+then `end-sessions.sh DATABASE...` ends the sessions that PgBouncer still holds. Without that, PostgreSQL refuses to drop
+the database for ten minutes. A cleanup that leaves something behind fails the suite.
+
 ## Continuity records
 
 `tests/postgres-failover` and `tests/backup-restore` measure what a product sets as `[continuity]`

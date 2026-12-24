@@ -208,9 +208,11 @@ spec:
               kubectl -n postgres get databaserole,database -o wide
       finally:
         - script:
-            timeout: 5m
+            timeout: 16m
             content: |
+              set -eu
               kubectl delete namespace e2e-shared-pg --ignore-not-found --wait=true --timeout=3m
+              ../../end-sessions.sh e2e_iso_a e2e_iso_b
               kubectl -n postgres delete database e2e-iso-a e2e-iso-b --ignore-not-found --wait=true --timeout=2m
               kubectl -n postgres delete databaserole e2e-iso-a-owner e2e-iso-b-owner --ignore-not-found --wait=true --timeout=1m
               kubectl -n postgres delete databaserole e2e-iso-a-database e2e-iso-b-database --ignore-not-found --wait=true --timeout=1m
@@ -491,6 +493,7 @@ spec:
         - script:
             timeout: 5m
             content: |
+              set -eu
               kubectl -n e2e-tenant delete scheduledbackup e2e-dedicated-postgres --ignore-not-found
               kubectl -n e2e-tenant delete backup -l cnpg.io/scheduled-backup=e2e-dedicated-postgres --ignore-not-found
               kubectl -n e2e-tenant delete cluster e2e-dedicated-postgres --ignore-not-found --wait=true --timeout=4m

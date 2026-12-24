@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Usage: render.sh cnpg|access|placeholder. Prints a part of the component as a JSON List: the CNPG
 # objects, everything else, or the empty Secret of the app logins. CNPG drops the database and its roles when
-# their objects go. It retries until PgBouncer has closed its idle connections, after 10 minutes, so
-# the suite's first step waits for that on a kept cluster.
+# their objects go.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 case "$1" in

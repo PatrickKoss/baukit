@@ -42,6 +42,7 @@ spec:
       cleanup:
         - script:
             content: |
+              set -eu
               copier=../../deny_copy.py
               for policy in $(python3 "$copier" names); do
                 kubectl delete --ignore-not-found "validatingpolicies.policies.kyverno.io/e2e-deny-$policy"
