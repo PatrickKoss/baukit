@@ -40,7 +40,7 @@ trait with a scripted fake, was the piece a second product would retype. It coul
   `JobError` lives in the product's handler.
 - `baukit-test` ships `FakeConnector` with scripted `FakeConnectorScenario` values and
   `ScriptedCredentialProbeHttp` for probe adapters.
-- Products keep per-provider persistence, token exchange and refresh, provider-specific request
+- Products keep per-provider persistence, the first token exchange, provider-specific request
   and error types, dedupe heuristics and the normalized record type.
 
 Single-connector code uses static dispatch. Only a mixed registry pays for `dyn` dispatch, through
@@ -62,8 +62,8 @@ Single-connector code uses static dispatch. Only a mixed registry pays for `dyn`
 
 A second product writes the provider knowledge and nothing else. It gets the trait, the page shape,
 the error vocabulary, OAuth state storage and a fake that covers rate limiting, revocation and
-attempt exhaustion. Baukit still does not solve token refresh, because refresh depends on the
-credential vault, per-provider expiry and the product's reconnect flow.
+attempt exhaustion. The `token-renewal` feature renews tokens from the credential vault. The request to
+the token endpoint and the reconnect flow stay in the product.
 
 ## History
 
@@ -74,3 +74,4 @@ credential vault, per-provider expiry and the product's reconnect flow.
 - 2026-11-07, commit `187d405c`: added the `oauth-state` feature with PKCE.
 - 2026-11-17, commit `3385d407`: chrono replaced by jiff across baukit crates.
 - 2026-11-27: amended to the current features and the probe port.
+- 2026-12-23: added the `token-renewal` feature. Before, each product refreshed tokens itself.
