@@ -1,3 +1,4 @@
+import { luminanceContrast } from './luminance-contrast.js';
 import type { DesignTokens, ThemeColor } from './schema.js';
 
 export type ThemeName = 'light' | 'dark';
@@ -184,11 +185,7 @@ export function relativeLuminance(color: string): number {
 
 /** WCAG contrast ratio, always between 1 and 21 inclusive. */
 export function contrastRatio(foreground: string, background: string): number {
-  const foregroundLuminance = relativeLuminance(foreground);
-  const backgroundLuminance = relativeLuminance(background);
-  const lighter = Math.max(foregroundLuminance, backgroundLuminance);
-  const darker = Math.min(foregroundLuminance, backgroundLuminance);
-  return (lighter + 0.05) / (darker + 0.05);
+  return luminanceContrast(relativeLuminance(foreground), relativeLuminance(background));
 }
 
 function validateMinimumRatio(minimumRatio: number): void {

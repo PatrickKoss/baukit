@@ -3,8 +3,10 @@ import {
   chooseReadableForeground,
   contrastRatio,
   normalizeHexColor,
+  relativeLuminance,
   type ThemeName,
 } from './contrast.js';
+import { luminanceContrast } from './luminance-contrast.js';
 
 const BLACK = '#000000';
 const WHITE = '#ffffff';
@@ -75,19 +77,20 @@ function accentBackgrounds(fill: string, input: Omit<AccentInput, 'color' | 'mod
   ]);
 }
 
-function lowestRatio(color: string, backgrounds: readonly string[]): number {
-  return Math.min(...backgrounds.map((background) => contrastRatio(color, background)));
+function lowestRatio(color: string, backgroundLuminances: readonly number[]): number {
+  const luminance = relativeLuminance(color);
+  return Math.min(...backgroundLuminances.map((other) => luminanceContrast(luminance, other)));
 }
 
 function nearestReadable(
   fill: string,
   target: string,
-  backgrounds: readonly string[],
+  backgroundLuminances: readonly number[],
   minimumRatio: number,
 ): string | undefined {
   for (let step = 0; step <= BLEND_STEPS; step += 1) {
     const candidate = blendColors(target, fill, step / BLEND_STEPS);
-    if (lowestRatio(candidate, backgrounds) >= minimumRatio) return candidate;
+    if (lowestRatio(candidate, backgroundLuminances) >= minimumRatio) return candidate;
   }
   return undefined;
 }
@@ -95,14 +98,16 @@ function nearestReadable(
 function readableAccent(
   fill: string,
   mode: ThemeName,
-  backgrounds: readonly string[],
+  backgroundLuminances: readonly number[],
   minimumRatio: number,
 ): string {
   const [first, second] = mode === 'light' ? [BLACK, WHITE] : [WHITE, BLACK];
   return (
-    nearestReadable(fill, first, backgrounds, minimumRatio) ??
-    nearestReadable(fill, second, backgrounds, minimumRatio) ??
-    (lowestRatio(first, backgrounds) >= lowestRatio(second, backgrounds) ? first : second)
+    nearestReadable(fill, first, backgroundLuminances, minimumRatio) ??
+    nearestReadable(fill, second, backgroundLuminances, minimumRatio) ??
+    (lowestRatio(first, backgroundLuminances) >= lowestRatio(second, backgroundLuminances)
+      ? first
+      : second)
   );
 }
 
@@ -114,12 +119,12 @@ function readableAccent(
  */
 export function deriveAccentRoles(input: AccentInput): AccentRoles {
   const fill = normalizeHexColor(input.color);
-  const backgrounds = accentBackgrounds(fill, input);
+  const backgroundLuminances = accentBackgrounds(fill, input).map(relativeLuminance);
   return {
     fill,
     onFill: chooseReadableForeground(fill, [WHITE, BLACK], TEXT_RATIO).foreground,
-    text: readableAccent(fill, input.mode, backgrounds, TEXT_RATIO),
-    control: readableAccent(fill, input.mode, backgrounds, CONTROL_RATIO),
+    text: readableAccent(fill, input.mode, backgroundLuminances, TEXT_RATIO),
+    control: readableAccent(fill, input.mode, backgroundLuminances, CONTROL_RATIO),
   };
 }
 
