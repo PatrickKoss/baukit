@@ -1,4 +1,4 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test, type APIResponse, type Response, type Route } from '@playwright/test';
 
 import {
   apiUrl,
@@ -11,8 +11,13 @@ import {
   signInNewUser,
   waitsForRefreshLock,
 } from './session';
+import { tokenPlaces } from './stored-tokens';
 
 const FOREIGN_ORIGIN = 'http://foreign.test';
+
+async function holdsAccessToken(response: APIResponse | Response): Promise<boolean> {
+  return (await response.text()).includes('accessToken');
+}
 
 test('a reload restores the session from the HttpOnly cookie and storage holds no token', async ({
   context,
@@ -28,11 +33,48 @@ test('a reload restores the session from the HttpOnly cookie and storage holds n
   const tokens = await issuedTokens();
   expect(tokens.length).toBeGreaterThanOrEqual(2);
   expectNoToken(await persistedBrowserState(page), tokens);
-  const sessionCookies = (await context.cookies(apiUrl)).filter((cookie) =>
-    cookie.name.endsWith('-session'),
-  );
-  expect(sessionCookies).toHaveLength(1);
-  expect(sessionCookies[0]).toMatchObject({ httpOnly: true, sameSite: 'Strict' });
+  const sessionCookies = (await context.cookies(apiUrl))
+    .filter(({ name }) => name.endsWith('-session'))
+    .map(({ httpOnly, sameSite }) => ({ httpOnly, sameSite }));
+  expect(sessionCookies).toEqual([{ httpOnly: true, sameSite: 'Strict' }]);
+});
+
+test('the storage check names each place that holds a token', async ({ page }) => {
+  await page.goto('/');
+  await expect(signInButton(page)).toBeVisible();
+  const token = ['header', 'payload', 'signature']
+    .map((part) => Buffer.from(JSON.stringify({ part })).toString('base64url'))
+    .join('.');
+  await page.evaluate(async (planted) => {
+    localStorage.setItem('planted', planted);
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('planted-tokens', 1);
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore('records');
+        store.put({ nested: [planted] }, 'in-value');
+        store.put(new Map([['access', planted]]), 'in-map');
+        store.put(new TextEncoder().encode(planted), 'in-bytes');
+        store.put('no token', 'without');
+        store.put('no token', planted);
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+      request.onerror = () => {
+        reject(new Error('could not plant the tokens'));
+      };
+    });
+  }, token);
+
+  const places = tokenPlaces(await persistedBrowserState(page), []);
+  expect(places.sort()).toEqual([
+    'indexedDB > planted-tokens > records > (name holds a token)',
+    'indexedDB > planted-tokens > records > in-bytes',
+    'indexedDB > planted-tokens > records > in-map',
+    'indexedDB > planted-tokens > records > in-value',
+    'localStorage > planted',
+  ]);
 });
 
 test('two tabs that reload together refresh once', async ({ context, page }) => {
@@ -112,7 +154,7 @@ test('a foreign origin cannot obtain a token from the session cookie', async ({
         credentials: 'include',
         headers: { 'X-Baukit-Session': '1' },
       });
-      return await response.text();
+      return `answered with status ${String(response.status)}`;
     } catch (error) {
       return `blocked: ${String(error)}`;
     }
@@ -129,13 +171,13 @@ test('a foreign origin cannot obtain a token from the session cookie', async ({
   }, refreshUrl);
   const formResponse = await posted;
   expect(formResponse.status()).toBe(403);
-  expect(await formResponse.text()).not.toContain('accessToken');
+  expect(await holdsAccessToken(formResponse)).toBe(false);
 
   const forged = await context.request.post(refreshUrl, {
     headers: { Origin: FOREIGN_ORIGIN, 'X-Baukit-Session': '1' },
   });
   expect(forged.status()).toBe(403);
-  expect(await forged.text()).not.toContain('accessToken');
+  expect(await holdsAccessToken(forged)).toBe(false);
 });
 
 test('API responses are not sniffed and session responses are not cached', async ({

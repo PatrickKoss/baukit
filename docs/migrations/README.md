@@ -1089,6 +1089,15 @@ After the bump, run the steps that release branches often miss before you start 
     (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`) to your migrations, after the file of step 74. Until it has run, an export
     or erasure whose job was cancelled stays `pending` for ever. The migration also fails the operations that are stuck
     like that already.
+82. Web apps with sign-in that have `web/e2e/stack`: copy `session.ts`, `session.spec.ts`, `stored-tokens.ts` and
+    `stored-tokens.test.ts` from there. When the check for sign-in tokens in browser storage failed, it printed the
+    whole storage, tokens included, into the log. It now names only the places. It also reads IndexedDB keys, maps, sets
+    and binary values, so it can find a token that it missed before.
+    - `persistedBrowserState` returns a list of entries instead of a string. Pass it to `expectNoToken`. In a check of
+      your own, compare `tokenPlaces(entries, tokens)` with `[]`, because `expect(entries)` prints the stored values.
+    - If such a check failed in a log that others can read, revoke the sessions of the accounts it used.
+    - Run these tests with throwaway accounts only. The Playwright trace of a failed test records requests and answers,
+      tokens included. If your gate runs these tests, CI uploads that trace.
 
 
 ## Upgrading to 0.51.4

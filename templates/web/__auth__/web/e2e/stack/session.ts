@@ -6,10 +6,10 @@ import {
 } from '@baukit/auth-node/keycloak-testing';
 
 import { stack } from './keycloak';
+import { tokenPlaces, type StoredEntry } from './stored-tokens';
 
 export const apiUrl = process.env['E2E_API_URL'] ?? 'http://localhost:{{ context.api_host_port }}';
 export const refreshUrl = `${apiUrl}/auth/session/refresh`;
-const JWT = /eyJ[\w-]+\.[\w-]+\.[\w-]+/u;
 
 export function signedIn(page: Page, user: KeycloakTestUser): Locator {
   return page.getByText(`Signed in as ${user.subject}`);
@@ -29,52 +29,74 @@ export async function signInNewUser(page: Page): Promise<KeycloakTestUser> {
   return user;
 }
 
-/** Everything the page persisted in Web Storage and IndexedDB, as one string. */
-export function persistedBrowserState(page: Page): Promise<string> {
+/**
+ * Everything the page persisted in Web Storage and IndexedDB. An entry can hold
+ * a token, so pass the list to `expectNoToken` and never to `expect`.
+ */
+export function persistedBrowserState(page: Page): Promise<StoredEntry[]> {
   return page.evaluate(async () => {
-    const storage = (store: Storage) =>
-      Array.from({ length: store.length }, (_, index) => {
+    const settled = <T>(request: IDBRequest<T>, action: string) =>
+      new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => {
+          resolve(request.result);
+        };
+        request.onerror = () => {
+          reject(new Error(`could not ${action}: ${request.error?.name ?? 'unknown error'}`));
+        };
+      });
+    const textOf = (value: unknown, seen = new Set<unknown>()): string => {
+      if (typeof value !== 'object' || value === null) return String(value);
+      if (seen.has(value)) return '';
+      seen.add(value);
+      if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+        return new TextDecoder().decode(value);
+      }
+      const parts =
+        value instanceof Map || value instanceof Set ? [...value.entries()] : Object.entries(value);
+      return parts
+        .flat()
+        .map((part) => textOf(part, seen))
+        .join('\n');
+    };
+    const webStorage = (kind: string, store: Storage) =>
+      Array.from({ length: store.length }, (_, index): StoredEntry => {
         const key = store.key(index) ?? '';
-        return `${key}=${store.getItem(key) ?? ''}`;
+        return { place: [kind, key], text: store.getItem(key) ?? '' };
       });
-    const readStore = (database: IDBDatabase, name: string) =>
-      new Promise<unknown[]>((resolve, reject) => {
-        const request = database.transaction(name, 'readonly').objectStore(name).getAll();
-        request.onsuccess = () => {
-          resolve(request.result);
-        };
-        request.onerror = () => {
-          reject(request.error ?? new Error(`could not read ${name}`));
-        };
-      });
-    const openDatabase = (name: string) =>
-      new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open(name);
-        request.onsuccess = () => {
-          resolve(request.result);
-        };
-        request.onerror = () => {
-          reject(request.error ?? new Error(`could not open ${name}`));
-        };
-      });
-    const records: unknown[] = [];
-    for (const info of await indexedDB.databases()) {
-      if (info.name === undefined) continue;
-      const database = await openDatabase(info.name);
-      for (const store of Array.from(database.objectStoreNames)) {
-        records.push(info.name, store, await readStore(database, store));
+    const entries = [
+      ...webStorage('localStorage', localStorage),
+      ...webStorage('sessionStorage', sessionStorage),
+    ];
+    for (const { name } of await indexedDB.databases()) {
+      if (name === undefined) continue;
+      entries.push({ place: ['indexedDB', name], text: '' });
+      const database = await settled(indexedDB.open(name), 'open a database');
+      for (const storeName of Array.from(database.objectStoreNames)) {
+        entries.push({ place: ['indexedDB', name, storeName], text: '' });
+        const store = database.transaction(storeName, 'readonly').objectStore(storeName);
+        const [keys, values] = await Promise.all([
+          settled(store.getAllKeys(), 'read the keys of an object store'),
+          settled(store.getAll(), 'read an object store'),
+        ]);
+        keys.forEach((key, index) => {
+          entries.push({
+            place: ['indexedDB', name, storeName, textOf(key)],
+            text: textOf(values[index]),
+          });
+        });
       }
       database.close();
     }
-    return JSON.stringify([storage(localStorage), storage(sessionStorage), records]);
+    return entries;
   });
 }
 
-export function expectNoToken(state: string, accessTokens: readonly string[]): void {
-  expect(state).not.toMatch(JWT);
-  for (const token of accessTokens) {
-    expect(state).not.toContain(token);
-  }
+/** Fails with the places that hold a token, never with a token or a stored value. */
+export function expectNoToken(
+  state: readonly StoredEntry[],
+  accessTokens: readonly string[],
+): void {
+  expect(tokenPlaces(state, accessTokens), 'places in browser storage with a token').toEqual([]);
 }
 
 const ISSUING_ROUTES = ['exchange', 'refresh'].map((route) => `${apiUrl}/auth/session/${route}`);
@@ -104,7 +126,8 @@ export function recordIssuedTokens(context: BrowserContext): () => Promise<strin
   return async () =>
     (await Promise.all(bodies)).map((body) => {
       if (body.status === 'rejected') {
-        throw new Error('could not read a browser session response', { cause: body.reason });
+        const kind = body.reason instanceof Error ? body.reason.name : 'unknown error';
+        throw new Error(`could not read a browser session response: ${kind}`);
       }
       const token = accessTokenOf(body.value);
       if (token === undefined) {
