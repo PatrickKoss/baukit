@@ -171,6 +171,18 @@ def baseline_ran_no_test(path: Path) -> bool:
     return False
 
 
+def without_verdict(path: Path, caught: dict) -> dict:
+    """The part of the report `caught` with the caught mutants that `path` no longer holds."""
+    kept = {mutant_name(outcome) for outcome in read_outcomes(path)}
+    return {
+        "outcomes": [
+            outcome
+            for outcome in caught.get("outcomes", [])
+            if outcome.get("summary") == CAUGHT and mutant_name(outcome) not in kept
+        ]
+    }
+
+
 def drop_outcomes(path: Path, names: Iterable[str]) -> None:
     dropped = set(names)
     if not dropped:

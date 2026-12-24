@@ -1416,7 +1416,37 @@ class DiffStepTest(unittest.TestCase):
         status, output = self.step()
         self.assertEqual((status, self.recorded()), (0, ""), output)
         self.assertIn("no time left to run the failed tests without a mutant", output)
-        self.assertIn("no mutant got a verdict", self.not_tested())
+        self.assertIn("1 caught but not confirmed", self.not_tested())
+
+    def test_the_next_run_starts_with_the_confirmation_that_had_no_time(self) -> None:
+        self.plan(planned("a"), planned("b"), unmutated_hangs=True)
+        self.assertEqual(self.step()[0], 0)
+        self.assertIn("2 caught but not confirmed", self.not_tested())
+        self.use_another_checkout()
+        self.plan(planned("a"), planned("b"), planned("fee", KERNEL))
+        status, output = self.step()
+        self.assertEqual((status, self.mutated()), (0, ["fee"]), output)
+        self.assertIsNone(self.not_tested())
+        self.assertIn("mutants: tested 3 in", output)
+        for name in ("replace a", "replace b", "replace fee"):
+            self.assertIn(name, self.recorded())
+        self.assertFalse((self.shared / "unconfirmed").exists())
+
+    def test_a_late_confirmation_that_fails_leaves_the_mutant_untested(self) -> None:
+        self.plan(planned("route"), unmutated_hangs=True)
+        self.assertEqual(self.step()[0], 0)
+        self.plan(planned("route"), fail_next_to_others=["reliable"])
+        status, output = self.step()
+        self.assertEqual((status, self.mutated(), self.recorded()), (1, [], ""), output)
+        self.plan(planned("route"))
+        self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
+
+    def test_a_catch_on_other_inputs_is_not_confirmed_but_tested_again(self) -> None:
+        self.plan(planned("route"), unmutated_hangs=True)
+        self.assertEqual(self.step()[0], 0)
+        (self.root / "backend" / ROUTES).write_text("\n\npub fn f() { g() }\n")
+        self.plan(planned("route"))
+        self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
 
     def test_a_check_that_runs_out_of_time_stops_its_tests_when_interrupts_are_ignored(
         self,
@@ -1629,9 +1659,18 @@ class DiffStepTest(unittest.TestCase):
             self.assertEqual((status, self.calls()), (0, []), output)
             self.assertRegex(self.not_tested(), r"the disk has 1.0 GB free and the build needs \d+")
 
-    def test_a_check_that_never_fits_fails_the_second_run(self) -> None:
+    def test_a_check_that_never_fits_fails_the_third_run(self) -> None:
         self.plan(planned("route"), unmutated_hangs=True)
-        self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
+        self.assertEqual([self.step()[0], self.step()[0]], [0, 0])
+        status, output = self.step()
+        self.assertEqual((status, self.mutated()), (1, ["stopped"]), output)
+        self.assertIn("`python3 scripts/mutants.py diff --budget 1800` once", output)
+        self.assertIn("1 caught but not confirmed", self.not_tested())
+        self.assertEqual(self.recorded(), "")
+        self.plan(planned("route"))
+        self.assertEqual(self.step()[0], 0)
+        self.plan(planned("route", changed=True), unmutated_hangs=True)
+        self.assertEqual(self.step()[0], 0)
 
     def test_an_interrupted_run_keeps_what_it_measured(self) -> None:
         self.plan(planned("a"), planned("fee", KERNEL, hangs=True))

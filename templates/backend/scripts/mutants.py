@@ -18,7 +18,9 @@ The next run goes on with a build that took longer. The command `build` finishes
 
 A run that tests no mutant is no pass. It tells the gate why with an `untested` count and exit 0.
 The second run in a row fails when the build finished no crate in its time, or when it was done and
-no mutant got a verdict. A mutant that does not compile is no verdict.
+no mutant got a verdict. A mutant that does not compile is no verdict. A caught mutant whose failed
+tests had no time to run without it is not such a run: the next run with the same files starts with
+that check. The third run without the time for it fails.
 
 `diff` builds in a folder that all checkouts of the product on this host share, see
 scripts/mutants_build.py. While another run uses it, or without room on the disk, a budgeted `diff`
@@ -112,7 +114,7 @@ import time
 import tomllib
 from collections import defaultdict
 from collections.abc import Callable, Container, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
 from functools import partial
@@ -125,6 +127,7 @@ from caught_mutants import (
     confirm_caught,
     drop_unproven,
     unproven_builds,
+    without_verdict,
 )
 from mutants_build import (
     TARGET,
@@ -180,6 +183,11 @@ MUTANTS_SETTINGS = Path(WORKSPACE, ".cargo", "mutants.toml")
 DEFAULT_TIMEOUT_MULTIPLIER = 5.0
 MINIMUM_TEST_TIMEOUT_SECONDS = 20
 RUNS_WITHOUT_A_MUTANT = 2
+RUNS_WITHOUT_A_CONFIRMATION = 3
+# The output of cargo-mutants with the caught mutants that the next run confirms, and their batch.
+UNCONFIRMED = "unconfirmed"
+UNCONFIRMED_BATCH = "batch.json"
+UNCONFIRMED_OUTCOMES = "unconfirmed.json"
 UNPROVEN_BUILDS = "unproven-builds.json"
 SETTINGS = "baukit.toml"
 BRANCH_PATCH = "branch.diff"
@@ -195,7 +203,7 @@ BATCH_MUTANTS = 200
 STOP_GRACE_SECONDS = 10
 RESULT_POLL_SECONDS = 1
 SHOWN_LOG_LINES = 30
-# What the message about two runs without a result suggests for a mutant that takes long.
+# What the messages about runs without a result suggest for a mutant that takes long.
 LONG_BUDGET_SECONDS = 1800
 # The gate stores no pass of a step that leaves this file in its log directory.
 NO_STORE_SUFFIX = ".no-store"
@@ -644,6 +652,7 @@ def run_without_mutant(
 ) -> tuple[int | None, str]:
     """Run a cargo command on the unmutated copy with the build of the mutants."""
     copy_repository(build.tree)
+    command = [environment.get("CARGO", command[0]), *command[1:]]
     with (
         path.open("w") as log,
         running_process(
@@ -734,11 +743,9 @@ def cargo_mutants(
         str(output),
         *extra,
     ]
-    environment = cargo_environment(build, servers.started, outcomes)
-    shared = servers.environment(limits.first or limits.mutants)
-    if shared is None:
+    environment = test_environment(servers, build, outcomes, limits)
+    if environment is None:
         return None
-    environment |= shared
     try:
         with (
             running_process(command, interrupt, cwd=tree / WORKSPACE, env=environment) as process,
@@ -747,20 +754,51 @@ def cargo_mutants(
             status = wait_for_mutants(process, limits, output)
         if status is not None and status not in CARGO_FINISHED:
             print(f"mutants: cargo mutants exited {status}", file=sys.stderr)
-        unproven = unproven_builds(outcomes)
-        without_mutants = confirm_caught(
-            outcomes,
-            partial(
-                run_without_mutant, build, environment, output / UNMUTATED_LOG, limits.unmutated
-            ),
-            limits.seconds_left,
-        )
-        kept = {mutant["name"] for mutant in mutants_in(read_outcomes(output))}
-        if dropped := [name for name in unproven if name not in kept]:
-            write_json(output / UNPROVEN_BUILDS, dropped)
+        without_mutants = confirm(build, output, environment, limits)
     finally:
         remove_leftover_containers(tree, servers.started)
     return status if without_mutants == 0 else without_mutants
+
+
+def test_environment(
+    servers: SharedServers, build: Build, outcomes: Path, limits: Limits
+) -> dict[str, str] | None:
+    """The environment of a test run, or None when a server is not ready in time."""
+    shared = servers.environment(limits.first or limits.mutants)
+    return None if shared is None else cargo_environment(build, servers.started, outcomes) | shared
+
+
+def confirm(build: Build, output: Path, environment: dict[str, str], limits: Limits) -> int | None:
+    """Confirm the verdicts in `output`, and note there those that the time was too short for."""
+    outcomes = outcomes_path(output)
+    unproven, before = unproven_builds(outcomes), read_outcomes(output)
+    status = confirm_caught(
+        outcomes,
+        partial(run_without_mutant, build, environment, output / UNMUTATED_LOG, limits.unmutated),
+        limits.seconds_left,
+    )
+    kept = {mutant["name"] for mutant in mutants_in(read_outcomes(output))}
+    if dropped := [name for name in unproven if name not in kept]:
+        write_json(output / UNPROVEN_BUILDS, dropped)
+    unconfirmed = without_verdict(outcomes, before)
+    if status is None and unconfirmed["outcomes"]:
+        write_json(output / UNCONFIRMED_OUTCOMES, unconfirmed)
+    return status
+
+
+def confirm_again(
+    servers: SharedServers, build: Build, stored: Path, output: Path, limits: Limits
+) -> int | None:
+    """Confirm the caught mutants in `stored`, a copy of an earlier `output`."""
+    shutil.rmtree(output, ignore_errors=True)
+    environment = test_environment(servers, build, outcomes_path(output), limits)
+    if environment is None:
+        return None
+    shutil.copytree(stored, output)
+    try:
+        return confirm(build, output, environment, limits)
+    finally:
+        remove_leftover_containers(build.tree, servers.started)
 
 
 def outcomes_path(output: Path) -> Path:
@@ -932,6 +970,7 @@ class BudgetedRun:
     tested: int = 0
     settled: int = 0
     uncompiled: int = 0
+    unconfirmed: int = 0
     failed: bool = False
 
     def results(self) -> dict:
@@ -974,12 +1013,56 @@ class BudgetedRun:
             proven = status is None or status in CARGO_FINISHED
             unproven = self.unproven_builds(batch) if status is None else []
             settled = self.record(read_outcomes(output), unproven, keep_baseline=proven)
+            if status is None:
+                self.keep_unconfirmed(Batch(self.inputs.digest, files))
             self.failed = status is not None and (status not in CARGO_FINISHED or not settled)
             if status in CARGO_FINISHED and not settled:
                 print(
                     f"mutants: cargo-mutants gave none of {len(batch)} mutants a result, the first "
                     f"is {batch[0].name}; the run fails. Log: {output / 'mutants.out/debug.log'}"
                 )
+
+    def confirm_earlier(self) -> None:
+        """Start with the mutants that an earlier run caught and had no time to confirm."""
+        stored = self.build.folder / UNCONFIRMED
+        batch = read_json(stored / UNCONFIRMED_BATCH)
+        if batch.get("inputs") != self.inputs.digest:
+            return
+        print("mutants: first confirming what an earlier run caught")
+        self.progress.batch = Batch(**batch)
+        self.unconfirmed = len(read_outcomes(stored)["outcomes"])
+        status = confirm_again(self.servers, self.build, stored, self.output, self.limits())
+        self.record(read_outcomes(self.output), keep_baseline=False)
+        if status is None:
+            self.keep_unconfirmed(Batch(**batch))
+            return
+        self.unconfirmed = 0
+        self.failed = status != 0
+        self.forget_unconfirmed()
+
+    def forget_unconfirmed(self) -> None:
+        stored = self.build.folder / UNCONFIRMED
+        (stored / UNCONFIRMED_BATCH).unlink(missing_ok=True)
+        shutil.rmtree(stored, ignore_errors=True)
+
+    def keep_unconfirmed(self, batch: Batch) -> None:
+        """Keep the caught mutants of the last output that still need a run without them.
+
+        They lie beside the build, where another checkout with the same files finds them too. The
+        batch comes last, so a copy that a kill cut short does not count.
+        """
+        left = self.output / UNCONFIRMED_OUTCOMES
+        if not left.is_file():
+            return
+        left.replace(outcomes_path(self.output))
+        self.unconfirmed = len(read_outcomes(self.output)["outcomes"])
+        self.forget_unconfirmed()
+        if not self.inputs.unchanged():
+            return
+        stored = self.build.folder / UNCONFIRMED
+        shutil.copytree(self.output, stored)
+        write_json(stored / UNCONFIRMED_BATCH, asdict(batch))
+        print(f"mutants: {self.unconfirmed} caught, still to confirm; the next run starts there")
 
     def unproven_builds(self, batch: list[Candidate]) -> list[str]:
         """The keys of the mutants that did not compile before the time for their check ended."""
@@ -1071,6 +1154,24 @@ def defer(reason: str, pending: int) -> int:
     return not_tested(f"{reason}; deferred to nightly", pending)
 
 
+def end_unconfirmed_run(build: Build, mutants: int, pending: int) -> int:
+    """Leaves the confirmation to the next run, until RUNS_WITHOUT_A_CONFIRMATION had no time."""
+    runs = build.count_unconfirmed_run()
+    not_tested(
+        f"{mutants} caught but not confirmed: the time ended before their failed tests had passed "
+        "without them",
+        pending,
+    )
+    if runs < RUNS_WITHOUT_A_CONFIRMATION:
+        return 0
+    print(
+        f"mutants: {runs} runs on this host had no time to confirm a caught mutant. Run "
+        f"`python3 scripts/mutants.py diff --budget {LONG_BUDGET_SECONDS}` once, or raise "
+        f"first_run in [quality.{BUDGET_KEY}] of {SETTINGS}."
+    )
+    return 1
+
+
 def end_empty_run(build: Build, reason: str, help_with: str, pending: int) -> int:
     """The second run in a row that ends without a result fails."""
     runs = build.count_empty_run()
@@ -1080,6 +1181,19 @@ def end_empty_run(build: Build, reason: str, help_with: str, pending: int) -> in
     print(f"mutants: {runs} runs in a row on this host tested no mutant, now because {reason}.")
     print(f"mutants: {help_with}")
     return 1
+
+
+def end_without_verdict(build: Build, run: BudgetedRun, seconds: float) -> int:
+    if run.unconfirmed:
+        return end_unconfirmed_run(build, run.unconfirmed, len(run.pending))
+    broken = f"; {run.uncompiled} mutants did not compile" if run.uncompiled else ""
+    return end_empty_run(
+        build,
+        f"no mutant got a verdict in {seconds:.0f} s after the build{broken}",
+        f"run `python3 scripts/mutants.py diff --budget {LONG_BUDGET_SECONDS}` once, or raise "
+        f"first_run in [quality.{BUDGET_KEY}] of {SETTINGS}.",
+        len(run.pending),
+    )
 
 
 @dataclass(frozen=True)
@@ -1143,6 +1257,7 @@ def budgeted_diff(build: Build, order: list[Candidate], budget: Budget, baseline
             progress.start_round()
             pending = pending_mutants(order, progress, inputs)
         run.pending = pending
+        run.confirm_earlier()
         run.run()
     seconds = time.monotonic() - started
     if run.failed:
@@ -1151,15 +1266,8 @@ def budgeted_diff(build: Build, order: list[Candidate], budget: Budget, baseline
             store_progress(state, progress)
         report(run.results(), ROOT)
         return 1
-    if run.tested == 0 and run.pending:
-        broken = f"; {run.uncompiled} mutants did not compile" if run.uncompiled else ""
-        return end_empty_run(
-            build,
-            f"no mutant got a verdict in {seconds:.0f} s after the build{broken}",
-            f"run `python3 scripts/mutants.py diff --budget {LONG_BUDGET_SECONDS}` once, or raise "
-            f"first_run in [quality.{BUDGET_KEY}] of {SETTINGS}.",
-            len(run.pending),
-        )
+    if run.tested == 0 and (run.unconfirmed or run.pending):
+        return end_without_verdict(build, run, seconds)
     status = report(run.results(), ROOT)
     left = sum(candidate.rank < Rank.LISTED for candidate in run.pending)
     print(
