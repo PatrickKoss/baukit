@@ -13,7 +13,7 @@ const UNAUTHORIZED = 401;
 
 /** Lets every promise that does not wait for the test run to its end. */
 export function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 /** Work that stays open until the test finishes it. */

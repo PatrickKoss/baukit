@@ -474,7 +474,8 @@ useSessionPersistence(lifecycle, {
 ```
 
 `client` is optional. With it the hook hears a `profile_erased` event itself and deletes the named profile
-at once. Without it, a session that arrives before React renders the end hides the event, and the data stays.
+at once. Without it, a session or another end that arrives before React renders this one hides the event,
+and the data stays. An event that names only the account also counts when React renders another end instead.
 
 An answer can also say that a profile is erased after its account left. The session of the next account
 must stay then, so this goes another way:

@@ -13,6 +13,7 @@ import {
   readLoginTransaction,
   requestUrl,
   required,
+  FAST_POLLING,
 } from './test-support/browser-session.js';
 import {
   ACCESS_TOKEN,
@@ -141,7 +142,7 @@ describe('BrowserSessionClient', () => {
     const pending = Promise.all(tabs.map((client) => client.getAccessToken()));
     await vi.waitFor(() => {
       expect(sessionCalls(server, 'refresh')).toHaveLength(1);
-    });
+    }, FAST_POLLING);
     required(release)();
 
     await expect(pending).resolves.toEqual([ROTATED_TOKEN, ROTATED_TOKEN, ROTATED_TOKEN]);
@@ -167,7 +168,7 @@ describe('BrowserSessionClient', () => {
     await expect(first.getAccessToken({ forceRefresh: true })).resolves.toBeUndefined();
     await vi.waitFor(() => {
       expect(events).toHaveLength(2);
-    });
+    }, FAST_POLLING);
 
     expect(events).toEqual([
       { type: 'session-expired', reason: 'refresh_rejected' },
@@ -205,7 +206,7 @@ describe('BrowserSessionClient', () => {
     const pending = Promise.all(tabs.map((client) => client.getAccessToken()));
     await vi.waitFor(() => {
       expect(sessionCalls(server, 'refresh')).toHaveLength(1);
-    });
+    }, FAST_POLLING);
     required(release)();
 
     await expect(pending).resolves.toEqual([undefined, undefined, undefined]);
@@ -289,7 +290,7 @@ describe('BrowserSessionClient', () => {
     await expect(client.logout()).resolves.toBe(true);
     await vi.waitFor(() => {
       expect(otherEvents).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
-    });
+    }, FAST_POLLING);
 
     expect(required(sessionCalls(server, 'logout')[0]?.init)).toMatchObject({
       method: 'POST',
@@ -357,7 +358,7 @@ describe('BrowserSessionClient', () => {
     const callback = client.handleCallback();
     await vi.waitFor(() => {
       expect(complete).toBeDefined();
-    });
+    }, FAST_POLLING);
 
     client.clearSession();
     required(complete)(

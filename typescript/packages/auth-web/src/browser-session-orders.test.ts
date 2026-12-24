@@ -5,13 +5,16 @@ import { SessionOrders } from './test-support/session-orders.js';
 
 const TIMEOUT_MS = 60_000;
 const SHOWN_FAILURES = 5;
+const SHA256_BYTES = 32;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.spyOn(globalThis.crypto.subtle, 'digest').mockResolvedValue(new ArrayBuffer(SHA256_BYTES));
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 /** Runs every order of up to `depth` moves and returns the ones after which the tabs disagree. */

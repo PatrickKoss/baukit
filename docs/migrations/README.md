@@ -1025,8 +1025,9 @@ After the bump, run the steps that release branches often miss before you start 
     - An alert or a saved search on `Suite job failed` finds nothing any more. Search for `job failed` with the
       `job_kind` of the suite jobs.
 72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
-    host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`, `scripts/gate.py`,
-    `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.
+    host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`,
+    `scripts/caught_mutants.py`, `scripts/gate.py`, `scripts/gate_counts.py`, the tests beside them and
+    `docs/quality-gate.md`.
     - Run `python3 scripts/mutants.py build` once on each host that runs the gate. It builds the unmutated tests
       without a time limit into `~/.cache/baukit/mutants/<app>`. Without it the first gates build for up to `build`
       seconds of `[quality.mutants_budget_seconds]` each, until the build is done. If your gate runs with

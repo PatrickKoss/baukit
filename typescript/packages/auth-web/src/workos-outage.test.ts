@@ -3,6 +3,7 @@
 import type * as AuthKit from '@workos-inc/authkit-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { fakeLocks } from './test-support/browser-session.js';
 import { WorkOsWebClient } from './workos.js';
 
 const page = vi.hoisted((): { close: () => void } => ({ close: () => undefined }));
@@ -61,6 +62,13 @@ function openPage() {
   return { client, reasons };
 }
 
+function addWebLocks() {
+  const locks = fakeLocks();
+  const request = (name: string, _options: LockOptions, work: () => Promise<unknown>) =>
+    locks.request(name, work);
+  Object.defineProperty(window.navigator, 'locks', { configurable: true, value: { request } });
+}
+
 async function signIn(user: string) {
   sessionStorage.setItem('workos:code-verifier', 'verifier');
   window.history.replaceState(null, '', '/?code=one-time&state=%7B%7D');
@@ -70,10 +78,12 @@ async function signIn(user: string) {
 
 beforeEach(async () => {
   vi.stubGlobal('fetch', server);
+  addWebLocks();
   await signIn('alice');
 });
 afterEach(() => {
   page.close();
+  Reflect.deleteProperty(window.navigator, 'locks');
   vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionStorage.clear();

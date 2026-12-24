@@ -64,10 +64,18 @@ class Build:
         return read_json(self.folder / EMPTY_RUNS).get("runs", 0)
 
     def count_empty_run(self) -> int:
-        runs = self.empty_runs + 1
+        return self.count("runs")
+
+    def count_unconfirmed_run(self) -> int:
+        """Counts a run that caught mutants and had no time to confirm one of them."""
+        return self.count("unconfirmed")
+
+    def count(self, kind: str) -> int:
+        counts = read_json(self.folder / EMPTY_RUNS)
+        counts[kind] = counts.get(kind, 0) + 1
         self.folder.mkdir(parents=True, exist_ok=True)
-        write_json(self.folder / EMPTY_RUNS, {"runs": runs})
-        return runs
+        write_json(self.folder / EMPTY_RUNS, counts)
+        return counts[kind]
 
     def forget_empty_runs(self) -> None:
         (self.folder / EMPTY_RUNS).unlink(missing_ok=True)
