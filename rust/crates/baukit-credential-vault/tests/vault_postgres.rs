@@ -37,7 +37,7 @@ const WRITERS: u128 = 4;
 const MAX_PASSES: usize = 50;
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
-struct NoLog;
+pub(crate) struct NoLog;
 
 impl KeyChangeLog<PostgresKeyRingStep> for NoLog {
     async fn record(

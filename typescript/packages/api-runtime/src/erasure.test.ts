@@ -163,6 +163,14 @@ describe('profile erasure transport', () => {
     expect(remove).toHaveBeenCalledOnce();
   });
 
+  it('releases a key whose answer the server no longer has', async () => {
+    const persisted = storage();
+    const { client, transport } = setup(persisted);
+    transport.enqueueJson(errorBody('idempotency_key_expired'), { status: 409 });
+    await expect(client.erase()).rejects.toMatchObject({ code: 'idempotency_key_expired' });
+    expect(persisted.entries.size).toBe(0);
+  });
+
   it('accepts a 401 profile_erased as committed with identity deletion still unconfirmed', async () => {
     const persisted = storage();
     const { client, transport } = setup(persisted);

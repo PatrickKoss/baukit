@@ -305,6 +305,27 @@ owner column in the database.
 A job that loads credentials needs the owner too. Put `owner_id` into the job
 payload next to the scope id.
 
+### Replace only what you read
+
+`store` overwrites whatever the scope holds. A token renewal must not, because
+the owner may have disconnected or connected again since it read the tokens.
+`VersionedCredentialVault` adds two methods for that. `load_version` returns the
+secrets with a `CredentialVersion`, and `replace_version` stores only while the
+row still has it. Otherwise it answers `Replacement::Stale` and changes nothing.
+It never creates a row.
+
+`PostgresCredentialVault` implements it with the `record_id` as the version, so
+it needs no migration. On your own table, select the version with the row and put
+it into the WHERE clause of the UPDATE. A row from before the version column has
+the version `None`, which has to match only while it is still missing. Run
+`check_versioned_vault_conformance` from the `test-support` feature against your
+adapter.
+
+A rotation that seals the row again also changes the version. After `Stale`, read
+again and compare the tokens. `TokenRenewals` in
+[`baukit-integrations`](../baukit-integrations/README.md#renew-access-tokens)
+does this for provider tokens.
+
 Never log a `CredentialSecrets` value, a decrypted field, or the keyring. See
 [integration reliability](../../../docs/platform/integration-reliability.md)
 for the surrounding rules on provider credentials.

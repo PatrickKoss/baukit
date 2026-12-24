@@ -30,6 +30,7 @@ COPIED = (
     "step_count.py",
     "rust-test-features.py",
 )
+HELPERS = ("caught_mutants.py", "mutants_build.py", "mutants_progress.py", "shared_postgres.py")
 PORT = 54321
 WAIT_SECONDS = 20
 GATE_SCRIPTS = SCRIPTS.parent / "templates/common/__strict__/scripts"
@@ -138,6 +139,15 @@ if arguments[0] == "metadata":
 if "--list" in arguments:
     print(json.dumps(listed))
     sys.exit(0)
+if "--no-run" in arguments and "build.log" in os.readlink("/proc/self/fd/1"):
+    chosen = [os.environ.get(name) for name in ("RUSTC_WRAPPER", "CARGO_INCREMENTAL")]
+    (state / "wrapper").write_text(json.dumps(chosen))
+    with (state / "first-builds").open("a") as builds:
+        builds.write(" ".join(arguments) + "\\n")
+    if (state / "first-build-hangs").exists():
+        (state / "budget-end").touch()
+        time.sleep(600)
+    sys.exit((state / "first-build-fails").exists())
 if arguments[0] == "nextest":
     # The unmutated tests: `fails-without-a-mutant` names those that fail alone, `failing-turn`
     # the run they fail in, and `fails-next-to-others` those that fail in the run of every test.
@@ -315,7 +325,7 @@ class MutationRun(unittest.TestCase):
         )
         for name in COPIED:
             shutil.copy(SCRIPTS / name, self.root / "scripts" / name)
-        for name in ("caught_mutants.py", "shared_postgres.py"):
+        for name in HELPERS:
             module = f"templates/backend/scripts/{name}"
             self.write(module, (SCRIPTS.parent / module).read_text())
         self.write(".gitignore", "target/\n.ci-gate/\n__pycache__/\n")
@@ -330,14 +340,17 @@ class MutationRun(unittest.TestCase):
         for name, text in (
             ("docker", FAKE_DOCKER),
             ("cargo", FAKE_CARGO.replace("INTERPRETER", sys.executable)),
+            ("rustc", "#!/bin/sh\necho rustc 1\n"),
         ):
             (programs / name).write_text(text)
             (programs / name).chmod(0o755)
+        self.shared = Path(directory.name) / "cache/baukit/mutants/baukit"
         self.environment = {
             **os.environ,
             "PATH": f"{programs}{os.pathsep}{os.environ['PATH']}",
             "FAKE_STATE": str(self.state),
             "PYTHONDONTWRITEBYTECODE": "1",
+            "XDG_CACHE_HOME": str(Path(directory.name) / "cache"),
         }
         identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
         for command in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-qm", "a"]):
@@ -510,12 +523,85 @@ class SharedServerTest(MutationRun):
         self.assertIn("earlier runs tested every changed line", output)
         self.assertEqual((status, self.docker_calls()), (0, calls))
 
+    def test_the_tests_of_the_first_package_are_built_before_its_budget_starts(self) -> None:
+        (self.state / "first-build-hangs").touch()
+        for expected in (0, 1):
+            status, output = self.step()
+            self.assertEqual((status, self.runs(), self.docker_calls()), (expected, [], []), output)
+            self.assertIn("the build of the tests finished no crate in 900 s", output)
+        self.assertIn("raise build in [quality.mutants_budget_seconds]", output)
+        (self.state / "first-build-hangs").unlink()
+        status, output = self.step()
+        self.assertEqual((status, len(self.runs())), (0, 2), output)
+        self.assertEqual(
+            (self.state / "first-builds").read_text().splitlines()[-1],
+            "nextest run --no-run --package store --features store/default,store/postgres",
+        )
+
+    def test_a_build_keeps_to_one_compiler_wrapper(self) -> None:
+        (self.state / "first-build-fails").touch()
+        programs = Path(self.environment["PATH"].split(os.pathsep)[0])
+        sccache = programs / "sccache"
+        sccache.write_text("#!/bin/sh\n")
+        sccache.chmod(0o755)
+        self.environment.pop("CARGO_INCREMENTAL", None)
+        built = self.shared / "target/built"
+        for wrapper, chosen, kept in (
+            (None, [str(sccache), "0"], False),
+            ("/other/sccache", ["/other/sccache", "0"], True),
+            ("", ["", None], False),
+        ):
+            self.environment.pop("RUSTC_WRAPPER", None)
+            if wrapper is not None:
+                self.environment["RUSTC_WRAPPER"] = wrapper
+            self.step()
+            self.assertEqual(json.loads((self.state / "wrapper").read_text()), chosen)
+            self.assertEqual(built.exists(), kept)
+            built.parent.mkdir(exist_ok=True)
+            built.touch()
+
+    def test_tests_that_do_not_build_fail_the_run(self) -> None:
+        (self.state / "first-build-fails").touch()
+        status, output = self.step()
+        self.assertEqual((status, self.runs()), (1, []), output)
+        self.assertIn("the unmutated tests of store do not build, exit 1", output)
+
+    def test_every_checkout_uses_one_copy_and_waits_for_no_other_run(self) -> None:
+        counts = self.state / "counts"
+        self.environment["BAUKIT_GATE_COUNTS"] = str(counts)
+        (self.state / "hangs").touch()
+        with self.start("rust-diff", "--base", "HEAD") as process:
+            self.wait_for(self.runs)
+            other = self.root.with_name("other")
+            run_process(["git", "worktree", "add", "-q", str(other)], cwd=self.root, check=True)
+            for arguments, expected in (((), 0), (("--no-budget",), 1)):
+                command = [sys.executable, "scripts/mutants.py", "rust-diff", "--base", "HEAD"]
+                second = run_process(
+                    [*command, *arguments],
+                    cwd=other,
+                    env=self.environment,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(second.returncode, expected, second.stderr)
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=WAIT_SECONDS)
+        self.assertIn("another mutation run uses", second.stderr)
+        reason = "untested another checkout runs mutants on this host"
+        self.assertEqual(counts.read_text().splitlines().count(reason), 1)
+        self.assertEqual(len(self.runs()), 1)
+        (self.state / "hangs").unlink()
+        self.root = other
+        self.assertEqual(self.step()[0], 0)
+        self.assertFalse((other / "rust/target").exists())
+        self.assertTrue((self.shared / "target/rust/debug").is_dir())
+
     def test_the_server_start_counts_against_the_budget(self) -> None:
         (self.state / "never-ready").touch()
         status, output = self.step("rust-diff", "--base", "HEAD", "--budget", "1")
         self.assertEqual((status, self.runs()), (0, []), output)
         self.assertIn("PostgreSQL server was not ready in time", output)
-        self.assertIn("0 mutants tested, build not finished after", output.splitlines()[-1])
+        self.assertIn("0 mutants tested, no mutant got a verdict in", output.splitlines()[-1])
         self.assertEqual(self.servers(), [])
 
     def test_a_server_that_does_not_start_fails_the_run(self) -> None:
@@ -556,7 +642,7 @@ class SharedServerTest(MutationRun):
         self.assertEqual(self.servers(), [])
 
     def test_only_containers_of_the_mutated_copy_are_removed(self) -> None:
-        mine = self.root / "rust/target/mutants/diff/copy/rust/crates/store"
+        mine = self.shared / "tree/rust/crates/store"
         elsewhere = self.root / "rust/crates/store"
         label = "dev.baukit.test.manifest-dir"
         containers = [

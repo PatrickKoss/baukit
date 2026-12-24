@@ -528,7 +528,11 @@ class OutOfTimeTest(unittest.TestCase):
             ):
                 environment = {"PATH": "/usr/bin:/bin"}
                 run_tests = partial(
-                    mutants.run_without_mutant, run, environment, time.monotonic() + 1
+                    mutants.run_without_mutant,
+                    run,
+                    environment,
+                    time.monotonic() + 1,
+                    run.output / "unmutated.log",
                 )
                 status = mutants.confirm_caught(outcomes, run_tests)
             self.assertIsNone(status)
@@ -554,7 +558,8 @@ class StoppedCheckTest(unittest.TestCase):
         script = f"touch {self.started}; sleep 60"
         ends = time.monotonic() + WAIT_SECONDS
         command = ["sh", "-c", script]
-        return mutants.run_without_mutant(self.run_of, dict(os.environ), ends, command)[0]
+        log = self.run_of.output / "unmutated.log"
+        return mutants.run_without_mutant(self.run_of, dict(os.environ), ends, log, command)[0]
 
     def test_a_check_does_not_start_after_the_stop(self) -> None:
         self.stopped.set()

@@ -14,6 +14,10 @@
 - `copy-database-credentials` also copies the single login of a `DatabaseRole` `*-migrate`. Names that end in `-owner` still work.
 - `lint/database_roles.py` fails when an app login is a member of the role that owns the database, directly or through another role. `lint/connection_budget.py` counts the migration login against its own limit and fails when the migrate Job does not use it.
 
+### Fixed
+
+- `tailscale-proxy-class` gives a proxy 256Mi of memory, up from 128Mi, and sets `GOMEMLIMIT=200MiB`. One proxy pod can carry every name of the tailnet. With downloads running through it, a proxy ran out of memory twice in a day, and all of its names were unreachable for some seconds each time. The request rises by 128Mi per proxy, so check that the node has room.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

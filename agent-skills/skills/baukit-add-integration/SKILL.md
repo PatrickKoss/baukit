@@ -32,6 +32,8 @@ Never log credentials, authorization headers, signature secrets, provider payloa
 4. Keep provider tokens in a `baukit_credential_vault::CredentialVault`. `store`, `load` and `delete` take the
    owner id before the scope id, so a job that loads a credential carries the owner in its payload.
    `PostgresCredentialVault` seals each credential with the managed data keys of the auth template.
+   Renew access tokens only through `baukit_integrations::token_renewal::TokenRenewals`, and disconnect with its
+   `disconnect`. A job that calls the token endpoint itself can lose the connection.
 5. Take API keys and webhook secrets as `LiveSecret`, so a rotated Secret takes effect without a restart
    (`<baukit>/docs/migrations/secrets-reload.md`).
 6. Add the route, the webhook and the destination to `docs/threat-model.md` with the `baukit-threat-model`

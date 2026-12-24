@@ -12,16 +12,17 @@ Baukit ships the ports and the parts that are easy to get wrong:
 - `ConnectorError` with the shared `RetryClass` from `baukit-http`.
 - `ConnectionHealth` and `ConnectionStatus` for what the owner sees.
 - `CredentialProbe` for checking a stored credential.
+- `TokenRenewals` behind the `token-renewal` feature, which renews access tokens without losing a connection.
 - `OAuthStateService` behind the `oauth-state` feature, with PostgreSQL and axum adapters.
 - `CredentialCipher` and the `CredentialVault` port in `baukit-credential-vault`.
 - `FakeConnector`, `check_credential_probe_conformance` and `check_postgres_inbox_conformance` in `baukit-test`.
 
-Your product keeps the rest. That is token exchange and refresh, provider request and response types, endpoints, scopes, cursor formats, account models, the vault table and the webhook delivery table. The split is recorded in [ADR 0002](../adr/0002-integration-connector-contract.md).
+Your product keeps the rest. That is the first token exchange, the request to the token endpoint, provider request and response types, endpoints, scopes, cursor formats, account models, the vault table and the webhook delivery table. The split is recorded in [ADR 0002](../adr/0002-integration-connector-contract.md).
 
 Add the crates to the adapter crate of your backend:
 
 ```toml
-baukit-integrations = { version = "...", features = ["postgres", "axum"] }
+baukit-integrations = { version = "...", features = ["postgres", "axum", "token-renewal"] }
 baukit-credential-vault = "..."
 ```
 
@@ -157,6 +158,30 @@ assert!(page.has_more());
 ```
 
 Enqueue the next window only when `has_more()` is true. Keep `max_attempts` on every enqueued job. `retryable_after` overrides the delay but not the cap, so a provider that keeps asking for 30 seconds still ends in `failed` with `JobFailureReason::AttemptsExhausted`. The [jobs guide](jobs.md) covers the worker.
+
+### Renew the access token
+
+Many providers accept a refresh token once. If two jobs send the same one, or an answer arrives and nobody stores it, the owner has to connect again. Do not call the token endpoint from a job yourself. Use `TokenRenewals`:
+
+- Copy `TOKEN_RENEWALS_MIGRATION_SQL` from `baukit_integrations::token_renewal::postgres` into a product migration and add the foreign key to your owner table that its docs show.
+- When the owner connects, build the secrets with `ProviderTokens::into_secrets` and store them in the vault.
+- Implement `TokenProvider` with one request through `baukit-egress`, without retries, and read the answer with `read_token_answer`.
+- Build one `TokenRenewals` per provider and process. Call `current(owner_id, scope_id)` before you call the provider. After a 401, call `renew_refused` once.
+- Disconnect with `disconnect(owner_id, scope_id)`. A renewal that runs does not bring the connection back.
+- At shutdown, after the job runner stopped and before the pool closes, run `shutdown.run_during_drain(renewals.pending().stored())`.
+
+The vault has to implement `VersionedCredentialVault`. `PostgresCredentialVault` does. For your own table, see [Replace only what you read](../../rust/crates/baukit-credential-vault/README.md#replace-only-what-you-read).
+
+| What happened | The owner sees | The next renewal |
+|---|---|---|
+| `invalid_grant` | connect again | none, until the owner connects again |
+| 429, 5xx, a request that did not go out | nothing | the same refresh token after the pause or `Retry-After` |
+| no answer, a killed process, a 200 without an access token | nothing at first | the same refresh token after the pause. If the provider had used it, it answers `invalid_grant` |
+| `invalid_client` and other refusals of the request | nothing | the same refresh token after the pause, once the operator repaired the setup |
+
+The pause starts at 30 seconds, doubles up to an hour and holds over a restart. Map a `RenewalError` to a job with its `class()` and to the connection with its `health()`. Only `NeedsReconnect` asks the owner to act. The crate README has a [compiled example](../../rust/crates/baukit-integrations/README.md#renew-access-tokens).
+
+Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `misconfigured` and `not_stored`. The owner does not see these.
 
 ## Step 5: accept verified webhooks
 
@@ -342,4 +367,5 @@ provider port from `baukit.toml` `[ports]` when it differs from 18081.
 - [ADR 0004: integration client contract](../adr/0004-integration-client-contract.md)
 - [ADR 0018: credential vault records](../adr/0018-credential-vault-records.md)
 - [ADR 0016: outbound HTTP through egress](../adr/0016-outbound-http-through-egress.md)
+- Model of the token renewal: [ProviderGrant](../../models/ProviderGrant/README.md)
 - OAuth state source: [`rust/crates/baukit-integrations/src/oauth_state/`](../../rust/crates/baukit-integrations/src/oauth_state/mod.rs)
