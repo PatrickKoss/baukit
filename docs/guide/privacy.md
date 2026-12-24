@@ -115,6 +115,11 @@ erased subject or one that `ProductErasure::further_subjects` returns.
 
 ### Jobs and refreshes
 
+`TokenRenewals` from `baukit-integrations` needs no fence. It only replaces the credentials that it
+read, so it never writes a row for an erased owner or over a new connection. See
+[Renew the access token](integrations.md#renew-the-access-token). The rest of this section is for a
+job that stores something itself.
+
 A job has no request either. Give it the time it was created as its login time. Then an erasure
 after that moment refuses its writes, also when the user has come back since:
 
@@ -157,6 +162,7 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | Table | Without the key |
 |---|---|
 | `baukit_credentials` | the credentials stay unless `ProductErasure` calls `erase_owner_credentials`, and a late `store` writes them again |
+| `baukit_token_renewals` | the row of a renewal stays unless `ProductErasure` calls `erase_owner_renewals`. A renewal that starts during the erasure deletes its row itself, unless the process is killed first |
 | `push_devices`, `push_pending_receipts`, `push_delivery_claims` | a registration or a send that ends after the erasure leaves a row with a device token or a claim |
 | `api_tokens` | a token created by a late request stays in the table |
 

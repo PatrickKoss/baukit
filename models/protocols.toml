@@ -44,6 +44,12 @@ reason = "no model has the stored clock that tabs share; the test runs two clock
 test = "typescript/packages/sync-client/src/properties.test.ts#two clocks that run at the same time under the web lock never issue one timestamp twice"
 
 [[protocol]]
+name = "provider-token-renewal"
+table = "baukit_token_renewals"
+model = "ProviderGrant"
+test = "rust/crates/baukit-integrations/tests/token_renewal/trace.rs#provider_grant_trace_matches_the_model"
+
+[[protocol]]
 name = "idempotency-key-turns"
 functions = ["typescript/packages/api-runtime/src/idempotency-turns.ts#underWebLock"]
 tool = "fast-check"
