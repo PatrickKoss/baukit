@@ -1026,6 +1026,16 @@ After the bump, run the steps that release branches often miss before you start 
     event could store a row of a person who had erased the account. Check your tables for rows that such events left.
     `EntitlementEventHandler` now rejects `seat.changed` for another product, so you can delete your own comparison of
     the product.
+79. Products with the platform receiver and without auth: a hub erasure and an `entitlements.changed` event that ran at
+    once could leave an entitlement row of the erased person.
+    - Copy `backend/crates/<app>-postgres/src/platform.rs` and the new tests in `backend/tests/platform_integration.rs`.
+      Keep your own deletes in `erase_subject`.
+    - Call `forget_if_erased(subject)` after each `entitlements.current(subject, now)`, and drop the answer when it
+      returns `true`.
+    - If your `PlatformEvents` stores rows about people, call `lock_and_find_erased` before it writes and skip the people
+      that it returns.
+    - When every replica runs the new version, delete the rows that are left:
+      `DELETE FROM platform_entitlement_cache WHERE sha256(convert_to(subject, 'UTF8')) IN (SELECT subject_digest FROM platform_erasures);`
 
 
 ## Upgrading to 0.51.4

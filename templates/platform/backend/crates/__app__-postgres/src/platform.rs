@@ -26,14 +26,49 @@ impl<E: PlatformEvents> PlatformEventHandler for ProductPlatformHandler<E> {
     }
 }{% if not context.auth_enabled %}
 
+const SUBJECT_LOCK_IDS: &str = "SELECT DISTINCT hashtextextended('platform-erasure:' || subject, 0) AS lock_id FROM unnest($1::text[]) AS subject ORDER BY lock_id";
 const SUBJECT_ERASED: &str = "SELECT EXISTS(SELECT 1 FROM platform_erasures WHERE subject_digest = sha256(convert_to($1, 'UTF8')))";
 
-/// The platform erasure handler. Deletes the subject's entitlement rows and records the erasure
-/// for the fence and the hub report, all in the receipt transaction.
+/// Locks `subjects` until the transaction of `connection` ends, and returns those the hub asked to
+/// erase. A running erasure ends first, and a later one waits and then deletes what this
+/// transaction wrote.
+///
+/// Call it on `context.postgres()` before a [`PlatformEvents`] handler writes rows about people.
+/// Name everyone of the event in one call, before any other lock. Skip the returned people and
+/// write the others. The rows also need a delete in `erase_subject`.
+pub async fn lock_and_find_erased<'a>(
+    connection: &mut PgConnection,
+    subjects: &[&'a str],
+) -> Result<Vec<&'a str>, PlatformError> {
+    let lock_ids: Vec<i64> = sqlx::query_scalar(SUBJECT_LOCK_IDS)
+        .bind(subjects)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|error| storage(&error))?;
+    for lock_id in lock_ids {
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_id)
+            .execute(&mut *connection)
+            .await
+            .map_err(|error| storage(&error))?;
+    }
+    let mut erased = Vec::new();
+    for &subject in subjects {
+        if erased_in(subject, connection).await? {
+            erased.push(subject);
+        }
+    }
+    Ok(erased)
+}
+
+/// The platform erasure handler. Deletes the subject's rows and records the erasure for the fence
+/// and the hub report, all in the receipt transaction. Add a delete for each table in which the
+/// product keeps rows about people.
 async fn erase_subject(
     request: &ErasureRequested,
     connection: &mut PgConnection,
 ) -> Result<(), PlatformError> {
+    lock_and_find_erased(connection, &[&request.suite_subject]).await?;
     PostgresEntitlementCache::forget_in_transaction(&request.suite_subject, connection).await?;
     sqlx::query(
         "INSERT INTO platform_erasures(erasure_id, subject_digest) VALUES($1, sha256(convert_to($2, 'UTF8'))) ON CONFLICT (erasure_id) DO NOTHING",
@@ -109,7 +144,9 @@ async fn erased_in_receipt(
     context: &mut EventContext<'_>,
 ) -> Result<bool, PlatformError> {
     match (entitlement_subject(event), context.postgres()) {
-        (Some(subject), Some(connection)) => erased_in(subject, connection).await,
+        (Some(subject), Some(connection)) => Ok(!lock_and_find_erased(connection, &[subject])
+            .await?
+            .is_empty()),
         _ => Ok(false),
     }
 }
@@ -162,10 +199,29 @@ impl PostgresPlatformErasures {
     }
 
     /// Whether the hub asked this product to erase `subject`. Check it before read-through
-    /// entitlement calls, so a read does not store a row for an erased subject again.
+    /// entitlement calls, so a read does not ask the hub about an erased subject. The erasure can
+    /// commit while the read runs, so call [`Self::forget_if_erased`] after it.
     pub async fn is_erased(&self, subject: &str) -> Result<bool, PlatformError> {
         let mut connection = self.pool.acquire().await.map_err(|error| storage(&error))?;
         erased_in(subject, &mut connection).await
+    }
+
+    /// Deletes the entitlement rows that a read stored while the hub erased `subject`, and returns
+    /// whether the subject is erased. Call it after a read-through entitlement call, and drop the
+    /// answer of that call when it returns `true`.
+    pub async fn forget_if_erased(&self, subject: &str) -> Result<bool, PlatformError> {
+        let mut transaction = self.pool.begin().await.map_err(|error| storage(&error))?;
+        let erased = !lock_and_find_erased(&mut transaction, &[subject])
+            .await?
+            .is_empty();
+        if erased {
+            PostgresEntitlementCache::forget_in_transaction(subject, &mut transaction).await?;
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| storage(&error))?;
+        Ok(erased)
     }
 
     /// The oldest erasures not yet reported to the hub.

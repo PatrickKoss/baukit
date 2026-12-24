@@ -86,7 +86,8 @@ next section describes.{% endif %} Entitlement events use `EntitlementEventHandl
 known events reach the product handler with `EventContext`. Use
 `context.postgres()` for writes that must commit with the receipt.{% if context.auth_enabled %}
 Write rows about people, such as seat holders, through `EventWriteGuard`. It skips a
-person who erased the account.{% endif %}
+person who erased the account.{% else %}
+Write rows about people as [Erasure and late events](#erasure-and-late-events) shows.{% endif %}
 
 Return `PlatformError::Unavailable` for a retry and `Invalid` for permanent rejection.
 
@@ -138,9 +139,21 @@ failed delivery rolls back and the hub retries it.
 `ErasedSubjectFilter` wraps the receiver's handler. For `entitlements.changed`
 it checks the digest before `EntitlementEventHandler::prepare_at` pulls a ticket,
 and again in the receipt transaction. An erased subject's event is acknowledged
-without a pull, so a late event cannot store the row again. Read-through calls
-bypass the receiver: call `PostgresPlatformErasures::is_erased(subject)` before
-`entitlements.current(subject, now)` in product handlers.
+without a pull, so a late event cannot store the row again. The check in the receipt
+transaction and the erasure take the same lock per person, so neither misses the other
+when they run at once.
+
+Read-through calls bypass the receiver. Call `PostgresPlatformErasures::is_erased(subject)`
+before `entitlements.current(subject, now)`, and `forget_if_erased(subject)` after it. The
+second call deletes what the read stored when an erasure ran beside it. Drop the answer
+when it returns `true`.
+
+`ErasedSubjectFilter` passes every other event on without a check. A `PlatformEvents`
+handler that stores rows about people, such as seat holders, first calls
+`lock_and_find_erased(connection, &people)` from the postgres crate on
+`context.postgres()`. Name everyone of the event in one call and before any other lock.
+Skip the people it returns and write the others. Delete those rows in `erase_subject` in
+`backend/crates/{{ context.app_name }}-postgres/src/platform.rs`.
 
 In hub mode the API process runs `platform::spawn_erasure_reports`. Every
 60 seconds it calls `HubClient::report_erasure` with `ErasureReport::Completed` for each pending

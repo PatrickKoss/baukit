@@ -105,6 +105,10 @@ A person who comes back gets rows from events that happened after the erasure, o
 account exists again. Events between the erasure and the new sign-in are skipped and
 acknowledged. So commit the new profile first, and then pull the current seats from the hub.
 
+A generated platform product without auth has no erasure store. Its postgres crate has
+`lock_and_find_erased(connection, &people)`, which takes the lock of the product's own hub
+erasure and returns the erased people. Skip those, and delete the rows in `erase_subject`.
+
 Call `settings.platform.receiver(inbox, handler)?`. If it returns `Some(receiver)`,
 merge `platform::router(receiver)` into the public router at its root. It exposes
 `POST /platform/inbound`. Do not put it behind user-token authentication. HMAC
