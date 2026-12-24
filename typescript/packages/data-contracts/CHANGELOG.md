@@ -10,6 +10,9 @@
 - `handleProfileErased` deletes the data of the profile also when its partition is still opening, or when only an earlier start of the app opened it. Before, it reported `cleanup: 'complete'` and the data stayed. When the registry cannot be read, the call rejects and `cleanup` is `failed`. With a custom `resolveStore` it asks that hook for the store name.
 - `handleProfileErased` deletes the data of the profile also while another one is selected or opens. The open partition, the state and the user memory stay as they are. Before, the call resolved and did nothing, so `eraseProductProfile` cleared its marker and the data stayed. It now rejects when the deletion fails. `failedErasures` lists it, and the next transition tries again.
 - `handleAccountErased` with a `profileId` deletes the partition of that profile also when it is still selected at that moment, as soon as it closes. Before, the call did nothing, and the data of an account that was just signing out stayed. The same retry covers a registry that could not be written while another account was open.
+- `recheckServerSubjectBeforeSyncAdoption` works with a `signal` on a phone. Before, it threw a `TypeError`, because React Native has no `signal.throwIfAborted`. An abort rejects with the `NetworkError` of `@baukit/api-runtime` with `aborted: true`, where the web had an `AbortError` before.
+- When the identity moves while `adopt` runs, the recheck rejects with `PersistenceIdentityMismatchError` also when the aborted request reports only an abort. The error of the request is its `cause`. Before, the caller on a phone saw the abort and did not close the local data.
+- The package now loads `@baukit/api-runtime` at run time, before only its types.
 
 ### Changed
 
@@ -20,12 +23,6 @@
 - `ErasedProfileReports` and the option `otherErasures` of `useSessionPersistence`. Reported profiles lose their local data while the open partition and the session stay. Connect it to `onOtherProfileErased` of `@baukit/api-runtime`.
 - `useSessionPersistence` takes the optional `client`, a sign-in client with `subscribeSessionExpired`. A `profile_erased` event with `erased` then deletes the data of that profile at once, also when the next session arrives before React renders the end.
 - The transaction contract suite in `@baukit/data-contracts/vitest` has seven new cases: writes that run at once, a context used after its transaction ended, calls from outside the callback, and calls on the store after a failed transaction.
-
-### Fixed
-
-- `recheckServerSubjectBeforeSyncAdoption` works with a `signal` on a phone. Before, it threw a `TypeError`, because React Native has no `signal.throwIfAborted`. An abort rejects with the `NetworkError` of `@baukit/api-runtime` with `aborted: true`, where the web had an `AbortError` before.
-- When the identity moves while `adopt` runs, the recheck rejects with `PersistenceIdentityMismatchError` also when the aborted request reports only an abort. The error of the request is its `cause`. Before, the caller on a phone saw the abort and did not close the local data.
-- The package now loads `@baukit/api-runtime` at run time, before only its types.
 
 ## 0.51.4
 
