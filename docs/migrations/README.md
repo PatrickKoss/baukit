@@ -937,6 +937,7 @@ After the bump, run the steps that release branches often miss before you start 
     - Test it once in your app: confirm a profile, read what your `sessionSubject` returns, sign out, and call
       `handleAccountErased({ profileId: thatValue, account })` on the lifecycle with the account of the token. It
       resolves `erased`, or `waits-for-close` when the partition is still open. A wrong ID gives `not-found`.
+      `kept` means that a partition of that profile exists, but the report does not prove that it is the erased one.
     - `handleAccountErased` returns that result now instead of nothing. TypeScript refuses a hook that returns the call
       directly, so write `async ({ ... }) => { await lifecycle.handleAccountErased({ ... }); }`.
     - A handler of your own for `onOtherProfileErased` never ends the session and never touches the open partition. It
