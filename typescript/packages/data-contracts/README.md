@@ -487,6 +487,9 @@ A report made while no hook is mounted waits for the next one. A deletion that f
 
 A report has these limits:
 
+- `profileId` must be the ID that the app passes to `selectSubject`, or as `profileId` to
+  `useSessionPersistence`. With any other value, such as a counter that `sessionSubject` returns, nothing is
+  deleted, and nothing fails.
 - With an opaque token, or an `account` that is left out, it deletes nothing, also when the profile ID is
   known.
 - A profile that is still selected goes when its partition closes, but only if the report has a `profileId`.
@@ -496,6 +499,17 @@ A report has these limits:
   only in memory. When the app ends before that, it is gone and the data stays. It goes when the
   same account is refused again on this device, or with `purgeSignedOutPartitions`. Once the registry entry
   is marked, the next start finishes the deletion.
+
+`handleAccountErased` resolves with what it found, so a test in your app can prove that the ID is right:
+
+- `erased`: At least one partition is deleted.
+- `waits-for-close`: The partition of `profileId` is still selected and goes when it closes.
+- `kept`: The account has a partition, but the report does not prove that it is erased, for example because a
+  newer token confirmed it.
+- `not-found`: Nothing here matches. The report has another profile ID or no readable account, or no owner is
+  recorded. Normal for a repeated report and on another device.
+
+It still rejects when a deletion fails.
 
 `unverifiedTokenAccount` comes from `@baukit/api-runtime`, `erased` from the session event of the auth
 packages. The registry entry then records which account and token confirmed the profile, as a digest of the

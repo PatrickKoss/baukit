@@ -119,6 +119,10 @@ onOtherProfileErased: ({ subject, refusedAccount }) =>
 - It must keep the session. The runtime calls it whenever it can't prove that the refusal is about the
   current profile. After a token renewal it can be the current profile after all, and the next request then
   runs `onProfileErased`.
+- `subject` is what `sessionSubject` returned for the refused request. Use it as `profileId` only when that is
+  the ID that names the profile's local data. If `sessionSubject` returns a counter or the `sub` of the token,
+  return the confirmed profile ID instead, or keep the profile ID of each request yourself. Otherwise the
+  deletion finds nothing, and nothing fails.
 - It needs a name: `subject`, `refusedAccount` or both. With neither, no hook runs. One answer never runs
   both hooks.
 - It also runs when the caller aborts the request while the runtime compares the accounts, because an app

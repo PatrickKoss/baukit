@@ -97,6 +97,9 @@ profile. `handleAccountErased(erased)` on the lifecycle decides which partition 
   a new profile was confirmed.
 - A token without `iss`, `sub` or `iat`, and an opaque token, name no account. The partition stays.
 
+It resolves `erased`, `waits-for-close`, `kept` or `not-found`. A wrong `profileId` gives `not-found` and
+deletes nothing.
+
 When this deletion fails, the method rejects and the state is `profile-erased` with `cleanup: 'failed'`,
 unless another profile is selected by then. The next transition or start tries again.
 

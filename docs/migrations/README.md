@@ -801,6 +801,17 @@ After the bump, run the steps that release branches often miss before you start 
     - `src/authenticated-api.ts`: take the option `onOtherProfileErased`. `src/api.ts`: pass `otherErasures.report`.
     - `src/local-data.ts`: pass `otherErasures` to `useSessionPersistence`. An app that calls the lifecycle itself calls
       `handleAccountErased({ profileId: subject, account: refusedAccount })`.
+    - `profileId` must be the ID that your app passes to `selectSubject` or, with the hook, as `profileId` to
+      `useSessionPersistence`. `subject` is what `sessionSubject` returned for the refused request. The confirmed profile
+      ID is right. A counter of sessions or the `sub` of the token also binds a request to its session, but names no
+      local data. Return the confirmed profile ID instead, or keep the profile ID of each request yourself and report
+      that. With another value nothing is deleted, and nothing fails. Without `profileId`, a report about the partition
+      that is still selected is lost.
+    - Test it once in your app: confirm a profile, read what your `sessionSubject` returns, sign out, and call
+      `handleAccountErased({ profileId: thatValue, account })` on the lifecycle with the account of the token. It
+      resolves `erased`, or `waits-for-close` when the partition is still open. A wrong ID gives `not-found`.
+    - `handleAccountErased` returns that result now instead of nothing. TypeScript refuses a hook that returns the call
+      directly, so write `async ({ ... }) => { await lifecycle.handleAccountErased({ ... }); }`.
     - A handler of your own for `onOtherProfileErased` never ends the session and never touches the open partition. It
       can run more than once for one profile.
     - Delete what your app keeps for a profile outside the local store in the `erase` hook of the lifecycle. It
