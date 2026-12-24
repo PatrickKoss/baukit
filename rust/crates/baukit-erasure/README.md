@@ -162,7 +162,8 @@ Copy `POSTGRES_CANCELLED_JOB_MIGRATION_SQL` (0007) after 0006. It adds the trigg
 `erasure_job_cancelled`: a cancelled identity job ends as `failed` with the error
 `identity deletion job cancelled`, so its operation ends as `failed` too and
 `requeue_failed` repairs both. The migration also repairs operations that a cancelled job
-left pending. If the cancelled job was already purged, the operation ends as `failed` and there
+left pending. The worker logs such a job as `job failed` with `error_code=unclassified`, because the
+error is a sentence and no code. If the cancelled job was already purged, the operation ends as `failed` and there
 is no job to requeue.
 
 Re-erasure upserts the fence and sets `erased_at` again. An application role
