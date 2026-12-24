@@ -22,14 +22,14 @@ tracked_tree() {
   if [ -e "$index" ]; then
     cp -p "$index" "$work/index"
   fi
-  GIT_INDEX_FILE="$work/index" git -C "$root" add --update -- mobile
+  GIT_INDEX_FILE="$work/index" git -C "$root" add --update
   GIT_INDEX_FILE="$work/index" git -C "$root" write-tree
 }
 
 before=$(tracked_tree)
 "$@"
 after=$(tracked_tree)
-changed=$(git -C "$root" diff-tree -r --name-only "$before" "$after")
+changed=$(git -C "$root" diff-tree -r --name-only "$before" "$after" -- mobile)
 if [ -n "$changed" ]; then
   {
     echo "build:sw changed files that git tracks, so the copy in the repository is stale:"
