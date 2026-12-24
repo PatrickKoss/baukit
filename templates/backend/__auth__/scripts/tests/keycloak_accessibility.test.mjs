@@ -217,9 +217,23 @@ function submitEvent() {
   };
 }
 
-async function runTheme(document) {
+async function runTheme(document, window = new EventTarget()) {
   const source = await readFile(SCRIPT_URL, 'utf8');
-  vm.runInNewContext(source, { document });
+  vm.runInNewContext(source, { document, window, Event });
+}
+
+async function pollingStopsAfterLoad(formId) {
+  const document = new FakeDocument();
+  form(document, formId);
+  const window = new EventTarget();
+  let stops = 0;
+  window.addEventListener('beforeunload', () => {
+    stops += 1;
+  });
+  await runTheme(document, window);
+  assert.equal(stops, 0);
+  window.dispatchEvent(new Event('load'));
+  return stops === 1;
 }
 
 test('empty login describes every error and focuses username', async () => {
@@ -464,6 +478,11 @@ test('native invalid events cover the inherited username-hidden form', async () 
   assert.ok(document.getElementById('baukit-client-error-password'));
   assert.equal(document.activeElement, password);
   assert.equal(password.getAttribute('autocomplete'), 'current-password');
+});
+
+test('only the registration form ignores a sign-in in another tab', async () => {
+  assert.equal(await pollingStopsAfterLoad('kc-register-form'), true);
+  assert.equal(await pollingStopsAfterLoad('kc-form-login'), false);
 });
 
 test('other Keycloak pages remain unchanged', async () => {

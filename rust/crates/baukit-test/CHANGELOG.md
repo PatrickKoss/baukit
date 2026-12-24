@@ -15,6 +15,7 @@ All notable changes to `baukit-test` are documented here.
 
 ### Changed
 
+- The Keycloak fixture runs the rebuilt image of Keycloak 26.8.4, which fixes CVE-2026-149235 in NSS.
 - The README shows how a product runs its tests with the login of the API, which has only the rights that the migrations grant.
 
 ## [0.51.4] - 2026-12-23

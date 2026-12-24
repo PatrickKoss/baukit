@@ -152,7 +152,7 @@ async fn adapter_crud(clock: SkewedClock) -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL adapter verification"]
 async fn a_write_raises_a_future_updated_at() -> Result<(), Box<dyn Error>> {
-    let (fixture, pool) = start_pool().await?;
+    let (fixture, pool) = database::start().await?;
     let repository = PostgresItemRepository::new(pool.clone());
     let item = Item {
         id: uuid::Uuid::from_u128(1),

@@ -19,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from collections.abc import Callable, Iterator, Mapping
@@ -120,13 +121,25 @@ while [ "$(wc -l < "$FAKE_STATE/commands")" -lt "$HANGS_UNTIL" ]; do
 done
 exec sleep 600
 """
+NO_PROGRAM_OPEN_FOR_WRITING = threading.Lock()
 IN_ITS_OWN_GROUP = ["sh", "-c", 'echo $$ > "$FAKE_STATE/group"; exec "$@"', "sh"]
 
 
 def program(path: Path, text: str) -> None:
+    """Writes a program that a script can start at once.
+
+    A process that another thread starts meanwhile would hold the file open for writing until its
+    own exec, and starting the program would fail with "Text file busy".
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    with NO_PROGRAM_OPEN_FOR_WRITING:
+        path.write_text(text)
     path.chmod(0o755)
+
+
+def start_script(command: list[str], **options) -> subprocess.Popen:
+    with NO_PROGRAM_OPEN_FOR_WRITING:
+        return start_process([*IN_ITS_OWN_GROUP, *command], **options)
 
 
 class Sandbox:
@@ -285,8 +298,8 @@ def run(script: Script, stop: Stop = NO_STOP) -> Run:
         (sandbox.state / "commands").touch()
         with (
             trace.open("w") as output,
-            start_process(
-                [*IN_ITS_OWN_GROUP, *command],
+            start_script(
+                command,
                 cwd=sandbox.root,
                 env={
                     **sandbox.environment,
@@ -310,9 +323,13 @@ def run(script: Script, stop: Stop = NO_STOP) -> Run:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
         commands = (sandbox.state / "commands").read_text().splitlines()
-        traced = dict(
-            map(int, line.split()) for line in (sandbox.state / "traced").read_text().splitlines()
-        )
+        lines = sandbox.state / "traced"
+        if not lines.exists():
+            raise AssertionError(
+                f"no command of the script was traced, exit status {process.returncode}, "
+                f"output:\n{trace.read_text(errors='replace')}"
+            )
+        traced = dict(map(int, line.split()) for line in lines.read_text().splitlines())
         signals = list(sandbox.state.glob("sent-*"))
         output = trace.read_text(errors="replace")
         recipe = RECIPE_STATUS.findall(output)
@@ -398,8 +415,8 @@ def run_to_a_fork(
         command = preloaded(library, sandbox.state / "forks", stop, script(sandbox))
         for name in ("commands", "trace"):
             (sandbox.state / name).touch()
-        with start_process(
-            [*IN_ITS_OWN_GROUP, *command],
+        with start_script(
+            command,
             cwd=sandbox.root,
             env={
                 **sandbox.environment,

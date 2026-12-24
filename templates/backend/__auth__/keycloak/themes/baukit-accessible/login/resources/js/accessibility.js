@@ -225,11 +225,24 @@
     announceServerError(form);
   }
 
+  // authChecker.js leaves the page when another tab signs in, and the restart that it opens ends that
+  // sign-in, because Keycloak removes the session cookies on each request for the registration form, see
+  // https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L836
+  // Its polling stops only at a beforeunload event.
+  function keepRegistrationOpen() {
+    window.addEventListener('load', () => window.dispatchEvent(new Event('beforeunload')), {
+      once: true,
+    });
+  }
+
   function initialize() {
     const login = document.getElementById('kc-form-login');
     if (login) initializeForm(login, false);
     const registration = document.getElementById('kc-register-form');
-    if (registration) initializeForm(registration, true);
+    if (registration) {
+      initializeForm(registration, true);
+      keepRegistrationOpen();
+    }
   }
 
   if (document.readyState === 'loading') {
