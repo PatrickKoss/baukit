@@ -1024,6 +1024,11 @@ After the bump, run the steps that release branches often miss before you start 
     `scripts/check-js-bundle.test.mjs` to `test:scripts` in `mobile/package.json`. A debug build for the Android tests
     now stops when Hermes would run a function of the bundle wrongly. If it does, look for a tool of your own that
     minifies the bundle or for a dependency that ships such a function already.
+78. Web apps: copy `web/scripts/ui-explore.mjs` and `web/scripts/ui-explore.test.mjs`. `web-unit` now fails when
+    Bombadil cannot load `web/e2e/explore/spec.ts`. Move imports to the top of each file the spec reaches, and use no
+    `URL`, `URLSearchParams` or `btoa` outside `extract` and custom actions. Then run `make ui-explore` once. It fails
+    with fewer than 2.5 steps per second that are not `Waiting`.
+    [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) says how to find the cause.
 
 
 ## Upgrading to 0.51.4

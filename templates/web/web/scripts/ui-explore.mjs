@@ -23,6 +23,9 @@ const STOP_MS = Number(process.env.UI_EXPLORE_STOP_MS ?? 10_000);
 const VIOLATION = 2;
 const MAX_RESTARTS = 2;
 const ACTION = /^\d+:\d{2}\.\d+ /;
+const WAITING = /^\S+ Waiting$/;
+const MIN_REAL_STEPS_PER_SECOND = 2.5;
+const SECONDS_PER_UNIT = { s: 1, m: 60, h: 3600, d: 86_400 };
 const FIRST_SCREENSHOT_TIMEOUT = 'timed out waiting for response for Page.captureScreenshot';
 const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 
@@ -31,6 +34,12 @@ const { values: options } = parseArgs({
     'time-limit': { type: 'string', default: '60s' },
   },
 });
+
+function minRealSteps() {
+  const [, amount, unit] = /^(\d+(?:\.\d+)?)([smhd])$/.exec(options['time-limit']) ?? [];
+  if (unit === undefined) throw new Error('--time-limit must be a number with s, m, h or d');
+  return Math.ceil(Number(amount) * SECONDS_PER_UNIT[unit] * MIN_REAL_STEPS_PER_SECOND);
+}
 
 /** Starts a program in its own process group, so that Ctrl-C reaches it only through this script. */
 function start(command, args, stdio) {
@@ -159,13 +168,21 @@ function reportViolation(properties) {
   console.error(`  inspect: cd ${WEB} && pnpm exec bombadil browser inspect ${TRACE}`);
 }
 
+function reportTooFewSteps(steps) {
+  const { real, waiting } = steps;
+  console.error(
+    `\nui-explore: only ${real} steps besides ${waiting} waits in ${options['time-limit']}, at least ${minRealSteps()} are needed`,
+  );
+  console.error(`  inspect: cd ${WEB} && pnpm exec bombadil browser inspect ${TRACE}`);
+}
+
 async function runBombadil(bombadil) {
   const violated = new Set();
-  let acted = false;
+  const steps = { real: 0, waiting: 0 };
   let timedOut = false;
   createInterface({ input: bombadil.stdout }).on('line', (line) => {
     console.log(line);
-    acted ||= ACTION.test(line);
+    if (ACTION.test(line)) steps[WAITING.test(line) ? 'waiting' : 'real'] += 1;
     const property = /^(\w+) was violated/.exec(line)?.[1];
     if (property !== undefined) violated.add(property);
   });
@@ -175,6 +192,11 @@ async function runBombadil(bombadil) {
   });
   const code = await bombadil.closed;
   if (code === VIOLATION) reportViolation(violated);
+  if (code === 0 && steps.real < minRealSteps()) {
+    reportTooFewSteps(steps);
+    return { code: 1, failedToStart: false };
+  }
+  const acted = steps.real + steps.waiting > 0;
   return { code: code ?? 1, failedToStart: code === 1 && timedOut && !acted };
 }
 
@@ -214,6 +236,7 @@ async function explore() {
 }
 
 async function main() {
+  minRealSteps();
   const isolated = process.env[ISOLATED] !== undefined;
   if (!isolated) build();
   const isolate = process.platform === 'linux' && process.env.BAUKIT_E2E_NETWORK_ISOLATION !== '0';
