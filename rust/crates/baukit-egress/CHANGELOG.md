@@ -4,6 +4,17 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `EgressOptions::with_named_host(&url)` lets telemetry name the host of a URL from your configuration. It does not widen what the client may reach. `named_hosts()` returns the names.
+- The gauge `egress_destination_info{destination, server_address}` is always 1 and lists the named hosts of each client. After 20 hosts for one client the rest count as `other`.
+
+### Changed
+
+- The `egress.request` span has `server.address` and `server.port` only for a host that the options of the client list: an `AllowedEndpoint` from `new` or `from_url`, an entry of `with_host_allowlist`, or a host of `with_named_host`. Every other host is `user-chosen` without a port. Before, the span named every host and port, also one that a user typed. An endpoint of a tenant and `BAUKIT_EGRESS_ALLOWED_HOSTS` name nothing. See `docs/migrations/egress-host-names.md`.
+- The `Debug` output of `EgressError`, `EgressRequest`, `AllowedEndpoint` and `GuardedGrpcChannel` and the debug log of a failed DNS lookup no longer show such a host. `EgressError` prints no dialed address and no header values.
+- When the message of a transport error contains such a host, a fixed text replaces the cause of `EgressError::Transport`. A downcast of that cause to `reqwest::Error` then finds nothing.
+
 ## [0.51.4] - 2026-12-23
 
 ## [0.51.3] - 2026-12-20

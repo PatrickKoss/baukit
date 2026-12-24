@@ -4,6 +4,24 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+### Breaking
+
+- `TelemetryError` has the variant `InvalidHistogramBuckets { metric, problem }`. A `match` without a wildcard needs an arm for it.
+- `mcp_request_duration_seconds`, `mcp_authentication_policy_duration_seconds` and `mcp_tool_duration_seconds` have buckets. Prometheus gets `_bucket` series and no longer a `quantile` label. Move queries that read the label, see `docs/migrations/histogram-buckets.md`.
+
+### Added
+
+- `TelemetryBuilder::histogram_buckets(metric, buckets)` gives a histogram of the product its buckets. `init` fails for bounds that are empty, infinite or not in rising order, and for a metric that already has buckets.
+- `init` installs a panic hook. Each panic writes one error line `panicked` with the target `baukit::panic`, `code.filepath` and `code.lineno`, and counts in `panics_total{file, line}`. Neither has the text of the panic. When the log filter hides the line, it goes to standard error. A hook that the process installed before `init` still runs.
+- `testing::TraceCapture::install_with_rust_log(directives)` (feature `test-support`) captures with the filter that `RUST_LOG` would give.
+
+### Changed
+
+- Outside the local environment, standard error no longer has the text of a panic or the backtrace of `RUST_BACKTRACE`, because the text can hold user data.
+- `RUST_LOG=debug` no longer shows the debug lines of `hyper_util`, `reqwest`, `rustls` and `tonic`, which can name hosts and headers, and `rustls_platform_verifier` is off. A directive that names the target, such as `hyper_util=debug`, shows them. One for a module, such as `hyper_util::client=debug`, applies to that module only. The same holds for a log level raised at run time.
+- For `rmcp`, only a directive that names `rmcp` itself lifts the limit. Before, any directive whose target starts with `rmcp` did.
+- The histograms that a product registers with `histogram_buckets` get exemplars, as those of baukit do.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed
