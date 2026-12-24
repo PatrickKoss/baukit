@@ -21,7 +21,7 @@ Keycloak runs in the product compose stack, E2E and QA. `deploy/platform/keycloa
 Where the backend is itself an OAuth client of the provider, [ADR 0040](0040-oauth-client-authentication.md) decides how it authenticates.
 
 ## Enforced by
-- `profile_validation_matches_reference_table` (P-05, proptest) and `access_tokens_with_several_audiences_check_azp_only_with_an_allow_list` in `rust/crates/baukit-auth/src/verifier/claims_tests.rs`. Gate step `rust-tests`.
+- `profile_validation_matches_reference_table` (P-05, every combination) and `access_tokens_with_several_audiences_check_azp_only_with_an_allow_list` in `rust/crates/baukit-auth/src/verifier/claims_tests.rs`. Gate step `rust-tests`.
 - `clerk_sessions_refuse_every_token_with_a_client_id`, `clerk_sessions_refuse_access_token_types_and_machine_subjects` and `sessions_with_an_audience_need_a_configured_one` in `rust/crates/baukit-auth/tests/token_profiles.rs`.
 - `trusted_proxy_hops_are_accepted_outside_local_up_to_the_bound` and `rate_limit_defaults_ignore_forwarded_for_and_bucket_ipv6_by_64` in `rust/crates/baukit-config/src/tests.rs` pin the proxy default.
 - Nothing checks that production overlays carry no Keycloak. A test in `platform-validate` that rejects the `keycloak` base under a production overlay would.

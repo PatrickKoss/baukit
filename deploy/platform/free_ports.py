@@ -9,7 +9,7 @@ import random
 import socket
 import sys
 
-CANDIDATES = range(20000, 30000)
+CANDIDATES = range(20000, 25000)
 
 
 def is_free(port: int) -> bool:
