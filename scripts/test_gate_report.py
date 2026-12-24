@@ -111,6 +111,11 @@ class GateReportTests(unittest.TestCase):
         self.assertIn(f"waits in {after}", output)
         self.assertRegex(output, rf"(?m)^\s+6\.80\s+rust-tests\s+{before}\s+cargo binary")
 
+    def test_a_step_that_did_not_do_its_check_is_marked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self.make_run(Path(tmp) / "run", [step("mutants", 4, status="not tested")])
+            self.assertRegex(self.run_main(run)[1], r"(?m)^  mutants\s+4, not tested$")
+
     def test_an_empty_directory_says_what_is_missing(self):
         with tempfile.TemporaryDirectory() as directory:
             code, output, _ = self.run_main(directory)

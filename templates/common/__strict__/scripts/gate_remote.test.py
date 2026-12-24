@@ -1012,6 +1012,14 @@ class CacheTests(RemoteGateCase):
         for _ in range(2):
             self.assertIn("rust-tests passed on builder", self.passing_run())
 
+    def test_a_step_that_did_not_do_its_check_there_is_not_tested_here(self):
+        self.write("rust-tests.sh", TESTS + "count untested no time left\n")
+        self.commit()
+        for _ in range(2):
+            output = self.passing_run()
+            self.assertIn("rust-tests not tested: no time left on builder", output)
+            self.assertIn("NOT TESTED: rust-tests (no time left)", output.splitlines()[-1])
+
     def test_hosts_with_different_tools_leave_no_common_pass(self):
         self.host("second", version="2.0")
         self.hosts_file("builder", "second")

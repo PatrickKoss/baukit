@@ -6436,6 +6436,36 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
+=== 1109 mobile/app/+not-found.tsx
+import type { ReactElement } from 'react';
+import { Stack } from 'expo-router';
+import { ScrollView, Text } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { useGoUp } from '@baukit/navigation/expo-router';
+
+import { ActionButton } from '../src/action-button';
+import { titledScreenStyles } from '../src/screen-styles';
+import { useTheme } from '../src/theme';
+
+/** Opens for an address that no other file in `app/` answers, signed in or not. */
+export default function NotFoundScreen(): ReactElement {
+  const { t } = useTranslation('navigation');
+  const { theme } = useTheme();
+  const openStart = useGoUp('/');
+  const styles = titledScreenStyles(theme);
+  const options = { title: t('notFound') };
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.page}>
+      <Stack.Screen options={options} />
+      <Text accessibilityRole="header" style={styles.title}>
+        {t('notFound')}
+      </Text>
+      <Text style={styles.text}>{t('notFoundDetail')}</Text>
+      <ActionButton label={t('openStart')} onPress={openStart} />
+    </ScrollView>
+  );
+}
+
 === 1041 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
@@ -8609,7 +8639,7 @@ test('a QA flag in any env file Expo loads is refused', () =>
     },
   ));
 
-=== 2571 mobile/scripts/screens-flow.mjs
+=== 2616 mobile/scripts/screens-flow.mjs
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -8618,7 +8648,7 @@ import { writeOrCheckFlow } from './generated-flow.mjs';
 const ROUTE_TYPES = new URL('../.expo/types/router.d.ts', import.meta.url);
 const FLOW = new URL('../.maestro/screens.yaml', import.meta.url);
 const SKIPPED = new URL('../.maestro/screens-skip.txt', import.meta.url);
-const EXPO_SITEMAP = '/_sitemap';
+const PAGES_WITHOUT_ADDRESS = new Set(['/_sitemap', '/+not-found']);
 const SIGNED_OUT_GROUP = '/(auth)';
 
 /** Reads the paths that redirect instead of rendering a screen, one per line, `#` for comments. */
@@ -8638,7 +8668,7 @@ export function staticScreens(types, skipped = new Set()) {
   const signedOutByPath = new Map();
   for (const [, pathname] of inputs.matchAll(/pathname: (`[^;]*`)[;,]/g)) {
     const path = /`([^`]*)`$/.exec(pathname)[1];
-    if (path === EXPO_SITEMAP || path.includes('[') || skipped.has(path)) continue;
+    if (PAGES_WITHOUT_ADDRESS.has(path) || path.includes('[') || skipped.has(path)) continue;
     const signedOut = pathname.includes(SIGNED_OUT_GROUP);
     signedOutByPath.set(path, signedOut && (signedOutByPath.get(path) ?? true));
   }
@@ -8688,7 +8718,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 2024 mobile/scripts/screens-flow.test.mjs
+=== 2099 mobile/scripts/screens-flow.test.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -8698,6 +8728,7 @@ import { screensFlow, skippedPaths, staticScreens } from './screens-flow.mjs';
 const TYPES = [
   '      hrefInputParams: { pathname: Router.RelativePathString, params?: Router.UnknownInputParams }',
   '{ pathname: `/_sitemap`; params?: Router.UnknownInputParams; }',
+  '{ pathname: `/+not-found`, params: Router.UnknownInputParams & {  } }',
   "{ pathname: `${'/(auth)'}/sign-in` | `/sign-in`; params?: Router.UnknownInputParams; }",
   "{ pathname: `${'/(tabs)'}` | `/`; params?: Router.UnknownInputParams; }",
   "{ pathname: `${'/(auth)'}` | `/`; params?: Router.UnknownInputParams; }",
@@ -9671,7 +9702,7 @@ it('has the same settings texts in German as in English', () => {
   expect(compareCatalogKeys(englishSettings, germanSettings)).toEqual({ missing: [], extra: [] });
 });
 
-=== 773 mobile/src/localization/de.ts
+=== 913 mobile/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -9683,6 +9714,9 @@ export const germanCatalog = {
     workspace: 'Arbeitsbereich',
     items: 'Einträge',
     privacy: 'Datenschutz',
+    notFound: 'Seite nicht gefunden',
+    notFoundDetail: 'Diese Adresse führt zu keiner Seite der App.',
+    openStart: 'Zur Startseite',
   },
   bootstrap: {
     loadingItems: 'Einträge werden geladen…',
@@ -9700,7 +9734,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 659 mobile/src/localization/en.ts
+=== 802 mobile/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -9712,6 +9746,9 @@ export const englishCatalog = {
     workspace: 'Workspace',
     items: 'Items',
     privacy: 'Privacy',
+    notFound: 'Page not found',
+    notFoundDetail: 'This address does not lead to a page of the app.',
+    openStart: 'Go to the start page',
   },
   bootstrap: {
     loadingItems: 'Loading items…',
@@ -9897,6 +9934,55 @@ it.each(rows)('goes back $name', async ({ start, steps, back }) => {
     await expectScreen(path);
   }
   expect(await pressBack()).toBe(false);
+});
+
+=== 1426 mobile/src/not-found.test.tsx
+import { fireEvent, screen } from '@testing-library/react-native';
+import { Stack } from 'expo-router';
+import { renderRouter } from 'expo-router/testing-library';
+import { Text } from 'react-native';
+
+import NotFoundScreen from '../app/+not-found';
+import { initializeI18n } from './localization/i18n';
+
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+const hiddenHeader = { headerShown: false };
+
+function RootLayout() {
+  return (
+    <Stack screenOptions={hiddenHeader}>
+      <Stack.Screen name="(tabs)" />
+    </Stack>
+  );
+}
+
+const GroupLayout = () => <Stack screenOptions={hiddenHeader} />;
+
+async function leaveUnknownAddress(): Promise<void> {
+  await renderRouter(
+    {
+      _layout: RootLayout,
+      '(tabs)/_layout': GroupLayout,
+      '(tabs)/index': () => <Text>Start screen</Text>,
+      '+not-found': NotFoundScreen,
+    },
+    { initialUrl: '/no-such-page' },
+  );
+  expect(screen.getByRole('header', { name: 'Page not found' })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Go to the start page' }));
+}
+
+beforeEach(async () => {
+  await initializeI18n('en');
+});
+
+it('leads from an unknown address to the start screen', async () => {
+  await leaveUnknownAddress();
+  expect(screen.getByText('Start screen')).toBeOnTheScreen();
 });
 
 === 2114 mobile/src/privacy-manifest.test.ts

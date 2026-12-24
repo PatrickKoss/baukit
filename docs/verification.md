@@ -191,14 +191,23 @@ The gate steps `mutants` and `ts-mutants` run on every change in their workspace
    has no mutant of gets the mean of the others.
 3. An estimate within `later` of `[quality.mutants_budget_seconds]` in `scripts/ci-gate.toml` runs
    those mutants. A larger estimate runs nothing, prints `deferred to nightly` with the make target
-   that runs the diff by hand, and passes.
+   that runs the diff by hand, and the gate shows the step as `not tested`.
 
-Without the timing of a full run, the steps test changed lines until the budget is used up, build
-included: `first_run` until a run has tested a mutant, then `later`. Proof-guarded and `kernels/`
+Without the timing of a full run, the steps test changed lines until the budget is used up:
+`first_run` until a run has tested a mutant, then `later`. Proof-guarded and `kernels/`
 files go first. The run stores the timing it measured, prints how many are left, and keeps what it
 tested in `.ci-gate/mutants/progress.json`, so the next run continues with the rest. `ts-mutants`
 counts in files, because Stryker has no listing. A run that ends before the first mutant prints
-`0 mutants tested` as its last line and passes. The second such run in a row fails.
+`0 mutants tested` with the reason, and the gate shows it as `not tested`. The second such run in a
+row fails. A mutant that does not compile is no verdict, so it does not end the row.
+
+`mutants` first builds the unmutated tests of the first package, for up to `build` seconds outside the
+budget. The next run goes on with a build that took longer. Such a run is `not tested` and counts for the row
+only when the build finished no crate. All checkouts on a host share this build,
+in `~/.cache/baukit/mutants/baukit`, under the size limit that
+[manifest.md](guide/manifest.md#qualitymutants_budget_seconds) describes. A gate that finds another
+one using it tests nothing, at once, and says so. `BAUKIT_MUTANTS_TARGET_DIR` and
+`BAUKIT_MUTANTS_USE_WORKSPACE_TARGET` keep the build in one checkout.
 
 The nightly jobs on main save their timing file to the Actions cache, and the pull request job
 restores the newest one, so hosted runs use the last nightly's timing. Before the first nightly
@@ -253,11 +262,14 @@ the unmutated code once.
 When no test passes in the unmutated run of cargo-mutants, no mutant of that call gets a verdict. The
 run fails and its shard does not count as covered.
 
-cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
+cargo-mutants runs in a copy of the repository, because tests
 read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks
 and file modes, and the CLI's policy tests use the pinned tools of the checkout, which the step
-installs. Each shard has its own copy and build directory, which a full run deletes when it ends.
-`make mutants-diff` and the `mutants` step keep theirs for the next run. `make mutants`, `make
+installs. Each shard of a full run has its own copy and build directory under
+`<workspace>/target/mutants`, and the run deletes them when it ends. `make mutants-diff` and the
+`mutants` step share one copy and one build with all checkouts on the host, in
+`~/.cache/baukit/mutants/baukit`. Another rustc version or another `RUSTC_WRAPPER` empties that build. Without
+`RUSTC_WRAPPER` in the environment the script uses sccache when it is installed. `make mutants`, `make
 mutants-diff` and `make ts-mutants` lease a `docker-heavy` slot when `BAUKIT_HEAVY_SLOT_DIR` is set.
 Results land in `.ci-gate/mutants/`, Stryker reports in each package's `reports/mutation/`.
 

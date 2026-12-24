@@ -768,6 +768,23 @@ After the bump, run the steps that release branches often miss before you start 
        `SELECT field_names, count(*) FROM baukit_credentials GROUP BY field_names`.
     9. Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `misconfigured` and `not_stored`.
        The owner of the connection does not see these.
+72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
+    host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`, `scripts/gate.py`,
+    `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.
+    - Run `python3 scripts/mutants.py build` once on each host that runs the gate. It builds the unmutated tests
+      without a time limit into `~/.cache/baukit/mutants/<app>`. Without it the first gates build for up to `build`
+      seconds of `[quality.mutants_budget_seconds]` each, until the build is done. If your gate runs with
+      `RUSTC_WRAPPER` set, set the same value here, because another wrapper empties the build.
+    - A step that tests no mutant now shows as `not tested`, with the reason in the last lines of the gate. A script
+      of your own that reads step statuses from `timings.json` must not count it as a pass. `deferred to nightly` is
+      such a step too.
+    - When the step says that the limit of the build is too short for this computer, run the same command there, or
+      raise `build`.
+    - If you set `first_run` high because the build was part of it, set it back to the time your slowest crate needs
+      for one mutant.
+    - The folders of all products on a host together take at most 20 GB. A host that runs the gates of many products
+      builds less often with a higher `BAUKIT_MUTANTS_CACHE_GB`.
+    - Delete `.mutants/target` and `.mutants/tree` in your checkouts. Only `make mutants` still uses them.
 
 ## Upgrading to 0.51.4
 

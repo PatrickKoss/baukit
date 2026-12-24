@@ -7,6 +7,7 @@ invalidate one of those steps.
 """
 
 import re
+import tempfile
 import tomllib
 import unittest
 from collections.abc import Iterable
@@ -98,13 +99,20 @@ def trace_filter_matches(crate: Path, target: str) -> bool:
     parts = [part for part in selected.split("::") if part]
     if not parts:
         return False
-    sources = list((crate / "src").rglob("*.rs")) if name == "lib" else [crate / f"tests/{name}.rs"]
+    modules = crate / "tests"
+    if name == "lib":
+        sources = list((crate / "src").rglob("*.rs"))
+    elif (modules / name / "main.rs").is_file():
+        modules = modules / name
+        sources = [modules / "main.rs"]
+    else:
+        sources = [modules / f"{name}.rs"]
     for index, part in enumerate(parts):
         declared = re.compile(rf"\b(?:fn|mod) {re.escape(part)}\b")
         if not any(source.is_file() and declared.search(source.read_text()) for source in sources):
             return False
         if index + 1 < len(parts) and name != "lib":
-            sources = [crate / f"tests/{part}.rs", crate / f"tests/{part}/mod.rs"]
+            sources = [modules / f"{part}.rs", modules / part / "mod.rs"]
     return True
 
 
@@ -284,6 +292,33 @@ class IncludedPathsTests(unittest.TestCase):
         const REAL: &str = include_str!("real.sql");
         """
         self.assertEqual(included_paths(source), ["real.sql"])
+
+
+class TraceFilterTests(unittest.TestCase):
+    def test_a_filter_matches_modules_of_a_test_file_and_of_a_test_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crate = Path(directory)
+            sources = {
+                "tests/single.rs": "mod trace;",
+                "tests/trace.rs": "fn single_case() {}",
+                "tests/folder/main.rs": "mod trace;",
+                "tests/folder/trace.rs": "fn folder_case() {}",
+            }
+            for path, source in sources.items():
+                (crate / path).parent.mkdir(parents=True, exist_ok=True)
+                (crate / path).write_text(source)
+            for target, matches in (
+                ("single/trace", True),
+                ("single/trace::single_case", True),
+                ("single/trace::folder_case", False),
+                ("folder/trace", True),
+                ("folder/trace::folder_case", True),
+                ("folder/trace::single_case", False),
+                ("folder/renamed", False),
+                ("missing/trace", False),
+            ):
+                with self.subTest(target=target):
+                    self.assertEqual(trace_filter_matches(crate, target), matches)
 
 
 class BuildInputTests(unittest.TestCase):
