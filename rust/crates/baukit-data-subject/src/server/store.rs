@@ -29,6 +29,8 @@ use crate::{
     OperationStatus,
 };
 
+const EXECUTION_LOCK_NAMESPACE: &str = "baukit-data-subject:execution:";
+
 /// PostgreSQL operation storage. Products apply the published migration first.
 ///
 /// `D` and `X` are the deleter and export product of its [`DataSubjectConfig`].
@@ -336,8 +338,9 @@ pub fn purges(pool: &PgPool) -> Purges {
         })
 }
 
-/// Takes the operation locks before the job locks, like execution does: an execution holds its
-/// operation when it completes the job, so the other order could end in a deadlock.
+/// Locks the operations before their jobs. An execution, and a call that ends a job, lock the job first,
+/// but then only a pending operation. The purge leaves those out, so neither side waits for the other in a
+/// circle.
 async fn purge_operations(
     connection: &mut PgConnection,
     now: Timestamp,
@@ -373,11 +376,17 @@ async fn purge_export_parts(
     Ok(deleted)
 }
 
+/// Reads the operation once no other attempt works on it. The advisory lock lasts until the
+/// transaction ends. The row stays unlocked, so a call that ends the job does not wait for the attempt.
 pub(super) async fn load_for_execution(
     connection: &mut PgConnection,
     id: Uuid,
 ) -> Result<Option<OperationResource>, DataSubjectError> {
-    sqlx::query("SELECT id, kind, status, subject_reference, created_at, completed_at, categories, restrictions, parts, receipt, error_code FROM data_subject_operations WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{EXECUTION_LOCK_NAMESPACE}{id}"))
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("SELECT id, kind, status, subject_reference, created_at, completed_at, categories, restrictions, parts, receipt, error_code FROM data_subject_operations WHERE id = $1")
         .bind(id).fetch_optional(connection).await?.map(|row| resource(&row)).transpose()
 }
 

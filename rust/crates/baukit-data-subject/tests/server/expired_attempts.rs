@@ -12,11 +12,10 @@ const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(10);
 const LEASE: Duration = Duration::from_secs(60);
 
-/// The attempt holds the operation, and its own clock says that its lease still runs. The other
-/// worker's clock is past the lease.
+/// The attempt's own clock says that its lease still runs. The other worker's clock is past the lease.
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn a_claim_past_the_lease_does_not_deadlock_with_the_last_attempt() -> TestResult {
+async fn a_claim_past_the_lease_ends_the_last_attempt_while_it_works() -> TestResult {
     let expired = Expired::start("expired-export-key-01").await?;
     let working = expired.f.product.work_gate.lock().await;
     let attempt = expired.attempt();
@@ -26,37 +25,8 @@ async fn a_claim_past_the_lease_does_not_deadlock_with_the_last_attempt() -> Tes
     expired.wait_until_done_or_blocked(&claim).await?;
     drop(working);
 
-    let attempt = attempt.await?;
+    assert!(attempt.await?.is_err(), "the attempt lost its lease");
     assert!(claim.await??.is_none(), "there is no other job");
-    attempt?;
-    assert_eq!(expired.operation_status().await?, "completed");
-    assert_eq!(expired.f.job_count().await?, 0);
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn a_claim_fails_the_operation_once_the_expired_attempt_has_let_go_of_it() -> TestResult {
-    let expired = Expired::start("expired-export-key-02").await?;
-    let working = expired.f.product.work_gate.lock().await;
-    let attempt = expired.attempt();
-    expired.wait_until_exporting().await?;
-
-    let passed = expired.claim_after_the_lease();
-    expired.wait_until_done_or_blocked(&passed).await?;
-    assert!(
-        passed.is_finished(),
-        "the claim waits for the operation that the attempt holds"
-    );
-    assert!(passed.await??.is_none());
-    assert_eq!(expired.operation_status().await?, "pending");
-    assert_eq!(expired.job_status().await?, "running");
-
-    attempt.abort();
-    assert!(attempt.await.is_err(), "the attempt was dropped");
-    drop(working);
-    expired.wait_until_the_operation_is_free().await?;
-    assert!(expired.claim_after_the_lease().await??.is_none());
     assert_eq!(expired.operation_status().await?, "failed");
     assert_eq!(expired.job_status().await?, "failed");
     Ok(())
@@ -64,34 +34,23 @@ async fn a_claim_fails_the_operation_once_the_expired_attempt_has_let_go_of_it()
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn a_claim_does_not_wait_for_the_expired_attempt_of_a_cancelled_job() -> TestResult {
+async fn a_claim_fails_the_operation_once_an_older_worker_has_let_go_of_it() -> TestResult {
+    let expired = Expired::start("expired-export-key-02").await?;
+    expired.assert_claims_leave_a_held_operation("failed").await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_claim_does_not_wait_for_an_older_worker_with_a_cancelled_job() -> TestResult {
     let expired = Expired::start("expired-export-key-03").await?;
-    let working = expired.f.product.work_gate.lock().await;
-    let attempt = expired.attempt();
-    expired.wait_until_exporting().await?;
     let jobs = PostgresJobStore::new(expired.f.pool.clone());
     assert!(
         jobs.request_cancellation(expired.job.id, expired.claimed_at)
             .await?
     );
-
-    let passed = expired.claim_after_the_lease();
-    expired.wait_until_done_or_blocked(&passed).await?;
-    assert!(
-        passed.is_finished(),
-        "the claim waits for the operation that the attempt holds"
-    );
-    assert!(passed.await??.is_none());
-    assert_eq!(expired.job_status().await?, "running");
-
-    attempt.abort();
-    assert!(attempt.await.is_err(), "the attempt was dropped");
-    drop(working);
-    expired.wait_until_the_operation_is_free().await?;
-    assert!(expired.claim_after_the_lease().await??.is_none());
-    assert_eq!(expired.operation_status().await?, "failed");
-    assert_eq!(expired.job_status().await?, "cancelled");
-    Ok(())
+    expired
+        .assert_claims_leave_a_held_operation("cancelled")
+        .await
 }
 
 #[tokio::test]
@@ -184,13 +143,24 @@ impl Expired {
             .await
     }
 
-    async fn wait_until_the_operation_is_free(&self) -> TestResult {
-        let mut transaction = self.f.pool.begin().await?;
+    /// Workers up to 0.51 hold the row of the operation for the whole attempt.
+    async fn assert_claims_leave_a_held_operation(&self, job_status: &str) -> TestResult {
+        let mut older_worker = self.f.pool.begin().await?;
         sqlx::query("SELECT id FROM data_subject_operations WHERE id = $1 FOR UPDATE")
             .bind(self.operation)
-            .execute(&mut *transaction)
+            .execute(&mut *older_worker)
             .await?;
-        transaction.rollback().await?;
+        let passed = self.claim_after_the_lease();
+        self.wait_until_done_or_blocked(&passed).await?;
+        assert!(passed.is_finished(), "the claim waits for the operation");
+        assert!(passed.await??.is_none());
+        assert_eq!(self.operation_status().await?, "pending");
+        assert_eq!(self.job_status().await?, "running");
+
+        older_worker.rollback().await?;
+        assert!(self.claim_after_the_lease().await??.is_none());
+        assert_eq!(self.operation_status().await?, "failed");
+        assert_eq!(self.job_status().await?, job_status);
         Ok(())
     }
 

@@ -4,6 +4,7 @@
 use crate::fixture;
 
 mod cancelled_jobs;
+mod ended_while_working;
 mod expired_attempts;
 mod exports;
 mod identity;
