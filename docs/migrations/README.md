@@ -5,6 +5,12 @@ crates and packages your product uses.
 
 ## Upgrading 0.51.4 to 0.52.0
 
+Start with the pins: bump them, install the 0.52.0 CLI and skills, and [copy the template-owned
+files](../guide/upgrading.md#copy-the-template-owned-files) in one commit. `baukit check` fails until they match.
+`.baukit/template-files.toml` lists them. Most are in `scripts/`, `web/scripts/`, `mobile/scripts/`,
+`web/e2e/explore/` and `.github/workflows/`. Where a step below asks you to copy one of them, that commit already did
+it. The step then matters only if you keep a changed copy.
+
 After the bump, run the steps that release branches often miss before you start the full gate:
 `sh scripts/quality-gate.sh --only ts-duplicates,ts-unused,web-service-worker`. An app without `web/` calls the last one
 `mobile-service-worker`. It fails when the tracked `baukit-pwa-worker.js` comes from an older release. Then run
