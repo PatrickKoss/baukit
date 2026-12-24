@@ -652,7 +652,9 @@ After the bump, run the steps that release branches often miss before you start 
 70. Mobile apps: fix the findings of `baukit/no-missing-device-crypto`. React Native has no global `crypto`, so
     `crypto.randomUUID()` and `v4()` or `v7()` of `uuid` throw on a device. Use `randomUUID` from `expo-crypto`.
     - Pass `keyFactory: randomUUID` from `expo-crypto` to every `createIdempotencyKeyStore` and
-      `createProfileErasureClient`, and `uuidFactory` to analytics. Without it each one throws on a device.
+      `createProfileErasureClient`. Without it the first send throws on a device. Pass `uuidFactory: randomUUID` to
+      `new AnalyticsClient`. Without it the client throws when it is created and no anonymous id is stored yet,
+      and on every `reset()`.
     - Copy `mobile/src/test/native-runtime.ts`. It removes the global `crypto` in Jest, so a test fails where the
       device would. A test that needs hashes gets them from its mock of `expo-crypto`.
 

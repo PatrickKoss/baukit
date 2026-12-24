@@ -112,8 +112,8 @@ does not inline. Write `process.env.EXPO_PUBLIC_X`.
   All items share that tab, so Back does not return to the one before. Put the route into a `Stack`. The
   rule reads names written as a string in the layout, not names from a list.
 
-A `library` gets the first three of these rules, down to `baukit/secure-store-key`, for the globs in `deviceFiles`. Name every package that a mobile app
-loads:
+A `library` gets the first three of these rules, down to `baukit/secure-store-key`, for the globs in
+`deviceFiles`. Name every package that a mobile app loads:
 
 ```js
 export default library({
