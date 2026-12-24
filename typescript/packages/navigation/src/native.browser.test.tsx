@@ -1,3 +1,4 @@
+import axe from 'axe-core';
 import { afterEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { createRoot, type Root } from 'react-dom/client';
@@ -20,6 +21,16 @@ const theme: NavigationTheme = {
   spacing: 8,
 };
 const icon = () => <Text>●</Text>;
+const progress = {
+  id: 'progress',
+  label: 'Progress',
+  href: '/progress',
+  icon,
+  children: [
+    { id: 'overview', label: 'Overview', href: '/progress' },
+    { id: 'history', label: 'History', href: '/progress/history' },
+  ],
+};
 let root: Root | undefined;
 let host: HTMLDivElement | undefined;
 
@@ -172,16 +183,7 @@ it.each([false, true])('focuses a picker child at 320 px with replace=%s', async
         theme={theme}
         pathname="/progress/history"
         onNavigate={navigate}
-        item={{
-          id: 'progress',
-          label: 'Progress',
-          href: '/progress',
-          icon,
-          children: [
-            { id: 'overview', label: 'Overview', href: '/progress' },
-            { id: 'history', label: 'History', href: '/progress/history' },
-          ],
-        }}
+        item={progress}
       />
     </View>,
   );
@@ -320,4 +322,120 @@ it('rings a web navigation target for keyboard focus but not after a pointer cli
   });
   expect(inbox.matches(':focus-visible')).toBe(true);
   expect(getComputedStyle(inbox).borderTopColor).toBe('rgb(0, 95, 204)');
+});
+
+function ariaStates(target: Element) {
+  return {
+    current: target.getAttribute('aria-current'),
+    disabled: target.getAttribute('aria-disabled'),
+    expanded: target.getAttribute('aria-expanded'),
+    selected: target.getAttribute('aria-selected'),
+  };
+}
+const NO_STATE = { current: null, disabled: null, expanded: null, selected: null };
+
+async function expectValidAria() {
+  const { violations } = await axe.run(document, {
+    runOnly: ['aria-allowed-attr', 'aria-required-attr', 'aria-valid-attr-value'],
+  });
+  expect(violations).toEqual([]);
+}
+
+it('tells a web screen reader which rail entries are open and current', async () => {
+  await mount(
+    <View style={{ height: 568 }}>
+      <AppNavigation
+        items={[{ id: 'home', label: 'Home', href: '/', icon }, progress]}
+        label="Primary"
+        collapseLabel="Collapse"
+        expandLabel="Expand"
+        closeLabel="Close"
+        width={1024}
+        pathname="/progress/history"
+        theme={theme}
+        onNavigate={vi.fn()}
+      />
+    </View>,
+    1024,
+  );
+  const section = page.getByRole('button', { name: 'Progress' });
+  const states = (name: string) =>
+    ariaStates(page.getByRole('link', { name, exact: true }).element());
+  expect(ariaStates(section.element())).toEqual({ ...NO_STATE, current: 'true', expanded: 'true' });
+  expect(states('History')).toEqual({ ...NO_STATE, current: 'page' });
+  expect(states('Overview')).toEqual(NO_STATE);
+  expect(states('Home')).toEqual(NO_STATE);
+  await expectValidAria();
+
+  await click(section);
+  expect(ariaStates(section.element())).toEqual({
+    ...NO_STATE,
+    current: 'true',
+    expanded: 'false',
+  });
+
+  const collapse = page.getByRole('button', { name: 'Collapse' });
+  expect(ariaStates(collapse.element())).toEqual({ ...NO_STATE, expanded: 'true' });
+  await click(collapse);
+  const expand = page.getByRole('button', { name: 'Expand' });
+  expect(ariaStates(expand.element())).toEqual({ ...NO_STATE, expanded: 'false' });
+  await expectValidAria();
+});
+
+it('tells a web screen reader the state of the profile menu and its entries', async () => {
+  await mount(
+    <View style={{ height: 568, justifyContent: 'flex-end' }}>
+      <AppNavigation
+        items={[{ id: 'home', label: 'Home', href: '/', icon }]}
+        label="Primary"
+        collapseLabel="Collapse"
+        expandLabel="Expand"
+        closeLabel="Close"
+        width={320}
+        pathname="/settings"
+        theme={theme}
+        onNavigate={vi.fn()}
+        profile={{
+          label: 'Account',
+          initials: 'AB',
+          menu: [
+            { id: 'settings', label: 'Settings', href: '/settings' },
+            { id: 'export', label: 'Export', href: '/export', disabled: true },
+            { id: 'sign-out', label: 'Sign out', onSelect: vi.fn() },
+          ],
+        }}
+      />
+    </View>,
+  );
+  const trigger = page.getByRole('button', { name: 'Account' }).element();
+  expect(ariaStates(trigger)).toEqual({ ...NO_STATE, current: 'true', expanded: 'false' });
+  await click(trigger);
+  await expect.element(page.getByRole('menu')).toBeInTheDocument();
+  expect(ariaStates(trigger)).toEqual({ ...NO_STATE, current: 'true', expanded: 'true' });
+  const states = (name: string) => ariaStates(page.getByRole('menuitem', { name }).element());
+  expect(states('Settings')).toEqual({ ...NO_STATE, current: 'page' });
+  expect(states('Export')).toEqual({ ...NO_STATE, disabled: 'true' });
+  expect(states('Sign out')).toEqual(NO_STATE);
+  await expectValidAria();
+});
+
+it('tells a web screen reader whether the section picker is open', async () => {
+  await mount(
+    <SectionPicker
+      closeLabel="Close"
+      theme={theme}
+      pathname="/progress/history"
+      onNavigate={vi.fn()}
+      item={progress}
+    />,
+  );
+  const trigger = page.getByRole('button', { name: 'Progress, History' }).element();
+  expect(ariaStates(trigger)).toEqual({ ...NO_STATE, expanded: 'false' });
+  await click(trigger);
+  await expect.element(page.getByRole('menu')).toBeInTheDocument();
+  expect(ariaStates(trigger)).toEqual({ ...NO_STATE, expanded: 'true' });
+  const states = (name: string) => ariaStates(page.getByRole('menuitem', { name }).element());
+  expect(states('History')).toEqual({ ...NO_STATE, current: 'page' });
+  expect(states('Overview')).toEqual(NO_STATE);
+  await expectValidAria();
 });
