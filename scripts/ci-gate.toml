@@ -337,6 +337,7 @@ migrations = 30
 "scripts/proof_artifacts.py" = ["proof-mutants"]
 "scripts/cargo_target.py" = ["proof-mutants", "suite-features"]
 "scripts/mutants.py" = ["mutants", "ts-mutants"]
+"scripts/stryker_results.py" = ["mutants", "ts-mutants"]
 "scripts/mutant-survivors.py" = ["mutants", "ts-mutants"]
 "rust/.cargo/mutants.toml" = ["mutants"]
 "rust/verus/**" = ["verus", "proof-mutants"]
