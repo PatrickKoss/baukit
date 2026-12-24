@@ -46,8 +46,9 @@ async fn lock_type(connection: &mut PgConnection, job_type: &str) -> Result<(), 
         .map(drop)
 }
 
-/// Whether a job enqueued since the statement began holds the key of a chosen one. The next
-/// statement sees that job and leaves the chosen one out.
+/// Whether a job enqueued since the statement began holds the key of a chosen one. Under `READ
+/// COMMITTED` the next statement sees that job and leaves the chosen one out. Under a higher
+/// isolation level it keeps the old snapshot and fails again, so the repeats have a limit.
 fn took_an_active_key(error: &sqlx::Error) -> bool {
     error.as_database_error().is_some_and(|error| {
         error.is_unique_violation() && error.constraint() == Some(ACTIVE_DEDUPE_INDEX)
@@ -61,6 +62,7 @@ async fn requeue_failed_on(
     now: Timestamp,
 ) -> Result<Vec<Uuid>, StoreError> {
     lock_type(connection, job_type).await?;
+    let mut repeats = 0..ids.len();
     let requeued = loop {
         let mut savepoint = Savepoint::open(connection).await?;
         let requeued: Result<Vec<Uuid>, sqlx::Error> = sqlx::query_scalar(REQUEUE_SQL)
@@ -70,7 +72,7 @@ async fn requeue_failed_on(
             .fetch_all(savepoint.connection())
             .await;
         match savepoint.close(requeued, |error| error).await {
-            Err(error) if took_an_active_key(&error) => {}
+            Err(error) if took_an_active_key(&error) && repeats.next().is_some() => {}
             requeued => break requeued?,
         }
     };
@@ -94,7 +96,8 @@ impl PostgresJobStore {
     ///
     /// [`StoreError::InvalidInput`] for an invalid `job_type` or when `ids` is
     /// empty or longer than [`MAX_REQUEUE_BATCH_SIZE`], and
-    /// [`StoreError::Database`] when the transaction fails. The jobs can be pending
+    /// [`StoreError::Database`] when the transaction fails. Under an isolation level above `READ
+    /// COMMITTED` that includes a dedupe key that another job takes during the call. The jobs can be pending
     /// even then, when only the answer to the `COMMIT` was lost. A repeated call
     /// leaves those out of its result.
     pub async fn requeue_failed(

@@ -4,12 +4,17 @@ use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_jobs::{EnqueueOutcome, NewJob, PostgresJobStore, StoreError};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 const KIND: &str = "requeue.keys";
 const LOCK_WAIT_LIMIT: Duration = Duration::from_secs(30);
+/// Far below the 35 seconds after which the store gives up on an answer.
+const QUICK: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(10);
 
 #[tokio::test]
@@ -80,6 +85,33 @@ async fn two_requeues_that_take_each_others_keys_do_not_deadlock() -> Result<(),
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_requeue_that_keeps_its_snapshot_returns_the_taken_key_as_an_error()
+-> Result<(), Box<dyn Error>> {
+    for isolation in ["repeatable read", "serializable"] {
+        let database = Database::start().await?;
+        database.failed(1, Some("one")).await?;
+        database.failed(2, None).await?;
+        let mut new = database.pool.begin().await?;
+        insert(&mut *new, 3, "pending", Some("one")).await?;
+        let store = PostgresJobStore::new(database.isolated(isolation).await?);
+        let requeue =
+            tokio::spawn(async move { store.requeue_failed(KIND, &[id(1), id(2)]).await });
+        database.wait_for_lock_waits(1).await?;
+        new.commit().await?;
+
+        let refused = tokio::time::timeout(QUICK, requeue).await??;
+        let Err(StoreError::Database(error)) = &refused else {
+            return Err(format!("{isolation}: {refused:?}").into());
+        };
+        let code = error.as_database_error().and_then(|error| error.code());
+        assert_eq!(code.as_deref(), Some("23505"), "{isolation}: {error}");
+        assert_eq!(database.pending().await?, [id(3)], "{isolation}");
+    }
+    Ok(())
+}
+
 const fn id(number: u128) -> Uuid {
     Uuid::from_u128(number)
 }
@@ -101,7 +133,7 @@ async fn insert(
 }
 
 struct Database {
-    _container: baukit_test::PostgresTestContainer,
+    container: baukit_test::PostgresTestContainer,
     pool: PgPool,
     store: PostgresJobStore,
 }
@@ -112,10 +144,19 @@ impl Database {
         let container = baukit_test::start_postgres_with_migrations(migrations).await?;
         let pool = PgPool::connect(container.connection_url()).await?;
         Ok(Self {
-            _container: container,
+            container,
             store: PostgresJobStore::new(pool.clone()),
             pool,
         })
+    }
+
+    async fn isolated(&self, level: &str) -> Result<PgPool, sqlx::Error> {
+        let options = self
+            .container
+            .connection_url()
+            .parse::<PgConnectOptions>()?
+            .options([("default_transaction_isolation", level)]);
+        PgPoolOptions::new().connect_with(options).await
     }
 
     async fn failed(&self, number: u128, key: Option<&str>) -> Result<(), sqlx::Error> {
