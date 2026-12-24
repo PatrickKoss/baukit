@@ -38,7 +38,12 @@ fn in_child(test: &str, body: impl FnOnce()) -> Option<Output> {
     }
     let output = Command::new(std::env::current_exe().expect("the test executable has a path"))
         .env(CHILD_PROCESS, "1")
-        .args(["--exact", &format!("panics::{test}"), "--nocapture"])
+        .args([
+            "--exact",
+            &format!("panics::{test}"),
+            "--quiet",
+            "--nocapture",
+        ])
         .output()
         .expect("the child starts");
     assert!(

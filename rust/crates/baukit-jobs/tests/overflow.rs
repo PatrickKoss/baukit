@@ -50,7 +50,7 @@ async fn an_overflow_fails_the_job_and_the_next_job_runs() -> Result<(), Box<dyn
     }
     let output = Command::new(std::env::current_exe()?)
         .env(CHILD_PROCESS, "1")
-        .args(["--exact", TEST, "--nocapture"])
+        .args(["--exact", TEST, "--quiet", "--nocapture"])
         .output()?;
     let stdout = String::from_utf8(output.stdout)?;
     let stderr = String::from_utf8(output.stderr)?;
