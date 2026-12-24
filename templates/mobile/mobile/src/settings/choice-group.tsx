@@ -43,11 +43,10 @@ export function ChoiceGroup<T extends string>({
       >
         {choices.map((choice) => {
           const checked = choice.value === selected;
-          const accessibilityState = { checked };
           return (
             <Pressable
               accessibilityRole="radio"
-              accessibilityState={accessibilityState}
+              aria-checked={checked}
               key={choice.value}
               onPress={() => {
                 saving.run(choice.value);
