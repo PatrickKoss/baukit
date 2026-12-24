@@ -75,6 +75,11 @@ def order_errors(plan: Plan, crates_dir: Path) -> list[str]:
         for parent in crate.get("after", []):
             if parent not in names[:index]:
                 errors.append(f"{crate['name']} must come after {parent}")
+        errors += [
+            f"{crate['name']} names a missing separate file: {name}"
+            for name in crate.get("separate", [])
+            if not (crates_dir / crate["name"] / "migrations" / name).is_file()
+        ]
     missing = [file for file in sorted(plan.shipped) if not (ROOT / file).is_file()]
     errors += [f"shipped baseline names a missing file: {file}" for file in missing]
     return errors
@@ -248,9 +253,9 @@ def double_apply(plan: Plan) -> int:
 
 
 def add_new(plan: Plan, release: Path, root: Path = ROOT) -> list[str]:
-    """Adds each crate's new migrations to the end of its last released file, which every test that
-    builds the released schema applies, from the file or from the crate's constant. A crate that the
-    release does not have is left out."""
+    """Adds each crate's new migrations to the end of its last released file that is not
+    `separate`. Every test that builds the released schema applies that file, from the file or from
+    the crate's constant. A crate that the release does not have is left out."""
     added = []
     for crate in plan.crates:
         migrations = Path("rust", "crates", crate["name"], "migrations")
@@ -259,7 +264,9 @@ def add_new(plan: Plan, release: Path, root: Path = ROOT) -> list[str]:
         new = [path for path in sorted((root / migrations).glob("*.sql")) if path.name not in names]
         if not released or not new:
             continue
-        released[-1].write_text(one_script([released[-1], *new]), encoding="utf-8")
+        separate = crate.get("separate", [])
+        base = [path for path in released if path.name not in separate][-1]
+        base.write_text(one_script([base, *new]), encoding="utf-8")
         added += [path.relative_to(root).as_posix() for path in new]
     return added
 

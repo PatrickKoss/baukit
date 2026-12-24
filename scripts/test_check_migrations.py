@@ -133,6 +133,17 @@ class AddNewTest(unittest.TestCase):
         self.assertEqual(first.read_text(), "SELECT 1;\n")
         self.assertEqual(other.read_text(), "SELECT 9;\n")
 
+    def test_new_files_do_not_end_up_in_a_file_that_a_product_applies_alone(self) -> None:
+        base = self.in_both("jobs", "0001_a.sql", "SELECT 1;\n")
+        separate = self.in_both("jobs", "0002_b.sql", "SELECT 2;\n")
+        self.migration(self.root, "jobs", "0003_c.sql", "SELECT 3;\n")
+        plan = check_migrations.Plan(
+            [{"name": "jobs", "separate": ["0002_b.sql"]}], frozenset(), ""
+        )
+        check_migrations.add_new(plan, self.release, self.root)
+        self.assertIn("SELECT 3;", base.read_text())
+        self.assertEqual(separate.read_text(), "SELECT 2;\n")
+
     def test_the_joined_file_runs_in_one_transaction(self) -> None:
         last = self.in_both(
             "jobs", "0001_a.sql", "-- no-transaction\nCREATE INDEX CONCURRENTLY a ON t (a);\n"

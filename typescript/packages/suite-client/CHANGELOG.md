@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- An approval that the user did not click carries `automatic: true`. A server of an earlier release refuses it,
+  so update the server before the web app.
 - `SuiteLinkedMachine` takes `platform`. On `web` its `login` state returns to `/suite/linked` without the
   query, so the one-time code of a connection no longer reaches `sessionStorage` during a sign-in.
 - `SuiteClient` requires a second argument, `isCurrentIdentity`, that says whether its account is still
@@ -26,7 +28,6 @@
   the sign-in opens. `useConnectedApps` takes `focused` for a screen that stays mounted behind another one.
 - `SuiteAuthorizeMachine.end()`, for a page that closes or changes its account.
 - `SuiteClient.isCurrentIdentity()` and the type `SuiteIdentityCheck`.
-- An approval that the user did not click carries `automatic: true`. The server has to be on the same release.
 - `@baukit/suite-client/conformance` checks the authorize and the linked page of a product while another
   account signs in.
 

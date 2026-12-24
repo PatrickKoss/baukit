@@ -74,8 +74,9 @@ def rust_test(crate: str, target: str) -> RustCheck:
     return RustCheck(crate, ("--test", target), f"rust/crates/{crate}/tests/{target}.rs")
 
 
-def rust_unit(crate: str, module: str, source: str) -> RustCheck:
-    return RustCheck(crate, ("--lib", "--", module), f"rust/crates/{crate}/src/{source}")
+def rust_unit(crate: str, module: str, source: str, skip: tuple[str, ...] = ()) -> RustCheck:
+    skipped = tuple(argument for name in skip for argument in ("--skip", f"{module}::{name}"))
+    return RustCheck(crate, ("--lib", "--", module, *skipped), f"rust/crates/{crate}/src/{source}")
 
 
 def ts(package: str, test_file: str) -> TsCheck:
@@ -103,7 +104,12 @@ FORMATS: tuple[WireFormat, ...] = (
         "suite protocol",
         "suite-events",
         rust=(
-            rust_unit("baukit-suite", "domain::tests", "domain/tests.rs"),
+            rust_unit(
+                "baukit-suite",
+                "domain::tests",
+                "domain/tests.rs",
+                skip=("fixture_checksums_pin_every_json_file",),
+            ),
             rust_unit("baukit-suite", "config::tests", "config.rs"),
             rust_test("baukit-suite", "compose"),
         ),

@@ -356,7 +356,13 @@ expo_android_launch() {
   expo_adb shell am force-stop "$app_id"
   expo_adb shell run-as "$app_id" rm -f "$RESULT_FILE" || return 1
   expo_adb logcat -c
-  expo_adb shell monkey -p "$app_id" -c android.intent.category.LAUNCHER 1 >"$artifacts/launch.txt" 2>&1
+  local status=0
+  expo_adb shell am start -n "$app_id/.MainActivity" -W >"$artifacts/launch.txt" 2>&1 || status=$?
+  if ((status)) || grep -q '^Error' "$artifacts/launch.txt"; then
+    cat "$artifacts/launch.txt" >&2
+    echo "Could not start $app_id" >&2
+    return 1
+  fi
 }
 
 # The file does not exist until the app finishes.

@@ -4,13 +4,16 @@
 `step_floor_gb`, a table of higher floors for steps that start k3d or many
 containers. A run needs the highest floor among its planned steps, and
 `BAUKIT_GATE_DISK_FLOOR_GB` overrides it for one run (0 turns the check off). The check
-only prints hints and never deletes anything.
+only prints hints and never deletes anything. The search for large `target/` directories
+ends after `TARGET_SEARCH_SECONDS`, so a large neighbour directory cannot hold the message back.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +24,7 @@ DEFAULT_FLOOR_GB = 40
 BYTES_PER_GB = 1024**3
 TARGET_HINTS = 5
 TARGET_SEARCH_DEPTH = 4
+TARGET_SEARCH_SECONDS = 15
 COMMAND_TIMEOUT_SECONDS = 30
 
 Command = Callable[[list[str]], str | None]
@@ -62,6 +66,7 @@ def free_bytes(path: Path) -> int:
 class Probe:
     command: Command = run_quiet
     measure: FreeBytes = free_bytes
+    clock: Callable[[], float] = time.monotonic
 
 
 def required_floor_gb(
@@ -94,22 +99,51 @@ def short_mounts(paths: list[Path], floor_gb: int, measure: FreeBytes) -> list[M
     return [mount for mount in mounts if mount.free_bytes < floor_gb * BYTES_PER_GB]
 
 
-def target_directories(root: Path) -> list[Path]:
-    found = []
-    for depth in range(1, TARGET_SEARCH_DEPTH + 1):
-        pattern = "/".join(["*"] * (depth - 1) + ["target"])
-        found.extend(path for path in root.glob(pattern) if path.is_dir())
+def subdirectories(directory: Path) -> list[Path]:
+    try:
+        with os.scandir(directory) as entries:
+            return [Path(entry) for entry in entries if entry.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
+
+
+def target_directories(root: Path, is_over: Callable[[], bool]) -> list[Path]:
+    found, level = [], [root]
+    for _ in range(TARGET_SEARCH_DEPTH):
+        below = []
+        for directory in level:
+            if is_over():
+                return found
+            children = subdirectories(directory)
+            found.extend(child for child in children if child.name == "target")
+            below.extend(child for child in children if child.name != "target")
+        level = below
     return found
 
 
-def largest_targets(roots: list[Path], command: Command) -> list[str]:
+def largest_targets(roots: list[Path], probe: Probe) -> list[str]:
+    """The hint for the largest directories, those in the first root before the others."""
+    deadline = probe.clock() + TARGET_SEARCH_SECONDS
+
+    def is_over() -> bool:
+        return probe.clock() >= deadline
+
     sizes = []
-    for directory in {path for root in roots for path in target_directories(root)}:
-        output = command(["du", "-sb", str(directory)])
+    for directory in dict.fromkeys(
+        path for root in roots for path in target_directories(root, is_over)
+    ):
+        if is_over():
+            break
+        output = probe.command(["du", "-sb", str(directory)])
         if output:
             sizes.append((int(output.split()[0]), directory))
     sizes.sort(reverse=True)
-    return [f"  {size / BYTES_PER_GB:.1f} GB {path}" for size, path in sizes[:TARGET_HINTS]]
+    lines = [f"  {size / BYTES_PER_GB:.1f} GB {path}" for size, path in sizes[:TARGET_HINTS]]
+    if is_over():
+        lines.append(
+            f"  the search ended after {TARGET_SEARCH_SECONDS} s, there may be larger ones"
+        )
+    return lines
 
 
 def docker_reclaimable(command: Command) -> list[str]:
@@ -161,5 +195,5 @@ def disk_error(
     if not mounts:
         return None
     roots = [worktree, worktree.parent]
-    targets = largest_targets(roots, command)
+    targets = largest_targets(roots, probe)
     return shortage_message(mounts, floor_gb, targets, docker_reclaimable(command))

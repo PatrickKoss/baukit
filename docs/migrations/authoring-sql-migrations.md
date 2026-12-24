@@ -67,13 +67,14 @@ the rest.
 | Double apply | `scripts/check-migrations.py double-apply` | a new file that fails on its second run, or a second run that changes the schema |
 | Old binary | `scripts/migrations-old-binary.sh` | the previous release's store tests failing against HEAD's schema |
 
-The old-binary check runs the PostgreSQL tests that `[old_binary] tests` in
-`rust/migrations.toml` lists, from a checkout of the previous release. Those tests build their own
-databases from the release's migration files, so the check first adds every migration written since
-the release to the last released file of its crate. It drops the word `CONCURRENTLY` from the joined
-file, because a test applies that file in one transaction. With no migration since the release the
-check has nothing to run and says so. An empty list fails. The list names targets of the previous
-release, so add a new crate after the release that ships its first migration.
+The old-binary check runs the PostgreSQL tests that `[old_binary] tests` in `rust/migrations.toml`
+lists, from a checkout of the previous release. Those tests build their own databases from the
+release's migration files, so the check first adds every migration written since the release to the
+last released file of its crate. It skips files that the crate lists under `separate`, because a
+product can apply those without the others. It drops the word `CONCURRENTLY` from the joined file,
+because a test applies that file in one transaction. With no migration since the release the check
+has nothing to run and says so. An empty list fails. The list names targets of the previous release,
+so add a new crate after the release that ships its first migration.
 
 A squawk finding that is safe in context can be suppressed in the file with
 `-- squawk-ignore <rule>` and a comment that says why.

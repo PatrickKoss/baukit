@@ -131,6 +131,16 @@ class FormatTableTests(unittest.TestCase):
                 path = ROOT / "typescript/packages" / check.package / check.test_file
                 self.assertTrue(path.is_file(), path)
 
+    def test_a_skipped_test_exists_and_reaches_cargo(self):
+        check = release_diff.rust_unit("crate", "tests", "lib.rs", skip=("checksums",))
+        self.assertEqual(check.args, ("--lib", "--", "tests", "--skip", "tests::checksums"))
+        for wire_format in release_diff.FORMATS:
+            for check in wire_format.rust:
+                source = (ROOT / check.source).read_text()
+                for option, name in zip(check.args, check.args[1:], strict=False):
+                    if option == "--skip":
+                        self.assertIn(f"fn {name.rsplit('::', 1)[-1]}()", source)
+
     def test_consolidated_rust_test_targets_route_through_integration_binary(self):
         side = release_diff.Side("current", ROOT, ROOT / "rust/target", ROOT / "log", {})
         check = release_diff.rust_test("baukit-suite", "compose")
