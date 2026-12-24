@@ -1170,7 +1170,8 @@ class DefaultCoreCapTests(unittest.TestCase):
         pool = {"BAUKIT_GATE_CORE_POOL": str(directory), "BAUKIT_GATE_CORES": "24"}
         planned = gate.plan(STEPS, gate.Selection(True, []))
         planned = [item for item in planned if item.step.name == "android-e2e"]
-        with unittest.mock.patch.dict(os.environ, pool):
+        plenty_of_memory = unittest.mock.patch.object(gate, "total_memory_mb", return_value=None)
+        with plenty_of_memory, unittest.mock.patch.dict(os.environ, pool):
             budget = gate.worker_budget(planned, frozenset(), settings, {}, [])
         return gate.Runner(planned, gate.RunContext([], Path(directory), {}), budget=budget)
 
