@@ -2447,7 +2447,7 @@ fn print(report: &MaintenanceReport) -> io::Result<()> {
     Ok(())
 }
 
-=== 787 backend/crates/snapshot-app-bin/src/config.rs
+=== 843 backend/crates/snapshot-app-bin/src/config.rs
 use baukit_config::{ConfigLoader, Environment, LoadError};
 
 const PRODUCT: &str = "snapshot-app";
@@ -2463,6 +2463,7 @@ pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError
     let loader = loader
         .environment_collection("mcp.allowed_hosts")
         .environment_collection("mcp.allowed_origins")
+        .environment_collection("mcp.oauth_client_ids")
         .environment_collection("mcp.required_scopes");
     Ok(loader)
 }
@@ -3305,7 +3306,7 @@ SNAPSHOT_APP__AUTH__ISSUER=http://127.0.0.1:8081/realms/snapshot-app
 SNAPSHOT_APP__AUTH__JWKS_URI=http://127.0.0.1:8081/realms/snapshot-app/certs
 SNAPSHOT_APP__AUTH__AUDIENCE=snapshot-app-backend
 
-=== 2057 backend/mcp-tools.json
+=== 2266 backend/mcp-tools.json
 {
   "tools": {
     "tools": [
@@ -3372,6 +3373,15 @@ SNAPSHOT_APP__AUTH__AUDIENCE=snapshot-app-backend
           "readOnlyHint": true,
           "destructiveHint": false,
           "openWorldHint": false
+        },
+        "_meta": {
+          "baukit/labels": {
+            "fields": {},
+            "title": {
+              "de": "Einträge anzeigen",
+              "en": "Show items"
+            }
+          }
         }
       }
     ],
@@ -4077,6 +4087,50 @@ WHERE operation.state = 'pending'
             AND lower(job.payload->>'operationId') = operation.id::text
     );
 
+=== 694 backend/migrations/0028_identity_erasure_subject_key_index.sql
+-- no-transaction
+--
+-- Copy after 0007_erasure_cancelled_job.sql.
+--
+-- An idempotency key belongs to the subject that sent it. 0009 drops the constraint that keeps a
+-- key unique over all subjects.
+
+-- sqlx sends the file as one query, and PostgreSQL runs a query with several
+-- statements as one transaction block, where CONCURRENTLY fails. A SET in this
+-- file would break it, so the file holds only the index. Its SHARE UPDATE
+-- EXCLUSIVE lock does not queue reads or writes behind it.
+-- squawk-ignore require-lock-timeout, require-statement-timeout
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS erasure_operations_subject_key_idx
+    ON erasure_operations (subject_hash, key_hash);
+
+=== 1171 backend/migrations/0029_identity_erasure_subject_keys.sql
+-- Copy after 0008_erasure_subject_key_index.sql and apply it before the binaries that look a key up
+-- by its subject. While the constraint exists, their insert of a key that another subject used fails.
+--
+-- The binaries of the release before keep working. They still refuse a key of another subject.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_index
+        WHERE indexrelid = to_regclass('erasure_operations_subject_key_idx')
+          AND indrelid = 'erasure_operations'::regclass
+          AND indisvalid
+    ) THEN
+        RAISE EXCEPTION 'the unique index erasure_operations_subject_key_idx is missing or invalid'
+            USING HINT = 'Run DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx, then the SQL of the migration that creates it, then this migration again.';
+    END IF;
+END
+$$;
+
+-- The unique index of 0008_erasure_subject_key_index.sql keeps a key unique for its subject, and no
+-- reader needs a key to be unique across subjects.
+-- squawk-ignore ban-drop-constraint
+ALTER TABLE erasure_operations DROP CONSTRAINT IF EXISTS erasure_operations_key_hash_key;
+
 === 1493 backend/migrations/0031_app_role_grants.sql
 -- The api and the purges log in as a member of snapshot_app_app, or as that role. The
 -- login that runs the migrations owns the tables. A table of a later migration gets its rights
@@ -4390,6 +4444,109 @@ async fn rejects_a_body_that_is_not_otlp_json() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+=== 3433 backend/tests/composed/foreign_item.rs
+use std::{collections::BTreeMap, error::Error, net::SocketAddr, time::Duration};
+
+use axum::{
+    Router,
+    body::to_bytes,
+    http::{Method, StatusCode},
+};
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+use super::support::{self, AUDIENCE, Quota};
+use crate::support::erasure::erasure_fixture;
+
+const LIFETIME: Duration = Duration::from_secs(60);
+const RESPONSE_LIMIT: usize = 64 * 1024;
+const REQUEST_ID_HEADER: &str = "x-request-id";
+
+/// A response without its request ID, which differs on every call.
+#[derive(Debug, PartialEq, Eq)]
+struct Answer {
+    status: StatusCode,
+    headers: BTreeMap<String, Vec<u8>>,
+    body: String,
+}
+
+struct Account<'a> {
+    router: &'a Router,
+    authorization: String,
+}
+
+impl Account<'_> {
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let client: SocketAddr = "10.11.0.1:40000".parse()?;
+        let request = support::request(
+            method,
+            path,
+            client,
+            Some(&self.authorization),
+            serde_json::to_vec(body)?,
+        )?;
+        let response = self.router.clone().oneshot(request).await?;
+        let (parts, body) = response.into_parts();
+        let mut body = String::from_utf8(to_bytes(body, RESPONSE_LIMIT).await?.to_vec())?;
+        if let Some(request_id) = parts.headers.get(REQUEST_ID_HEADER) {
+            body = body.replace(request_id.to_str()?, "");
+        }
+        Ok(Answer {
+            status: parts.status,
+            body,
+            headers: parts
+                .headers
+                .iter()
+                .filter(|(name, _)| name.as_str() != REQUEST_ID_HEADER)
+                .map(|(name, value)| (name.to_string(), value.as_bytes().to_vec()))
+                .collect(),
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_item_of_another_account_answers_like_an_unused_id() -> Result<(), Box<dyn Error>> {
+    let fixture = erasure_fixture().await?;
+    let composed = support::compose(&Quota::GENEROUS, Some(fixture.erasure.clone())).await?;
+    let account = |subject: &str| -> Result<Account<'_>, Box<dyn Error>> {
+        let claims = composed.issuer.claims(subject, AUDIENCE, LIFETIME)?;
+        Ok(Account {
+            router: &composed.api.router,
+            authorization: format!("Bearer {}", composed.issuer.mint(&claims)?),
+        })
+    };
+    let owner = account("item-owner")?;
+    let stranger = account("item-stranger")?;
+    let body = json!({ "name": "private" });
+    let created = owner.send(Method::POST, "/items", &body).await?;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let item: Value = serde_json::from_str(&created.body)?;
+    let id = item["id"].as_str().ok_or("no item ID")?;
+
+    let foreign = format!("/items/{id}");
+    let unused = format!("/items/{}", Uuid::now_v7());
+    for method in [Method::GET, Method::PUT, Method::DELETE] {
+        let answer = stranger.send(method.clone(), &foreign, &body).await?;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{method}");
+        assert_eq!(
+            answer,
+            stranger.send(method.clone(), &unused, &body).await?,
+            "{method}"
+        );
+    }
+
+    let kept = owner.send(Method::GET, &foreign, &Value::Null).await?;
+    assert_eq!(serde_json::from_str::<Value>(&kept.body)?, item);
+    Ok(())
+}
+
 === 2149 backend/tests/composed/layer_coverage.rs
 use std::{
     error::Error,
@@ -4520,9 +4677,10 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 152 backend/tests/composed/mod.rs
+=== 170 backend/tests/composed/mod.rs
 mod auth_order;
 mod client_telemetry;
+mod foreign_item;
 mod layer_coverage;
 mod limiter_socket;
 mod nul_character;
@@ -5139,7 +5297,7 @@ Empty sections change the same as in local, except:
 + database.idle_timeout = 600s
 + refuses to start: database.url: must be set outside local
 
-=== 4082 backend/tests/snapshots/integration__config_loader__effective_settings.snap
+=== 4081 backend/tests/snapshots/integration__config_loader__effective_settings.snap
 ---
 source: tests/config_loader.rs
 expression: config.settings
@@ -5239,7 +5397,7 @@ product.mcp = McpConfig
 product.mcp.enabled = false
 product.mcp.resource_url = ""
 product.mcp.issuer = ""
-product.mcp.oauth_client_id = None
+product.mcp.oauth_client_ids = []
 product.mcp.required_scopes = []
 product.mcp.jwks_uri = None
 product.mcp.introspection_client_id = None
@@ -5704,7 +5862,7 @@ fn documented_template(document: &Value, path: &str, method: &str) -> Option<Str
         .map(|(_, template, _)| template.clone())
 }
 
-=== 2248 backend/tests/support/owner_scoping.rs
+=== 3269 backend/tests/support/owner_scoping.rs
 use std::error::Error;
 
 use uuid::Uuid;
@@ -5744,6 +5902,27 @@ pub async fn assert_items_are_owner_scoped(
     );
     assert_eq!(repository.list("first-owner").await?, vec![item.clone()]);
     assert_pulls_are_owner_scoped(repository, &item).await
+}
+
+/// Whether another owner holds an ID changes no answer: update, delete and create act as on an
+/// unused ID, and each owner keeps their own item.
+pub async fn assert_a_foreign_id_acts_like_an_unused_one(
+    repository: &impl ItemRepository,
+) -> Result<(), Box<dyn Error>> {
+    let (first, second) = ("shared-id-first", "shared-id-second");
+    let id = Uuid::now_v7();
+    let item = repository.create(Item::new(id, first, "first")?).await?;
+    for unknown in [id, Uuid::now_v7()] {
+        let update = Item::new(unknown, second, "second")?;
+        assert_eq!(repository.get(second, unknown).await?, None);
+        assert_eq!(repository.update(update.clone()).await?, None);
+        assert!(!repository.delete(second, unknown).await?);
+        assert_eq!(repository.create(update.clone()).await?, update);
+        assert_eq!(repository.get(second, unknown).await?, Some(update));
+    }
+    assert!(repository.delete(second, id).await?);
+    assert_eq!(repository.get(first, id).await?, Some(item));
+    Ok(())
 }
 
 /// A second owner's pull returns none of the first owner's changes, deletions included.
@@ -5889,11 +6068,17 @@ pub fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
 /// that capture install the global telemetry first and run one at a time.
 pub static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-=== 1040 backend/tests/tool_drift.rs
-use baukit_mcp::tool_schema;
+=== 1148 backend/tests/tool_drift.rs
+use std::sync::Arc;
+
+use baukit_mcp::{McpConfigError, service_schema};
 use serde_json::Value;
 
-use snapshot_app_mcp::{tool_definitions, tools_schema};
+use snapshot_app_mcp::{NoItems, services};
+
+fn served_schema() -> Result<Value, McpConfigError> {
+    service_schema(&services(Arc::new(NoItems)))
+}
 
 fn committed_schema() -> serde_json::Result<Value> {
     serde_json::from_str(include_str!("../mcp-tools.json"))
@@ -5901,17 +6086,16 @@ fn committed_schema() -> serde_json::Result<Value> {
 
 #[test]
 fn registered_tools_match_committed_schema() {
-    let actual = tool_schema(&tool_definitions()).expect("tool schema");
     assert_eq!(
-        actual,
+        served_schema().expect("served schema")["tools"],
         committed_schema().expect("committed schema")["tools"],
-        "update mcp-tools.json after reviewing tool schema and scope changes"
+        "update mcp-tools.json after reviewing tool schema, label and scope changes"
     );
 }
 
 #[test]
 fn registered_resources_and_prompts_match_committed_schema() {
-    let actual = tools_schema().expect("capability schema");
+    let actual = served_schema().expect("served schema");
     let expected = committed_schema().expect("committed schema");
     assert_eq!(
         actual["resources"], expected["resources"],
@@ -7127,81 +7311,6 @@ Regenerate and commit. Do not hand-edit `backend/openapi.json`, and do not
 regenerate only the consumer that broke. If the change was not intended, the
 failure is telling you the code changed the public API by accident, which is the
 whole reason the gate exists.
-
-=== 3836 docs/remote-mcp.md
-# Remote MCP
-
-This product's MCP crate lives in the backend. The generated template starts
-with MCP disabled, and the backend mounts `/mcp` when `mcp.enabled` is true.
-Baukit's [MCP guide](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/mcp.md) covers the configuration keys, the Helm `mcp` values,
-the OAuth flow, client setup, personal access tokens and authentication
-policies. This page covers the steps inside this product.
-
-The generated `services` builder supplies the product name, package version and
-instructions. Set an optional display title with `Implementation::with_title`.
-Use `McpServices::with_success_text_prefix` when successful text needs an
-untrusted-data marker. Include the separator in the prefix. Structured content
-and tool errors keep their original values.
-
-The product MCP crate's `authentication_policy` function supplies the policy
-argument to `baukit_mcp::router`. It returns `JwtOnlyPolicy`. Replace that
-function to select another policy, as the guide describes.
-
-## Add a tool
-
-Set each tool's `annotations` to `ToolAnnotations::default()` to keep the
-read/write defaults. Override hints with `read_only`, `destructive`, `idempotent`
-and `open_world`. Use `ToolAnnotations::with_title` for a display title.
-Without overrides, read-only tools are non-destructive, write tools are
-destructive, and every tool is closed-world. Keep `destructive` on writes that
-overwrite state or make an irreversible transition. Set `idempotent(true)` on a
-write that has no further effect when repeated with the same arguments. Set
-`open_world(true)` only when the tool reaches systems outside the product.
-Review annotation changes in `mcp-tools.json` with schemas and scopes.
-
-Add a service trait and implementation in the product's ports and services,
-or beside the MCP adapter when only MCP consumes it. Tool logic takes domain
-types and calls that service trait. The MCP adapter converts JSON arguments,
-maps `Principal` to the product identity, and converts results to JSON.
-The generated `ItemReadService` demonstrates this boundary. Its sample reads
-the shared item catalog. Products with user-owned records must scope the
-service query to the verified issuer and subject.
-
-Add a `ScopedTool` to `tool_definitions` with its input and output schemas,
-read-only annotation, and required OAuth scopes. Add its dispatch in `call`.
-The HTTP layer requires all declared scopes before execution. `tools/list`
-omits tools the principal cannot call. Product authorization still belongs
-in the service. Add the scope to Keycloak and test the service and HTTP call.
-
-Export the contract and review its diff:
-
-```sh
-cargo run --manifest-path backend/Cargo.toml -p snapshot-app-mcp --bin mcp-tools > backend/mcp-tools.json
-cargo test --manifest-path backend/Cargo.toml -p snapshot-app-mcp --test tool_drift
-```
-
-## Errors
-
-Use `ToolError::new` for default errors or `with_structured_content` for a
-product error envelope. Test structured errors against the product's output
-schema. Use `text_only()` to preserve text-only `isError` results with the
-existing output schema.
-
-## Resources and prompts
-
-The generated `services` function returns tools-only `McpServices` for the
-router's third argument. Add optional resource and prompt services there.
-`tools_schema` and `tool_drift` also record empty resource and prompt
-registries. When adding either service,
-include its definitions in that export and review `mcp-tools.json`.
-
-## Request cancellation
-
-Tool calls receive a `baukit_mcp::CancellationToken` as their final argument.
-The item adapter stops its pending service read when the client cancels or
-disconnects. Use `run_until_cancelled()` or await `cancelled()` when adding
-tools or resource reads. Cancellation notifications identify an active request
-from the same issuer, subject and OAuth client.
 
 === 2092 docs/runbooks/api-high-error-ratio.md
 # ApiHighErrorRatio

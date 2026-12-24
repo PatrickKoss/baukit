@@ -2347,7 +2347,7 @@ architecture: ; $(BAUKIT) architecture
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
 "npm:corepack" = "0.37.0"
-node = "26.14.0"
+node = "26.15.1"
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
@@ -3676,6 +3676,48 @@ test('an Expo worker build requires an export and checks the deployed artifact',
   await writeFile(output, 'stale\n');
   await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
 });
+
+=== 1091 mobile/scripts/build-tracked-worker.sh
+#!/bin/sh
+# Usage: build-tracked-worker.sh COMMAND...
+# Runs the command that builds the service worker, and fails when it changed a tracked file of the
+# mobile app. A worker that was rebuilt but not committed yet passes.
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+index=$(git rev-parse --path-format=absolute --git-path index)
+work=$(mktemp -d)
+finish() {
+  trap '' HUP INT TERM
+  rm -rf "$work"
+  trap - EXIT
+  exit "$1"
+}
+trap 'finish "$?"' EXIT
+trap 'finish 129' HUP
+trap 'finish 130' INT
+trap 'finish 143' TERM
+
+tracked_tree() {
+  if [ -e "$index" ]; then
+    cp -p "$index" "$work/index"
+  fi
+  GIT_INDEX_FILE="$work/index" git -C "$root" add --update -- mobile
+  GIT_INDEX_FILE="$work/index" git -C "$root" write-tree
+}
+
+before=$(tracked_tree)
+"$@"
+after=$(tracked_tree)
+changed=$(git -C "$root" diff-tree -r --name-only "$before" "$after")
+if [ -n "$changed" ]; then
+  {
+    echo "build:sw changed files that git tracks, so the copy in the repository is stale:"
+    echo "$changed"
+    echo "Run \`corepack pnpm --dir mobile run build:sw\` and commit them."
+  } >&2
+  exit 1
+fi
 
 === 2281 mobile/scripts/check-data-protection.mjs
 import { readdirSync, readFileSync } from 'node:fs';

@@ -2002,7 +2002,7 @@ jobs:
           key: ${{ secrets.PRODUCT_SETUP_KEY }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh scripts/install-corepack.sh
       - run: corepack pnpm --dir web install --frozen-lockfile
@@ -3686,7 +3686,7 @@ baukit-telemetry.workspace = true
 snapshot-app-domain.workspace = true
 serde_json.workspace = true
 
-=== 2556 backend/crates/snapshot-app-worker/src/lib.rs
+=== 2542 backend/crates/snapshot-app-worker/src/lib.rs
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
 use baukit_ops::maintenance::{MAINTENANCE_JOB_TYPE, Maintenance, MaintenanceJob};
 use baukit_telemetry::tracing;
@@ -3757,13 +3757,13 @@ impl JobHandler for DemoJobHandler {
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
         if job.job_type != ITEM_CREATED_JOB_TYPE {
-            return Err(JobError::permanent("unsupported demo job type"));
+            return Err(JobError::permanent("unsupported_job_type"));
         }
         if cancellation.is_cancelled() {
-            return Err(JobError::retryable("demo job was cancelled"));
+            return Err(JobError::retryable("job_cancelled"));
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-            .map_err(|_| JobError::permanent("invalid item-created payload"))?;
+            .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
         tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
@@ -4533,6 +4533,50 @@ WHERE operation.state = 'pending'
             AND lower(job.payload->>'operationId') = operation.id::text
     );
 
+=== 694 backend/migrations/0028_identity_erasure_subject_key_index.sql
+-- no-transaction
+--
+-- Copy after 0007_erasure_cancelled_job.sql.
+--
+-- An idempotency key belongs to the subject that sent it. 0009 drops the constraint that keeps a
+-- key unique over all subjects.
+
+-- sqlx sends the file as one query, and PostgreSQL runs a query with several
+-- statements as one transaction block, where CONCURRENTLY fails. A SET in this
+-- file would break it, so the file holds only the index. Its SHARE UPDATE
+-- EXCLUSIVE lock does not queue reads or writes behind it.
+-- squawk-ignore require-lock-timeout, require-statement-timeout
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS erasure_operations_subject_key_idx
+    ON erasure_operations (subject_hash, key_hash);
+
+=== 1171 backend/migrations/0029_identity_erasure_subject_keys.sql
+-- Copy after 0008_erasure_subject_key_index.sql and apply it before the binaries that look a key up
+-- by its subject. While the constraint exists, their insert of a key that another subject used fails.
+--
+-- The binaries of the release before keep working. They still refuse a key of another subject.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_index
+        WHERE indexrelid = to_regclass('erasure_operations_subject_key_idx')
+          AND indrelid = 'erasure_operations'::regclass
+          AND indisvalid
+    ) THEN
+        RAISE EXCEPTION 'the unique index erasure_operations_subject_key_idx is missing or invalid'
+            USING HINT = 'Run DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx, then the SQL of the migration that creates it, then this migration again.';
+    END IF;
+END
+$$;
+
+-- The unique index of 0008_erasure_subject_key_index.sql keeps a key unique for its subject, and no
+-- reader needs a key to be unique across subjects.
+-- squawk-ignore ban-drop-constraint
+ALTER TABLE erasure_operations DROP CONSTRAINT IF EXISTS erasure_operations_key_hash_key;
+
 === 1505 backend/migrations/0031_app_role_grants.sql
 -- The api, the worker and the purges log in as a member of snapshot_app_app, or as that role. The
 -- login that runs the migrations owns the tables. A table of a later migration gets its rights
@@ -4869,6 +4913,109 @@ async fn rejects_a_body_that_is_not_otlp_json() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+=== 3433 backend/tests/composed/foreign_item.rs
+use std::{collections::BTreeMap, error::Error, net::SocketAddr, time::Duration};
+
+use axum::{
+    Router,
+    body::to_bytes,
+    http::{Method, StatusCode},
+};
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+use super::support::{self, AUDIENCE, Quota};
+use crate::support::erasure::erasure_fixture;
+
+const LIFETIME: Duration = Duration::from_secs(60);
+const RESPONSE_LIMIT: usize = 64 * 1024;
+const REQUEST_ID_HEADER: &str = "x-request-id";
+
+/// A response without its request ID, which differs on every call.
+#[derive(Debug, PartialEq, Eq)]
+struct Answer {
+    status: StatusCode,
+    headers: BTreeMap<String, Vec<u8>>,
+    body: String,
+}
+
+struct Account<'a> {
+    router: &'a Router,
+    authorization: String,
+}
+
+impl Account<'_> {
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let client: SocketAddr = "10.11.0.1:40000".parse()?;
+        let request = support::request(
+            method,
+            path,
+            client,
+            Some(&self.authorization),
+            serde_json::to_vec(body)?,
+        )?;
+        let response = self.router.clone().oneshot(request).await?;
+        let (parts, body) = response.into_parts();
+        let mut body = String::from_utf8(to_bytes(body, RESPONSE_LIMIT).await?.to_vec())?;
+        if let Some(request_id) = parts.headers.get(REQUEST_ID_HEADER) {
+            body = body.replace(request_id.to_str()?, "");
+        }
+        Ok(Answer {
+            status: parts.status,
+            body,
+            headers: parts
+                .headers
+                .iter()
+                .filter(|(name, _)| name.as_str() != REQUEST_ID_HEADER)
+                .map(|(name, value)| (name.to_string(), value.as_bytes().to_vec()))
+                .collect(),
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_item_of_another_account_answers_like_an_unused_id() -> Result<(), Box<dyn Error>> {
+    let fixture = erasure_fixture().await?;
+    let composed = support::compose(&Quota::GENEROUS, Some(fixture.erasure.clone())).await?;
+    let account = |subject: &str| -> Result<Account<'_>, Box<dyn Error>> {
+        let claims = composed.issuer.claims(subject, AUDIENCE, LIFETIME)?;
+        Ok(Account {
+            router: &composed.api.router,
+            authorization: format!("Bearer {}", composed.issuer.mint(&claims)?),
+        })
+    };
+    let owner = account("item-owner")?;
+    let stranger = account("item-stranger")?;
+    let body = json!({ "name": "private" });
+    let created = owner.send(Method::POST, "/items", &body).await?;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let item: Value = serde_json::from_str(&created.body)?;
+    let id = item["id"].as_str().ok_or("no item ID")?;
+
+    let foreign = format!("/items/{id}");
+    let unused = format!("/items/{}", Uuid::now_v7());
+    for method in [Method::GET, Method::PUT, Method::DELETE] {
+        let answer = stranger.send(method.clone(), &foreign, &body).await?;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{method}");
+        assert_eq!(
+            answer,
+            stranger.send(method.clone(), &unused, &body).await?,
+            "{method}"
+        );
+    }
+
+    let kept = owner.send(Method::GET, &foreign, &Value::Null).await?;
+    assert_eq!(serde_json::from_str::<Value>(&kept.body)?, item);
+    Ok(())
+}
+
 === 2149 backend/tests/composed/layer_coverage.rs
 use std::{
     error::Error,
@@ -4999,9 +5146,10 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 152 backend/tests/composed/mod.rs
+=== 170 backend/tests/composed/mod.rs
 mod auth_order;
 mod client_telemetry;
+mod foreign_item;
 mod layer_coverage;
 mod limiter_socket;
 mod nul_character;
@@ -6210,7 +6358,7 @@ pub fn settings(base: &str) -> ProductConfig {
     config
 }
 
-=== 2900 backend/tests/support/outbound_job.rs
+=== 2884 backend/tests/support/outbound_job.rs
 use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_egress::{AddressPolicy, EgressOptions, EgressRequest, GuardedClient};
@@ -6262,7 +6410,7 @@ impl<H: JobHandler> JobHandler for OutboundJob<H> {
         self.client
             .execute(EgressRequest::post(self.url.clone()))
             .await
-            .map_err(|_| JobError::retryable("the outbound conformance call failed"))?;
+            .map_err(|_| JobError::retryable("outbound_call_failed"))?;
         self.inner.handle(job, cancellation).await
     }
 }
@@ -6303,7 +6451,7 @@ pub async fn run_until_drained<H: JobHandler>(
     Ok(())
 }
 
-=== 2248 backend/tests/support/owner_scoping.rs
+=== 3269 backend/tests/support/owner_scoping.rs
 use std::error::Error;
 
 use uuid::Uuid;
@@ -6343,6 +6491,27 @@ pub async fn assert_items_are_owner_scoped(
     );
     assert_eq!(repository.list("first-owner").await?, vec![item.clone()]);
     assert_pulls_are_owner_scoped(repository, &item).await
+}
+
+/// Whether another owner holds an ID changes no answer: update, delete and create act as on an
+/// unused ID, and each owner keeps their own item.
+pub async fn assert_a_foreign_id_acts_like_an_unused_one(
+    repository: &impl ItemRepository,
+) -> Result<(), Box<dyn Error>> {
+    let (first, second) = ("shared-id-first", "shared-id-second");
+    let id = Uuid::now_v7();
+    let item = repository.create(Item::new(id, first, "first")?).await?;
+    for unknown in [id, Uuid::now_v7()] {
+        let update = Item::new(unknown, second, "second")?;
+        assert_eq!(repository.get(second, unknown).await?, None);
+        assert_eq!(repository.update(update.clone()).await?, None);
+        assert!(!repository.delete(second, unknown).await?);
+        assert_eq!(repository.create(update.clone()).await?, update);
+        assert_eq!(repository.get(second, unknown).await?, Some(update));
+    }
+    assert!(repository.delete(second, id).await?);
+    assert_eq!(repository.get(first, id).await?, Some(item));
+    Ok(())
 }
 
 /// A second owner's pull returns none of the first owner's changes, deletions included.
@@ -8257,7 +8426,7 @@ ui-explore: ; node web/scripts/ui-explore.mjs --time-limit $(UI_EXPLORE_TIME)
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
 [tools]
 "npm:corepack" = "0.37.0"
-node = "26.14.0"
+node = "26.15.1"
 rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
@@ -9955,7 +10124,7 @@ reports/
 # Build from the repository root: docker build -f web/Dockerfile .
 # The image is the same in every environment; the BAUKIT_WEB_* variables set its origins at start.
 
-ARG NODE_IMAGE=node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
+ARG NODE_IMAGE=node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.11-alpine@sha256:49e1d0154e09907c0042c8ac6c48b760c3f1a36d0859bbe29be7738134d794b8
 # The build's working directory. A build against a local Baukit checkout passes the product's own
 # path, so the absolute file: paths in package.json and the relative ones in pnpm-lock.yaml name the
