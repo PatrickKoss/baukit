@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- `deriveAccentRoles` computes the luminance of each background once per call. The derived colors are the
+  same.
+
 ## 0.51.4
 
 ### Patch Changes
