@@ -652,6 +652,23 @@ After the bump, run the steps that release branches often miss before you start 
       ends, also after the provider answered with 429 or 400. The person now waits for that, because the key stays. Test
       the checkout once after the upgrade.
     - Search your outbox and queues for code that repeats a send after every error. It must not repeat this one.
+58. Web and mobile apps: pin Node and corepack in `mise.toml`, so the local gate uses the versions of the workflows.
+    - Put these lines at the start of `[tools]`, in this order. If you pinned Node yourself, replace your line. When
+      `node` comes first, mise uses an older corepack that somebody installed into the Node folder. A `postinstall`
+      of `node` does not run again for a Node that is already installed.
+
+      ```toml
+      "npm:corepack" = "0.37.0"
+      node = "26.14.0"
+      ```
+
+    - Set `node-version: 26.14.0` in every workflow. `baukit generate dockerfile` already writes this version.
+    - Copy `scripts/rust-toolchain-pin.test.py` and run `python3 scripts/rust-toolchain-pin.test.py`. It names each
+      workflow, Dockerfile, `.nvmrc` and `.node-version` with another Node version, and each `package.json` whose
+      `engines` exclude it. Backends without an app copy only the script.
+    - Run `mise install`, then `mise exec -- node --version` and `mise exec -- corepack --version`.
+    - Strict: on each host in `gate-hosts.toml`, run `mise install` in a checkout and list the mise shims first in
+      `path`. The gate leaves out a host with another Node or corepack than the pinned one.
 60. Backends that renew the access tokens of connected providers themselves: replace that code with `TokenRenewals`
     from `baukit-integrations`. It renews a connection once at a time over all processes, keeps new tokens when the
     database is away for a moment, and does not bring back a connection that its owner removed.
@@ -751,23 +768,6 @@ After the bump, run the steps that release branches often miss before you start 
        `SELECT field_names, count(*) FROM baukit_credentials GROUP BY field_names`.
     9. Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `misconfigured` and `not_stored`.
        The owner of the connection does not see these.
-58. Web and mobile apps: pin Node and corepack in `mise.toml`, so the local gate uses the versions of the workflows.
-    - Put these lines at the start of `[tools]`, in this order. If you pinned Node yourself, replace your line. When
-      `node` comes first, mise uses an older corepack that somebody installed into the Node folder. A `postinstall`
-      of `node` does not run again for a Node that is already installed.
-
-      ```toml
-      "npm:corepack" = "0.37.0"
-      node = "26.14.0"
-      ```
-
-    - Set `node-version: 26.14.0` in every workflow. `baukit generate dockerfile` already writes this version.
-    - Copy `scripts/rust-toolchain-pin.test.py` and run `python3 scripts/rust-toolchain-pin.test.py`. It names each
-      workflow, Dockerfile, `.nvmrc` and `.node-version` with another Node version, and each `package.json` whose
-      `engines` exclude it. Backends without an app copy only the script.
-    - Run `mise install`, then `mise exec -- node --version` and `mise exec -- corepack --version`.
-    - Strict: on each host in `gate-hosts.toml`, run `mise install` in a checkout and list the mise shims first in
-      `path`. The gate leaves out a host with another Node or corepack than the pinned one.
 
 ## Upgrading to 0.51.4
 
