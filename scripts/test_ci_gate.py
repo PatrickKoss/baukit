@@ -624,6 +624,20 @@ class FuzzModeTests(unittest.TestCase):
         )
 
 
+# Plays ruff and shellcheck: names each missing file and each file with the text "unlinted".
+FAKE_LINTER = """#!/bin/sh
+status=0
+for argument; do
+  case $argument in *.py | *.sh) ;; *) continue ;; esac
+  if [ ! -e "$argument" ] || grep -q unlinted "$argument"; then
+    echo "$argument"
+    status=1
+  fi
+done
+exit "$status"
+"""
+
+
 class LintFileSelectionTests(unittest.TestCase):
     CLEAN = {
         "old.py": "A = 1\n",
@@ -655,8 +669,14 @@ class LintFileSelectionTests(unittest.TestCase):
                 (root / name).unlink()
             for name, text in (new_files or {}).items():
                 (root / name).write_text(text)
+            linters = root / ".git/linters"
+            linters.mkdir()
+            for name in ("ruff", "shellcheck"):
+                (linters / name).write_text(FAKE_LINTER)
+                (linters / name).chmod(0o755)
             return run_process(
                 ["sh", "-euc", f"count() {{ cat >/dev/null; }}\n{script}\nstep_{step}"],
+                env={**os.environ, "PATH": f"{linters}:{os.environ['PATH']}"},
                 capture_output=True,
                 text=True,
                 check=False,
@@ -666,9 +686,9 @@ class LintFileSelectionTests(unittest.TestCase):
 
     def test_new_files_fail_before_git_add(self):
         cases = {
-            "new.py": ("python_lint", "a = {  'b':1 }\n"),
-            "templates/common/new.py": ("python_lint", "a = {  'b':1 }\n"),
-            "new.sh": ("shell_lint", "#!/bin/sh\necho $1\n"),
+            "new.py": ("python_lint", "unlinted\n"),
+            "templates/common/new.py": ("python_lint", "unlinted\n"),
+            "new.sh": ("shell_lint", "unlinted\n"),
         }
         for name, (step, text) in cases.items():
             with self.subTest(name=name):
