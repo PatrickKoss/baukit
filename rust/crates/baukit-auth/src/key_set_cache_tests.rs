@@ -336,7 +336,12 @@ enum Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    let seconds = prop_oneof![6 => 1_u64..12, 1 => 300_u64..600, 1 => 3_900_u64..4_000];
+    let near = |end: Duration| end.as_secs() - 12..end.as_secs() + 12;
+    let seconds = prop_oneof![
+        6 => 1_u64..12,
+        1 => near(FRESH_FOR),
+        1 => near(FRESH_FOR + STALE_FOR),
+    ];
     prop_oneof![
         4 => (0..KEY_IDS.len()).prop_map(Step::Start),
         2 => any::<prop::sample::Index>().prop_map(Step::Cancel),
@@ -390,16 +395,17 @@ impl Schedule {
         }
     }
 
-    async fn run(&mut self, step: Step) -> Result<(), TestCaseError> {
+    async fn run(&mut self, step: &Step) -> Result<(), TestCaseError> {
         match step {
-            Step::Start(id) => self.start(KEY_IDS[id]).await?,
+            Step::Start(id) => self.start(KEY_IDS[*id]).await?,
             Step::Cancel(pick) if !self.waiting.is_empty() => {
                 let (_, call) = self.waiting.swap_remove(pick.index(self.waiting.len()));
                 call.abort();
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            Step::Finish(served) => self.finish(served).await?,
+            Step::Finish(served) => self.finish(*served).await?,
             Step::Advance(by) => {
+                let by = *by;
                 let fetch_ends_in_time = self
                     .running
                     .is_none_or(|(started, ..)| self.now + by <= started + LONGEST_FETCH);
@@ -521,7 +527,7 @@ proptest! {
             .build()?;
         runtime.block_on(async {
             let mut schedule = Schedule::new();
-            for step in steps {
+            for step in &steps {
                 schedule.run(step).await?;
             }
             Ok::<_, TestCaseError>(())

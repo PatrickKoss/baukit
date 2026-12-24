@@ -127,11 +127,11 @@ struct Schedule<'a> {
 }
 
 impl<'a> Schedule<'a> {
-    fn run(&mut self, step: Step) -> Result<(), TestCaseError> {
+    fn run(&mut self, step: &Step) -> Result<(), TestCaseError> {
         match step {
-            Step::Start(kind) => self.start(kind)?,
+            Step::Start(kind) => self.start(*kind)?,
             Step::Finish { ok } => {
-                self.finish(ok);
+                self.finish(*ok);
                 self.poll_waiting()?;
             }
             Step::Cancel(pick) => {
@@ -140,7 +140,7 @@ impl<'a> Schedule<'a> {
                     self.poll_waiting()?;
                 }
             }
-            Step::Advance(seconds) => self.clock.advance(Duration::from_secs(seconds)),
+            Step::Advance(seconds) => self.clock.advance(Duration::from_secs(*seconds)),
         }
         prop_assert!(!self.source.overlapped.get(), "two fetches at once");
         prop_assert!(
@@ -261,7 +261,7 @@ proptest! {
             waiting: Vec::new(),
             fetched_values: 0,
         };
-        for step in steps {
+        for step in &steps {
             schedule.run(step)?;
         }
     }
