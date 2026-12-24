@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+#[path = "../build/embedded_dirs.rs"]
+mod embedded_dirs;
 #[path = "support/snapshot_compliance.rs"]
 mod snapshot_compliance;
 #[path = "support/snapshot_flavors.rs"]
@@ -38,6 +40,7 @@ mod docs_reference;
 mod doctor_mcp_mount;
 mod doctor_waivers;
 mod doctor_work_folders;
+mod embedded_files;
 mod evidence;
 #[cfg(unix)]
 mod extension_points;
