@@ -153,6 +153,14 @@ jest.mock('./consent', () => ({
   loadAccountConsent: () => Promise.resolve({ forget: jest.fn() }),
   useAccountConsent: jest.fn(),
 }));
+const mockDeletePreferences = jest.fn(() => Promise.resolve());
+jest.mock('./record-store', () => ({
+  openAppPreferenceStore: () =>
+    Promise.resolve({
+      records: { delete: mockDeletePreferences },
+      close: () => Promise.resolve(),
+    }),
+}));
 jest.mock('./app-shell', () => ({ AppShell: ({ children }: PropsWithChildren) => children }));
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
@@ -338,6 +346,7 @@ it('deletes the database of an account whose profile is gone when the app starts
   await waitFor(() => {
     expect(mockDeleteDatabase.mock.calls).toEqual([[database]]);
   });
+  expect(mockDeletePreferences.mock.calls).toEqual([['profile-a']]);
 });
 
 it('deletes the database of an account whose refusal arrives while the next one is signed in', async () => {

@@ -105,6 +105,13 @@ jest.mock('./consent', () => ({
     }),
 }));
 
+const mockDeletePreferences = jest.fn(() => Promise.resolve());
+const mockClosePreferences = jest.fn(() => Promise.resolve());
+jest.mock('./record-store', () => ({
+  openAppPreferenceStore: () =>
+    Promise.resolve({ records: { delete: mockDeletePreferences }, close: mockClosePreferences }),
+}));
+
 import { profileErasureMarker } from './erasure-marker';
 import {
   type AuthenticatedLocalData,
@@ -220,6 +227,8 @@ describe('authenticated local data', () => {
     const registry = storedRegistry();
     expect(registry).not.toContain('subject-erase');
     expect(mockForgetConsent).toHaveBeenCalledWith('subject-erase');
+    expect(mockDeletePreferences).toHaveBeenCalledWith('subject-erase');
+    expect(mockClosePreferences).toHaveBeenCalledTimes(1);
   });
 
   it('blocks local data when the session expires', async () => {
@@ -266,6 +275,7 @@ describe('authenticated local data', () => {
       expect(mockDeleteDatabase).toHaveBeenCalledWith(`${state.partition.storeName}.db`);
       const registry = storedRegistry();
       expect(registry).not.toContain(state.partition.subject);
+      expect(mockDeletePreferences).toHaveBeenCalledWith(state.partition.subject);
     },
   );
 

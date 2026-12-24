@@ -13104,7 +13104,7 @@ export function reportLocalDataFailure(
   void telemetry.captureError(report, { componentName: `local data ${state.reason}` });
 }
 
-=== 3291 mobile/src/local-data.ts
+=== 3758 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
@@ -13134,19 +13134,32 @@ import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
 import { reportLocalDataFailure } from './local-data-failure';
 import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
+import { openAppPreferenceStore } from './record-store';
 import { eraseSuiteConnection } from './suite-connection';
 
 function digest(value: string): Promise<string> {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
 }
 
-async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
+async function erasePreferences(profileId: string): Promise<void> {
+  const store = await openAppPreferenceStore();
   try {
-    await deletePartition(storeName);
-    (await loadAccountConsent()).forget(subject);
+    await store.records.delete(profileId);
   } finally {
-    await eraseSuiteConnection(subject);
+    await store.close();
   }
+}
+
+async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
+  const results = await Promise.allSettled([
+    deletePartition(storeName).then(async () => {
+      (await loadAccountConsent()).forget(subject);
+    }),
+    erasePreferences(subject),
+    eraseSuiteConnection(subject),
+  ]);
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure !== undefined) throw failure.reason;
 }
 
 const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({

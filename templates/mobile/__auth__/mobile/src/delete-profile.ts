@@ -15,7 +15,6 @@ import { apiAvailability, trackApiAvailability } from './api-availability';
 import { authClient } from './auth';
 import { deviceStorage } from './device-storage';
 import { profileErasureMarker } from './erasure-marker';
-import { openAppPreferenceStore } from './record-store';
 
 import { PRODUCT_NAME } from './product';
 
@@ -81,20 +80,12 @@ export async function createDeleteProfileClient(subject: string): Promise<Profil
   });
 }
 
-async function erasePreferences(subject: string): Promise<void> {
-  const store = await openAppPreferenceStore();
-  try {
-    await store.records.delete(subject);
-  } finally {
-    await store.close();
-  }
-}
-
 export function deleteProfile(options: {
   /** The confirmed profile. A crash after the server erase and the end of the session wipe its local data. */
   readonly profileId: string;
   readonly subject: string;
   readonly client: ProfileErasureClient;
+  /** Also deletes the preferences of the profile, so it runs once the app no longer writes them. */
   readonly eraseLocalPartition: () => Promise<void>;
   readonly resetPreferenceIdentity: () => Promise<void>;
 }): ReturnType<typeof eraseProductProfile> {
@@ -111,16 +102,10 @@ export function deleteProfile(options: {
       }
     },
     eraseLocalPartition: async () => {
-      const results = await Promise.allSettled([
-        options.eraseLocalPartition(),
-        (async () => {
-          try {
-            await options.resetPreferenceIdentity();
-          } finally {
-            await erasePreferences(options.subject);
-          }
-        })(),
-      ]);
+      const results = [
+        ...(await Promise.allSettled([options.resetPreferenceIdentity()])),
+        ...(await Promise.allSettled([options.eraseLocalPartition()])),
+      ];
       const failures = results.flatMap((result) =>
         result.status === 'rejected' ? [result.reason as unknown] : [],
       );

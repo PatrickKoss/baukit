@@ -1117,6 +1117,10 @@ After the bump, run the steps that release branches often miss before you start 
     - Language, colors and other preferences that a browser saved start fresh. The old file stays in the private file
       storage of the browser until the person clears the data of the site, and a deletion of the profile does not reach
       it. The partition of a signed-in person never opened in a browser, so it holds nothing to move.
+    - With sign-in: a deleted profile no longer leaves its language, colors and analytics choice on the device, on phones
+      too. `deleteProfile` looked for the record under the account of the sign-in provider, but it has the ID of the
+      profile. Now `erasePartition` in `local-data.ts` deletes it. A record that an earlier deletion left stays until the
+      app is removed or the person clears its data.
     - When local data does not open or cannot be deleted, the app now sends a crash report, `Local data is blocked.`, with
       the names and codes of the errors. It has no profile ID and no database name.
 
