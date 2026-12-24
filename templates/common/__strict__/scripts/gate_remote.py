@@ -146,6 +146,9 @@ SCOPE_VARIABLES = (
     "BAUKIT_GATE_RUST_PACKAGES",
     "BAUKIT_GATE_RUN_ID",
 )
+MISE_FILE = Path("mise.toml")
+PINNED_TOOLS = {"node": "node", "npm:corepack": "corepack"}
+PINNED_PROBE_PREFIX = "pinned-"
 RUSTC_WRAPPER_PROBE = "rustc-wrapper"
 RUSTC_WRAPPER_COMMAND = (
     'if [ -z "${RUSTC_WRAPPER:-}" ]; then echo none; else '
@@ -525,19 +528,51 @@ def parse_event(line: str) -> dict | None:
     return json.loads(line[len(EVENT_PREFIX) :])
 
 
+def pinned_versions(mise_file: Path) -> dict[str, str]:
+    """The Node and corepack that `mise.toml` pins by number, by command name."""
+    if not mise_file.is_file():
+        return {}
+    tools = tomllib.loads(mise_file.read_text(encoding="utf-8")).get("tools", {})
+    pins = {}
+    for tool, command in PINNED_TOOLS.items():
+        entry = tools.get(tool)
+        version = entry.get("version") if isinstance(entry, dict) else entry
+        if isinstance(version, str) and version[:1].isdigit():
+            pins[command] = version
+    return pins
+
+
+def check_pins(versions: dict[str, str], pins: Mapping[str, str]) -> None:
+    """Takes the probes of the pinned tools out of `versions`. A step on a host with another
+    version would pass or fail with a tool that no workflow uses."""
+    for command, pin in pins.items():
+        answer = versions.pop(f"{PINNED_PROBE_PREFIX}{command}")
+        code, _, output = answer.partition(":")
+        found = output.removeprefix("v")
+        if code != "0" or not f"{found}.".startswith(f"{pin}."):
+            raise RemoteError(
+                f"{command} is {output or answer}, mise.toml pins {pin}; run mise install in a "
+                "checkout there and list the mise shims first in its path"
+            )
+
+
 def probe_host(host: Host, run: Run, probes: Mapping[str, str]) -> dict[str, str]:
-    """The host's output of every probe command, with its rustc wrapper."""
+    """The host's output of every probe command, with its rustc wrapper. A host whose Node or
+    corepack is not the pinned one is a RemoteError."""
+    pins = pinned_versions(MISE_FILE)
+    pinned_probes = {f"{PINNED_PROBE_PREFIX}{name}": f"{name} --version" for name in pins}
     request = {
         "host": host.request(),
         "repository": run.repository,
         "run": run.name,
-        "probes": {**probes, RUSTC_WRAPPER_PROBE: RUSTC_WRAPPER_COMMAND},
+        "probes": {**probes, **pinned_probes, RUSTC_WRAPPER_PROBE: RUSTC_WRAPPER_COMMAND},
     }
     stdin = f"{json.dumps(request)}\n".encode()
     result = checked(host_program(host, run, "probe"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
     for line in result.stderr.decode(errors="replace").splitlines():
         event = parse_event(line)
         if event is not None and event["event"] == "probed":
+            check_pins(event["versions"], pins)
             return event["versions"]
     raise RemoteError("it reported no tool versions")
 

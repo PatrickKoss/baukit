@@ -8,7 +8,8 @@ running, and `baukit doctor` reporting it healthy.
 
 - Rust through rustup. The generated backend sets `rust-version = "1.95"` and the product's
   `mise.toml` pins the toolchain it gates with.
-- Node with corepack. Generated apps pin pnpm in `packageManager`, and every command uses
+- Node with corepack. `mise install` in a product with a web or mobile app installs the versions
+  that its workflows use. Generated apps pin pnpm in `packageManager`, and every command uses
   `corepack pnpm`.
 - Docker with BuildKit. Compose runs PostgreSQL, Keycloak and Redis, and the backend tests that
   need a database are `#[ignore]` tests the gate runs with `--include-ignored`.

@@ -54,6 +54,7 @@ mod models_trace;
 #[cfg(unix)]
 mod models_verify;
 mod new_dry_run;
+mod node_pins;
 mod openapi_waivers;
 mod oscal_schema;
 #[cfg(unix)]

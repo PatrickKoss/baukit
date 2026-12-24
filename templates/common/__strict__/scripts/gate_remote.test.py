@@ -708,6 +708,23 @@ class RunTests(RemoteGateCase):
         self.assertIn("remote: gone left out: ssh: connect to host gone", output)
         self.assertIn("rust-tests passed on builder", output)
 
+    def test_a_host_with_another_node_or_corepack_than_the_pinned_one_is_left_out(self):
+        self.write("mise.toml", '[tools]\n"npm:corepack" = "0.37.0"\nnode = "26.14.0"\n')
+        self.commit()
+        tools = self.root / "hosts/builder/bin"
+        for node, corepack, problem in (
+            ("v24.19.0", "0.37.0", "node is v24.19.0, mise.toml pins 26.14.0"),
+            ("v26.14.0", "0.34.0", "corepack is 0.34.0, mise.toml pins 0.37.0"),
+        ):
+            with self.subTest(problem):
+                write_program(tools / "node", f"print({node!r})\n")
+                write_program(tools / "corepack", f"print({corepack!r})\n")
+                output = self.passing_run("--no-cache")
+                self.assertIn(f"remote: builder left out: {problem}", output)
+                self.assertNotIn("passed on builder", output)
+        write_program(tools / "corepack", "print('0.37.0')\n")
+        self.assertIn("rust-tests passed on builder", self.passing_run("--no-cache"))
+
     def test_android_steps_do_not_wait_for_a_step_that_runs_elsewhere(self):
         (self.root / "hosts/builder/hang").touch()
         gate = self.start()
