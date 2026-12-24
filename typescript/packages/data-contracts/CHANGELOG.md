@@ -6,6 +6,10 @@
 
 - `handleAccountErased` with a `profileId` deletes the partition of that profile also when it is still selected at that moment, as soon as it closes. Before, the call did nothing, and the data of an account that was just signing out stayed. The same retry covers a registry that could not be written while another account was open.
 
+### Changed
+
+- `handleAccountErased` resolves with an `AccountErasure`: `erased`, `waits-for-close`, `kept` or `not-found`. Before, it resolved nothing. A function typed `void | Promise<void>` has to `await` the call instead of returning it.
+
 ### Added
 
 - `ErasedProfileReports` and the option `otherErasures` of `useSessionPersistence`. Reported profiles lose their local data while the open partition and the session stay. Connect it to `onOtherProfileErased` of `@baukit/api-runtime`.

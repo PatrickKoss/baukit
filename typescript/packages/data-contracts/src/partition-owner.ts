@@ -9,7 +9,11 @@ import {
   withRegistryLock,
   type RegistryEntry,
 } from './registry-document.js';
-import type { OpenScopedPersistenceContext, TokenAccount } from './scoped-lifecycle-contracts.js';
+import type {
+  AccountErasure,
+  OpenScopedPersistenceContext,
+  TokenAccount,
+} from './scoped-lifecycle-contracts.js';
 
 /** 128 bits of the digest. Enough to tell the accounts of one device apart. */
 const OWNER_ID_HEX_CHARACTERS = 32;
@@ -86,7 +90,14 @@ export function recordPartitionUse(
 
 interface RefusedOwner {
   readonly owner: PartitionOwner;
-  readonly isProfileKnown: boolean;
+  readonly profileId: string | undefined;
+}
+
+export interface OwnerErasure {
+  readonly outcome: AccountErasure;
+  readonly erased: readonly OpenScopedPersistenceContext[];
+  /** Whether the profile of the report is selected. Undefined when it has no entry. */
+  readonly isSelected: boolean | undefined;
 }
 
 /**
@@ -94,7 +105,8 @@ interface RefusedOwner {
  * still renew its token, so with an unknown profile another session decides nothing. `iat` has whole
  * seconds, so a token of the same second counts only when it is the confirming one.
  */
-function isErased(entry: RegistryEntry, { owner, isProfileKnown }: RefusedOwner): boolean {
+function isErased(entry: RegistryEntry, { owner, profileId }: RefusedOwner): boolean {
+  const isProfileKnown = profileId !== undefined;
   const confirmed = readOwner(entry);
   if (confirmed?.id !== owner.id) return false;
   if (!isProfileKnown && isOtherSession(owner, confirmed)) return false;
@@ -110,24 +122,47 @@ function isOtherSession(refused: PartitionOwner, confirmed: PartitionOwner): boo
   return sessionId !== refused.sessionId;
 }
 
-/** Marks every erased partition in one write and returns them, so a crash cannot lose one. */
+function erasureOutcome(
+  entries: readonly RegistryEntry[],
+  refused: RefusedOwner,
+  isSelected: (subject: string) => boolean,
+): AccountErasure {
+  const erased = entries.filter((entry) => isErased(entry, refused));
+  if (erased.some(({ subject }) => !isSelected(subject))) return 'erased';
+  if (erased.length > 0 && refused.profileId !== undefined) return 'waits-for-close';
+  return entries.some((entry) => readOwner(entry)?.id === refused.owner.id) ? 'kept' : 'not-found';
+}
+
+/**
+ * Marks every erased partition that is not selected in one write and returns them, so a crash cannot
+ * lose one.
+ */
 export function recordOwnerErasure({
   namespace,
   registry,
   refused,
-  isKept,
+  isSelected,
 }: RegistryScope & {
   readonly refused: RefusedOwner;
-  readonly isKept: (subject: string) => boolean;
-}): Promise<readonly OpenScopedPersistenceContext[]> {
+  readonly isSelected: (subject: string) => boolean;
+}): Promise<OwnerErasure> {
   return withRegistryLock(registry, () =>
     updateRegistry(registry, (document) => {
-      const erased = (findNamespace(document, namespace)?.subjects ?? []).filter(
-        (entry) => !isKept(entry.subject) && isErased(entry, refused),
+      const { profileId } = refused;
+      const entries = (findNamespace(document, namespace)?.subjects ?? []).filter(
+        ({ subject }) => profileId === undefined || subject === profileId,
+      );
+      const erased = entries.filter(
+        (entry) => !isSelected(entry.subject) && isErased(entry, refused),
       );
       const changed = erased.some((entry) => entry.erasing !== true);
       for (const entry of erased) entry.erasing = true;
-      const result = erased.map(({ subject, storeName }) => ({ subject, storeName }));
+      const result = {
+        outcome: erasureOutcome(entries, refused, isSelected),
+        erased: erased.map(({ subject, storeName }) => ({ subject, storeName })),
+        isSelected:
+          profileId === undefined || entries.length === 0 ? undefined : isSelected(profileId),
+      };
       return { result, changed };
     }),
   );

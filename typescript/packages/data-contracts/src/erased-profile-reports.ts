@@ -4,7 +4,8 @@ type Listener = (erased: ErasedProfile) => void;
 
 /**
  * Carries erased profiles that are not signed in from the API runtime to `useSessionPersistence`. A
- * report that nobody listens to waits in memory for the next listener.
+ * report that nobody listens to waits in memory for the next listener. Give each report the `profileId`
+ * that the app passes to `useSessionPersistence`. Without it the partition that is still selected stays.
  */
 export class ErasedProfileReports {
   readonly #listeners = new Set<Listener>();

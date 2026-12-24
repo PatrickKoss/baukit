@@ -35,6 +35,20 @@ export interface FailedErasure {
   readonly dataDeleted: boolean;
 }
 
+/**
+ * What `handleAccountErased` found on this device.
+ *
+ * - `erased`: at least one partition is deleted.
+ * - `waits-for-close`: the partition of `profileId` is still selected. It goes when it closes. The report is only in
+ *   memory, so the data stays when the app ends before that.
+ * - `kept`: the account has a partition here that the report does not prove erased. A newer token confirmed
+ *   it, or the report has no `profileId` and the partition is selected or was confirmed by another session or
+ *   another token of the same second.
+ * - `not-found`: nothing here matches. The `profileId` names no partition of this account, no owner is recorded,
+ *   or `account` is missing or unreadable. Normal for a repeated report and on another device.
+ */
+export type AccountErasure = 'erased' | 'waits-for-close' | 'kept' | 'not-found';
+
 export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedPersistence> =
   | { readonly status: 'signed-out' }
   | { readonly status: 'initializing'; readonly subject: string }
