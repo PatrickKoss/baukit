@@ -39,7 +39,9 @@ function accountOf(authorization: string | null): string {
 }
 
 function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 }
 
 function nameOf(request: Request): string {

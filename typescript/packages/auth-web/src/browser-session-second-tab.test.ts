@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { appearanceStateDecoration, BrowserSessionClient, type LoginOptions } from './index.js';
-import { required, type Browser, type Tab } from './test-support/browser-session.js';
+import { required, type Browser, type Tab, FAST_POLLING } from './test-support/browser-session.js';
 import {
   CONFIG,
   returnFromLogin,
@@ -38,7 +38,7 @@ async function restarted(tab: Tab, client: BrowserSessionClient): Promise<void> 
     callback,
     vi.waitFor(() => {
       expect(tab.navigations).toHaveLength(before + 1);
-    }),
+    }, FAST_POLLING),
   ]);
   expect(tab.navigations).toHaveLength(before + 1);
 }
