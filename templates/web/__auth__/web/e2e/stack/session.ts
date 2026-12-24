@@ -126,7 +126,8 @@ export function recordIssuedTokens(context: BrowserContext): () => Promise<strin
   return async () =>
     (await Promise.all(bodies)).map((body) => {
       if (body.status === 'rejected') {
-        throw new Error('could not read a browser session response', { cause: body.reason });
+        const kind = body.reason instanceof Error ? body.reason.name : 'unknown error';
+        throw new Error(`could not read a browser session response: ${kind}`);
       }
       const token = accessTokenOf(body.value);
       if (token === undefined) {

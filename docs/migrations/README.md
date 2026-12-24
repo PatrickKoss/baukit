@@ -1096,6 +1096,8 @@ After the bump, run the steps that release branches often miss before you start 
     - `persistedBrowserState` returns a list of entries instead of a string. Pass it to `expectNoToken`. In a check of
       your own, compare `tokenPlaces(entries, tokens)` with `[]`, because `expect(entries)` prints the stored values.
     - If such a check failed in a log that others can read, revoke the sessions of the accounts it used.
+    - Run these tests with throwaway accounts only. The Playwright trace of a failed test records requests and answers,
+      tokens included. If your gate runs these tests, CI uploads that trace.
 
 
 ## Upgrading to 0.51.4
