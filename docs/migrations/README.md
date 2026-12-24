@@ -581,6 +581,11 @@ After the bump, run the steps that release branches often miss before you start 
       `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
       existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
       Let that change arrive before the release with the migration.
+      Give the new login a Secret with a new name. If only the URL inside `<app>-runtime` changes, Flagger rolls the API,
+      but the worker keeps the owner's login until `kubectl rollout restart deployment/<app>-worker`.
+      The old pods of the API use the owner's login until the canary has the status `Succeeded`. Lower the owner's
+      connection limit only then, and only when `SELECT DISTINCT usename FROM pg_stat_activity` lists no owner. Before
+      you go back to the old release, raise the limit again, or its pods get no connections.
     - Shared PostgreSQL: follow the order in step 43. The migrate Job gets its login from
       `backing.postgres.shared.migration`. Without it the Job uses the login of the processes, which then has to own
       the tables.
