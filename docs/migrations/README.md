@@ -118,6 +118,10 @@ After the bump, run the steps that release branches often miss before you start 
     the new call, what happens to the cursors that devices hold and how a full resync over several pages survives
     a purge. An adapter for `baukit_test::check_purge_horizon_conformance` also needs `pull_page`,
     `Position` and `push_deletion`.
+
+    Two more helpers of `baukit-test` changed. Pass `|| generate` instead of `generate` to `assert_differential` and
+    `check_differential`, which now build a fresh generator for each seed. `check_identity_erasure_conformance` now
+    erases `foreign_subject` too, so do not use that subject after the check.
 13. Products that purge tombstones: the `SELECT` of a `TombstoneTable` must go by a time the server set. If a push
     stores the client's time in `deleted_at`, follow
     [Purge by the time of the server](sync-pull-window.md#purge-by-the-time-of-the-server).
@@ -710,6 +714,8 @@ After the bump, run the steps that release branches often miss before you start 
       run the SQL of the first migration again, then the second one. It drops nothing before that.
     - Delete your code for `ErasureError::Conflict`, and the 409 `erasure_idempotency_conflict` from the erasure route.
       Generate your OpenAPI document and its client again. A client may keep its handling while an old server runs.
+    - If you have an `ErasureStore` of your own: `lock_key` takes the subject before the key, and `KeyReceipt` has no
+      `same_subject`. `receipt_for_key` and `peek_receipt_for_key` return only a receipt of the subject that asks.
     - Put the owner into the idempotency key of each job whose key holds an ID that a client can pick. The template's
       `created_job_key` hashes both. A job that is already queued keeps its old key, so a request that is retried
       across the upgrade can queue a second job.
