@@ -7,9 +7,16 @@ set -eu
 root=$(git rev-parse --show-toplevel)
 index=$(git rev-parse --path-format=absolute --git-path index)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+finish() {
+  trap '' HUP INT TERM
+  rm -rf "$work"
+  trap - EXIT
+  exit "$1"
+}
+trap 'finish "$?"' EXIT
+trap 'finish 129' HUP
+trap 'finish 130' INT
+trap 'finish 143' TERM
 
 tracked_tree() {
   if [ -e "$index" ]; then
