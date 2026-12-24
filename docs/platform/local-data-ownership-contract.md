@@ -61,12 +61,12 @@ that locked removal directly and resolves `true` when it removes an entry or
 parse, edit, or rewrite the serialized registry JSON themselves.
 
 Auth integration must pass the session-expired reason to local-data cleanup.
-For `profile_erased`, call `handleProfileErased(subject)` to close and erase the last
-selected partition and remove its registry entry. The lifecycle keeps that
-partition's context after `clear()` or `handleSessionExpired(subject)`, so token clearing
-can close storage before the erasure reason arrives. The state has reason
+For `profile_erased`, call `handleProfileErased(subject)` to close and erase the partition of
+`subject` and remove its registry entry. The lifecycle finds it after `clear()` or
+`handleSessionExpired(subject)`, so token clearing can close storage before the erasure reason
+arrives. It also finds a partition that is still opening or that only an earlier start opened. The state has reason
 `profile-erased` and `cleanup: 'pending'` while the transition is queued or running.
-It becomes `cleanup: 'complete'` after erasure or when no partition needs erasing.
+It becomes `cleanup: 'complete'` after erasure or when this device has no partition of `subject`.
 If closing or erasing fails, or no erase hook is configured, it becomes
 `cleanup: 'failed'` and keeps the cleanup error and registry entry. Otherwise,
 `error` holds the generic sign-in reminder. Show cleanup-failure alerts only for

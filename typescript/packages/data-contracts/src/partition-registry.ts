@@ -1,11 +1,14 @@
 import { ignoreFailure } from '@baukit/async';
 
+import { requiredIdentityPart } from './identity-error.js';
 import {
+  deriveScopedStoreName,
   listScopedPersistenceRegistryEntries,
   recordScopedPersistenceErasure,
   removeScopedPersistenceRegistryEntry,
   type ScopedPersistenceDigest,
   type ScopedPersistenceRegistryStore,
+  type ScopedPersistenceResolver,
 } from './identity.js';
 import type { ProfileErasureMarkerStore } from './erasure.js';
 import { erasureFailure } from './erasure-errors.js';
@@ -15,6 +18,7 @@ import {
   recordPartitionUse,
   type OwnerErasure,
 } from './partition-owner.js';
+import type { ScopedPartitionStorage } from './signed-out-partitions.js';
 import { limited } from './storage-limit.js';
 import type {
   ErasedProfile,
@@ -27,6 +31,7 @@ interface PartitionRegistryOptions {
   readonly registry: ScopedPersistenceRegistryStore;
   readonly digest?: ScopedPersistenceDigest;
   readonly erasureMarker?: ProfileErasureMarkerStore;
+  readonly resolveStore?: ScopedPersistenceResolver;
 }
 
 /** The registry entries of one namespace. Every call rejects when the storage does not answer in time. */
@@ -38,6 +43,30 @@ export class PartitionRegistry {
 
   public entries(): ReturnType<typeof listScopedPersistenceRegistryEntries> {
     return limited(listScopedPersistenceRegistryEntries(this.options));
+  }
+
+  /**
+   * The partition of an erased subject that this process has not opened, or `undefined` without one. When
+   * the registry cannot be read, it deletes the data under the derived name, leaves every mark, and rejects.
+   */
+  public async findErased(
+    subject: string,
+    erase: ScopedPartitionStorage['erase'] | undefined,
+  ): Promise<OpenScopedPersistenceContext | undefined> {
+    const { namespace, digest, resolveStore } = this.options;
+    if (resolveStore !== undefined) {
+      const { storeName } = await limited(Promise.resolve(resolveStore(subject)));
+      requiredIdentityPart(storeName, 'Resolved persistence store name');
+      return { subject, storeName };
+    }
+    try {
+      const entry = (await this.entries()).find((candidate) => candidate.subject === subject);
+      return entry && { subject, storeName: entry.storeName };
+    } catch (cause) {
+      const storeName = await deriveScopedStoreName(namespace, subject, digest);
+      await erase?.({ subject, storeName });
+      throw cause;
+    }
   }
 
   public async isMarkedErased(subject: string): Promise<boolean> {

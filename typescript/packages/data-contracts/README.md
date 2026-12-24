@@ -435,11 +435,12 @@ opens another subject, resets product-provided user-scoped memory, and publishes
 only an open/migrated/hydrated partition. Call `handleSessionExpired(subject)` for a
 terminal authentication expiry; it closes and blocks without inventing a
 subject switch. For the auth reason `profile_erased`, call `handleProfileErased(subject)`
-with a configured `erase` hook. It closes and deletes the last selected partition,
-removes its registry entry, and ends blocked with reason `profile-erased`. The
+with a configured `erase` hook. It closes and deletes the partition of `subject`,
+removes its registry entry, and ends blocked with reason `profile-erased`. The registry names the
+partition when it is still opening or when an earlier start of the app opened it. The
 `cleanup` field is `pending` while the transition is queued or running, `complete`
-after erasure or when no partition needs erasing, and `failed` if closing or
-erasing fails or no `erase` hook is configured. The `error` is a sign-in reminder
+after erasure or when this device has no partition of `subject`, and `failed` if closing or
+erasing fails, the registry cannot be read, or no `erase` hook is configured. The `error` is a sign-in reminder
 unless cleanup fails, when it holds the cleanup error. Show a cleanup-failure
 alert only when `cleanup === 'failed'`. The lifecycle retains the partition
 context after `clear()` or `handleSessionExpired(subject)`, so token clearing can happen
@@ -448,7 +449,9 @@ the erased subject again preserves its cleanup outcome and error. Concurrent
 selection cannot reopen the erased profile; a new profile ID opens a fresh
 partition after cleanup. The registry entry is marked before anything is deleted, so the next start
 finishes a deletion that failed or that the end of the app cut off. When the mark cannot be written, the
-deletion still runs, and `cleanup` is `failed`.
+deletion still runs, and `cleanup` is `failed`. The same goes for a registry that cannot be read. A mark
+that was set before then stays, and the next start deletes again. With a custom `resolveStore` the call asks it
+for the store name, so `erase` also runs for a profile that this device never had.
 
 After a restart no profile is confirmed, so a `profile_erased` answer names only the account of its token.
 Pass `account` and `erased` to `useSessionPersistence`, or `selectSubject(profileId, account)` and

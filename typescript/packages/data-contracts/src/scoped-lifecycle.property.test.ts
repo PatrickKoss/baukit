@@ -64,6 +64,9 @@ interface Real {
   openHandles: number;
   maxOpenHandles: number;
   readonly erased: string[];
+  /** Subjects with data on the device. */
+  readonly stored: Set<string>;
+  readonly leftBehind: string[];
   readonly allowedErasures: Set<string>;
   lastRequested: string | undefined;
   failures: boolean[];
@@ -79,6 +82,8 @@ function setup(scheduler: fc.Scheduler, failures: boolean[], trace: LifecycleTra
     openHandles: 0,
     maxOpenHandles: 0,
     erased: [],
+    stored: new Set(),
+    leftBehind: [],
     allowedErasures: new Set(),
     lastRequested: undefined,
     failures,
@@ -93,8 +98,9 @@ function setup(scheduler: fc.Scheduler, failures: boolean[], trace: LifecycleTra
       namespace: 'property',
       registry: new InMemoryScopedPersistenceRegistryStore(),
       digest,
-      open: async ({ storeName }) => {
+      open: async ({ subject, storeName }) => {
         await step('open');
+        real.stored.add(subject);
         pool.open(storeName);
         real.openHandles += 1;
         real.maxOpenHandles = Math.max(real.maxOpenHandles, real.openHandles);
@@ -108,6 +114,7 @@ function setup(scheduler: fc.Scheduler, failures: boolean[], trace: LifecycleTra
       erase: async ({ subject }) => {
         await step('erase');
         real.erased.push(subject);
+        real.stored.delete(subject);
       },
       resetUserScopedState: () => undefined,
     }),
@@ -187,7 +194,10 @@ class ProfileErased implements fc.AsyncCommand<Model, Real> {
     const [operation, started] = transition(real, () =>
       real.lifecycle.handleProfileErased(this.subject),
     );
-    track(real, operation, () => {
+    const checked = operation.then(() => {
+      if (started && real.stored.has(this.subject)) real.leftBehind.push(this.subject);
+    });
+    track(real, checked, () => {
       if (started) real.trace.respond(this.subject);
     });
     return Promise.resolve();
@@ -243,6 +253,7 @@ describe('C-02 ScopedPersistenceLifecycle under interleavings', () => {
 
           expect(real.maxOpenHandles).toBeLessThanOrEqual(1);
           for (const erased of real.erased) expect(real.allowedErasures).toContain(erased);
+          expect(real.leftBehind).toEqual([]);
           const current = real.lifecycle.current();
           if (current !== undefined) expect(current.subject).toBe(real.lastRequested);
           trace.finish();

@@ -138,6 +138,7 @@ unsets the subject. The request gets a 401. The caller gets that 401, although A
 ## Paired tests
 
 - C-02 (fast-check `fc.commands` with `fc.scheduler` over `ScopedPersistenceLifecycle` and `InMemoryStorePool`).
+  It also checks that a `handleProfileErased(subject)` that resolved left no data of `subject`.
 - `auth-native/src/account-switch.property.test.ts` drives the real `createAccountSession`,
   `PurchaseSession`, `PushRegistration` and `AccountAnalytics` over services that answer in random order.
 - `api-runtime/src/account-switch.property.test.ts` drives the real `createApiFetch` over a token provider

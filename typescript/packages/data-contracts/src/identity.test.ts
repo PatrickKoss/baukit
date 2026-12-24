@@ -430,7 +430,7 @@ describe('scoped persistence lifecycle', () => {
       });
     });
 
-    it('forgets an old context on a subject switch and after successful active erasure', async () => {
+    it('finds an account in the registry after another one was opened and erased', async () => {
       const { lifecycle, erase, registry } = createLifecycle();
       await lifecycle.selectSubject('account-e');
       await lifecycle.clear();
@@ -439,9 +439,8 @@ describe('scoped persistence lifecycle', () => {
 
       await lifecycle.handleProfileErased('account-e');
 
-      expect(erase).toHaveBeenCalledOnce();
-      expect(erase.mock.calls[0]?.[0].subject).toBe('account-f');
-      await expect(registry.read()).resolves.toContain('account-e');
+      expect(erase.mock.calls.map(([{ subject }]) => subject)).toEqual(['account-f', 'account-e']);
+      await expect(registry.read()).resolves.not.toContain('account-e');
     });
 
     it('erases a partition whose open hook finishes after expiry', async () => {
