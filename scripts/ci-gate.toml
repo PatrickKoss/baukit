@@ -225,7 +225,7 @@ affected = 15
 # before the budget starts, for up to `build` seconds (default 900).
 [quality.mutants_budget_seconds]
 first_run = 300
-later = 60
+later = 150
 
 # Lanes over budget print a warning; enforce = true makes them fail the gate.
 [quality.lane_budget_seconds]
