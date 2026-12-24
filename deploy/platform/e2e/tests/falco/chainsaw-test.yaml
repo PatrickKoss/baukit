@@ -143,8 +143,9 @@ spec:
               set -eu
               since=$(kubectl -n falco get pods -l app.kubernetes.io/name=falco,pod-template-generation -o jsonpath='{.items[0].status.startTime}')
               echo_pod=$(kubectl -n "$NAMESPACE" get configmap falco-triggers -o jsonpath='{.data.echo-pod}')
-              # The triggers above, the e2e-backup-* clusters into which backup-restore execs psql, and the
-              # netpol-probe-* pods into which the netpol suite execs its probes in protected namespaces.
+              # The triggers above, the e2e-backup-* clusters into which backup-restore execs psql, the
+              # netpol-probe-* pods into which the netpol suite execs its probes in protected namespaces, and the
+              # migrate Jobs of database-roles, which run a shell script in place of a migrate binary.
               # Falco sees every process on a shared host, so only events with a Kubernetes namespace count,
               # plus, outside the persistent profile, k3s and containerd on this cluster's k3d node containers.
               # The persistent window opens at this run's first trigger, since Falco has outlived earlier runs;
@@ -163,7 +164,7 @@ spec:
               esac
               events=$(./falco-events.sh --source falco --since "$since" --min-priority Warning \
                 --exclude-pod "$echo_pod" --exclude-pod shadow-reader --exclude-pod e2e-backup- \
-                --exclude-pod netpol-probe- $scope)
+                --exclude-pod roles-app-migrate- --exclude-pod netpol-probe- $scope)
               if [ -n "$events" ]; then
                 printf 'Falco raised Warning+ events outside the deliberate triggers since %s:\n%s\n' "$since" "$events" >&2
                 exit 1

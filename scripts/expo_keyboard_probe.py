@@ -10,6 +10,7 @@ wrapper and has to fail there, which proves that the check notices a covered ele
 """
 
 import argparse
+import os
 import re
 import signal
 import subprocess
@@ -59,6 +60,12 @@ EVIDENCE = {
     "screen": ("cat", DUMP),
     "logcat": ("logcat", "-d", "-t", "2000"),
 }
+ANDROID_ADB = (
+    Path(__file__).resolve().parents[1] / "templates/mobile/mobile/scripts/qa/android-adb.py"
+)
+SYSTEM_PACKAGE = "android"
+SYSTEM_DIALOG_TITLE = "android:id/alertTitle"
+FOCUSED_WINDOW = re.compile(r"mCurrentFocus=(.*)")
 RED_PAGE_TITLE = f"{APP_ID}:id/catalyst_redbox_title"
 SUBMITTED = re.compile(r"Submitted (\d+)")
 PICTURE = "/data/local/tmp/baukit-keyboard.png"
@@ -72,6 +79,10 @@ class ProbeError(Exception):
 
 class RedPageError(Exception):
     """React Native shows its red error page instead of the app."""
+
+
+class SystemDialogError(Exception):
+    """A dialog of Android lies over the app, so no check can see it."""
 
 
 class CoveredError(Exception):
@@ -119,6 +130,8 @@ def parse_screen(dump: str) -> Screen:
     for node in nodes:
         bounds = BOUNDS.fullmatch(node.get("bounds", ""))
         name = node.get("resource-id", "")
+        if name == SYSTEM_DIALOG_TITLE and node.get("package") == SYSTEM_PACKAGE:
+            raise SystemDialogError(f"Android shows a dialog over the app: {node.get('text', '')}")
         if name == RED_PAGE_TITLE:
             raise RedPageError(f"the app shows a red page: {node.get('text', '')[:300]}")
         if bounds and name:
@@ -180,6 +193,27 @@ class Device:
         return self.adb("shell", *arguments).strip()
 
     def screen(self) -> Screen:
+        try:
+            return self.dump_screen()
+        except SystemDialogError as dialog:
+            self.close_system_dialog(dialog)
+        return self.dump_screen()
+
+    def close_system_dialog(self, dialog: SystemDialogError) -> None:
+        """Closes an ANR dialog of another process. One about the app under test is a finding."""
+        focus = FOCUSED_WINDOW.search(self.shell("dumpsys", "window", "displays"))
+        window = focus.group(1).strip() if focus else "no focused window"
+        if APP_ID in window:
+            raise SystemDialogError(f"{dialog} ({window})") from dialog
+        print(f"keyboard probe: {dialog} ({window}); waiting for an idle phone", file=sys.stderr)
+        serial = os.environ["ANDROID_SERIAL"]
+        idle = run_process(
+            [sys.executable, str(ANDROID_ADB), "--wait-for-idle", "adb", serial], check=False
+        )
+        if idle.returncode != 0:
+            raise SystemDialogError(f"{dialog} ({window}), and the phone stays busy") from dialog
+
+    def dump_screen(self) -> Screen:
         dump = self.adb(
             "exec-out", f"rm -f {DUMP}; uiautomator dump {DUMP} >/dev/null 2>&1; cat {DUMP}"
         )
@@ -532,7 +566,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))
     try:
         results = run_all(device)
-    except (ProbeError, RedPageError) as error:
+    except (ProbeError, RedPageError, SystemDialogError) as error:
         print(f"keyboard probe: {error}", file=sys.stderr)
         return 1
     note(f"checked {results.passed} keyboard layouts")

@@ -1,12 +1,20 @@
 import contextlib
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import expo_keyboard_probe as probe
-from expo_keyboard_probe import CoveredError, Frame, ProbeError, RedPageError, Screen
+from expo_keyboard_probe import (
+    CoveredError,
+    Frame,
+    ProbeError,
+    RedPageError,
+    Screen,
+    SystemDialogError,
+)
 
 KEYBOARD = Frame(0, 1633, 1080, 2400)
 FIELD_HEIGHT = 126
@@ -72,6 +80,92 @@ class RedPageTest(unittest.TestCase):
             run.settled_screen()
 
         self.assertEqual(adb.call_count, 1)
+
+
+class SystemDialogTest(unittest.TestCase):
+    ADB = """#!/bin/sh
+echo "$*" >> "$DEVICE/calls"
+case "$*" in
+  *uiautomator*)
+    if [ -e "$DEVICE/dialog" ]; then
+      echo '<hierarchy><node package="android" resource-id="android:id/alertTitle"
+        text="System UI is not responding" bounds="[0,0][1,1]"/></hierarchy>'
+    else
+      echo '<hierarchy><node resource-id="scroll" bounds="[0,0][9,9]"/></hierarchy>'
+    fi ;;
+  *'pidof com.android.systemui') echo 321 ;;
+  *'dumpsys window displays')
+    if [ -e "$DEVICE/dialog" ]; then
+      echo "  mCurrentFocus=Window{1 u0 $(cat "$DEVICE/dialog")}"
+    else
+      echo '  mCurrentFocus=Window{1 u0 app}'
+    fi ;;
+  *'dumpsys activity service '*) echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1' ;;
+  *CLOSE_SYSTEM_DIALOGS) [ -e "$DEVICE/stays" ] || rm -f "$DEVICE/dialog" ;;
+esac
+"""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.device = Path(folder.name)
+        adb = self.device / "adb"
+        adb.write_text(self.ADB, encoding="utf-8")
+        adb.chmod(0o755)
+        environment = mock.patch.dict(
+            os.environ,
+            {
+                "PATH": f"{self.device}:{os.environ['PATH']}",
+                "DEVICE": str(self.device),
+                "ANDROID_SERIAL": "emulator-5554",
+                "BAUKIT_QA_POLL_SECONDS": "0.01",
+                "BAUKIT_QA_IDLE_TIMEOUT_SECONDS": "0.5",
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def show_dialog(self, window: str) -> None:
+        (self.device / "dialog").write_text(window, encoding="utf-8")
+
+    def closes(self) -> int:
+        return (self.device / "calls").read_text(encoding="utf-8").count("CLOSE_SYSTEM_DIALOGS")
+
+    def test_a_dialog_of_the_system_is_named_and_closed_and_the_check_goes_on(self) -> None:
+        self.show_dialog("Application Not Responding: com.android.systemui")
+        errors = io.StringIO()
+
+        with contextlib.redirect_stderr(errors):
+            screen = probe.Probe(probe.Device(), "page", wrapped=True).settled_screen()
+
+        self.assertIn("scroll", screen.frames)
+        self.assertEqual(self.closes(), 1)
+        self.assertIn("System UI is not responding", errors.getvalue())
+
+    def test_a_dialog_that_stays_ends_the_whole_probe_and_is_the_cause(self) -> None:
+        (self.device / "stays").touch()
+        for kind in ("Not Responding", "Error"):
+            window = f"Application {kind}: com.android.systemui"
+            with self.subTest(window):
+                self.show_dialog(window)
+                results = probe.Results()
+                run = probe.Probe(probe.Device(), "page", wrapped=True)
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaisesRegex(SystemDialogError, "System UI is not responding"),
+                ):
+                    results.check(run, lambda case: case.settled_screen())
+
+    def test_a_dialog_about_the_app_under_test_is_never_closed(self) -> None:
+        self.show_dialog(f"Application Not Responding: {probe.APP_ID}")
+
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(SystemDialogError, probe.APP_ID),
+        ):
+            probe.Probe(probe.Device(), "page", wrapped=True).settled_screen()
+
+        self.assertEqual(self.closes(), 0)
 
 
 class CoveredTest(unittest.TestCase):

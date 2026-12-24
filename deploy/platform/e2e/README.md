@@ -234,6 +234,8 @@ These cases show that requests and jobs survive disruptions of the pods and node
   component as it was. The chart's migrate Job runs at each step. The app login must then fail to create,
   alter, drop and truncate a table, to take the owner's role and to read `_sqlx_migrations`. Two later releases
   each add a table, the second after a rotation of the migration login, and the app login uses both.
+  The SQL runs as a superuser that lives for this suite, from a pod in its own namespace, so that the
+  suite execs into no pod of `postgres`.
 
 ## Continuity records
 

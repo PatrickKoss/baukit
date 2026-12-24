@@ -6,7 +6,7 @@ BOOT_SECONDS=240
 EMULATOR_EXIT_SECONDS=30
 RESULT_SECONDS=240
 # Bump when the saved quick-boot state changes; it keys the snapshot name.
-EXPO_ANDROID_SNAPSHOT_SCHEMA=expo-1
+EXPO_ANDROID_SNAPSHOT_SCHEMA=expo-2
 # The apps' saveResult writes this file, relative to the app's data directory.
 RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -175,6 +175,28 @@ expo_android_wait_boot() {
   done
 }
 
+expo_android_wait_ready() {
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --wait-until-ready adb "$android_serial" \
+    "$artifacts/android-health.log" || {
+    echo "The system UI of $android_serial did not become ready after the boot" >&2
+    expo_android_drop_loaded_snapshot
+    exit 1
+  }
+}
+
+# Arguments: the snapshot name.
+expo_android_save_snapshot() {
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --settle adb "$android_serial" || exit 1
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --wait-for-idle adb "$android_serial" || {
+    echo "The system UI of $android_serial did not become idle; not saving the snapshot" >&2
+    exit 1
+  }
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --check-health adb "$android_serial" \
+    "$artifacts/android-health.log" || exit 1
+  expo_adb logcat -b all -c || exit 1
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --save-snapshot adb "$android_serial" "$1" || exit 1
+}
+
 # Generated projects take the same lock, because every emulator on a host shares one adb server.
 expo_android_acquire_host() {
   [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" != held ]] || return 0
@@ -287,8 +309,9 @@ expo_android_boot() {
   [[ " ${emulator_args[*]} " != *" -snapshot "* ]] || loads_snapshot=1
 
   expo_android_wait_boot
+  expo_android_wait_ready
   if (( seed_snapshot == 1 )); then
-    python3 "$EXPO_ANDROID_QA/android-adb.py" --save-snapshot adb "$android_serial" "$snapshot_name"
+    expo_android_save_snapshot "$snapshot_name"
     touch "$snapshot_ready"
     python3 "$EXPO_ANDROID_QA/android-adb.py" --prune-snapshots "$avd_dir" "$snapshot_name" "$avd_name"
     if [[ -n "$snapshot_lock_fd" ]]; then

@@ -320,7 +320,18 @@ case "$*" in
   *'get-state') [[ -e "$EVENTS.broken" || -e "$EVENTS.hangs" ]] || echo device ;;
   *'getprop sys.boot_completed') echo 1 ;;
   *'pidof com.android.systemui') echo 321 ;;
-  *'dumpsys window displays') echo '  mCurrentFocus=Window{1 u0 launcher}' ;;
+  *'dumpsys window displays')
+    if [[ -e "$EVENTS.anr" ]]; then
+      echo '  mCurrentFocus=Window{1 u0 Application Not Responding: com.android.systemui}'
+    else
+      echo '  mCurrentFocus=Window{1 u0 launcher}'
+    fi
+    ;;
+  *'am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS') rm -f "$EVENTS.anr" ;;
+  *'dumpsys activity service '*)
+    [[ -e "$EVENTS.stuck" ]] || echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1'
+    ;;
+  *'cmd package bg-dexopt-job') [[ -z "${ANR_WHILE_SETTLING:-}" ]] || touch "$EVENTS.anr" ;;
   *'cat /proc/stat') printf 'cpu  10 0 10 80 0 0 0 0 0 0\\ncpu0 10 0 10 80 0 0 0 0 0 0\\n' ;;
   *'emu avd snapshot save '*) echo "$SAVE_REPLY" ;;
 esac
@@ -428,6 +439,7 @@ esac
                 "EVENTS": str(self.events),
                 "TEST_RUNNER_PID": str(os.getpid()),
                 "SAVE_REPLY": save_reply,
+                "BAUKIT_QA_POLL_SECONDS": "0.01",
                 **settings,
             },
             text=True,
@@ -466,6 +478,60 @@ esac
         self.assertNotEqual(hanging.returncode, 0)
         self.assertIn("Removed the ready mark of snapshot ", hanging.stderr)
         hangs.unlink()
+
+        self.assertEqual(self.boot("OK").returncode, 0)
+        self.assertEqual(self.saves(), 1)
+
+    def assert_the_dialog_closed_before_the_save(self) -> None:
+        events = self.events.read_text()
+        self.assertEqual(events.count("CLOSE_SYSTEM_DIALOGS"), 1)
+        self.assertLess(events.index("CLOSE_SYSTEM_DIALOGS"), events.index("snapshot save"))
+
+    def test_a_dialog_over_the_first_boot_is_closed_before_the_save(self) -> None:
+        Path(f"{self.events}.anr").touch()
+
+        boot = self.boot("OK")
+
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        self.assert_the_dialog_closed_before_the_save()
+
+    def test_a_dialog_that_opens_while_the_phone_settles_is_closed_before_the_save(self) -> None:
+        boot = self.boot("OK", ANR_WHILE_SETTLING="1")
+
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        self.assert_the_dialog_closed_before_the_save()
+
+    def test_a_phone_that_does_not_become_idle_is_not_saved(self) -> None:
+        Path(f"{self.events}.stuck").touch()
+
+        boot = self.boot("OK", BAUKIT_QA_IDLE_TIMEOUT_SECONDS="0.3")
+
+        self.assertNotEqual(boot.returncode, 0)
+        self.assertIn("did not become ready", boot.stderr)
+        self.assertEqual(self.saves(), 0)
+        self.assertEqual(list(self.avd.glob("*.ready")), [])
+
+    def test_a_dialog_over_a_loaded_snapshot_is_closed(self) -> None:
+        self.assertEqual(self.boot("OK").returncode, 0)
+        dialog = Path(f"{self.events}.anr")
+        dialog.touch()
+
+        boot = self.boot("OK")
+
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        self.assertIn("closing an ANR dialog", boot.stderr)
+        self.assertFalse(dialog.exists())
+        self.assertEqual(self.saves(), 0)
+
+    def test_a_loaded_snapshot_that_does_not_become_idle_is_saved_anew(self) -> None:
+        self.assertEqual(self.boot("OK").returncode, 0)
+        stuck = Path(f"{self.events}.stuck")
+        stuck.touch()
+
+        hanging = self.boot("OK", BAUKIT_QA_IDLE_TIMEOUT_SECONDS="0.3")
+        self.assertNotEqual(hanging.returncode, 0)
+        self.assertIn("Removed the ready mark of snapshot ", hanging.stderr)
+        stuck.unlink()
 
         self.assertEqual(self.boot("OK").returncode, 0)
         self.assertEqual(self.saves(), 1)
