@@ -4052,7 +4052,7 @@ fn assert_each_removed_file_is_reported(root: &Path) -> anyhow::Result<()> {
         ),
         ("mobile/src/auth.ts", "missing mobile_auth wiring"),
         (
-            "mobile/src/local-data.ts",
+            "mobile/src/partition-storage.ts",
             "missing mobile_local_data wiring",
         ),
         (
