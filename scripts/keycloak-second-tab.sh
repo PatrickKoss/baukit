@@ -9,7 +9,7 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 # shellcheck source=scripts/own-session.sh
 . scripts/own-session.sh
-keycloak_image=${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17}
+keycloak_image=${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165}
 mailbox_image=axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
 name=baukit-second-tab-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')
 readonly READY_ATTEMPTS=120

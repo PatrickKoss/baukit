@@ -9,6 +9,7 @@
 
 ### Changed
 
+- The `keycloak` base runs the rebuilt image of Keycloak 26.8.4 (`sha256:d6fa62cd...54bb165`). Upstream updated the NSS and NSPR libraries, which fixes CVE-2026-149235 (high). The files of Keycloak are the same.
 - `components/tenant-database` splits the role that owned a product's database. `<database>_schema` owns it, the logins `<database>_app_a` and `<database>_app_b` of the processes only have the rights that the migrations grant to the group `appRole`, and the login `<database>_migrate` changes tables. The copies are `platform-db-<name>-app` and `platform-db-<name>-migrate`, and `platform-db-<name>-owner` is gone. `components/tenant-database-certificate` adds `<database>_migrate_direct`, and `<database>_direct` is limited to 12 connections. The ConfigMap needs the new key `appRole`, and one environment per cluster adds the new `components/tenant-database-group`. Upgrade note: an existing database has to move first, or its processes lose access to their tables. The component's README has the order, `move-owner.sql` and `finish-move.sql`.
 - `copy-database-credentials` also copies the single login of a `DatabaseRole` `*-migrate`. Names that end in `-owner` still work.
 - `lint/database_roles.py` fails when an app login is a member of the role that owns the database, directly or through another role. `lint/connection_budget.py` counts the migration login against its own limit and fails when the migrate Job does not use it.
