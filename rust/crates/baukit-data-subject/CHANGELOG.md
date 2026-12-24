@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Cancelling the job of an export or an erasure fails its operation with `data_subject_operation_failed`. Before, the operation stayed `pending` for ever, a request with the same idempotency key got it back, no purge removed it, and the job kept the subjects of the request. The fix is the new migration `0005_data_subject_cancelled_job.sql` (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`), which products copy into their own migrations. It also fails operations that are stuck already.
 - A worker no longer waits for a data subject operation when it ends the expired last attempt of its job. While that attempt still worked, every claim waited for it, up to the time limit of a database answer, so jobs of all types stood still. When the clocks of the two workers differed, PostgreSQL could also end one of them with a deadlock error. The claim now leaves the job as it is, and a later claim ends it. The fix is the new migration `0004_data_subject_expired_attempt.sql` (`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`), which products copy into their own migrations.
 - A data subject job whose `operationId` is not a UUID can end as failed. Before, its failure update returned an error, and once its lease had expired so did every later claim. The same migration contains this fix.
 - `InMemoryConsentStore` records `recorded_at` to the microsecond, as `PostgresConsentStore` does. `tests/adapter_vs_fake.rs` holds both stores equal on generated command streams.

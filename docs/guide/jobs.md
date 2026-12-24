@@ -338,7 +338,8 @@ cancelled. Running jobs get a cancellation request, which the runner sees throug
 `JobCancellation`. Such a job does not run again: a retryable error, a timeout or a deferral ends it as
 cancelled, also on its last attempt. A permanent error ends it as `failed`, so its error text stays
 visible. Cancelling an identity deletion job ends it as `failed`, see
-[identity deletion jobs](#identity-deletion-jobs).
+[identity deletion jobs](#identity-deletion-jobs). Cancelling a data subject job fails its export or
+erasure with `data_subject_operation_failed`, and the person has to ask again.
 
 ## Clean up terminal jobs
 

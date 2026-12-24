@@ -1060,6 +1060,10 @@ After the bump, run the steps that release branches often miss before you start 
     need it. They ask the registry for the images before each build and try again after a network error.
     - A Dockerfile of your own: add the digest to its `# syntax=` line and to its base images. With a tag alone,
       BuildKit asks the registry on every build.
+81. Products that mount the data subject server: add `0005_data_subject_cancelled_job.sql` of `baukit-data-subject`
+    (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`) to your migrations, after the file of step 74. Until it has run, an export
+    or erasure whose job was cancelled stays `pending` for ever. The migration also fails the operations that are stuck
+    like that already.
 
 
 ## Upgrading to 0.51.4
