@@ -108,6 +108,21 @@ impl InMemoryApiTokenStore {
         self.lock().tokens.get(&token_id).cloned()
     }
 
+    /// Makes one stored token expire at `expires_at`, for a test in which a token expires between
+    /// two requests.
+    ///
+    /// It only shortens a token's life: an earlier expiry and a revocation stay, and an unknown id
+    /// adds no token.
+    pub fn expire_at(&self, token_id: Uuid, expires_at: Timestamp) {
+        if let Some(token) = self.lock().tokens.get_mut(&token_id) {
+            token.expires_at = Some(
+                token
+                    .expires_at
+                    .map_or(expires_at, |current| current.min(expires_at)),
+            );
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, StoreState> {
         self.state.lock().unwrap_or_else(|poisoned| {
             self.state.clear_poison();
@@ -255,6 +270,28 @@ mod tests {
             created_at,
             expires_at: None,
         }
+    }
+
+    #[tokio::test]
+    async fn expire_at_only_shortens_the_life_of_a_stored_token() {
+        let store = InMemoryApiTokenStore::new();
+        let id = Uuid::now_v7();
+        let created = Timestamp::UNIX_EPOCH;
+        let expiry = created + jiff::SignedDuration::from_secs(60);
+        store
+            .create(record(id, Uuid::now_v7(), 1, created))
+            .await
+            .expect("token");
+
+        store.expire_at(id, expiry);
+        store.expire_at(id, expiry + jiff::SignedDuration::from_secs(60));
+        store.expire_at(Uuid::now_v7(), expiry);
+
+        assert_eq!(
+            store.token(id).and_then(|token| token.expires_at),
+            Some(expiry)
+        );
+        assert_eq!(store.token_count(), 1);
     }
 
     #[tokio::test]
