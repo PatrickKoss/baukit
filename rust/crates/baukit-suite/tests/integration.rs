@@ -18,6 +18,8 @@ mod entitlement_cache_conformance;
 mod entitlement_cache_vs_fake;
 #[cfg(all(feature = "platform", feature = "postgres"))]
 mod erasure_fence;
+#[cfg(feature = "hub-stand-in")]
+mod foreign_product_events;
 #[cfg(feature = "platform")]
 mod hub_organizations_trace;
 #[cfg(feature = "jobs")]

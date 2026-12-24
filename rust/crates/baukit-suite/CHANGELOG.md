@@ -7,6 +7,7 @@
 - `AuthorizationRequest` has the field `automatic`. Set it to `false` in Rust code that builds the struct. In JSON it is optional and means `false`.
 - `EntitlementCache` has the new required methods `stored` and `require_revision`. `retained` has a default that calls `stored`. `store_after` and `store_after_in_context` take `Option<&StoredEntitlement>` in place of `Option<&EntitlementSnapshot>`.
 - `AccountPlan::evict_organization` takes the revision of the event.
+- `EntitlementEventHandler` answers a `seat.changed` event for another product with 422 and does not pass it to the product's handler. Before, the handler had to compare the product itself.
 
 ### Changed
 

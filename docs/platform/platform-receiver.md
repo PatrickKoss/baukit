@@ -124,8 +124,8 @@ A hub sends a product only the events that name this product in `product`, and t
 events without a `product`. `EntitlementEventHandler` answers `entitlements.changed`
 for another product with 422, which the hub counts as a permanent failure. So a hub
 that sends one account's plan changes to all of its products gets one failure per
-change from each of the others. The seat events also name a `product`, but they go to
-your `PlatformEventHandler` unchecked. Compare it there with your own product id.
+change from each of the others. It checks `seat.changed` the same way, so your
+`PlatformEventHandler` gets only the seat events of its own product.
 
 Unknown types are acknowledged and deduplicated without dispatch. Known payloads
 reject unknown fields, nulls, unsupported schemas and mismatched owners through
