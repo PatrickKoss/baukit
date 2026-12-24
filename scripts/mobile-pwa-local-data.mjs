@@ -8,13 +8,17 @@ import { extname, join, resolve, sep } from 'node:path';
  * Opens the web export of a generated mobile app in Chromium and WebKit. It signs in, reloads,
  * opens a second tab, deletes the profile and reads what the browser still stores.
  *
- * Usage: mobile-pwa-local-data.mjs DIST_DIR [BROWSER ...]
+ * Usage: mobile-pwa-local-data.mjs DIST_DIR ISSUER [BROWSER ...]
  *
- * The app and the sign-in provider share the default issuer's port, so run it in a network of its
- * own, for example through scripts/with-loopback-network.sh.
+ * ISSUER is the sign-in provider the export was built with. The app and the provider share its
+ * port, so run it in a network of its own, for example through scripts/with-loopback-network.sh.
  */
-const PORT = 8081;
-const ORIGIN = `http://localhost:${PORT}`;
+const [directory, issuerUrl, ...names] = process.argv.slice(2);
+if (issuerUrl === undefined) {
+  console.error('usage: mobile-pwa-local-data.mjs DIST_DIR ISSUER [BROWSER ...]');
+  process.exit(64);
+}
+const { origin: ORIGIN, hostname: HOSTNAME, port: PORT } = new URL(issuerUrl);
 const PROFILE_ID = 'profile-of-the-browser-test';
 const SUBJECT = 'subject-of-the-browser-test';
 const OPERATION_ID = '4f0c7d5e-3f58-4a51-9d1b-6a4d2f7c8e90';
@@ -127,7 +131,7 @@ function startServer(directory) {
   });
   return new Promise((done, fail) => {
     server.once('error', fail);
-    server.listen(PORT, 'localhost', () => done(server));
+    server.listen(Number(PORT), HOSTNAME, () => done(server));
   });
 }
 
@@ -279,11 +283,6 @@ async function run(playwright, browserName) {
   }
 }
 
-const [directory, ...names] = process.argv.slice(2);
-if (directory === undefined) {
-  console.error('usage: mobile-pwa-local-data.mjs DIST_DIR [BROWSER ...]');
-  process.exit(64);
-}
 const playwright = createRequire(
   process.env.PLAYWRIGHT_PACKAGE ??
     join(import.meta.dirname, '../typescript/packages/data-contracts-dexie/package.json'),

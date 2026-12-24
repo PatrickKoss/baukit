@@ -410,13 +410,13 @@ create_k3d_cluster() {
   done
 }
 
-free_port() {
-  python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+free_ports() {
+  python3 "$platform_dir/free_ports.py" "$1"
 }
 
 create_local_registry() {
   local_registry_name="${cluster_name}-reg"
-  local_registry_port=$(free_port)
+  local_registry_port=$(free_ports 1)
   k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
   local_registry_created=true
   k3d registry create "$local_registry_name" \
@@ -450,7 +450,10 @@ create_cluster() {
   mapfile -t etcd_args < <(platform_local_etcd_args)
   mapfile -t kubelet_args < <(platform_local_kubelet_args)
   [[ $three_nodes == false ]] || mapfile -t node_args < <(three_node_args)
-  create_k3d_cluster "$image" "$(free_port)" "$(free_port)" "$(free_port)" \
+  local ports api_port http_port https_port
+  ports=$(free_ports 3)
+  read -r api_port http_port https_port <<<"$ports"
+  create_k3d_cluster "$image" "$api_port" "$http_port" "$https_port" \
     --registry-config "$state_dir/registries.yaml" \
     --registry-use "k3d-${local_registry_name}:5000" \
     --k3s-arg "$kubelet_image_gc_arg" \

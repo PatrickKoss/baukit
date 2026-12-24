@@ -1,0 +1,28 @@
+import runpy
+import socket
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "free_ports.py"
+
+
+class FreePortsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.module = runpy.run_path(str(SCRIPT))
+        self.free_ports = self.module["free_ports"]
+
+    def test_ports_differ_and_stay_below_the_ephemeral_ranges(self) -> None:
+        ports = self.free_ports(50)
+        self.assertEqual(len(set(ports)), 50)
+        self.assertLess(max(ports), 32768)
+
+    def test_a_port_in_use_is_left_out(self) -> None:
+        with socket.socket() as used:
+            used.bind(("127.0.0.1", 0))
+            is_free = self.module["is_free"]
+            self.assertFalse(is_free(used.getsockname()[1]))
+        self.assertTrue(is_free(self.free_ports(1)[0]))
+
+
+if __name__ == "__main__":
+    unittest.main()

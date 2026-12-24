@@ -1,4 +1,3 @@
-use proptest::prelude::*;
 use serde_json::json;
 
 use super::*;
@@ -105,125 +104,128 @@ fn expected(
     }
 }
 
-fn profile() -> impl Strategy<Value = Profile> {
-    prop_oneof![
-        Just(Profile::Oidc),
-        Just(Profile::OidcWithClient),
-        Just(Profile::OidcAllowList),
-        any::<bool>().prop_map(|allow_missing| Profile::Clerk { allow_missing }),
-        Just(Profile::ClientBound),
-        Just(Profile::ClerkOAuth),
-        Just(Profile::ScopeBound),
+const PROFILES: [Profile; 8] = [
+    Profile::Oidc,
+    Profile::OidcWithClient,
+    Profile::OidcAllowList,
+    Profile::Clerk {
+        allow_missing: true,
+    },
+    Profile::Clerk {
+        allow_missing: false,
+    },
+    Profile::ClientBound,
+    Profile::ClerkOAuth,
+    Profile::ScopeBound,
+];
+
+const HEADER_TYPES: [Option<&str>; 7] = [
+    None,
+    Some("JWT"),
+    Some("application/jwt"),
+    Some("at+jwt"),
+    Some("AT+JWT"),
+    Some("application/at+jwt"),
+    Some("Application/At+Jwt"),
+];
+
+const SUBJECTS: [&str; 2] = ["user", "mch_1"];
+
+fn audiences() -> [Value; 7] {
+    [
+        Value::Null,
+        json!("api"),
+        json!("other"),
+        json!([]),
+        json!(["api"]),
+        json!(["api", "other"]),
+        json!(["other", "more"]),
     ]
 }
 
-fn audience() -> impl Strategy<Value = Value> {
-    prop_oneof![
-        Just(Value::Null),
-        Just(json!("api")),
-        Just(json!("other")),
-        Just(json!([])),
-        Just(json!(["api"])),
-        Just(json!(["api", "other"])),
-        Just(json!(["other", "more"])),
-    ]
-}
-
-fn party() -> impl Strategy<Value = Value> {
-    prop_oneof![
-        Just(Value::Null),
-        Just(json!("web")),
-        Just(json!("cli")),
-        Just(json!("assistant")),
-        Just(json!("https://app")),
-        Just(json!("")),
-        Just(json!(7)),
+fn parties() -> [Value; 7] {
+    [
+        Value::Null,
+        json!("web"),
+        json!("cli"),
+        json!("assistant"),
+        json!("https://app"),
+        json!(""),
+        json!(7),
     ]
 }
 
 /// `Some(Value::Null)` is a claim that is present and null.
-fn client_id() -> impl Strategy<Value = Option<Value>> {
-    proptest::option::of(party())
+fn client_ids() -> Vec<Option<Value>> {
+    std::iter::once(None).chain(parties().map(Some)).collect()
 }
 
-/// The header `typ` and the subject. A user with a session `typ` is the common case.
-fn token_kind() -> impl Strategy<Value = (Option<&'static str>, &'static str)> {
-    let typ = prop_oneof![
-        Just(None),
-        Just(Some("JWT")),
-        Just(Some("application/jwt")),
-        Just(Some("at+jwt")),
-        Just(Some("AT+JWT")),
-        Just(Some("application/at+jwt")),
-        Just(Some("Application/At+Jwt")),
-    ];
-    (typ, prop_oneof![2 => Just("user"), 1 => Just("mch_1")])
-}
-
-type Case = (Profile, Value, Value, Option<Value>, bool);
-
-fn clerk_without_azp() -> impl Strategy<Value = Case> {
-    let aud = prop_oneof![3 => Just(Value::Null), 1 => audience()];
-    (any::<bool>(), aud, client_id()).prop_map(|(allow_missing, aud, client_id)| {
-        (
-            Profile::Clerk { allow_missing },
-            aud,
-            Value::Null,
-            client_id,
-            false,
-        )
-    })
-}
-
-fn clerk_with_azp() -> impl Strategy<Value = Case> {
-    clerk_without_azp().prop_map(|(profile, aud, _, client_id, nonce)| {
-        (profile, aud, json!("https://app"), client_id, nonce)
-    })
-}
-
-fn case() -> impl Strategy<Value = Case> {
-    let any_case = (profile(), audience(), party(), client_id(), any::<bool>());
-    prop_oneof![3 => any_case, 1 => clerk_without_azp(), 1 => clerk_with_azp()]
-}
-
-proptest! {
-    /// P-05: `validate_token_profile` equals the reference table for every
-    /// combination of audience shape, `azp`, `client_id`, header `typ`, kind of subject and profile.
-    /// Guards: baukit_auth::verifier::claims::validate_token_profile
-    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `*allow_missing_azp` -> `true`
-    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `claims.extra.contains_key("client_id")` -> `claims.extra.get("client_id").is_some_and(Value::is_string)`
-    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `|| typ.is_some_and(is_access_token_type)` -> ``
-    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `|| is_clerk_machine_token(claims)` -> ``
-    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `config.token_profile.refuses_audience() && claims.aud.is_some()` -> `false`
-    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `config.token_profile.refuses_audience() &&` -> ``
-    #[test]
-    fn profile_validation_matches_reference_table(
-        (profile, aud, azp, client_id, nonce) in case(),
-        (typ, sub) in token_kind(),
-    ) {
-        let mut claims = json!({"sub": sub, "iss": ISSUER, "exp": 1, "scope": "read"});
-        for (name, value) in [("aud", &aud), ("azp", &azp)] {
-            if !value.is_null() {
-                claims[name] = value.clone();
+/// Every combination of `aud`, `azp`, `client_id` and a nonce.
+fn claim_shapes() -> Vec<(Value, Value, Option<Value>, bool)> {
+    let mut shapes = Vec::new();
+    for aud in audiences() {
+        for azp in parties() {
+            for client_id in client_ids() {
+                for nonce in [false, true] {
+                    shapes.push((aud.clone(), azp.clone(), client_id.clone(), nonce));
+                }
             }
         }
-        if let Some(client_id) = &client_id {
-            claims["client_id"] = client_id.clone();
+    }
+    shapes
+}
+
+fn access_claims(
+    sub: &str,
+    (aud, azp, client_id, nonce): &(Value, Value, Option<Value>, bool),
+) -> JwtClaims {
+    let mut claims = json!({"sub": sub, "iss": ISSUER, "exp": 1, "scope": "read"});
+    for (name, value) in [("aud", aud), ("azp", azp)] {
+        if !value.is_null() {
+            claims[name] = value.clone();
         }
-        if nonce {
-            claims["nonce"] = json!("n");
+    }
+    if let Some(client_id) = client_id {
+        claims["client_id"] = client_id.clone();
+    }
+    if *nonce {
+        claims["nonce"] = json!("n");
+    }
+    serde_json::from_value(claims).expect("claims")
+}
+
+/// P-05: `validate_token_profile` equals the reference table for every
+/// combination of audience shape, `azp`, `client_id`, header `typ`, kind of subject and profile.
+/// Guards: baukit_auth::verifier::claims::validate_token_profile
+/// Mutant: crates/baukit-auth/src/verifier/claims.rs: `*allow_missing_azp` -> `true`
+/// Mutant: crates/baukit-auth/src/verifier/claims.rs: `claims.extra.contains_key("client_id")` -> `claims.extra.get("client_id").is_some_and(Value::is_string)`
+/// Mutant: crates/baukit-auth/src/verifier/claims.rs: `|| typ.is_some_and(is_access_token_type)` -> ``
+/// Mutant: crates/baukit-auth/src/verifier/claims.rs: `|| is_clerk_machine_token(claims)` -> ``
+/// Mutant: crates/baukit-auth/src/verifier/claims.rs: `config.token_profile.refuses_audience() && claims.aud.is_some()` -> `false`
+/// Mutant: crates/baukit-auth/src/verifier/claims.rs: `config.token_profile.refuses_audience() &&` -> ``
+#[test]
+fn profile_validation_matches_reference_table() {
+    let configs = PROFILES.map(|profile| (profile, config(profile)));
+    for shape in claim_shapes() {
+        let (aud, azp, client_id, nonce) = &shape;
+        for sub in SUBJECTS {
+            let claims = access_claims(sub, &shape);
+            for (profile, config) in &configs {
+                for typ in HEADER_TYPES {
+                    let verdict =
+                        validate_token_profile(&claims, config, TokenVerification::Access, typ);
+                    let actual = match verdict {
+                        Ok(()) => "Ok".to_owned(),
+                        Err(error) => format!("{error:?}"),
+                    };
+                    assert_eq!(
+                        actual,
+                        expected(*profile, aud, azp, client_id.as_ref(), *nonce, (typ, sub)),
+                        "{profile:?} {shape:?} typ {typ:?} sub {sub}"
+                    );
+                }
+            }
         }
-        let claims: JwtClaims = serde_json::from_value(claims).expect("claims");
-        let verdict =
-            validate_token_profile(&claims, &config(profile), TokenVerification::Access, typ);
-        let actual = match verdict {
-            Ok(()) => "Ok".to_owned(),
-            Err(error) => format!("{error:?}"),
-        };
-        prop_assert_eq!(
-            actual,
-            expected(profile, &aud, &azp, client_id.as_ref(), nonce, (typ, sub))
-        );
     }
 }
 
