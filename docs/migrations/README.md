@@ -680,6 +680,7 @@ After the bump, run the steps that release branches often miss before you start 
       ends, also after the provider answered with 429 or 400. The person now waits for that, because the key stays. Test
       the checkout once after the upgrade.
     - Search your outbox and queues for code that repeats a send after every error. It must not repeat this one.
+    - Backends: a `match` on `IdempotencyError` of `baukit-http` without a wildcard arm needs an arm for `Expired`.
     - Optional, backends with a replay table of their own: `baukit-http` now has a receipt store. See
       [Keep receipts in PostgreSQL](../../rust/crates/baukit-http/README.md#keep-receipts-in-postgresql). Rows
       of the old table are not needed in the new one, but keep the old lookup until your retention is over, or
