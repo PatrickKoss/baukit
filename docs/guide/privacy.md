@@ -113,6 +113,10 @@ Entitlement events arrive without a request, so they have no scope. Build the ca
 was ever erased then creates no row and counts as handled. The suite subject has to be the
 erased subject or one that `ProductErasure::further_subjects` returns.
 
+Your own `PlatformEventHandler` has no scope either. Write its rows about people through
+`EventWriteGuard`. It skips an erased person until that person has an account again. See
+[Rows about people in your own handler](../platform/platform-receiver.md#rows-about-people-in-your-own-handler).
+
 ### Jobs and refreshes
 
 `TokenRenewals` from `baukit-integrations` needs no fence. It only replaces the credentials that it

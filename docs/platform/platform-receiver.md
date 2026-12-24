@@ -54,6 +54,57 @@ API after product erasure finishes, with
 `ErasureReport::Failed { error_code }` when it cannot finish.
 See [Erasure completion](#erasure-completion).
 
+### Rows about people in your own handler
+
+The fence of the entitlement cache does not cover the tables of the product. A handler
+that stores a row about a person, such as a seat holder, writes it through an
+`EventWriteGuard`. Otherwise a late event brings back a row of an erased person.
+
+```rust,ignore
+struct ProfileAccounts;
+
+impl SubjectAccounts for ProfileAccounts {
+    async fn has_account(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM profiles WHERE suite_subject = $1)")
+            .bind(subject)
+            .fetch_one(connection)
+            .await
+    }
+}
+
+// guard: EventWriteGuard::new(erasures, ProfileAccounts)
+let known_at = event.envelope().occurred_at;
+let mut writes = self.guard.lock(context, known_at, &holders).await?;
+for holder in &holders {
+    let Some(connection) = writes.connection_for(holder)? else {
+        continue;
+    };
+    store_seat(connection, holder).await?;
+}
+```
+
+`lock` takes the erasure lock of every named person until the receipt commits. A running
+erasure ends first. An erasure that starts later waits and then deletes the new rows.
+`connection_for` returns `None` for an erased person. Skip that person, write the others
+and return `Ok`, so the hub does not send the event again.
+
+- Call `lock` once per event, with all people it names and before you lock a row. Two
+  events that name the same people then cannot deadlock.
+- `known_at` is the time of the information. Use `occurred_at` for the payload. If
+  `prepare_at` asked the hub, take the time from before that call.
+- `has_account` looks for a row that only a sign-in creates and that the erasure deletes.
+- `connection_for` fails with `PlatformError::Unavailable` for a person that `lock` did not
+  name. `unguarded()` gives the connection for deletes and for rows that name no person.
+- The erasure has to fence the suite subject, as for the entitlement cache.
+
+A person who comes back gets rows from events that happened after the erasure, once the
+account exists again. Events between the erasure and the new sign-in are skipped and
+acknowledged. So commit the new profile first, and then pull the current seats from the hub.
+
 Call `settings.platform.receiver(inbox, handler)?`. If it returns `Some(receiver)`,
 merge `platform::router(receiver)` into the public router at its root. It exposes
 `POST /platform/inbound`. Do not put it behind user-token authentication. HMAC

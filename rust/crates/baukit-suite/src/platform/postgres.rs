@@ -529,14 +529,14 @@ impl EntitlementCache for PostgresEntitlementCache {
             .await
     }
 }
-fn erasure(error: &ErasureError) -> PlatformError {
+pub(super) fn erasure(error: &ErasureError) -> PlatformError {
     if let ErasureError::Database(error) = error {
         return storage(error);
     }
     tracing::warn!(%error, "erasure fence of the platform storage failed");
     PlatformError::Unavailable
 }
-fn storage(error: &sqlx::Error) -> PlatformError {
+pub(super) fn storage(error: &sqlx::Error) -> PlatformError {
     tracing::warn!(
         error = baukit_jobs::database_error_without_values(error),
         "platform storage failed"

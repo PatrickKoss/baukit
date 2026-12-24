@@ -39,7 +39,9 @@ pub use model::{
     DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureState, ProductErasure,
 };
 pub use port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
-pub use postgres::{ErasureHashRows, PgUnitOfWork, PostgresErasureStore, reject_fenced_subject};
+pub use postgres::{
+    ErasedSubject, ErasureHashRows, PgUnitOfWork, PostgresErasureStore, reject_fenced_subject,
+};
 pub use store::{ErasureService, IdentityRetention, PostgresErasureService};
 pub use trace::{ErasureTrace, observe_deletion_status};
 pub use worker::IdentityDeletionHandler;

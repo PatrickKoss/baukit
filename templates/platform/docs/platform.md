@@ -84,7 +84,9 @@ Implement the product's `PlatformEvents` port in the ports crate, and pass it to
 its erasure policy.{% else %}Erasure requests never reach it: `ProductPlatformHandler` handles them, as the
 next section describes.{% endif %} Entitlement events use `EntitlementEventHandler`; other
 known events reach the product handler with `EventContext`. Use
-`context.postgres()` for writes that must commit with the receipt.
+`context.postgres()` for writes that must commit with the receipt.{% if context.auth_enabled %}
+Write rows about people, such as seat holders, through `EventWriteGuard`. It skips a
+person who erased the account.{% endif %}
 
 Return `PlatformError::Unavailable` for a retry and `Invalid` for permanent rejection.
 

@@ -1020,6 +1020,12 @@ After the bump, run the steps that release branches often miss before you start 
 75. Web apps with the strict gate: an empty `quality.critical_paths` no longer passes unseen. The gate shows
     `webkit-repeats` as `not tested` and repeats that in its last lines. Copy `scripts/quality-gate.sh`, and list the
     specs of the paths your users need most, such as `critical_paths = ["e2e/tests/checkout.spec.ts"]`.
+76. Backends whose `PlatformEventHandler` stores rows about people, such as seat holders: write those rows through
+    `EventWriteGuard` of `baukit-suite`, as
+    [the receiver guide](../platform/platform-receiver.md#rows-about-people-in-your-own-handler) shows. Before, a late
+    event could store a row of a person who had erased the account. Check your tables for rows that such events left.
+    `EntitlementEventHandler` now rejects `seat.changed` for another product, so you can delete your own comparison of
+    the product.
 
 
 ## Upgrading to 0.51.4
