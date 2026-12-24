@@ -39,6 +39,7 @@ READY_POLL_SECONDS = 1.0
 RESTRICT_PREFIXES = ("\\restrict ", "\\unrestrict ")
 CONCURRENTLY = re.compile(r"\bCONCURRENTLY\s+", re.IGNORECASE)
 CONTAINER_LABEL = "baukit.check-migrations=1"
+DOCKER_RETRY = ("bash", str(Path(__file__).resolve().with_name("docker-retry.sh")))
 
 
 @dataclass(frozen=True)
@@ -141,7 +142,9 @@ def docker(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[
 def postgres(image: str) -> Iterator[str]:
     container = f"baukit-check-migrations-{os.getpid()}-{secrets.token_hex(4)}"
     try:
-        started = docker(
+        command = [
+            *DOCKER_RETRY,
+            "docker",
             "run",
             "-d",
             "--rm",
@@ -154,7 +157,8 @@ def postgres(image: str) -> Iterator[str]:
             "-p",
             "127.0.0.1::5432",
             image,
-        )
+        ]
+        started = run_process(command, capture_output=True, text=True)
         if started.returncode != 0:
             raise SystemExit(f"check-migrations: docker run failed: {started.stderr}")
         for _ in range(READY_ATTEMPTS):

@@ -48,7 +48,7 @@ const TRACE_FEATURE: &str = "    $(if [ \"$BAUKIT_TRACE_VALIDATION\" = 1 ]; then
 fn defaults_and_worker_follow_capabilities() -> Result<()> {
     let mut manifest = manifest("")?;
     let output = render_dockerfile(&manifest)?;
-    assert!(output.starts_with("# syntax=docker/dockerfile:1.29.0\n"));
+    assert!(output.starts_with("# syntax=docker/dockerfile:1.29.0@sha256:"));
     assert!(output.ends_with("ENTRYPOINT [\"/app/migrate\"]\n"));
     assert!(output.contains("ARG CARGO_BUILD_JOBS\n"));
     assert!(output.contains("ARG CARGO_TARGET_CACHE_PREFIX=test-product\n"));
@@ -334,6 +334,10 @@ fn omitted_variants_preserve_previous_default_bytes() -> Result<()> {
 
     let output = render_dockerfile(&manifest("")?)?;
     let previous = output
+            .replace(
+                "@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183",
+                "",
+            )
             .replace(TRACE_ARG, "")
             .replace(TRACE_FEATURE, "")
             .replace(CHANGED_SOURCES, "    ")

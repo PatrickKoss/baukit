@@ -125,7 +125,9 @@ overrides it. These ports do not follow `port_offset`. Re-render the affected
 files after changing the manifest, then run `baukit doctor`.
 {% endif %}## Browser quality gate
 
-`pnpm test:e2e` builds the app with `--mode e2e`, serves it with `vite preview`, and runs the `qa-*` Playwright specs against Chromium and WebKit at desktop and mobile viewports. The specs stub every API path themselves, so the gate needs no backend, database, or identity provider.
+`pnpm test:e2e` builds the app with `--mode e2e`, serves it with `scripts/serve-dist.mjs`, and runs the `qa-*` Playwright specs against Chromium and WebKit at desktop and mobile viewports. The specs stub every API path themselves, so the gate needs no backend, database, or identity provider.
+
+`scripts/serve-dist.mjs` sends the cache headers of the image. If you serve the build with another test server, send `Cache-Control: public, max-age=31536000, immutable` for `/assets/`. `vite preview` does not. Without it WebKit asks for every script again each time a page is reopened, which can take seconds on a loaded host.
 
 `e2e/qa.config.ts` is the only file a product edits. It lists routes, overlays, submit targets, deep links that must land in a route state, protected routes, geometry selectors, authentication state, and API stubs. Cases can add their own stubs, mark an authenticated load, use a regular expression for a heading, select a control role, override the screen selector, or opt out of the scroll check. Each spec reads that file. Add product routes and selectors there instead of editing a spec.
 

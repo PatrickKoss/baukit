@@ -46,8 +46,9 @@ trap 'clean_up_and_exit 143' TERM
 start() {
   local name=$1 image=$2 port=$3
   shift 3
-  docker run -d --rm --name "$run_id-$name" --label "baukit.runbook-queries=$$" \
-    -p "127.0.0.1::$port" "$image" "$@" >/dev/null
+  bash "$repo_root/scripts/docker-retry.sh" \
+    docker run -d --rm --name "$run_id-$name" --label "baukit.runbook-queries=$$" \
+    -p "127.0.0.1::$port" "$image" "$@" >/dev/null || return
   docker port "$run_id-$name" "$port/tcp" | head -n 1
 }
 

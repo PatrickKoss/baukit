@@ -1020,6 +1020,12 @@ After the bump, run the steps that release branches often miss before you start 
 75. Web apps with the strict gate: an empty `quality.critical_paths` no longer passes unseen. The gate shows
     `webkit-repeats` as `not tested` and repeats that in its last lines. Copy `scripts/quality-gate.sh`, and list the
     specs of the paths your users need most, such as `critical_paths = ["e2e/tests/checkout.spec.ts"]`.
+80. Backends and web apps: run `baukit generate dockerfile`. The Dockerfiles now pin the `docker/dockerfile` frontend by
+    digest, so BuildKit asks no registry for it once it has it. Copy the new `scripts/docker-retry.sh` together with
+    `scripts/backend-image-smoke.sh`, `scripts/backend-image-smoke.test.py` and `web/scripts/image-smoke.sh`, which
+    need it. They ask the registry for the images before each build and try again after a network error.
+    - A Dockerfile of your own: add the digest to its `# syntax=` line and to its base images. With a tag alone,
+      BuildKit asks the registry on every build.
 
 
 ## Upgrading to 0.51.4
