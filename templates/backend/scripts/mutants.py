@@ -130,6 +130,8 @@ from mutants_build import (
     TARGET,
     Build,
     DiskShort,
+    compiler_environment,
+    compiler_identity,
     drop_stale_entries,
     finished_units,
     link_node_modules,
@@ -584,11 +586,19 @@ def chosen_target() -> Path | None:
     return None
 
 
+def compiler_choice() -> dict[str, str]:
+    return compiler_environment(tomllib.loads((ROOT / SETTINGS).read_text()))
+
+
+def compiler() -> str:
+    return compiler_identity(version(COMPILER_COMMAND), compiler_choice())
+
+
 def checkout_build() -> Build:
     """A build in the checkout, for the runs that mutate the whole workspace over many hours."""
     state = ROOT / STATE
     build = Build(state, chosen_target() or state / TARGET)
-    build.drop_other_compiler(version(COMPILER_COMMAND))
+    build.drop_other_compiler(compiler())
     return build
 
 
@@ -599,7 +609,7 @@ def diff_build(settings: dict) -> Iterator[Build]:
         yield checkout_build()
         return
     product = settings.get("app", {}).get("name")
-    with shared_build(product, version(COMPILER_COMMAND)) as build:
+    with shared_build(product, compiler()) as build:
         yield build
 
 
@@ -659,6 +669,7 @@ def cargo_environment(build: Build, started: float, outcomes: Path) -> dict[str,
     return {
         **environment_without_counts(),
         **REPORT_ENVIRONMENT,
+        **compiler_choice(),
         "CARGO": str(cargo_wrapper(build.folder)),
         CARGO_VARIABLE: cargo,
         TREE_VARIABLE: str(build.tree),

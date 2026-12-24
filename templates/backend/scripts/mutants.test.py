@@ -630,6 +630,9 @@ if "--no-run" not in sys.argv:
     state["containers"] += state.pop("left_by_tests", [])
 json.dump(state, open(path, "w"))
 plan = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
+if "nextest" in sys.argv:
+    chosen = [os.environ.get(name) for name in ("RUSTC_WRAPPER", "CARGO_INCREMENTAL")]
+    Path(os.environ["FAKE_BUILDS"]).with_name("compiler").write_text(json.dumps(chosen))
 first_build = "--no-run" in sys.argv and "start" not in Path(os.environ["FAKE_CALLS"]).read_text()
 if first_build:
     with open(os.environ["FAKE_BUILDS"], "a") as builds:
@@ -1581,6 +1584,42 @@ class DiffStepTest(unittest.TestCase):
         self.environment["FAKE_RUSTC"] = "2"
         self.assertEqual(self.step()[0], 0)
         self.assertFalse(built.exists())
+
+    def test_another_compiler_wrapper_empties_the_kept_build(self) -> None:
+        self.plan(planned("a"))
+        built = self.shared / "target/deps/built"
+        self.environment["RUSTC_WRAPPER"] = "/one/kache"
+        self.step()
+        built.parent.mkdir()
+        built.touch(0o444)
+        built.parent.chmod(0o555)
+        self.environment["RUSTC_WRAPPER"] = "/two/kache"
+        self.step()
+        self.assertTrue(built.exists())
+        self.environment["RUSTC_WRAPPER"] = ""
+        self.assertEqual(self.step()[0], 0)
+        self.assertFalse(built.exists())
+
+    def test_a_run_without_a_wrapper_in_the_environment_takes_the_one_of_the_gate(self) -> None:
+        self.plan(planned("a"))
+        programs = Path(self.environment["PATH"].split(":")[0])
+        self.environment["PATH"] = f"{programs}:/usr/bin:/bin"
+        self.environment.pop("CARGO_INCREMENTAL", None)
+        sccache, kache = str(programs / "sccache"), str(programs / "kache")
+
+        def chosen() -> list:
+            self.assertEqual(self.step("build")[0], 0)
+            return json.loads((self.base / "compiler").read_text())
+
+        self.assertEqual(chosen(), ["", None])
+        for name in (kache, sccache):
+            Path(name).write_text("#!/bin/sh\n")
+            Path(name).chmod(0o755)
+            with (self.root / "baukit.toml").open("a") as settings:
+                settings.write("[gate]\ncompiler-cache = true\n" if name == kache else "")
+            self.assertEqual(chosen(), [name, "0"])
+        self.environment["RUSTC_WRAPPER"] = ""
+        self.assertEqual(chosen(), ["", None])
 
     def test_a_disk_without_room_for_the_build_is_no_empty_run(self) -> None:
         self.environment["FAKE_FREE_GB"] = "1"

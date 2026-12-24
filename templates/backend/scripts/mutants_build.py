@@ -16,7 +16,8 @@ import contextlib
 import os
 import re
 import shutil
-from collections.abc import Iterator
+import stat
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +33,9 @@ LATER_BUILD_BYTES = 2 * BYTES_PER_GB
 BLOCK_BYTES = 512
 PRODUCT_NAME = re.compile(r"[a-z][a-z0-9-]*")
 COMPILER = "rustc.txt"
+WRAPPER_VARIABLE = "RUSTC_WRAPPER"
+PREFERRED_CACHE = "sccache"
+FALLBACK_CACHE = "kache"
 EMPTY_RUNS = "empty-runs.json"
 TARGET = "target"
 # Cargo writes one such file for each part of a crate it has built.
@@ -69,7 +73,10 @@ class Build:
         (self.folder / EMPTY_RUNS).unlink(missing_ok=True)
 
     def drop_other_compiler(self, compiler: str) -> None:
-        """Empty the kept build once the compiler changed, so old builds do not pile up."""
+        """Empty the kept build once the compiler or its wrapper changed.
+
+        Old builds would pile up, and kache leaves read-only files that no other build can replace.
+        """
         stored = self.folder / COMPILER
         if self.target != self.folder / TARGET:
             return
@@ -77,6 +84,28 @@ class Build:
             delete(self.target)
             self.folder.mkdir(parents=True, exist_ok=True)
             stored.write_text(compiler)
+
+
+def compiler_environment(settings: Mapping) -> dict[str, str]:
+    """The compiler cache the gate would choose, so a build by hand and the gate share theirs.
+
+    RUSTC_WRAPPER in the environment wins, also an empty one. Without it Cargo would take
+    the wrapper that ~/.cargo/config.toml names.
+    """
+    wrapper = os.environ.get(WRAPPER_VARIABLE)
+    if wrapper is None:
+        wrapper = shutil.which(PREFERRED_CACHE)
+        if wrapper is None and settings.get("gate", {}).get("compiler-cache") is True:
+            wrapper = shutil.which(FALLBACK_CACHE)
+    chosen = {WRAPPER_VARIABLE: wrapper or ""}
+    if Path(wrapper or "").name in (PREFERRED_CACHE, FALLBACK_CACHE):
+        chosen["CARGO_INCREMENTAL"] = "0"
+    return chosen
+
+
+def compiler_identity(rustc: str, environment: Mapping[str, str]) -> str:
+    """The version of rustc and the name of its wrapper, which must stay the same in one build."""
+    return f"{rustc.rstrip()}\nwrapper: {Path(environment[WRAPPER_VARIABLE]).name or 'none'}\n"
 
 
 def finished_units(target: Path, since: float) -> int:
@@ -235,9 +264,18 @@ def emptied(folder: Path) -> bool:
 
 def delete(path: Path) -> None:
     if is_folder(path):
+        make_folders_writable(path)
         shutil.rmtree(path, ignore_errors=True)
     else:
         path.unlink(missing_ok=True)
+
+
+def make_folders_writable(path: Path) -> None:
+    for directory, folders, _ in os.walk(path):
+        for name in folders:
+            folder = Path(directory, name)
+            if not folder.is_symlink() and not os.access(folder, os.W_OK | os.X_OK):
+                folder.chmod(folder.stat().st_mode | stat.S_IRWXU)
 
 
 def free_bytes(path: Path) -> int:

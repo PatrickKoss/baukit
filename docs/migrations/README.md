@@ -756,7 +756,8 @@ After the bump, run the steps that release branches often miss before you start 
     `scripts/gate_counts.py`, the tests beside them and `docs/quality-gate.md`.
     - Run `python3 scripts/mutants.py build` once on each host that runs the gate. It builds the unmutated tests
       without a time limit into `~/.cache/baukit/mutants/<app>`. Without it the first gates build for up to `build`
-      seconds of `[quality.mutants_budget_seconds]` each, until the build is done.
+      seconds of `[quality.mutants_budget_seconds]` each, until the build is done. If your gate runs with
+      `RUSTC_WRAPPER` set, set the same value here, because another wrapper empties the build.
     - A step that tests no mutant now shows as `not tested`, with the reason in the last lines of the gate. A script
       of your own that reads step statuses from `timings.json` must not count it as a pass. `deferred to nightly` is
       such a step too.

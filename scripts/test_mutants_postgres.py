@@ -140,6 +140,8 @@ if "--list" in arguments:
     print(json.dumps(listed))
     sys.exit(0)
 if "--no-run" in arguments and "build.log" in os.readlink("/proc/self/fd/1"):
+    chosen = [os.environ.get(name) for name in ("RUSTC_WRAPPER", "CARGO_INCREMENTAL")]
+    (state / "compiler").write_text(json.dumps(chosen))
     with (state / "first-builds").open("a") as builds:
         builds.write(" ".join(arguments) + "\\n")
     if (state / "first-build-hangs").exists():
@@ -535,6 +537,28 @@ class SharedServerTest(MutationRun):
             (self.state / "first-builds").read_text().splitlines()[-1],
             "nextest run --no-run --package store --features store/default,store/postgres",
         )
+
+    def test_a_build_keeps_to_one_compiler_wrapper(self) -> None:
+        (self.state / "first-build-fails").touch()
+        programs = Path(self.environment["PATH"].split(os.pathsep)[0])
+        sccache = programs / "sccache"
+        sccache.write_text("#!/bin/sh\n")
+        sccache.chmod(0o755)
+        self.environment.pop("CARGO_INCREMENTAL", None)
+        built = self.shared / "target/built"
+        for wrapper, chosen, kept in (
+            (None, [str(sccache), "0"], False),
+            ("/other/sccache", ["/other/sccache", "0"], True),
+            ("", ["", None], False),
+        ):
+            self.environment.pop("RUSTC_WRAPPER", None)
+            if wrapper is not None:
+                self.environment["RUSTC_WRAPPER"] = wrapper
+            self.step()
+            self.assertEqual(json.loads((self.state / "compiler").read_text()), chosen)
+            self.assertEqual(built.exists(), kept)
+            built.parent.mkdir(exist_ok=True)
+            built.touch()
 
     def test_tests_that_do_not_build_fail_the_run(self) -> None:
         (self.state / "first-build-fails").touch()

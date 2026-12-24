@@ -794,7 +794,7 @@ class GateRunTests(unittest.TestCase):
         self.assertEqual((unit["counts"]["checked"], unit["counts"]["skipped"]), (7, 2))
 
     def test_a_step_that_did_not_do_its_check_never_looks_like_a_pass(self):
-        counter = f'{sys.executable} {SCRIPTS / "gate_counts.py"}'
+        counter = f"{sys.executable} {SCRIPTS / 'gate_counts.py'}"
         counted = textwrap.dedent(f"""\
             BAUKIT_GATE_COUNTS=$BAUKIT_GATE_LOG_DIR/counts/$2
             export BAUKIT_GATE_COUNTS

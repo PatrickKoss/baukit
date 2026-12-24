@@ -86,6 +86,8 @@ from caught_mutants import (
 from mutants_build import (
     Build,
     DiskShort,
+    compiler_environment,
+    compiler_identity,
     drop_stale_entries,
     finished_units,
     link_node_modules,
@@ -655,6 +657,10 @@ def builds_in_the_checkout(run: CargoRun) -> bool:
     return os.environ.get(WORKSPACE_TARGET_VARIABLE) == "1" and run.label in ("diff", "shard-1")
 
 
+def compiler_choice() -> dict[str, str]:
+    return compiler_environment(tomllib.loads((ROOT / SETTINGS).read_text()))
+
+
 @contextlib.contextmanager
 def diff_build() -> Iterator[Build | None]:
     """The build all checkouts on this host share, or None when a gate host or CI chose another."""
@@ -662,10 +668,10 @@ def diff_build() -> Iterator[Build | None]:
     if chosen or os.environ.get(WORKSPACE_TARGET_VARIABLE) == "1":
         yield None
         return
-    compiler = run_process(
+    rustc = run_process(
         ["rustc", "-vV"], cwd=ROOT / DATABASE_WORKSPACE, capture_output=True, text=True, check=True
     ).stdout
-    with shared_build(PRODUCT, compiler) as build:
+    with shared_build(PRODUCT, compiler_identity(rustc, compiler_choice())) as build:
         yield build
 
 
@@ -692,6 +698,7 @@ def cargo_environment(run: CargoRun) -> dict[str, str]:
     return {
         **environment_without_counts(),
         **REPORT_ENVIRONMENT,
+        **compiler_choice(),
         "CARGO_TARGET_DIR": str(cargo_target_dir(run)),
     }
 
