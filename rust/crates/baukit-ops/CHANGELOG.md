@@ -8,6 +8,10 @@ All notable changes to `baukit-ops` are documented here.
 
 - `last_error` of the maintenance job is a code, such as `purge_incomplete` or `next_slot_not_enqueued`, and the job runner logs it.
 
+### Fixed
+
+- A maintenance run goes on when PostgreSQL stops answering. A purge batch that takes longer than 15 minutes fails its purge, and the run continues with the next table. Before, a dropped connection stopped the run until the process restarted.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed
