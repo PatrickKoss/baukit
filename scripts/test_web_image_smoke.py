@@ -12,7 +12,9 @@ from pathlib import Path
 
 from process_runner import run_process, start_process
 
-SMOKE = Path(__file__).parents[1] / "templates/web/web/scripts/image-smoke.sh"
+ROOT = Path(__file__).resolve().parents[1]
+SMOKE = ROOT / "templates/web/web/scripts/image-smoke.sh"
+DOCKER_RETRY = ROOT / "templates/common/scripts/docker-retry.sh"
 DOCKER = """#!/bin/sh
 printf '%s\\n' "$*" >>"$SMOKE_DOCKER_LOG"
 case "$1 $2" in
@@ -28,6 +30,18 @@ esac
 HANGING_DOCKER = DOCKER.replace("printf '%s\\n' \"$SMOKE_ADDRESS\"", "exec sleep 60")
 FAILING_BUILD = DOCKER.replace(
     'case "$1 $2" in', 'case "$1 $2" in\n  "build "*) rm "$TMPDIR"/*/containers; exit 1 ;;', 1
+)
+REGISTRY_RESETS_ONCE = DOCKER.replace(
+    'case "$1 $2" in',
+    """case "$*" in
+  *" --call=outline "*)
+    [ "$(grep -c -- --call=outline "$SMOKE_DOCKER_LOG")" -gt 1 ] || {
+      echo "read tcp 10.0.0.2:4->10.0.0.3:443: read: connection reset by peer" >&2
+      exit 1
+    } ;;
+esac
+case "$1 $2" in""",
+    1,
 )
 WAIT_SECONDS = 20
 SPEC = "API_URL url required apiUrl\n"
@@ -72,6 +86,8 @@ def write_product(root: Path, files: list[str], docker: str, spec: str = SPEC) -
         (root / file).write_text(spec)
     (root / "web/scripts").mkdir(parents=True, exist_ok=True)
     shutil.copy(SMOKE, root / "web/scripts/image-smoke.sh")
+    (root / "scripts").mkdir()
+    shutil.copy(DOCKER_RETRY, root / "scripts")
     program = root / "bin/docker"
     program.parent.mkdir()
     program.write_text(docker)
@@ -81,16 +97,22 @@ def write_product(root: Path, files: list[str], docker: str, spec: str = SPEC) -
         **os.environ,
         "PATH": f"{program.parent}:{os.environ['PATH']}",
         "SMOKE_DOCKER_LOG": str(root / "docker.log"),
+        "DOCKER_RETRY_DELAY_SECONDS": "0",
     }
 
 
 class WebImageSmokeTests(unittest.TestCase):
     def smoke(
-        self, asset: str, files: list[str], *arguments: str, spec: str = SPEC
+        self,
+        asset: str,
+        files: list[str],
+        *arguments: str,
+        spec: str = SPEC,
+        docker: str = DOCKER,
     ) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            environment = write_product(root, files, DOCKER, spec)
+            environment = write_product(root, files, docker, spec)
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler(asset))
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
@@ -114,6 +136,15 @@ class WebImageSmokeTests(unittest.TestCase):
         )
         self.assertIn("inline script hash(es) checked", output)
         self.assertIn("build -f ROOT/web/Dockerfile ", docker)
+
+    def test_a_reset_registry_connection_does_not_fail_the_build(self) -> None:
+        output, docker = self.smoke(
+            "/assets/index-1.js",
+            ["web/package.json", "web/Dockerfile", "web/nginx/runtime-values.conf"],
+            docker=REGISTRY_RESETS_ONCE,
+        )
+        self.assertIn("inline script hash(es) checked", output)
+        self.assertEqual(docker.count(" --call=outline "), 2)
 
     def test_an_expo_web_export_passes_the_route_checks(self) -> None:
         output, docker = self.smoke(

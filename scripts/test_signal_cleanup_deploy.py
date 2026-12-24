@@ -87,7 +87,7 @@ main --suite smoke
 
 def platform_validate(sandbox: Sandbox) -> list[str]:
     sandbox.copy("deploy/platform/validate.sh")
-    deploy_tools(sandbox, "kustomize", "kubeconform", "helm", "flux", "kyverno")
+    deploy_tools(sandbox, "kustomize", "kubeconform", "helm", "flux", "kyverno", "pyyaml")
     return ["bash", "deploy/platform/validate.sh"]
 
 

@@ -245,6 +245,7 @@ if [[ "$qa_apk_variant" == debug ]]; then
   NODE_ENV=production run_gradle "${gradle[@]}" -PreactNativeArchitectures="$architecture" assembleDebug
 else
   rm -f "$root/mobile/android/app/src/main/assets/index.android.bundle"
+  rm -rf "$root/mobile/android/app/build/generated/assets/react"
   if [[ "${BAUKIT_QA_ASSEMBLE_DEBUG:-0}" == 1 ]]; then
     NODE_ENV=production run_gradle "${gradle[@]}" --stacktrace -PreactNativeArchitectures="$architecture" assembleDebug assembleRelease
   else

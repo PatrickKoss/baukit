@@ -222,6 +222,16 @@ class FixtureBackendTestRunTests(unittest.TestCase):
         )
         self.assertNotIn("ensure_shared_postgres", self.body)
 
+    def test_pyyaml_is_installed_before_the_backend_branch_that_imports_it(self):
+        loop = self.code[self.code.index('for flavor in "${flavors[@]}"; do') :]
+        self.assertLess(
+            loop.index("scripts/install-deploy-tools.sh --only pyyaml"),
+            loop.index("start_fixture_branch backend"),
+        )
+        for check in ("check-gitops-fixture", "check-deploy-values", "check-deploy-config"):
+            with self.subTest(check=check):
+                self.assertIn(f"    with_pyyaml python3 scripts/{check}.py", self.code)
+
     def test_tool_drift_runs_once(self):
         self.assertIn('-E "not binary_id($name-mcp::tool_drift)"', self.body)
         self.assertEqual(self.code.count("--test tool_drift"), 1)

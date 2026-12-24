@@ -5,7 +5,8 @@ usage() {
   cat <<'EOF'
 Usage: scripts/install-deploy-tools.sh [--only name,...]
 
-Installs the validator tools pinned in deploy/tools.toml into .tools/bin and verifies each sha256.
+Installs the validator tools pinned in deploy/tools.toml into .tools/bin, and the Python packages into
+.tools/lib, and verifies each sha256.
 A tool whose installed version and checksum already match is skipped.
 
 Environment:
@@ -19,6 +20,9 @@ repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 manifest=${BAUKIT_TOOLS_MANIFEST:-$repo_root/deploy/tools.toml}
 tools_dir=${BAUKIT_TOOLS_DIR:-$repo_root/.tools}
 only=""
+
+# shellcheck source=deploy/lib/tools.sh
+. "$repo_root/deploy/lib/tools.sh"
 
 while (($# > 0)); do
   case "$1" in
@@ -68,9 +72,10 @@ sha256_of() {
 
 platform=${BAUKIT_TOOLS_PLATFORM:-$(detect_platform)}
 work_dir=$(mktemp -d)
+staging_dir=""
 clean_up() {
   trap '' HUP INT TERM
-  rm -rf -- "$work_dir"
+  rm -rf -- "$work_dir" ${staging_dir:+"$staging_dir"}
 }
 clean_up_and_exit() {
   clean_up
@@ -83,7 +88,6 @@ trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
 plan=$(python3 - "$manifest" "$platform" "$only" "$work_dir" <<'PY'
-import hashlib
 import pathlib
 import sys
 import tomllib
@@ -105,8 +109,7 @@ for name in selected:
     if "requirements" in tool:
         text = "\n".join(tool["requirements"]) + "\n"
         pathlib.Path(work_dir, f"{name}.requirements").write_text(text, encoding="utf-8")
-        digest = hashlib.sha256(text.encode()).hexdigest()
-        print("\t".join([name, version, "pip", digest, "-"]))
+        print("\t".join([name, version, "pip", "-", "-"]))
         continue
     digest = tool.get("sha256", {}).get(platform)
     if not digest:
@@ -127,13 +130,36 @@ bin_dir=$tools_dir/bin
 marker_dir=$tools_dir/markers
 mkdir -p "$bin_dir" "$marker_dir"
 
-install_pip() {
-  local name=$1 lib_dir=$tools_dir/lib/$1
-  rm -rf -- "$lib_dir"
-  python3 -m pip install --quiet --disable-pip-version-check --no-deps --require-hashes \
-    --only-binary :all: --target "$lib_dir" --requirement "$work_dir/$name.requirements"
-  printf '#!/bin/sh\nPYTHONPATH="%s" exec python3 -m %s "$@"\n' "$lib_dir" "$name" >"$bin_dir/$name"
-  chmod 0755 "$bin_dir/$name"
+install_package() {
+  local name=$1 version=$2 lib_dir=$3 pip=(python3 -m pip)
+  if ! python3 -c 'import pip' 2>/dev/null; then
+    if ! python3 -m venv "$work_dir/venv"; then
+      printf 'ERROR: cannot install %s %s: %s has no pip and cannot create a venv with one\n' \
+        "$name" "$version" "$(command -v python3)" >&2
+      exit 1
+    fi
+    pip=("$work_dir/venv/bin/python3" -m pip)
+  fi
+  mkdir -p "${lib_dir%/*}"
+  staging_dir=$(mktemp -d "${lib_dir%/*}/.staging.XXXXXX")
+  if ! "${pip[@]}" install --quiet --disable-pip-version-check --no-deps --require-hashes \
+    --only-binary :all: --target "$staging_dir/lib" --requirement "$work_dir/$name.requirements"; then
+    printf 'ERROR: cannot install the Python package %s %s from PyPI into %s\n' "$name" "$version" "$lib_dir" >&2
+    exit 1
+  fi
+  python3 - "$staging_dir/lib" "$lib_dir" <<'PY'
+import os
+import sys
+
+source, target = sys.argv[1:]
+try:
+    os.rename(source, target)
+except OSError:
+    if not os.path.isdir(target):
+        raise
+PY
+  rm -rf -- "$staging_dir"
+  staging_dir=""
 }
 
 install_download() {
@@ -159,17 +185,23 @@ install_download() {
 }
 
 while IFS=$'\t' read -r name version source digest member; do
+  if [[ "$source" == "pip" ]]; then
+    lib_dir=$(baukit_python_lib "$manifest" "$tools_dir" "$name")
+    if [[ -d "$lib_dir" ]]; then
+      printf 'ok %s %s (already installed)\n' "$name" "$version"
+      continue
+    fi
+    install_package "$name" "$version" "$lib_dir"
+    printf 'installed %s %s\n' "$name" "$version"
+    continue
+  fi
   marker="$version $digest"
   if [[ -x "$bin_dir/$name" && -f "$marker_dir/$name" && "$(cat "$marker_dir/$name")" == "$marker" ]]; then
     printf 'ok %s %s (already installed)\n' "$name" "$version"
     continue
   fi
   rm -f -- "$marker_dir/$name"
-  if [[ "$source" == "pip" ]]; then
-    install_pip "$name"
-  else
-    install_download "$name" "$source" "$digest" "$member"
-  fi
+  install_download "$name" "$source" "$digest" "$member"
   printf '%s\n' "$marker" >"$marker_dir/$name"
   printf 'installed %s %s\n' "$name" "$version"
 done <<<"$plan"

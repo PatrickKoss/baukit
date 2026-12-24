@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Breaking
+
+- `PreferenceController` has the new method `refresh()`. A fake or an implementation of your own needs it.
+
+### Added
+
+- `refresh()` reads the store again and shows what something else wrote to it, such as a sync. An update that starts before or during the read wins for its keys. `onVisibleChange` runs only when a value differs, no side effect runs, and `status` stays. A failed read keeps the shown values and rejects.
+
+### Fixed
+
+- In the `optimistic` mode, a write waits for the earlier writes to the same preference. Before, two quick changes could reach the store in the wrong order, and it kept the first choice.
+- A late answer no longer overwrites a newer value. A failed write takes back only its own change. Before, it brought back all values from before the write, so another change disappeared from the screen.
+- A failed `hydrate()` keeps values that are newer than its read and sets only the others to their defaults.
+- The persisted side effect of a preference runs only for the last write to it.
+
 ## 0.51.4
 
 ### Patch Changes
