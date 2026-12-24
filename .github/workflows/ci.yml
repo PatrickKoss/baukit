@@ -1276,11 +1276,29 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - if: matrix.flavor == 'mobile-pwa-auth'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: typescript/.playwright-browsers
+          key: ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+      - name: Restore an empty Ubuntu apt source
+        if: matrix.flavor == 'mobile-pwa-auth'
+        run: bash scripts/ci-apt-sources.sh
+      - name: Install the browsers of the local data check
+        if: matrix.flavor == 'mobile-pwa-auth'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
+        run: |
+          corepack pnpm --dir typescript install --frozen-lockfile
+          corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install --with-deps chromium webkit
       - name: Generate and verify the fixture
         env:
           BAUKIT_CLI_BUILT: "1"
           BAUKIT_TYPESCRIPT_BUILT: "1"
           BAUKIT_FIXTURE_FLAVORS: ${{ matrix.flavor }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
           BAUKIT_FIXTURE_SKIP_IMAGE: ${{ matrix.flavor == 'auth' && '1' || '0' }}
           MISE_GITHUB_TOKEN: ${{ github.token }}
         run: scripts/ci-gate.sh --step generated-fixture

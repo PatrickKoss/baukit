@@ -60,6 +60,7 @@ class TsBrowserScriptTest(unittest.TestCase):
             path.mkdir(parents=True, exist_ok=True)
         shutil.copy(SCRIPT, self.root / "scripts/ts-browser.sh")
         (self.root / "scripts/ts-browser.sh").chmod(0o755)
+        shutil.copy(ROOT / "scripts/playwright-browsers.sh", self.root / "scripts")
         self._write_executable(self.root / "scripts/with-loopback-network.sh", FAKE_LOOPBACK)
         (self.root / "typescript/packages/data-contracts-dexie/package.json").write_text(
             '{"name":"@baukit/data-contracts-dexie"}\n', encoding="utf-8"

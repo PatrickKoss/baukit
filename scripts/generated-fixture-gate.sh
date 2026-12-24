@@ -25,7 +25,8 @@ with_pyyaml() (
     "$@"
 )
 fixture_parent="$repo_root/.generated-fixture/flavors"
-PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+# shellcheck source=scripts/playwright-browsers.sh
+. scripts/playwright-browsers.sh
 case "$PLAYWRIGHT_BROWSERS_PATH" in
     /*) ;;
     *) PLAYWRIGHT_BROWSERS_PATH="$repo_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
@@ -487,6 +488,10 @@ mobile_checks() {
         corepack pnpm --dir "$fixture/mobile" run build:sw
         corepack pnpm --dir "$fixture/mobile" run build:sw:check
         corepack pnpm --dir "$fixture/mobile" run csp
+    fi
+    if [[ "$flavor" == mobile-pwa-auth ]]; then
+        ensure_playwright_browsers
+        scripts/with-loopback-network.sh node scripts/mobile-pwa-local-data.mjs "$fixture/mobile/dist"
     fi
 }
 
