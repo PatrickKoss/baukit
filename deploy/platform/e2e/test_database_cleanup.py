@@ -127,10 +127,7 @@ class EndSessionsTests(unittest.TestCase):
         container = objects["Job"]["spec"]["template"]["spec"]["containers"][0]
         self.assertEqual(container["image"], "postgres:18")
         self.assertIn("pg_terminate_backend(pid, 10000)", container["args"][0])
-        self.assertTrue(
-            container["args"][0].endswith("WHERE datname IN ('e2e_iso_a','e2e_iso_b')"),
-            container["args"][0],
-        )
+        self.assertIn("WHERE datname IN ('e2e_iso_a','e2e_iso_b')\"", container["args"][0])
         self.assertFalse([call for call in calls if " exec " in f" {call} "])
 
     def test_removes_its_superuser_whatever_happens(self):
