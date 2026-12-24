@@ -3,6 +3,7 @@ use std::time::Duration;
 use super::*;
 use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 use baukit_test::{CuttableLink, start_postgres};
+use tokio::time::sleep;
 
 const SHORT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(1);
 const QUERY_CANCELED: &str = "57014";
@@ -143,13 +144,26 @@ async fn a_dropped_query_keeps_its_connection_while_the_server_works_on_it() {
     let container = start_postgres().await.expect("start PostgreSQL");
     let mut database = config(container.connection_url());
     database.statement_timeout = Duration::from_secs(10);
+    database.lock_timeout = database.statement_timeout;
     database.acquire_timeout = Duration::from_secs(30);
     let pool = connect_pool(&database).await.expect("connect pool");
     let first = backend(&pool).await.expect("first backend");
 
-    let query = sqlx::query("SELECT pg_sleep(7)");
+    let mut gate = PgConnection::connect(container.connection_url())
+        .await
+        .expect("connect");
+    sqlx::query("SELECT pg_advisory_lock(1)")
+        .execute(&mut gate)
+        .await
+        .expect("close the gate");
+
+    let query = sqlx::query("SELECT pg_advisory_xact_lock(1)");
     let unanswered = timeout(Duration::from_millis(100), query.execute(&pool)).await;
     assert!(unanswered.is_err());
 
-    assert_eq!(backend(&pool).await.expect("next backend"), first);
+    let (next, ()) = tokio::join!(backend(&pool), async {
+        sleep(Duration::from_secs(7)).await;
+        drop(gate);
+    });
+    assert_eq!(next.expect("next backend"), first);
 }
