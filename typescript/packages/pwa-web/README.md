@@ -295,11 +295,11 @@ Let the page tell the worker which files it loaded. The worker stores the missin
 page again. Run this in the page on every load, after the registration:
 
 ```js
-const { active } = await navigator.serviceWorker.ready;
+const registration = await navigator.serviceWorker.ready;
 
 new PerformanceObserver((list) => {
   const addresses = list.getEntries().map((entry) => entry.name);
-  active.postMessage({ type: 'loaded-files', addresses });
+  registration.active?.postMessage({ type: 'loaded-files', addresses });
 }).observe({ type: 'resource', buffered: true });
 ```
 
