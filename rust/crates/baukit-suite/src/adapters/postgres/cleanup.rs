@@ -140,7 +140,8 @@ async fn delete_revoked_links(
     let expired: Vec<Uuid> = answered(limit, expired).await?;
     let ids: Vec<String> = expired.iter().map(Uuid::to_string).collect();
     let jobs = sqlx::query(
-        r#"DELETE FROM job_outbox WHERE job_type=ANY($2) AND payload->>'link_id'=ANY($1)"#,
+        r#"DELETE FROM job_outbox WHERE id=ANY(ARRAY(SELECT id FROM job_outbox
+        WHERE job_type=ANY($2) AND payload->>'link_id'=ANY($1) ORDER BY id FOR UPDATE))"#,
     )
     .bind(&ids)
     .bind(SUITE_JOB_TYPES.as_slice())
@@ -189,11 +190,12 @@ async fn delete_terminal_jobs(
 ) -> Result<u64, SuiteStoreError> {
     let linked_ids: Vec<String> = links.iter().map(Uuid::to_string).collect();
     let jobs = sqlx::query(
-        r#"DELETE FROM job_outbox j
+        r#"DELETE FROM job_outbox WHERE id=ANY(ARRAY(SELECT j.id FROM job_outbox j
         WHERE j.job_type=ANY($3)
         AND j.status IN ('succeeded','failed','cancelled') AND j.updated_at<$1
         AND (j.payload->>'link_id'=ANY($2)
-            OR NOT EXISTS(SELECT 1 FROM suite_links l WHERE l.id::text=j.payload->>'link_id'))"#,
+            OR NOT EXISTS(SELECT 1 FROM suite_links l WHERE l.id::text=j.payload->>'link_id'))
+        ORDER BY j.id FOR UPDATE OF j))"#,
     )
     .bind((now - SignedDuration::from_hours(24 * SUITE_TERMINAL_JOB_RETENTION_DAYS)).to_sqlx())
     .bind(&linked_ids)

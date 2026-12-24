@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- An account erasure or the hourly cleanup no longer deadlocks with a requeue of failed suite jobs or a cancellation by key prefix. Both deletes locked the jobs of a link in the order in which PostgreSQL found them, and one side could fail with a database error. They now lock in the order of the ids, like every call of `baukit-jobs` that changes several jobs.
 - A paid hub answer that was under way when a plan ended no longer brings the plan back. When a free and a paid answer meet and nobody can tell which is newer, the cache keeps an expired row and the read asks the hub again.
 - A cached free row that gets the same content again counts as a new row. Before, a held paid answer could replace it.
 - A held organization summary no longer undoes a suspension. Before, that could last 60 seconds plus the length of the hub call. The event now leaves an expired row at its revision instead of deleting the row.

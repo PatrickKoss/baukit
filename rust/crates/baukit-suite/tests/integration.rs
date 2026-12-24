@@ -22,6 +22,8 @@ mod erasure_fence;
 mod hub_organizations_trace;
 #[cfg(feature = "jobs")]
 mod job_failure_codes;
+#[cfg(feature = "jobs")]
+mod job_lock_order;
 #[cfg(feature = "delivery")]
 mod peer_breaker;
 #[cfg(feature = "platform")]
