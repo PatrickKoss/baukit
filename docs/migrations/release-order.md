@@ -84,9 +84,8 @@ to do. You need no order for this case.
   revert only the tags, the old image gets the new setting. Leave the chart version as it is.
 
   If the release had migrations, also set `migration.enabled: false` for this HelmRelease in the same push. The old
-  migrate image does not have the new files and stops with
-  `Error: VersionMissing(<number>)`. A seed Job that calls the migrator stops in the same way, so set
-  `seed.enabled: false` too. Remove both values with the next release.
+  migrate image does not have the new files and stops with `Error: VersionMissing(<number>)`. A seed Job that calls the
+  migrator stops in the same way, so set `seed.enabled: false` too. Remove both values with the next release.
 
 ## Stop the old release before the new one starts
 
