@@ -92,11 +92,13 @@ spec:
               echo "PASS: the waiting pod started once the password arrived"
       cleanup:
         - script:
-            timeout: 5m
+            timeout: 16m
             content: |
+              set -eu
               kubectl delete namespace e2e-rotation --ignore-not-found --wait=true --timeout=3m
-              kubectl -n postgres delete database e2e-rotation --ignore-not-found --wait=false
-              kubectl -n postgres delete databaserole e2e-rotation-app-a e2e-rotation-app-b e2e-rotation-migrate e2e-rotation-schema e2e-rotation-app-group e2e-rotation-database --ignore-not-found --wait=false
+              ../../end-sessions.sh e2e_rotation
+              kubectl -n postgres delete database e2e-rotation --ignore-not-found --wait=true --timeout=2m
+              kubectl -n postgres delete databaserole e2e-rotation-app-a e2e-rotation-app-b e2e-rotation-migrate e2e-rotation-schema e2e-rotation-app-group e2e-rotation-database --ignore-not-found --wait=true --timeout=2m
               kubectl -n postgres delete role,rolebinding e2e-rotation-database-passwords --ignore-not-found
               kubectl -n postgres delete configmap platform-db-e2e-rotation-app platform-db-e2e-rotation-migrate --ignore-not-found
     - name: pods-switch-to-the-other-login-without-a-failed-one

@@ -63,11 +63,13 @@ spec:
               echo "PASS: release 1 runs with a login that owns the schema"
       cleanup:
         - script:
-            timeout: 5m
+            timeout: 16m
             content: |
+              set -eu
               kubectl delete namespace e2e-roles --ignore-not-found --wait=true --timeout=3m
-              kubectl -n postgres delete database e2e-roles --ignore-not-found --wait=false
-              kubectl -n postgres delete databaserole e2e-roles-database e2e-roles-schema e2e-roles-app-group e2e-roles-app-a e2e-roles-app-b e2e-roles-migrate e2e-roles-owner-a e2e-roles-owner-b e2e-roles-superuser --ignore-not-found --wait=false
+              ../../end-sessions.sh e2e_roles
+              kubectl -n postgres delete database e2e-roles --ignore-not-found --wait=true --timeout=2m
+              kubectl -n postgres delete databaserole e2e-roles-database e2e-roles-schema e2e-roles-app-group e2e-roles-app-a e2e-roles-app-b e2e-roles-migrate e2e-roles-owner-a e2e-roles-owner-b e2e-roles-superuser --ignore-not-found --wait=true --timeout=2m
               kubectl -n postgres delete role,rolebinding e2e-roles-owner-password e2e-roles-database-passwords --ignore-not-found
               kubectl -n postgres delete configmap platform-db-e2e-roles-owner platform-db-e2e-roles-app platform-db-e2e-roles-migrate --ignore-not-found
     - name: a-superuser-session-in-the-namespace-of-the-suite

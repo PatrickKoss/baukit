@@ -42,6 +42,11 @@ own wrangler leases get 180s/150s/10s through the `CATTLE_ELECTION_*` env. `plat
 in `local-git-http.sh` prints these k3d args for this cluster and the local ones. It holds no product
 gate lock such as `android.lock` or `browser.lock`.
 
+Only this cluster also runs etcd with `unsafe-no-fsync`. etcd blocks every read and write while it syncs a commit to
+disk, so a busy host disk stalls the API server, and webhook calls time out. Without the sync, etcd keeps
+its data when k3s or its container restarts, but a crash of the host can corrupt it. The run deletes the cluster anyway.
+The local clusters live on and keep the sync.
+
 `--without NAME` drops `e2e-NAME` from the rendered overlay and from every `dependsOn` list. It is for
 debugging and for measuring while a known blocker is open; a run with it is not a passing gate. If the
 platform does not converge, the runner prints every Kustomization and HelmRelease that is not Ready
@@ -236,6 +241,10 @@ These cases show that requests and jobs survive disruptions of the pods and node
   each add a table, the second after a rotation of the migration login, and the app login uses both.
   The SQL runs as a superuser that lives for this suite, from a pod in its own namespace, so that the
   suite execs into no pod of `postgres`.
+
+The four suites with a database on the shared `postgres-cluster` drop it when they end. They delete their namespace, and
+then `end-sessions.sh DATABASE...` ends the sessions that PgBouncer still holds. Without that, PostgreSQL refuses to drop
+the database for ten minutes. A cleanup that leaves something behind fails the suite.
 
 ## Continuity records
 

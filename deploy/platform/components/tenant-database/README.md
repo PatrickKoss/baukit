@@ -297,15 +297,29 @@ CNPG objects. With the `DatabaseRole`, CNPG deletes the generated Secret.
 
 `databaseRoleReclaimPolicy: retain` and `databaseReclaimPolicy: retain` keep the roles and the data in PostgreSQL.
 Each login keeps its last password and works until the `VALID UNTIL` date that CNPG set, at most 31 days later.
-Close them at once from a superuser session, end their open sessions, and drop the database and its roles when the data may go.
-PgBouncer keeps idle connections for ten minutes, and `DROP DATABASE` refuses until then.
+Close them at once from a superuser session that is not connected to the database itself, and end what is open:
 
 ```sql
 ALTER ROLE shop_app_a NOLOGIN PASSWORD NULL;
 ALTER ROLE shop_app_b NOLOGIN PASSWORD NULL;
 ALTER ROLE shop_migrate NOLOGIN PASSWORD NULL;
-SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename IN ('shop_app_a', 'shop_app_b', 'shop_migrate');
+SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE datname = 'shop';
 ```
+
+The product must be gone before the last statement. It also ends the connections that PgBouncer keeps for ten minutes after
+the last client left. While one of them is open, PostgreSQL refuses `DROP DATABASE` with "is being accessed by other
+users". With `tenant-database-certificate`, close its two logins first, see "Offboarding" there.
+
+Drop the database and its roles when the data may go. The database goes first, because its owner and the group with rights
+in it cannot be dropped before:
+
+```sql
+DROP DATABASE shop;
+DROP ROLE shop_app_a, shop_app_b, shop_migrate, shop_schema, shop;
+DROP ROLE shop_app;
+```
+
+Leave out the last statement while another environment of the product uses the group `shop_app`.
 
 If you delete only a `DatabaseRole`, the copy stays with the last password, since Kyverno never deletes it.
 Delete the copy yourself as a cluster admin or remove the whole component.

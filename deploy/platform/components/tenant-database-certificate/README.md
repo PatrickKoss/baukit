@@ -172,3 +172,6 @@ ALTER ROLE shop_direct NOLOGIN;
 ALTER ROLE shop_migrate_direct NOLOGIN;
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename IN ('shop_direct', 'shop_migrate_direct');
 ```
+
+`DROP ROLE shop_direct, shop_migrate_direct` removes them. When the whole product leaves, do that after the `DROP DATABASE` in
+"Offboarding" of `../tenant-database`.

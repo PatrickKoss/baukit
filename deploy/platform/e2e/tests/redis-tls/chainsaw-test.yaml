@@ -55,6 +55,7 @@ spec:
       finally:
         - script:
             content: |
+              set -eu
               kubectl -n e2e-tenant delete certificate admission-redis-client --ignore-not-found
               kubectl -n e2e-tenant delete secret admission-redis-client --ignore-not-found
     - name: common-name-is-the-user

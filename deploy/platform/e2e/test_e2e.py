@@ -271,6 +271,17 @@ class HeavySlotTests(unittest.TestCase):
         self.assertEqual(output, f"held={Path(slot_dir, 'docker-heavy.slot-2.lock')}\n")
 
 
+def pinned_k3s_tag():
+    helper = PLATFORM / "local-git-http.sh"
+    result = process_runner.run_process(
+        ["bash", "-c", f'source "{helper}"; platform_k3s_image'],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.split(":", 1)[1].split("@", 1)[0]
+
+
 class DatastoreTests(unittest.TestCase):
     def test_cluster_uses_the_local_etcd_helper(self):
         text = (E2E / "run.sh").read_text()
@@ -278,6 +289,19 @@ class DatastoreTests(unittest.TestCase):
         self.assertIn('"${etcd_args[@]}" \\', text)
         self.assertIn("mapfile -t kubelet_args < <(platform_local_kubelet_args)", text)
         self.assertIn('"${kubelet_args[@]}" \\', text)
+
+    def test_only_the_throwaway_cluster_runs_etcd_without_fsync(self):
+        flag = "--etcd-arg=unsafe-no-fsync=true"
+        text = (E2E / "run.sh").read_text()
+        self.assertIn(f"etcd_no_fsync_arg='{flag}@server:0'", text)
+        self.assertIn('--k3s-arg "$etcd_no_fsync_arg" \\', text)
+        for script in ("local-git-http.sh", "platform-up.sh", "platform-lifecycle.sh"):
+            with self.subTest(script=script):
+                self.assertNotIn("unsafe-no-fsync", (PLATFORM / script).read_text())
+
+    def test_the_pinned_k3s_takes_etcd_arguments(self):
+        help_text = (PLATFORM / f"k3s/server-help-{pinned_k3s_tag()}.txt").read_text()
+        self.assertRegex(help_text, r"(?m)^\s+--etcd-arg ")
 
 
 class NodeRegistrationTests(unittest.TestCase):
