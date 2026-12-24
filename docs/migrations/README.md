@@ -766,7 +766,9 @@ After the bump, run the steps that release branches often miss before you start 
       `new AnalyticsClient`. Without it the client throws when it is created and no anonymous id is stored yet,
       and on every `reset()`.
     - Copy `mobile/src/test/native-runtime.ts`. It removes the global `crypto` in Jest, so a test fails where the
-      device would. A test that needs hashes gets them from its mock of `expo-crypto`.
+      device would. A test that needs hashes gets them from its mock of `expo-crypto`. A Jest test that simulates a
+      browser defines `crypto` itself, with `webcrypto` from `node:crypto`, and restores it afterwards, as
+      `mobile/src/web-sign-in-storage.test.ts` in the render of an app with sign-in shows.
 
 ## Upgrading to 0.51.4
 
