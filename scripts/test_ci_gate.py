@@ -114,6 +114,18 @@ class CiGateTests(unittest.TestCase):
                 self.assertTrue(all(required_tools(script) for script in scripts), scripts)
                 self.assertEqual(set(install.group(1).split(",")), tools)
 
+    def test_steps_whose_python_imports_yaml_use_the_pinned_pyyaml(self):
+        checks = {
+            "workflows": "check-release-shape.py",
+            "scripts_tests": "unittest_runner.py",
+            "observability_tests": "count discover",
+        }
+        for step, check in checks.items():
+            with self.subTest(step=step):
+                body = step_body(step)
+                self.assertIn("use_pyyaml\n", body)
+                self.assertLess(body.index("use_pyyaml\n"), body.index(check))
+
     def test_platform_validate_runs_the_e2e_runner_tests(self):
         text = (ROOT / "deploy/platform/validate.sh").read_text()
         self.assertIn('unittests "$platform_dir/e2e"', text)
