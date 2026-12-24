@@ -46,7 +46,7 @@ impl KeycloakAdmin {
             });
         }
         let image = GenericBuildableImage::new("baukit-erasure-keycloak-test", "26.8.4")
-            .with_dockerfile_string("FROM quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17\nENV JAVA_OPTS_KC_HEAP=\"-Xms128m -Xmx512m\"\nRUN /opt/keycloak/bin/kc.sh build\n")
+            .with_dockerfile_string("FROM quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165\nENV JAVA_OPTS_KC_HEAP=\"-Xms128m -Xmx512m\"\nRUN /opt/keycloak/bin/kc.sh build\n")
             .build_image().await?;
         let container = image
             .with_exposed_port(8080.tcp())

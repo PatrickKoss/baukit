@@ -17,6 +17,7 @@ All notable changes to `baukit-test` are documented here.
 ### Changed
 
 - Breaking: `check_identity_erasure_conformance` checks that a key another subject used erases like an unused key. It no longer expects 409 for it. The check now erases `foreign_subject` at the end, so do not use that subject afterwards.
+- The Keycloak fixture runs the rebuilt image of Keycloak 26.8.4, which fixes CVE-2026-149235 in NSS.
 - The README shows how a product runs its tests with the login of the API, which has only the rights that the migrations grant.
 
 ## [0.51.4] - 2026-12-23
