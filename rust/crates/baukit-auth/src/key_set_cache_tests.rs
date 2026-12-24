@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use baukit_resilience::ManualClock;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+use proptest::prelude::*;
 use tokio::{sync::watch, task::JoinHandle};
 
 use super::*;
@@ -319,4 +320,217 @@ async fn lookups_are_counted_with_the_static_source_label() {
             ),
         ]
     );
+}
+
+const KEY_IDS: [&str; 3] = ["a", "b", "c"];
+const LONGEST_FETCH: Duration = FETCH_WAIT_LIMIT.saturating_sub(Duration::from_secs(1));
+
+type Lookup = JoinHandle<Result<u32, KeyLookupError<&'static str>>>;
+
+#[derive(Clone, Debug)]
+enum Step {
+    Start(usize),
+    Cancel(prop::sample::Index),
+    Finish(Option<[bool; KEY_IDS.len()]>),
+    Advance(Duration),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    let near = |end: Duration| end.as_secs() - 12..end.as_secs() + 12;
+    let seconds = prop_oneof![
+        6 => 1_u64..12,
+        1 => near(FRESH_FOR),
+        1 => near(FRESH_FOR + STALE_FOR),
+    ];
+    prop_oneof![
+        4 => (0..KEY_IDS.len()).prop_map(Step::Start),
+        2 => any::<prop::sample::Index>().prop_map(Step::Cancel),
+        2 => any::<Option<[bool; KEY_IDS.len()]>>().prop_map(Step::Finish),
+        3 => seconds.prop_map(|seconds| Step::Advance(Duration::from_secs(seconds))),
+    ]
+}
+
+/// What lookups may rely on, computed only from fetches that ended.
+#[derive(Default)]
+struct Ended {
+    set: Option<(Keys, Duration)>,
+    at: Option<Duration>,
+    failed: Option<Duration>,
+    unknown_id: Option<Duration>,
+    answered_unknown: BTreeMap<&'static str, Duration>,
+}
+
+impl Ended {
+    fn usable(&self, now: Duration) -> Option<(&Keys, bool)> {
+        let (keys, fetched_at) = self.set.as_ref()?;
+        let age = now - *fetched_at;
+        (age < FRESH_FOR + STALE_FOR).then_some((keys, age < FRESH_FOR))
+    }
+}
+
+struct Schedule {
+    source: Arc<ScriptedSource>,
+    clock: Arc<ManualClock>,
+    cache: TestCache,
+    now: Duration,
+    ended: Ended,
+    /// Start and key id of the running fetch, and whether it looks for a new id.
+    running: Option<(Duration, &'static str, bool)>,
+    waiting: Vec<(&'static str, Lookup)>,
+}
+
+impl Schedule {
+    fn new() -> Self {
+        let source = Arc::new(ScriptedSource::default());
+        source.hold(true);
+        let clock = Arc::new(ManualClock::new());
+        Self {
+            cache: cache(&source, &clock),
+            source,
+            clock,
+            now: Duration::ZERO,
+            ended: Ended::default(),
+            running: None,
+            waiting: Vec::new(),
+        }
+    }
+
+    async fn run(&mut self, step: &Step) -> Result<(), TestCaseError> {
+        match step {
+            Step::Start(id) => self.start(KEY_IDS[*id]).await?,
+            Step::Cancel(pick) if !self.waiting.is_empty() => {
+                let (_, call) = self.waiting.swap_remove(pick.index(self.waiting.len()));
+                call.abort();
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            Step::Finish(served) => self.finish(*served).await?,
+            Step::Advance(by) => {
+                let by = *by;
+                let fetch_ends_in_time = self
+                    .running
+                    .is_none_or(|(started, ..)| self.now + by <= started + LONGEST_FETCH);
+                if fetch_ends_in_time {
+                    self.now += by;
+                    self.clock.advance(by);
+                }
+            }
+            Step::Cancel(_) => {}
+        }
+        prop_assert_eq!(self.cache.is_refreshing(), self.running.is_some());
+        Ok(())
+    }
+
+    async fn start(&mut self, id: &'static str) -> Result<(), TestCaseError> {
+        let before = self.source.fetches();
+        let call = start(&self.cache, id.to_owned()).await;
+        let usable = self.ended.usable(self.now);
+        let key = usable.and_then(|(keys, _)| keys.get(id).copied());
+        if self.source.fetches() > before {
+            prop_assert!(self.running.is_none(), "two fetches at once");
+            prop_assert!(!self.cools_down(self.ended.failed), "retried too early");
+            let wants_new_id = usable.is_some() && key.is_none();
+            if wants_new_id {
+                prop_assert!(
+                    !self.cools_down(self.ended.unknown_id),
+                    "searched too early"
+                );
+            }
+            let is_fresh = usable.is_some_and(|(_, fresh)| fresh);
+            prop_assert!(wants_new_id || !is_fresh, "refreshed a fresh key");
+            self.running = Some((self.now, id, wants_new_id));
+        }
+        if !call.is_finished() {
+            prop_assert!(key.is_none(), "a known key waited");
+            prop_assert!(self.running.is_some(), "a lookup waits and nobody fetches");
+            self.waiting.push((id, call));
+            return Ok(());
+        }
+        let answer = call.await?;
+        if key.is_some() {
+            prop_assert_eq!(answer.ok(), key);
+            return Ok(());
+        }
+        let answered_before = self
+            .ended
+            .answered_unknown
+            .get(id)
+            .is_some_and(|at| self.now - *at < UNKNOWN_KEY_TTL);
+        prop_assert!(
+            self.cools_down(self.ended.at) || answered_before,
+            "no ended fetch explains {answer:?}"
+        );
+        Ok(())
+    }
+
+    fn cools_down(&self, since: Option<Duration>) -> bool {
+        since.is_some_and(|since| self.now - since < COOLDOWN)
+    }
+
+    async fn finish(&mut self, served: Option<[bool; KEY_IDS.len()]>) -> Result<(), TestCaseError> {
+        let Some((_, leader, wants_new_id)) = self.running.take() else {
+            return Ok(());
+        };
+        let keys = served.map(|served| {
+            KEY_IDS
+                .into_iter()
+                .zip(0..)
+                .zip(served)
+                .filter_map(|(key, is_served)| is_served.then_some(key))
+                .collect::<Vec<_>>()
+        });
+        self.source.serve(keys.as_deref());
+        self.source.hold(false);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        self.source.hold(true);
+        self.ended.at = Some(self.now);
+        if let Some(keys) = keys {
+            let keys: Keys = keys
+                .into_iter()
+                .map(|(id, key)| (id.to_owned(), key))
+                .collect();
+            if wants_new_id || !keys.contains_key(leader) {
+                self.ended.unknown_id = Some(self.now);
+            }
+            self.ended.set = Some((keys, self.now));
+            self.ended.failed = None;
+        } else {
+            self.ended.failed = Some(self.now);
+        }
+        let fetched = self.ended.failed.is_none();
+        for (id, call) in std::mem::take(&mut self.waiting) {
+            prop_assert!(call.is_finished(), "a lookup outlived its fetch");
+            let answer = call.await?;
+            if fetched {
+                let set = self.ended.set.as_ref();
+                let key = set.and_then(|(keys, _)| keys.get(id).copied());
+                if key.is_none() {
+                    prop_assert!(matches!(answer, Err(KeyLookupError::UnknownKeyId)));
+                    self.ended.answered_unknown.insert(id, self.now);
+                }
+                prop_assert_eq!(answer.ok(), key);
+            } else {
+                prop_assert!(answer.is_err());
+            }
+        }
+        Ok(())
+    }
+}
+
+proptest! {
+    /// Lookups may hang up at any time. Only a fetch that ended starts a cooldown or the
+    /// lifetime of a set, and both count from its end.
+    #[test]
+    fn only_ended_fetches_count(steps in prop::collection::vec(step(), 1..80)) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()?;
+        runtime.block_on(async {
+            let mut schedule = Schedule::new();
+            for step in &steps {
+                schedule.run(step).await?;
+            }
+            Ok::<_, TestCaseError>(())
+        })?;
+    }
 }
