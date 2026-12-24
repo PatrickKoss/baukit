@@ -736,7 +736,7 @@ echo "installed" >"$dir/node_modules/demo/marker.txt"
         )
         corepack.chmod(0o755)
         node = self.bin_dir / "node"
-        node.write_text("#!/bin/sh\necho v26.10.0\n", encoding="utf-8")
+        node.write_text("#!/bin/sh\necho v26.15.1\n", encoding="utf-8")
         node.chmod(0o755)
 
     def make_client(self, name: str, lock: str = "lock-v1\n") -> Path:

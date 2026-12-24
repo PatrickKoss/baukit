@@ -127,9 +127,15 @@ fn workflow_jobs_install_corepack_before_invoking_it() -> anyhow::Result<()> {
     let version = bootstrap["dependencies"]["corepack"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("the bootstrap manifest pins no Corepack"))?;
-    for path in [root.join("web/Dockerfile"), repository.join("mise.toml")] {
+    for (path, pin) in [
+        (root.join("web/Dockerfile"), format!("corepack@{version}")),
+        (
+            repository.join("mise.toml"),
+            format!("\"npm:corepack\" = \"{version}\""),
+        ),
+    ] {
         assert!(
-            fs::read_to_string(&path)?.contains(&format!("corepack@{version}")),
+            fs::read_to_string(&path)?.contains(&pin),
             "{} installs another Corepack than the workflows",
             path.display()
         );
