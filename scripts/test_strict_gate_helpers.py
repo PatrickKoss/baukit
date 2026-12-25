@@ -292,6 +292,7 @@ RUN_BAUKIT_CLI_SCRIPT = (
 FAKE_CARGO = """#!/bin/sh
 [ -z "${CARGO_FAILS:-}" ] || { echo "error: broken" >&2; exit 101; }
 printf '%s\\n' "$*" >> "$CARGO_LOG"
+env | grep WRAPPER | sort > "$CARGO_LOG.wrappers"
 while [ $# -gt 0 ]; do
   [ "$1" != --target-dir ] || target=$2
   shift
@@ -369,6 +370,23 @@ class RunBaukitCliTests(unittest.TestCase):
         self.assertFalse([line for line in output if line.startswith("CARGO_TARGET_DIR=")])
         output = self.run_cli("models", CARGO_TARGET_DIR="/caller/target")
         self.assertIn("CARGO_TARGET_DIR=/caller/target", output)
+
+    def test_the_build_uses_no_compiler_wrapper_and_the_cli_keeps_the_one_of_the_caller(self):
+        names = [
+            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+            "CARGO_BUILD_RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "RUSTC_WRAPPER",
+        ]
+        for wrappers in ({}, dict.fromkeys(names, "/opt/bin/cache")):
+            with self.subTest(wrappers=wrappers):
+                output = self.run_cli("check", **wrappers)
+                built_with = Path(f"{self.cargo_log}.wrappers").read_text().splitlines()
+                self.assertEqual(built_with, [f"{name}=" for name in names])
+                self.assertEqual(
+                    sorted(line for line in output if "WRAPPER=" in line),
+                    [f"{name}={value}" for name, value in wrappers.items()],
+                )
 
     def test_the_status_of_the_cli_is_the_status_of_the_call(self):
         result = run_process(self.command("check"), **self.options(CLI_STATUS="7"))
