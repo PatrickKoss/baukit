@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from 'react';
 import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { NetworkError } from '@baukit/api-runtime';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ProductAuth } from './auth';
 
@@ -171,10 +172,11 @@ it('selects a new profile after re-onboarding with the same auth subject', async
 });
 
 it('names the account of the token next to the confirmed profile', async () => {
-  const claims = btoa(
-    JSON.stringify({ iss: 'https://id.example.test', sub: 'same-subject', iat: 1_000 }),
-  );
-  const accessToken = `header.${claims.replace(/=+$/u, '')}.signature-of-the-token`;
+  const accessToken = fakeAccessToken({
+    iss: 'https://id.example.test',
+    sub: 'same-subject',
+    iat: 1_000,
+  });
   mockAuth = { ...mockAuth, accessToken };
   jest.mocked(currentUser).mockResolvedValueOnce({ id: 'profile', subject: 'same-subject' });
   await render(<RootLayout />);

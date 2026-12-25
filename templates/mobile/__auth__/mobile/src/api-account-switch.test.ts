@@ -1,7 +1,7 @@
 import { MockFetch } from '@baukit/api-runtime';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 
-const token = (account: string, issued: number) =>
-  `header.${btoa(JSON.stringify({ sub: account, issued })).replace(/=+$/u, '')}.signature`;
+const token = (sub: string, iat: number) => fakeAccessToken({ sub, iat });
 const mockSession = { accessToken: '' };
 const mockRefresh = jest.fn();
 const mockRenewInWindow = jest.fn();

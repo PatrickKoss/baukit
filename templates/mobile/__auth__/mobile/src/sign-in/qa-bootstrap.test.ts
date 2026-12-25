@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import type { OidcSession, SecureStoragePort } from '@baukit/auth-native';
 import { Platform } from 'react-native';
 
@@ -29,11 +30,6 @@ import {
   redirectQaSessionBootstrapPath,
 } from './qa-bootstrap';
 import { applySignInRedirector, registerSignInRedirector } from './redirect-hook';
-
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature`;
-}
 
 function memoryStorage(): SecureStoragePort & {
   readonly values: Map<string, string>;
@@ -78,7 +74,7 @@ afterEach(() => {
 });
 
 describe('QA session bootstrap', () => {
-  const validToken = unsignedJwt({
+  const validToken = fakeAccessToken({
     sub: 'qa-user-1',
     exp: Math.floor(Date.now() / 1000) + 300,
   });
@@ -191,7 +187,7 @@ describe('QA session bootstrap', () => {
     expect(storage.values.has('app.local-oidc.session')).toBe(true);
     expect(observed).toHaveLength(1);
 
-    const nextToken = unsignedJwt({
+    const nextToken = fakeAccessToken({
       sub: 'qa-user-2',
       exp: Math.floor(Date.now() / 1000) + 300,
     });

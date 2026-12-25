@@ -38,7 +38,7 @@ export default function DeleteProfileRoute(): ReactElement {
             throw new Error('No confirmed local profile.');
           }
           const profileId = localData.state.partition.subject;
-          client.current = await createDeleteProfileClient(auth.subject);
+          client.current = await createDeleteProfileClient({ subject: auth.subject, profileId });
           return deleteProfile({
             subject: auth.subject,
             profileId,
