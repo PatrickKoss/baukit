@@ -3,7 +3,8 @@ pub use platform::*;
 
 {% endif %}use std::sync::Arc;
 
-use baukit_trace::always;
+{% if context.auth_enabled %}use baukit_auth::access::Caller;
+{% endif %}use baukit_trace::always;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -55,6 +56,10 @@ impl<R: UserRepository> UserService<R> {
         Self { repository }
     }
 
+    pub const fn repository(&self) -> &Arc<R> {
+        &self.repository
+    }
+
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn resolve_subject(
         &self,
@@ -104,29 +109,48 @@ impl<R: UserRepository> UserService<R> {
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn create(&self, owner_id: &str, name: String) -> Result<Item, ServiceError> {
+{% if context.auth_enabled %}    pub async fn create(
+        &self,
+        caller: &Caller,
+        owner_id: &str,
+        name: String,
+    ) -> Result<Item, ServiceError> {
+        let item = Item::new(self.new_item_id()?, owner_id, name)?;
+        self.repository
+            .create(caller, item)
+            .await
+            .map_err(Into::into)
+{% else %}    pub async fn create(&self, owner_id: &str, name: String) -> Result<Item, ServiceError> {
         let item = Item::new(self.new_item_id()?, owner_id, name)?;
         self.repository.create(item).await.map_err(Into::into)
-    }
+{% endif %}    }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn update(
         &self,
-        owner_id: &str,
+{% if context.auth_enabled %}        caller: &Caller,
+{% endif %}        owner_id: &str,
         id: Uuid,
         name: String,
     ) -> Result<Item, ServiceError> {
         let item = Item::new(id, owner_id, name)?;
         self.repository
-            .update(item)
+            .update({% if context.auth_enabled %}caller, {% endif %}item)
             .await?
             .ok_or(ServiceError::NotFound)
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn delete(&self, owner_id: &str, id: Uuid) -> Result<(), ServiceError> {
+{% if context.auth_enabled %}    pub async fn delete(
+        &self,
+        caller: &Caller,
+        owner_id: &str,
+        id: Uuid,
+    ) -> Result<(), ServiceError> {
+        if self.repository.delete(caller, owner_id, id).await? {
+{% else %}    pub async fn delete(&self, owner_id: &str, id: Uuid) -> Result<(), ServiceError> {
         if self.repository.delete(owner_id, id).await? {
-            Ok(())
+{% endif %}            Ok(())
         } else {
             Err(ServiceError::NotFound)
         }

@@ -25,6 +25,7 @@ use {{ context.app_crate }}_ports::ItemRepository;
 {% if context.auth_enabled or not context.platform %}use {{ context.app_crate }}_ports::RepositoryError;
 {% endif %}use {{ context.app_crate }}_ports::SecretRng;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 {% endif %}
 use {{ context.app_crate }}_services::ItemService;
 
@@ -55,6 +56,7 @@ pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 {% if context.auth_enabled %}mod browser_session;
 mod consent;
+mod credentials;
 mod data_keys;
 mod identity;
 mod identity_readiness;
@@ -63,6 +65,9 @@ pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router, end_background_work,
 };
 pub use consent::ConsentConfig;
+pub use credentials::{
+    ProductApiTokenStore, ProductClientGrantStore, credential_api, manage_url, product_credentials,
+};
 pub use data_keys::{
     BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
     ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, erasure_hash_keys,
@@ -179,6 +184,12 @@ pub struct AuthConfig {
     #[serde(skip_serializing)]
     pub identity_admin_client_auth: Option<baukit_auth::client_auth::ClientAuth>,
     pub browser_session: BrowserSessionSettings,
+    /// The absolute `https` address of the page on which a person changes what an OAuth client may do.
+    /// A refused client passes it on. Required outside the local environment. A product without a web
+    /// app sets the link that opens its phone app on that page, for example
+    /// `https://app.example/settings/permissions`, with a universal link on iOS and an app link on
+    /// Android for that host. A custom scheme such as `app://` is refused.
+    pub manage_url: Option<String>,
 }
 
 impl Default for AuthConfig {
@@ -198,6 +209,7 @@ impl Default for AuthConfig {
             identity_admin_client_secret: None,
             identity_admin_client_auth: None,
             browser_session: BrowserSessionSettings::default(),
+            manage_url: None,
         }
     }
 }
@@ -348,6 +360,32 @@ impl UserRepository for InMemoryUserRepository {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = *users.entry(subject.clone()).or_insert_with(Uuid::now_v7);
         Ok(InternalUser { id, subject })
+    }
+}
+
+impl baukit_auth::client_grant::GrantOwner for InMemoryUserRepository {
+    async fn owner_of(
+        &self,
+        principal: &baukit_auth::Principal,
+    ) -> Result<Option<Uuid>, baukit_auth::client_grant::GrantOwnerError> {
+        self.resolve_subject(principal.subject().to_owned(), None)
+            .await
+            .map(|user| Some(user.id))
+            .map_err(baukit_auth::client_grant::GrantOwnerError::new)
+    }
+}
+
+impl baukit_auth::ApiTokenAuditAccount for InMemoryUserRepository {
+    async fn subject_of(&self, owner_id: Uuid) -> Result<String, baukit_auth::ApiTokenStoreError> {
+        let users = self
+            .users
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        users
+            .iter()
+            .find(|(_, id)| **id == owner_id)
+            .map(|(subject, _)| subject.clone())
+            .ok_or_else(|| baukit_auth::ApiTokenStoreError::internal("the account is unknown"))
     }
 }
 
@@ -698,6 +736,13 @@ pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_a
         baukit_data_subject::consent::PostgresConsentStore::new(pool.clone())
             .with_audit_events(audit_events(pool)?),
     )
+}
+
+/// Deletes the product rows of an account and records each withdrawn consent in the audit chain.
+pub fn profile_erasure(
+    pool: sqlx::PgPool,
+) -> Result<PostgresProfileErasure, baukit_audit::AuditError> {
+    audit_events(pool).map(PostgresProfileErasure::new)
 }
 
 pub type IdentityErasureService =
