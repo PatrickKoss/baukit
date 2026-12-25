@@ -116,9 +116,7 @@ class NetworkPolicyTest(unittest.TestCase):
                 hook = hook_of(policies[name])
                 self.assertEqual(hook.get("hook"), "pre-install,pre-upgrade")
                 self.assertLess(int(hook["hook-weight"]), MIGRATE_JOB_HOOK_WEIGHT)
-                self.assertEqual(
-                    hook["hook-delete-policy"], "before-hook-creation,hook-succeeded"
-                )
+                self.assertEqual(hook["hook-delete-policy"], "before-hook-creation,hook-succeeded")
         for name in ("api-backing-egress", "worker-backing-egress", "seed-egress"):
             with self.subTest(policy=name):
                 self.assertEqual(hook_of(policies[name]), {})
