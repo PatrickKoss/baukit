@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `baukit doctor` knows `[quality.admission.quiet_steps]`, the load limit of a single gate step, and fails on an unknown step, a light step and a value that is not above 0 and below `max_load_per_core`.
+- `baukit check template-files` expects `docs/gate-shared-host.md` in a product with the strict profile.
 - `baukit new` with sign-in writes the access rules of the API into `access.rs` of the API crate and lists the permissions in `backend/permissions.json`. A route without a rule answers 403.
 - `baukit doctor` accepts an MCP router that the backend adds with `late.push(mcp)`.
 - `baukit doctor` looks for `permissions:` in the MCP tool definitions. Before, it looked for `required_scopes:`.
