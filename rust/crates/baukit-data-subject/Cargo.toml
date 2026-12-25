@@ -49,7 +49,7 @@ baukit-credential-vault = { path = "../baukit-credential-vault", features = ["ma
 baukit-erasure = { path = "../baukit-erasure", features = ["test-support"] }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 jsonschema.workspace = true
-baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "test-support"] }
+baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "maintenance", "test-support"] }
 metrics-util.workspace = true
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test", features = ["data-subject", "observability", "sqlx-postgres"] }
