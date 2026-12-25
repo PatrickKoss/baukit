@@ -75,7 +75,7 @@ test.describe('permissions page', () => {
 
     await page.goto('/');
     await page.goBack();
-    await expect(page.getByRole('heading', { name: 'API tokens' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'API tokens', exact: true })).toBeVisible();
     await expect(page.getByText(SECRET)).toHaveCount(0);
   });
 

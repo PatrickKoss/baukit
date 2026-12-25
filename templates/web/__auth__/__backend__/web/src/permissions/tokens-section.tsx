@@ -1,4 +1,11 @@
-import { useRef, useState, type Dispatch, type ReactElement, type SetStateAction } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactElement,
+  type SetStateAction,
+} from 'react';
 import type { ApiToken, CreatedApiToken, Permission } from '@baukit/api-runtime/permissions';
 
 import { fillText } from '../fill-text';
@@ -66,6 +73,21 @@ function OpenDialog({
   );
 }
 
+/** The secret of a new token. It goes also when the browser keeps the left page for its Back button. */
+function useCreatedToken() {
+  const [created, setCreated] = useState<CreatedApiToken>();
+  useEffect(() => {
+    const forget = (): void => {
+      setCreated(undefined);
+    };
+    window.addEventListener('pagehide', forget);
+    return () => {
+      window.removeEventListener('pagehide', forget);
+    };
+  }, []);
+  return [created, setCreated] as const;
+}
+
 export function TokensSection({
   known,
 }: {
@@ -75,7 +97,7 @@ export function TokensSection({
   const load = useAccountLoad(permissionsClient.apiTokens);
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useSection<TokenDialogRequest>(load.reload, heading);
-  const [created, setCreated] = useState<CreatedApiToken>();
+  const [created, setCreated] = useCreatedToken();
   const createButton = useRef<HTMLButtonElement>(null);
   const { dialog, close, failure, open, run, saving } = section;
   return (

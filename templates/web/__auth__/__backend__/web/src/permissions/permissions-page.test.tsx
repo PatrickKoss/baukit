@@ -115,6 +115,10 @@ it('creates a token with the default permissions and shows its secret only until
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New token' }));
 
   await createToken();
+  fireEvent(window, new Event('pagehide'));
+  expect(screen.queryByText(SECRET)).toBeNull();
+
+  await createToken();
   unmount();
   await openPage();
   expect(screen.queryByText(SECRET)).toBeNull();
