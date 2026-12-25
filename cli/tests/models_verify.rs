@@ -356,6 +356,18 @@ fn a_mutant_that_stops_the_paired_test_before_its_first_event_is_an_error() -> R
 }
 
 #[test]
+fn a_paired_test_that_never_starts_is_not_blamed_on_the_mutant() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.write(PAIRED_TEST, "jest-that-is-not-installed\n")?;
+    assert_outcome(
+        &product.verify(&["--mutants"])?,
+        FINDINGS_EXIT,
+        "writes no trace without the mutant either; `sh crates/lease/tests/paired.sh` ended with exit status: 127",
+    );
+    Ok(())
+}
+
+#[test]
 fn a_trace_check_that_breaks_down_is_no_rejection_of_the_mutant() -> Result<()> {
     let product = Product::with_lease()?;
     product.write(

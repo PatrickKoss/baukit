@@ -50,7 +50,8 @@ answer without a login.
 
 ## Fix
 
-- The release is bad: revert or fix it in Git. Flagger starts a new analysis when the Deployment's
+- The release is bad: revert or fix it in Git. If it had migrations, follow
+  [Undo a release with migrations](../app/undo-release-with-migrations.md). Flagger starts a new analysis when the Deployment's
   pod template changes. Do not delete the Canary to force the release through.
 - The check had no data: fix the scrape or the load the analysis needs, then trigger a new
   analysis with a change to the release in Git.

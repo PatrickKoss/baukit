@@ -240,6 +240,8 @@ In the expanded rail, the parent of an active child has accent text and icon
 without a fill. The active icon renderer receives `active: true` for both rows.
 In the bar and collapsed rail, the parent gets the fill. Web rows expose
 `data-active="page"` or `data-active="ancestor"`; inactive rows omit the attribute.
+A link to the open page has `aria-current="page"`. The button of the section or the profile menu
+with the open page has `aria-current="true"`.
 Override `--bk-navigation-active-background`, `--bk-navigation-active-text` and
 `--bk-navigation-ancestor-text` on `.bk-navigation` to match a product palette.
 The default background mixes 14% accent over the navigation background.

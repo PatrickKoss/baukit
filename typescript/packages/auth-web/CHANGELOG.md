@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `locale: () => string | undefined` in the configuration of `BrowserSessionClient` and `OidcClient`. Each sign-in calls it and sends the answer as `ui_locales`, so the sign-in page opens in the language of the app. Before, it opened in the language of the browser. A function that throws or returns no language tag never stops a sign-in. Keycloak needs `internationalizationEnabled` and the language in `supportedLocales`.
+
 ## 0.52.0
 
 ### Fixed

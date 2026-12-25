@@ -1,6 +1,8 @@
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import type { BrowserSessionEnvironment } from '@baukit/auth-web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { languageChoice } from '../localization/language';
 import { setRuntimeConfig } from '../runtime-config';
 import { TEST_RUNTIME_CONFIG } from '../test-runtime-config';
 import { createLocalSignIn } from './local';
@@ -25,11 +27,6 @@ function memoryStorage(): Storage {
       values.set(key, value);
     },
   };
-}
-
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature`;
 }
 
 const realmClaims = {
@@ -78,7 +75,7 @@ function harness(): Harness {
     if (url.endsWith('/auth/session/exchange')) {
       return Promise.resolve(
         Response.json({
-          accessToken: unsignedJwt(realmClaims),
+          accessToken: fakeAccessToken(realmClaims),
           expiresAt: Date.now() + 300_000,
           subject: 'local-user',
         }),
@@ -128,6 +125,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   setRuntimeConfig(TEST_RUNTIME_CONFIG);
+  languageChoice.set('system');
 });
 
 it('refuses to sign in without a local issuer in the runtime config', () => {
@@ -140,6 +138,7 @@ it('refuses to sign in without a local issuer in the runtime config', () => {
 
 describe('local Keycloak sign-in adapter', () => {
   it('signs in with authorization code and S256 PKCE against the local realm', async () => {
+    languageChoice.set('de');
     const run = harness();
     const signIn = createLocalSignIn(run.environment);
 
@@ -154,6 +153,7 @@ describe('local Keycloak sign-in adapter', () => {
     expect(authorization.searchParams.get('client_id')).toMatch(/-web$/u);
     expect(authorization.searchParams.get('code_challenge_method')).toBe('S256');
     expect(authorization.searchParams.get('scope')).toBe('openid');
+    expect(authorization.searchParams.get('ui_locales')).toBe('de');
 
     run.currentUrl = `${ORIGIN}/?code=local-code&state=${authorization.searchParams.get('state') ?? ''}`;
     await expect(signIn.handleCallback()).resolves.toBe(true);

@@ -8,6 +8,7 @@ import { Platform } from 'react-native';
 import { apiBaseUrl } from '../api-base-url';
 {% endif %}
 import { authStorage } from '../auth-storage';
+import { i18n } from '../localization/i18n';
 import { MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, PRODUCT_NAME } from '../product';
 {% if context.pwa and not context.web %}import { browserSignInClient } from './browser-client';
 {% endif %}import { decorateSignInClient } from './client-hook';
@@ -31,6 +32,7 @@ function nativeClient(): SignInClient {
       redirectUri: AuthSession.makeRedirectUri({ scheme: PRODUCT_NAME, path: OIDC_REDIRECT_PATH }),
       scopes: [],
       offlineAccess: false,
+      locale: () => i18n.resolvedLanguage,
       storageKeyPrefix,
     },
     {
@@ -58,6 +60,7 @@ function browserClient(): SignInClient {
           redirectUri: webRedirectUri(),
           scopes: [],
           offlineAccess: false,
+          locale: () => i18n.resolvedLanguage,
           storageKeyPrefix: `${PRODUCT_NAME}:local-oidc`,
         },
         environment,

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { buildAuthorizationUrl } from '@baukit/auth-web';
 
 import type { RuntimeConfig } from './runtime-config';
@@ -122,6 +123,7 @@ describe('authClient in the browser', () => {
       scopes: ['openid', 'profile', 'email'],
       offlineAccess: true,
       storageKeyPrefix: expect.stringMatching(/:oidc$/) as unknown,
+      locale: expect.any(Function) as unknown,
     });
   });
 
@@ -164,6 +166,7 @@ describe('authClient in the browser', () => {
         redirectUri: 'https://app.example.test/',
         scopes: [],
         offlineAccess: false,
+        locale: expect.any(Function) as unknown,
         storageKeyPrefix: expect.stringMatching(/:local-oidc$/) as unknown,
       },
     ]);
@@ -200,16 +203,14 @@ describe('authClient in the browser', () => {
   });
 
   it('reads the session, user and organization from the access token', async () => {
-    const payload = btoa(
-      JSON.stringify({
-        sub: 'user_1',
-        sid: 'sess_1',
-        org_id: 'org_local',
-        role: 'admin',
-        permissions: [],
-      }),
-    );
-    oidc.accessToken.mockResolvedValueOnce(`header.${payload.replace(/=+$/u, '')}.signature`);
+    const token = fakeAccessToken({
+      sub: 'user_1',
+      sid: 'sess_1',
+      org_id: 'org_local',
+      role: 'admin',
+      permissions: [],
+    });
+    oidc.accessToken.mockResolvedValueOnce(token);
     const authClient = await loadAuthClient();
 
     await expect(authClient.session()).resolves.toEqual({

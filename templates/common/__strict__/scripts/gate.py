@@ -742,9 +742,7 @@ class CoreBudget:
         return min(self.cores - 1, held)
 
     def share(self, lanes: int) -> int:
-        cores = self.cores
-        if self.pool is not None:
-            cores = max(1, cores // self.pool.live_gates())
+        cores = self.cores if self.pool is None else self.pool.fair_share()
         return split_workers(cores, lanes, self.memory_mb, self.worker_memory_mb)
 
     def weighted_share(
@@ -2386,7 +2384,8 @@ def worker_budget(
     budget.cap_cores(caps.cores)
     extras.extend(cost_lines(step_costs(settings)))
     if pool is not None:
-        extras.append(f"cores: {budget.cores} slots shared through {pool.directory}")
+        slots = len(pool.slots())
+        extras.append(f"cores: {budget.cores} of {slots} slots shared through {pool.directory}")
     workers = budget.share(len(lanes))
     threads = step_nextest_threads(settings)
     worker_environment(environment, workers, worker_caps(settings), threads)

@@ -156,10 +156,10 @@ echo "ran $suite"
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(install_marker.exists(), "playwright install should be skipped")
-        for suite in ("data-contracts-dexie", "navigation", "csp"):
+        for suite in ("data-contracts-dexie", "navigation", "csp", "pwa-web"):
             self.assertTrue((self.log_dir / "counts" / f"ts-browser-{suite}.xml").is_file())
             self.assertIn(f"ran {suite}", result.stdout)
-        self.assertEqual(counts_file.read_text(encoding="utf-8").strip(), "checked 6 tests")
+        self.assertEqual(counts_file.read_text(encoding="utf-8").strip(), "checked 8 tests")
         self.assertEqual(list(self.tmp_dir.iterdir()), [])
 
     def test_installs_browsers_when_missing_and_propagates_suite_failure(self) -> None:

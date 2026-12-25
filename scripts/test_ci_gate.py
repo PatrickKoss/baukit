@@ -7,6 +7,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from process_runner import run_process
 
@@ -45,6 +46,16 @@ def listed_steps():
         cwd=ROOT,
     ).stdout
     return load_gate().parse_steps(output)
+
+
+class PassesExcept:
+    """A result cache with a pass for every step but one."""
+
+    def __init__(self, missing):
+        self.missing = missing
+
+    def lookup(self, name):
+        return None if name == self.missing else SimpleNamespace(counts=None)
 
 
 def queue_flavors():
@@ -871,11 +882,16 @@ class SelectionTests(unittest.TestCase):
         )
         self.assertNotRegex(jobs["baukit-check"], r"(?m)^    (if|needs):")
 
-    def test_the_baukit_check_does_not_bring_back_cached_cli_tests(self):
-        """A step that runs pulls in the steps of its `after` list, also when they have a pass."""
-        steps = {step.name: step for step in listed_steps()}
-        for name in steps["baukit-check"].after:
-            self.assertEqual(steps[name].mode, "always")
+    def test_a_step_that_runs_brings_back_only_cached_steps_that_leave_something_for_it(self):
+        with_output = {"ts-install", "ts-check", "fixture-ts-packages", "fixture-cli"}
+        after = {step.name: step.after for step in listed_steps()}
+        load_gate()
+        cached_steps = sys.modules["gate_results"].cached_steps
+        for name in after:
+            cache = PassesExcept(name)
+            brought_back = after.keys() - cached_steps(cache, after).keys() - {name}
+            with self.subTest(step=name):
+                self.assertLessEqual(brought_back, with_output)
 
     def test_a_file_a_step_reads_outside_its_lane_selects_the_step(self):
         gradle = "templates/mobile/mobile/scripts/qa"

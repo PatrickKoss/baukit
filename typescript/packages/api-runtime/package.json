@@ -52,6 +52,11 @@
       "import": "./dist/oidc-error.js",
       "default": "./dist/oidc-error.js"
     },
+    "./ui-locales": {
+      "types": "./dist/ui-locales.d.ts",
+      "import": "./dist/ui-locales.js",
+      "default": "./dist/ui-locales.js"
+    },
     "./backoff": {
       "types": "./dist/backoff.d.ts",
       "import": "./dist/backoff.js",
@@ -66,6 +71,11 @@
       "types": "./dist/build-variant.d.ts",
       "import": "./dist/build-variant.js",
       "default": "./dist/build-variant.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
     }
   },
   "files": [

@@ -9,6 +9,7 @@ import { apiBaseUrl } from '../api-base-url';
 {% endif %}
 import { appScheme } from '../app-scheme';
 import { authStorage } from '../auth-storage';
+import { i18n } from '../localization/i18n';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from '../product';
 {% if context.pwa and not context.web %}import { browserSignInClient } from './browser-client';
 {% endif %}import type { SignInAdapter, SignInClient } from './port';
@@ -34,6 +35,7 @@ function nativeClient(): SignInClient {
       redirectUri: AuthSession.makeRedirectUri({ scheme: appScheme(), path: OIDC_REDIRECT_PATH }),
       scopes: [],
       offlineAccess: true,
+      locale: () => i18n.resolvedLanguage,
       storageKeyPrefix: `${PRODUCT_NAME}.lab-oidc`,
     },
     {
@@ -56,6 +58,7 @@ function browserClient(): SignInClient {
           redirectUri: webRedirectUri(),
           scopes: [],
           offlineAccess: true,
+          locale: () => i18n.resolvedLanguage,
           storageKeyPrefix: `${PRODUCT_NAME}:lab-oidc`,
         },
         environment,

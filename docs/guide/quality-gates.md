@@ -161,6 +161,18 @@ strict job in `ci.yml`. The first gets one secret,
 `PRODUCT_SETUP_KEY`, as its input `key`, and must pass when it is empty, as on a pull request from
 a fork. `docs/quality-gate.md` in a strict product describes every extension point.
 
+## Build an archive of a commit
+
+`git archive` gives every file the time of the commit. Cargo compares file times. If the target directory is newer
+than the commit, Cargo takes changed files for unchanged and runs the old build. When you unpack a commit beside a
+warm target directory, for example on another host, set the time yourself:
+
+```sh
+git archive --mtime=now HEAD | tar x -C <directory>
+```
+
+The gate's remote steps build in a Git checkout and don't need this.
+
 ## Coverage and thresholds
 
 The backend coverage step builds the test binaries with the environment of `cargo llvm-cov show-env`,
@@ -175,8 +187,10 @@ each `baukit-test` PostgreSQL fixture gets its own database there unless it call
 stack. With 2 or more repeats and no `webkit_config`, the `playwright` step runs the repeats and records the
 number of tests; `webkit-repeats` runs them itself unless that record comes from the same gate run.
 Its cached pass then counts only together with that `playwright` pass.
-`quality.full_stack_e2e = true` adds
-`scripts/full-stack-e2e.sh`.
+`quality.full_stack_e2e = true` adds the `full-stack-e2e` step, which runs your
+`scripts/full-stack-e2e.sh` after `web-install` and counts the tests of its Playwright JSON report.
+`scripts/stack_ports.py` gives such a script the ports that Docker chose for its containers and free
+ports for its processes on the host.
 
 Observability checks run only when `deploy/observability/product-metrics.txt` exists. A
 production image builds only when `backend/Dockerfile` exists. With `capabilities.pwa = true`, the

@@ -304,6 +304,16 @@ the old account's data and loads the new account. The
 [auth-web README](../../typescript/packages/auth-web/README.md) documents tabs, storage keys and
 failure handling.
 
+The option `locale` sends the language of the app to the sign-in page as `ui_locales`. The generated web and mobile
+apps set it. Keycloak follows it only when the realm allows it:
+
+```json
+{ "internationalizationEnabled": true, "supportedLocales": ["en", "de"], "defaultLocale": "en" }
+```
+
+The generated development realm does not set these fields, so its page stays English until you add them. A language
+that the person picks on the page itself wins. Clerk and WorkOS document no such parameter, so their clients send none.
+
 Clerk and WorkOS web apps use the provider SDK in production builds. Their development builds sign
 in against the local Keycloak realm through the same `/auth/session` routes, which is why
 `config/local.toml` enables the browser session for every provider. Hosted-session providers are
@@ -429,7 +439,7 @@ The Keycloak side is in "ServiceAccount tokens as client assertions" in the
 Mobile apps use `@baukit/auth-native`. `createExpoOidcClient` runs authorization code with PKCE
 through `expo-auth-session`, keeps the session in `expo-secure-store`, rotates refresh tokens and
 takes the subject from UserInfo, never from an unverified ID token. Clerk and WorkOS have their own
-adapters in the same package. See the
+adapters in the same package. `locale` works as in [the web client](#the-web-client). See the
 [auth-native README](../../typescript/packages/auth-native/README.md).
 
 A signed-in person can start the generated app without network. It opens the local data of the profile that

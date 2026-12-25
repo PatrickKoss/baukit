@@ -316,7 +316,12 @@ export function Avatar({
           style={styles.avatar}
         />
       ) : (
-        <View style={[styles.avatar, { backgroundColor: theme.activeBackground }]}>
+        <View
+          style={[
+            styles.avatar,
+            { backgroundColor: active ? theme.background : theme.activeBackground },
+          ]}
+        >
           <Text allowFontScaling={false} style={{ ...textStyle(theme), color: theme.activeText }}>
             {profile.initials}
           </Text>

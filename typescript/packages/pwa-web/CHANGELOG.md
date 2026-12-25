@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- `reportLoadedFiles` for the page and `createLoadedFilesListener` for the worker. Together they store the
+  files of a page that opened before the worker had control, so it opens offline after the first visit.
+
+### Changed
+
+- The package now depends on `@baukit/type-guards`.
+
 ## 0.52.0
 
 ### Changed
