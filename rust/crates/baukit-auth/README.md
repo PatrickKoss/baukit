@@ -449,17 +449,135 @@ let store = PostgresClientGrantStore::new(pool.clone())
     .with_audit_account(accounts);
 ```
 
-A write that must not commit after a revoke checks the grant again in its own transaction and holds
-the row. A request that only records its last use does not wait for that lock:
+### Check the grant on every request
 
-```sql
-SELECT 1 FROM client_grants
-WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL AND revoked_at IS NULL AND expires_at > $3
-FOR SHARE;
+`check_client_grant` puts the `Caller` with its stored grant into the request extensions, before
+`enforce_access` decides. Give it a `GrantOwner`, which finds the account of a principal in the
+product's own table, and the address of the settings page:
+
+```rust
+use std::sync::Arc;
+
+use axum::{Router, middleware::from_fn_with_state};
+use baukit_auth::{
+    AuthState, IdentityVerifier, Principal,
+    access::{AccessTable, enforce_access},
+    client_grant::{
+        ClientGrantService, ClientGrantStore, GrantCheck, GrantOwner, GrantOwnerError, ManageUrl,
+        ManageUrlError, check_client_grant,
+    },
+    establish_principal,
+};
+use uuid::Uuid;
+
+struct Users;
+
+impl GrantOwner for Users {
+    async fn owner_of(&self, principal: &Principal) -> Result<Option<Uuid>, GrantOwnerError> {
+        // SELECT id FROM users WHERE issuer = $1 AND subject = $2
+        # let _ = principal;
+        # Ok(None)
+    }
+}
+
+fn protect<V: IdentityVerifier>(
+    routes: Router,
+    auth: AuthState<V>,
+    table: AccessTable,
+    grants: ClientGrantService<impl ClientGrantStore>,
+) -> Result<Router, ManageUrlError> {
+    let settings = ManageUrl::new("https://app.example/settings/agents")?;
+    let check = GrantCheck::new(grants, Arc::new(Users), settings);
+    Ok(routes
+        .route_layer(from_fn_with_state(table, enforce_access))
+        .route_layer(from_fn_with_state(check, check_client_grant))
+        .layer(from_fn_with_state(auth, establish_principal)))
+}
 ```
 
-Run this check before the transaction records an audit entry. A revoke locks the grant first and the audit
-chain second, so the other order can deadlock.
+| Case | Answer |
+|---|---|
+| The grant is revoked or expired, or the token names no client | 403 `grant_required` on every route |
+| The grant lacks a permission of the route | 403 `grant_required` with the permission in `missing` |
+| Only the token lacks the permission, or the route is for sessions | 403 `permission_denied` |
+| The product has no account for the principal | 403 `permission_denied` |
+| The account or the grant cannot be read | 503 `unavailable` with `Retry-After` |
+
+```json
+{
+  "error": {
+    "code": "grant_required",
+    "message": "This connection may not use notes:delete.",
+    "details": { "missing": ["notes:delete"], "manageUrl": "https://app.example/settings/agents" }
+  }
+}
+```
+
+`grant_required` has no `WWW-Authenticate` header, because a new sign-in does not change the grant.
+The layer replaces a `Caller` from an outer layer. A layer that narrows the caller with
+`with_user_permissions` goes between `check_client_grant` and `enforce_access`. `/mcp` uses the same
+`GrantCheck` through `baukit_mcp::ClientGrantPolicy`.
+
+### Check again before a write commits
+
+A request that passed the door can wait for a lock or for another service, and the user can revoke the
+client in the meantime. `Caller::recheck` reads the row again inside the transaction and holds it with
+`FOR SHARE`. A revoke, a removed permission, the expiry or a reconnect since then makes it fail, and
+dropping the transaction rolls the write back:
+
+```rust,no_run
+# #[cfg(feature = "sqlx-postgres")]
+# mod example {
+use baukit_auth::{access::{Caller, Permission}, client_grant::RecheckError};
+use baukit_core::clock::SystemClock;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const NOTES_DELETE: Permission = Permission::new("notes:delete");
+
+async fn delete_note(
+    pool: &PgPool,
+    caller: &Caller,
+    owner_id: Uuid,
+    note_id: Uuid,
+) -> Result<(), RecheckError> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("DELETE FROM notes WHERE owner_id = $1 AND id = $2")
+        .bind(owner_id)
+        .bind(note_id)
+        .execute(&mut *transaction)
+        .await?;
+    caller
+        .recheck(&mut transaction, owner_id, &[NOTES_DELETE], &SystemClock)
+        .await?;
+    Ok(transaction.commit().await?)
+}
+# }
+```
+
+- With a security feed, begin the transaction with `TransactionalAuditEvents::begin` or
+  `begin_fenced_write` instead of `pool.begin()`. See the README of `baukit-erasure`.
+- Call it after the product's own statements and before the transaction records an audit entry, then
+  commit. A revoke locks the grant first and the audit chain second, so the other order can deadlock.
+- A revoke waits until the transaction ends, so keep that time short, and never call another service
+  while you hold the row.
+- It covers API tokens too, for their revoke and their expiry. A session passes without a query.
+- An account erasure takes its locks in the order of the writes, or the two can deadlock:
+  1. the owner row, with `SELECT ... FOR UPDATE`
+  2. the product's own rows
+  3. `erase_owner_client_grants` and `erase_owner_api_tokens`
+  4. the audit entries and the owner row itself
+
+  A cascade from the owner row does not keep that order, so delete the product's rows first.
+- `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
+  `permission_denied`, or 503 when the row cannot be read.
+- A job stores `Caller::via` in its payload and calls `recheck_credential` in the transaction that does
+  its work. End the job as cancelled when that fails with anything but `RecheckError::Database`.
+- For a mail or a call to another service, check in the transaction that claims the send. A revoke
+  stops new actions at once. It does not undo what was sent.
+
+The model [GrantRevoke](../../../models/GrantRevoke/README.md) covers the order of a check, a write, a
+job, a revoke and a reconnect.
 
 ## Personal access tokens
 

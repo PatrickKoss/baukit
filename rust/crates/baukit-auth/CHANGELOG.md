@@ -15,12 +15,17 @@ All notable changes to `baukit-auth` are documented here.
 - `PostgresClientGrantStore::with_audit_events` records each change of a client grant in its transaction. `with_audit_account` maps the owner to the account.
 - `ApiTokenService::record_created_in` records the creation of a token in the transaction that inserts it.
 - `Caller::via` returns `Via::OauthClient` for a caller that `ClientGrantService::caller` read.
+- `client_grant::GrantCheck` and the layer `check_client_grant` apply the stored grant of an OAuth client before `enforce_access`. A permission that the grant lacks answers 403 `grant_required` with the address of the settings page.
+- `Caller::recheck` and `client_grant::recheck_credential` read the grant or the API token again inside a write transaction, so a request or a job that waited cannot write after the revoke.
+- `Caller::with_token_permissions` limits a caller to the permissions of its token.
 
 ### Changed
 
 - **Breaking:** `PostgresClientGrantStore` has type parameters for the audit events and the account. The defaults record nothing.
 - The audit entry of a new API token has its permissions.
 - **Breaking:** `NewApiToken::new` takes the permissions and the expiry. A token needs 1 to 64 permissions of the form `<resource>:<action>` and expires within 365 days (`MAX_API_TOKEN_LIFETIME`). `expires_at` of `NewApiToken` and `ApiTokenRecord` is a `Timestamp`.
+- **Breaking:** a second call of `Caller::with_user_permissions` can only narrow the first limit. Before, it replaced it.
+- Recording the last use of an API token skips a row that a transaction holds, so it no longer waits for one.
 
 ### Removed
 

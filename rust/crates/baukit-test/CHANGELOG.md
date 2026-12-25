@@ -6,7 +6,7 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
-- `check_access_table` and `assert_access_table` call every route of an `AccessTable` without the right it needs, and name each handler outside the `enforce_access` layer.
+- `check_access_table` and `assert_access_table` call every route of an `AccessTable` without the right it needs, and name each handler outside the `enforce_access` layer. When the client grant check answers instead, the message says so.
 - `InMemoryClientGrantStore` implements `ClientGrantStore`. It matches the PostgreSQL store on generated command streams.
 
 ## [0.52.0] - 2026-12-25

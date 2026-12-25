@@ -12,6 +12,10 @@ mod client_auth;
 mod client_grant_audit;
 mod client_grants;
 mod client_grants_vs_fake;
+mod credential_recheck;
+mod grant_check;
+#[cfg(feature = "trace-validation")]
+mod grant_revoke_trace;
 mod keycloak_client_auth;
 mod postgres;
 mod providers;

@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ClientGrantPolicy` wraps the authentication policy of `/mcp` and applies the stored grant of an OAuth client. A tool without the needed permission answers `grant_required` with the address of the settings page. `Principal::caller` returns the caller for `Caller::recheck`.
+
 ### Changed
 
+- **Breaking:** `PolicyDenial` has the variant `GrantRequired`. A `match` without a wildcard arm needs this new arm.
 - **Breaking:** `permissions` replaces `required_scopes` on `ScopedTool`, `ScopedResource`, `ScopedResourceTemplate` and `ScopedPrompt`. Each is a `Permission` of the form `<resource>:<action>`, and its name is the OAuth scope.
 - **Breaking:** the actions of the permissions decide the hints of a tool. Only `read` is read-only, `delete` is destructive, `send` and `fetch` are open world. A `write` tool is no longer destructive unless its `annotations` say so. The router refuses `readOnlyHint` true on a tool that does more than read.
 - **Breaking:** the first `401` challenge and `scopes_supported` name the permissions marked with `Permission::on_by_default`, plus `McpConfig::required_scopes`. A server with neither names no scope.

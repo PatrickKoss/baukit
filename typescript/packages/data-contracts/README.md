@@ -352,7 +352,75 @@ value. `baukit_core::export::encode_csv` in Rust passes the same vectors
 - `unavailable`: the runtime has no share or save mechanism, so nothing was attempted.
 - `failed`: a mechanism was attempted and reported an error other than cancellation.
 
-`SHARE_OUTCOMES` lists the same values. The package ships no Expo or browser implementation yet.
+`SHARE_OUTCOMES` lists the same values. For a phone app, `@baukit/data-contracts/shared-files-expo` writes
+and shares the file. The package ships no browser implementation yet.
+
+## Copies of shared and picked files
+
+A phone app that shares a file writes a copy into its cache folder first, and a file or image picker leaves
+a copy there too. The system deletes them only when it needs the space, so they can outlive the account.
+`createExpoSharedFiles` from `@baukit/data-contracts/shared-files-expo` owns these copies on Android and
+iOS. It needs the optional peers `expo-file-system`, `expo-sharing` and `react-native`. Create it once per
+app:
+
+```ts
+import { createExpoSharedFiles } from '@baukit/data-contracts/shared-files-expo';
+
+export const sharedFiles = createExpoSharedFiles({
+  isOldExport: (name) => /^notes-export-.*\.csv$/u.test(name),
+});
+
+const outcome = await sharedFiles.share(
+  { name: 'notes.csv', contents: csv },
+  { mimeType: 'text/csv' },
+);
+const notes = await sharedFiles.readPicked(asset.uri, () => readImport(asset));
+```
+
+- `share` writes each file into a folder of its own and resolves `shared` or `unavailable`. An Android app
+  may read the file after the share sheet closed, so the copy stays there until the next clean-up. On iOS,
+  and when nothing was shared, it goes at once.
+- `readPicked` deletes the picked copy after `read`, also when `read` rejects. Do every check inside `read`,
+  also the one for the file type. A URI outside the app's cache and `Documents/Inbox`, such as an Android
+  `content://` URI, is the person's own file and stays.
+- `isOldExport` names files that earlier versions of the app wrote straight into the cache folder.
+
+The app connects four moments:
+
+```ts
+await ignoreFailure(sharedFiles.removeLeftovers(), 'the next start tries again');
+
+const lifecycle = new ScopedPersistenceLifecycle({
+  open: async (partition) => {
+    await ignoreFailure(sharedFiles.openAccount(partition.subject), 'the next start tries again');
+    return openStore(partition);
+  },
+  erase: async (partition) => {
+    await sharedFiles.eraseAccount(partition.subject);
+    await deleteStore(partition);
+  },
+  // the other options
+});
+
+async function signOut() {
+  await auth.signOut();
+  await sharedFiles.removeAll();
+}
+```
+
+- `removeLeftovers` runs at the start, before the person can pick a file. It clears the export folder, the
+  folders of `expo-image-picker`, `expo-document-picker` and `expo-print`, and the old exports.
+- `openAccount` clears everything when another account opens, or after a sign-out.
+- `eraseAccount` belongs in the `erase` hook, which runs for a deleted account and for a partition past its
+  retention limit. When it rejects, the erasure stays open and runs again.
+- `removeAll` belongs beside the call that signs out. Don't call it whenever the app has no account. That is
+  also the case while the session is being checked and just before a session is reported as expired.
+
+A file that another app opened in this one lies in `Documents/Inbox` on iOS. The start leaves it there,
+because it can be the file the app was started with. `readPicked` and `removeAll` delete it.
+
+`createSharedFiles` in `@baukit/data-contracts/shared-files` holds the same rules without Expo. It takes a
+`SharedFileSystem` and a `ShareSheet`.
 
 ## Revisioned writes
 

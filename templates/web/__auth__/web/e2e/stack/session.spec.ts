@@ -1,17 +1,14 @@
+import { expectNoStoredToken, recordIssuedTokens } from '@baukit/auth-node/session-testing';
 import { expect, test, type APIResponse, type Response, type Route } from '@playwright/test';
 
 import {
   apiUrl,
-  expectNoToken,
-  persistedBrowserState,
-  recordIssuedTokens,
   refreshUrl,
   signedIn,
   signInButton,
   signInNewUser,
   waitsForRefreshLock,
 } from './session';
-import { tokenPlaces } from './stored-tokens';
 
 const FOREIGN_ORIGIN = 'http://foreign.test';
 
@@ -23,16 +20,15 @@ test('a reload restores the session from the HttpOnly cookie and storage holds n
   context,
   page,
 }) => {
-  const issuedTokens = recordIssuedTokens(context);
+  const issuedTokens = recordIssuedTokens(context, apiUrl);
   const user = await signInNewUser(page);
-  expectNoToken(await persistedBrowserState(page), await issuedTokens());
 
   await page.reload();
   await expect(signedIn(page, user)).toBeVisible();
 
   const tokens = await issuedTokens();
   expect(tokens.length).toBeGreaterThanOrEqual(2);
-  expectNoToken(await persistedBrowserState(page), tokens);
+  await expectNoStoredToken(page, tokens);
   const sessionCookies = (await context.cookies(apiUrl))
     .filter(({ name }) => name.endsWith('-session'))
     .map(({ httpOnly, sameSite }) => ({ httpOnly, sameSite }));
@@ -67,14 +63,15 @@ test('the storage check names each place that holds a token', async ({ page }) =
     });
   }, token);
 
-  const places = tokenPlaces(await persistedBrowserState(page), []);
-  expect(places.sort()).toEqual([
-    'indexedDB > planted-tokens > records > (name holds a token)',
-    'indexedDB > planted-tokens > records > in-bytes',
-    'indexedDB > planted-tokens > records > in-map',
-    'indexedDB > planted-tokens > records > in-value',
-    'localStorage > planted',
-  ]);
+  await expect(expectNoStoredToken(page)).rejects.toThrow(
+    [
+      'localStorage > planted',
+      'indexedDB > planted-tokens > records > (name holds a token)',
+      'indexedDB > planted-tokens > records > in-bytes',
+      'indexedDB > planted-tokens > records > in-map',
+      'indexedDB > planted-tokens > records > in-value',
+    ].join('\n'),
+  );
 });
 
 test('two tabs that reload together refresh once', async ({ context, page }) => {

@@ -3,6 +3,8 @@
 //! The first request of a client stores a [`ClientGrant`] with the default permissions of the product
 //! that the token also carries. The user changes, revokes and renews it in the product.
 //! [`ClientGrantService::caller`] reads the row on every request, so a revoke acts on the next one.
+//! [`check_client_grant`] does that for the routes of a product. A request that a revoke overtakes
+//! still runs, so a write reads the row again in its transaction, with `Caller::recheck`.
 //!
 //! ```
 //! use std::sync::Arc;
@@ -44,11 +46,20 @@ use crate::{
 
 #[cfg(feature = "sqlx-postgres")]
 mod audit;
+mod check;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
+#[cfg(feature = "sqlx-postgres")]
+mod recheck;
 
+pub use check::{
+    GRANT_REQUIRED_CODE, GrantCheck, GrantDenial, GrantOwner, GrantOwnerError, GrantRequired,
+    ManageUrl, ManageUrlError, check_client_grant,
+};
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{PostgresClientGrantStore, erase_owner_client_grants};
+#[cfg(feature = "sqlx-postgres")]
+pub use recheck::{RecheckError, recheck_credential};
 
 /// Reference PostgreSQL schema of [`PostgresClientGrantStore`].
 ///
@@ -368,11 +379,12 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         principal: &Principal,
         now: Timestamp,
     ) -> Result<NewClientGrant, ClientGrantError> {
+        let (issuer, client_id) = client_of(principal)?;
         Ok(NewClientGrant {
             id: Uuid::now_v7(),
             owner_id,
-            issuer: identifier(principal.issuer(), MAX_ISSUER_LENGTH)?,
-            client_id: identifier(principal.client_id(), MAX_CLIENT_ID_LENGTH)?,
+            issuer,
+            client_id,
             permissions: self
                 .defaults
                 .intersection(principal.scopes())
@@ -465,6 +477,13 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
             .await?
             .ok_or(ClientGrantError::NotFound)
     }
+}
+
+fn client_of(principal: &Principal) -> Result<(String, String), ClientGrantError> {
+    Ok((
+        identifier(principal.issuer(), MAX_ISSUER_LENGTH)?,
+        identifier(principal.client_id(), MAX_CLIENT_ID_LENGTH)?,
+    ))
 }
 
 fn identifier(value: Option<&str>, maximum: usize) -> Result<String, ClientGrantError> {

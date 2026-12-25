@@ -66,6 +66,18 @@ branches on every request. `ApiTokenVerifier` uses the owner UUID as subject;
 resolve a different product subject in a trusted verifier with
 `baukit_auth::Principal::from_api_token` when needed.
 
+`ClientGrantPolicy` wraps any of these policies and adds the stored grant of an OAuth client, which
+the user changes and revokes in the settings of the product. It runs after the inner policy and reads
+the grant on every request, through a `baukit_auth::client_grant::GrantCheck`. API tokens pass
+without a stored grant.
+
+- A missing, revoked or expired grant is `PolicyDenial::GrantRequired`: HTTP 403 with `error`,
+  `message` and `manageUrl`, and without a challenge.
+- A tool whose permission the grant lacks answers a tool error with the code `grant_required`, never
+  `insufficient_scope`. A permission that only the token lacks keeps the 403 challenge.
+- `Principal::caller()` returns the caller with its grant. Before a tool commits a write, call
+  `Caller::recheck` in the transaction. A `GrantRequired` converts into a `ToolError`.
+
 Products set server identity and instructions on `McpServices`:
 
 ```rust
