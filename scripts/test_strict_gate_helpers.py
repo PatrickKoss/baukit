@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
 PROCESS_RUNNER = ROOT / "templates/common/scripts/process_runner.py"
 FAKE_GIT = """#!/bin/sh
+[ "$1" != ls-remote ] || { echo "fatal: unable to list the remote" >&2; exit 128; }
 [ -z "${GIT_HANGS:-}" ] || { echo "cloning" >&2; exec sleep 60; }
 printf '%s\\n' "$*" >> "$GIT_LOG"
 for target; do :; done
@@ -223,6 +224,8 @@ def cached_checkout_script(remote="https://example.invalid/baukit.git", sleep=RE
         + clone_waits()
         + sleep
         + gate_function("try_baukit_clone")
+        + gate_function("baukit_tag_is_missing")
+        + gate_function("stop_at_missing_tag")
         + gate_function("clone_baukit_tag")
         + gate_function("move_into_place")
         + gate_function("cached_baukit_checkout")
@@ -327,6 +330,30 @@ class CachedBaukitCheckoutTests(unittest.TestCase):
                 "baukit remote https://example.invalid/baukit.git was unreachable", result.stderr
             )
             self.assertIn(str(root / "cache/baukit/checkouts/v1.2.3"), result.stderr)
+            self.assertEqual(list((root / "cache/baukit/checkouts").iterdir()), [])
+
+    def test_a_tag_that_the_remote_does_not_have_fails_at_once_and_is_named(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            remote = root / "remote"
+            git = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+            run_process([*git, "init", "--quiet", str(remote)], check=True)
+            for command in (["commit", "--quiet", "--allow-empty", "-m", "a"], ["tag", "v1.2.30"]):
+                run_process([*git, "-C", str(remote), *command], check=True)
+            environment = self.environment(root)
+            (root / "bin/git").unlink()
+            result = run_process(
+                ["sh", "-c", cached_checkout_script(f"file://{remote}")],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=root,
+                env=environment,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"file://{remote} has no tag v1.2.3.", result.stderr)
+            self.assertNotIn("unreachable", result.stderr)
+            self.assertFalse((root / "sleep.log").exists())
             self.assertEqual(list((root / "cache/baukit/checkouts").iterdir()), [])
 
     def stop_checkout(self, root, number, ready, **options):

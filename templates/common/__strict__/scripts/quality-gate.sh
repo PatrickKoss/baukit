@@ -134,13 +134,30 @@ try_baukit_clone() {
   return 1
 }
 
+# A clone exits 128 for a missing tag and for an outage, see
+# https://git-scm.com/docs/git-ls-remote#Documentation/git-ls-remote.txt---exit-code for the status 2
+baukit_tag_is_missing() {
+  tag_status=0
+  run_until_signal git ls-remote --exit-code --tags "$baukit_remote" "refs/tags/$1" >/dev/null || tag_status=$?
+  [ "$tag_status" -eq 2 ]
+}
+
+stop_at_missing_tag() {
+  if baukit_tag_is_missing "$1"; then
+    echo "quality gate: the baukit remote $baukit_remote has no tag $1. Set template_version in baukit.toml to a released version and copy scripts/quality-gate.sh of that version." >&2
+    return 1
+  fi
+}
+
 clone_baukit_tag() {
   for wait_seconds in $baukit_clone_waits; do
     try_baukit_clone "$1" "$2" && return 0
+    stop_at_missing_tag "$1" || return
     echo "quality gate: could not clone baukit $1, trying again in $wait_seconds s" >&2
     run_until_signal sleep "$wait_seconds"
   done
   try_baukit_clone "$1" "$2" && return 0
+  stop_at_missing_tag "$1" || return
   echo "quality gate: the baukit remote $baukit_remote was unreachable; could not cache $1 at $checkout_dir. This is a network failure, not a gate failure; rerun the gate." >&2
   return 1
 }
