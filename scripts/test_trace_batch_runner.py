@@ -386,6 +386,91 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
             self.assertIn("line 2: ", result.stdout)
             self.assertEqual(counts_file.read_text(encoding="utf-8").strip(), "checked 1 traces")
 
+    def _verdicts_of_changed_begin(self, changes: dict[str, tuple[str, str]], batch: str):
+        """The verdict per change of the first Begin, which is line 2 of an accepted trace."""
+        golden = (MODELS / "SyncPull/traces/erase_forces_resync.ndjson").read_text(encoding="utf-8")
+        write, begin, *rest = golden.splitlines(keepends=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            traces = Path(tmp).resolve() / "SyncPull"
+            traces.mkdir()
+            for name, (old, new) in changes.items():
+                self.assertIn(old, begin)
+                changed = "".join([write, begin.replace(old, new), *rest])
+                (traces / f"{name}.ndjson").write_text(changed, encoding="utf-8")
+            result = run_process(
+                ["sh", str(TRACE_CHECK), str(traces)],
+                capture_output=True,
+                text=True,
+                env=self._trace_check_env(
+                    self._classes_dir, TRACE_CHECK_JOBS="1", TRACE_CHECK_BATCH=batch
+                ),
+                timeout=60,
+            )
+            self.assertEqual(result.stderr, "")
+            rows = [row for row in result.stdout.splitlines() if row.startswith(("ok", "FAIL"))]
+            return {
+                Path(row.split()[1].rstrip(":")).stem: row.split(".ndjson", 1)[1] for row in rows
+            }
+
+    def test_a_wrong_begin_names_the_key_and_both_values(self) -> None:
+        changes = {
+            "unchanged": ('"hi":1', '"hi":1'),
+            "wrong_hi": ('"hi":1', '"hi":7'),
+            "without_hi": ('"hi":1', ""),
+            "wrong_resync": ('"resync":false', '"resync":true'),
+            "wrong_isolation": ('"isolation":"RC"', '"isolation":"read committed"'),
+            "without_resync": (',"resync":false', ""),
+        }
+        rejected = ": expected accepted, got rejected at line 2: "
+        for batch in ("1", "0"):
+            with self.subTest(batch=batch):
+                self.assertEqual(
+                    self._verdicts_of_changed_begin(changes, batch),
+                    {
+                        "unchanged": " (accepted)",
+                        "wrong_hi": f"{rejected}hi is 7 in the trace, the model expects 1",
+                        "without_hi": f'{rejected}missing keys {{"hi"}}',
+                        "wrong_resync": f"{rejected}resync is TRUE in the trace, "
+                        "the model expects FALSE",
+                        "wrong_isolation": f'{rejected}isolation is "read committed" in the trace, '
+                        'the model expects one of {"RC", "RR"}',
+                        "without_resync": ": expected accepted, got invalid at line 2: "
+                        'missing args keys {"resync"}',
+                    },
+                )
+
+    def test_a_schema_error_names_the_missing_state_keys_and_long_names(self) -> None:
+        golden = MODELS / "SyncPull/traces/erase_forces_resync.ndjson"
+        text = golden.read_text(encoding="utf-8")
+        long_event = "Begin" * 20
+        with tempfile.TemporaryDirectory() as tmp:
+            traces = Path(tmp) / "SyncPull"
+            traces.mkdir()
+            (traces / "state.ndjson").write_text(
+                text.replace('"state":{"counter":1}', '"state":{}', 1), encoding="utf-8"
+            )
+            (traces / "event.ndjson").write_text(
+                text.replace('"event":"Begin"', f'"event":"{long_event}"', 1), encoding="utf-8"
+            )
+            for batch in ("1", "0"):
+                with self.subTest(batch=batch):
+                    result = run_process(
+                        ["sh", str(TRACE_CHECK), str(traces)],
+                        capture_output=True,
+                        text=True,
+                        env=self._trace_check_env(
+                            self._classes_dir, TRACE_CHECK_JOBS="1", TRACE_CHECK_BATCH=batch
+                        ),
+                        timeout=60,
+                    )
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn(
+                        'got invalid at line 1: missing state keys {"counter"}\n', result.stdout
+                    )
+                    self.assertIn(
+                        f"got invalid at line 2: unknown event {long_event}\n", result.stdout
+                    )
+
     def test_no_failure_to_pass_poisoning_in_same_worker_jvm(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

@@ -17,6 +17,7 @@
 # only when a behavior matched every line, so a violation means accepted and
 # "No error has been found" means rejected. TraceProgress prints the cursor
 # each time it reaches a new line; the last value is the first unmatched line.
+# When a logged value kept a step from matching that line, the verdict names it.
 # TLC's exit status has to agree with the text, so a crash, a parse error or an
 # out-of-memory is an error and never a verdict on the trace.
 # Usage: models/trace-check.sh [trace.ndjson | traces-dir ...]
@@ -111,7 +112,7 @@ expected_verdict() {
 verdict_of() {
     status=$1
     log=$2
-    schema=$(sed -n 's/^<<"trace schema error", \([0-9][0-9]*\), .*/\1/p' "$log" | head -n 1)
+    schema=$(sed -n 's/^"trace schema error \([0-9][0-9]*\): .*/\1/p' "$log" | head -n 1)
     if [ "$status" -eq 124 ]; then
         printf 'timeout after %ss\n' "$budget"
     elif [ -n "$schema" ] && [ "$status" -eq "$assumption_false" ]; then
@@ -124,6 +125,16 @@ verdict_of() {
     else
         printf 'error\n'
     fi
+}
+
+problem_of() {
+    case $1 in
+        invalid\ at\ line\ *) kind='schema error' ;;
+        rejected\ at\ line\ *) kind=mismatch ;;
+        *) return 0 ;;
+    esac
+    problem=$(sed -n "s/^\"trace $kind ${1##* }: \\(.*\\)\"\$/: \\1/p" "$2" | tail -n 1)
+    printf '%s' "$problem" | sed 's/\\"/"/g'
 }
 
 run_tlc() {
@@ -147,9 +158,9 @@ run_tlc() {
     ) >"$log" 2>&1 &
     wait "$!" || status=$?
     ended_pid=$!
-    verdict_of "$status" "$log" >"$work/verdict"
-    problem=$(sed -n 's/^<<"trace schema error", [0-9]*, "\(.*\)">>$/: \1/p' "$log" | head -n 1)
-    printf '%s' "$problem" | sed 's/\\"/"/g' >"$work/problem"
+    verdict=$(verdict_of "$status" "$log")
+    printf '%s\n' "$verdict" >"$work/verdict"
+    problem_of "$verdict" "$log" >"$work/problem"
 }
 
 check_projected() {
@@ -525,8 +536,8 @@ ASSUMPTION_FALSE = int(sys.argv[3])
 INVARIANT_VIOLATED = int(sys.argv[4])
 plan = json.loads((scratch / "plan.json").read_text(encoding="utf-8"))
 
-SCHEMA_RE = re.compile(r'^<<"trace schema error", ([0-9]+), ')
-PROBLEM_RE = re.compile(r'^<<"trace schema error", [0-9]*, "(.*)">>$')
+SCHEMA_RE = re.compile(r'^"trace schema error ([0-9]+): (.*)"$')
+MISMATCH_RE = re.compile(r'^"trace mismatch ([0-9]+): (.*)"$')
 CURSOR_RE = re.compile(r'^<<"trace cursor", ([0-9]+)>>$')
 LINE_VERDICT_RE = re.compile(r'^(rejected|invalid) at line ([0-9]+)$')
 TAIL_LINE_RE = re.compile(r'^(rejected|invalid).*[0-9]$')
@@ -545,7 +556,8 @@ def read_status(result_path: Path) -> int:
 def verdict_of(status: int, log_path: Path) -> tuple[str, str]:
     text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
     schema = ""
-    problem = ""
+    schema_problem = ""
+    mismatches: dict[str, str] = {}
     cursor = ""
     has_incomplete = False
     has_no_error = False
@@ -553,11 +565,10 @@ def verdict_of(status: int, log_path: Path) -> tuple[str, str]:
         if not schema:
             m = SCHEMA_RE.match(row)
             if m:
-                schema = m.group(1)
-        if not problem:
-            m = PROBLEM_RE.match(row)
-            if m:
-                problem = ": " + m.group(1).replace('\\"', '"')
+                schema, schema_problem = m.groups()
+        m = MISMATCH_RE.match(row)
+        if m:
+            mismatches[m.group(1)] = m.group(2)
         if "Invariant TraceIncomplete is violated" in row:
             has_incomplete = True
         if "No error has been found" in row:
@@ -565,17 +576,20 @@ def verdict_of(status: int, log_path: Path) -> tuple[str, str]:
         m = CURSOR_RE.match(row)
         if m:
             cursor = m.group(1)
+    problem = ""
     if status == 124:
         verdict = f"timeout after {budget}s"
     elif schema and status == ASSUMPTION_FALSE:
         verdict = f"invalid at line {schema}"
+        problem = schema_problem
     elif status == INVARIANT_VIOLATED and has_incomplete:
         verdict = "accepted"
     elif status == 0 and has_no_error:
         verdict = f"rejected at line {cursor or '?'}"
+        problem = mismatches.get(cursor, "")
     else:
         verdict = "error"
-    return verdict, problem
+    return verdict, ": " + problem.replace('\\"', '"') if problem else ""
 
 
 failures = 0
