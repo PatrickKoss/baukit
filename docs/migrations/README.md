@@ -360,6 +360,13 @@ crates and packages your product uses.
     - Call `removeAll()` before the sign-out deletes the session, and plan every reminder inside
       `startRefresh().plan(...)`.
     - With a new storage key the first start removes all reminders once. Refresh them after the account opens.
+42. Optional, for a large backend whose API handlers are generic over the ports: wrap them where you register them,
+    `get(erased(list::<P>)).post(erased(create::<P>))` with `use baukit_http::erased;`. With a route macro of your own,
+    change the macro.
+    - Time `cargo test --no-run` after a changed function in the API crate, before and after. Keep the change if it
+      helps. A backend with few routes gains nothing.
+    - Answers and the OpenAPI document stay the same. The guide [names the
+      cost](../guide/backend.md#hide-the-type-of-each-handler).
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -596,6 +603,8 @@ After the bump, run the steps that release branches often miss before you start 
       and in `src/` the tests `server-profile.test.tsx`, `authenticated-layout.test.tsx` and the new
       `home-screen.test.tsx`. With Clerk or WorkOS also copy `sign-in/production.test.tsx`. If you built such a start
       yourself, delete your own entry in the secure store when you switch.
+    - The server confirms the profile again after each token renewal. Code of yours that runs on a confirmation, such as
+      a question for consent, must keep its own record that it ran for this account. Otherwise it runs at every renewal.
     - `useServerProfile` takes a third argument that says whether the sign-in was restored. It returns `profileId`
       without `profile` while only the device knows the profile. Search your code for every read of `profile`. A missing
       profile means unknown. Do not read it as "no", such as a feature that is off, and do not write it over cached
@@ -781,6 +790,8 @@ After the bump, run the steps that release branches often miss before you start 
     - `initialize()` rejects with `SessionUnconfirmedError` in this case. If your app publishes a session without a
       token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
       can take it for a session.
+    - If your app has a route gate of its own that waits for `ready`, show `SessionUnavailable` there too when
+      `sessionUnavailable` is set. Otherwise the web build stays on its loading text while the sign-in service is down.
     - The phone still opens the saved profile. Nothing changes there.
 41. Products with background loops of their own that query PostgreSQL: give each query a limit with
     `baukit_runtime::answer_limit` (feature `sqlx-postgres`). Without one, a loop whose connection the network
