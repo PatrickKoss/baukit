@@ -7,6 +7,7 @@ pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError
 {% if context.platform %}    let loader = loader.environment_collection("platform.standalone_default.features");
 {% endif %}{% if context.auth_enabled %}    let loader = loader
         .environment_collection("auth.authorized_parties")
+        .environment_collection("auth.first_party_clients")
         .environment_collection("auth.browser_session.redirect_uris")
         .environment_collection("consent.purposes")
         .environment_collection("consent.exempt_purposes")

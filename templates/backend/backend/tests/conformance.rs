@@ -27,7 +27,11 @@ use tower::ServiceExt as _;
     ports::{self, InMemoryPorts},
     telemetry::{CAPTURE_LOCK, prometheus_handle, service_info},
 };
-{% if context.auth_enabled %}use crate::support::{erasure, failing, permissions, ports::test_consent};
+{% if context.auth_enabled %}use crate::support::{
+    erasure, failing, permissions,
+    ports::test_consent,
+    sessions::{self, AUDIENCE},
+};
 {% endif %}
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::map_limit_error;
@@ -46,8 +50,7 @@ use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_services::UserService;
 {% else %}use {{ context.app_crate }}_services::ItemService;
 {% endif %}
-{% if context.auth_enabled %}pub const AUDIENCE: &str = "{{ context.app_name }}-backend";
-{% endif %}const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
+const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
 
 #[tokio::test]
 {% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
@@ -355,9 +358,7 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
         composed_router(&issuer, fixture.erasure.clone(), product).await?,
         document.clone(),
     );
-    let token = |subject: &str| -> Result<String, Box<dyn Error>> {
-        Ok(issuer.mint(&issuer.claims(subject, AUDIENCE, Duration::from_secs(60))?)?)
-    };
+    let token = |subject: &str| sessions::token(&issuer, subject);
     let item_id = create_item(&api, &token("alice")?, "alice-private-item").await?;
     let target = baukit_test::SecurityTarget::router(api);
     let fixtures = baukit_test::OperationFixtures::new()
@@ -410,11 +411,13 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
         &document,
         &target,
         &fixtures,
-        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE){% if context.platform %}.public(
-            "post",
-            PLATFORM_INBOUND_PATH,
-            "the hub signs the body; the permission table proves that no user token opens it",
-        ){% endif %},
+        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE){% if context.platform %}
+            .claim("azp", sessions::OWN_CLIENT)
+            .public(
+                "post",
+                PLATFORM_INBOUND_PATH,
+                "the hub signs the body; the permission table proves that no user token opens it",
+            ){% else %}.claim("azp", sessions::OWN_CLIENT){% endif %},
     )
     .await;
     assert!(!negative.probed.is_empty(), "{negative}");
@@ -446,7 +449,7 @@ pub async fn composed_router(
     AUDIENCE.clone_into(&mut config.product.auth.audience);
     config.http.cors_allowed_origins = vec!["http://localhost:5173".to_owned()];
     let verifier = Arc::new(baukit_auth::ProviderVerifier::from(
-        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
+        sessions::verifier(issuer).await?,
     ));
     let items = ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
     let pool = sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;

@@ -1,7 +1,8 @@
-use baukit_auth::IdentityVerifier;
 {% if context.mcp %}use baukit_auth::client_auth::ClientAuth;
+use baukit_auth::{IdentityVerifier, access::Caller};
 use baukit_config::{BaukitConfig, ConfigLoader, Environment, LiveSecret, Secret};
-{% else %}use baukit_config::{BaukitConfig, ConfigLoader, Environment};
+{% else %}use baukit_auth::{IdentityVerifier, access::Caller};
+use baukit_config::{BaukitConfig, ConfigLoader, Environment};
 {% endif %}
 use std::{error::Error, time::Duration};
 
@@ -176,6 +177,32 @@ async fn oidc_authorized_parties_restrict_rest_sessions_only_when_configured()
 {% if not context.auth_clerk %}    assert!(defaults.authorized_parties.is_empty());
 {% else %}    assert!(!defaults.authorized_parties.is_empty());
 {% endif %}    Ok(())
+}
+
+#[tokio::test]
+async fn oidc_sessions_come_from_the_products_own_clients() -> Result<(), Box<dyn Error>> {
+    let server = baukit_test::MockOidcServer::start().await?;
+    let mut config = {{ context.app_crate }}_bin::AuthConfig {
+        provider: AuthProvider::Oidc,
+        issuer: server.issuer().to_owned(),
+        audience: "api".to_owned(),
+        first_party_clients: vec!["product-mobile".to_owned()],
+        ..Default::default()
+    };
+    config.browser_session.enabled = true;
+    "product-web".clone_into(&mut config.browser_session.client_id);
+    let verifier = auth_verifier(&config, STARTUP_BUDGET).await?;
+    for (azp, session) in [
+        ("product-mobile", true),
+        ("product-web", true),
+        ("foreign-client", false),
+    ] {
+        let claims = server.claims("user_123", "api", Duration::from_secs(300))?;
+        let token = server.mint(&claims.claim("azp", azp))?;
+        let caller = Caller::from_principal(&verifier.verify(&token).await?);
+        assert_eq!(caller.is_session(), session, "azp {azp}");
+    }
+    Ok(())
 }
 
 #[tokio::test]

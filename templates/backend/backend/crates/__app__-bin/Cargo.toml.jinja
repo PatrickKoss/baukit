@@ -38,10 +38,10 @@ baukit-trace = { workspace = true, optional = true }
 {{ context.app_crate }}-services.workspace = true
 {% if context.auth_enabled or context.worker %}baukit-jobs.workspace = true
 {% endif %}{% if context.worker %}{{ context.app_crate }}-worker.workspace = true
-serde_json.workspace = true
 {% endif %}sqlx.workspace = true
 serde.workspace = true
-tokio.workspace = true
+{% if context.auth_enabled or context.worker %}serde_json.workspace = true
+{% endif %}tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
 
