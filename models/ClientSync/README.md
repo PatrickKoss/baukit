@@ -85,6 +85,22 @@ the answer to a push was lost" passes for both and fails when neither does it.
   a swap that commits. One that fails is a `Rollback`.
 - One row. Push order between rows is checked by the conformance cases.
 
+## What `pending` means for a product's own recorder
+
+`pending` is the content of `outbox` after the event: every edit whose answer the device has not settled yet.
+An edit leaves it with `Settle` or when a later edit replaces it, never with `ApplyPage`. The model has no dirty
+mark. A device may store the answer of a push, clear the mark while it applies a page, and settle the answer
+afterwards. Its `pending` is then the dirty edits plus the edits of the stored answer, without the ones a later
+edit replaced. Three conditions belong to that:
+
+- The answer is stored before the page clears the mark, and a restart settles it. If the page clears the mark
+  while no answer is stored, the edit can be lost, which breaks `NoLostEdit`.
+- Until the settle, a page merges with the rule for a pending edit, so only a newer row wins.
+- The recorder reads the stored answer back from the device's storage. A recorder that takes the edits from the
+  arguments of the settle call logs them even when the device dropped the answer.
+
+To check the recorder, let the page's write drop the stored answer. The trace of that run has to be rejected.
+
 ## Trace validation
 
 `traceSyncConformance` wraps a conformance adapter and writes one trace per conformance case.
