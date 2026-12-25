@@ -9,6 +9,7 @@ image=mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5
 # only stops a runaway, so each worker gets more than twice that.
 pids_base=256
 pids_per_worker=512
+cpus_per_worker=2
 # For a run whose worker count this script cannot tell.
 assumed_workers=8
 
@@ -59,7 +60,8 @@ worker_count() {
 
 arguments=$#
 workers=$(worker_count "$@")
-pids_limit=$((pids_base + pids_per_worker * ${workers:-$assumed_workers}))
+workers=${workers:-$assumed_workers}
+pids_limit=$((pids_base + pids_per_worker * workers))
 user="$(id -u):$(id -g)"
 daemon=$(docker info --format '{% raw %}{{.NCPU}} {{json .SecurityOptions}}{% endraw %}')
 # Rootless Docker maps root in the container to the user who runs it; another user there could not
@@ -67,7 +69,7 @@ daemon=$(docker info --format '{% raw %}{{.NCPU}} {{json .SecurityOptions}}{% en
 case "$daemon" in
   *rootless*) user=0:0 ;;
 esac
-cpus=${workers:-2}
+cpus=$((cpus_per_worker * workers))
 daemon_cpus=${daemon%% *}
 # Docker refuses to start a container with more CPUs than its host has.
 if [ "$cpus" -gt "$daemon_cpus" ]; then
