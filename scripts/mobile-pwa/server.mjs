@@ -11,6 +11,8 @@ export const PAGE_WITHOUT_APP = '/without-the-app';
 export const FREEZE_PATH = '/freeze';
 /** A service worker with the caching rules of the export. The generated app registers none. */
 export const WORKER_PATH = '/sw.js';
+/** The page that the worker stores while it installs. */
+export const START_PAGE = '/index.html';
 
 const ACCOUNTS = [FIRST, SECOND];
 const OPERATION_ID = '4f0c7d5e-3f58-4a51-9d1b-6a4d2f7c8e90';

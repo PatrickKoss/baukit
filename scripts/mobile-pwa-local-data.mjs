@@ -7,6 +7,7 @@ import { addressWithCode } from './mobile-pwa/address-with-code.mjs';
 import { localData } from './mobile-pwa/local-data.mjs';
 import { STEP_TIMEOUT_MS } from './mobile-pwa/pages.mjs';
 import { AppServer } from './mobile-pwa/server.mjs';
+import { slowFirstVisit } from './mobile-pwa/slow-first-visit.mjs';
 import {
   erasureBehindAnotherEnd,
   erasureOfUnselectedProfile,
@@ -29,6 +30,7 @@ const CASES = {
   'erasure-behind-another-end': erasureBehindAnotherEnd,
   'erasure-of-unselected-profile': erasureOfUnselectedProfile,
   'address-with-code': addressWithCode,
+  'slow-first-visit': slowFirstVisit,
 };
 
 const { values, positionals } = parseArgs({

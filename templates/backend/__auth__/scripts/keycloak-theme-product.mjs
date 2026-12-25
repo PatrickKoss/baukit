@@ -6,6 +6,8 @@ const PLAYWRIGHT_PACKAGE = '@playwright/test';
 const PLAYWRIGHT_DIRECTORIES = ['web', 'mobile', 'e2e', '.'];
 const OVERLAY_THEME_DIRECTORY = 'keycloak/themes/baukit-accessible-test';
 const PASSWORD_FIELDS = ['password', 'password-confirm'];
+const FORMAL_GERMAN = /(?<!\p{L})(?:Sie|Ihnen|Ihr(?:e[mnrs]?)?)(?!\p{L})/u;
+const TEXTS_ONLY_TEMPLATES_NAME = ['languages'];
 
 /** The path of the product's own Playwright, whichever app installs it. */
 export function playwrightEntry(root) {
@@ -78,4 +80,18 @@ export function requiredFieldProblems(expected, controls) {
     }
   }
   return problems;
+}
+
+/** The German texts that address the person with "Sie", each as `key=text`. */
+export function formalGermanTexts(texts) {
+  return Object.entries(texts)
+    .filter(([, text]) => FORMAL_GERMAN.test(text))
+    .map(([key, text]) => `${key}=${text}`);
+}
+
+/** The keys our theme sets although Keycloak neither has the text nor asks for it. */
+export function unknownTextKeys(ours, keycloaks) {
+  return Object.keys(ours).filter(
+    (key) => !(key in keycloaks) && !TEXTS_ONLY_TEMPLATES_NAME.includes(key),
+  );
 }

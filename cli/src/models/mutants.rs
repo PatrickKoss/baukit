@@ -1,7 +1,11 @@
 //! `baukit models verify --mutants`: plant each declared bug in a copy of the repository and
 //! require that the model rejects the traces the paired test then writes.
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, ExitStatus},
+};
 
 use anyhow::{Context, Result, bail};
 
@@ -65,6 +69,10 @@ pub(super) fn run<F: Fetch>(
             Verdict::NoTrace => report.fail(format!(
                 "ERROR  {shown}: the paired test wrote no trace; a mutant has to compile and reach the protocol"
             )),
+            Verdict::NoTraceWithoutMutant(status) => report.fail(format!(
+                "ERROR  {shown}: the paired test writes no trace without the mutant either; `{}` ended with {status}. Its output above has the reason, for example packages that are not installed",
+                test.shown()
+            )),
         }
     }
     count(&format!("checked {} model mutants", mutated.len()))?;
@@ -76,6 +84,7 @@ enum Verdict {
     Rejected,
     Accepted,
     NoTrace,
+    NoTraceWithoutMutant(ExitStatus),
 }
 
 fn judge(
@@ -103,7 +112,13 @@ fn judge(
     run_test(tree, test, &traces)?;
     fs::write(&file, original).with_context(|| format!("restore {}", file.display()))?;
     if split_runs(workspace, test, &traces, &parts)?.lines == 0 {
-        return Ok(Verdict::NoTrace);
+        let traces = scratch.path().join("traces-without-mutant");
+        let parts = scratch.path().join("parts-without-mutant");
+        let status = run_test(tree, test, &traces)?;
+        return Ok(match split_runs(workspace, test, &traces, &parts)?.lines {
+            0 => Verdict::NoTraceWithoutMutant(status),
+            _ => Verdict::NoTrace,
+        });
     }
     let check = run_trace_script(workspace, &[parts.join(&test.model)])?;
     if !check.failed {

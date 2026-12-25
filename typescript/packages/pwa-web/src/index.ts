@@ -20,4 +20,10 @@ export {
   type FetchListenerOptions,
   type FetchListenerPorts,
 } from './fetch-handler.js';
+export {
+  createLoadedFilesListener,
+  type LoadedFilesEvent,
+  type LoadedFilesListenerOptions,
+} from './loaded-files-listener.js';
+export { reportLoadedFiles } from './report-loaded-files.js';
 export { type FetchLikeResponse } from './response-storage.js';

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Self
 
 from process_runner import run_process, start_process
 
@@ -356,6 +358,20 @@ class MutationRun(unittest.TestCase):
         identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
         for command in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-qm", "a"]):
             run_process(["git", *command], cwd=self.root, check=True)
+
+    def copy(self, name: str) -> Self:
+        """The same run on a copy of the repository, with a state and a cache of its own."""
+        directory = self.root.parent / name
+        run = copy.copy(self)
+        run.root, run.state = directory / "repository", directory / "state"
+        shutil.copytree(self.root, run.root)
+        shutil.copytree(self.state, run.state)
+        run.environment = {
+            **self.environment,
+            "FAKE_STATE": str(run.state),
+            "XDG_CACHE_HOME": str(directory / "cache"),
+        }
+        return run
 
     def write(self, name: str, text: str) -> None:
         path = self.root / name

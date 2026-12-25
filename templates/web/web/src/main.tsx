@@ -1,5 +1,6 @@
 import { createApiFetch } from '@baukit/api-runtime';
-import { createRoot, type Root } from 'react-dom/client';
+{% if context.pwa %}import { reportLoadedFiles } from '@baukit/pwa-web';
+{% endif %}import { createRoot, type Root } from 'react-dom/client';
 
 import { RuntimeConfigFailure } from './app-status';
 import { loadRuntimeConfig, setRuntimeConfig } from './runtime-config';
@@ -28,3 +29,5 @@ async function start(root: Root): Promise<void> {
 
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
+{% if context.pwa %}reportLoadedFiles();
+{% endif %}

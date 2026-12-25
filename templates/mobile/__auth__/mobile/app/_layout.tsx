@@ -3,7 +3,8 @@ import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
 import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
-import { installNativeErrorHandlers } from '@baukit/telemetry-native';
+{% if context.pwa and not context.web %}import { reportLoadedFiles } from '@baukit/pwa-web';
+{% endif %}import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
@@ -22,7 +23,8 @@ import { useTheme } from '../src/theme';
 const groupOptions = { headerShown: false };
 
 installNativeErrorHandlers(telemetry);
-
+{% if context.pwa and not context.web %}reportLoadedFiles();
+{% endif %}
 export default function RootLayout(): ReactElement {
   return (
     <AuthProvider>

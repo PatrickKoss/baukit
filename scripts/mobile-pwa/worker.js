@@ -10,19 +10,25 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
+const options = {
+  appOrigin: self.location.origin,
+  navigationFallback: START_PAGE,
+  navigationTimeoutFallback: START_PAGE,
+  ports: {
+    fetch: (request, init) => fetch(request, init),
+    matchCache: (request) => caches.match(request),
+    putCache: async (_strategy, request, response) =>
+      (await caches.open(CACHE)).put(request, response),
+    isCacheable: (response) => response.ok,
+    cloneResponse: (response) => response.clone(),
+  },
+};
+self.addEventListener('fetch', BaukitPwa.createFetchListener(options));
 self.addEventListener(
-  'fetch',
-  BaukitPwa.createFetchListener({
-    appOrigin: self.location.origin,
-    navigationFallback: START_PAGE,
-    navigationTimeoutFallback: START_PAGE,
-    ports: {
-      fetch: (request, init) => fetch(request, init),
-      matchCache: (request) => caches.match(request),
-      putCache: async (_strategy, request, response) =>
-        (await caches.open(CACHE)).put(request, response),
-      isCacheable: (response) => response.ok,
-      cloneResponse: (response) => response.clone(),
-    },
+  'message',
+  BaukitPwa.createLoadedFilesListener({
+    ...options,
+    newRequest: (address) => new Request(address),
+    claimPages: () => self.clients.claim(),
   }),
 );

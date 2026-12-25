@@ -264,33 +264,33 @@ shell-lint fast - always -
 metric-names fast - always -
 {% if context.web %}spec-purposes fast - always -
 {% endif %}{% if context.backend %}rust-clippy backend - always -
-rust-msrv backend rust-clippy selected -
-rust-tests backend rust-msrv selected -
-rust-doctests backend rust-tests selected -
-deploy-config backend rust-doctests selected -
-model-traces backend deploy-config{% if context.web %},web-install{% endif %}{% if context.mobile %},mobile-install{% endif %} selected models
+rust-msrv backend - selected -
+rust-tests backend - selected -
+rust-doctests backend - selected -
+deploy-config backend - selected -
+model-traces backend {% if context.web and context.mobile %}web-install,mobile-install{% elif context.web %}web-install{% elif context.mobile %}mobile-install{% else %}-{% endif %} selected models
 fuzz fuzz - selected -
 images images - always -
 {% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
-web-lint web web-build always -
-web-unit web web-lint selected web-e2e
-{% if not context.backend %}model-traces web web-unit{% if context.mobile %},mobile-install{% endif %} selected models
+web-lint web web-install always -
+web-unit web web-install selected web-e2e
+{% if not context.backend %}model-traces web web-install{% if context.mobile %},mobile-install{% endif %} selected models
 {% endif %}web-service-worker web web-build selected -
 {% if context.auth_enabled and not context.auth_oidc %}web-bundle web web-build selected -
 {% endif %}playwright web web-build selected web-e2e,playwright
 webkit-repeats web playwright selected web-e2e,playwright
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
-mobile-lint mobile mobile-typecheck always -
+mobile-lint mobile mobile-install always -
 maestro-lint mobile mobile-install selected -
-native-lint mobile mobile-lint selected -
-expo-doctor mobile mobile-lint selected -
-mobile-unit mobile expo-doctor selected -
-{% if not context.backend and not context.web %}model-traces mobile mobile-unit selected models
-{% endif %}{% if not context.web %}mobile-service-worker mobile mobile-unit selected -
-{% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-unit selected -
-{% endif %}ios-check mobile mobile-unit selected -
+native-lint mobile mobile-install selected -
+expo-doctor mobile mobile-install selected -
+mobile-unit mobile mobile-install selected -
+{% if not context.backend and not context.web %}model-traces mobile mobile-install selected models
+{% endif %}{% if not context.web %}mobile-service-worker mobile mobile-install selected -
+{% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-install selected -
+{% endif %}ios-check mobile mobile-install selected -
 android-build mobile mobile-install{% if context.backend %},openapi{% endif %} selected -
 android-boot mobile android-build selected android-e2e
 android-e2e mobile android-boot selected -
@@ -300,7 +300,7 @@ android-e2e mobile android-boot selected -
   echo "ts-duplicates lint-audit {{ "web-install" if context.web else "mobile-install" }} always -"
   echo "lint-audit lint-audit {{ "web-install,mobile-install" if context.web and context.mobile else ("web-install" if context.web else "mobile-install") }}${lint_audit_after:+,$lint_audit_after} always -"
 {% endif %}  if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
-    echo "full-stack-e2e stack - selected -"
+    echo "full-stack-e2e stack {{ "web-install" if context.web else "-" }} selected -"
   fi
 {% if context.backend %}  if [ -n "$(kani_crates)" ]; then
     echo "kani kani - always -"
@@ -333,6 +333,7 @@ step_scripts_tests() {
     scripts/gate_remote.test.py \
     scripts/gate_timing.test.py \
     scripts/gate_counts.test.py \
+    scripts/stack_ports.test.py \
     scripts/step_count.test.py \
     scripts/test-inventory.test.py
 {% if context.backend %}  set -- "$@" scripts/mutants.test.py \
@@ -422,8 +423,21 @@ verify_models() {
 step_model_traces() { verify_models; }
 
 # model-mutants is not in --list-steps: the nightly workflow runs it.
-step_model_mutants() { verify_models --mutants; }
-
+step_model_mutants() {
+{% if context.web %}  if paired_test_names web; then
+    BAUKIT_PLAYWRIGHT_IMAGE=1 sh scripts/quality-gate.sh --step web-install
+  fi
+{% endif %}{% if context.mobile %}  if paired_test_names mobile; then
+    sh scripts/quality-gate.sh --step mobile-install
+  fi
+{% endif %}  verify_models --mutants
+}
+{% if context.web or context.mobile %}
+paired_test_names() {
+  [ -f models/verify.toml ] \
+    && grep -Eq "^[^#]*[^#[:alnum:]_-]$1([^[:alnum:]_-]|\$)" models/verify.toml
+}
+{% endif %}
 step_models_inductive() {
   counted sh scripts/models-inductive.sh
 }
@@ -499,7 +513,11 @@ step_full_stack_e2e() {
     echo "quality gate: full_stack_e2e requires scripts/full-stack-e2e.sh" >&2
     exit 2
   }
+  use_playwright_report full-stack-e2e
   counted sh scripts/full-stack-e2e.sh
+  if [ -f "$playwright_report" ] && [ ! -s "$counts_file" ]; then
+    count playwright "$playwright_report"
+  fi
 }
 {% if context.backend %}
 step_rust_fmt() {

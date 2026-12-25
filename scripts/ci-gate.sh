@@ -39,7 +39,7 @@ observability-tests fast - always -
 observability-rules fast - always -
 platform-validate platform-validate - always -
 kyverno-policies kyverno - selected -
-policy-smt kyverno kyverno-policies selected -
+policy-smt kyverno - selected -
 runbook-queries runbooks - selected -
 platform-images images - selected -
 openapi-breaking fast - selected -
@@ -47,17 +47,17 @@ media-grants fast - always -
 scripts-tests fast ts-install always -
 scripts-slow-tests scripts-slow - always -
 rust-clippy rust - always -
-rust-tests rust rust-clippy selected -
-rust-check rust rust-tests selected -
-suite-features rust rust-check selected -
-rust-msrv rust suite-features selected -
-examples-test rust rust-msrv selected -
+rust-tests rust - selected -
+rust-check rust - selected -
+suite-features rust - selected -
+rust-msrv rust - selected -
+examples-test rust - selected -
 fixture-cli cli - selected fixtures
 cli-clippy cli - always -
-cli-tests cli cli-clippy selected -
-cli-policy-tests cli cli-tests selected -
-cli-check cli cli-tests selected -
-baukit-check cli cli-clippy always -
+cli-tests cli - selected -
+cli-policy-tests cli - selected -
+cli-check cli - selected -
+baukit-check cli - always -
 template-duplicates cli ts-install,fixture-cli selected -
 ts-install ts - always -
 fixture-ts-packages ts ts-install selected fixtures,native-android
@@ -65,18 +65,18 @@ ts-unused ts ts-install selected -
 ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
-ts-browser ts package-dependencies selected -
+ts-browser ts ts-check selected -
 keycloak-browser keycloak-browser ts-check,fixture-cli selected fixtures
 fixture-1 fixtures-1 fixture-ts-packages,fixture-cli selected fixtures
 fixture-2 fixtures-2 fixture-ts-packages,fixture-cli selected fixtures
 fixture-3 fixtures-3 fixture-ts-packages,fixture-cli selected fixtures
-affected-fixture fixtures-2 fixture-2 selected fixtures
+affected-fixture fixtures-2 fixture-cli selected fixtures
 native-android android fixture-ts-packages selected -
-expo-device android native-android,ts-check selected -
+expo-device android ts-check selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
-models-inductive models models selected -
+models-inductive models - selected -
 model-traces model-traces fixture-cli selected -
 kani kani - selected -
 verus verus - selected -
@@ -660,7 +660,7 @@ step_template_duplicates() {
 }
 step_package_dependencies() { counted python3 scripts/check-package-dependencies.py; }
 step_ts_browser() {
-  counted scripts/ts-browser.sh --log-dir "$gate_log_dir" data-contracts-dexie navigation csp
+  counted scripts/ts-browser.sh --log-dir "$gate_log_dir" data-contracts-dexie navigation csp pwa-web
 }
 
 step_keycloak_browser() {

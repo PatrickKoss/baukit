@@ -17,6 +17,11 @@ export interface NativeOidcConfig {
   readonly scopes?: readonly string[];
   /** Adds `offline_access` to the requested scopes. Defaults to false. */
   readonly offlineAccess?: boolean;
+  /**
+   * The language the app shows, for example `() => i18n.resolvedLanguage`, sent as `ui_locales`. Read at
+   * every sign-in. A value that is no language tag and an error of the function send nothing.
+   */
+  readonly locale?: () => string | undefined;
   /** Defaults to `redirectUri`. */
   readonly postLogoutRedirectUri?: string;
   /** Defaults to 30 seconds. */
@@ -84,6 +89,8 @@ export interface AuthorizationRequest {
   readonly audience?: string;
   readonly resource?: string;
   readonly prompt?: 'login' | 'create';
+  /** Language tags separated by spaces, for the parameter `ui_locales`. */
+  readonly uiLocales?: string;
   /** Segments a decorating browser flow puts in front of its random state. Other flows ignore them. */
   readonly stateDecoration?: readonly string[];
 }

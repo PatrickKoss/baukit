@@ -1,6 +1,7 @@
 {% if context.auth_oidc %}import { BrowserSessionClient } from '@baukit/auth-web';
 
 import { apiBaseUrl } from './api-base-url';
+import { catalogLanguage } from './localization/language';
 import { PRODUCT_NAME } from './product';
 import { runtimeConfig } from './runtime-config';
 import type { SignInPort } from './sign-in/port';
@@ -20,6 +21,7 @@ export const authClient: SignInPort = createSignInPort(
       ...(config.oidcAudience === undefined ? {} : { audience: config.oidcAudience }),
       ...(config.oidcResource === undefined ? {} : { resource: config.oidcResource }),
       offlineAccess: config.oidcOfflineAccess ?? true,
+      locale: () => catalogLanguage(),
       storageKeyPrefix: `${PRODUCT_NAME}:oidc`,
     }),
 );

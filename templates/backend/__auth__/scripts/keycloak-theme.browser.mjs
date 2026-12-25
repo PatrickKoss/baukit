@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 import {
+  formalGermanTexts,
   playwrightEntry,
   redirectAddress,
   requiredFieldProblems,
   requiredRegistrationFields,
   requireOverlayTheme,
+  unknownTextKeys,
 } from './keycloak-theme-product.mjs';
 import {
   adminRequest,
@@ -14,6 +16,7 @@ import {
   baseUrl,
   clientId,
   createBrowserFlow,
+  loginThemeTexts,
   realm,
   realmName,
   requiredEnvironment,
@@ -32,6 +35,7 @@ const testUsername = requiredEnvironment('KEYCLOAK_TEST_USERNAME');
 const testPassword = requiredEnvironment('KEYCLOAK_TEST_PASSWORD');
 const PHONE = { width: 360, height: 740 };
 const TRY_ANOTHER_WAY_GAP = 16;
+const OLDER_KEYCLOAK = '26.7.5';
 const CHROMIUM_LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
   '--disable-gpu',
@@ -58,7 +62,7 @@ function authorizationUrl(registration = false, locale = null) {
   url.searchParams.set('code_challenge', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('prompt', 'login');
-  if (locale) url.searchParams.set('kc_locale', locale);
+  if (locale) url.searchParams.set('ui_locales', locale);
   return url.href;
 }
 
@@ -370,6 +374,33 @@ async function testChildOverlay(page) {
   console.log('PASS child overlay with internationalization');
 }
 
+async function testGermanTexts(page) {
+  await updateRealm({
+    loginTheme: 'baukit-accessible',
+    internationalizationEnabled: true,
+    supportedLocales: ['en', 'de'],
+    defaultLocale: 'en',
+  });
+  const ours = await loginThemeTexts('baukit-accessible', 'de');
+  const keycloaks = await loginThemeTexts('keycloak.v2', 'de');
+  assert.notDeepEqual(formalGermanTexts(keycloaks), []);
+  assert.deepEqual(formalGermanTexts(ours), []);
+  if (process.env.KEYCLOAK_VERSION !== OLDER_KEYCLOAK) {
+    assert.deepEqual(unknownTextKeys(ours, keycloaks), []);
+  }
+
+  for (const [locale, heading, menu] of [
+    ['de', 'Bei deinem Konto anmelden', 'Sprachen'],
+    ['en', 'Sign in to your account', 'Languages'],
+  ]) {
+    await page.context().clearCookies();
+    await page.goto(authorizationUrl(false, locale));
+    await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+    await page.getByRole('combobox', { name: menu, exact: true }).waitFor();
+  }
+  console.log('PASS informal German texts and the name of the language menu');
+}
+
 async function assertPinnedDarkAppearance(page) {
   await page.waitForLoadState('load');
   assert.deepEqual(
@@ -438,6 +469,7 @@ try {
     (page) => testTryAnotherWay(page, originalRealm.browserFlow),
     testAppearanceState,
     testChildOverlay,
+    testGermanTexts,
   ]) {
     const page = await browser.newPage();
     try {

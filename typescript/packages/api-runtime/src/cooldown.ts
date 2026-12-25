@@ -100,9 +100,15 @@ export class OriginCooldown {
   /** Returns the time the origin, or `route` on it, unblocks, or null when calls may proceed. */
   blockedUntil(origin: string, route?: string): number | null {
     this.#trackConnectivity();
-    const state = this.#origins.get(origin);
+    const networkRetryAt = this.#origins.get(origin)?.networkRetryAt ?? 0;
+    const retryAt = Math.max(networkRetryAt, this.retryAfterUntil(origin, route) ?? 0);
+    return this.#now() < retryAt ? retryAt : null;
+  }
+
+  /** Like {@link OriginCooldown.blockedUntil}, but ignores a hold from network failures. */
+  retryAfterUntil(origin: string, route?: string): number | null {
     const routeRetryAt = route === undefined ? 0 : this.#routeRetryAt(routeKey(origin, route));
-    const retryAt = Math.max(state?.retryAt ?? 0, state?.networkRetryAt ?? 0, routeRetryAt);
+    const retryAt = Math.max(this.#origins.get(origin)?.retryAt ?? 0, routeRetryAt);
     return this.#now() < retryAt ? retryAt : null;
   }
 
@@ -122,12 +128,13 @@ export class OriginCooldown {
   }
 
   /**
-   * Drops every network failure count and cooldown; `Retry-After` holds stay. The cooldown calls it
-   * itself once it sees the browser back online; call it from your own `online` handler to react
-   * before the next request.
+   * Drops the network failure count and cooldown of `origin`, or of every origin without one;
+   * `Retry-After` holds stay. The cooldown calls it itself once it sees the browser back online; call
+   * it from your own `online` handler to react before the next request.
    */
-  reconnected(): void {
-    for (const state of this.#origins.values()) {
+  reconnected(origin?: string): void {
+    for (const [key, state] of this.#origins) {
+      if (origin !== undefined && key !== origin) continue;
       state.consecutiveNetworkFailures = 0;
       state.networkOpenings = 0;
       state.networkRetryAt = 0;

@@ -391,7 +391,8 @@ transaction, also when it already has the revision of that row.
 `setAttention` from the engine. It applies the contract's ranking: an actionable rejection
 outranks a transport failure, and unsent work outranks a bare error. `deriveInitialSyncState`
 maps a snapshot to `unknown`, `syncing`, `offline-cached`, `sync-error-cached` or `settled`, so a
-cold start does not flash an empty screen. After each pull call
+cold start does not flash an empty screen. After a failed first pull it stays at one of the cached
+states while the engine retries, so show your start page only for `unknown` and `syncing`. After each pull call
 `setRefusedRows(await countRefusedRows(store.refusedRows))`. The run still succeeds. `refusedRowTexts` from
 `@baukit/sync-client/messages` picks the text to show, in English, German and Spanish: "Some entries need an
 update" when a newer app can read at least one of the rows, otherwise "Some entries can't be shown yet",

@@ -274,6 +274,22 @@ issuer is normalized and resolved only through `/.well-known/openid-configuratio
 `storageKeyPrefix` when more than one client for the same issuer and client ID shares an origin.
 `offlineAccess` (default `false`) adds `offline_access`; `openid` is always included.
 
+### Language of the sign-in page
+
+`locale` is a function that returns the language the app shows, such as `de` or `de-AT`. `BrowserSessionClient` and
+`OidcClient` call it at each sign-in and send the answer as
+[`ui_locales`](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest). Separate several languages with
+spaces, the preferred one first. When the function throws or returns anything but language tags, the sign-in opens
+without the parameter.
+
+```ts
+new BrowserSessionClient({ ...config, locale: () => currentLanguage() });
+```
+
+Keycloak follows it when the realm has `internationalizationEnabled` and lists the language in `supportedLocales`. It
+skips a language it does not have. `ClerkWebClient` and `WorkOsWebClient` have no such option: neither provider
+documents a parameter for the language of its hosted page.
+
 ## Boundaries
 
 The package handles the browser side of the OIDC authorization-code flow. It renders no UI,

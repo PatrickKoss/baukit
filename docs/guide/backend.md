@@ -215,7 +215,7 @@ Follow the items resource. Each step names the template file to copy from.
 2. Port. Add a repository trait to `notes-ports/src/lib.rs`. Every method that reads or writes
    tenant data takes `owner_id`, like `ItemRepository::get(owner_id, id)`. Methods return
    `impl Future<Output = ..> + Send`, and adapters implement them with `async fn`.
-3. Migration. Add `backend/migrations/NNNN_<name>.sql`. Migrations are forward only.
+3. Migration. Add `backend/migrations/NNNN_<name>.sql`. Migrations are forward only. [Undo a release with migrations](../runbooks/app/undo-release-with-migrations.md) says how to go back.
 4. Adapter. Implement the trait in `notes-postgres`. Put the owner in the `WHERE` clause:
 
    ```sql

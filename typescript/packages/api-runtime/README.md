@@ -186,6 +186,8 @@ The backend `message` is public, safe fallback text. Localized clients should re
 
 The sign-in packages throw the `OidcError` of `@baukit/api-runtime/oidc-error`. Import it from `@baukit/auth-web` or `@baukit/auth-native`, which export the same class. `retryable` says that another try can succeed without a new sign-in, so keep the account.
 
+`uiLocales(locale)` of `@baukit/api-runtime/ui-locales` turns the `locale` function of the sign-in packages into the value of `ui_locales`. It returns `undefined` when the function throws or returns anything but language tags. You need it only in a sign-in client of your own.
+
 ## Retry semantics
 
 Retries use exponential backoff with full jitter, capped by `maxDelayMs`. The same request ID is retained across attempts.
@@ -241,6 +243,20 @@ createApiFetch({
   now: Date.now,
 });
 ```
+
+A person who presses "Try again" expects a request. Pass `passNetworkHold: true` for that one call, as an
+option of the fetch or of a generated client:
+
+```ts
+await client.GET('/items', { passNetworkHold: true });
+```
+
+The request goes out although network failures hold the origin. Any response to it ends that hold for every
+call. When it fails, the hold neither grows nor ends. A hold from `Retry-After` still rejects without a
+request, because the server asked for that wait. Show its `retryAt` next to the button, for example "Try again
+at 14:05". Do not set the option for a call that a timer or a loop makes, or the hold protects nothing. If a
+wrapper or an `openapi-fetch` middleware builds a new `Request`, hand the option on in the `init`, because a new
+`Request` does not carry it.
 
 Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Retry-After` dates.
 

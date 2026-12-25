@@ -172,7 +172,7 @@ ts-browser-deps: ts-install
 
 ts-browser-test: ts-install
 	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS_PATH)" corepack pnpm --dir $(TS_DIR) --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
-	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS_PATH)" scripts/ts-browser.sh data-contracts-dexie navigation csp
+	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS_PATH)" scripts/ts-browser.sh data-contracts-dexie navigation csp pwa-web
 
 ts-check: ts-install
 	corepack pnpm --dir $(TS_DIR) run check

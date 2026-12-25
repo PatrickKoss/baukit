@@ -1,3 +1,5 @@
+import { uiLocales } from '@baukit/api-runtime/ui-locales';
+
 import type { OidcClientConfig, PkceAuthorizationRequest } from './oidc-client.js';
 
 /** Removes trailing issuer slashes while rejecting query strings and fragments. */
@@ -17,7 +19,7 @@ export function normalizeIssuer(issuer: string): string {
 export function buildAuthorizationUrl(
   config: Pick<
     OidcClientConfig,
-    'clientId' | 'redirectUri' | 'scopes' | 'offlineAccess' | 'audience' | 'resource'
+    'clientId' | 'redirectUri' | 'scopes' | 'offlineAccess' | 'audience' | 'resource' | 'locale'
   >,
   authorizationEndpoint: string,
   pkce: PkceAuthorizationRequest,
@@ -38,6 +40,8 @@ export function buildAuthorizationUrl(
   if (config.resource !== undefined)
     endpoint.searchParams.set('resource', requiredText(config.resource, 'OIDC resource'));
   if (prompt !== undefined) endpoint.searchParams.set('prompt', prompt);
+  const languages = uiLocales(config.locale);
+  if (languages !== undefined) endpoint.searchParams.set('ui_locales', languages);
   return endpoint;
 }
 

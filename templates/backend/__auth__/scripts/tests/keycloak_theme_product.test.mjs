@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import {
+  formalGermanTexts,
   playwrightEntry,
   redirectAddress,
   requiredFieldProblems,
   requiredRegistrationFields,
   requireOverlayTheme,
+  unknownTextKeys,
 } from '../keycloak-theme-product.mjs';
 
 async function productWith(context, files) {
@@ -127,4 +129,38 @@ test('a missing field and a field required without reason are problems', () => {
     'email: the form has no such field',
     'nickname: the form requires it, the user profile does not',
   ]);
+});
+
+test('each form of the formal German address is found', () => {
+  const formal = {
+    start: 'Sie sind abgemeldet.',
+    middle: 'Bitte geben Sie ein Passwort ein.',
+    possessive: 'Bei Ihrem Konto anmelden',
+    dative: 'Wir senden Ihnen eine E-Mail.',
+    quoted: '»Ihr« Konto',
+  };
+  const others = {
+    informal: 'Bei deinem Konto anmelden',
+    plural: 'Drucke sie aus und bewahre ihre Kopie auf.',
+    partOfWord: 'Siegel und Ihringen',
+  };
+  assert.deepEqual(
+    formalGermanTexts({ ...formal, ...others }),
+    Object.entries(formal).map(([key, text]) => `${key}=${text}`),
+  );
+});
+
+test('the German texts of the theme address the person with "du"', async () => {
+  const file = new URL(
+    '../../keycloak/themes/baukit-accessible/login/messages/messages_de.properties',
+    import.meta.url,
+  );
+  const lines = (await readFile(file, 'utf8')).split('\n').filter(Boolean);
+  assert.ok(lines.includes('loginAccountTitle=Bei deinem Konto anmelden'));
+  assert.deepEqual(formalGermanTexts({ ...lines }), []);
+});
+
+test('a text that Keycloak does not know is reported, the name of the language menu is not', () => {
+  const ours = { languages: 'Sprachen', loginAccountTitle: 'a', loginAcountTitle: 'b' };
+  assert.deepEqual(unknownTextKeys(ours, { loginAccountTitle: 'A' }), ['loginAcountTitle']);
 });
