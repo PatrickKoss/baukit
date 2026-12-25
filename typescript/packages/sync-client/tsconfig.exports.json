@@ -6,7 +6,9 @@
     "composite": false,
     "tsBuildInfoFile": "./tsconfig.exports.tsbuildinfo"
   },
-  "include": ["type-tests/**/*.ts"],
+  "include": [
+    "type-tests/**/*.ts"
+  ],
   "exclude": [],
   "references": [
     {
@@ -14,6 +16,9 @@
     },
     {
       "path": "../async"
+    },
+    {
+      "path": "../localization-core"
     },
     {
       "path": "../type-guards"

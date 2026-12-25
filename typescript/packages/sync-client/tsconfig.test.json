@@ -1,16 +1,34 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "noEmit": true,
     "composite": false,
     "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["dist"],
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "dist"
+  ],
   "references": [
     {
       "path": "../async"
+    },
+    {
+      "path": "../data-contracts"
+    },
+    {
+      "path": "../data-contracts-dexie"
+    },
+    {
+      "path": "../data-contracts-expo-sqlite"
+    },
+    {
+      "path": "../localization-core"
     },
     {
       "path": "../trace-validation"
