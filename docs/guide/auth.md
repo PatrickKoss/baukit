@@ -453,14 +453,22 @@ caches tokens per namespace and can take a token from the environment instead. S
 
 ## Say who may use each route
 
+A generated backend has these rules in `access.rs` of its `-api` crate. `protect_routes` puts the
+router and every router that is merged late behind them. `backend/permissions.json` lists the
+permissions, `make openapi` writes it, and `backend/tests/composed/access.rs` fails when a route has no
+rule or the file is stale. A backend without sign-in has no principal, so it has no rules.
+
 A session has the full rights of its user. An API token, a connected AI assistant and every other
 caller has only its permissions. `baukit_auth::access` holds the table that names each route once as
 public, for sessions only, or with the permissions it needs. A documented operation without a rule
 stops the start, and any other route without a rule answers 403.
 
-With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clients`. Without the list
-every token counts as an agent's. Clerk and WorkOS session tokens carry a `sid` claim and need no
-list.
+With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clients`. Without the
+list every token counts as an agent's. In a generated backend that is `auth.first_party_clients`, or
+`<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array. It defaults to the web and mobile clients of
+the generated realm, and the client of an enabled browser session always counts. When your own app
+gets 403 `permission_denied`, compare the `azp` of its token with this list. Clerk and WorkOS
+session tokens carry a `sid` claim and need no list.
 
 In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls every route of the
 table without the right it needs. It names each handler that sits outside the layer. The
