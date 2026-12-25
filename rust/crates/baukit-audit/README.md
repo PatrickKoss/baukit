@@ -25,7 +25,9 @@ with the change it records.
 |---|---|
 | `login` | security |
 | `api_token_created`, `api_token_revoked`, `client_grant_changed`, `confidential_read` | security |
-| `data_exported`, `subject_erased`, `consent_changed` | privacy |
+| `data_exported`, `subject_erased` | privacy |
+| `billing_changed` | billing |
+| `consent_changed` | consent |
 | `role_changed`, `admin_action`, `config_changed` | administration |
 
 Events hold pseudonymous subject ids (`SubjectRef`), opaque ids (token id, request id) and codes.
@@ -35,12 +37,33 @@ agents. A new field in an existing event bumps `EVENT_VERSION`. A new event type
 current version, because no stored entry of that type exists yet.
 
 An entry says in `event_version` which version wrote it, and entries of version 1 still verify. Version 2
-added `permissions` to `api_token_created`. In an entry of version 1 it is `None`, and the payload digest
-leaves it out.
+added `permissions` to `api_token_created` and `given_at` to `consent_changed`. In an entry of version 1 they
+are `None`, and the payload digest leaves them out. Version 1 stored `consent_changed` in the privacy class.
+Such an entry keeps that class and follows the retention of consent.
 
 `client_grant_changed` records what an OAuth client may do for an account. Its `change` is `created`,
 `changed`, `revoked` or `reconnected`, and `permissions` holds what the client may do after it. That is
 nothing after a revoke.
+
+`consent_changed` records a grant or a withdrawal. A withdrawal has the time the consent was given in
+`given_at`, unless there was no consent before it.
+
+`billing_changed` records that an account bought, renewed, changed, cancelled or got back the money for
+something. The app that sells writes it, with the number of the invoice or the id of the purchase as
+`reference`. The entry does not replace the invoice. A `BillingReference` takes letters, digits and `._:/#-`,
+up to 128 bytes.
+
+```rust,ignore
+let sale = AuditAction::BillingChanged(ChangedBilling {
+    account,
+    change: BillingChange::Purchased,
+    reference: &BillingReference::new("INV-2026-0042")?,
+});
+audit_events.record_in(&mut transaction, sale, now).await?;
+```
+
+Record it behind the erasure fence. After an erasure `record_in` would give the account a new pseudonym. A
+refund that arrives after the erasure goes in with `append_in_transaction` and a new random `SubjectRef`.
 
 ## Pseudonymous subjects and erasure
 
@@ -64,6 +87,8 @@ baukit-auth, baukit-erasure and baukit-data-subject can depend on it without a c
 | `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
 | `data_exported` | data-subject export worker | in the result transaction, once per subject |
 | `consent_changed` | `PostgresConsentStore` (baukit-data-subject) | in the transaction that appends the consent record |
+| `consent_changed` | `withdraw_and_erase_consents` (baukit-data-subject) | in the erasure transaction, a withdrawal for each active consent |
+| `billing_changed` | the app that sells | in the transaction that stores the sale |
 | `config_changed` | `audited_log_level_router` (baukit-ops) | before `PUT /ops/log-level` changes the filter; a failed record leaves the filter and answers 503 |
 | `config_changed` | `audited_rotate_keys_router` (baukit-ops) | before `POST /admin/keys/rotate` asks for a rotation, with the key `rotate_keys:<ring>`; a failed record requests nothing and answers 503 |
 
@@ -123,10 +148,11 @@ then for each field, in the order of the table below:
 | `admin_action` | `actor`, `action`, `target` |
 | `config_changed` | `actor`, `key` |
 | `confidential_read` | `actor`, `table`, `record_id`, `purpose` |
-| `consent_changed` | `subject`, `purpose`, `policy_version`, `change` |
+| `consent_changed` | `subject`, `purpose`, `policy_version`, `change`, and `given_at` when the entry has it |
+| `billing_changed` | `subject`, `change`, `reference` |
 
 UUIDs are lowercase hyphenated text. `permissions` is the sorted codes joined with a comma, and empty text
-when there is none. `actor` is absent for the system and the subject UUID otherwise.
+when there is none. `given_at` is the text in the JSON payload, RFC 3339 in UTC. `actor` is absent for the system and the subject UUID otherwise.
 Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`, `withdrawn`).
 
 The entry bytes are:
@@ -174,8 +200,22 @@ neither `DELETE` nor `UPDATE (payload)`. See [Retention](#retention) for a purge
 
 ## Retention
 
-`RetentionPolicy` sets a period per data class (defaults: security 400 days, privacy 3 years,
-administration 400 days). `AuditLog::retain_batch` does two things, each in its own transaction and
+`RetentionPolicy` says how long the entries of a data class stay:
+
+| Data class | Default | Counts from |
+|---|---|---|
+| security, privacy, administration | 400 days | the entry |
+| consent | 3 years | the end of the consent |
+| billing | 10 years, fixed | the end of the calendar year of the entry |
+
+`RetentionPolicy::with_days` changes a period, but not the one of billing. The end of a year is midnight in UTC.
+A sale in the last 14 hours of a year counts for the next year, because it is New Year already in some time
+zones.
+
+A consent ends with the next `consent_changed` of the same account and purpose, or with the erasure of the
+account. Until then its entry stays, however old it is. A withdrawal counts from its own time.
+
+`AuditLog::retain_batch` does two things, each in its own transaction and
 for at most `limit` rows:
 
 1. It redacts the payload of expired entries. The row and its digest stay. Appends go on meanwhile.
@@ -186,8 +226,9 @@ for at most `limit` rows:
 `AuditLog::apply_retention` repeats this until nothing expired is left.
 
 The verifier starts at the anchor with `anchor_prev_hash`, so the rest of the chain still verifies.
-An entry of a longer-lived class holds back deletion of the rows after it, but those rows lose their
-payload on time.
+An entry that stays longer holds back deletion of the rows after it, but those rows lose their
+payload on time. What stays of them is the time, the type and the pseudonym. So one active consent or one
+sale keeps the rows of its tenant after it, and each verification reads them.
 
 ## Verification and the recurring job
 

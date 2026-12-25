@@ -5,8 +5,8 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-    Actor, AuditAction, AuditError, AuditEvent, AuditEvents, ChangedClientGrant, Code,
-    ConfidentialRead, SubjectRef, TenantId, TransactionalAuditEvents, append_in_transaction,
+    Actor, AuditAction, AuditError, AuditEvent, AuditEvents, ChangedClientGrant, ChangedConsent,
+    Code, ConfidentialRead, SubjectRef, TenantId, TransactionalAuditEvents, append_in_transaction,
 };
 
 /// [`AuditEvents`] on the `baukit_audit_*` tables for one tenant. Account ids become
@@ -116,16 +116,13 @@ async fn resolve(
             actor: actor_in(connection, tenant, actor).await?,
             key: key.clone(),
         },
-        AuditAction::ConsentChanged {
-            account,
-            purpose,
-            policy_version,
-            change,
-        } => AuditEvent::ConsentChanged {
-            subject: pseudonym_in(connection, tenant, account).await?,
-            purpose: purpose.clone(),
-            policy_version: policy_version.clone(),
-            change,
+        AuditAction::ConsentChanged(consent) => {
+            consent_changed(connection, tenant, consent).await?
+        }
+        AuditAction::BillingChanged(sale) => AuditEvent::BillingChanged {
+            subject: pseudonym_in(connection, tenant, sale.account).await?,
+            change: sale.change,
+            reference: sale.reference.clone(),
         },
         AuditAction::ConfidentialRead(read) => confidential_read(connection, tenant, read).await?,
         AuditAction::ClientGrantChanged(grant) => grant_changed(connection, tenant, grant).await?,
@@ -147,6 +144,20 @@ const fn token_revoked(subject: SubjectRef, token_id: Uuid) -> AuditEvent {
         subject,
         token_id,
     }
+}
+
+async fn consent_changed(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    consent: ChangedConsent<'_>,
+) -> Result<AuditEvent, AuditError> {
+    Ok(AuditEvent::ConsentChanged {
+        subject: pseudonym_in(connection, tenant, consent.account).await?,
+        purpose: consent.purpose.clone(),
+        policy_version: consent.policy_version.clone(),
+        change: consent.change,
+        given_at: consent.given_at,
+    })
 }
 
 async fn grant_changed(

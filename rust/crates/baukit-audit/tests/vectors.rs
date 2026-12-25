@@ -227,6 +227,33 @@ fn entry_of_another_tenant_is_rejected() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn billing_references_take_invoice_numbers_and_no_personal_data() {
+    use baukit_audit::BillingReference;
+    for reference in [
+        "INV-2026/0042",
+        "GPA.3388-1234#1",
+        "in_1QxYz",
+        &"9".repeat(128),
+    ] {
+        assert!(BillingReference::new(reference).is_ok(), "{reference}");
+    }
+    for reference in [
+        "",
+        "Jane Doe",
+        "jane@example.com",
+        "M\u{fc}ller",
+        &"9".repeat(129),
+    ] {
+        assert!(BillingReference::new(reference).is_err(), "{reference}");
+    }
+    let parsed: Result<AuditEvent, _> = serde_json::from_value(serde_json::json!({
+        "type": "billing_changed", "subject": "0190a4c2-7e11-7c3a-9f00-00000000a11c",
+        "change": "purchased", "reference": "Jane Doe"
+    }));
+    assert!(parsed.is_err());
+}
+
+#[test]
 fn codes_reject_free_text() {
     assert!(baukit_audit::Code::new("tenant.admin").is_ok());
     assert!(baukit_audit::Code::new("Jane Doe").is_err());

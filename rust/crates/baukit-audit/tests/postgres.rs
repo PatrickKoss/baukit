@@ -2,9 +2,9 @@
 use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
 
 use baukit_audit::{
-    Actor, AuditEvent, AuditLog as _, BROKEN_TENANTS_METRIC, ChainBreak, ChainVerification, Code,
-    LoginMethod, Outcome, PostgresAuditLog, RetentionOutcome, RetentionPolicy, SubjectRef,
-    TenantId, TenantVerification, VERIFICATIONS_METRIC,
+    Actor, AuditEvent, AuditLog as _, BROKEN_TENANTS_METRIC, BillingChange, BillingReference,
+    ChainBreak, ChainVerification, Code, LoginMethod, Outcome, PostgresAuditLog, RetentionOutcome,
+    RetentionPolicy, SubjectRef, TenantId, TenantVerification, VERIFICATIONS_METRIC,
 };
 use baukit_telemetry::metrics;
 use jiff::{SignedDuration, Timestamp};
@@ -38,12 +38,12 @@ fn login(subject: SubjectRef) -> AuditEvent {
     }
 }
 
-fn export(subject: SubjectRef) -> AuditEvent {
-    AuditEvent::DataExported {
-        actor: Actor::Subject(subject),
+fn purchase(subject: SubjectRef) -> Result<AuditEvent, baukit_audit::AuditError> {
+    Ok(AuditEvent::BillingChanged {
         subject,
-        request_id: Uuid::new_v4(),
-    }
+        change: BillingChange::Purchased,
+        reference: BillingReference::new("INV-1")?,
+    })
 }
 
 fn subject() -> SubjectRef {
@@ -171,7 +171,7 @@ async fn retention_deletes_the_expired_prefix_and_keeps_the_chain() -> Result<()
     let who = subject();
     log.append(&tenant, &login(who), old).await?;
     log.append(&tenant, &login(who), old).await?;
-    log.append(&tenant, &export(who), old).await?;
+    log.append(&tenant, &purchase(who)?, old).await?;
     log.append(&tenant, &login(who), old).await?;
     log.append(&tenant, &login(who), now).await?;
 
@@ -180,7 +180,7 @@ async fn retention_deletes_the_expired_prefix_and_keeps_the_chain() -> Result<()
         .await?;
     assert_eq!(
         outcome.deleted, 2,
-        "the two expired logins before the export"
+        "the two expired logins before the purchase"
     );
     assert_eq!(outcome.redacted, 3, "every expired security payload");
     assert_eq!(outcome.anchor_seq, 3);
@@ -190,7 +190,7 @@ async fn retention_deletes_the_expired_prefix_and_keeps_the_chain() -> Result<()
     assert_eq!(seqs, [3, 4, 5]);
     assert!(
         entries.first().ok_or("entry")?.payload.is_some(),
-        "privacy keeps 3 years"
+        "billing keeps 10 years"
     );
     assert!(entries.get(1).ok_or("entry")?.payload.is_none());
     assert_eq!(intact_count(&log, &tenant).await?, 3);

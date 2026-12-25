@@ -21,7 +21,7 @@ reasons.
    | `push_pending_receipts` | `baukit_push::purges(pool)` | 24 hours after the push was sent |
    | `oauth_states`, `oauth_states_used` | `baukit_integrations::oauth_state::postgres::purges(pool)` | at its `expires_at` |
    | `platform_inbound_receipts` | `baukit_suite::platform::purges(pool)` | 30 days after it was received |
-   | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, privacy entries after 3 years, with `RetentionPolicy::default()` |
+   | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their year, with `RetentionPolicy::default()` |
    | `baukit_activity_entries` | `baukit_audit::activity_purges(PostgresActivityLog::new(pool))` | after 400 days |
    | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` | after `retention`, which the template sets to 90 days |
 

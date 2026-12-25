@@ -339,8 +339,10 @@ Erasure keeps the entries and deletes the pseudonym mapping with `AuditLog::forg
 chain still verifies, and the entries no longer point at a person. Run it in the same erasure job
 that deletes the profile.
 
-Retention runs per data class (security and administration 400 days, privacy 3 years by default).
-Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
+Retention runs per data class. Security, privacy and administration entries stay 400 days by default. A
+consent entry stays while the consent is active and 3 years after it ends. A billing entry stays 10 years
+after the end of its calendar year. An erasure keeps both and deletes their link to the account. Have a tax
+adviser confirm the periods before you sell. Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
 what remains still verifies. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every
 chain first and applies retention second. A break raises `BaukitAuditChainBroken`, or
 fails the maintenance CronJob of a product without a worker. Follow the

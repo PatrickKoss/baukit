@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    AuditError, Code, ConfidentialRead, ConsentChange, GrantChange, LoginMethod, Outcome,
-    RoleChange,
+    AuditError, BillingChange, BillingReference, Code, ConfidentialRead, ConsentChange,
+    GrantChange, LoginMethod, Outcome, RoleChange,
 };
 
 /// An action to record, named by account ids. The adapter swaps each account id for its
@@ -55,17 +55,34 @@ pub enum AuditAction<'a> {
         actor: Option<&'a str>,
         key: &'a Code,
     },
-    /// `account` granted or withdrew consent for `purpose` under `policy_version`.
-    ConsentChanged {
-        account: &'a str,
-        purpose: &'a Code,
-        policy_version: &'a Code,
-        change: ConsentChange,
-    },
+    /// An account granted or withdrew consent.
+    ConsentChanged(ChangedConsent<'a>),
+    /// A purchase of an account or a later change to it.
+    BillingChanged(ChangedBilling<'a>),
     /// A read of a [`crate::Confidential`] value.
     ConfidentialRead(ConfidentialRead<'a>),
     /// A change of what an OAuth client may do for an account.
     ClientGrantChanged(ChangedClientGrant<'a>),
+}
+
+/// The decision that [`AuditAction::ConsentChanged`] records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ChangedConsent<'a> {
+    pub account: &'a str,
+    pub purpose: &'a Code,
+    pub policy_version: &'a Code,
+    pub change: ConsentChange,
+    /// When the account gave the consent that it withdraws now.
+    pub given_at: Option<Timestamp>,
+}
+
+/// The sale that [`AuditAction::BillingChanged`] records. The app that sells writes it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ChangedBilling<'a> {
+    pub account: &'a str,
+    pub change: BillingChange,
+    /// The invoice or purchase.
+    pub reference: &'a BillingReference,
 }
 
 /// The client grant that [`AuditAction::ClientGrantChanged`] records.
@@ -90,7 +107,8 @@ impl AuditAction<'_> {
             Self::DataExported { .. } | Self::OwnDataExported { .. } => "data_exported",
             Self::SubjectErased { .. } => "subject_erased",
             Self::ConfigChanged { .. } => "config_changed",
-            Self::ConsentChanged { .. } => "consent_changed",
+            Self::BillingChanged(_) => "billing_changed",
+            Self::ConsentChanged(_) => "consent_changed",
             Self::ConfidentialRead(_) => "confidential_read",
             Self::ClientGrantChanged(_) => "client_grant_changed",
         }

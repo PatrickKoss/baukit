@@ -9,6 +9,7 @@ mod confidential;
 mod emit;
 mod error;
 mod event;
+mod expiry;
 #[cfg(feature = "maintenance")]
 mod job;
 #[cfg(feature = "test-support")]
@@ -46,11 +47,13 @@ pub use chain::{ChainBreak, ChainHead, ChainVerifier, StoredEntry, VerifyError};
 pub use confidential::{Confidential, ConfidentialRead};
 #[cfg(feature = "postgres")]
 pub use emit::TransactionalAuditEvents;
-pub use emit::{AuditAction, AuditEvents, ChangedClientGrant, NoAuditEvents};
+pub use emit::{
+    AuditAction, AuditEvents, ChangedBilling, ChangedClientGrant, ChangedConsent, NoAuditEvents,
+};
 pub use error::AuditError;
 pub use event::{
-    Actor, AuditEvent, Code, ConsentChange, DataClass, EVENT_VERSION, GrantChange, LoginMethod,
-    Outcome, RoleChange, SubjectRef, TenantId, Via,
+    Actor, AuditEvent, BillingChange, BillingReference, Code, ConsentChange, DataClass,
+    EVENT_VERSION, GrantChange, LoginMethod, Outcome, RoleChange, SubjectRef, TenantId, Via,
 };
 #[cfg(feature = "maintenance")]
 pub use job::{AuditMaintenanceJob, MAINTENANCE_JOB_TYPE};

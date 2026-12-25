@@ -125,6 +125,41 @@ fn a_token_entry_of_version_1_keeps_its_digest_and_verifies() -> TestResult {
 }
 
 #[test]
+fn a_consent_entry_of_version_1_verifies_in_the_privacy_class() -> TestResult {
+    let payload = json!({
+        "type": "consent_changed",
+        "subject": SUBJECT,
+        "purpose": "analytics",
+        "policy_version": "2026-11",
+        "change": "withdrawn",
+    });
+    let event: AuditEvent = serde_json::from_value(payload.clone())?;
+    let fields = [
+        ("subject", SUBJECT),
+        ("purpose", "analytics"),
+        ("policy_version", "2026-11"),
+        ("change", "withdrawn"),
+    ];
+    assert_eq!(payload_bytes(&event)?, encoded("consent_changed", &fields)?);
+
+    let tenant = TenantId::new("tenant-a")?;
+    for (version, class, verifies) in [
+        (1, DataClass::Privacy, true),
+        (1, DataClass::Consent, false),
+        (EVENT_VERSION, DataClass::Consent, true),
+        (EVENT_VERSION, DataClass::Privacy, false),
+    ] {
+        let entry = first_entry(&tenant, version, class, payload.clone())?;
+        assert_eq!(
+            verdict(&tenant, &entry).is_ok(),
+            verifies,
+            "{version} {class:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_changed_version_breaks_the_chain() -> TestResult {
     let tenant = TenantId::new("tenant-a")?;
     let mut entry = first_entry(&tenant, 1, DataClass::Security, token_created(None))?;

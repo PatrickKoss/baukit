@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     num::NonZeroU32,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -8,10 +8,14 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    AuditError, AuditEvent, AuditLog, ChainHead, EVENT_VERSION, RetentionOutcome, RetentionPolicy,
-    StoredEntry, SubjectRef, TenantId,
+    AuditError, AuditEvent, AuditLog, ChainHead, ConsentChange, DataClass, EVENT_VERSION,
+    RetentionOutcome, RetentionPolicy, StoredEntry, SubjectRef, TenantId,
     canonical::{EntryHeader, GENESIS, chain_hash, payload_digest},
+    expiry::may_go,
 };
+
+const CONSENT_CHANGED: &str = "consent_changed";
+const SUBJECT_ERASED: &str = "subject_erased";
 
 /// [`AuditLog`] held in memory with the chain, pseudonym and retention rules of
 /// [`crate::PostgresAuditLog`], behind the `test-support` feature.
@@ -117,23 +121,26 @@ impl MemoryAuditLog {
         let Some(head) = heads.get_mut(tenant.as_str()) else {
             return RetentionOutcome::default();
         };
-        let expired =
-            |entry: &StoredEntry| entry.occurred_at < policy.cutoff(entry.data_class, now);
         let rows = usize::try_from(limit.get()).unwrap_or(usize::MAX);
-        let mut redacted = 0_u64;
+        let chain = chain_of(entries, tenant);
+        let redact: BTreeSet<u64> = chain
+            .iter()
+            .filter(|entry| entry.payload.is_some() && has_expired(entry, &chain, policy, now))
+            .take(rows)
+            .map(|entry| entry.seq)
+            .collect();
         for entry in entries
             .values_mut()
-            .filter(|entry| entry.tenant == *tenant && entry.payload.is_some() && expired(entry))
-            .take(rows)
+            .filter(|entry| entry.tenant == *tenant && redact.contains(&entry.seq))
         {
             entry.payload = None;
-            redacted = redacted.saturating_add(1);
         }
-        let first_kept = entries
-            .values()
-            .filter(|entry| entry.tenant == *tenant && entry.seq >= head.anchor_seq)
+        let redacted = u64::try_from(redact.len()).unwrap_or(u64::MAX);
+        let chain = chain_of(entries, tenant);
+        let first_kept = chain
+            .iter()
             .enumerate()
-            .find(|(position, entry)| *position == rows || !expired(entry))
+            .find(|(position, entry)| *position == rows || !has_expired(entry, &chain, policy, now))
             .map(|(_, entry)| (entry.seq, entry.prev_hash));
         let (anchor_seq, anchor_prev_hash) =
             first_kept.unwrap_or((head.seq.saturating_add(1), head.hash));
@@ -147,6 +154,51 @@ impl MemoryAuditLog {
         let deleted = u64::try_from(before.saturating_sub(entries.len())).unwrap_or(u64::MAX);
         RetentionOutcome::of_batch(redacted, deleted, anchor_seq, limit)
     }
+}
+
+fn chain_of(entries: &BTreeMap<(String, u64), StoredEntry>, tenant: &TenantId) -> Vec<StoredEntry> {
+    entries
+        .values()
+        .filter(|entry| entry.tenant == *tenant)
+        .cloned()
+        .collect()
+}
+
+fn has_expired(
+    entry: &StoredEntry,
+    chain: &[StoredEntry],
+    policy: &RetentionPolicy,
+    now: Timestamp,
+) -> bool {
+    if entry.event_type != CONSENT_CHANGED {
+        return may_go(policy, entry.data_class, Some(entry.occurred_at), now);
+    }
+    entry.payload.is_none() || may_go(policy, DataClass::Consent, consent_end(entry, chain), now)
+}
+
+/// A consent ends with the next decision of the account about the same purpose, or with its erasure.
+fn consent_end(entry: &StoredEntry, chain: &[StoredEntry]) -> Option<Timestamp> {
+    let Some(AuditEvent::ConsentChanged {
+        purpose, change, ..
+    }) = entry.event()
+    else {
+        return None;
+    };
+    if change == ConsentChange::Withdrawn {
+        return Some(entry.occurred_at);
+    }
+    chain
+        .iter()
+        .filter(|later| later.seq > entry.seq && later.subject == entry.subject)
+        .filter(|later| {
+            later.event_type == SUBJECT_ERASED
+                || matches!(
+                    later.event(),
+                    Some(AuditEvent::ConsentChanged { purpose: other, .. }) if other == purpose
+                )
+        })
+        .map(|later| later.occurred_at)
+        .min()
 }
 
 impl AuditLog for MemoryAuditLog {

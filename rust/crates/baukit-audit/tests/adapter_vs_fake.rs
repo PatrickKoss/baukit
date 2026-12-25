@@ -4,8 +4,9 @@
 use std::{collections::HashMap, error::Error, num::NonZeroU32, path::PathBuf};
 
 use baukit_audit::{
-    Actor, AuditError, AuditEvent, AuditLog, Code, DataClass, LoginMethod, MemoryAuditLog, Outcome,
-    PostgresAuditLog, RetentionPolicy, SubjectRef, TenantId,
+    Actor, AuditError, AuditEvent, AuditLog, BillingChange, BillingReference, Code, ConsentChange,
+    DataClass, LoginMethod, MemoryAuditLog, Outcome, PostgresAuditLog, RetentionPolicy, SubjectRef,
+    TenantId,
 };
 use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
 use jiff::{SignedDuration, Timestamp};
@@ -17,6 +18,14 @@ type TestError = Box<dyn Error + Send + Sync>;
 const TENANTS: [&str; 3] = ["a", "b", "c"];
 const EXTERNAL_IDS: [&str; 3] = ["user-0", "user-1", "user-2"];
 const START_SECOND: i64 = 1_800_000_000;
+const SETTABLE: [DataClass; 4] = [
+    DataClass::Security,
+    DataClass::Privacy,
+    DataClass::Consent,
+    DataClass::Administration,
+];
+const BILLING_YEARS_IN_DAYS: i64 = 11 * 366;
+const EVENTS: usize = 9;
 const DAY: i64 = 24 * 60 * 60;
 
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +58,7 @@ enum Command {
     },
     Retain {
         tenant: usize,
-        days: [i64; 3],
+        days: [i64; SETTABLE.len()],
         limit: Option<NonZeroU32>,
     },
 }
@@ -59,11 +68,15 @@ fn generate(rng: &mut DifferentialRng) -> Command {
     let limit = |rng: &mut DifferentialRng| u32::try_from(rng.below(4)).unwrap_or(0);
     match rng.below(10) {
         0 => Command::Advance {
-            days: i64::try_from(rng.below(4)).unwrap_or(0),
+            days: if rng.chance(1, 8) {
+                BILLING_YEARS_IN_DAYS
+            } else {
+                i64::try_from(rng.below(4)).unwrap_or(0)
+            },
         },
         1..=3 => Command::Append {
             tenant,
-            event: rng.index(4),
+            event: rng.index(EVENTS),
             subject: u8::try_from(rng.below(3)).unwrap_or(0),
         },
         4 => Command::Entries {
@@ -86,7 +99,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         },
         _ => Command::Retain {
             tenant,
-            days: [0, 1, 2].map(|_| i64::try_from(rng.below(4)).unwrap_or(0) + 1),
+            days: SETTABLE.map(|_| i64::try_from(rng.below(4)).unwrap_or(0) + 1),
             limit: NonZeroU32::new(limit(rng)),
         },
     }
@@ -110,10 +123,37 @@ fn event(kind: usize, subject: u8) -> Result<AuditEvent, AuditError> {
             action: Code::new("rotate.keys")?,
             target: None,
         },
+        3 => AuditEvent::SubjectErased {
+            actor: Actor::System,
+            subject,
+            request_id: Uuid::from_u128(8),
+        },
+        4 => AuditEvent::BillingChanged {
+            subject,
+            change: BillingChange::Purchased,
+            reference: BillingReference::new("INV-1")?,
+        },
+        5 => consent(subject, "analytics", ConsentChange::Granted)?,
+        6 => consent(subject, "analytics", ConsentChange::Withdrawn)?,
+        7 => consent(subject, "sale", ConsentChange::Granted)?,
         _ => AuditEvent::ConfigChanged {
             actor: Actor::Subject(subject),
             key: Code::new("feature.flag")?,
         },
+    })
+}
+
+fn consent(
+    subject: SubjectRef,
+    purpose: &str,
+    change: ConsentChange,
+) -> Result<AuditEvent, AuditError> {
+    Ok(AuditEvent::ConsentChanged {
+        subject,
+        purpose: Code::new(purpose)?,
+        policy_version: Code::new("v1")?,
+        change,
+        given_at: None,
     })
 }
 
@@ -240,7 +280,7 @@ impl<L: AuditLog> Driver<L> {
                 limit,
             } => {
                 let mut policy = RetentionPolicy::default();
-                for (class, days) in DataClass::ALL.into_iter().zip(days) {
+                for (class, days) in SETTABLE.into_iter().zip(days) {
                     policy = policy.with_days(class, days)?;
                 }
                 let tenant = self.tenant(tenant)?;

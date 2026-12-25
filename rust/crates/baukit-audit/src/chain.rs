@@ -183,7 +183,7 @@ fn payload_matches(entry: &StoredEntry) -> Result<bool, AuditError> {
     };
     Ok(payload_digest(&event)? == entry.payload_digest
         && event.event_type() == entry.event_type
-        && event.data_class() == entry.data_class
+        && event.data_class_at(entry.event_version) == entry.data_class
         && event.subject() == entry.subject)
 }
 

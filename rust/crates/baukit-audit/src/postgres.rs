@@ -12,6 +12,31 @@ use crate::{
     postgres_events::{forget_in, pseudonym_in},
 };
 
+/// Whether `entry` may go, given the cutoffs in `$2` to `$6`. `crate::expiry::may_go` makes the same decision.
+///
+/// The class column holds `privacy` for a consent entry of version 1, so the event type decides there. A
+/// consent ends with the next decision of the account about the same purpose, or with its erasure. An active
+/// one has no end, which makes the comparison `NULL`.
+macro_rules! expired {
+    () => {
+        "(CASE \
+           WHEN entry.event_type = 'consent_changed' THEN entry.payload IS NULL OR $5 > ( \
+             CASE entry.payload->>'change' WHEN 'withdrawn' THEN entry.occurred_at ELSE ( \
+               SELECT min(later.occurred_at) FROM baukit_audit_entries AS later \
+               WHERE later.tenant_id = entry.tenant_id AND later.subject = entry.subject \
+                 AND later.seq > entry.seq AND (later.event_type = 'subject_erased' OR ( \
+                   later.event_type = 'consent_changed' \
+                   AND later.payload->>'purpose' = entry.payload->>'purpose'))) END) \
+           WHEN entry.data_class = 'security' THEN entry.occurred_at < $2 \
+           WHEN entry.data_class = 'privacy' THEN entry.occurred_at < $3 \
+           WHEN entry.data_class = 'billing' THEN entry.occurred_at < $4 \
+           WHEN entry.data_class = 'administration' THEN entry.occurred_at < $6 \
+         END) IS TRUE"
+    };
+}
+
+type Cutoffs = [SqlxTimestamp; DataClass::ALL.len()];
+
 /// [`AuditLog`] on the `baukit_audit_*` tables.
 #[derive(Clone, Debug)]
 pub struct PostgresAuditLog {
@@ -209,23 +234,23 @@ impl AuditLog for PostgresAuditLog {
 async fn redact(
     pool: &PgPool,
     tenant: &TenantId,
-    [security, privacy, administration]: [SqlxTimestamp; 3],
+    [security, privacy, billing, consent, administration]: Cutoffs,
     limit: NonZeroU32,
 ) -> Result<u64, AuditError> {
-    Ok(sqlx::query(
+    Ok(sqlx::query(concat!(
         "WITH batch AS MATERIALIZED ( \
-           SELECT seq FROM baukit_audit_entries \
-           WHERE tenant_id = $1 AND payload IS NOT NULL AND ( \
-             (data_class = 'security' AND occurred_at < $2) OR \
-             (data_class = 'privacy' AND occurred_at < $3) OR \
-             (data_class = 'administration' AND occurred_at < $4)) \
-           ORDER BY seq LIMIT $5 FOR UPDATE) \
+           SELECT entry.seq FROM baukit_audit_entries AS entry \
+           WHERE entry.tenant_id = $1 AND entry.payload IS NOT NULL AND ",
+        expired!(),
+        " ORDER BY entry.seq LIMIT $7 FOR UPDATE OF entry) \
          UPDATE baukit_audit_entries SET payload = NULL \
          WHERE tenant_id = $1 AND payload IS NOT NULL AND seq IN (SELECT seq FROM batch)",
-    )
+    ))
     .bind(tenant.as_str())
     .bind(security)
     .bind(privacy)
+    .bind(billing)
+    .bind(consent)
     .bind(administration)
     .bind(i64::from(limit.get()))
     .execute(pool)
@@ -237,7 +262,7 @@ async fn redact(
 async fn delete_expired_start(
     connection: &mut PgConnection,
     tenant: &TenantId,
-    [security, privacy, administration]: [SqlxTimestamp; 3],
+    [security, privacy, billing, consent, administration]: Cutoffs,
     limit: NonZeroU32,
 ) -> Result<Option<(u64, u64)>, AuditError> {
     let Some(head) = sqlx::query(
@@ -252,21 +277,20 @@ async fn delete_expired_start(
     };
     let head = head_from_row(&head)?;
     let limit = i64::from(limit.get());
-    let first_kept = sqlx::query(
+    let first_kept = sqlx::query(concat!(
         "SELECT seq, prev_hash FROM ( \
-           SELECT seq, prev_hash, data_class, occurred_at, \
-                  row_number() OVER (ORDER BY seq) AS place \
-           FROM baukit_audit_entries WHERE tenant_id = $1 AND seq >= $5 \
-           ORDER BY seq LIMIT $6) AS candidates \
-         WHERE place = $6 OR NOT ( \
-           (data_class = 'security' AND occurred_at < $2) OR \
-           (data_class = 'privacy' AND occurred_at < $3) OR \
-           (data_class = 'administration' AND occurred_at < $4)) \
-         ORDER BY seq LIMIT 1",
-    )
+           SELECT entry.*, row_number() OVER (ORDER BY entry.seq) AS place \
+           FROM baukit_audit_entries AS entry WHERE entry.tenant_id = $1 AND entry.seq >= $7 \
+           ORDER BY entry.seq LIMIT $8) AS entry \
+         WHERE entry.place = $8 OR NOT ",
+        expired!(),
+        " ORDER BY entry.seq LIMIT 1",
+    ))
     .bind(tenant.as_str())
     .bind(security)
     .bind(privacy)
+    .bind(billing)
+    .bind(consent)
     .bind(administration)
     .bind(to_i64(head.anchor_seq)?)
     .bind(limit.saturating_add(1))

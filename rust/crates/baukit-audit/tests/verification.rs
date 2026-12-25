@@ -11,9 +11,10 @@ use std::{
 };
 
 use baukit_audit::{
-    Actor, AuditError, AuditEvent, AuditLog, BROKEN_TENANTS_METRIC, ChainBreak, ChainHead,
-    ChainVerification, LoginMethod, MemoryAuditLog, Outcome, RetentionOutcome, RetentionPolicy,
-    StoredEntry, SubjectRef, TenantId, TenantVerification, purges,
+    AuditError, AuditEvent, AuditLog, BROKEN_TENANTS_METRIC, BillingChange, BillingReference,
+    ChainBreak, ChainHead, ChainVerification, LoginMethod, MemoryAuditLog, Outcome,
+    RetentionOutcome, RetentionPolicy, StoredEntry, SubjectRef, TenantId, TenantVerification,
+    purges,
 };
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, PurgeError, Purges};
 use baukit_telemetry::metrics;
@@ -163,6 +164,8 @@ fn tenant() -> Result<TenantId, AuditError> {
     TenantId::new(TENANT)
 }
 
+const RETENTION: SignedDuration = SignedDuration::from_hours(24 * 400);
+
 /// Entry `seq` is written `seq` hours after the start.
 fn written(seq: u64) -> Result<Timestamp, jiff::Error> {
     Timestamp::from_second(START_SECOND)?
@@ -172,8 +175,7 @@ fn written(seq: u64) -> Result<Timestamp, jiff::Error> {
 /// A time at which `expired` entries are past their retention.
 fn expiring(expired: u64) -> Result<Timestamp, TestError> {
     let first_kept = written(expired + 1)?;
-    let period = RetentionPolicy::default().period(baukit_audit::DataClass::Security);
-    Ok(first_kept.checked_add(period)?)
+    Ok(first_kept.checked_add(RETENTION)?)
 }
 
 async fn append(log: &MemoryAuditLog, first: u64, last: u64) -> Result<(), TestError> {
@@ -198,12 +200,12 @@ async fn append_to(
     Ok(())
 }
 
-async fn append_export(log: &MemoryAuditLog, seq: u64) -> Result<(), TestError> {
+async fn append_purchase(log: &MemoryAuditLog, seq: u64) -> Result<(), TestError> {
     let subject = SubjectRef::from_uuid(Uuid::from_u128(1));
-    let event = AuditEvent::DataExported {
-        actor: Actor::Subject(subject),
+    let event = AuditEvent::BillingChanged {
         subject,
-        request_id: Uuid::from_u128(7),
+        change: BillingChange::Purchased,
+        reference: BillingReference::new("INV-1")?,
     };
     log.append(&tenant()?, &event, written(seq)?).await?;
     Ok(())
@@ -433,7 +435,7 @@ async fn the_chain_verifies_after_every_retention_batch() -> Result<(), TestErro
     const KEPT_LONGER: u64 = 22;
 
     let log = log_of(KEPT_LONGER - 1).await?;
-    append_export(&log, KEPT_LONGER).await?;
+    append_purchase(&log, KEPT_LONGER).await?;
     append(&log, KEPT_LONGER + 1, EXPIRED + 5).await?;
     let now = expiring(EXPIRED)?;
     let verification = ChainVerification::new(log.clone());
@@ -454,7 +456,7 @@ async fn the_chain_verifies_after_every_retention_batch() -> Result<(), TestErro
     assert_eq!(
         batches,
         [(10, 10, 11), (10, 10, 21), (4, 1, 22)],
-        "the export holds the anchor and the logins behind it lose their payload"
+        "the purchase holds the anchor and the logins behind it lose their payload"
     );
     Ok(())
 }

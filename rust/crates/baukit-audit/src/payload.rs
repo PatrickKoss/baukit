@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use crate::{
-    Actor, AuditEvent, Code, ConsentChange, GrantChange, LoginMethod, Outcome, RoleChange,
-    SubjectRef,
+    Actor, AuditEvent, BillingChange, Code, ConsentChange, GrantChange, LoginMethod, Outcome,
+    RoleChange, SubjectRef,
 };
 
 /// A field name and its value, `None` when it is absent.
@@ -52,6 +52,16 @@ const fn consent_change(change: ConsentChange) -> &'static str {
     }
 }
 
+const fn billing_change(change: BillingChange) -> &'static str {
+    match change {
+        BillingChange::Purchased => "purchased",
+        BillingChange::Renewed => "renewed",
+        BillingChange::PlanChanged => "plan_changed",
+        BillingChange::Refunded => "refunded",
+        BillingChange::Cancelled => "cancelled",
+    }
+}
+
 const fn grant_change(change: GrantChange) -> &'static str {
     match change {
         GrantChange::Created => "created",
@@ -84,7 +94,9 @@ pub(crate) fn payload_fields(event: &AuditEvent) -> Vec<Field> {
 
 fn people(event: &AuditEvent) -> Vec<Field> {
     match event {
-        AuditEvent::Login { subject, .. } | AuditEvent::ConsentChanged { subject, .. } => {
+        AuditEvent::Login { subject, .. }
+        | AuditEvent::ConsentChanged { subject, .. }
+        | AuditEvent::BillingChanged { subject, .. } => {
             vec![("subject", subject_id(*subject))]
         }
         AuditEvent::RoleChanged { actor, subject, .. }
@@ -140,11 +152,21 @@ fn details(event: &AuditEvent) -> Vec<Field> {
             purpose,
             policy_version,
             change,
+            given_at,
             ..
-        } => vec![
+        } => [
             ("purpose", some(purpose.as_str())),
             ("policy_version", some(policy_version.as_str())),
             ("change", some(consent_change(*change))),
+        ]
+        .into_iter()
+        .chain(given_at.map(|at| ("given_at", some(&at.to_string()))))
+        .collect(),
+        AuditEvent::BillingChanged {
+            change, reference, ..
+        } => vec![
+            ("change", some(billing_change(*change))),
+            ("reference", some(reference.as_str())),
         ],
         AuditEvent::ConfidentialRead {
             table,
