@@ -505,7 +505,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                     self.assertIn('<<"trace cursor", 2>>', log_text)
                 else:
                     self.assertNotEqual(code, 0, log_text)
-                    self.assertIn('<<"trace schema error", 1,', log_text)
+                    self.assertIn('"trace schema error 1: ', log_text)
                     self.assertNotIn("Invariant TraceIncomplete is violated", log_text)
             self.assertEqual(len(pids), 1, f"expected 1 worker JVM for all 5 jobs, saw {pids}")
 
