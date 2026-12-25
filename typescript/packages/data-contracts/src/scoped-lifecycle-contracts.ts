@@ -43,7 +43,7 @@ export interface FailedErasure {
  *   next start when the app ends before that. A newer token that confirms the profile takes the report back.
  * - `kept`: the account has a partition here that the report does not prove erased. A newer token confirmed
  *   it, or the report has no `profileId` and the partition is selected or was confirmed by another session or
- *   another token of the same second.
+ *   another token of the same second, and this app did not confirm it with the refused token.
  * - `not-found`: nothing here matches. The `profileId` names no partition of this account, no owner is recorded,
  *   or `account` is missing or unreadable. Normal for a repeated report and on another device.
  */

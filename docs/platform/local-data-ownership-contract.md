@@ -93,7 +93,8 @@ profile. `handleAccountErased(erased)` on the lifecycle decides which partition 
   another account. An older refused token never erases the partition of a newer confirmation.
 - When the request started with a confirmed profile, it looks only at the partition of that profile.
 - When no profile was confirmed, the refused token must be newer than the confirming one, or be the same
-  token. `iat` counts whole seconds, so another token of the same second erases nothing. When both tokens
+  token. `iat` counts whole seconds, so another token of the same second erases nothing, unless the running
+  app confirmed the profile with it. When both tokens
   have a `sid`, they must name the same session, because an older session can still renew its token after
   a new profile was confirmed.
 - A token without `iss`, `sub` or `iat`, and an opaque token, name no account. The partition stays.

@@ -227,6 +227,7 @@ export class PartitionRegistry {
       const { erasureMarker } = this.options;
       if (erasureMarker !== undefined) await limited(erasureMarker.clear(subject));
       await limited(removeScopedPersistenceRegistryEntry({ ...this.options, subject }));
+      this.confirmed.delete(subject);
       return undefined;
     } catch (cause) {
       return erasureFailure(cause);

@@ -80,9 +80,12 @@ function confirmOwner(entry: RegistryEntry, owner: PartitionOwner | undefined): 
 /** The newest confirmations of this process, by subject. The registry may have missed them. */
 export type ConfirmedOwners = ReadonlyMap<string, PartitionOwner>;
 
+/** The confirmation on record stays in the same second, because another tab may have written it later. */
 function confirmMissed(entry: RegistryEntry, confirmed: ConfirmedOwners): void {
   const owner = confirmed.get(entry.subject);
-  if (owner !== undefined && readOwner(entry.owner)?.id === owner.id) confirmOwner(entry, owner);
+  const recorded = readOwner(entry.owner);
+  if (owner === undefined || recorded?.id !== owner.id) return;
+  if (owner.tokenIssuedAt > recorded.tokenIssuedAt) entry.owner = owner;
 }
 
 /** What `recordPartitionUse` found. Another tab may have deleted the entry in the meantime. */
@@ -149,6 +152,18 @@ function isOtherSession(refused: PartitionOwner, confirmed: PartitionOwner): boo
   return sessionId !== refused.sessionId;
 }
 
+/** Whether this process confirmed the profile with the refused token, and nobody with a newer one. */
+function isOwnConfirmation(
+  entry: RegistryEntry,
+  { owner }: RefusedOwner,
+  confirmed: ConfirmedOwners,
+): boolean {
+  const own = confirmed.get(entry.subject);
+  const recorded = readOwner(entry.owner);
+  if (own?.id !== owner.id || recorded?.id !== owner.id) return false;
+  return own.tokenId === owner.tokenId && recorded.tokenIssuedAt === owner.tokenIssuedAt;
+}
+
 /** Keeps a report about a partition that is still selected, so it survives the end of the app. */
 function recordRefusal(entry: RegistryEntry, refused: RefusedOwner): boolean {
   if (refused.profileId === undefined || !isErased(entry, refused)) return false;
@@ -196,10 +211,10 @@ export function recordClosedRefusals({
 
 function erasureOutcome(
   entries: readonly RegistryEntry[],
+  erased: readonly RegistryEntry[],
   refused: RefusedOwner,
   isSelected: (subject: string) => boolean,
 ): AccountErasure {
-  const erased = entries.filter((entry) => isErased(entry, refused));
   if (erased.some(({ subject }) => !isSelected(subject))) return 'erased';
   if (erased.length > 0 && refused.profileId !== undefined) return 'waits-for-close';
   return entries.some((entry) => readOwner(entry.owner)?.id === refused.owner.id)
@@ -229,16 +244,17 @@ export function recordOwnerErasure({
         ({ subject }) => profileId === undefined || subject === profileId,
       );
       for (const entry of entries) confirmMissed(entry, confirmed);
-      const erased = entries.filter(
-        (entry) => !isSelected(entry.subject) && isErased(entry, refused),
+      const matching = entries.filter(
+        (entry) => isErased(entry, refused) || isOwnConfirmation(entry, refused, confirmed),
       );
+      const erased = matching.filter(({ subject }) => !isSelected(subject));
       const waiting = entries.filter(
         (entry) => isSelected(entry.subject) && recordRefusal(entry, refused),
       );
       const changed = waiting.length > 0 || erased.some((entry) => entry.erasing !== true);
       for (const entry of erased) entry.erasing = true;
       const result = {
-        outcome: erasureOutcome(entries, refused, isSelected),
+        outcome: erasureOutcome(entries, matching, refused, isSelected),
         erased: erased.map(({ subject, storeName }) => ({ subject, storeName })),
         isSelected:
           profileId === undefined || entries.length === 0 ? undefined : isSelected(profileId),
