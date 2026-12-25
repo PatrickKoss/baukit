@@ -30,6 +30,7 @@ export {
 } from '@baukit/async';
 export {
   unverifiedTokenAccount,
+  withoutTokenCredential,
   type ClearSessionOptions,
   type ErasedProfile,
   type TokenAccount,
@@ -50,6 +51,7 @@ export {
   type JsonValue,
   type UnavailableScope,
 } from './errors.js';
+export { throwIfAborted } from './retry.js';
 
 /** An explicitly selected API environment. */
 export interface ApiEnvironmentConfig {
@@ -141,7 +143,10 @@ export interface UnauthorizedContext {
 /** Explicit outcome of a 401 hook. `handled` preserves the original normalized rejection. */
 export type UnauthorizedRecovery = 'handled' | 'retry-once';
 
-/** Backward-compatible 401 notification or explicit recovery callback. */
+/**
+ * Backward-compatible 401 notification or explicit recovery callback. A rejection means that the
+ * credentials could not be renewed: the caller gets a `NetworkError` with that cause, not the 401.
+ */
 export type UnauthorizedHandler =
   | ((context: UnauthorizedContext) => void)
   | ((context: UnauthorizedContext) => Promise<void>)
@@ -154,16 +159,13 @@ export type UnauthorizedExhaustedHandler = (context: UnauthorizedContext) => voi
 /** Notification for a fenced product profile. Credential recovery is skipped. */
 export type ProfileErasedHandler = (context: UnauthorizedContext) => void | Promise<void>;
 
-/** Options shared by the standalone fetch wrapper and generated clients. */
-export interface ApiRuntimeOptions extends ApiEnvironmentConfig {
+interface CommonRuntimeOptions extends ApiEnvironmentConfig {
   readonly fetch?: FetchImplementation;
   readonly requestConstructor?: typeof Request;
   readonly tokenProvider?: TokenProvider;
   readonly traceparentProvider?: TraceparentProvider;
   readonly requestIdFactory?: () => string;
   readonly onUnauthorized?: UnauthorizedHandler;
-  readonly onUnauthorizedExhausted?: UnauthorizedExhaustedHandler;
-  readonly onProfileErased?: ProfileErasedHandler;
   /**
    * Subject of the session that `tokenProvider` answers for, or `undefined` while it is unknown. The
    * runtime reads it when a request starts, before each send and after each 401. Once it names another
@@ -187,12 +189,53 @@ export interface ApiRuntimeOptions extends ApiEnvironmentConfig {
   readonly now?: () => number;
 }
 
+/** Options of a runtime that keeps each request to the account it started for. */
+export interface AccountBoundApiRuntimeOptions extends CommonRuntimeOptions {
+  readonly sessionSubject: () => string | undefined;
+  readonly onUnauthorizedExhausted?: UnauthorizedExhaustedHandler;
+  readonly onProfileErased?: ProfileErasedHandler;
+  /**
+   * Runs instead of `onProfileErased` when the erased profile may not be the current one, for example
+   * after another account signed in. Delete the local data that `subject` or `refusedAccount` names, and
+   * keep the session. With a renewed token it can still be the current profile. Without a name no hook runs.
+   */
+  readonly onOtherProfileErased?: ProfileErasedHandler;
+}
+
+interface UnboundRuntimeOptions extends CommonRuntimeOptions {
+  readonly onUnauthorizedExhausted?: never;
+  readonly onProfileErased?: never;
+  readonly onOtherProfileErased?: never;
+}
+
+/**
+ * Options shared by the standalone fetch wrapper and generated clients. `onProfileErased`,
+ * `onOtherProfileErased` and `onUnauthorizedExhausted` need `sessionSubject`. Without it a late 401 of
+ * one account would run them for the account that signed in meanwhile, so creating the runtime throws.
+ */
+export type ApiRuntimeOptions = AccountBoundApiRuntimeOptions | UnboundRuntimeOptions;
+
 /** A configured runtime that can be handed to a product's generated client. */
 export interface ApiRuntime extends ApiEnvironmentConfig {
   readonly fetch: FetchImplementation;
 }
 
+/**
+ * The fetch of a runtime with `sessionSubject`. It rejects with `account_changed` instead of sending a
+ * request with the token of another account. A wrapper around it is not one until it says so itself.
+ */
+export interface AccountBoundFetch extends FetchImplementation {
+  readonly accountBound: true;
+}
+
+/** A runtime with `sessionSubject`. */
+export interface AccountBoundApiRuntime extends ApiRuntime {
+  readonly fetch: AccountBoundFetch;
+}
+
 /** Creates the fetch runtime used by standalone callers and generated clients. */
+export function createApiRuntime(options: AccountBoundApiRuntimeOptions): AccountBoundApiRuntime;
+export function createApiRuntime(options: ApiRuntimeOptions): ApiRuntime;
 export function createApiRuntime(options: ApiRuntimeOptions): ApiRuntime {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   return {
@@ -212,9 +255,26 @@ export function createApiClient<Paths extends object>(
 }
 
 /** Creates a standalone fetch wrapper with auth, request IDs, errors, and safe retries. */
+export function createApiFetch(options: AccountBoundApiRuntimeOptions): AccountBoundFetch;
+export function createApiFetch(options: ApiRuntimeOptions): FetchImplementation;
 export function createApiFetch(options: ApiRuntimeOptions): FetchImplementation {
+  requireSubjectForAccountHooks(options);
   const settings = fetchSettings(options, normalizeBaseUrl(options.baseUrl));
-  return (input, init) => runFetch(settings, input, init);
+  const fetch: FetchImplementation = (input, init) => runFetch(settings, input, init);
+  return options.sessionSubject === undefined
+    ? fetch
+    : Object.assign(fetch, { accountBound: true as const });
+}
+
+function requireSubjectForAccountHooks(options: ApiRuntimeOptions): void {
+  if (options.sessionSubject !== undefined) return;
+  for (const hook of [
+    'onProfileErased',
+    'onOtherProfileErased',
+    'onUnauthorizedExhausted',
+  ] as const) {
+    if (options[hook] !== undefined) throw new Error(`${hook} requires sessionSubject`);
+  }
 }
 
 /** Expected request fields used by MockFetch assertions. */

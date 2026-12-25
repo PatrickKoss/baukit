@@ -7,8 +7,9 @@ use std::{
 use anyhow::{Context, Result};
 
 use super::{
-    CONFIG_FILE, CheckContext, Finding, Rule,
-    config::{DocsFindingKind as Kind, DocsWaiver},
+    CheckConfig, CheckContext, Finding, Rule,
+    config::{CONFIG_FILE, DEFAULT_MAX_DOC_LINES, DocsConfig, DocsFindingKind as Kind, DocsWaiver},
+    exceptions::{PathTarget, Waivable, Waiver, waive, waived_summary},
     relative, walk,
 };
 use crate::{manifest::ReleaseManifest, security_txt::CivilDate};
@@ -67,8 +68,59 @@ impl Rule for Docs {
             )]);
         };
         let docs = &context.config.docs;
-        let problems = problems(context.root, &product, docs.max_lines, CivilDate::today()?)?;
-        Ok(apply_waivers(problems, &docs.waivers))
+        let (max_lines, limit_finding) = line_limit(docs);
+        let problems = problems(context.root, &product, max_lines, CivilDate::today()?)?;
+        let waivers: Vec<Waiver<PathTarget>> = docs.waivers.iter().map(Waiver::from).collect();
+        let (mut findings, open) = waive(NAME, &waivers, problems);
+        findings.extend(limit_finding);
+        findings.extend(open.into_iter().map(Problem::into_finding));
+        Ok(findings)
+    }
+
+    fn exceptions(&self, config: &CheckConfig, unused_waivers: usize) -> Option<String> {
+        waived_summary(NAME, config.docs.waivers.len(), unused_waivers)
+    }
+}
+
+/// The limit that applies, and what to say about it. A raise without a reason raises nothing.
+fn line_limit(docs: &DocsConfig) -> (usize, Option<Finding>) {
+    let limit = docs.max_lines;
+    let reason = docs.max_lines_reason.as_deref();
+    if limit <= DEFAULT_MAX_DOC_LINES {
+        let unneeded = reason.map(|_| {
+            Finding::error(
+                NAME,
+                CONFIG_FILE,
+                format!("`[docs] max-lines-reason` explains no raise, `max-lines` is at most the default of {DEFAULT_MAX_DOC_LINES}; remove it"),
+            )
+        });
+        return (limit, unneeded);
+    }
+    match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
+        Some(reason) => {
+            let raised =
+                format!("`[docs] max-lines = {limit}` (default {DEFAULT_MAX_DOC_LINES}): {reason}");
+            (limit, Some(Finding::note(NAME, CONFIG_FILE, raised)))
+        }
+        None => {
+            let unexplained = format!(
+                "`[docs] max-lines = {limit}` raises the default of {DEFAULT_MAX_DOC_LINES} without a `max-lines-reason`"
+            );
+            let finding = Finding::error(NAME, CONFIG_FILE, unexplained);
+            (DEFAULT_MAX_DOC_LINES, Some(finding))
+        }
+    }
+}
+
+impl From<&DocsWaiver> for Waiver<PathTarget> {
+    fn from(waiver: &DocsWaiver) -> Self {
+        Self {
+            rule: waiver.kind.key().to_owned(),
+            target: PathTarget {
+                path: waiver.path.clone(),
+            },
+            reason: waiver.reason.clone(),
+        }
     }
 }
 
@@ -104,7 +156,7 @@ impl Product {
 #[derive(Debug)]
 struct Problem {
     kind: Kind,
-    path: String,
+    target: PathTarget,
     line: Option<usize>,
     message: String,
 }
@@ -113,7 +165,9 @@ impl Problem {
     fn new(kind: Kind, path: &str, message: impl Into<String>) -> Self {
         Self {
             kind,
-            path: path.to_owned(),
+            target: PathTarget {
+                path: path.to_owned(),
+            },
             line: None,
             message: message.into(),
         }
@@ -127,7 +181,7 @@ impl Problem {
     fn into_finding(self) -> Finding {
         let finding = Finding::error(
             NAME,
-            self.path,
+            self.target.path,
             format!("{}: {}", self.kind.key(), self.message),
         );
         match self.line {
@@ -137,51 +191,16 @@ impl Problem {
     }
 }
 
-fn apply_waivers(problems: Vec<Problem>, waivers: &[DocsWaiver]) -> Vec<Finding> {
-    let mut findings = Vec::new();
-    let mut valid = Vec::new();
-    for waiver in waivers {
-        if waiver
-            .reason
-            .as_deref()
-            .is_some_and(|reason| !reason.trim().is_empty())
-        {
-            valid.push(waiver);
-        } else {
-            findings.push(Finding::error(
-                NAME,
-                CONFIG_FILE,
-                format!(
-                    "the docs waiver for `{}` ({}) has no reason; say why the finding is acceptable",
-                    waiver.path,
-                    waiver.kind.key()
-                ),
-            ));
-        }
+impl Waivable for Problem {
+    type Target = PathTarget;
+
+    fn rule(&self) -> &str {
+        self.kind.key()
     }
-    let waives = |waiver: &DocsWaiver, problem: &Problem| {
-        waiver.path == problem.path && waiver.kind == problem.kind
-    };
-    for waiver in &valid {
-        if !problems.iter().any(|problem| waives(waiver, problem)) {
-            findings.push(Finding::error(
-                NAME,
-                CONFIG_FILE,
-                format!(
-                    "the docs waiver for `{}` ({}) matches no finding; remove it",
-                    waiver.path,
-                    waiver.kind.key()
-                ),
-            ));
-        }
+
+    fn target(&self) -> &PathTarget {
+        &self.target
     }
-    findings.extend(
-        problems
-            .into_iter()
-            .filter(|problem| !valid.iter().any(|waiver| waives(waiver, problem)))
-            .map(Problem::into_finding),
-    );
-    findings
 }
 
 fn problems(

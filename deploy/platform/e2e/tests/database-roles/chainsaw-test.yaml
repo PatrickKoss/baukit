@@ -1,0 +1,171 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: database-roles
+spec:
+  description: >-
+    Tenant e2e-roles starts with a database whose logins own the schema and moves to app logins that
+    cannot change tables, in the order of components/tenant-database/README.md. The chart's migrate Job
+    changes the schema at every step. After the move the app login may not create, alter, drop or
+    truncate a table, take the owner's role or read _sqlx_migrations. Two later releases each add a table
+    with the migration login, the second after CNPG rotated its password, and the app login reads and
+    writes both without another grant. A role that the group joined WITH INHERIT FALSE gives its rights
+    only after SET ROLE, and CNPG keeps that option when it reconciles the group.
+  timeouts:
+    exec: 10m
+  catch:
+    - script:
+        content: |
+          kubectl -n e2e-roles get pods,jobs,events -o wide
+          kubectl -n e2e-roles logs -l baukit.dev/process=migrate --tail=40
+          kubectl -n postgres get databaserole,database -o wide
+          kubectl -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=40
+  steps:
+    - name: earlier-run-is-gone
+      try:
+        - script:
+            timeout: 30m
+            content: |
+              kubectl -n postgres wait database/e2e-roles databaserole/e2e-roles-database databaserole/e2e-roles-schema databaserole/e2e-roles-app-group databaserole/e2e-roles-app-a databaserole/e2e-roles-app-b databaserole/e2e-roles-migrate databaserole/e2e-roles-owner-a databaserole/e2e-roles-owner-b databaserole/e2e-roles-superuser databaserole/e2e-roles-reader --for=delete --timeout=29m
+    - name: a-product-whose-logins-own-the-schema
+      try:
+        - script:
+            timeout: 6m
+            content: |
+              set -eu
+              ns=e2e-roles
+              apply() { kubectl --as=system:serviceaccount:flux-system:kustomize-controller apply --server-side --force-conflicts --field-manager=kustomize-controller -f "$1"; }
+              kubectl apply -f - <<YAML
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: $ns
+                labels:
+                  baukit.dev/tenant: "true"
+                  baukit.dev/postgres-client: "true"
+                  pod-security.kubernetes.io/enforce: restricted
+                  pod-security.kubernetes.io/enforce-version: v1.37
+                  pod-security.kubernetes.io/audit: restricted
+                  pod-security.kubernetes.io/warn: restricted
+              YAML
+              apply before.yaml
+              kubectl -n postgres wait databaserole/e2e-roles-owner-a databaserole/e2e-roles-owner-b database/e2e-roles --for=jsonpath='{.status.applied}'=true --timeout=3m
+              # Flux applies again at every interval. CNPG drops false fields with its finalizer, and the second apply restores them.
+              apply before.yaml
+              [ "$(kubectl -n postgres get databaserole e2e-roles-database -o jsonpath='{.spec.createdb}')" = false ]
+              kubectl -n postgres wait databaserole/e2e-roles-owner-a databaserole/e2e-roles-owner-b database/e2e-roles --for=jsonpath='{.status.applied}'=true --timeout=3m
+              kubectl -n "$ns" wait secret/platform-db-e2e-roles-owner --for=jsonpath='{.data.password}' --timeout=1m
+              kubectl -n "$ns" apply -f network-policy.yaml
+              kubectl -n "$ns" create configmap migrate --from-file=migrate.sh
+              kubectl -n "$ns" create configmap roles-probe --from-file=probe.sh
+              kubectl -n "$ns" create secret generic database-url --from-literal=uri='postgres://postgres-cluster-rw.postgres:5432/e2e_roles?sslmode=require'
+              ./release.sh 1
+              echo "PASS: release 1 runs with a login that owns the schema"
+      cleanup:
+        - script:
+            timeout: 16m
+            content: |
+              set -eu
+              kubectl delete namespace e2e-roles --ignore-not-found --wait=true --timeout=3m
+              ../../end-sessions.sh e2e_roles
+              kubectl -n postgres delete database e2e-roles --ignore-not-found --wait=true --timeout=2m
+              kubectl -n postgres delete databaserole e2e-roles-database e2e-roles-schema e2e-roles-app-group e2e-roles-app-a e2e-roles-app-b e2e-roles-migrate e2e-roles-owner-a e2e-roles-owner-b e2e-roles-superuser e2e-roles-reader --ignore-not-found --wait=true --timeout=2m
+              kubectl -n postgres delete role,rolebinding e2e-roles-owner-password e2e-roles-database-passwords --ignore-not-found
+              kubectl -n postgres delete configmap platform-db-e2e-roles-owner platform-db-e2e-roles-app platform-db-e2e-roles-migrate --ignore-not-found
+    - name: a-superuser-session-in-the-namespace-of-the-suite
+      try:
+        - script:
+            timeout: 6m
+            content: |
+              set -eu
+              ns=e2e-roles
+              image=$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')
+              sed "s#SUPERUSER_IMAGE#$image#" superuser.yaml | kubectl apply -f -
+              kubectl -n postgres wait databaserole/e2e-roles-superuser --for=jsonpath='{.status.applied}'=true --timeout=2m
+              kubectl -n postgres wait databaserole/e2e-roles-superuser --for=jsonpath='{.status.secretResourceVersion}' --timeout=1m
+              kubectl -n postgres get secret e2e-roles-superuser-password -o json |
+                jq '{apiVersion, kind, metadata: {name: "roles-superuser"}, data: {username: .data.username, password: .data.password}}' |
+                kubectl -n "$ns" create -f -
+              kubectl -n "$ns" wait job/roles-superuser --for=jsonpath='{.status.ready}'=1 --timeout=2m
+              [ "$(./superuser.sh -c 'select rolsuper from pg_roles where rolname = current_user')" = t ]
+    - name: the-schema-role-takes-over
+      try:
+        - script:
+            timeout: 6m
+            content: |
+              set -eu
+              component=../../../components/tenant-database
+              owner() { ./superuser.sh -c "select datdba::regrole from pg_database where datname = 'e2e_roles'"; }
+              ./superuser.sh -v app_role=e2e_roles_app <"$component/move-owner.sql"
+              [ "$(owner)" = e2e_roles_schema ]
+              # An unrelated change of the Database before its owner field follows.
+              kubectl -n postgres patch database e2e-roles --type merge -p '{"spec":{"connectionLimit":29}}'
+              ./reconciled.sh
+              echo "after a reconciliation with the old owner field: $(owner)"
+              ./superuser.sh -v app_role=e2e_roles_app <"$component/move-owner.sql"
+              kubectl -n postgres patch database e2e-roles --type merge -p '{"spec":{"owner":"e2e_roles_schema","connectionLimit":30}}'
+              ./reconciled.sh
+              [ "$(owner)" = e2e_roles_schema ] || { echo "the owner is $(owner)" >&2; exit 1; }
+              if ./superuser.sh -v app_role=e2e_roles_app <"$component/finish-move.sql"; then
+                echo 'the move finished before the grants' >&2
+                exit 1
+              fi
+              ./release.sh 2
+              echo "PASS: the owner login migrates as the schema role"
+    - name: processes-and-migrations-get-their-own-logins
+      try:
+        - script:
+            timeout: 8m
+            content: |
+              set -eu
+              ns=e2e-roles
+              apply() { kubectl --as=system:serviceaccount:flux-system:kustomize-controller apply --server-side --force-conflicts --field-manager=kustomize-controller -f "$1"; }
+              component=../../../components/tenant-database
+              ./render.sh access | apply -
+              ./render.sh cnpg | apply -
+              kubectl -n postgres wait databaserole/e2e-roles-schema databaserole/e2e-roles-app-group databaserole/e2e-roles-app-a databaserole/e2e-roles-app-b databaserole/e2e-roles-migrate --for=jsonpath='{.status.applied}'=true --timeout=3m
+              ./reconciled.sh
+              kubectl -n "$ns" wait secret/platform-db-e2e-roles-app secret/platform-db-e2e-roles-migrate --for=jsonpath='{.data.password}' --timeout=1m
+              ./release.sh 3 --values values-split.yaml
+              kubectl -n postgres delete databaserole e2e-roles-owner-a e2e-roles-owner-b --timeout=2m
+              acting() { sed -n '/^-- app logins that act/,/;$/p' "$component/README.md" | sed 's/shop/e2e_roles/g' | ./superuser.sh; }
+              [ -n "$(acting)" ] || { echo 'the query of the README finds no app login before the last step' >&2; exit 1; }
+              ./superuser.sh -v app_role=e2e_roles_app <"$component/finish-move.sql"
+              [ -z "$(acting)" ] || { echo "these logins still act as the owner: $(acting)" >&2; exit 1; }
+              ./probe-job.sh 3
+              echo "PASS: the app login works and cannot change the schema"
+    - name: rights-that-need-set-role
+      try:
+        - script:
+            timeout: 5m
+            content: ./set-role.sh
+      cleanup:
+        - script:
+            timeout: 2m
+            content: |
+              set -eu
+              ./superuser.sh -c 'drop role if exists e2e_roles_auditor'
+              ./superuser.sh -c 'drop role if exists e2e_roles_granter'
+    - name: a-rotated-migration-login-adds-a-table
+      try:
+        - script:
+            timeout: 6m
+            content: |
+              set -eu
+              ns=e2e-roles
+              digest() { kubectl -n "$ns" get secret "platform-db-e2e-roles-$1" -o jsonpath='{.data.username} {.data.password}' | sha256sum; }
+              migrate=$(digest migrate)
+              app=$(digest app)
+              kubectl -n postgres annotate databaserole e2e-roles-migrate cnpg.io/rotatePassword=now --overwrite
+              deadline=$(($(date +%s) + 60))
+              until [ "$migrate" != "$(digest migrate)" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the copy kept the old password' >&2; exit 1; }
+                sleep 1
+              done
+              [ "$app" = "$(digest app)" ] || { echo 'the app login changed with it' >&2; exit 1; }
+              ./release.sh 4 --values values-split.yaml
+              ./probe-job.sh 4
+              owners=$(./superuser.sh -c "select distinct defaclrole::regrole from pg_default_acl")
+              [ "$owners" = e2e_roles_schema ] || { echo "default privileges belong to: $owners" >&2; exit 1; }
+              echo "PASS: release 4 migrated with the new password and its table needs no grant"

@@ -1,5 +1,7 @@
 import type { ErasedProfile } from '@baukit/api-runtime';
 
+import type { LoginOptions } from './login-options.js';
+
 export type {
   ClearSessionOptions,
   ErasedProfile,
@@ -16,9 +18,18 @@ export type SessionExpiredReason =
 export interface LogoutOptions {
   /**
    * `false` ends only the backend session and leaves the IdP session open, so the caller keeps
-   * control and can start a fresh login, as an account switch does. Defaults to `true`.
+   * control and can start a fresh login, as an account switch does. Defaults to `true`, which opens
+   * the sign-out page of the provider when the backend names one. `'always'` opens it also when the
+   * backend had no session, for a person whom only the provider still knows. The provider then asks
+   * for a confirmation.
    */
-  readonly endIdpSession?: boolean;
+  readonly endIdpSession?: boolean | 'always';
+  /**
+   * Starts this sign-in after the sign-out page of the provider, or at once when the page does not
+   * open. `handleCallback()` starts it when the page comes back. Nothing starts when the person
+   * leaves the sign-out page another way.
+   */
+  readonly thenLogin?: LoginOptions;
   /**
    * Runs after the session ended and before the page leaves for the sign-out page. Close the
    * account's local data here, not before `logout()`: when the logout fails, the account is still
@@ -41,4 +52,26 @@ export function sessionExpiredEvent(
   erased?: ErasedProfile,
 ): SessionExpiredEvent {
   return { type: 'session-expired', reason, ...(erased === undefined ? {} : { erased }) };
+}
+
+export class SessionListeners {
+  private readonly listeners = new Set<SessionExpiredListener>();
+
+  /** Returns the function that removes the listener. */
+  public add(listener: SessionExpiredListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public notify(event: SessionExpiredEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Observers cannot change the terminal unauthenticated result.
+      }
+    }
+  }
 }

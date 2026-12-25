@@ -25,6 +25,7 @@ tester.run('no-sensitive-log', sensitiveData.rules['no-sensitive-log'], {
     { code: 'logger.info(item.ownerName);', options: personal },
     { code: 'telemetry.captureError(error, { kind: error.name });', options: personal },
     'Math.log(tokenCount);',
+    { code: 'reporter.captureException(error, { route });', options: personal },
     { code: "analytics.capture({ name: 'item_saved' });", options: personal },
   ],
   invalid: [
@@ -46,6 +47,10 @@ tester.run('no-sensitive-log', sensitiveData.rules['no-sensitive-log'], {
       code: 'telemetry.captureError(error, { authorization: header });',
       errors: [{ messageId: 'sensitive', data: { name: 'authorization' } }],
     },
+    ...['captureError', 'captureException', 'captureMessage'].map((method) => ({
+      code: `reporter.${method}(error, { password });`,
+      errors: [{ messageId: 'sensitive', data: { name: 'password' } }],
+    })),
     {
       code: "analytics.capture('item_saved', { ownerId: item.ownerId });",
       options: personal,

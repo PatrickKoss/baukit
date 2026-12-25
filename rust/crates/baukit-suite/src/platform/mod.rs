@@ -8,6 +8,8 @@
 mod cache;
 mod config;
 mod credits;
+#[cfg(feature = "postgres")]
+mod event_writes;
 mod events;
 mod hub;
 mod hub_request;
@@ -32,6 +34,8 @@ mod tickets;
 pub use cache::*;
 pub use config::PlatformConfig;
 pub use credits::*;
+#[cfg(feature = "postgres")]
+pub use event_writes::{EventWriteGuard, SubjectAccounts, SubjectWrites};
 pub use events::*;
 pub use hub::*;
 #[cfg(feature = "postgres")]
@@ -113,7 +117,8 @@ pub trait PlatformEventHandler: Send + Sync + 'static {
         async move { self.prepare(event).await }
     }
     /// Return `Unavailable` for a retry, or `Invalid` for permanent rejection.
-    /// Use `context.postgres()` for writes that must commit with the receipt.
+    /// Use `context.postgres()` for writes that must commit with the receipt, and
+    /// `EventWriteGuard::lock` for rows that belong to a person.
     /// Return its database errors. After one, the inbox answers `Unavailable` and the hub sends
     /// the event again, also when the handler returned `Ok`.
     /// Never send `COMMIT` or `ROLLBACK` as SQL text: the inbox does not notice it.

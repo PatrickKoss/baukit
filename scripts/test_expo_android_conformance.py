@@ -37,6 +37,11 @@ echo device-phase >> "$EVENTS"
 """
 
 
+def end_if_running(pid: int) -> None:
+    if process_running(pid):
+        os.kill(pid, signal.SIGKILL)
+
+
 class ExpoAndroidPhaseTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -74,7 +79,7 @@ class ExpoAndroidPhaseTest(unittest.TestCase):
         return [
             "sdk-setup",
             f"pnpm --dir {self.root}/typescript install --frozen-lockfile",
-            f"pnpm --dir {self.root}/typescript --filter @baukit/data-contracts run build",
+            f"pnpm --dir {self.root}/typescript --filter @baukit/data-contracts... run build",
             f"pnpm --dir {self.example} install --frozen-lockfile",
             f"pnpm --dir {self.example} run typecheck",
             f"pnpm --dir {self.example} exec expo prebuild --clean --platform android",
@@ -315,7 +320,18 @@ case "$*" in
   *'get-state') [[ -e "$EVENTS.broken" || -e "$EVENTS.hangs" ]] || echo device ;;
   *'getprop sys.boot_completed') echo 1 ;;
   *'pidof com.android.systemui') echo 321 ;;
-  *'dumpsys window displays') echo '  mCurrentFocus=Window{1 u0 launcher}' ;;
+  *'dumpsys window displays')
+    if [[ -e "$EVENTS.anr" ]]; then
+      echo '  mCurrentFocus=Window{1 u0 Application Not Responding: com.android.systemui}'
+    else
+      echo '  mCurrentFocus=Window{1 u0 launcher}'
+    fi
+    ;;
+  *'am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS') rm -f "$EVENTS.anr" ;;
+  *'dumpsys activity service '*)
+    [[ -e "$EVENTS.stuck" ]] || echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1'
+    ;;
+  *'cmd package bg-dexopt-job') [[ -z "${ANR_WHILE_SETTLING:-}" ]] || touch "$EVENTS.anr" ;;
   *'cat /proc/stat') printf 'cpu  10 0 10 80 0 0 0 0 0 0\\ncpu0 10 0 10 80 0 0 0 0 0 0\\n' ;;
   *'emu avd snapshot save '*) echo "$SAVE_REPLY" ;;
 esac
@@ -332,6 +348,13 @@ printf 'docker %s\\n' "$*" >> "$EVENTS"
 containers="$EVENTS.containers"
 mkdir -p "$containers"
 case "$1" in
+  image) [[ -z "${PULL_FAILURE:-}" ]] || exit 1 ;;
+  pull)
+    if [[ "$(grep -c '^docker pull ' "$EVENTS")" -eq 1 ]]; then
+      echo "$PULL_FAILURE" >&2
+      exit 1
+    fi
+    ;;
   run)
     while (($#)); do
       case "$1" in
@@ -416,6 +439,7 @@ esac
                 "EVENTS": str(self.events),
                 "TEST_RUNNER_PID": str(os.getpid()),
                 "SAVE_REPLY": save_reply,
+                "BAUKIT_QA_POLL_SECONDS": "0.01",
                 **settings,
             },
             text=True,
@@ -458,6 +482,76 @@ esac
         self.assertEqual(self.boot("OK").returncode, 0)
         self.assertEqual(self.saves(), 1)
 
+    def assert_the_dialog_closed_before_the_save(self) -> None:
+        events = self.events.read_text()
+        self.assertEqual(events.count("CLOSE_SYSTEM_DIALOGS"), 1)
+        self.assertLess(events.index("CLOSE_SYSTEM_DIALOGS"), events.index("snapshot save"))
+
+    def test_a_dialog_over_the_first_boot_is_closed_before_the_save(self) -> None:
+        Path(f"{self.events}.anr").touch()
+
+        boot = self.boot("OK")
+
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        self.assert_the_dialog_closed_before_the_save()
+
+    def test_a_dialog_that_opens_while_the_phone_settles_is_closed_before_the_save(self) -> None:
+        boot = self.boot("OK", ANR_WHILE_SETTLING="1")
+
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        self.assert_the_dialog_closed_before_the_save()
+
+    def test_a_phone_that_does_not_become_idle_is_not_saved(self) -> None:
+        Path(f"{self.events}.stuck").touch()
+
+        boot = self.boot("OK", BAUKIT_QA_IDLE_TIMEOUT_SECONDS="0.3")
+
+        self.assertNotEqual(boot.returncode, 0)
+        self.assertIn("did not become ready", boot.stderr)
+        self.assertEqual(self.saves(), 0)
+        self.assertEqual(list(self.avd.glob("*.ready")), [])
+
+    def test_a_dialog_over_a_loaded_snapshot_is_closed(self) -> None:
+        self.assertEqual(self.boot("OK").returncode, 0)
+        dialog = Path(f"{self.events}.anr")
+        dialog.touch()
+
+        boot = self.boot("OK")
+
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        self.assertIn("closing an ANR dialog", boot.stderr)
+        self.assertFalse(dialog.exists())
+        self.assertEqual(self.saves(), 0)
+
+    def test_a_loaded_snapshot_that_does_not_become_idle_is_saved_anew(self) -> None:
+        self.assertEqual(self.boot("OK").returncode, 0)
+        stuck = Path(f"{self.events}.stuck")
+        stuck.touch()
+
+        hanging = self.boot("OK", BAUKIT_QA_IDLE_TIMEOUT_SECONDS="0.3")
+        self.assertNotEqual(hanging.returncode, 0)
+        self.assertIn("Removed the ready mark of snapshot ", hanging.stderr)
+        stuck.unlink()
+
+        self.assertEqual(self.boot("OK").returncode, 0)
+        self.assertEqual(self.saves(), 1)
+
+    def test_a_missing_emulator_image_is_pulled_again_only_after_a_network_error(self) -> None:
+        for failure, status, pulls in (("connection reset by peer", 0, 2), ("not found", 1, 1)):
+            with self.subTest(failure):
+                boot = self.boot(
+                    "OK",
+                    self.WITHOUT_KVM,
+                    self.CONTAINER_RUNS,
+                    trap="expo_android_cleanup",
+                    PULL_FAILURE=failure,
+                    DOCKER_RETRY_DELAY_SECONDS="0",
+                )
+                self.assertEqual(boot.returncode, status, boot.stderr)
+                events = self.events.read_text()
+                self.assertEqual(events.count("docker pull "), pulls)
+                self.assertEqual(events.count("docker run "), int(status == 0))
+
     def test_a_killed_run_frees_the_host_lock_after_its_emulator_stopped(self) -> None:
         killed = self.boot("OK", after="kill -KILL $$\n")
         self.assertEqual(killed.returncode, -signal.SIGKILL)
@@ -497,6 +591,47 @@ esac
                 self.assertEqual((self.containers(), self.sessions()), ([], []))
                 self.await_free_host_lock()
                 self.assertEqual(self.events.read_text().count("docker rm "), 1, "started again")
+
+    def stop_before_kept(self, pid: str, started: str, before: str = "", after: str = "") -> int:
+        """Stops the run once `started` holds, right before it keeps the pid of that job."""
+        waits = f"trap - DEBUG; until {started}; do sleep 0.02; done"
+        stop = f'{waits}; jobs -p | tail -n 1 > "$EVENTS.job"; kill $$'
+        at_the_gap = f"set -T\ntrap '[[ $BASH_COMMAND != {pid}=* ]] || {{ {stop}; }}' DEBUG\n"
+        stopped = self.boot("OK", before + at_the_gap, after, trap="expo_android_cleanup")
+        self.assertEqual(stopped.returncode, 128 + signal.SIGTERM, stopped.stderr)
+        self.await_free_host_lock()
+        return int(Path(f"{self.events}.job").read_text())
+
+    def test_a_stop_before_the_run_keeps_the_pid_ends_the_emulator(self) -> None:
+        for name, started, before in (
+            ("process", 'grep -q "^emulator " "$EVENTS"', "EMULATOR_EXIT_SECONDS=1\n"),
+            ("container", 'compgen -G "$EVENTS.containers/*" >/dev/null', self.WITHOUT_KVM),
+            ("container client that starts", "true", self.WITHOUT_KVM),
+        ):
+            with self.subTest(name):
+                emulator = self.stop_before_kept("emulator_pid", started, before)
+                self.assertFalse(process_running(emulator))
+                self.assertEqual(list(Path(f"{self.events}.containers").glob("*")), [])
+
+    def test_a_stop_before_the_run_keeps_the_pid_ends_metro(self) -> None:
+        metro = self.root / "sdk/bin/corepack"
+        metro.write_text('#!/bin/sh\ntouch "$EVENTS.metro"\nexec sleep 60\n')
+        without_a_group = self.root / "sdk/bin/setsid"
+        without_a_group.write_text(metro.read_text())
+        for path in (metro, without_a_group):
+            path.chmod(0o755)
+        for name in ("before it has a group of its own", "in its own group"):
+            with self.subTest(name):
+                Path(f"{self.events}.metro").unlink(missing_ok=True)
+                pid = self.stop_before_kept(
+                    "metro_pid",
+                    '[[ -e "$EVENTS.metro" ]]',
+                    "EMULATOR_EXIT_SECONDS=1\n",
+                    "expo_android_start_metro\n",
+                )
+                self.addCleanup(end_if_running, pid)
+                self.assertFalse(process_running(pid))
+            without_a_group.unlink(missing_ok=True)
 
     def test_a_container_that_does_not_stop_keeps_the_host_lock(self) -> None:
         stubborn = Path(f"{self.events}.stubborn")
@@ -643,25 +778,33 @@ adb() {
   shift 2
   case "$*" in
     *"run-as dev.baukit.conformance "*) ${RUN_AS:-run_as} "${@:4}" ;;
-    "shell monkey"*) launch_app ;;
+    "shell am start -n dev.baukit.conformance/.MainActivity"*) launch_app ;;
   esac
 }
 run_as() { (cd "$device" && "$@"); }
 launch_app() {
+  [[ -z "$START_ERROR" ]] || { echo "$START_ERROR"; return 0; }
   [[ -z "$APP_RESULT" ]] || printf '%s' "$APP_RESULT" > "$device/$RESULT_FILE"
 }
 expo_android_launch
 expo_android_await_markers FAIL PASS GRANTED
 """
 
-    def run_app(self, result: str, run_as: str = "run_as") -> subprocess.CompletedProcess[str]:
+    def run_app(
+        self, result: str, run_as: str = "run_as", start_error: str = ""
+    ) -> subprocess.CompletedProcess[str]:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         example = Path(directory.name) / "examples/conformance"
         example.mkdir(parents=True)
         return run_process(
             ["bash", "-c", self.DRIVER, "test", str(SCRIPT), str(example)],
-            env={**os.environ, "APP_RESULT": result, "RUN_AS": run_as},
+            env={
+                **os.environ,
+                "APP_RESULT": result,
+                "RUN_AS": run_as,
+                "START_ERROR": start_error,
+            },
             text=True,
             capture_output=True,
             check=False,
@@ -692,6 +835,14 @@ expo_android_await_markers FAIL PASS GRANTED
         self.assertIn("Timed out waiting for: PASS GRANTED", result.stderr)
         self.assertNotIn("earlier run", result.stdout + result.stderr)
 
+    def test_an_app_that_does_not_start_fails_without_the_wait_for_its_result(self) -> None:
+        error = "Error: Activity class {dev.baukit.conformance/.MainActivity} does not exist."
+        result = self.run_app("PASS\nGRANTED\n", start_error=error)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(error, result.stderr)
+        self.assertNotIn("Timed out", result.stderr)
+
     def test_launch_fails_when_the_earlier_result_stays(self) -> None:
         result = self.run_app("PASS\nGRANTED\n", run_as="false")
 
@@ -706,6 +857,7 @@ source "$1"
 expo_android_boot() { echo boot >> "$EVENTS"; android_serial=emulator-5554; }
 expo_android_install() { echo install >> "$EVENTS"; }
 expo_android_start_metro() { echo metro >> "$EVENTS"; }
+expo_android_check_keyboard() { echo keyboard >> "$EVENTS"; return "${KEYBOARD_STATUS:-0}"; }
 corepack() {
   printf 'corepack %s\n' "$*" >> "$EVENTS"
   if [[ "$*" == *"exec expo prebuild"* ]]; then
@@ -723,7 +875,7 @@ adb() {
     *"run-as dev.baukit.deviceconformance "*) (cd "$device" && "${@:4}") ;;
     "shell pm grant"*) echo granted > "$device/perm" ;;
     "shell pm revoke"*) echo denied > "$device/perm" ;;
-    "shell monkey"*)
+    "shell am start -n dev.baukit.deviceconformance/.MainActivity"*)
       if [[ "$(cat "$device/perm" 2>/dev/null || true)" == granted ]]; then
         printf '%s\n' "$GRANTED_RESULT" > "$device/$RESULT_FILE"
       else
@@ -793,6 +945,7 @@ expo_android_run_device "$2"
             self.assertEqual(events.count("boot"), 1)
             self.assertEqual(events.count("install"), 1)
             self.assertEqual(events.count("metro"), 1)
+            self.assertEqual(events.count("keyboard"), 1)
             self.assertIn(
                 "adb shell pm grant dev.baukit.deviceconformance "
                 "android.permission.POST_NOTIFICATIONS",
@@ -873,6 +1026,7 @@ done
         self.assertIn("@baukit/data-contracts-expo-sqlite", output["sqlite"])
         self.assertIn("@baukit/notifications-expo", output["notifications"])
         for pkg in (
+            "@baukit/a11y-core",
             "@baukit/async",
             "@baukit/data-contracts",
             "@baukit/data-contracts-expo-sqlite",

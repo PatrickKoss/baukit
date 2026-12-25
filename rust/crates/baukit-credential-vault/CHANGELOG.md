@@ -4,6 +4,19 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `VersionedCredentialVault` with `load_version` and `replace_version`, which stores only while the row is the one that was read. `PostgresCredentialVault` implements it without a migration.
+- Feature `test-support` has `MemoryCredentialVault` and `check_versioned_vault_conformance` for adapters of your own.
+
+### Changed
+
+- One call of a `SealedRows` or a `KeyChangeLog` may take 2 minutes. After that the step rolls back, and the next pass starts at the first batch. Keep the batches small enough.
+
+### Fixed
+
+- A key rotation ends its step when PostgreSQL gives no answer for 35 seconds, and tries again with the next pass. Before, a dropped connection stopped the rotation until the process restarted, and `KeyRotation::start` could hang.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

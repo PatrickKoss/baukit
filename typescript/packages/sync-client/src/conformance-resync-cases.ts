@@ -28,6 +28,7 @@ export function fullResyncConformanceCases<T extends SyncConformanceTypes>(
     ...deferredResetCases(kit, fullResync),
     ...repeatedStaleCursorCases(kit, fullResync),
     ...multiPageResyncCases(kit, fullResync),
+    ...refusedEditResyncCases(kit, fullResync),
   ];
 }
 
@@ -275,6 +276,41 @@ function multiPageResyncCases<T extends SyncConformanceTypes>(
           assert(
             sameRows(await adapter.local.snapshot(clientA), await adapter.server.snapshot(server)),
             'full resync across several pages left the client different from the server',
+          );
+        }),
+    },
+  ];
+}
+
+function refusedEditResyncCases<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: SyncConformanceFullResyncCallbacks<T['client'], T['server'], T['cursor']>,
+): SyncConformanceTestCase[] {
+  const { adapter, inScenario, assertPendingState, push, pullAll, recoverFromStaleCursor } = kit;
+  return [
+    {
+      name: 'an unresolved refused edit does not block a full resync',
+      run: () =>
+        inScenario(async ({ clientA, server }) => {
+          const purged = change('refused-purged', 'refused-purged', 10, 'purged');
+          await adapter.server.seed(server, change('refused-seed', 'refused-edit', 20, 'server'));
+          await adapter.server.seed(server, purged);
+          await pullAll(clientA, server);
+          await adapter.outbox.enqueue(
+            clientA,
+            change('refused-local', 'refused-edit', 15, 'local'),
+          );
+          await push(clientA, server);
+          await assertPendingState(clientA, 0);
+          await fullResync.purgeTombstones(server, [purged]);
+
+          await expectCompleted(
+            recoverFromStaleCursor(clientA, server, fullResync),
+            'a refused edit without pending work blocked the full resync',
+          );
+          assert(
+            sameRows(await adapter.local.snapshot(clientA), await adapter.server.snapshot(server)),
+            'the full resync after a refused edit left the client different from the server',
           );
         }),
     },

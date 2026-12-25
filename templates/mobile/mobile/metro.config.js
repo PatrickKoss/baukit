@@ -12,8 +12,7 @@ isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const config = getDefaultConfig(import.meta.dirname);
 config.cacheVersion = variantCacheVersion(process.env) ?? config.cacheVersion;
-{% if context.pwa and not context.web %}config.resolver.assetExts.push('wasm');
-{% endif %}const existingBlockList = config.resolver.blockList;
+const existingBlockList = config.resolver.blockList;
 const ignoredSiblings = new RegExp(
   `^${repositoryRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?!mobile/)[^/]+/`,
 );

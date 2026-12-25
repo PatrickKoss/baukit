@@ -1064,7 +1064,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 70
       },
@@ -1093,6 +1093,53 @@
         }
       ],
       "title": "Failed runtime assertions (1h)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 70
+      },
+      "id": 75,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (service, file, line) (increase(panics_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[1h]))",
+          "legendFormat": "{{service}} {{file}}:{{line}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Panics by source line (1h)",
       "type": "timeseries"
     },
     {
@@ -1763,7 +1810,7 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 113
       },
@@ -1793,6 +1840,52 @@
       ],
       "title": "Circuit openings (1h)",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "The hosts each outbound client is configured for. user-chosen stands for a client whose hosts the operator did not list, such as webhooks. other stands for hosts past the first 20 of one client.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 113
+      },
+      "id": 74,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max by (destination, server_address) (egress_destination_info{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "__auto",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Configured outbound hosts",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            }
+          }
+        }
+      ],
+      "type": "table"
     },
     {
       "collapsed": false,
@@ -2261,12 +2354,61 @@
       "type": "timeseries"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "`refused` means that the owner has to connect again. `unreadable`, `misconfigured` and `not_stored` need an operator, and the owner does not see them.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 145
+      },
+      "id": 76,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (outcome) (increase(integration_token_renewals_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[1h]))",
+          "legendFormat": "{{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Provider token renewals (1h)",
+      "type": "timeseries"
+    },
+    {
       "collapsed": true,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 145
+        "y": 153
       },
       "id": 57,
       "panels": [
@@ -2290,7 +2432,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 138
+            "y": 146
           },
           "id": 37,
           "options": {
@@ -2339,7 +2481,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 138
+            "y": 146
           },
           "id": 38,
           "options": {
@@ -2359,6 +2501,7 @@
           "targets": [
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (tool, le) (rate(mcp_tool_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{tool}}",
               "range": true,
@@ -2388,7 +2531,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 138
+            "y": 146
           },
           "id": 39,
           "options": {
@@ -2408,6 +2551,7 @@
           "targets": [
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (service, le) (rate(mcp_request_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{service}} request",
               "range": true,
@@ -2415,6 +2559,7 @@
             },
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (service, le) (rate(mcp_authentication_policy_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{service}} token check",
               "range": true,
@@ -2444,7 +2589,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 146
+            "y": 154
           },
           "id": 40,
           "options": {
@@ -2493,7 +2638,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 146
+            "y": 154
           },
           "id": 41,
           "options": {
@@ -2532,7 +2677,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 146
+        "y": 154
       },
       "id": 58,
       "panels": [
@@ -2556,7 +2701,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 139
+            "y": 147
           },
           "id": 42,
           "options": {
@@ -2605,7 +2750,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 139
+            "y": 147
           },
           "id": 43,
           "options": {
@@ -2654,7 +2799,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 139
+            "y": 147
           },
           "id": 44,
           "options": {
@@ -2693,7 +2838,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 147
+        "y": 155
       },
       "id": 59,
       "panels": [
@@ -2717,7 +2862,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 140
+            "y": 148
           },
           "id": 45,
           "options": {
@@ -2766,7 +2911,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 140
+            "y": 148
           },
           "id": 46,
           "options": {
@@ -2805,7 +2950,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 148
+        "y": 156
       },
       "id": 60,
       "panels": [
@@ -2829,7 +2974,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 141
+            "y": 149
           },
           "id": 47,
           "options": {
@@ -2878,7 +3023,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 141
+            "y": 149
           },
           "id": 48,
           "options": {
@@ -2927,7 +3072,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 149
+            "y": 157
           },
           "id": 49,
           "options": {
@@ -2976,7 +3121,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 149
+            "y": 157
           },
           "id": 50,
           "options": {
@@ -3025,7 +3170,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 157
+            "y": 165
           },
           "id": 72,
           "options": {
@@ -3081,7 +3226,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 157
+            "y": 165
           },
           "id": 73,
           "options": {
@@ -3120,7 +3265,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 149
+        "y": 157
       },
       "id": 61,
       "panels": [],
@@ -3136,7 +3281,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 150
+        "y": 158
       },
       "id": 12,
       "options": {
@@ -3173,7 +3318,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 162
+        "y": 170
       },
       "id": 20,
       "options": {
@@ -3220,7 +3365,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 170
+        "y": 178
       },
       "id": 63,
       "options": {

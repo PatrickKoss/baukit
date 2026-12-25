@@ -4,6 +4,16 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+### Breaking
+
+- A `match` on `IdempotencyError` without a wildcard needs an arm for the new variant `Expired`.
+
+### Added
+
+- `IdempotencyReceipts` stores the answer of a keyed write in the transaction that applies its effect. A repeat with the same key and body gets the stored answer, the same key with another body gets 409 `idempotency_key_reused`, and a claim that waits longer than 5 seconds for a parallel request gets 409 `idempotency_key_in_progress`. `PostgresIdempotencyReceipts` (feature `idempotency-postgres`) is the adapter, and `POSTGRES_IDEMPOTENCY_RECEIPTS_MIGRATION_SQL` its table. `MemoryIdempotencyReceipts` (feature `test-support`) is the fake for unit tests. The README shows how a handler uses them.
+- `IdempotencyError::Expired`, 409 `idempotency_key_expired`: the server knows the key but no longer has its answer. A receipt answers for 24 hours and then refuses its key for 30 more days, so a late retry does not apply the effect a second time. `ReceiptRetention` changes both.
+- `idempotency_purges` for the maintenance run and `erase_owner_idempotency_receipts` for the erasure of an account.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

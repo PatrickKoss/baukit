@@ -162,8 +162,15 @@ Copy `POSTGRES_CANCELLED_JOB_MIGRATION_SQL` (0007) after 0006. It adds the trigg
 `erasure_job_cancelled`: a cancelled identity job ends as `failed` with the error
 `identity deletion job cancelled`, so its operation ends as `failed` too and
 `requeue_failed` repairs both. The migration also repairs operations that a cancelled job
-left pending. If the cancelled job was already purged, the operation ends as `failed` and there
+left pending. The worker logs such a job as `job failed` with `error_code=unclassified`, because the
+error is a sentence and no code. If the cancelled job was already purged, the operation ends as `failed` and there
 is no job to requeue.
+
+Copy `POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL` (0008) and `POSTGRES_SUBJECT_KEYS_MIGRATION_SQL` (0009)
+after 0007, and apply both before the new binaries start. A key hash is then unique for its subject, so a
+key that another subject used erases like an unused one. 0008 builds an index concurrently and must run
+outside a transaction. The binaries of the release before work on this schema and still answer 409 for a
+key of another subject.
 
 Re-erasure upserts the fence and sets `erased_at` again. An application role
 with column privileges needs `GRANT UPDATE (erased_at) ON erasure_fences` in
@@ -234,9 +241,12 @@ credential and said nothing about the account. A 403 is permanent.
 `max_attempts` and the `WorkerConfig` delays decide how long an outage or a credential
 rotation may last. With the default delays, 100 attempts end after about 3.8 hours on
 average and after 7.6 hours at the latest. 12 attempts last 9 minutes on average.
+While the provider's circuit is open, the worker defers the job by the circuit's remaining
+time. The first `WorkerConfig::max_deferrals` deferrals, 100 by default, consume no attempt.
+Each later one does, so an outage that outlasts both ends in a failed operation.
 
-Alert on failed operations. Repair credentials or permissions, then reset the
-job's attempts and status to pending to rerun it. Never delete failed identity
+Alert on failed operations. Repair credentials or permissions, then rerun the job with
+`PostgresJobStore::requeue_failed`, which also reopens the operation. Never delete failed identity
 jobs through general retention cleanup. The fence remains active. Successful
 completion deletes the job payload in the same transaction as the receipt update.
 
@@ -267,6 +277,9 @@ consent store and the suite services open fenced writes of their own, so the rul
 them. `try_begin_fenced_write(&pool)` returns `None` instead of waiting, for a cache that can skip
 its write. `lock_and_check_erased(connection, subject)` tells an event handler whether the subject
 was ever erased and holds the subject lock until its transaction ends.
+`lock_and_find_erased(connection, subjects, known_at)` does it for several subjects, locks them in
+one order and tells whether the information is older than the erasure. A handler of hub events uses
+it through `EventWriteGuard` of `baukit-suite`.
 
 The [privacy guide](../../../docs/guide/privacy.md) lists the baukit writes that check the fence and shows a job that does.
 
@@ -289,8 +302,8 @@ its locks after notifications, so preflight does not reserve an erasure.
 
 After `profile_erased`, shared SSO clients must force a fresh login with
 `prompt=login`. Silent SSO and refresh keep the old `auth_time`. The auth-web and
-auth-native adapters use `clearSession({ reason: 'profile_erased' })` to request
-that fresh login. Never substitute `iat`, which changes on refresh.
+auth-native adapters use `clearSession({ reason: 'profile_erased', erased })` to
+request that fresh login. Never substitute `iat`, which changes on refresh.
 
 Clerk session tokens have no `auth_time`, so a Retain-erased Clerk user stays
 fenced until the product adds the claim through a Clerk JWT template. It must
@@ -331,9 +344,8 @@ no redirects. Set `allow_local_http` only in local development.
 
 `baukit_erasure::kernel` holds the dependency-free decisions that the adapters,
 tests and proofs share: `deletion_status_outcome` classifies a provider's
-answer, `is_well_formed_subject` checks a subject, `fence_rejects` decides
-whether a fence rejects a session, and `replay_decision` decides how a repeated
-key is handled.
+answer, `is_well_formed_subject` checks a subject, and `fence_rejects` decides
+whether a fence rejects a session.
 
 ## Trace validation
 

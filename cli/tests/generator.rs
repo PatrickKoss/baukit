@@ -127,9 +127,15 @@ fn workflow_jobs_install_corepack_before_invoking_it() -> anyhow::Result<()> {
     let version = bootstrap["dependencies"]["corepack"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("the bootstrap manifest pins no Corepack"))?;
-    for path in [root.join("web/Dockerfile"), repository.join("mise.toml")] {
+    for (path, pin) in [
+        (root.join("web/Dockerfile"), format!("corepack@{version}")),
+        (
+            repository.join("mise.toml"),
+            format!("\"npm:corepack\" = \"{version}\""),
+        ),
+    ] {
         assert!(
-            fs::read_to_string(&path)?.contains(&format!("corepack@{version}")),
+            fs::read_to_string(&path)?.contains(&pin),
             "{} installs another Corepack than the workflows",
             path.display()
         );
@@ -810,7 +816,7 @@ fn docker_callers_isolate_checkouts_and_preserve_overrides() -> anyhow::Result<(
         prefixes.push(expected.clone());
         assert_docker_wrapper_matrix(&root, &tools, parent.path(), &expected)?;
         let makefile = fs::read_to_string(root.join("Makefile"))?;
-        assert!(makefile.contains("\tdocker compose up -d postgres"));
+        assert!(makefile.contains("\tdocker compose up -d --wait postgres"));
         assert_docker_passthrough(&root, &tools)?;
         assert_image_smoke(&root)?;
     }
@@ -1259,7 +1265,7 @@ fn combined_generation_applies_port_offset_to_host_ports() -> anyhow::Result<()>
         ("web/README.md", "http://localhost:8180"),
         ("README.md", "public API listens on port 8180"),
         ("README.md", "endpoints listen on port 9190"),
-        ("README.md", "app:app@localhost:5532/offset_app"),
+        ("README.md", "offset_app_app:app@localhost:5532/offset_app"),
         ("README.md", "http://localhost:8181/realms/offset-app"),
         ("README.md", "Redis on `127.0.0.1:6479`"),
         ("scripts/pkce-login.py", "http://localhost:8180/me"),
@@ -1384,6 +1390,7 @@ fn assert_keycloak_theme_files(first: &Path, first_tree: &Tree) -> anyhow::Resul
             .is_file()
     );
     assert!(first.join("scripts/keycloak-theme.browser.mjs").is_file());
+    assert!(first.join("scripts/keycloak-theme-realm.mjs").is_file());
     assert!(
         first
             .join("scripts/test-keycloak-theme-patches.sh")
@@ -1412,10 +1419,14 @@ fn assert_oidc_compose_and_theme_runner(first: &Path) -> anyhow::Result<()> {
     let compose = fs::read_to_string(first.join("compose.yaml"))?;
     assert!(compose.contains("keycloak-data:"));
     assert!(compose.contains("./keycloak/themes:/opt/keycloak/themes:ro"));
-    assert!(compose.contains("KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17"));
+    assert!(compose.contains("KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165"));
     let theme_runner = fs::read_to_string(first.join("scripts/test-keycloak-theme-patches.sh"))?;
-    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.7.5"));
-    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.8.4"));
+    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.7.5@sha256:"));
+    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.8.4@sha256:"));
+    assert_eq!(
+        theme_runner.matches("keycloak/keycloak:").count(),
+        theme_runner.matches("@sha256:").count()
+    );
     assert!(theme_runner.contains("127.0.0.1::8080"));
     assert!(theme_runner.contains("port keycloak 8080"));
     let reconcile = fs::read_to_string(first.join("keycloak/reconcile.json"))?;
@@ -1963,7 +1974,7 @@ fn doctor_validates_long_name_products_of_every_flavor() -> anyhow::Result<()> {
     Ok(())
 }
 
-const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
+const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 11] = [
     (
         "web/src/product.ts",
         "long-product-name-fixture",
@@ -2008,12 +2019,6 @@ const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
     ),
     (
         "web/src/test-runtime-config.ts",
-        "localhost:8180",
-        "localhost:9999",
-        "port offset 100",
-    ),
-    (
-        "mobile/src/delete-profile.ts",
         "localhost:8180",
         "localhost:9999",
         "port offset 100",
@@ -3064,6 +3069,26 @@ fn doctor_accepts_an_env_only_api_source() -> anyhow::Result<()> {
 }
 
 #[test]
+fn doctor_finds_a_stale_api_port_in_a_mobile_app_without_sign_in() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let mut local = frontend_options(parent.path(), "doctor-port", true, false);
+    local.port_offset = 100;
+    let root = generate_new(&local)?;
+    let path = root.join("mobile/src/api-base-url.ts");
+    let source = fs::read_to_string(&path)?;
+    assert!(source.contains("localhost:8180"));
+    fs::write(&path, source.replace("localhost:8180", "localhost:8080"))?;
+
+    let error = doctor(&root).expect_err("doctor must find a stale localhost port");
+    assert!(
+        error
+            .to_string()
+            .contains("mobile/src/api-base-url.ts` does not use port offset 100")
+    );
+    Ok(())
+}
+
+#[test]
 fn doctor_rejects_an_auth_redis_port_without_the_offset() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let mut local = options(parent.path(), "doctor-redis");
@@ -3114,10 +3139,15 @@ fn typescript_source_is_independent_of_product_name_length() -> anyhow::Result<(
                     .expect("frontend product constants must be generated");
                 let product = String::from_utf8(product)?;
                 let expected = format!("export const PRODUCT_NAME = '{name}';\n");
+                assert!(product.starts_with(&expected), "{product}");
+                assert_eq!(
+                    product.contains("SIGN_IN = { openRegistration: false };"),
+                    auth.is_some(),
+                    "{product}"
+                );
                 if flavor == "web" {
-                    assert_eq!(product, expected);
+                    assert!(!product[expected.len()..].contains(name), "{product}");
                 } else {
-                    assert!(product.starts_with(&expected), "{product}");
                     assert!(
                         product.contains(&format!("MOBILE_OIDC_CLIENT_ID = '{name}-mobile';")),
                         "{product}"
@@ -4022,7 +4052,7 @@ fn assert_each_removed_file_is_reported(root: &Path) -> anyhow::Result<()> {
         ),
         ("mobile/src/auth.ts", "missing mobile_auth wiring"),
         (
-            "mobile/src/local-data.ts",
+            "mobile/src/partition-storage.ts",
             "missing mobile_local_data wiring",
         ),
         (
@@ -5061,6 +5091,29 @@ fn pwa_requires_an_app_and_selects_the_web_host_first() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn assert_browser_storage(
+    root: &Path,
+    package: &serde_json::Value,
+    mobile_hosts_pwa: bool,
+    auth: bool,
+) {
+    let root = root.join("mobile/src");
+    let dexie = mobile_hosts_pwa.then_some("4.4.6");
+    assert_eq!(package["dependencies"]["dexie"].as_str(), dexie, "{root:?}");
+    assert_eq!(
+        package["dependencies"]["@baukit/data-contracts-dexie"].is_string(),
+        mobile_hosts_pwa,
+        "{root:?}"
+    );
+    for (file, expected) in [
+        ("record-store.web.ts", mobile_hosts_pwa),
+        ("partition-storage.web.ts", mobile_hosts_pwa && auth),
+        ("device-storage.web.ts", mobile_hosts_pwa && auth),
+    ] {
+        assert_eq!(root.join(file).exists(), expected, "{root:?}: {file}");
+    }
+}
+
 #[test]
 fn mobile_pwa_host_generates_expo_web_export_configuration() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
@@ -5114,11 +5167,7 @@ fn mobile_pwa_host_generates_expo_web_export_configuration() -> anyhow::Result<(
         let config = fs::read_to_string(root.join("mobile/app.config.ts"))?;
         assert_eq!(config.contains("output: 'single'"), mobile_hosts_pwa);
         assert_eq!(config.contains("bundler: 'metro'"), mobile_hosts_pwa);
-        let metro = fs::read_to_string(root.join("mobile/metro.config.js"))?;
-        assert_eq!(
-            metro.contains("config.resolver.assetExts.push('wasm')"),
-            mobile_hosts_pwa
-        );
+        assert_browser_storage(&root, &package, mobile_hosts_pwa, auth);
         let workflow: serde_yaml_ng::Value =
             serde_yaml_ng::from_str(&fs::read_to_string(root.join(".github/workflows/ci.yml"))?)?;
         let steps = workflow["jobs"]["mobile"]["steps"]
@@ -5377,8 +5426,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/tests/tool_drift.rs",
-            "tools_schema",
-            "product_tools_schema",
+            "services(Arc",
+            "product_services(Arc",
         ),
         (
             "backend/crates/product-tools-mcp/src/bin/mcp-tools.rs",
@@ -5386,9 +5435,9 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
             "product_tools_schema",
         ),
         (
-            "backend/tests/tool_drift.rs",
-            "tool_definitions",
-            "product_tool_definitions",
+            "backend/crates/product-tools-mcp/src/lib.rs",
+            "&services(",
+            "&product_services(",
         ),
     ] {
         let path = root.join(relative);
@@ -6208,8 +6257,61 @@ fn doctor_requires_a_consumed_remote_mcp_dependency() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Each migration of an authenticated backend and the crate file it copies.
+const COPIED_MIGRATIONS: [(&str, &str); 12] = [
+    (
+        "0006_identity_erasure_reonboarding.sql",
+        "baukit-erasure/migrations/0002_erasure_reonboarding.sql",
+    ),
+    (
+        "0011_identity_erasure_operation_id_guard.sql",
+        "baukit-erasure/migrations/0003_erasure_operation_id_guard.sql",
+    ),
+    (
+        "0020_identity_erasure_operation_requeue.sql",
+        "baukit-erasure/migrations/0004_erasure_operation_requeue.sql",
+    ),
+    (
+        "0021_baukit_data_keys.sql",
+        "baukit-credential-vault/migrations/0001_baukit_data_keys.sql",
+    ),
+    (
+        "0022_baukit_auth_browser_session_data_keys.sql",
+        "baukit-auth/migrations/0004_baukit_auth_browser_session_data_keys.sql",
+    ),
+    (
+        "0023_baukit_auth_browser_session_data_keys_validate.sql",
+        "baukit-auth/migrations/0005_baukit_auth_browser_session_data_keys_validate.sql",
+    ),
+    (
+        "0024_baukit_auth_browser_session_data_key_index.sql",
+        "baukit-auth/migrations/0006_baukit_auth_browser_session_data_key_index.sql",
+    ),
+    (
+        "0025_identity_erasure_hash_keys.sql",
+        "baukit-erasure/migrations/0005_erasure_hash_keys.sql",
+    ),
+    (
+        "0026_identity_erasure_job_trigger.sql",
+        "baukit-erasure/migrations/0006_erasure_job_trigger.sql",
+    ),
+    (
+        "0027_identity_erasure_cancelled_job.sql",
+        "baukit-erasure/migrations/0007_erasure_cancelled_job.sql",
+    ),
+    (
+        "0028_identity_erasure_subject_key_index.sql",
+        "baukit-erasure/migrations/0008_erasure_subject_key_index.sql",
+    ),
+    (
+        "0029_identity_erasure_subject_keys.sql",
+        "baukit-erasure/migrations/0009_erasure_subject_keys.sql",
+    ),
+];
+
 #[test]
-fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()> {
+fn authenticated_backends_copy_the_crate_migrations() -> anyhow::Result<()> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust/crates");
     for provider in [
         AuthProvider::Oidc,
         AuthProvider::Clerk,
@@ -6219,75 +6321,14 @@ fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()
         let mut generated = options(parent.path(), "returning");
         generated.auth = Some(provider);
         generated.components.insert(Component::Worker);
-        let root = generate_new(&generated)?;
-        assert_eq!(
-            fs::read_to_string(
-                root.join("backend/migrations/0006_identity_erasure_reonboarding.sql")
-            )?,
-            include_str!(
-                "../../rust/crates/baukit-erasure/migrations/0002_erasure_reonboarding.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0011_identity_erasure_operation_id_guard.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0003_erasure_operation_id_guard.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0020_identity_erasure_operation_requeue.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0021_baukit_data_keys.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-credential-vault/migrations/0001_baukit_data_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(
-                root.join("backend/migrations/0022_baukit_auth_browser_session_data_keys.sql")
-            )?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0004_baukit_auth_browser_session_data_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join(
-                "backend/migrations/0023_baukit_auth_browser_session_data_keys_validate.sql"
-            ))?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0005_baukit_auth_browser_session_data_keys_validate.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(
-                root.join("backend/migrations/0024_baukit_auth_browser_session_data_key_index.sql")
-            )?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0006_baukit_auth_browser_session_data_key_index.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0025_identity_erasure_hash_keys.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0005_erasure_hash_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0026_identity_erasure_job_trigger.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0006_erasure_job_trigger.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0027_identity_erasure_cancelled_job.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0007_erasure_cancelled_job.sql"
-            )
-        );
+        let migrations = generate_new(&generated)?.join("backend/migrations");
+        for (copy, original) in COPIED_MIGRATIONS {
+            assert_eq!(
+                fs::read_to_string(migrations.join(copy))?,
+                fs::read_to_string(crates.join(original))?,
+                "{copy}"
+            );
+        }
     }
     Ok(())
 }
@@ -6463,7 +6504,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [28_u64, 29, 9999] {
+    for highest in [32_u64, 33, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6485,7 +6526,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0028_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0032_platform.sql").exists());
     }
     Ok(())
 }
@@ -6516,8 +6557,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0028_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0028_platform.sql").exists());
+    assert!(root.join("backend/schema/0032_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0032_platform.sql").exists());
     Ok(())
 }
 
@@ -6528,7 +6569,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0028_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0032_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6558,7 +6599,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0028_platform.sql", "0029_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0032_platform.sql", "0033_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6566,8 +6607,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0029_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0028_platform.sql").exists());
+    assert!(root.join("backend/migrations/0033_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0032_platform.sql").exists());
     Ok(())
 }
 

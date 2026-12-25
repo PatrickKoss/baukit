@@ -238,8 +238,6 @@ async fn a_recovery_that_the_idp_refuses_ends_the_session() -> TestResult {
 
     assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
     assert_eq!(refused.body["error"]["code"], "session_expired");
-    let cleared = refused.set_cookie.ok_or("the refusal cleared no cookie")?;
-    assert!(cleared.contains("Max-Age=0"), "{cleared}");
     harness.assert_family_revoked().await;
     assert_eq!(
         refreshed(&harness, &lost).await?.status,
@@ -517,6 +515,49 @@ async fn a_late_logout_of_the_previous_session_keeps_the_new_one() -> TestResult
         current = rotated_cookie(&harness, &current).await?;
     }
     assert!(harness.idp.revoked().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_refresh_leaves_the_cookie_of_a_new_sign_in_alone() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
+    let previous = signed_in(&harness).await?;
+    let sign_in = request("exchange", Some(&previous), Some(&exchange_body()))?;
+    assert_eq!(send(&harness.app, sign_in).await?.status(), StatusCode::OK);
+    for late in [Some(previous.as_str()), None] {
+        let refused = send(&harness.app, request("refresh", late, None)?).await?;
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(set_cookie(&refused), None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dead_cookie_that_keeps_coming_back_is_one_reuse_and_ends_with_the_sign_out() -> TestResult
+{
+    let harness = harness(FakeIdp::default()).await?;
+    let first = signed_in(&harness).await?;
+    let second = rotated_cookie(&harness, &first).await?;
+    rotated_cookie(&harness, &second).await?;
+    harness.clock.advance(PAST_GRACE);
+    let refused = refreshed(&harness, &first).await?;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    let ended = format!("{:?}", harness.store.snapshot().await);
+
+    for dead in [&first, &second, &first] {
+        harness.clock.advance(PAST_GRACE);
+        assert_eq!(
+            refreshed(&harness, dead).await?.status,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(format!("{:?}", harness.store.snapshot().await), ended);
+    harness.assert_reused_logout(&first).await?;
+
+    let again = request("exchange", Some(&first), Some(&exchange_body()))?;
+    let again = send(&harness.app, again).await?;
+    let new = cookie_pair(&set_cookie(&again).ok_or("exchange set no cookie")?)?;
+    assert_eq!(refreshed(&harness, &new).await?.status, StatusCode::OK);
     Ok(())
 }
 

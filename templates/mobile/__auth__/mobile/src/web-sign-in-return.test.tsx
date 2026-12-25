@@ -21,6 +21,7 @@ import { useSignInReturn } from './sign-in-return';
 
 const stored = new Map<string, string>();
 const originalStorage = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+const originalLocation = Object.getOwnPropertyDescriptor(window, 'location');
 
 function loadPage(initialUrl: string, signedIn: boolean) {
   function Layout(): ReactElement {
@@ -49,6 +50,7 @@ beforeEach(async () => {
   stored.clear();
   mockSignIn.mockResolvedValue({ status: 'redirecting' });
   jest.replaceProperty(Platform, 'OS', 'web');
+  Object.defineProperty(window, 'location', { configurable: true, value: { search: '' } });
   Object.defineProperty(window, 'sessionStorage', {
     configurable: true,
     value: {
@@ -63,6 +65,8 @@ afterEach(() => {
   jest.restoreAllMocks();
   if (originalStorage === undefined) Reflect.deleteProperty(window, 'sessionStorage');
   else Object.defineProperty(window, 'sessionStorage', originalStorage);
+  if (originalLocation === undefined) Reflect.deleteProperty(window, 'location');
+  else Object.defineProperty(window, 'location', originalLocation);
 });
 
 it('opens the requested screen after the page load that ends a started login', async () => {

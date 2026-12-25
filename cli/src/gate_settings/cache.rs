@@ -18,6 +18,8 @@ pub struct CacheSettings {
     pub step_probes: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opt_in_probes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_inputs: Option<Vec<String>>,
 }
 
 /// Steps that read data a commit does not change, so a cached pass would go stale.

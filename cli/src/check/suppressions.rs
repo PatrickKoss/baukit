@@ -33,7 +33,7 @@ impl Rule for Suppressions {
         let mut lowered = BTreeMap::new();
         for kind in SuppressionKind::ALL {
             let count = counts.get(&kind).copied().unwrap_or(0);
-            let limit = max.get(kind.key()).copied().unwrap_or(0);
+            let limit = max.get(&kind).copied().unwrap_or(0);
             if count > limit {
                 findings.push(Finding::error(
                     NAME,

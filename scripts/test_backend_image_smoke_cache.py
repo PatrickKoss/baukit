@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ from process_runner import run_process
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE_TEMPLATE = ROOT / "templates" / "backend" / "scripts" / "backend-image-smoke.sh"
+DOCKER_RETRY = ROOT / "templates" / "common" / "scripts" / "docker-retry.sh"
 DOCKER_TEMPLATE = ROOT / "templates" / "backend" / "scripts" / "docker.sh"
 
 DOCKERFILE = """\
@@ -58,6 +60,7 @@ def render_template(path: Path) -> str:
     return (
         text.replace("{{ context.app_name }}", "demo")
         .replace("{{ context.app_env }}", "DEMO")
+        .replace("{{ context.app_crate }}", "demo")
         .replace("{% if context.postgres_owner_create_role %} CREATEROLE{% endif %}", "")
         .replace("{% raw %}", "")
         .replace("{% endraw %}", "")
@@ -79,6 +82,7 @@ class BackendImageSmokeCacheTests(unittest.TestCase):
         (self.root / "scripts" / "docker.sh").write_text(
             render_template(DOCKER_TEMPLATE), encoding="utf-8"
         )
+        shutil.copy(DOCKER_RETRY, self.root / "scripts")
         (self.root / "baukit.toml").write_text(
             '[app]\nname = "demo"\n[dependencies.baukit]\nsource = "tag"\n',
             encoding="utf-8",
@@ -116,7 +120,8 @@ class BackendImageSmokeCacheTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        return calls_file.read_text(encoding="utf-8").splitlines()
+        calls = calls_file.read_text(encoding="utf-8").splitlines()
+        return [call for call in calls if " --call=outline " not in call]
 
     def test_defaults_to_plain_docker_build_when_no_cache_vars_set(self) -> None:
         calls = self.run_smoke()

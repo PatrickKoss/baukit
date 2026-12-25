@@ -35,7 +35,7 @@ spec:
       initContainers:
         # kc.sh build rewrites lib/quarkus, so it gets a writable copy of the image's files.
         - name: seed
-          image: quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
+          image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -c, cp -R /opt/keycloak/lib/quarkus/. /seed/]
           resources:
@@ -50,7 +50,7 @@ spec:
             - name: quarkus
               mountPath: /seed
         - name: build
-          image: quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
+          image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
           imagePullPolicy: IfNotPresent
           args: [build]
           env:
@@ -122,7 +122,7 @@ spec:
           securityContext: *container-security
       containers:
         - name: keycloak
-          image: quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
+          image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
           imagePullPolicy: IfNotPresent
           args: [start, --optimized]
           env:

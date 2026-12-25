@@ -278,6 +278,13 @@ async fn a_request_that_waits_for_a_postgres_connection_is_judged_by_its_arrival
     assert_eq!(status, StatusCode::OK);
 
     assert_eq!(site.refresh(&head).await?.0, StatusCode::OK);
+    sqlx::raw_sql(
+        "UPDATE baukit_auth_browser_sessions
+             SET created_at = created_at - interval '1 minute',
+                 last_used_at = last_used_at - interval '1 minute'",
+    )
+    .execute(&pool)
+    .await?;
     busy.pending.clone().stored().await;
     let connections = all().await?;
     let sent_after = busy.start_refresh(&newest);

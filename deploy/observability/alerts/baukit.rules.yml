@@ -3,8 +3,8 @@ groups:
     rules:
       # 99.9% availability SLO template. Tune the recording-rule budget divisor
       # and both burn thresholds as one product-specific policy. Every burn alert
-      # needs at least 100 requests in its long window, so a single failed request
-      # on an idle service does not page.
+      # needs at least 100 requests and a minimum of bad ones in its long window:
+      # 5 for the fast and slow pairs, 25 for a ticket. The pack README derives both numbers.
       - alert: BaukitHighErrorBudgetBurnFast
         expr: |
           baukit:http_requests_5xx:error_budget_burn_rate5m{service!=""} > 14.4
@@ -12,6 +12,8 @@ groups:
           baukit:http_requests_5xx:error_budget_burn_rate1h{service!=""} > 14.4
           and on (product, service, environment)
           baukit:http_requests:increase1h >= 100
+          and on (product, service, environment)
+          baukit:http_requests_5xx:increase1h >= 5
         for: 2m
         labels:
           severity: critical
@@ -27,6 +29,8 @@ groups:
           baukit:http_requests_5xx:error_budget_burn_rate6h{service!=""} > 6
           and on (product, service, environment)
           baukit:http_requests:increase6h >= 100
+          and on (product, service, environment)
+          baukit:http_requests_5xx:increase6h >= 5
         for: 15m
         labels:
           severity: warning
@@ -42,6 +46,8 @@ groups:
           baukit:http_requests_5xx:error_budget_burn_rate3d{service!=""} > 1
           and on (product, service, environment)
           baukit:http_requests:increase3d >= 100
+          and on (product, service, environment)
+          baukit:http_requests_5xx:increase3d >= 25
         for: 1h
         labels:
           severity: warning
@@ -57,6 +63,8 @@ groups:
           baukit:http_request_latency:error_budget_burn_rate3d{service!=""} > 1
           and on (product, service, environment)
           baukit:http_requests:increase3d >= 100
+          and on (product, service, environment)
+          baukit:http_requests_over_target:increase3d >= 25
         for: 1h
         labels:
           severity: warning
@@ -306,6 +314,18 @@ groups:
           summary: A runtime assertion failed
           description: '{{ $labels.kind }}!("{{ $labels.id }}") failed in {{ $labels.service }} in {{ $labels.namespace }} in the last 15 minutes. An invariant the code relies on did not hold.'
           runbook_url: RUNBOOK_BASE_URL/assertion-failed
+
+  - name: baukit-panic-alerts
+    rules:
+      - alert: BaukitPanic
+        expr: |
+          baukit:panics:increase15m{service!=""} > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: The code panicked
+          description: '{{ $labels.service }} in {{ $labels.namespace }} panicked at {{ $labels.file }}:{{ $labels.line }} in the last 15 minutes. A request answered 500, a job attempt failed or a task ended.'
+          runbook_url: RUNBOOK_BASE_URL/panic
 
   - name: baukit-credential-alerts
     rules:

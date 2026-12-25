@@ -23,18 +23,37 @@ MOST_UNMUTATED_RUNS = 100
 REPEAT_SHARE = 0.1
 REPEAT_SECONDS = 60
 DISK_FULL = "No space left on device"
+# How cargo, rustc, the linker and sccache report a compiler or linker that ran out of memory. The
+# kernel ends it with SIGKILL. The build then exits with 101, as it does after an error in the code.
+OUT_OF_MEMORY = re.compile(
+    r"^  process didn't exit successfully: .*\(signal: 9, SIGKILL: kill\)$"
+    r"|^error: linking with .* failed: signal: 9 "
+    r"|^ +(?:= note: )?collect2: fatal error: ld terminated with signal 9 "
+    r"|: fatal error: Killed signal terminated program "
+    r"|^sccache: .*signal 9\b"
+    r"|^(?:rustc-)?LLVM ERROR: out of memory"
+    r"|^memory allocation of \d+ bytes failed$",
+    re.MULTILINE,
+)
 UNVIABLE = "Unviable"
 NEXTEST_TEST_RUN_FAILED = 100
 NEXTEST_BUILD_FAILED = 101
+NEXTEST_TEST_LIST_FAILED = 104
+NEXTEST_SETUP_SCRIPT_FAILED = 105
 CAUGHT = "CaughtMutant"
 # cargo-mutants says this when a signal ended the build or the tests.
 ENDED_BY_A_SIGNAL = "Failure"
 # The exit codes that say something about a mutant. nextest's others name a fault around it, such as
-# 4 without a test, 102 without the metadata of the workspace and 105 for a setup script.
+# 4 without a test and 102 without the metadata of the workspace. No test has run after 104 and 105.
+# https://github.com/nextest-rs/nextest/blob/cargo-nextest-0.9.140/nextest-metadata/src/exit_codes.rs
 MEANINGFUL_EXITS = {
     UNVIABLE: {NEXTEST_BUILD_FAILED},
     CAUGHT: {NEXTEST_TEST_RUN_FAILED, NEXTEST_BUILD_FAILED},
     ENDED_BY_A_SIGNAL: set(),
+}
+EXIT_CAUSES = {
+    NEXTEST_TEST_LIST_FAILED: "nextest could not list the tests",
+    NEXTEST_SETUP_SCRIPT_FAILED: "a nextest setup script failed",
 }
 UNMUTATED_LOG = "unmutated.log"
 SHOWN_LOG_LINES = 20
@@ -62,8 +81,9 @@ TEST_PASSED = {"PASS", "LEAK"}
 TEST_FAILED = re.compile(r"FAIL|FAIL \+ LEAK|XFAIL|LEAK-FAIL|TIMEOUT|ABORT.*|SIG(?!TERM$)[A-Z0-9]+")
 # nextest's binary id and the name of the test in it.
 Test = tuple[str, str]
-# Runs a test command on the unmutated code: its exit status, None out of time, and its output.
-RunTests = Callable[[list[str]], tuple[int | None, str]]
+# Runs a test command on the unmutated code: its exit status, None when it was stopped, and its
+# output. It stops the run early once each of the tests has a result, unless there are none.
+RunTests = Callable[[list[str], set[Test]], tuple[int | None, str]]
 # nextest takes each of these once. The runs without a mutant set their own.
 REPORT_OPTIONS = {"--retries", "--status-level", "--no-tests", "--max-fail"}
 FAIL_FAST_FLAGS = {"--fail-fast", "--ff", "--no-fail-fast", "--nff"}
@@ -100,6 +120,15 @@ def test_results(log: str, *, cut_short: bool = False) -> tuple[set[Test], set[T
         elif TEST_FAILED.fullmatch(status):
             failed.add(test)
     return passed, failed
+
+
+def have_results(path: Path, tests: set[Test]) -> bool:
+    """Whether each of `tests` has passed or failed in the output of a nextest run so far."""
+    if not tests:
+        return False
+    whole_lines, _, _ = path.read_text(errors="replace").rpartition("\n")
+    passed, failed = test_results(whole_lines, cut_short=True)
+    return tests <= passed | failed
 
 
 def mutant_name(outcome: dict) -> str | None:
@@ -152,6 +181,18 @@ def baseline_ran_no_test(path: Path) -> bool:
     return False
 
 
+def without_verdict(path: Path, caught: dict) -> dict:
+    """The part of the report `caught` with the caught mutants that `path` no longer holds."""
+    kept = {mutant_name(outcome) for outcome in read_outcomes(path)}
+    return {
+        "outcomes": [
+            outcome
+            for outcome in caught.get("outcomes", [])
+            if outcome.get("summary") == CAUGHT and mutant_name(outcome) not in kept
+        ]
+    }
+
+
 def drop_outcomes(path: Path, names: Iterable[str]) -> None:
     dropped = set(names)
     if not dropped:
@@ -161,11 +202,19 @@ def drop_outcomes(path: Path, names: Iterable[str]) -> None:
     path.write_text(json.dumps({**report, "outcomes": kept}, indent=2) + "\n")
 
 
-def drop_unproven(path: Path) -> None:
-    """Drop every verdict that needs a run without the mutant, for a check that did not end."""
-    drop_builds_on_a_full_disk(path)
+def drop_unproven(path: Path) -> set[str]:
+    """Drop every verdict that needs a run without the mutant, for a check that did not end.
+
+    Returns the mutants that such a run could have confirmed.
+    """
+    if baseline_ran_no_test(path):
+        path.write_text(json.dumps({"outcomes": []}) + "\n")
+        return set()
+    drop_starved_builds(path)
     drop_meaningless_exits(path)
-    drop_outcomes(path, {*caught_mutants(path), *unproven_builds(path)})
+    unproven = {*caught_mutants(path), *unproven_builds(path)}
+    drop_outcomes(path, unproven)
+    return unproven
 
 
 def report_failed_baseline(path: Path) -> bool:
@@ -192,7 +241,8 @@ def drop_meaningless_exits(path: Path) -> bool:
         status = last_phase(outcome).get("process_status")
         code = status.get("Failure") if isinstance(status, dict) else None
         if code not in meaningful:
-            ended = "ended by a signal" if code is None else f"exited {code}"
+            cause = f" because {EXIT_CAUSES[code]}" if code in EXIT_CAUSES else ""
+            ended = "ended by a signal" if code is None else f"exited {code}{cause}"
             found.setdefault(ended, []).append(outcome)
     for ended, outcomes in found.items():
         log = path.parent / outcomes[0]["log_path"]
@@ -230,7 +280,7 @@ def confirm_builds(path: Path, run_tests: RunTests) -> int | None:
         return 0
     print(f"mutants: {len(unproven)} mutants did not build; building the code without a mutant")
     for command in dict.fromkeys(map(tuple, unproven.values())):
-        status, output = run_tests(list(command))
+        status, output = run_tests(list(command), set())
         if status == 0:
             continue
         drop_outcomes(path, unproven)
@@ -246,15 +296,18 @@ def confirm_builds(path: Path, run_tests: RunTests) -> int | None:
     return 0
 
 
-def drop_builds_on_a_full_disk(path: Path) -> list[str]:
-    """Drop the mutants whose build failed for want of disk space, and return their names."""
-    found = []
+def drop_starved_builds(path: Path) -> dict[str, str]:
+    """Drop the mutants whose build ran out of disk space or memory, and name what was missing."""
+    found = {}
     for outcome in read_outcomes(path):
         name = mutant_name(outcome)
         if name is None or not build_failed(outcome):
             continue
-        if DISK_FULL in (path.parent / outcome["log_path"]).read_text(errors="replace"):
-            found.append(name)
+        log = ANSI_STYLE.sub("", (path.parent / outcome["log_path"]).read_text(errors="replace"))
+        if DISK_FULL in log:
+            found[name] = "the disk was full when it was built"
+        elif OUT_OF_MEMORY.search(log):
+            found[name] = "its build ran out of memory"
     drop_outcomes(path, found)
     return found
 
@@ -303,9 +356,14 @@ class Unmutated:
     cut_short: bool = False
     red: bool = False
 
-    def run(self, command: list[str]) -> tuple[int | None, set[Test], str]:
-        """One run: its exit status, None out of time, the tests that passed, and its output."""
-        status, output = self.run_tests(command)
+    def run(
+        self, command: list[str], until: Iterable[Test] = ()
+    ) -> tuple[int | None, set[Test], str]:
+        """One run, stopped once each test in `until` has a result.
+
+        Returns its exit status, None when it was stopped, the tests that passed, and its output.
+        """
+        status, output = self.run_tests(command, set(until))
         log = ANSI_STYLE.sub("", output)
         passed, failed = test_results(log, cut_short=status is None)
         if status or failed:
@@ -325,17 +383,19 @@ class Unmutated:
     ) -> None:
         """Run `tests` alone several times, once next to all others, then alone while it is cheap.
 
-        Next to the others each test also meets what those do at the same time. Out of time, the
+        Next to the others each test also meets what those do at the same time. That run starts all
+        of them in the usual order, and ends once each of `tests` has a result. Out of time, the
         tests that had passed there by then count.
         """
         status, alone, log = self.run(unmutated_command(command, tests, UNMUTATED_RUNS))
         self.built = status in (0, NEXTEST_TEST_RUN_FAILED)
         self.cut_short = status is None
-        if not tests or not self.built:
+        wanted = tests & alone
+        if not wanted or not self.built:
             return
-        status, together, _ = self.run(unmutated_command(command, None))
-        self.cut_short = status is None
-        self.reliable = tests & alone & together
+        status, together, _ = self.run(unmutated_command(command, None), wanted)
+        self.cut_short = status is None and not wanted <= together | self.failed
+        self.reliable = wanted & together
         spare = min(seconds * REPEAT_SHARE, REPEAT_SECONDS, seconds_left())
         if not self.red and not self.cut_short and (runs := further_runs(log, spare)):
             self.run(unmutated_command(command, tests, runs))
@@ -356,9 +416,9 @@ def confirm_caught(
 ) -> int | None:
     """Drop the verdict of each caught mutant whose failed tests also fail without it.
 
-    Without a test in the baseline, no mutant keeps a verdict, and without disk space no failed
-    build is one. Neither is an exit code that names a fault around the mutant, nor a failed build
-    when the unmutated code does not build. Returns 0 when the unmutated code passes,
+    Without a test in the baseline, no mutant keeps a verdict, and without disk space or memory no
+    failed build is one. Neither is an exit code that names a fault around the mutant, nor a failed
+    build when the unmutated code does not build. Returns 0 when the unmutated code passes,
     BASELINE_FAILED when it does not or a mutant lost its verdict, and None when the time ran out
     for one.
     """
@@ -368,9 +428,9 @@ def confirm_caught(
         path.write_text(json.dumps({"outcomes": []}) + "\n")
         print("mutants: the unmutated run ran no test, so no mutant has a verdict; the run fails")
         return BASELINE_FAILED
-    unbuilt = drop_builds_on_a_full_disk(path)
-    for name in unbuilt:
-        print(f"no verdict, the disk was full when it was built: {name}")
+    unbuilt = drop_starved_builds(path)
+    for name, cause in unbuilt.items():
+        print(f"no verdict, {cause}: {name}")
     meaningless = drop_meaningless_exits(path)
     by_command: dict[tuple[str, ...], dict[str, Caught]] = {}
     for name, verdict in caught_mutants(path).items():

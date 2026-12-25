@@ -2,7 +2,7 @@
 
 This contract is the Baukit baseline for generated web and React Native products. It defines behavior and evidence, not a component library. Products keep their components, copy, graphics, and visual design local. Application navigation comes from `@baukit/navigation`, as [ADR 0005](../adr/0005-shared-application-navigation.md) decided, and routing stays in the product.
 
-Where a requirement below has shared code, `@baukit/a11y-core` provides it and the export is named inline. React Native products import the package root; a plain React web app imports `@baukit/a11y-core/web`, which reaches no React Native code and needs none installed. Layout mode arithmetic lives in `@baukit/ui-tokens`.
+Where a requirement below has shared code, `@baukit/a11y-core` provides it and the export is named inline. React Native products import the package root; a plain React web app imports `@baukit/a11y-core/web`, which reaches no React Native code and needs none installed. The keyboard view for native apps is in `@baukit/a11y-core/native`. Layout mode arithmetic lives in `@baukit/ui-tokens`.
 
 ## Screen and interaction baseline
 
@@ -21,7 +21,7 @@ A generic native hook cannot reliably discover which element previously held acc
 
 ### Announcements and state changes
 
-Announce important asynchronous outcomes that are not otherwise reached naturally, such as a completed save, a failed refresh, or a newly available result. Use `announce(message, { assertive, liveRegionId })`, which writes an `aria-live` status or alert region on web and calls `AccessibilityInfo.announceForAccessibility` on native. Keep announcements short, localized, and specific; do not announce every render or duplicate visible focus changes.
+Announce important asynchronous outcomes that are not otherwise reached naturally, such as a completed save, a failed refresh, or a newly available result. Use `announce(message, { assertive, liveRegionId })`, which adds the message to an `aria-live` status or alert region on web and passes it to `AccessibilityInfo` on native. Messages of the same moment do not replace each other, and `assertive` interrupts on web and iOS. Keep announcements short, localized, and specific; do not announce every render or duplicate visible focus changes.
 
 Loading, error, empty, and ready states must be mutually understandable. Preserve stable machine codes outside user-facing copy and give errors a recovery action when one exists.
 
@@ -33,6 +33,7 @@ Honor the web reduced-motion media query and `AccessibilityInfo.isReduceMotionEn
 
 - Give web controls at least a 44 by 44 CSS-pixel effective target. Give native controls at least 44 by 44 points on iOS and 48 by 48 dp on Android, using `hitSlop` when the visible control should remain smaller. Keep adjacent targets separable.
 - Associate every form label, help message, required state, and error with its field. Set invalid state, announce a submit summary or the first new error, and move focus to the first invalid field after submit. Do not clear user input after a failed submission. `useEnterToNext` moves Enter between web fields and submits from the last one; `useSingleFlight` stops a double submit; `useRovingRadioGroup` gives a radio group one tab stop with arrow-key movement.
+- On native, keep the focused field above the open keyboard, let people scroll to every other field and button of the page or dialog, and make the first tap on a button count. `KeyboardAwareView` with `keyboardAwareScrollProps` does this, and `useKeyboardOpen` tells a page when to drop its bottom inset. Check it by comparing element bounds with the keyboard's frame, because UI dumps report covered elements as visible.
 - Give charts, heatmaps, maps, progress rings, and other data graphics an accessible name plus a non-visual alternative containing the decision-relevant values, units, time range, trend, and exceptional states. Provide an accessible table or structured summary when individual values matter. Product-specific grouping and summary copy stay in the product.
 
 ## Evidence layers

@@ -11,12 +11,14 @@
 # models/<Name>/<Name>Trace.tla runs with <Name>Trace.cfg in TLC (-workers 1).
 # By default traces and projected parts run through TraceBatchRunner in a pool
 # of persistent worker JVMs; when TraceBatchRunner.java or javac is absent, it
-# falls back to one JVM per trace.
+# falls back to one JVM per trace and prints a "note" line with the reason.
 #
 # The verdict is inverted: the cfg's INVARIANT TraceIncomplete is violated
 # only when a behavior matched every line, so a violation means accepted and
 # "No error has been found" means rejected. TraceProgress prints the cursor
 # each time it reaches a new line; the last value is the first unmatched line.
+# TLC's exit status has to agree with the text, so a crash, a parse error or an
+# out-of-memory is an error and never a verdict on the trace.
 # Usage: models/trace-check.sh [trace.ndjson | traces-dir ...]
 # A directory named after a model (BAUKIT_TRACE_DIR/<Model>) is checked
 # against models/<Model>. When models/<Name>/<Name>Trace.project names an args
@@ -31,6 +33,8 @@ jar=$(cd "$(dirname "$jar")" && pwd)/$(basename "$jar")
 budget=${TRACE_CHECK_TIMEOUT:-120}
 jobs=${TRACE_CHECK_JOBS:-4}
 runner_src=$root/tools/TraceBatchRunner.java
+assumption_false=10
+invariant_violated=12
 
 require_positive_integer() {
     case $2 in
@@ -110,9 +114,9 @@ verdict_of() {
     schema=$(sed -n 's/^<<"trace schema error", \([0-9][0-9]*\), .*/\1/p' "$log" | head -n 1)
     if [ "$status" -eq 124 ]; then
         printf 'timeout after %ss\n' "$budget"
-    elif [ -n "$schema" ] && [ "$status" -ne 0 ]; then
+    elif [ -n "$schema" ] && [ "$status" -eq "$assumption_false" ]; then
         printf 'invalid at line %s\n' "$schema"
-    elif [ "$status" -ne 0 ] && grep -q 'Invariant TraceIncomplete is violated' "$log"; then
+    elif [ "$status" -eq "$invariant_violated" ] && grep -q 'Invariant TraceIncomplete is violated' "$log"; then
         printf 'accepted\n'
     elif [ "$status" -eq 0 ] && grep -q 'No error has been found' "$log"; then
         line=$(sed -n 's/^<<"trace cursor", \([0-9][0-9]*\)>>$/\1/p' "$log" | tail -n 1)
@@ -509,7 +513,7 @@ PY
         fi
     fi
 
-    python3 -B -I - "$scratch" "$budget" <<'PY'
+    python3 -B -I - "$scratch" "$budget" "$assumption_false" "$invariant_violated" <<'PY'
 import json
 import re
 import sys
@@ -517,6 +521,8 @@ from pathlib import Path
 
 scratch = Path(sys.argv[1])
 budget = int(sys.argv[2])
+ASSUMPTION_FALSE = int(sys.argv[3])
+INVARIANT_VIOLATED = int(sys.argv[4])
 plan = json.loads((scratch / "plan.json").read_text(encoding="utf-8"))
 
 SCHEMA_RE = re.compile(r'^<<"trace schema error", ([0-9]+), ')
@@ -561,9 +567,9 @@ def verdict_of(status: int, log_path: Path) -> tuple[str, str]:
             cursor = m.group(1)
     if status == 124:
         verdict = f"timeout after {budget}s"
-    elif schema and status != 0:
+    elif schema and status == ASSUMPTION_FALSE:
         verdict = f"invalid at line {schema}"
-    elif status != 0 and has_incomplete:
+    elif status == INVARIANT_VIOLATED and has_incomplete:
         verdict = "accepted"
     elif status == 0 and has_no_error:
         verdict = f"rejected at line {cursor or '?'}"
@@ -656,8 +662,20 @@ if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
     echo "checked $(printf '%s\n' "$traces" | wc -l) traces" >>"$BAUKIT_GATE_COUNTS"
 fi
 
-if [ "${TRACE_CHECK_BATCH:-1}" != 0 ] && [ -f "$runner_src" ] && command -v javac >/dev/null 2>&1; then
+fallback_reason() {
+    if [ "${TRACE_CHECK_BATCH:-1}" = 0 ]; then
+        printf 'TRACE_CHECK_BATCH=0\n'
+    elif [ ! -f "$runner_src" ]; then
+        printf 'tools/TraceBatchRunner.java is missing\n'
+    elif ! command -v javac >/dev/null 2>&1; then
+        printf 'javac is not on PATH\n'
+    fi
+}
+
+reason=$(fallback_reason)
+if [ -z "$reason" ]; then
     run_batch
 else
+    printf 'note  the batch runner is off, each trace starts its own JVM: %s\n' "$reason"
     printf '%s\n' "$traces" | xargs -P "$jobs" -I {} sh "$0" --one {}
 fi

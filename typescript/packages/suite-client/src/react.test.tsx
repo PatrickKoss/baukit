@@ -20,12 +20,12 @@ afterEach(cleanup);
 describe('useSuiteLinked', () => {
   const CALLBACK = `${ORIGIN}/suite/linked?state=uuid-1&request=request&code=code`;
 
-  function linkedPage(strict = false) {
+  function linkedPage(strict = false, url = CALLBACK) {
     const signIn = vi.fn((_returnPath: string) => Promise.resolve());
     const onConnectedApps = vi.fn<(token: string | undefined) => void>();
     const page = renderPage(
       (signedIn, restoring) =>
-        useSuiteLinked({ url: CALLBACK, restoring, signedIn, auth: { signIn }, onConnectedApps }),
+        useSuiteLinked({ url, restoring, signedIn, auth: { signIn }, onConnectedApps }),
       strict,
     );
     return { ...page, signIn, onConnectedApps };
@@ -48,14 +48,41 @@ describe('useSuiteLinked', () => {
     expect(runtime().store.getSnapshot()).toMatchObject({ notice: { kind: 'connected' } });
   });
 
-  it('signs in with the callback as return path, once, and again on retry', async () => {
+  it('completes the callback of the next connection when the page stays open for it', async () => {
+    let url = `${ORIGIN}/suite/linked?state=stopped&request=stopped&code=stopped`;
+    const onConnectedApps = vi.fn<(token: string | undefined) => void>();
+    const { mount, server, signInAs, runtime } = renderPage((signedIn, restoring) =>
+      useSuiteLinked({
+        url,
+        restoring,
+        signedIn,
+        auth: { signIn: () => Promise.reject(new Error('stopped')) },
+        onConnectedApps,
+      }),
+    );
+    const { result, rerender } = mount();
+    await settled();
+    expect(result.current.state.type).toBe('failed');
+
+    signInAs('a');
+    void runtime().session.connect('beta');
+    await settled();
+    url = CALLBACK;
+    rerender();
+    await settled();
+    expect(server.requests.filter((request) => request.endsWith('/complete'))).toHaveLength(1);
+    runtime().store.receiveNotice(onConnectedApps.mock.calls.at(-1)?.[0] ?? '');
+    expect(runtime().store.getSnapshot()).toMatchObject({ notice: { kind: 'connected' } });
+  });
+
+  it('signs in once without the one-time code in the return path, and again on retry', async () => {
     const { mount, signIn } = linkedPage();
     mount();
     await settled();
     cleanup();
     const { result } = mount();
     await settled();
-    const path = '/suite/linked?state=uuid-1&request=request&code=code';
+    const path = '/suite/linked';
     expect(signIn.mock.calls).toEqual([[path]]);
     expect(result.current.state).toEqual({ type: 'failed', code: 'unauthenticated' });
     const { sessionStorage } = globalThis;
@@ -69,6 +96,26 @@ describe('useSuiteLinked', () => {
     });
     await settled();
     expect(signIn.mock.calls).toEqual([[path], [path]]);
+  });
+
+  it('asks to connect again when the page opens without a code after the sign-in', async () => {
+    const { mount, server, signInAs, runtime, onConnectedApps } = linkedPage(
+      false,
+      `${ORIGIN}/suite/linked`,
+    );
+    signInAs('a');
+    void runtime().session.connect('beta');
+    await settled();
+    mount();
+    await settled();
+
+    expect(server.requests.filter((request) => request.endsWith('/complete'))).toHaveLength(0);
+    expect(onConnectedApps).toHaveBeenCalledTimes(1);
+    runtime().store.receiveNotice(onConnectedApps.mock.calls[0]?.[0] ?? '');
+    expect(runtime().store.getSnapshot()).toMatchObject({
+      notice: null,
+      error: { code: 'suite_code_invalid', source: 'action' },
+    });
   });
 
   it('opens nothing for the new account when the old one gets its answer', async () => {

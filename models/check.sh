@@ -3,13 +3,15 @@
 #   models/<Name>/<Name>.cfg          must pass (fixed design)
 #   models/<Name>/<Name>*_current.cfg must report a violation (today's code)
 #   models/<Name>/<Name>_*_fixed.cfg  must pass (more fixed-design settings)
+# TLC's exit status has to agree with its output, so a run that crashes or cannot
+# parse a spec is neither a pass nor a violation.
 # Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
 # lib/ (shared trace modules), smoke/ (the trace-check smoke spec) and tools/
 # (the trace batch runner) hold no models; models/trace-check.sh runs the trace specs.
 # Independent configs run concurrently within a bounded thread budget
 # (BAUKIT_GATE_WORKERS, else TLC_WORKERS, else 4), respecting TLC_WORKERS as
 # the per-JVM worker cap. Each run uses its own -metadir and java.io.tmpdir.
-# Usage: models/check.sh [Name ...]
+# Usage: models/check.sh [Name | Name/Config.cfg ...]
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd)
@@ -39,6 +41,9 @@ tlc_cap=${TLC_WORKERS:-$budget}
 if [ "$tlc_cap" -gt "$budget" ]; then
     tlc_cap=$budget
 fi
+
+safety_violation=12
+liveness_violation=13
 
 tab=$(printf '\t')
 scratch=$(mktemp -d)
@@ -105,8 +110,13 @@ tlc() {
             -workers "$tlc_workers" -deadlock -cleanup -metadir "$state_dir" \
             -config "$cfg" "$spec.tla"
     ) >"$log" 2>&1 &
-    wait "$!" || true
+    tlc_status=0
+    wait "$!" || tlc_status=$?
     ended_pid=$!
+}
+
+violation_status() {
+    [ "$1" -eq "$safety_violation" ] || [ "$1" -eq "$liveness_violation" ]
 }
 
 summary() {
@@ -125,23 +135,23 @@ run_job() {
         tlc "$idx" "$root/$spec" "$spec" "$cfg" "$slot_workers" -Xmx2g
     fi
     if [ "$expect" = pass ]; then
-        if grep -q 'No error has been found' "$log"; then
+        if [ "$tlc_status" -eq 0 ] && grep -q 'No error has been found' "$log"; then
             printf 'ok    %s/%s: %s\n' "$spec" "$cfg" "$(summary "$log")" >"$out"
             printf 'pass\n' >"$scratch/job-$idx.status"
         else
             {
-                printf 'FAIL  %s/%s expected pass: %s\n' "$spec" "$cfg" "$(summary "$log")"
+                printf 'FAIL  %s/%s expected pass: %s(TLC exited %s)\n' "$spec" "$cfg" "$(summary "$log")" "$tlc_status"
                 tail -n 40 "$log"
             } >"$out"
             printf 'fail\n' >"$scratch/job-$idx.status"
         fi
     else
-        if grep -qE 'is violated|was violated|were violated' "$log"; then
+        if violation_status "$tlc_status" && grep -qE 'is violated|was violated|were violated' "$log"; then
             printf 'ok    %s/%s (expected violation): %s\n' "$spec" "$cfg" "$(summary "$log")" >"$out"
             printf 'pass\n' >"$scratch/job-$idx.status"
         else
             {
-                printf 'FAIL  %s/%s expected violation: %s\n' "$spec" "$cfg" "$(summary "$log")"
+                printf 'FAIL  %s/%s expected violation: %s(TLC exited %s)\n' "$spec" "$cfg" "$(summary "$log")" "$tlc_status"
                 tail -n 40 "$log"
             } >"$out"
             printf 'fail\n' >"$scratch/job-$idx.status"
@@ -204,7 +214,27 @@ if [ "$#" -eq 0 ]; then
     done
 fi
 
+enqueue_config() {
+    spec=${1%%/*}
+    cfg=${1#*/}
+    if [ ! -f "$root/$spec/$spec.tla" ] || [ ! -f "$root/$spec/$cfg" ]; then
+        printf 'FAIL  %s: missing %s.tla or %s\n' "$1" "$spec" "$cfg"
+        failures=$((failures + 1))
+        return
+    fi
+    case $cfg in
+        *_current.cfg) enqueue_run "$spec" "$cfg" violation ;;
+        *) enqueue_run "$spec" "$cfg" pass ;;
+    esac
+}
+
 for spec in "$@"; do
+    case $spec in
+        */*)
+            enqueue_config "$spec"
+            continue
+            ;;
+    esac
     if [ ! -f "$root/$spec/$spec.tla" ] || [ ! -f "$root/$spec/$spec.cfg" ]; then
         printf 'FAIL  %s: missing %s.tla or %s.cfg\n' "$spec" "$spec" "$spec"
         failures=$((failures + 1))
@@ -217,6 +247,7 @@ for spec in "$@"; do
 done
 
 for spec in "$@"; do
+    case $spec in */*) continue ;; esac
     for cfg in "$root/$spec/$spec"*_current.cfg; do
         [ ! -f "$cfg" ] || enqueue_run "$spec" "$(basename "$cfg")" violation
     done

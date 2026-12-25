@@ -416,7 +416,12 @@ all export work and uses the same retry and terminal failure rules as erasure.
 Parts expire at completion plus `export_retention`, which defaults to seven days.
 Both retention periods must be positive and fit the timestamp range. Apply
 `POSTGRES_EXPORTS_MIGRATION_SQL` after the first data subject migration, even
-for erasure-only deployments using the updated worker.
+for erasure-only deployments using the updated worker. Apply
+`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL` after it. With it, a worker that ends an
+expired job does not wait for a worker of an earlier release that still holds the
+operation. A later claim ends the job once that worker has let go of it. Apply `POSTGRES_CANCELLED_JOB_MIGRATION_SQL`
+last. With it, cancelling a data subject job fails its operation with
+`data_subject_operation_failed`, and a request with a new idempotency key starts again.
 
 The migrations leave database access control to the product. Products grant
 their application, worker and purge roles the needed table privileges on

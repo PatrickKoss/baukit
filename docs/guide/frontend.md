@@ -29,6 +29,8 @@ The web template uses it in two places:
 
 Screens in the mobile template pass `useRouteHeadingFocus(headingRef, ready)` from `@baukit/a11y-core` to Expo Router's `useFocusEffect`.
 
+The mobile template has no text field, so it does not show how to handle the keyboard. When you add a page or a dialog with one, wrap its outermost `ScrollView` in `KeyboardAwareView` and spread `keyboardAwareScrollProps` onto it, both from `@baukit/a11y-core/native`. Otherwise the open keyboard covers fields and buttons, and people cannot scroll to them. A `Modal` needs its own `KeyboardAwareView`, and a dialog needs a `ScrollView`. The [package README](../../typescript/packages/a11y-core/README.md#fields-and-buttons-above-the-keyboard) has the code for each case.
+
 The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. `qa-smoke` also opens every page in `STATIC_ROUTES` from `src/routes.ts` and fails on an uncaught exception or a console error. Chromium logs every 4xx or 5xx response as a console error, so the smoke has no allowlist for them: stub each API call a page makes in `qaConfig.apiStubs`. An empty state the API answers with 404 fails the smoke, so either stub it with the empty success body or have the API answer it with 200 and an empty body. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
 
 The same suite fails each API call of a route, once with a 500 and once with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must bring the page back. `LoadFailure` in `src/app-panels.tsx` is the template's version. A page that loads nothing from the API, such as the settings page, sets `loadsNothing` with the reason in `e2e/qa.config.ts`. `qa-route-state` then holds every API call open and expects the settled page instead of a loading text.
@@ -54,8 +56,19 @@ These properties come with the template:
 | `noRawValues` | a text contains `undefined`, `NaN` or `[object Object]` |
 | `noTranslationKeys` | a text is a key of the translation catalog, such as `status.retry` |
 | `noHorizontalOverflow` | the page is wider than the window |
-| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape |
+| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape, unless `dialogsThatStayOpen` lists it or Escape closed an open `select` list |
+| `listedDialogsHaveAButton` | a dialog in `dialogsThatStayOpen` shows no enabled button in the tab order for 5 seconds |
 | `everyApiCallHasAStub` | the app calls an API path that `qa.config.ts` does not stub. The output names the method and the path |
+
+Some dialogs stay open on Escape on purpose, such as a question that a game cannot go on without. List them in `web/e2e/qa.config.ts`, by the `data-testid` of the dialog element or by its exact accessible name:
+
+```ts
+dialogsThatStayOpen: [
+  { testId: 'round-question', reason: 'The round cannot go on without an answer.' },
+],
+```
+
+Each entry needs a reason. An entry with a blank reason excuses nothing. Give the user a button in the dialog, because the exploration fails without one. A product test has to name each entry as a quoted text or a whole pattern, since the exploration reaches a dialog only by chance. The unit test `web/e2e/explore/dialogs.test.ts` fails for an entry without a reason and for one that no test under `web/src` or `web/e2e` names. Do not put such a dialog into `overlays`, because `qa-overlay-dismiss` closes every overlay with Escape. An unlisted dialog that opens a listed one on Escape, such as "Discard your changes?", still has to close itself, or needs an entry too.
 
 `spec.ts` belongs to the product. The other files of the directory belong to the template, and `baukit check template-files` fails when they change. Export your own properties and actions there. To drop a template property, export the ones you want by name instead of `*`:
 
@@ -69,20 +82,26 @@ export const totalIsNeverNegative = always(() => !total.current.startsWith('-'))
 
 Write the file extension in every relative import that `spec.ts` reaches. Bombadil does not resolve an import without it.
 
+Imports in `spec.ts`, and in every file it reaches, stand at the top. While the spec loads, it cannot use `URL`, `URLSearchParams` or `btoa`. Both are [limits of Bombadil](#limits-of-bombadil).
+
 The first violation ends the run, and the target fails. The output lists every action up to the violation, names the property with the value that broke it, and gives the path of the trace. `bombadil browser inspect` opens the trace and shows each action with a screenshot. Read the finding, then write a Playwright spec that fails on it and commit that spec with the fix, because the next random run takes another path.
+
+A run also fails when it made fewer than 2.5 steps per second that are not `Waiting`, which is 150 in 60 seconds. The template's spec waits while a page is blank, loads or still has to close a dialog, so an app that never gets out of such a state is hardly explored and shows no violation. Six apps made 6 to 19 of these steps per second, and an app whose run mostly waited made 1. The minimum lies about 2.5 times away from both, so a host at half speed still passes. When a run fails this way, open the trace with `bombadil browser inspect` and look at the page on which the waits start.
 
 Bombadil also prints a reproduce command of its own. That run can diverge from the first one, and its exit 0 does not mean that the violation is fixed.
 
 On Linux, the server and the browser run in a network namespace without a way out. The browser counts as online there, and requests to outside addresses fail at once. On macOS, or with `BAUKIT_E2E_NETWORK_ISOLATION=0`, Chrome also contacts Google hosts on its own.
 
-Bombadil has these limits:
+`.github/workflows/ui-explore.yml` runs 10 minutes every Sunday and keeps the trace of a failed run as an artifact. The schedule is weekly to save hosted runner minutes, and you can start the workflow by hand at any time. It is not part of the quality gate, because a random run can fail on code that a pull request did not touch. The gate type-checks and lints the files, and `web/scripts/ui-explore.test.mjs` loads `spec.ts` in Bombadil. Bombadil loads the spec before it starts Chrome, so this test needs neither a browser nor a server and takes about 0.1 seconds. It finds an import or a fixture that Bombadil cannot load. It does not run the code inside `extract`.
 
+### Limits of Bombadil
+
+- It turns an import into a call at the line of the import. An import below the first use of its name throws `access of uninitialized binding`, although the module standard allows it.
+- The spec loads in Bombadil's own script engine, which has no web functions. `URL`, `URLSearchParams` and `btoa` throw `is not defined` there. Build a query string with a template string. Inside `extract` and custom actions the code runs in the page and has all of them.
 - It has no build for Windows or for Macs with an Intel processor.
 - It stops its Chrome on Ctrl-C only ([issue 551](https://github.com/antithesishq/bombadil/issues/551)), so `ui-explore.mjs` stops Chrome after every other end.
 - Before the first action it waits 5 seconds for a screenshot of Chrome and [does not retry](https://github.com/antithesishq/bombadil/blob/v0.8.1/lib/bombadil-browser/src/browser.rs#L1557-L1568). `ui-explore.mjs` starts it again after that error, at most twice, and prints each restart. After the third failure the run exits 1 with Bombadil's message.
 - `bombadil browser inspect` listens on every network interface of your machine and asks for no login. Stop it when you are done.
-
-`.github/workflows/ui-explore.yml` runs 10 minutes every Sunday and keeps the trace of a failed run as an artifact. The schedule is weekly to save hosted runner minutes, and you can start the workflow by hand at any time. It is not part of the quality gate, because a random run can fail on code that a pull request did not touch. The gate only type-checks and lints the files.
 
 ## Navigation
 
@@ -106,7 +125,7 @@ The [localization contract](../platform/localization-contract.md) holds the rule
 
 `@baukit/preferences-core/settings` holds the groups of a settings page, their order and their names. The tests of both templates pass the rendered groups to `checkSettingsGroups`. [Settings and appearance](../migrations/settings-contract.md) lists the groups.
 
-The mobile template keeps appearance, locale and analytics consent in `src/app-preferences.ts`, stored in a `RecordStore` from `@baukit/data-contracts`. The preferences-core README covers update modes, migration and the adapter test suite.
+The mobile template keeps appearance, locale and analytics consent in `src/app-preferences.ts`, stored in a `RecordStore` from `@baukit/data-contracts`. When a sync writes these preferences, [show them](data-and-sync.md#show-synced-preferences) with `refresh()`. The preferences-core README covers update modes, migration and the adapter test suite.
 
 ## Analytics and consent
 
@@ -120,7 +139,7 @@ Consent, identity and what may never leave the device are rules, not code choice
 
 ## Offline web apps
 
-`@baukit/pwa-web` decides the cache strategy for a service worker request. The decision is a pure function of method, URL, mode and destination, so tests run in Node.
+`@baukit/pwa-web` decides the cache strategy for a service worker request. The decision is a pure function of method, URL, mode, destination and headers, so tests run in Node. The worker never stores a page under its own address, nor an answer with `no-store` or `private`, except for the paths in `storedPaths`.
 
 The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts` and registers `createFetchListener({...})` as its `fetch` listener. The listener leaves every request that is not a GET to the browser. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
 
@@ -146,7 +165,7 @@ The build then does three things:
 2. `node csp/check-build.ts dist` runs as part of `pnpm build` and fails when an inline script has no hash in the template.
 3. The plugin adds `integrity` to every script, and the check fails when a script has no purpose in `csp/script-inventory.json`. Run `pnpm run scripts:inventory` after adding one.
 
-Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. Apps with embedded payment fields set `PAYMENT_PROVIDER`; see [PCI DSS SAQ A](pci-saq-a.md).
+Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. No log of the web image holds a code from an address: a request for `/invite/CODE?token=x` is `GET /invite/*` in the access log, with its time and status. Apps with embedded payment fields set `PAYMENT_PROVIDER`; see [PCI DSS SAQ A](pci-saq-a.md).
 
 `contentSecurityPolicyTemplate` throws on any script source that is not a `'sha256-...'` hash, and `assertProductionOrigins` still checks the fixed vendor origins. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
@@ -227,9 +246,9 @@ export default mobileApp({ root: import.meta.dirname });
 ```
 
 - `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y`, `no-raw-color` and `baukit/no-reloading-link`.
-- `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`. `baukit/no-missing-hermes-api` fails on a call to an API that Hermes lacks, and `baukit/secure-store-key` on a key that SecureStore rejects. Both throw on a device and pass in Jest. Three more rules check [Back](navigation.md#back-in-an-expo-router-app).
+- `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`. `baukit/no-missing-hermes-api` fails on a call to an API that Hermes lacks, `baukit/no-missing-device-crypto` on the global `crypto` and on random `uuid` functions, and `baukit/secure-store-key` on a key that SecureStore rejects. All three throw on a device and pass in Jest. Three more rules check [Back](navigation.md#back-in-an-expo-router-app).
 - `extension` is for a browser extension and includes `eslint-plugin-jsx-a11y`.
-- `library` is for packages and tools without an app.
+- `library` is for packages and tools without an app. Name the packages that a mobile app loads in `deviceFiles`, for example `['packages/shared/src/**/*.ts']`. They get the three rules for code on a device.
 
 All of them include `baukit/no-text-instant-order`, which fails on `<`, `>` and `localeCompare` between two timestamp texts. Use `compareInstants` there. The [eslint-config README](../../typescript/packages/eslint-config/README.md) lists what each rule accepts.
 

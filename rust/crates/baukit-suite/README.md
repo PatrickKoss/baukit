@@ -30,14 +30,25 @@ Use `EntitlementCache::forget(subject)` for erasure, or
 `PostgresEntitlementCache::forget_in_transaction(subject, connection)` within the
 product's erasure transaction. These calls also delete revision cursors. Build the
 cache with `with_erasure_fence(erasures)`: an event for a subject that was ever
-erased then creates no row and counts as handled. The suite subject has to be the
+erased then creates no row and counts as handled, and a read that ends after the
+erasure stores nothing. The suite subject has to be the
 erased subject or one that `ProductErasure::further_subjects` returns. Inside
 `with_write_fence`, the link services and the cache write through the fence. Do not
 call a link service while the request has a fenced write of its own open.
+A product handler that stores rows about people writes them through
+`EventWriteGuard::new(erasures, accounts)`. `lock(context, known_at, subjects)` locks all
+people of the event, and `connection_for(subject)` returns `None` for one who was erased
+and has not come back. The [receiver guide](../../../docs/platform/platform-receiver.md)
+has an example.
+After a change that is not an erasure, use
+`EntitlementCache::require_revision(subject, product_id, revision)`. It keeps an
+expired row at that revision, so an older answer that arrives late is not stored.
 Keep receipts for at least 30 days, then prune with
 `PostgresPlatformInbox::purge_received_before(cutoff, batch)`. The purge locks the rows it
 deletes, and PostgreSQL asks for the UPDATE right for that. A runtime role without it needs
-`GRANT UPDATE (received_at) ON platform_inbound_receipts`. Custom inboxes can
+`GRANT UPDATE (received_at) ON platform_inbound_receipts`. The cache reads the system column `xmin`
+of `platform_entitlement_cache`, which needs `SELECT` on the whole table, so do not grant that
+table by column. Custom inboxes can
 construct `EventContext::detached()` or `EventContext::with_postgres(connection)`
 and must call `PlatformEventHandler::prepare` before claiming a receipt. The
 receiver passes its clock through the additive `prepare_at(event, now)` hook;
@@ -222,7 +233,9 @@ unauthenticated callback, exchange and peer revoke routes through the builder's
 The default is 60 requests per minute with a burst of 10, one trusted proxy hop,
 and fail closed. Set `.public_rate_limit(SuitePublicRateLimit::from_options(&rate_limit)?)`
 to take proxy trust, fail mode and key prefix from the product. Signed inbound events
-keep their per-link and per-source buckets. There is no unlimited router: `adapters::public_limit::limited_router(state, store,
+keep their per-link and per-source buckets, which the service charges after it has read the link and
+checked the signature. Mount the suite router inside the product's rate limiter, so that a flood of
+unsigned events stops before that work. There is no unlimited router: `adapters::public_limit::limited_router(state, store,
 limit)` is the only other way to mount the suite routes.
 
 ## Hosted authorize pages
@@ -255,6 +268,13 @@ Its `PayloadError` converts to `SuiteStoreError::PayloadInvalid` through `?`.
 The inbound HTTP route returns 422 `suite_payload_invalid`; delivery treats
 422 as a permanent rejection. Use `domain::validation` field validators to
 share bounds with typed parsers. Keep `InvalidData` for corrupt stored data.
+
+Convert the `sqlx::Error` of a product query with `?` or `SuiteStoreError::from`, also in a product
+type that wraps `SuiteApi`. The conversion returns `Unavailable` when the database cannot be reached,
+`Timeout` for a lock or statement timeout and `InvalidData` or `Storage` for every other error. The
+suite routes answer `Unavailable` with 503 `suite_unavailable`, `Retry-After` and
+`x-baukit-unavailable-scope: service`. A query mapped to `Storage` by hand turns the same outage into a
+500, which a peer or a client does not take as a reason to wait.
 
 Return `Capped` when an owner reached a permanent cap. Ingest records the event
 and returns 200, so the sender stops. Return
@@ -320,10 +340,16 @@ may both notify for the current profile being erased. Implement
 lock. The adapter takes the suite advisory lock first, so domain writes that
 use the outbox owner lock finish before cleanup.
 
-The cleanup deletes links older than 7 days that never delivered or received an event. A link
+An erasure does not wait for a peer. When a peer misses the revoke, its user still sees the link as active. The
+next event the peer sends gets a 401 and sets its link to `needs_attention`. A peer that only receives shows
+the link until its user disconnects it. A retry after the erasure would need the link secret, which the
+erasure deletes.
+
+The cleanup revokes links older than 7 days that never delivered or received an event, and tells the peer
+with the same `suite.links.revoke` job as a disconnect. It deletes a link 30 days after it was revoked. A link
 whose events the product withheld stays until 365 days after the last one, as far back as `replay` goes.
 
-Hourly cleanup logs storage errors and increments `suite_cleanup_failures_total`.
+Hourly cleanup outlives storage errors and panics. It logs them and increments `suite_cleanup_failures_total`.
 It waits for the next UTC hour boundary after a failure. A database advisory
 lock lets one replica run cleanup while the others skip the concurrent run.
 

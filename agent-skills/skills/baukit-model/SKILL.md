@@ -15,6 +15,16 @@ Read the SQL and the handlers first. Keep a column only when some statement's `W
 
 JobLease keeps one `job_outbox` row (`status`, `attempts`, `lockedBy`, `leaseLive`, `cancelReq`) and, per runner slot, the attempt it runs. `Claim(s)` is the claim statement. `Expire` is time passing `locked_until`, which no code performs. Two slots share worker id `w1`, because that is where the bug hid.
 
+Name the code in the header of `<Name>.tla`. `baukit check proofs` fails without a `Guards:` and a `Mutant:` line:
+
+```tla
+\* Guards: backend/crates/app/src/payment.rs
+\* Mutant: models/Payment/Payment.tla: `/\ attempt = held[s]` -> `/\ TRUE`
+\* Omits: backend/crates/app/src/payment.rs::refund (a refund starts after the payment ended)
+```
+
+Write one `Omits:` line for each function that writes the same state and has no action in the model. The reason says why the property holds without it. If you can't write that reason, the function needs an action. The old text of a `Mutant:` line occurs once in its file. It breaks a property under `<Name>.cfg`. If only another config shows that, end the line with `with <Config>`. A second module in the directory that declares variables needs a header of its own.
+
 ## 2. Write the property before the fix
 
 State what must never happen, over the variables. JobLease records every owned write in `writes`:
@@ -71,6 +81,8 @@ TraceNext == Silent(Expire) \/ IsClaim
 TraceInit == Init /\ TraceCursorInit
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l>>
 ```
+
+Every `args` and `state` key of an event is required, and a line without one is invalid. `Logged` compares a key only when the line has it, so a missing key would check nothing. When the code cannot log a state key on every line, list it in a third set, `optional |-> {"locked_by"}`, and say when it must be there: `logline.args.owned => HasKeys(logline.state, {"locked_by"})`.
 
 An action nothing logs, such as `Expire`, goes in `Silent`. Keep those few, because each one can explain away a bad trace. Copy the last three lines of `JobLeaseTrace.cfg` (`TraceProgress`, `TraceIncomplete`, `CHECK_DEADLOCK`) and the constants of the fixed config. `BaukitTrace.tla` is built into the CLI.
 
@@ -169,5 +181,6 @@ Then:
 
 - `baukit models check` and `baukit models verify` pass. A strict product runs them as the gate steps `models` and `model-traces`.
 - `baukit models verify --mutants` reports the declared bug as rejected.
+- `baukit check proofs` passes: the header names real files and functions.
 - `models/<Name>/README.md` maps each action to a function and each event to where the code emits it.
 - `models/README.md` has the row, and the protocol's row in `docs/threat-model.md` says `modelled`.

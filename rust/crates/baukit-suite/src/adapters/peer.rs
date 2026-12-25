@@ -1,3 +1,4 @@
+use crate::config::SuiteConfig;
 use crate::domain::*;
 use crate::ports::*;
 use crate::services::link_trace::{CLOCK_HEADER, observe_clock, outgoing_tracestate};
@@ -16,16 +17,31 @@ pub struct ReqwestSuitePeerClient {
     client: GuardedClient,
 }
 impl ReqwestSuitePeerClient {
+    /// A client whose telemetry names the peer hosts of `config`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::new`].
+    pub fn from_config(config: &SuiteConfig) -> Result<Self, EgressClientError> {
+        let options = config
+            .peers
+            .values()
+            .filter_map(|peer| Url::parse(peer.api_url.as_deref()?).ok())
+            .fold(address_options(config.allow_loopback), |options, url| {
+                options.with_named_host(&url)
+            });
+        Self::with_options(options)
+    }
+    /// A client that knows no peer hosts, so its telemetry shows them as `user-chosen`.
+    ///
     /// # Errors
     ///
     /// `EgressClientError` when reqwest cannot build the guarded HTTP client, for example when the
     /// TLS backend fails to initialize.
     pub fn new(allow_loopback: bool) -> Result<Self, EgressClientError> {
-        let options = if allow_loopback {
-            EgressOptions::default().with_policy(AddressPolicy::AllowLoopback)
-        } else {
-            EgressOptions::default()
-        };
+        Self::with_options(address_options(allow_loopback))
+    }
+    fn with_options(options: EgressOptions) -> Result<Self, EgressClientError> {
         Ok(Self {
             client: GuardedClient::new("suite-peer", options)?,
         })
@@ -134,6 +150,13 @@ impl SuitePeerClient for ReqwestSuitePeerClient {
 }
 /// Wait before retrying a call the peer's concurrency limit refused.
 const SATURATED_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+fn address_options(allow_loopback: bool) -> EgressOptions {
+    if allow_loopback {
+        EgressOptions::default().with_policy(AddressPolicy::AllowLoopback)
+    } else {
+        EgressOptions::default()
+    }
+}
 fn endpoint(peer: &ActivePeer, path: &str) -> Result<Url, SuitePeerError> {
     let mut url = Url::parse(&peer.api_url).map_err(|_| SuitePeerError::InvalidResponse)?;
     url.set_path(&format!("{}{}", url.path().trim_end_matches('/'), path));

@@ -10,7 +10,7 @@ const script = new URL('./playwright-image.sh', import.meta.url);
 
 async function checkout(
   t,
-  { version = '1.66.0', securityOptions = '["name=seccomp"]', cpus = 16 } = {},
+  { version = '1.66.1', securityOptions = '["name=seccomp"]', cpus = 16 } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'baukit-playwright-image-'));
   t.after(() => rm(root, { recursive: true }));
@@ -34,6 +34,7 @@ while [ "\${1#*@sha256:}" = "$1" ]; do shift; done; shift; exec "$@"\n`,
   await writeFile(
     join(playwright, 'cli.js'),
     `console.log(JSON.stringify(process.argv.slice(2)));
+if (process.env.CLI_SUMMARY) process.on('exit', () => console.error(process.env.CLI_SUMMARY));
 if (process.env.CLI_HANGS) setInterval(() => {}, 1000);
 else process.exit(Number(process.env.CLI_STATUS ?? 0));
 `,
@@ -67,7 +68,7 @@ test('runs the Playwright CLI in the pinned image without a network', async (t) 
   const { stdout } = run(['test', '--grep', 'two words'], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
   const args = await dockerArguments();
   const image = args.findIndex((arg) =>
-    arg.startsWith('mcr.microsoft.com/playwright:v1.66.0-noble@sha256:'),
+    arg.startsWith('mcr.microsoft.com/playwright:v1.66.1-noble@sha256:'),
   );
   assert.deepEqual(args.slice(-3), ['test', '--grep', 'two words']);
   assert.deepEqual(JSON.parse(stdout), ['test', '--grep', 'two words']);
@@ -179,9 +180,9 @@ test('asks for no more CPUs than the Docker host has, unless they are set explic
 
 const reachedLimit = /reached its limit of 1280 processes and threads/gu;
 
-test('names the process limit once when the run reached it, and keeps the exit status', async (t) => {
+test('names the process limit below the output of a run that reached it, and keeps the exit status', async (t) => {
   const { run, cgroupRoot } = await checkout(t);
-  const env = { E2E_WORKERS: '2', CLI_STATUS: '3' };
+  const env = { E2E_WORKERS: '2', CLI_STATUS: '3', CLI_SUMMARY: '1 failed' };
   for (const [events, reports] of [
     ['max 7\n', 1],
     ['max 0\n', 0],
@@ -189,32 +190,38 @@ test('names the process limit once when the run reached it, and keeps the exit s
     await writeFile(join(cgroupRoot, 'pids.events'), events);
     const { status, stderr } = run(['test'], env);
     assert.equal(status, 3);
-    assert.equal([...stderr.matchAll(reachedLimit)].length, reports, stderr);
+    const [, belowSummary] = stderr.split('1 failed\n');
+    assert.equal([...belowSummary.matchAll(reachedLimit)].length, reports, stderr);
   }
   await rm(join(cgroupRoot, 'pids.events'));
   const { status, stderr } = run(['test'], env);
   assert.equal(status, 3);
-  assert.equal(stderr, '');
+  assert.equal(stderr, '1 failed\n');
 });
 
-test('names the process limit while the run still hangs', { timeout: 30_000 }, async (t) => {
-  const { start, cgroupRoot } = await checkout(t);
-  const events = join(cgroupRoot, 'pids.events');
-  await writeFile(events, 'max 0\n');
-  const child = start(['test'], { E2E_WORKERS: '2', CLI_HANGS: '1' });
-  t.after(() => {
-    if (child.exitCode === null) process.kill(-child.pid, 'SIGKILL');
-  });
-  await once(child.stdout, 'data');
-  await writeFile(events, 'max 1\n');
-  let stderr = '';
-  child.stderr.on('data', (chunk) => {
-    stderr += String(chunk);
-  });
-  await once(child.stderr, 'data');
-  assert.equal(child.exitCode, null);
-  process.kill(-child.pid, 'SIGTERM');
-  const [status] = await once(child, 'close');
-  assert.equal(status, 143);
-  assert.equal([...stderr.matchAll(reachedLimit)].length, 1, stderr);
-});
+test(
+  'names the process limit while the run still hangs, and again when it ends',
+  { timeout: 30_000 },
+  async (t) => {
+    const { start, cgroupRoot } = await checkout(t);
+    const events = join(cgroupRoot, 'pids.events');
+    await writeFile(events, 'max 0\n');
+    const child = start(['test'], { E2E_WORKERS: '2', CLI_HANGS: '1' });
+    t.after(() => {
+      if (child.exitCode === null) process.kill(-child.pid, 'SIGKILL');
+    });
+    await once(child.stdout, 'data');
+    await writeFile(events, 'max 1\n');
+    let stderr = '';
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    await once(child.stderr, 'data');
+    assert.equal(child.exitCode, null);
+    assert.equal([...stderr.matchAll(reachedLimit)].length, 1, stderr);
+    process.kill(-child.pid, 'SIGTERM');
+    const [status] = await once(child, 'close');
+    assert.equal(status, 143);
+    assert.equal([...stderr.matchAll(reachedLimit)].length, 2, stderr);
+  },
+);

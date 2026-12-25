@@ -14,12 +14,15 @@ describe('suiteFetchTransport', () => {
     const calls: { input: string; init: RequestInit }[] = [];
     const transport = suiteFetchTransport({
       basePath: '/api/v1',
-      fetch: (input, init) => {
-        calls.push({ input, init });
-        return Promise.resolve(response());
-      },
+      fetch: Object.assign(
+        (input: string, init: RequestInit) => {
+          calls.push({ input, init });
+          return Promise.resolve(response());
+        },
+        { accountBound: true as const },
+      ),
     });
-    return { calls, client: new SuiteClient(transport) };
+    return { calls, client: new SuiteClient(transport, () => true) };
   }
 
   it('sends JSON below the base path', async () => {

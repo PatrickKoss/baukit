@@ -149,11 +149,12 @@ impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T,
             instructions,
             success_text_prefix,
             initial_scopes,
+            tool_labels,
             resources,
             prompts,
         } = services;
         let definitions = service.tools();
-        let protocol_tools = compile_tools(&definitions)?;
+        let protocol_tools = compile_tools(&definitions, tool_labels.as_ref())?;
         crate::tool_metrics::register(&definitions);
         let resource_definitions = resources.as_ref().map_or_else(Vec::new, |s| s.list());
         let templates = resources.as_ref().map_or_else(Vec::new, |s| s.templates());
@@ -267,7 +268,10 @@ pub(crate) fn valid_scope(scope: &str) -> bool {
             .all(|byte| matches!(byte, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
 }
 
-fn compile_tools(definitions: &[ScopedTool]) -> Result<Vec<Tool>, McpConfigError> {
+fn compile_tools(
+    definitions: &[ScopedTool],
+    labels: Option<&crate::ToolLabels>,
+) -> Result<Vec<Tool>, McpConfigError> {
     let mut names = BTreeSet::new();
     let mut protocol_tools = Vec::new();
     for definition in definitions {
@@ -309,6 +313,9 @@ fn compile_tools(definitions: &[ScopedTool]) -> Result<Vec<Tool>, McpConfigError
         }
         protocol_tools.push(tool);
     }
+    if let Some(labels) = labels {
+        labels.apply(&mut protocol_tools)?;
+    }
     Ok(protocol_tools)
 }
 
@@ -330,13 +337,23 @@ fn tool_annotations(definition: &ScopedTool) -> ToolAnnotations {
 
 /// Exports protocol schemas and required scopes for drift checks.
 ///
+/// It cannot know the labels of [`McpServices::with_tool_labels`].
+/// [`service_schema`](crate::service_schema) exports them.
+///
 /// # Errors
 ///
 /// [`McpConfigError::Invalid`] when a tool name is empty, duplicated or over 128 bytes, its
 /// required scopes are empty or invalid, or its input or output schema is not a JSON object.
 pub fn tool_schema(definitions: &[ScopedTool]) -> Result<Value, McpConfigError> {
+    labelled_tool_schema(definitions, None)
+}
+
+pub(crate) fn labelled_tool_schema(
+    definitions: &[ScopedTool],
+    labels: Option<&crate::ToolLabels>,
+) -> Result<Value, McpConfigError> {
     Ok(
-        json!({"tools": compile_tools(definitions)?, "scopes": definitions.iter().map(|tool| (&tool.name, &tool.required_scopes)).collect::<std::collections::BTreeMap<_, _>>()}),
+        json!({"tools": compile_tools(definitions, labels)?, "scopes": definitions.iter().map(|tool| (&tool.name, &tool.required_scopes)).collect::<std::collections::BTreeMap<_, _>>()}),
     )
 }
 

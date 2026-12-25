@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Changed
+
+- Breaking: the worker answers fewer requests. Requests to other origins, API reads, other reads and
+  navigations without `navigationFallback` go to the browser, with the new strategy `browser`. Name other
+  origins in `cachedOrigins`, and set `apiStrategy` or `defaultStrategy` to store reads. A read with a query is
+  never stored, except for static files. `decideCacheStrategy` returns `browser` for every method but GET.
+- Breaking: `defaultStrategy` no longer applies to navigations. They are network-first.
+- Breaking: the answers that the ports handle need `headers`, as a `Response` has.
+
+### Added
+
+- `navigationTimeoutFallback` names the stored page that a navigation gets when the network is slower than
+  `networkTimeoutMs`. Without it the navigation waits, because its own address is no longer stored.
+- `storedPaths` lists exact paths that work offline, such as `/runtime-config.json`, also when the server says
+  `no-store`.
+
+### Security
+
+- The worker no longer stores a page under its address, which can hold a sign-in or invitation code, and no
+  longer serves such an old entry. It never stores answers with `no-store` or `private`, redirected answers and
+  answers whose headers it cannot read. Give the caches new names to delete what earlier workers stored.
+
 ## 0.51.4
 
 ### Fixed

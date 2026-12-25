@@ -10,7 +10,7 @@ page named in each row shows how to wire the unit.
 |---|---|---|
 | `baukit-runtime` | Process lifecycle, graceful drain, supervised background tasks and listener composition. | Backend |
 | `baukit-config` | Layered file and environment config with validation and secret wrappers that refuse to print. | Backend |
-| `baukit-http` | Axum middleware, the error envelope, upstream retry classification, CORS and the default cache policy. | Backend |
+| `baukit-http` | Axum middleware, the error envelope, upstream retry classification, CORS, the default cache policy and receipts of keyed writes. | Backend |
 | `baukit-ops` | Separate liveness, readiness, metrics and build-info endpoints on a private listener. | Backend |
 | `baukit-telemetry` | Structured logs, OpenTelemetry traces and Prometheus metrics from one builder. | Observability |
 | `baukit-openapi` | Utoipa metadata, deterministic schema output and drift checks. | Backend |
@@ -57,7 +57,7 @@ page named in each row shows how to wire the unit.
 | `@baukit/analytics-posthog-web` | PostHog transport for `@baukit/analytics-core` on the web. | Frontend |
 | `@baukit/analytics-posthog-native` | PostHog transport for `@baukit/analytics-core` in React Native. | Frontend |
 | `@baukit/ui-tokens` | Design-token schema, contrast checks, CSS and React Native compilers and a `no-raw-color` eslint rule. | Frontend |
-| `@baukit/a11y-core` | Focus traps, inert backgrounds, announcements and reduced motion on web and native. | Frontend |
+| `@baukit/a11y-core` | Focus traps, inert backgrounds, announcements and reduced motion on web and native, and a view that keeps fields above the keyboard on native. | Frontend |
 | `@baukit/navigation` | Collapsible navigation for React DOM and React Native with product-owned routes and tokens. | Frontend |
 | `@baukit/localization-core` | Locale resolution, formatting policy and time-zone-safe civil-date math. | Frontend |
 | `@baukit/preferences-core` | Identity-guarded preference controller. | Frontend |

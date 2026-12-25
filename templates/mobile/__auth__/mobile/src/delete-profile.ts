@@ -1,7 +1,4 @@
-import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
-import * as SQLite from 'expo-sqlite';
 import { createApiRuntime, type FetchImplementation } from '@baukit/api-runtime';
 import {
   createProfileErasureClient,
@@ -13,10 +10,11 @@ import { createAccountSession } from '@baukit/auth-native/account';
 import { eraseProductProfile } from '@baukit/data-contracts';
 
 import { apiCooldown } from './api';
+import { apiBaseUrl } from './api-base-url';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { authClient } from './auth';
+import { deviceStorage } from './device-storage';
 import { profileErasureMarker } from './erasure-marker';
-import { createAppPreferenceRecordStore } from './record-store';
 
 import { PRODUCT_NAME } from './product';
 
@@ -40,14 +38,12 @@ function parseStoredKey(serialized: string | null): StoredIdempotencyKey | null 
 
 function durableKeys(): IdempotencyKeyStorage {
   return {
-    get: async (slot) => parseStoredKey(await SecureStore.getItemAsync(await storageKey(slot))),
+    get: async (slot) => parseStoredKey(await deviceStorage.get(await storageKey(slot))),
     set: async (slot, value) => {
-      await SecureStore.setItemAsync(await storageKey(slot), JSON.stringify(value), {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
+      await deviceStorage.set(await storageKey(slot), JSON.stringify(value));
     },
     delete: async (slot) => {
-      await SecureStore.deleteItemAsync(await storageKey(slot));
+      await deviceStorage.delete(await storageKey(slot));
     },
   };
 }
@@ -69,10 +65,8 @@ function trackCooldown(fetch: FetchImplementation, origin: string): FetchImpleme
 /** Rejects when `subject` is no longer signed in, so the request never carries another account's token. */
 export async function createDeleteProfileClient(subject: string): Promise<ProfileErasureClient> {
   const token = await createAccountSession(authClient, subject).accessToken();
-  const defaultBaseUrl = __DEV__ ? 'http://localhost:{{ context.api_host_port }}' : '';
-  const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
   const runtime = createApiRuntime({
-    baseUrl: typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl,
+    baseUrl: apiBaseUrl,
     environment: __DEV__ ? 'development' : 'production',
     tokenProvider: () => Promise.resolve(token ?? null),
     retry: false,
@@ -86,29 +80,18 @@ export async function createDeleteProfileClient(subject: string): Promise<Profil
   });
 }
 
-async function erasePreferences(subject: string): Promise<void> {
-  const database = await SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`);
-  try {
-    const records = await createAppPreferenceRecordStore(database);
-    await records.delete(subject);
-  } finally {
-    await database.closeAsync();
-  }
-}
-
 export function deleteProfile(options: {
-  /** Local partition key; set it so a crash after the server erase still wipes local data. */
-  readonly profileId?: string;
+  /** The confirmed profile. A crash after the server erase and the end of the session wipe its local data. */
+  readonly profileId: string;
   readonly subject: string;
   readonly client: ProfileErasureClient;
+  /** Also deletes the preferences of the profile, so it runs once the app no longer writes them. */
   readonly eraseLocalPartition: () => Promise<void>;
   readonly resetPreferenceIdentity: () => Promise<void>;
 }): ReturnType<typeof eraseProductProfile> {
   let keyCleanupError: ProfileErasureKeyCleanupError | undefined;
   return eraseProductProfile({
-    ...(options.profileId === undefined
-      ? {}
-      : { erasureMarker: { subject: options.profileId, store: profileErasureMarker } }),
+    erasureMarker: { subject: options.profileId, store: profileErasureMarker },
     eraseServerProfile: async () => {
       try {
         return await options.client.erase();
@@ -119,16 +102,10 @@ export function deleteProfile(options: {
       }
     },
     eraseLocalPartition: async () => {
-      const results = await Promise.allSettled([
-        options.eraseLocalPartition(),
-        (async () => {
-          try {
-            await options.resetPreferenceIdentity();
-          } finally {
-            await erasePreferences(options.subject);
-          }
-        })(),
-      ]);
+      const results = [
+        ...(await Promise.allSettled([options.resetPreferenceIdentity()])),
+        ...(await Promise.allSettled([options.eraseLocalPartition()])),
+      ];
       const failures = results.flatMap((result) =>
         result.status === 'rejected' ? [result.reason as unknown] : [],
       );
@@ -138,7 +115,7 @@ export function deleteProfile(options: {
     signOut: () =>
       createAccountSession(authClient, options.subject).clearSession({
         reason: 'profile_erased',
-        ...(options.profileId === undefined ? {} : { erased: { profileId: options.profileId } }),
+        erased: { profileId: options.profileId },
       }),
   });
 }

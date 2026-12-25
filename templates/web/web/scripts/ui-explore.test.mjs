@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import {
@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -20,6 +21,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), 'ui-explore.mjs');
+const WEB = dirname(dirname(RUNNER));
 const WAIT_MS = 20_000;
 const POLL_MS = 20;
 const PORTS_OUTSIDE_THE_EPHEMERAL_RANGE = [20_000, 30_000];
@@ -57,7 +59,13 @@ if (code === 'hangs') {
   process.on('SIGINT', () => {});
   setInterval(() => {}, 1000);
 } else if (code === 'runs') setInterval(() => {}, 1000);
-else process.exit(Number(code));
+else {
+  const step = (action) => console.log('00:01.250 ' + action);
+  for (let real = 0; real < Number(process.env.FAKE_REAL_STEPS ?? 150); real += 1) step('Scrolling down');
+  for (let waits = 0; waits < 500; waits += 1) step('Waiting');
+  chrome.unref();
+  process.exitCode = Number(code);
+}
 `;
 const PLAYWRIGHT = 'export const chromium = { executablePath: () => process.execPath };';
 
@@ -222,6 +230,66 @@ test('stops Chrome on a host whose process list is longer than 1 MiB', async () 
   } finally {
     for (const other of others) other.kill('SIGKILL');
   }
+});
+
+for (const [timeLimit, realSteps, exit] of [
+  ['60s', 149, 1],
+  ['60s', 150, 0],
+  ['2m', 299, 1],
+  ['2m', 300, 0],
+]) {
+  test(`a run of ${timeLimit} with ${realSteps} steps besides waits exits ${exit}`, async () => {
+    const env = { FAKE_BOMBADIL: '0', FAKE_REAL_STEPS: String(realSteps) };
+    const run = await start(env, ['--time-limit', timeLimit]);
+
+    assert.equal(await run.exit, exit, run.stderr);
+    const complaint = `only ${realSteps} steps besides 500 waits in ${timeLimit}`;
+    assert.equal(run.stderr.includes(complaint), exit === 1, run.stderr);
+  });
+}
+
+test('a violation keeps its exit code in a run with few steps', async () => {
+  const run = await start({ FAKE_BOMBADIL: '2', FAKE_REAL_STEPS: '1' });
+  assert.equal(await run.exit, 2);
+});
+
+test('refuses a time limit without a unit', async () => {
+  const run = await start({ FAKE_BOMBADIL: '0' }, ['--time-limit', '60']);
+  assert.equal(await run.exit, 1);
+  assert.match(run.stderr, /--time-limit must be a number with s, m, h or d/);
+});
+
+const onIntelMac = process.platform === 'darwin' && process.arch === 'x64';
+const needsBombadil = {
+  skip: onIntelMac && 'Bombadil has no build for Macs with an Intel processor',
+};
+
+function loadSpec(spec) {
+  const chromeStandIn = join(product, 'chrome');
+  writeFileSync(chromeStandIn, '#!/bin/sh\n: > "$0.started"\n');
+  chmodSync(chromeStandIn, 0o755);
+  const args = ['browser', 'test', '--output-path', join(product, 'trace'), 'http://localhost'];
+  const { stderr } = spawnSync(join(WEB, 'node_modules/.bin/bombadil'), [...args, spec], {
+    cwd: WEB,
+    encoding: 'utf8',
+    env: { ...process.env, CHROME: chromeStandIn, TMPDIR: product },
+  });
+  return { loaded: existsSync(`${chromeStandIn}.started`), stderr };
+}
+
+test('Bombadil loads e2e/explore/spec.ts', needsBombadil, () => {
+  const { loaded, stderr } = loadSpec('e2e/explore/spec.ts');
+  assert.ok(loaded, stderr);
+});
+
+test('Bombadil does not load a spec that throws', needsBombadil, () => {
+  const scope = 'node_modules/@antithesishq';
+  symlinkSync(join(WEB, scope), join(product, 'web', scope));
+  write('web/broken.ts', "throw new Error('broken spec');");
+
+  const { loaded, stderr } = loadSpec(join(product, 'web/broken.ts'));
+  assert.equal(loaded, false);
+  assert.match(stderr, /broken spec/);
 });
 
 test('passes the time limit on', async () => {

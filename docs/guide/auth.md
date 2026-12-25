@@ -107,12 +107,13 @@ The routes live under `/auth/session`:
   Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes. An
   access token served to the old cookie reports an expiry inside those 5 minutes, so an open tab
   refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
-  sign in again.
+  sign in again. A `401` leaves the cookie alone, because a sign-in in another tab may have replaced it.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
-  when it has one. Every cookie of the session ends it, also one that a newer cookie replaced. If that
-  old cookie could not refresh any more, the answer is `204` without the URL. The browser client
-  signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
-  says so.
+  when it has one, and deletes the cookie. Every cookie of the session ends it, also one that a newer
+  cookie replaced. If that old cookie could not refresh any more, the answer is `204` without the URL. The browser
+  client signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
+  says so. After an account deletion the browser client calls this route too, in the background, so
+  that the cookie of the deleted account does not stay in the browser.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 
@@ -214,6 +215,9 @@ Users still sign in again in these cases:
 - The network between the API and PostgreSQL drops several idle connections without a reset, and the pool
   hands them out one after the other. The owner needs a second for each.
 - A failover to an asynchronous replica loses the reservation or the stored token.
+- The clock of the database server jumps forward while a request waits, by more than the request is old. The
+  session then takes its cookie for a stolen one and ends. Let the time service slew the clock (`makestep` of
+  chrony only for the first updates), so that it never jumps while the database runs.
 
 When the network drops connections in the middle of a transaction, or while they wait for the session's
 lock, the session is blocked for at most 30 seconds. With an IdP request timeout above 22 seconds it is that
@@ -428,6 +432,10 @@ takes the subject from UserInfo, never from an unverified ID token. Clerk and Wo
 adapters in the same package. See the
 [auth-native README](../../typescript/packages/auth-native/README.md).
 
+A signed-in person can start the generated app without network. It opens the local data of the profile that
+the server confirmed last for the same account, and closes it when the server answers 401 or 403. An account
+that was revoked keeps this data on a device until that device reaches the server once.
+
 Work that can outlive a sign-in needs `@baukit/auth-native/account`. `createAccountSession(client, subject)`
 returns a token only while its account is signed in, and signs out only that account. The generated app uses
 it to delete a profile. `PushRegistration` and `AccountAnalytics` do the same for push and analytics, and
@@ -483,7 +491,7 @@ The commands, from the generated `Makefile`:
 
 ```sh
 make dev                # start Keycloak and Redis, check the realm policy, reconcile the realm
-make db-up              # start PostgreSQL
+make db-up              # start PostgreSQL and create or repair the role of the app login
 make keycloak-policy    # check the realm against keycloak/realm-policy.json
 make keycloak-reconcile # repair a retained Keycloak volume
 ```

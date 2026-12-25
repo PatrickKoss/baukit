@@ -222,6 +222,16 @@ class FixtureBackendTestRunTests(unittest.TestCase):
         )
         self.assertNotIn("ensure_shared_postgres", self.body)
 
+    def test_pyyaml_is_installed_before_the_backend_branch_that_imports_it(self):
+        loop = self.code[self.code.index('for flavor in "${flavors[@]}"; do') :]
+        self.assertLess(
+            loop.index("scripts/install-deploy-tools.sh --only pyyaml"),
+            loop.index("start_fixture_branch backend"),
+        )
+        for check in ("check-gitops-fixture", "check-deploy-values", "check-deploy-config"):
+            with self.subTest(check=check):
+                self.assertIn(f"    with_pyyaml python3 scripts/{check}.py", self.code)
+
     def test_tool_drift_runs_once(self):
         self.assertIn('-E "not binary_id($name-mcp::tool_drift)"', self.body)
         self.assertEqual(self.code.count("--test tool_drift"), 1)
@@ -736,7 +746,7 @@ echo "installed" >"$dir/node_modules/demo/marker.txt"
         )
         corepack.chmod(0o755)
         node = self.bin_dir / "node"
-        node.write_text("#!/bin/sh\necho v26.10.0\n", encoding="utf-8")
+        node.write_text("#!/bin/sh\necho v26.15.1\n", encoding="utf-8")
         node.chmod(0o755)
 
     def make_client(self, name: str, lock: str = "lock-v1\n") -> Path:

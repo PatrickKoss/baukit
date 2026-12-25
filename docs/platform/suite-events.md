@@ -47,6 +47,10 @@ UUIDv5 under `SUITE_EVENT_NAMESPACE`, using `{type}:{natural_key}`. A product's
 live and replay builders must use the same natural key, time precision and
 payload. PostgreSQL stores timestamps at microsecond precision.
 
+The ID does not contain the account or the source app. Two links can therefore send the same ID for different
+events. A receiver with a table of its own uses the link ID and the event ID together as the key, as the baukit
+inbox does.
+
 Delivery sends these headers over the exact stored envelope bytes:
 
 | Header | Value |
@@ -108,6 +112,10 @@ Allow its origin in the product's CORS policy and register its exact token
 callback with the product's public OAuth client before switching the URL.
 The hosted registry and product registry must agree on product IDs, API bases
 and event directions. Callbacks and PKCE exchange still belong to the products.
+A page that approves because the preview said `autoApprove`, without a click,
+sends `automatic: true` to `POST /suite/authorizations`. The product then answers
+409 `suite_link_account_mismatch` when the hint does not name the account of the
+token, for example because another account signed in after the preview.
 
 `@baukit/suite-client` exports `suiteAuthorizeUrl(peer, input, options)` and
 `validateSuiteAuthorizePeer(peer, options)`. The peer uses `webUrl` and optional
@@ -159,15 +167,28 @@ Errors use the Baukit error envelope. Protocol codes include `suite_disabled`
 `suite_quota_exceeded` (429, from an applier quota that resets),
 `suite_peer_unreachable` (502) and `suite_unavailable` (503).
 Envelope validation retains the `event_*` codes from `baukit-events`.
+Every route that reads the database returns 503 `suite_unavailable` with `Retry-After: 5` and
+`x-baukit-unavailable-scope: service` while the database is unreachable. A statement that the database
+refuses is a fault of the service and returns 500. Product code behind the routes keeps this
+distinction when it converts its `sqlx::Error` with `SuiteStoreError::from`.
 An absent applier returns 503 with `Retry-After: 300` before persisting activity.
 Other users' links and requests return 404 `not_found`.
 
 Supply one `baukit_ratelimit::RateLimitStore` to the context. Redis
 shares budgets across processes. Unknown sources fail before a database read
-or limiter key. Known-source misses consume `suite:inbound:unknown:{source}`,
-20 per 60 seconds. Known links consume `suite:inbound:{link_id}`, 120 per 60
-seconds. Failed exchanges consume `suite:exchange:{client}`; valid exchanges
-and authenticated retries remain usable when that bucket is exhausted.
+or limiter key. An unknown link ID and a wrong signature for a known link both
+consume `suite:inbound:unknown:{source}`, 20 per 60 seconds, and get the same
+answers, so an unsigned caller cannot tell whether a link exists or use up its
+limit. Signed calls consume `suite:inbound:{link_id}`, 120 per 60 seconds.
+The service charges both after it has read the link and checked the signature,
+so mount the suite router inside the product's rate limiter. The template test
+`every_route_is_limited_capped_and_hardened` checks that for each path of the
+OpenAPI document, including the merged `SuiteOpenApi`. When no root key opens
+the data key of a link, calls to every link sealed with that key answer 500,
+and an unknown ID still answers 401. That is a fault of the deployment, and a
+caller can then tell these links from unknown IDs.
+Failed exchanges consume `suite:exchange:{client}`; valid exchanges and
+authenticated retries remain usable when that bucket is exhausted.
 Rate-limited responses include `Retry-After`.
 
 Workers use queue `suite-events`, concurrency 4, ten attempts and backoff
@@ -198,8 +219,9 @@ the replay window again. `SuiteLinkStore::find_link` gives the link's
 owner, and `consent_permits` in `baukit-data-subject` reads the decision on the
 product's connection.
 
-The cleanup deletes a link that is older than 7 days and never delivered or
-received an event. A withheld event sets `last_withheld_at` on the link, and the
+The cleanup revokes a link that is older than 7 days and never delivered or
+received an event, and enqueues `suite.links.revoke`, so the peer ends its side
+too. It deletes a link 30 days after it was revoked. A withheld event sets `last_withheld_at` on the link, and the
 cleanup keeps the link until 365 days after that time. `replay` goes back no
 further, so a link whose newest withheld event is older has nothing left to send.
 
@@ -300,7 +322,7 @@ labels.
    `domain::validation` module exposes field validators for typed parsers.
 5. Construct `PostgresSuiteLinkStore::new(pool)` and
    `PostgresSuiteEventOutbox::new(pool, registry, catalog, identities, share_xp)`.
-   Put those stores, a `ReqwestSuitePeerClient::new(allow_loopback)`, limiter,
+   Put those stores, a `ReqwestSuitePeerClient::from_config(&config)`, limiter,
    replay source and identities into `SuiteDependencies`. Construct
    `SuiteContext::new(registry, catalog, dependencies, SuiteServiceConfig)`.
    The service config carries the data keys, initial replay days
@@ -350,7 +372,10 @@ labels.
    Call `erase_with_suite` with the erasure service, notifier, subject,
    `principal.authenticated_at()`, idempotency key and product erasure adapter.
    It sends best-effort revokes before opening an erasure transaction, with
-   a 500 ms bound per link and ignored errors. It covers active, attention,
+   a 500 ms bound per link. The erasure goes on when a revoke fails, and it
+   deletes the link secret, so nothing can retry. That peer shows the link as
+   active until its next event gets a 401 and sets `needs_attention`, or until its
+   user disconnects. It covers active, attention,
    disabled, and revoked links with a pending revoke job. Suite jobs and rows
    are then deleted before product rows in the erasure transaction.
    `owner_in_transaction` reads without `FOR UPDATE`. The adapter takes the suite
@@ -360,7 +385,8 @@ labels.
    the outbox owner lock. The row lock also waits for inserts that reference the
    owner. Product erasure then deletes its rows. Preserve
    this lock order when adding owner foreign keys.
-9. Add `@baukit/suite-client` to the client. Supply authenticated transport,
+9. Add `@baukit/suite-client` to the client. Supply authenticated transport from
+   `@baukit/api-runtime` with `sessionSubject`, a check for the signed-in account,
    persistent OAuth state, same-tab web redirects and native auth-session
    adapters. Use `SuiteSession.connect(peerApp)` and `handleRedirect(url)`;
    render `SuiteAuthorizeMachine`, `SuiteLinkedMachine` and `ConnectedApps`.

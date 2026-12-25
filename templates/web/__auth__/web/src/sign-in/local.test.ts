@@ -197,9 +197,10 @@ describe('local Keycloak sign-in adapter', () => {
     const listener = vi.fn();
     const unsubscribe = signIn.subscribeSessionExpired(listener);
 
-    signIn.clearSession({ reason: 'profile_erased' });
+    const erasure = { reason: 'profile_erased', erased: { profileId: 'profile' } } as const;
+    signIn.clearSession(erasure);
     unsubscribe();
 
-    expect(listener).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
+    expect(listener).toHaveBeenCalledWith({ type: 'session-expired', ...erasure });
   });
 });

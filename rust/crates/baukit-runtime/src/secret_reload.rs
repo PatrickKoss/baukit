@@ -8,8 +8,9 @@ use std::{
 use baukit_config::{PollOutcome, RejectReason, SecretReloader};
 use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_telemetry::MetricLabel;
-use tokio::task::{JoinError, spawn_blocking};
+use tokio::task::spawn_blocking;
 
+use crate::join_failure;
 use crate::{LoopSpec, ShutdownToken, supervised_loop};
 
 const SECRET_RELOAD: LoopSpec = LoopSpec {
@@ -51,12 +52,14 @@ pub async fn reload_secrets(reloader: SecretReloader, shutdown: &ShutdownToken) 
     let incident = Mutex::new(Incident::default());
     supervised_loop(SECRET_RELOAD, shutdown, || async {
         let reloader = reloader.clone();
-        let outcome = spawn_blocking(move || reloader.poll()).await?;
+        let outcome = spawn_blocking(move || reloader.poll())
+            .await
+            .map_err(|error| join_failure(&error))?;
         incident
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .record(outcome);
-        Ok::<(), JoinError>(())
+        Ok::<(), &'static str>(())
     })
     .await;
 }

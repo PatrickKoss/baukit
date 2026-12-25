@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::{fmt, net::IpAddr};
 
 use url::{Host, Url};
 
@@ -13,12 +13,29 @@ use crate::policy::{is_internal_endpoint_address, is_metadata_address, is_public
 /// inward. Link-local, cloud metadata, multicast and other reserved addresses
 /// stay blocked for both. The HTTP flag selects HTTP only or HTTPS only. No
 /// wildcard, suffix or network matching is performed.
-#[derive(Clone, Debug, Eq, PartialEq)]
+///
+/// The origin also decides what telemetry shows. An operator's host is in spans and in
+/// the [`EGRESS_DESTINATION_INFO`](crate::EGRESS_DESTINATION_INFO) gauge, a tenant's host
+/// is in neither and not in `Debug` output.
+#[derive(Clone, Eq, PartialEq)]
 pub struct AllowedEndpoint {
     host: String,
     port: u16,
     allow_http: bool,
     origin: EndpointOrigin,
+}
+
+impl fmt::Debug for AllowedEndpoint {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut output = formatter.debug_struct("AllowedEndpoint");
+        if self.origin == EndpointOrigin::OperatorInternal {
+            output.field("host", &self.host).field("port", &self.port);
+        }
+        output
+            .field("allow_http", &self.allow_http)
+            .field("origin", &self.origin)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Who configured an [`AllowedEndpoint`], which decides its reachable addresses.

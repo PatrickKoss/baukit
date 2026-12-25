@@ -74,6 +74,43 @@ mod tests {
     use super::*;
 
     const MAX: i64 = production::MAX_ENCODED_TIMESTAMP;
+    /// Wall times, physical times and drift bounds next to the limits of the kernels.
+    const EDGE_TIMES: [i64; 12] = [
+        i64::MIN,
+        -1,
+        0,
+        1,
+        2,
+        MAX / 1_000 - 1,
+        MAX / 1_000,
+        MAX / 1_000 + 1,
+        MAX - 1,
+        MAX,
+        MAX + 1,
+        i64::MAX,
+    ];
+    const EDGE_COUNTERS: [i64; 8] = [i64::MIN, -1, 0, 1, 998, 999, 1_000, i64::MAX];
+
+    /// Every edge state with every edge physical time.
+    fn edge_steps() -> impl Iterator<Item = ((i64, i64), i64)> {
+        EDGE_TIMES.into_iter().flat_map(|wall| {
+            EDGE_COUNTERS.into_iter().flat_map(move |count| {
+                EDGE_TIMES
+                    .into_iter()
+                    .map(move |physical| ((wall, count), physical))
+            })
+        })
+    }
+
+    /// The edge times themselves and every timestamp that encodes an edge state.
+    fn edge_remotes() -> Vec<i64> {
+        let encoded = EDGE_TIMES.into_iter().flat_map(|wall| {
+            EDGE_COUNTERS
+                .into_iter()
+                .filter_map(move |count| production::encode(wall, count).ok())
+        });
+        EDGE_TIMES.into_iter().chain(encoded).collect()
+    }
 
     fn component() -> impl Strategy<Value = i64> {
         prop_oneof![
@@ -126,27 +163,47 @@ mod tests {
         prop_oneof![-1_i64..=2, component()]
     }
 
-    proptest! {
-        /// V-01: twin and production `now_step` agree on sampled inputs.
-        /// Guards: baukit_sync::hlc::now_step
-        /// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
-        #[test]
-        fn now_step_matches((wall, physical) in clocks(), count in counter()) {
-            prop_assert!(now_matches((wall, count), physical));
+    /// V-01: twin and production `now_step` agree on every combination of edge values and on
+    /// sampled inputs.
+    /// Guards: baukit_sync::hlc::now_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
+    #[test]
+    fn now_step_matches() {
+        for (state, physical) in edge_steps() {
+            assert!(now_matches(state, physical), "{state:?} {physical}");
         }
+        proptest!(|((wall, physical) in clocks(), count in counter())| {
+            prop_assert!(now_matches((wall, count), physical));
+        });
+    }
 
-        /// V-01: twin and production `observe_step` agree on sampled inputs.
-        /// Guards: baukit_sync::hlc::observe_step
-        /// Mutant: crates/baukit-sync/src/hlc.rs: `check_drift(remote_wall, physical, max_drift_ms)` -> `check_drift(physical, physical, max_drift_ms)`
-        #[test]
-        fn observe_step_matches(
+    /// V-01: twin and production `observe_step` agree on every combination of edge values and
+    /// on sampled inputs.
+    /// Guards: baukit_sync::hlc::observe_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `check_drift(remote_wall, physical, max_drift_ms)` -> `check_drift(physical, physical, max_drift_ms)`
+    #[test]
+    fn observe_step_matches() {
+        let remotes = edge_remotes();
+        for (state, physical) in edge_steps() {
+            for &remote in &remotes {
+                for drift in EDGE_TIMES {
+                    assert!(
+                        observe_matches(state, physical, remote, drift),
+                        "{state:?} {physical} {remote} {drift}"
+                    );
+                }
+            }
+        }
+        proptest!(|(
             (wall, physical, remote) in observed(),
             count in counter(),
             drift in drift(),
-        ) {
+        )| {
             prop_assert!(observe_matches((wall, count), physical, remote, drift));
-        }
+        });
+    }
 
+    proptest! {
         /// V-01: twin and production encode and decode alike on sampled inputs.
         /// Guards: baukit_sync::hlc::encode
         /// Guards: baukit_sync::hlc::timestamp::HlcTimestamp::from_stored

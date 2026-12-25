@@ -2,6 +2,7 @@ import * as Network from 'expo-network';
 import {
   OriginCooldown,
   trackNetworkConnectivity,
+  type AccountBoundFetch,
   type FetchImplementation,
 } from '@baukit/api-runtime';
 import { isRecord } from '@baukit/type-guards';
@@ -11,6 +12,7 @@ import { apiBaseUrl } from './api-base-url';
 import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
+import { otherErasures } from './erased-profiles';
 import { createAppTelemetry } from './telemetry';
 
 export interface Item {
@@ -41,8 +43,12 @@ const api = createAuthenticatedApiRuntime({
   baseUrl: apiBaseUrl,
   environment: __DEV__ ? 'development' : 'production',
   cooldown: apiCooldown,
+  onOtherProfileErased: otherErasures.report,
 });
-export const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
+export const apiFetch: AccountBoundFetch = Object.assign(
+  trackApiAvailability(api.fetch, apiAvailability),
+  { accountBound: api.fetch.accountBound },
+);
 
 export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
   const response = await fetch('/items');

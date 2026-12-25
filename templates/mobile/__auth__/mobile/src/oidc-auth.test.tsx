@@ -8,6 +8,10 @@ import type { PropsWithChildren } from 'react';
   type SessionExpiredEvent,
 } from '@baukit/auth-native';
 
+jest.mock('expo-network', () => ({
+  addNetworkStateListener: () => ({ remove: () => undefined }),
+  getNetworkStateAsync: () => Promise.resolve({ isConnected: true }),
+}));
 {% if context.auth_oidc %}jest.mock('expo-auth-session', () => ({ makeRedirectUri: () => 'product://oauth' }));
 jest.mock('expo-crypto', () => ({ getRandomBytesAsync: jest.fn() }));
 jest.mock('expo-constants', () => ({
@@ -52,7 +56,7 @@ jest.mock('@baukit/auth-native/expo', () => {
 }));
 {% endif %}
 import { authClient, AuthProvider, useAuth } from './auth';
-import { SignInStoppedError } from './sign-in/port';
+import { SessionUnconfirmedError, SignInStoppedError } from './sign-in/port';
 {% if context.auth_oidc %}import { authStorage } from './auth-storage';
 {% endif %}
 const client = jest.mocked(authClient);
@@ -98,6 +102,7 @@ beforeEach(() => {
     expiredListener = listener;
     return unsubscribeExpired;
   });
+  client.session.mockReturnValue(undefined);
   client.initialize.mockResolvedValue(undefined);
   client.accessToken.mockResolvedValue('access-token');
 });
@@ -204,6 +209,37 @@ describe('useAuth', () => {
     },
   );
 
+  it('keeps a new session when the end of the last one is reported late', async () => {
+    const { result } = await renderAuth();
+    const next = session({ subject: 'subject-456' });
+    client.session.mockReturnValue(next);
+
+    await act(() => sessionListener?.(next));
+    await act(() => {
+      expiredListener?.({ type: 'session-expired', reason: 'refresh_rejected' });
+    });
+
+    client.session.mockReturnValue(undefined);
+    expect(result.current).toMatchObject({ subject: 'subject-456', sessionExpired: false });
+    expect(result.current.announcement).toBeUndefined();
+  });
+
+  it('announces an end that comes while the app restores the session', async () => {
+    client.initialize.mockImplementation(() => {
+      sessionListener?.(undefined);
+      expiredListener?.({ type: 'session-expired', reason: 'refresh_rejected' });
+      return Promise.resolve(undefined);
+    });
+
+    const { result } = await renderAuth();
+
+    expect(result.current).toMatchObject({
+      sessionExpired: true,
+      sessionExpiredReason: 'refresh_rejected',
+    });
+    expect(result.current.announcement).toMatch(/expired/u);
+  });
+
   it('keeps a transient renewal failure silent while the token is still valid', async () => {
     jest.useFakeTimers();
     const expiresInMs = REFRESH_LEAD_MS + 10_000;
@@ -309,24 +345,35 @@ describe('useAuth', () => {
     expect(stillSignedIn).toBeUndefined();
   });
 
-  it('tells that it finishes a sign-in until the client is ready', async () => {
-    let finish: (next: OidcSession) => void = () => undefined;
-    client.initialize.mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    );
-    const hasCallback = jest.fn(() => true);
-    Object.assign(authClient, { hasCallback });
-    const { result } = await renderHook(() => useAuth(), { wrapper });
-    expect(result.current).toMatchObject({ ready: false, finishingSignIn: true });
+  it.each([true, false])(
+    'tells until the client is ready that it finishes a sign-in, or opens the registration: %s',
+    async (openingRegistration) => {
+      let finish: (next: OidcSession) => void = () => undefined;
+      client.initialize.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const hasCallback = jest.fn(() => true);
+      Object.assign(authClient, { hasCallback, opensRegistration: () => openingRegistration });
+      const { result } = await renderHook(() => useAuth(), { wrapper });
+      expect(result.current).toMatchObject({
+        ready: false,
+        finishingSignIn: true,
+        openingRegistration,
+      });
 
-    await act(() => {
-      finish(session());
-    });
-    expect(result.current).toMatchObject({ ready: true, finishingSignIn: false });
-    hasCallback.mockReturnValue(false);
-  });
+      await act(() => {
+        finish(session());
+      });
+      expect(result.current).toMatchObject({
+        ready: true,
+        finishingSignIn: false,
+        openingRegistration: false,
+      });
+      hasCallback.mockReturnValue(false);
+    },
+  );
 
   it('keeps the account from before when a sign-in stopped, until the next step', async () => {
     const restore = () => {
@@ -342,6 +389,41 @@ describe('useAuth', () => {
 
     await act(() => result.current.signIn());
     expect(result.current.signInStopped).not.toBe(true);
+  });
+
+  it('shows no session while the provider cannot confirm it, and takes it on a retry', async () => {
+    client.initialize.mockRejectedValueOnce(new SessionUnconfirmedError());
+    client.initialize.mockResolvedValue(session());
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.sessionUnavailable).toBe(true);
+    });
+    expect(result.current).toMatchObject({ ready: false, finishingSignIn: false });
+    expect(result.current.accessToken).toBeUndefined();
+    expect(result.current.subject).toBeUndefined();
+    expect(result.current.error).toBeUndefined();
+
+    await act(() => {
+      result.current.retrySession?.();
+    });
+
+    expect(result.current).toMatchObject({
+      ready: true,
+      sessionUnavailable: false,
+      subject: 'subject-123',
+    });
+  });
+
+  it('says that a sign-in stopped, also while the session is unconfirmed', async () => {
+    client.initialize.mockRejectedValueOnce(
+      new SessionUnconfirmedError({ cause: new SignInStoppedError() }),
+    );
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+
+    await waitFor(() => {
+      expect(result.current.sessionUnavailable).toBe(true);
+    });
+    expect(result.current.signInStopped).toBe(true);
   });
 
   it.each([

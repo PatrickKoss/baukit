@@ -266,7 +266,7 @@ async fn memory_log_matches_postgres_on_generated_streams() -> Result<(), TestEr
     let (mut left_runs, mut right_runs) = (0_u32, 0_u32);
     assert_differential(
         DifferentialConfig::default(),
-        generate,
+        || generate,
         async || {
             left_runs += 1;
             Ok::<_, String>(Driver::new(PostgresAuditLog::new(pool.clone()), left_runs))

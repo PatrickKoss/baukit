@@ -153,6 +153,17 @@ Each deferral increments `worker_job_deferrals_total{job_kind}`. Terminal jobs k
 and expose `failure_reason` as `permanent` or `attempts_exhausted` alongside
 the bounded diagnostic `last_error`.
 
+The runner logs WARN `job failed` when a job fails for good, and INFO
+`job attempt failed, the job runs again` for each retry. Both have `job_kind`,
+`job_id`, `job_attempt`, `job_max_attempts` and `error_code`, and a retry has
+`retry_in_ms`. Use a code such as `provider_unavailable` as the message of a
+`JobError`: `error_code` is the message when it is lower-case snake case of at
+most 48 characters, and `unclassified` otherwise. The text of an unclassified
+error is only in `last_error`, because it can hold personal data. A job whose
+last lease expired gets the same WARN from the next claim, with `lease_expired`.
+[The jobs guide](https://github.com/PatrickKoss/baukit/blob/main/docs/guide/jobs.md#write-the-handler)
+lists the runner's own codes.
+
 ## Deduplicate against active jobs
 
 Use `PostgresJobStore::enqueue_deduplicated(job, dedupe_key)` when only one
@@ -287,7 +298,9 @@ not parse cron expressions or run a scheduler.
 
 `RecurringJob::new(job_type, interval, max_attempts)` fixes that row shape:
 payload `{"slot": <slot start>}`, `run_after` at the slot start and the slot
-identifier as idempotency key. `job_for(slot)` builds a slot's row and
+identifier as idempotency key. `with_key_prefix("feed.refresh:")` puts a prefix
+in front of that key, for a type whose slots you queued by hand under such keys
+before. `job_for(slot)` builds a slot's row and
 `next_job(job, now)` the row the handler enqueues on success. Register it with
 `WorkerRunner::with_recurring`: when a slot fails for good, the runner enqueues
 the next slot itself, so one bad day does not stop the chain. Every
@@ -346,16 +359,75 @@ after commit; rollback preserves the jobs.
 
 ## Lease checks before intermediate writes
 
-Call `check_lease_held_in_transaction(transaction, cancellation.lease(), now)`
-before writing intermediate product state. It returns true only when the job is
-running, the worker owns it with the same attempt, its lease expires strictly after `now`, and no
-cancellation was requested. It checks the same predicate as completion and
-leaves the lifecycle unchanged.
+Two methods ask whether an attempt still owns its job, inside the transaction that
+writes product state. Both return true only when the job is running, the worker owns
+it with the same attempt, its lease expires strictly after `now`, and no cancellation
+was requested. That is the condition of completion. Neither changes the job.
 
-The check uses `SELECT FOR UPDATE` and holds the row lock until commit or
-rollback. Concurrent cancellation and reclaim wait for the lock; claim's
-`SKIP LOCKED` selection skips the row. Keep the transaction short. The lock
-does not extend the lease deadline, so use a fresh timestamp when completing.
+| Method | Row lock | Use it when |
+|---|---|---|
+| `check_lease_held_in_transaction` | `FOR UPDATE` until commit or rollback | the transaction ends well within one lease. The job may complete in a later transaction |
+| `check_lease_held_without_lock` | none | the transaction may outlast one lease, and it completes the job itself |
+
+### With the lock
+
+No other worker can claim the job between the check and the commit, because a claim skips
+a locked row. Two attempts never write at the same time, and an attempt that starts later
+sees what the earlier one committed.
+
+The lock also holds up the runner's lease renewal and a cancellation request. `WorkerRunner` renews every third of
+the lease, so while renewals succeed a transaction that starts with the check has about two
+thirds of `lease_duration` left, 40 s of the default 60 s. When the lease ends without a renewal, the runner drops the
+handler, its open transaction rolls back, and the next attempt starts from the beginning.
+
+### Without the lock
+
+The runner renews the lease on another connection while the transaction is open, so the
+work may take longer than one lease. Cancellation and another worker's claim go on too, and
+the answer can be out of date right after the call. Only completion decides. Call
+`complete_lease_in_transaction` with a fresh timestamp in the same transaction, and roll back
+when it returns false. A result that commits without that call has no protection.
+
+### Result and completion in two transactions
+
+A handler can write its result in transaction A, commit it, and complete the job later, in
+transaction B or by returning `Ok(())`.
+
+Safe, with the locking check in A: no second worker claims the job before A commits, and an
+attempt that has lost its lease writes nothing, because its check returns false.
+
+Not safe: that the job runs only once. The lock ends with A. If the lease has expired by then,
+another worker can claim the job right after the commit, and the first worker's completion returns
+false because the attempt number has changed. The same happens when the process dies between A
+and B. The result is there and the job runs again. If the lease expires in the last attempt, the job ends
+as failed, and after a cancellation request it ends as cancelled, each time with the result committed.
+So the handler must look for an existing result first, or a unique key must stop the second one.
+A repeated `check_lease_held_in_transaction` does not help, because the second attempt owns its lease.
+
+To close the gap, move the completion into A:
+
+```rust,ignore
+let mut transaction = pool.begin().await?;
+if !store
+    .check_lease_held_without_lock(&mut transaction, cancellation.lease(), clock.now())
+    .await?
+{
+    return Err(JobError::retryable("job_lease_lost"));
+}
+write_result(&mut transaction).await?;
+if !store
+    .complete_lease_in_transaction(&mut transaction, cancellation.lease(), clock.now())
+    .await?
+{
+    return Err(JobError::retryable("job_lease_lost"));
+}
+transaction.commit().await?;
+cancellation.mark_completed_in_transaction();
+Ok(())
+```
+
+Now the result and the completion commit together or not at all. A handler with several result
+transactions completes in the last one and keeps the locking check in the others.
 
 ## Runtime assertions
 
@@ -375,7 +447,9 @@ a row. Check the table directly when a type has no worker.
 
 Claim recovery still runs for every type. Before selecting a row, a claim
 cancels expired leases that carry a cancellation request and fails expired
-final attempts, whatever their type. Neither transition runs a handler.
+final attempts, whatever their type. Neither transition runs a handler. A claim
+skips such a job while another transaction holds its row, so the job can still be
+`running` after the claim. The next claim after that transaction ends it.
 Reclaiming an expired lease for another attempt stays limited to the requested
 types.
 
@@ -437,10 +511,12 @@ therefore issues well under one query per second. For low latency anyway, pass
 a `JobWakeup` to `WorkerRunner::with_wakeup` and start
 `spawn_enqueue_listener(pool, wakeup, shutdown)`. Every enqueue and requeue
 sends `NOTIFY job_enqueued` inside its own transaction, so the listener hears
-it after commit. The listener keeps one connection of the pool it gets, so give it
-a pool of its own with `DatabaseConfig::listener_config`, which connects to
+it after commit. The listener opens one connection with the connect options of the
+pool it gets and takes no place in that pool. Build the pool with `DatabaseConfig::listener_config`, which connects to
 PostgreSQL directly when `url` goes through a transaction-mode pooler.
-It reconnects with jittered backoff and polling continues while it is down.
+It reconnects with jittered backoff and polling continues while it is down. After
+a quiet minute it asks PostgreSQL for an answer, so it also notices a connection
+that the network dropped without an error.
 A reconnect uses the pool's current connect options. If the listener has a pool
 of its own, run `baukit_ops::refresh_credentials` for that pool too, so
 the listener follows rotated credentials.
@@ -462,8 +538,27 @@ its attempt instead. A claim that commits after its whole lease has passed canno
 be released: the job waits for another claim, and the attempt is used. Running
 attempts keep going until their lease expires. An attempt that cannot record its
 outcome because its lease is gone logs a warning and increments
-`worker_lease_expired_total{queue}`. Only invalid configuration and a panicking
-claim or attempt task end `run` with an error.
+`worker_lease_expired_total{queue}`. Only invalid configuration, a panic while
+claiming and a panic in the runner's own code end `run` with an error.
+
+A panic in the handler ends that attempt and no other. The runner drops the
+handler, cancels the attempt's `JobCancellation`, logs `job handler panicked`
+with the job id, kind and attempt, and records a retryable failure with
+`last_error = 'panicked'`. The job retries with the usual backoff and fails with
+`attempts_exhausted` after its last attempt. A panic during shutdown is recorded
+the same way and uses the attempt. A job with a cancellation request becomes
+`cancelled`. If the job already completed in the handler's transaction, the
+panic changes nothing. The runner writes the panic text neither to the row nor
+to its log line, because it can hold user data. The panic hook of
+`baukit-telemetry` logs the file and line and raises
+`panics_total{file,line}`. Without it, Rust's own hook prints the text to
+stderr. Catching needs `panic = "unwind"`, which is Cargo's default. With
+`panic = "abort"` a panic still ends the process.
+
+The same handler value serves the next jobs after a panic. If a panic can leave
+it unusable, for example with a poisoned `std::sync::Mutex`, return
+`JobError::stopping_worker` when it finds itself in that state, so the worker
+drains and the process can restart.
 
 Leases default to 60 s. While a handler runs, the runner renews the lease every
 `lease_duration / 3` with `JobStore::heartbeat`. If renewal finds the lease

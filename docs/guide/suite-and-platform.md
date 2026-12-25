@@ -47,8 +47,8 @@ With no hub settings, `platform::compose` returns an `Entitlements` service that
 
 ```sh
 make setup
-make db-up
-make migrate
+make db-up      # also creates the login <app>_app
+make migrate    # logs in as the owner of the tables
 make run
 ```
 
@@ -78,7 +78,7 @@ Set the hub settings in runtime config. All keys start with the app prefix, as `
 
 Partial hub configuration fails validation at startup. In hub mode the API merges `POST /platform/inbound` outside user authentication. The HMAC over the raw body is the authentication. Like every route, it sits inside the rate limiter.
 
-When an `entitlements.changed` event arrives, `EntitlementEventHandler` pulls a fresh snapshot from the hub before it opens the receipt transaction, then stores the snapshot inside it. Every other event goes to your `PlatformEvents` handler, which gets an `EventContext`. Use `context.postgres()` for writes that must commit with the receipt.
+When an `entitlements.changed` event arrives, `EntitlementEventHandler` pulls a fresh snapshot from the hub before it opens the receipt transaction, then stores the snapshot inside it. Every other event goes to your `PlatformEvents` handler, which gets an `EventContext`. Use `context.postgres()` for writes that must commit with the receipt, and `EventWriteGuard` for [rows about people](../platform/platform-receiver.md#rows-about-people-in-your-own-handler). A `seat.changed` event for another product gets 422 and never reaches your handler.
 
 Reads pull from the hub on a cache miss or expiry. A failed pull returns an error. It never falls back to an expired paid grant. The hub does not backfill, so pull current state for active subjects when you first enable the receiver.
 
@@ -94,7 +94,7 @@ The inbox stores a receipt per event to drop duplicates. Keep receipts for at le
 cargo run --manifest-path backend/Cargo.toml -p my-product-bin --bin purge
 ```
 
-When a user is erased, call `PostgresEntitlementCache::forget_in_transaction(subject, connection)` in the erasure transaction. With `--auth oidc` the generated `PostgresProfileErasure` does it for you. Build the cache with `with_erasure_fence(erasures)`, as the generated `platform::compose` does. A late `entitlements.changed` for an erased subject then creates no row and counts as handled. The cache compares the event's suite subject, so return it from `ProductErasure::further_subjects` when it differs from the login subject. The [privacy guide](privacy.md) covers erasure.
+When a user is erased, call `PostgresEntitlementCache::forget_in_transaction(subject, connection)` in the erasure transaction. With `--auth oidc` the generated `PostgresProfileErasure` does it for you. Build the cache with `with_erasure_fence(erasures)`, as the generated `platform::compose` does. A late `entitlements.changed` for an erased subject then creates no row and counts as handled, and a read that ends after the erasure stores nothing. The cache compares the event's suite subject, so return it from `ProductErasure::further_subjects` when it differs from the login subject. The [privacy guide](privacy.md) covers erasure.
 
 ## Verify tickets on the client
 
@@ -162,11 +162,11 @@ Suite subjects have the form `{identity_domain}|{claim}`. Build them from the au
 
 ### The client side
 
-`@baukit/suite-client` runs the link flow in web and native apps. Construct `SuiteClient` with your authenticated transport and one `SuiteSession` per signed-in session, then use `ConnectedApps` to list and connect peers. The snippet in its README shows `connectedApps.connect('beta')`. The OAuth redirect uses `OAuthSessionCoordinator` from `@baukit/integrations-client`, the same one the [integrations guide](integrations.md) uses.
+`@baukit/suite-client` runs the link flow in web and native apps. Construct `SuiteClient` with your authenticated transport, a check that its account is still signed in, and one `SuiteSession` per signed-in session, then use `ConnectedApps` to list and connect peers. The snippet in its README shows `connectedApps.connect('beta')`. The OAuth redirect uses `OAuthSessionCoordinator` from `@baukit/integrations-client`, the same one the [integrations guide](integrations.md) uses.
 
 React products build one runtime per signed-in account with `createSuiteRuntime` and put it into `SuiteRuntimeProvider`. The screens then use `useConnectedApps`, `useSuiteAuthorize` and `useSuiteLinked` from `@baukit/suite-client/react`. When the account changes, build a new runtime. Requests of the old one then fail with `unauthenticated`, and its results reach no screen. That code never starts a sign-in. Only `signedIn: false` does.
 
-On web, `api` is your `@baukit/api-runtime` runtime:
+On web, `api` is your `@baukit/api-runtime` runtime. Set `sessionSubject` on it, so it rejects a request whose account changed while the token was read. Without it, `suiteFetchTransport` does not compile:
 
 ```tsx
 const keyValue = {
@@ -213,7 +213,11 @@ createSuiteRuntime({
 });
 ```
 
-The [package README](../../typescript/packages/suite-client/README.md#react-hooks) describes the hooks.
+The runtime also has `notices`, which keeps the last notice of a link or connection. The package README shows a [transport that loads with its first request](../../typescript/packages/suite-client/README.md#a-transport-that-loads-with-its-first-request).
+
+A sign-out keeps a started connection, and an account deletion has to [delete its record](../../typescript/packages/suite-client/README.md#delete-the-record-of-an-erased-account). Generated web and mobile apps with sign-in do that in `src/local-data.ts`. In such an app pass `suiteConnectionStorage(profileId)` from `src/suite-connection.ts` as `storage`, with the profile ID that the server confirmed.
+
+The [package README](../../typescript/packages/suite-client/README.md#react-hooks) describes the hooks. Its [conformance cases](../../typescript/packages/suite-client/README.md#test-your-pages-with-an-account-change) run your authorize and linked page while another account signs in.
 
 ## Sell plans on mobile
 

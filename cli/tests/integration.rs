@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+#[path = "../build/embedded_dirs.rs"]
+mod embedded_dirs;
 #[path = "support/snapshot_compliance.rs"]
 mod snapshot_compliance;
 #[path = "support/snapshot_flavors.rs"]
@@ -32,11 +34,13 @@ mod check_trace_build;
 mod check_walk_outer_repo;
 mod client_trees;
 mod data_inventory;
+mod data_inventory_reports;
 mod dev_ports;
 mod docs_reference;
 mod doctor_mcp_mount;
 mod doctor_waivers;
 mod doctor_work_folders;
+mod embedded_files;
 mod evidence;
 #[cfg(unix)]
 mod extension_points;
@@ -48,10 +52,12 @@ mod generator_hooks;
 #[cfg(unix)]
 mod mobile_template;
 mod models_check;
+mod models_coverage;
 mod models_trace;
 #[cfg(unix)]
 mod models_verify;
 mod new_dry_run;
+mod node_pins;
 mod openapi_waivers;
 mod oscal_schema;
 #[cfg(unix)]

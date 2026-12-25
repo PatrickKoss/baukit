@@ -156,7 +156,8 @@ let loader = ConfigLoader::new("myapp", Environment::Production)?
 # Ok::<(), baukit_config::LoadError>(())
 ```
 
-The last line is the exception for a proxy beside the process.
+The last line is the exception for a proxy beside the process. It allows an address on this host, such as a
+port-forward for an operator command, but a required address must still be set.
 
 ## Test the configuration
 

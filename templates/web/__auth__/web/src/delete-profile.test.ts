@@ -48,6 +48,7 @@ describe('delete profile service', () => {
       vi.stubGlobal('fetch', fetch.fetch);
       const client = await createDeleteProfileClient('private-subject');
       const result = await deleteProfile({
+        profileId: 'profile-a',
         client,
         eraseLocalPartition: () => Promise.resolve(),
         onSignedOut: () => undefined,
@@ -55,7 +56,10 @@ describe('delete profile service', () => {
       expect(result.status).toBe(status === 200 ? 'erased' : 'pending');
       expect(localStorage.length).toBe(0);
       expect(authClient.clearSession).toHaveBeenCalledOnce();
-      expect(authClient.clearSession).toHaveBeenCalledWith({ reason: 'profile_erased' });
+      expect(authClient.clearSession).toHaveBeenCalledWith({
+        reason: 'profile_erased',
+        erased: { profileId: 'profile-a' },
+      });
     },
   );
 
@@ -69,6 +73,7 @@ describe('delete profile service', () => {
     const client = await createDeleteProfileClient('private-subject');
     await expect(
       deleteProfile({
+        profileId: 'profile-a',
         client,
         eraseLocalPartition,
         onSignedOut: () => undefined,
@@ -91,6 +96,7 @@ describe('delete profile service', () => {
     const onSignedOut = vi.fn();
     const first = await createDeleteProfileClient('private-subject');
     const result = await deleteProfile({
+      profileId: 'profile-a',
       client: first,
       eraseLocalPartition,
       onSignedOut,
@@ -102,7 +108,12 @@ describe('delete profile service', () => {
 
     const second = await createDeleteProfileClient('private-subject');
     await expect(
-      deleteProfile({ client: second, eraseLocalPartition, onSignedOut }),
+      deleteProfile({
+        profileId: 'profile-a',
+        client: second,
+        eraseLocalPartition,
+        onSignedOut,
+      }),
     ).resolves.toMatchObject({ status: 'pending', receipt: { operationId } });
     expect(fetch.request(1).headers.get('Idempotency-Key')).toBe(
       fetch.request(0).headers.get('Idempotency-Key'),
@@ -120,6 +131,7 @@ describe('delete profile service', () => {
     vi.stubGlobal('fetch', fetch.fetch);
     const client = await createDeleteProfileClient('subject');
     await deleteProfile({
+      profileId: 'profile-a',
       client,
       eraseLocalPartition: () => Promise.resolve(),
       onSignedOut: () => undefined,

@@ -19,8 +19,8 @@ The host needs:
 
 - an SSH login with a key, and its host key in your `known_hosts`. Connect once by hand.
 - systemd 253 or newer with a user session that runs without a login: `loginctl enable-linger`.
-- Python 3.11.4 or newer, git and the tools of the step. Steps that run Python scripts importing `yaml`,
-  such as the GitOps checks, need PyYAML in the first `python3` on the host's `path`. `rust-tests` needs cargo-nextest and Docker,
+- Python 3.11.4 or newer, git and the tools of the step. The gate brings the Python packages its steps
+  import, such as PyYAML, so the host needs none. `rust-tests` needs cargo-nextest and Docker,
   `playwright` needs the browsers and their system packages, which Playwright installs on Ubuntu and Debian
   only, or `playwright-image = true` for the host and Docker, which runs the browsers in the pinned
   Playwright image. `playwright-image` is valid only in the hosts file; the gate refuses it in
@@ -61,6 +61,8 @@ and `memory-gib` set them.
 A step over its memory limit fails, so start high and lower the limit after you watched the step in
 `systemd-cgtop` on the host. `sh scripts/quality-gate.sh --plan` prints the steps that may leave and
 contacts no host.
+
+A step goes back to the host that ran it last while that host is free.
 
 A step that needs a secret can't leave. Neither can Android builds, emulators, `images`, the installs and
 the web build. A step of your own in `scripts/quality-gate.local.sh` can be split when it runs only the

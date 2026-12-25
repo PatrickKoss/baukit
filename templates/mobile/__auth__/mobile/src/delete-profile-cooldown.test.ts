@@ -27,8 +27,7 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: () => Promise.resolve(),
   deleteItemAsync: () => Promise.resolve(),
 }));
-jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
-jest.mock('./record-store', () => ({ createAppPreferenceRecordStore: jest.fn() }));
+jest.mock('./record-store', () => ({ openAppPreferenceStore: jest.fn() }));
 
 import { listItems } from './api';
 import { apiAvailability } from './api-availability';

@@ -51,6 +51,12 @@ never to the logs. They stay on under `RUST_LOG=warn`; `baukit::protocol=off` tu
 The job queue, browser sessions, sync pulls, erasure sagas, suite links and membership caches emit
 them in every build, with roles as nodes and only states and counts as fields.
 
+Some libraries log tool arguments, hosts or addresses at `debug` or `trace`. `RUST_LOG=debug` therefore
+keeps `rmcp`, `hyper_util`, `reqwest`, `rustls` and `tonic` at `info`, and `rustls_platform_verifier` is off
+at every level because its error line names the host of a failed certificate check. To see one of them, name
+it: `RUST_LOG=debug,hyper_util=trace`. Its lines and the events in your traces then contain the hosts of
+your users' URLs.
+
 The chart sets `OTEL_EXPORTER_OTLP_ENDPOINT` from `config.otlpEndpoint`, and the two sampler
 variables from `config.tracesSampler` and `config.tracesSamplerArg`.
 
@@ -85,7 +91,11 @@ a request spent its time and where it failed.
 | Job attempt | `job {kind}` | the `baukit-jobs` runner |
 | Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
 | Public service method | named after the method | `#[tracing::instrument]` on the method |
-| Background loop iteration | one per iteration | `baukit_runtime::supervised_loop` |
+| Background loop iteration | `loop iteration`, in a new trace each time | `baukit_runtime::supervised_loop` |
+
+`egress.request` carries `server.address`. It is the host only when the client's options list it, and
+`user-chosen` otherwise, so a trace never shows the host of a user's webhook. See
+[outbound HTTP](outbound-and-limits.md).
 
 `baukit check patterns` keeps the work on those paths. `rust-raw-server` flags `axum::serve`
 outside `baukit-http` and `baukit-runtime`; serve a listener with `baukit_runtime::serve_listener`,
@@ -168,13 +178,52 @@ failed and why. Bare `err` would add an ERROR event per layer, and an alert on E
 count one failure three times. `baukit check` (the `ob-adapter-span` and `ob-service-span` rules)
 rejects bare `err` and `err(level = "error")` on adapter and service methods.
 
+### Expected refusals
+
+An answer such as "no free slot" or "not entitled" is a normal result of a product rule, and at WARN
+it hides the faults next to it. Implement `ExpectedRefusal` for the error type, leave `err` out of the
+attribute and make one `log_failure` call the whole body of the method:
+
+```rust,ignore
+use baukit_core::refusal::ExpectedRefusal;
+use baukit_trace::log_failure;
+
+impl ExpectedRefusal for BookingError {
+    fn is_expected_refusal(&self) -> bool {
+        match self {
+            Self::NoFreeSlot | Self::NotEntitled => true,
+            Self::Store(_) => false,
+        }
+    }
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn book(&self, request: BookingRequest) -> Result<Booking, BookingError> {
+    log_failure(async {
+        let slot = self.slots.free(request.day).await?;
+        self.reserve(slot.ok_or(BookingError::NoFreeSlot)?).await
+    })
+    .await
+}
+```
+
+A refusal logs `request refused` at INFO with the text in the `refusal` field, and the exported span
+keeps its status unset. Every other error logs at WARN and fails the span, as `err(level = "warn")`
+does. Match every variant without a wildcard, so a new one does not compile until you classify it.
+Both events have the target `baukit_trace::failure`.
+
+Each instrumented method that passes the refusal on needs this form, otherwise its own
+`err(level = "warn")` logs the WARN. The two rules accept it, and still reject `err(level = "info")`,
+which would also hide a lost database. They also reject a `?`, a `return` or a statement around the
+`log_failure` call, because an error that leaves there is never logged.
+
 Work with no HTTP boundary above it, such as a job handler, decides for itself what counts as an
 ERROR and logs it with `tracing::error!`.
 
 ## Jump from a metric or a log line to its trace
 
-`TelemetryBuilder::init` keeps the latest sampled `trace_id` per bucket of the duration
-histograms. Pass `telemetry.exemplars().clone()` to `OpsRouter::with_exemplars`, and a scrape
+`TelemetryBuilder::init` keeps the latest sampled `trace_id` per bucket of every
+histogram that has buckets. Pass `telemetry.exemplars().clone()` to `OpsRouter::with_exemplars`, and a scrape
 with `Accept: application/openmetrics-text` gets lines such as
 `http_request_duration_seconds_bucket{...,le="0.25"} 4 # {trace_id="4bf9..."} 0.2 1764600000.123`.
 Prometheus 3 asks for OpenMetrics first, so every scrape of a template service goes through this
@@ -199,6 +248,17 @@ label rules in section 2.5 of the telemetry spec: no paths, user ids, emails,
 tokens, error text or request ids, and every label's value set is known at build
 time.
 
+A histogram needs its buckets when telemetry starts, in every process that records it:
+
+```rust
+TelemetryBuilder::new(identity)
+    .histogram_buckets("shop_checkout_duration_seconds", &[0.1, 0.5, 1.0, 2.5, 10.0])
+```
+
+Without them Prometheus gets a summary with `quantile` labels, and `shop_checkout_duration_seconds_bucket`
+does not exist. Make every alert threshold one of the bounds. `init` fails for empty or unordered
+bounds and for a metric that already has buckets, which includes Baukit's own histograms.
+
 The generated `baukit-check.toml` already tells the check where to look:
 
 ```toml
@@ -214,7 +274,8 @@ product's crate name. With it, `baukit check observability` finds the name in ev
 `counter!`, `gauge!` and `histogram!` call under `backend/crates`. It fails when no
 dashboard panel and no alert uses a product metric, when the name breaks the suffix
 rules or lacks the prefix, and when the name is neither a string literal nor a
-string constant.
+string constant. It also fails when a query reads `_bucket` of a histogram that no
+`.histogram_buckets(..)` call under `backend/crates` names.
 
 ## Chart it and alert on it
 
@@ -265,8 +326,8 @@ The generated CI workflow runs `baukit check` with the `observability` rule in
 the same job as the other rules. It also has an `observability-lint` job that
 runs `deploy/observability/lint/check-metric-names.py` from the matching baukit
 tag, but only when `deploy/observability/product-metrics.txt` exists. That file
-lists product metric names one per line, with an optional `histogram` marker.
-See the rendered `docs/observability-lint.md` in your product for its format.
+lists product metric names one per line, with an optional `histogram` marker for
+histograms with registered buckets. See the rendered `docs/observability-lint.md` in your product for its format.
 `promtool check rules` and `promtool test rules` run in the product gate and
 need Docker.
 
@@ -374,7 +435,8 @@ required. The pack README has the full invocation.
 
 Generated web and mobile apps send unhandled errors to `POST /telemetry/v1/logs` on their own API.
 `@baukit/telemetry-web` catches `error`, `unhandledrejection` and render errors in the root boundary.
-`@baukit/telemetry-native` hooks React Native's `ErrorUtils`. Both send one OTLP/JSON log record per
+`@baukit/telemetry-native` hooks React Native's `ErrorUtils` and, in release builds, the rejection tracker
+of Hermes. In the web build of an Expo app it listens to the window. Both send one OTLP/JSON log record per
 error with the W3C trace id the failed request carried, and store nothing on the device.
 
 By default a report carries only `exception.type`, `component.name`, `http.route`, `app.version`,
@@ -386,3 +448,6 @@ The relay drops every other attribute, checks the trace id, rejects bodies over 
 keeps at most 20 records per request. It writes one `tracing` error event per record, so reports
 reach the same log pipeline and can be searched by `trace_id`. The template mounts it in the per-IP
 rate limit bucket without authentication, because errors happen before sign-in too.
+
+The app stores ask about these reports. [Declare error reports](compliance.md#declare-error-reports)
+shows the entry in `data-inventory.toml`.

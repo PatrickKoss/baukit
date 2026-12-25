@@ -34,6 +34,12 @@ FROM job_outbox WHERE status = 'failed' AND job_type = '<job_kind>'
 ORDER BY updated_at DESC LIMIT 20;
 ```
 
+Failed jobs in the log, one line each:
+
+```logql
+{service="<service>", environment="<environment>"} | json | message="job failed" | line_format "{{.job_kind}} {{.job_id}} {{.error_code}}"
+```
+
 Worker errors:
 
 ```logql

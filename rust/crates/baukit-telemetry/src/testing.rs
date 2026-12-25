@@ -6,7 +6,7 @@
 
 use std::{
     io,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 use opentelemetry::{global, trace::TracerProvider as _};
@@ -16,8 +16,9 @@ use opentelemetry_sdk::{
 };
 use serde_json::Value;
 use tracing::subscriber::DefaultGuard;
+use tracing_log::{LogTracer, log::SetLoggerError};
 use tracing_subscriber::{
-    Layer as _, Registry, filter::filter_fn, fmt::MakeWriter, fmt::format::JsonFields,
+    EnvFilter, Layer as _, Registry, filter::filter_fn, fmt::MakeWriter, fmt::format::JsonFields,
     layer::SubscriberExt as _,
 };
 
@@ -38,6 +39,24 @@ impl TraceCapture {
     /// Installs the capture as this thread's default subscriber.
     #[must_use]
     pub fn install() -> Self {
+        Self::with_filter_layer(None)
+    }
+
+    /// Installs the capture behind the filter a process gets from `RUST_LOG=directives`,
+    /// with the same caps on library targets. Events of the `log` crate are captured too, for
+    /// the rest of the process,
+    /// unless the process already has a `log` logger.
+    #[must_use]
+    pub fn install_with_rust_log(directives: &str) -> Self {
+        static LOG_EVENTS: OnceLock<Result<(), SetLoggerError>> = OnceLock::new();
+        LOG_EVENTS.get_or_init(LogTracer::init);
+        Self::with_filter_layer(Some(crate::resolve_filter(
+            None,
+            Some(directives.to_owned()),
+        )))
+    }
+
+    fn with_filter_layer(filter: Option<EnvFilter>) -> Self {
         global::set_text_map_propagator(TraceContextPropagator::new());
         let exporter = InMemorySpanExporter::default();
         let provider = SdkTracerProvider::builder()
@@ -45,6 +64,7 @@ impl TraceCapture {
             .build();
         let logs = LogBuffer::default();
         let subscriber = Registry::default()
+            .with(filter)
             .with(SpanFieldLayer)
             .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("baukit-test")))
             .with(

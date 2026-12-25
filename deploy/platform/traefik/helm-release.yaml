@@ -60,6 +60,9 @@ spec:
         type: LoadBalancer
         # Cluster would SNAT the client to a node address before Traefik sees it.
         externalTrafficPolicy: Local
+        # ServiceLB forwards to the node port, from its own pod address. Without one it has no target.
+        # https://github.com/k3s-io/k3s/blob/v1.37.3%2Bk3s1/pkg/cloudprovider/servicelb.go
+        allocateLoadBalancerNodePorts: false
     api:
       dashboard: false
       insecure: false
@@ -168,6 +171,9 @@ spec:
       enabled: true
       format: json
       fields:
+        # A path can hold a code, as in /invite/CODE.
+        names:
+          RequestPath: drop
         headers:
           defaultMode: drop
         queryParameters:

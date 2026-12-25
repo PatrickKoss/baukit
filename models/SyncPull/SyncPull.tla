@@ -2,6 +2,7 @@
 \* M-01: the pull cut and cursor of one sync pass.
 \* Guards: rust/crates/baukit-sync/src/pull.rs
 \* Mutant: models/SyncPull/SyncPull.tla: `Cuts : KeyLe(k, o)` -> `Cuts : KeyLe(o, k)`
+\* Omits: rust/crates/baukit-sync/src/revision.rs::ensure_owner (creates the counter at 0, where the model starts, and leaves an existing one alone)
 \* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 (* Paged sync pull against concurrent writers and tombstone purge.
    See README.md for the mapping to baukit-sync. *)
@@ -77,7 +78,7 @@ VARIABLES
     \* RR snapshot of srv taken at the first statement
     \* @type: Int -> { rev: Int, live: Bool };
     snap,
-    \* fixed design: high-water mark read first
+    \* fixed design: high-water mark read first, 0 without an open pull
     \* @type: Int;
     hi,
     \* tables not yet queried in this pull
@@ -203,6 +204,9 @@ Stale ==
     /\ cursor[1] > 0 /\ BelowHorizon(cursor)
     /\ ~(PassHorizon /\ pass = horizon)
 
+\* Under RC no query reads the snapshot, so keeping it would only add states.
+Snapshot == IF Isolation = "RR" THEN srv ELSE snap
+
 (* Puller. open_pull_window runs first in the pull transaction. A stale cursor
    gets resync_required; the client restarts from 0 with an empty replica. A
    pull from cursor 0 starts a pass at the current horizon. *)
@@ -214,7 +218,7 @@ Begin ==
             /\ pass' = NoPass
             /\ UNCHANGED <<pc, snap, hi, toRead, page>>
        ELSE /\ pc' = "reading"
-            /\ snap' = srv
+            /\ snap' = Snapshot
             /\ hi' = counter
             /\ toRead' = Tables
             /\ page' = {}
@@ -306,7 +310,8 @@ Finish ==
     /\ pass' = IF BelowHorizon(cursor') THEN pass ELSE NoPass
     /\ pc' = "idle"
     /\ page' = {}
-    /\ UNCHANGED <<counter, srv, horizon, snap, hi, toRead, quiet>>
+    /\ hi' = 0
+    /\ UNCHANGED <<counter, srv, horizon, snap, toRead, quiet>>
 
 (* A pull transaction that fails after its guard, for example on a database
    that goes away mid-pull, rolls back and serves nothing. The client keeps
@@ -320,7 +325,8 @@ Abort ==
     /\ page' = {}
     /\ toRead' = {}
     /\ pass' = IF cursor[1] = 0 THEN NoPass ELSE pass
-    /\ UNCHANGED <<counter, srv, horizon, cursor, replica, snap, hi, quiet>>
+    /\ hi' = 0
+    /\ UNCHANGED <<counter, srv, horizon, cursor, replica, snap, quiet>>
 
 Next ==
     \/ \E r \in Rows, l \in BOOLEAN : WriteOne(r, l)

@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { library } from '@baukit/eslint-config';
 import { reactWeb } from '@baukit/eslint-config/react-web';
 import { defineConfig } from 'eslint/config';
+import { devicePackages } from './device-packages.js';
 
 const domFiles = ['packages/navigation/src/web.tsx'];
 const toolsTsconfig = './tsconfig.tools.json';
@@ -50,6 +51,7 @@ export default defineConfig(
   ...library({
     root: import.meta.dirname,
     tsconfigs: [toolsTsconfig],
+    deviceFiles: devicePackages(packagesDir).map((name) => `packages/${name}/src/**/*.{ts,tsx}`),
   }),
   ...ownTsconfigs,
   ...extraTsconfigs,

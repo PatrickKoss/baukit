@@ -1,9 +1,16 @@
-import { ApiError, normalizeResponseError, type FetchImplementation } from './index.js';
+import {
+  ApiError,
+  NetworkError,
+  normalizeResponseError,
+  type FetchImplementation,
+} from './index.js';
 import {
   classifyMutationError,
   createIdempotencyKeyStore,
   type IdempotencyKeyStorage,
 } from './idempotency.js';
+import { abortableSleep, retryDelay, throwIfAborted } from './retry.js';
+import { UnsentError } from './unauthorized.js';
 
 export type ProfileErasureReceipt =
   | { readonly status: 'completed'; readonly operationId: string; readonly completedAt: string }
@@ -35,6 +42,7 @@ export interface ProfileErasureClientOptions {
   readonly account: string;
   /** Durable storage, separate from tokens so a lost response survives a reload. */
   readonly storage: IdempotencyKeyStorage;
+  /** Defaults to `crypto.randomUUID`. On React Native pass `randomUUID` from `expo-crypto`. */
   readonly keyFactory?: () => string;
 }
 
@@ -47,7 +55,12 @@ export interface ProfileErasurePollingOptions {
 }
 
 export interface ProfileErasureClient {
+  /**
+   * Rejects with a `NetworkError` with `aborted` when the signal aborts before the request is sent.
+   * An abort after that leaves the outcome unknown and rejects with `AmbiguousProfileErasureError`.
+   */
   erase(signal?: AbortSignal): Promise<ProfileErasureReceipt>;
+  /** An abort of `options.signal` rejects with a `NetworkError` with `aborted`. */
   poll(
     operationId: string,
     options?: ProfileErasurePollingOptions,
@@ -114,11 +127,11 @@ export function createProfileErasureClient(
 
   return {
     async erase(signal) {
-      signal?.throwIfAborted();
+      throwIfAborted(signal);
       const key = await keys.keyFor(intent);
       if (!IDEMPOTENCY_KEY_PATTERN.test(key))
         throw new TypeError('Invalid erasure idempotency key.');
-      signal?.throwIfAborted();
+      throwIfAborted(signal);
       let receipt: ProfileErasureReceipt;
       try {
         const response = await options.fetch(routes.erasePath, {
@@ -131,17 +144,18 @@ export function createProfileErasureClient(
         receipt = parseReceipt(value, response.status);
       } catch (cause) {
         if (cause instanceof ProfileErasureOperationFailedError) throw cause;
+        if (cause instanceof UnsentError && cause.aborted) throw cause;
         if (isErasedFence(cause)) {
           receipt = { status: 'pending', operationId: null };
+        } else if (isKeyConflict(cause) || classifyMutationError(cause) === 'key-refused') {
+          await keys.settle(intent, key, 'key-refused');
+          throw cause;
         } else if (classifyMutationError(cause) === 'not-committed') {
-          if (cause instanceof ApiError && cause.code === 'erasure_idempotency_conflict') {
-            await keys.settle(intent, 'not-committed');
-          }
           throw cause;
         } else throw new AmbiguousProfileErasureError(cause);
       }
       try {
-        await keys.settle(intent, 'committed');
+        await keys.settle(intent, key, 'committed');
       } catch (cause) {
         throw new ProfileErasureKeyCleanupError(receipt, cause);
       }
@@ -154,7 +168,7 @@ export function createProfileErasureClient(
       const maxDelayMs = positiveInteger(polling.maxDelayMs ?? MAX_DELAY_MS, 'maxDelayMs');
       delayMs = Math.min(delayMs, maxDelayMs);
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-        polling.signal?.throwIfAborted();
+        throwIfAborted(polling.signal);
         const operation = await readOperation(
           options.fetch,
           routes.statusPath.replaceAll(OPERATION_ID_PLACEHOLDER, encodeURIComponent(operationId)),
@@ -162,7 +176,7 @@ export function createProfileErasureClient(
           polling.signal,
         );
         if (operation.status !== 'pending' || attempt === maxAttempts - 1) return operation;
-        await waitForPoll(delayMs, polling.signal);
+        await retryDelay(delayMs, abortableSleep, polling.signal);
         delayMs = Math.min(delayMs * 2, maxDelayMs);
       }
       throw new RangeError('Invalid erasure polling limit.');
@@ -172,6 +186,10 @@ export function createProfileErasureClient(
 
 function isErasedFence(cause: unknown): boolean {
   return cause instanceof ApiError && cause.status === 401 && cause.code === 'profile_erased';
+}
+
+function isKeyConflict(cause: unknown): boolean {
+  return cause instanceof ApiError && cause.code === 'erasure_idempotency_conflict';
 }
 
 async function readOperation(
@@ -185,7 +203,7 @@ async function readOperation(
       method: 'GET',
       ...(signal === undefined ? {} : { signal }),
     });
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     if (!response.ok) throw await normalizeResponseError(response);
     const value: unknown = await response.json();
     const operation = parseOperation(value);
@@ -194,6 +212,7 @@ async function readOperation(
     return operation;
   } catch (cause) {
     if (isErasedFence(cause)) return { status: 'pending', operationId };
+    if (!(cause instanceof NetworkError)) throwIfAborted(signal);
     throw cause;
   }
 }
@@ -237,22 +256,4 @@ function parseOperation(value: unknown): ProfileErasureOperation {
 function positiveInteger(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError(`${name} must be positive.`);
   return value;
-}
-
-function waitForPoll(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
-  signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const onAbort = (): void => {
-      globalThis.clearTimeout(timer);
-      const reason: unknown = signal?.reason;
-      reject(
-        reason instanceof Error ? reason : new Error('Erasure polling aborted.', { cause: reason }),
-      );
-    };
-    const timer = globalThis.setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, delayMs);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
 }

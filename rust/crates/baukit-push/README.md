@@ -97,7 +97,7 @@ registration. Outcomes without a dead token cost no store round trip.
 
 | Method | Behavior |
 |---|---|
-| `register` | Inserts or refreshes the token for `registration.owner_id`. A token another owner holds moves to this owner. |
+| `register` | Inserts or refreshes the token for `registration.owner_id`. A token another owner holds moves to this owner only with the install secret it was stored with. Without it, `register` fails with `PushStoreError::TokenHeldByAnotherOwner`. Rows stored before install secrets existed still move. |
 | `rotate` | Removes the owner's previous token and registers the new one in one step. A previous token the owner does not hold is ignored, so a retry is safe. |
 | `unregister` | Removes one of the owner's tokens and returns whether it existed. |
 | `unregister_installation` | Removes the one device stored with this token and this install secret, without naming its owner. Returns `false` for an unknown token, another secret or a device stored without a secret. |
@@ -393,7 +393,7 @@ impl JobHandler for PollPushReceipts {
         self.pending
             .purge(now - RECEIPT_RETENTION, RECEIPT_BATCH)
             .await
-            .map_err(|error| JobError::retryable(error.to_string()))?;
+            .map_err(|_| JobError::retryable("push_store_unavailable"))?;
         loop {
             let poll = poll_pending_receipts(
                 &self.sender,
@@ -414,10 +414,10 @@ impl JobHandler for PollPushReceipts {
 fn job_error(error: ReceiptPollError) -> JobError {
     match &error {
         ReceiptPollError::Push(push) => match push.retry_after() {
-            Some(delay) => JobError::retryable_after(error.to_string(), delay),
-            None => JobError::retryable(error.to_string()),
+            Some(delay) => JobError::retryable_after("push_receipts_unavailable", delay),
+            None => JobError::retryable("push_receipts_unavailable"),
         },
-        ReceiptPollError::Store(_) => JobError::retryable(error.to_string()),
+        ReceiptPollError::Store(_) => JobError::retryable("push_store_unavailable"),
     }
 }
 ```

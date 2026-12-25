@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- The message under an empty field on the sign-in page is red like Keycloak's own errors, also in a theme with its own `styles=`. `accessibility.js` now builds it with Keycloak's PatternFly classes. Copy the script.
+- After a wrong password, `accessibility.js` marks the error for screen readers as soon as the page is parsed. Before, it waited for Keycloak's module scripts, so on a slow connection a screen reader could read the error twice and the focus left the field in which a person already typed. The focus now stays there.
+- The README names the CSS that a theme with its own focus ring outside the fields needs, so that the "Show" button does not cover the ring.
+- "Try another way" and "Sign in with Passkey" have a gap above them on phones too. `theme.properties` of `baukit-accessible` sets `kcMarginTopClass=pf-v5-u-mt-md`. Copy the file. A theme with its own `styles=` inherits the property.
+- `scripts/test-keycloak-theme-patches.sh` works when `keycloak` in `compose.yaml` depends on a service with a fixed host port, such as a mail server. Before, the second Keycloak failed with "port is already allocated". Copy the script and drop your own changed copy.
+- With "Create account" open in two tabs, the tab that waits for the confirmation of the e-mail address signs in, and the form in the other tab keeps its text. Before, Keycloak's page left the form as soon as it saw the new session and deleted that session on the way, so neither tab signed in. `accessibility.js` stops that check on the registration page. Copy the script.
+- `scripts/test-keycloak-theme-patches.sh` names both Keycloak images by digest, so it tests the image that `compose.yaml` runs. `compose.yaml` takes the rebuilt image of 26.8.4 with updated NSS libraries. Copy the script and the digest in `compose.yaml`, which has it twice.
+- `scripts/keycloak-theme.browser.mjs` is below the 500 lines that `baukit-lint-audit` allows. The calls to the Keycloak Admin API moved to the new `scripts/keycloak-theme-realm.mjs`. Copy both files.
+
 ## [0.51.4] - 2026-12-23
 
 - The sign-in page stays readable when the app asks for another mode than the device has. `theme-preferences.js` set the class for the mode but not the page's `color-scheme`, so the title, labels and footer were white on white in light mode on a dark device. Copy the script.

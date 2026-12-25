@@ -333,6 +333,14 @@ class SmokeOrderTest(unittest.TestCase):
             self.assertEqual(args[args.index(value) - 1], "--k3s-arg")
         self.assertIn("--kubelet-arg=eviction-hard=", " ".join(args))
 
+    def test_the_api_port_lies_below_the_range_that_docker_and_the_kernel_hand_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            unset = {"BAUKIT_SMOKE_K3D_API_PORT": ""}
+            args = self.cluster_create(self.run_smoke(Path(tmp), extra_env=unset))
+        host, port = args[args.index("--api-port") + 1].split(":")
+        self.assertEqual(host, "127.0.0.1")
+        self.assertIn(int(port), range(20000, 25000))
+
     def test_cluster_image_can_be_overridden(self) -> None:
         override = "rancher/k3s:v1.33.0-k3s1@sha256:" + "a" * 64
         with tempfile.TemporaryDirectory() as tmp:

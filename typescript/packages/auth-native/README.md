@@ -42,13 +42,27 @@ const cancel = scheduleTokenRenewal({
 });
 ```
 
-`subscribeSessionExpired()` reports `refresh_rejected`, `refresh_unavailable`, or `profile_erased`. On a backend 401 with code `profile_erased`, call `clearSession({ reason: 'profile_erased' })`. It clears the local session and emits the reason once per call. Add `erased` with the profile and account of the refused request, and the event carries it to the code that erases local data. Plain `clearSession()` emits nothing. OIDC persists a force-login marker under `storageKeyPrefix`, so the next `signIn()` requests `prompt=login` even after a reload. A failed or cancelled login keeps the marker; a successful sign-in removes it. Fresh authentication gives the provider a new `auth_time` for profile re-onboarding.
+`subscribeSessionExpired()` reports `refresh_rejected`, `refresh_unavailable`, or `profile_erased`. On a backend 401 with code `profile_erased`, call `clearSession({ reason: 'profile_erased', erased })` with `erased: { profileId: context.subject, account: context.refusedAccount }` from `onProfileErased`. It clears the local session and emits the reason once per call, and the event carries `erased` to the code that erases local data. Take `erased` from the refused request, or from the profile you deleted. The client can't add it. When the call comes late, it knows only the person who is signed in by then, and their data would go. By the time a listener runs, `session()` is already `undefined`. The listener runs before the saved session is deleted, and it runs also when that deletion fails. Plain `clearSession()` emits nothing. OIDC persists a force-login marker under `storageKeyPrefix`, so the next `signIn()` requests `prompt=login` even after a reload. A failed or cancelled login keeps the marker; a successful sign-in removes it. Fresh authentication gives the provider a new `auth_time` for profile re-onboarding.
+
+`subscribeAccountState(client, listener)` joins `session()`, `subscribe()` and `subscribeSessionExpired()` of any sign-in client. The listener gets the whole `AccountState` at once and after every change: `{ session }`, `{ ended }` with the expiry event, or `{}`. A state never holds both, so an app that stores it cannot show "session expired" beside a session. The end stays until the next session. Clear it in the app when a sign-in starts.
+
+```ts
+const unsubscribe = subscribeAccountState(auth, setAccount);
+```
 
 `signOut()` deletes the local session before provider interaction. When secure storage fails, it rejects and the account stays signed in, because the stored refresh token would sign it in again after a restart. An account that signed in meanwhile stays instead. It then attempts the discovered end-session endpoint. A missing, cancelled, or failing provider logout persists a fail-safe flag so the next `signIn()` includes `prompt=login`; that flag is removed only after provider logout or a later successful sign-in. Corrupt secure-storage state, including sessions without `issuedAt`, is deleted and treated as signed out.
 
 Use `safeAuthErrorMessage(error)` at UI boundaries. Errors contain only allowlisted library codes/messages and optional HTTP status numbers. Provider bodies, authorization codes, tokens, and adapter exception messages are never copied into errors or logs.
 
 The default Expo entry point uses `expo-auth-session`, `expo-secure-store`, and `expo-web-browser`, which are peer dependencies. For deterministic tests or another native stack, construct `NativeOidcClient` with your own `SecureStoragePort`, `BrowserFlowPort`, `fetch`, and clock.
+
+On Android the sign-in page opens in the task of the app. When Android ends the app during a sign-in, the next `signIn()` opens a new page. A user who returns to the app through its launcher icon closes the page and starts the sign-in again. Through the recent apps the page stays open. A `BrowserFlowPort` of your own that calls `openAuthSessionAsync` or `promptAsync` needs `createTask: false` for this.
+
+`signIn({ entry: 'register' })` opens the registration form at once, also when the browser of the sign-in page still has
+a session at the provider. If Keycloak then asks that person to confirm an e-mail address, the link in the mail ends at an
+error page, and they must sign out at Keycloak first. `@baukit/auth-web` avoids this with a question in front of the form.
+The native client does not ask, because the browser sheet closes on every answer: it would open and close once before the
+form, and iOS could ask for permission each time. This limit comes from reading the code. Nobody tested it on a device.
 
 Session and force-login keys use dot separators. The default prefix encodes the
 issuer and client ID with SecureStore-safe characters. A custom `storageKeyPrefix`
@@ -140,6 +154,37 @@ await account.signOut();
 
 - The store's part is `PurchaseSession` in `@baukit/purchases-core`.
 
+## Open local data without the server
+
+`@baukit/auth-native/server-profile` keeps which profile the server confirmed last. It stores the profile ID and the auth subject, nothing else, and has no Expo or React import.
+
+```ts
+import {
+  forgetConfirmation,
+  ServerProfileConfirmation,
+  ServerProfileSession,
+} from '@baukit/auth-native/server-profile';
+
+const confirmation = new ServerProfileConfirmation(secureStorage, 'my-app.confirmed-profile');
+const profile = new ServerProfileSession({
+  subject,
+  read: currentUser,
+  confirmation,
+  subjectMismatch: () => new Error('The profile belongs to another account.'),
+  onChange: ({ profileId, profile, error }) => render(profileId, profile, error),
+});
+profile.ask(bindApiToProfile);
+
+// on sign-out, account switch, account deletion and an expired session
+profile.stop();
+forgetConfirmation(confirmation);
+```
+
+- `profileId` without `profile` comes from the device. It opens at once on a network failure, 429 or 5xx, and after 5 seconds without an answer. The session keeps asking.
+- Its fields are unknown, not empty. Do not read a missing field as "no" and do not write it over cached data.
+- A 401 or 403 erases the entry and reports the error without a `profileId`, also when it comes late. Close the local data then.
+- `ask(onConfirmed)` calls back before it reports the profile that the server confirmed. Call it again for each new token. The open profile stays open meanwhile.
+
 ## Boundaries
 
 The package owns the native OIDC flow, session storage, and refresh. It ships no screens, no
@@ -156,10 +201,38 @@ and clock when you are on another native stack or want a deterministic test.
 
 `@baukit/auth-native/clerk-expo` creates a `ClerkNativeClient` and its React
 `Provider` together. Install the optional `@clerk/expo` and React peers, apply
-Clerk's Expo config plugin, and wrap the product in the returned provider.
+Clerk's Expo config plugin, and render the returned provider once around the app.
 Supply the publishable key and `SecureStoragePort`. The bridge uses Clerk's
 hosted sign-in and token cache. `@baukit/auth-native/clerk` exports the client
 and SDK port separately for other integrations.
+
+The provider renders the app beside `ClerkProvider`, not below it, because it
+mounts the SDK again after a start without network. Hooks of `@clerk/expo`
+therefore have no context in the app. Use the client instead.
+
+A person who was signed in starts without network. `initialize()` waits at most
+5 seconds for Clerk and then returns the saved session. The secure storage holds
+only the claims that tell accounts apart, never a usable token. `session()` of
+such a start has a past `expiresAt`, and its `accessToken` is a copy that no
+server accepts. Send only what `accessToken()` returns. It rejects with a
+retryable `refresh_failed` until Clerk issued a token. The provider loads the
+SDK again with growing waits of up to 30 seconds.
+
+The saved session ends only when Clerk's own error body says that the session is
+gone. A 401 or 403 of a firewall or of a network's login page changes nothing.
+
+With a `ClerkProvider` of your own, `initialize()` has the same limit. For the
+start without network do three more things:
+
+- Pass `{ storage, storageKey }` to `new ClerkNativeClient(...)`.
+- Call `bind()` only once Clerk answered. The SDK also reports `isLoaded` with
+  an empty client of its own when only the request for the client failed, for
+  example while the system says that the device is offline. A client that Clerk
+  sent has an `id`. Without that check a bound client ends the saved session.
+- Call `loadFailed(cause)` when the SDK reports the status `error` or its
+  `load()` rejects, and call `load({ standardBrowser: false })` again. The SDK
+  does not retry by itself. Once `loaded` is true, `load()` does nothing. Call
+  `__internal_reloadInitialResources()` then, as `createClerkExpoClient` does.
 
 `@baukit/auth-native/workos` exports `createWorkOsNativeClient`. Supply the
 AuthKit public client ID and the existing Expo browser/storage environment.

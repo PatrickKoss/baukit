@@ -9,6 +9,11 @@ use std::{
 use tokio::sync::{Mutex, RwLock};
 
 const FREE_TIER: &str = "free";
+/// The `valid_until` of a contested row, before every clock.
+pub(crate) const CONTESTED_VALID_UNTIL: i64 = -1;
+/// How often a read asks the hub while other answers keep meeting its own in the cache. Then it
+/// returns the last answer without a row for it.
+const PULL_ATTEMPTS: usize = 3;
 pub const FREE_CACHE_TTL_SECONDS: i64 = 60;
 /// After a failed hub pull, reads skip the hub for this long and serve a
 /// snapshot in its grace window, or fail with this `Retry-After`.
@@ -51,6 +56,18 @@ impl EntitlementSnapshot {
         }
         Ok(())
     }
+    /// A free snapshot that no read serves. It only holds `revision`.
+    pub(crate) fn expired_at(subject: &str, product_id: &str, revision: u64) -> Self {
+        Self {
+            subject: subject.into(),
+            product_id: product_id.into(),
+            tier: FREE_TIER.into(),
+            features: Vec::new(),
+            revision,
+            valid_until: 0,
+            grace_until: None,
+        }
+    }
     pub(crate) fn is_free(&self) -> bool {
         self.tier == FREE_TIER && self.features.is_empty()
     }
@@ -79,21 +96,79 @@ impl EntitlementSnapshot {
             grace_until: None,
         }
     }
-    /// Whether this answer to a pull that began at `seen` replaces the `stored` snapshot.
-    fn replaces(&self, stored: &Self, seen: Option<&Self>) -> bool {
-        let seen = seen.filter(|seen| seen.is_free());
-        if seen == Some(stored) {
-            return true;
-        }
-        if seen.is_some_and(|seen| self.repeats(seen)) {
-            return false;
-        }
-        self.revision > stored.revision
-            || self.revision == stored.revision && self.valid_until > stored.valid_until
+    /// Whether the row says that two answers met and nobody knows which one is newer.
+    fn is_contested(&self) -> bool {
+        self.valid_until < 0
     }
-    /// Another free answer after the free `seen`, which says nothing about a snapshot stored since.
-    pub(crate) fn repeats(&self, seen: &Self) -> bool {
-        self.is_free() && self.revision == seen.revision
+}
+/// Names one write of a row. Versions are equal or not, and have no order.
+///
+/// A version is only valid during one hub call, so never store it. When a restore or another
+/// maintenance step gives a row a new version, a held answer meets a changed row, and the next read
+/// asks the hub again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RowVersion(String);
+impl RowVersion {
+    /// The version with the name `token`. Every write of a row needs a token of its own, also when
+    /// the new snapshot equals the old one and when the row was deleted before. The content of the
+    /// row is no such token.
+    pub fn from_token(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+    /// The token, to bind it in the statement that compares and writes.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.0
+    }
+}
+/// A stored snapshot and the version of its row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredEntitlement {
+    pub snapshot: EntitlementSnapshot,
+    pub version: RowVersion,
+}
+impl StoredEntitlement {
+    /// The snapshot after `answer`, a write of `origin`, met this row. `None` leaves the row as it
+    /// is.
+    fn merged(
+        &self,
+        answer: &EntitlementSnapshot,
+        origin: Origin<'_>,
+    ) -> Option<EntitlementSnapshot> {
+        let row = &self.snapshot;
+        let unchanged = origin == Origin::Pull(Some(&self.version));
+        if unchanged && row.is_free() {
+            return Some(answer.clone());
+        }
+        let newer = row.revision < answer.revision
+            || row.revision == answer.revision && row.valid_until < answer.valid_until;
+        let comparable = unchanged || origin == Origin::Direct || row.is_free() == answer.is_free();
+        if newer && comparable {
+            return Some(answer.clone());
+        }
+        let contested =
+            !unchanged && origin != Origin::Direct && (row.is_free() || answer.is_free());
+        contested.then(|| EntitlementSnapshot {
+            tier: FREE_TIER.into(),
+            features: Vec::new(),
+            revision: row.revision.max(answer.revision),
+            valid_until: CONTESTED_VALID_UNTIL,
+            grace_until: None,
+            ..row.clone()
+        })
+    }
+}
+/// What a cache knows about the snapshot it writes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Origin<'a> {
+    /// The caller vouches for the order, so only the revision and `valid_until` count.
+    Direct,
+    /// The answer to a pull that began when the row had this version, `None` without a row.
+    Pull(Option<&'a RowVersion>),
+}
+impl<'a> Origin<'a> {
+    pub(crate) fn pull(seen: Option<&'a StoredEntitlement>) -> Self {
+        Self::Pull(seen.map(|seen| &seen.version))
     }
 }
 pub trait EntitlementCache: Send + Sync + 'static {
@@ -111,16 +186,38 @@ pub trait EntitlementCache: Send + Sync + 'static {
         &self,
         subject: &str,
         product_id: &str,
-    ) -> impl Future<Output = Result<Option<EntitlementSnapshot>, PlatformError>> + Send;
+    ) -> impl Future<Output = Result<Option<EntitlementSnapshot>, PlatformError>> + Send {
+        async move {
+            let stored = self.stored(subject, product_id).await?;
+            Ok(stored.map(|stored| stored.snapshot))
+        }
+    }
+    /// [`Self::retained`] with the version of the row, for [`Self::store_after`]. Read both in one
+    /// step, and never in the transaction that stores the answer.
+    fn stored(
+        &self,
+        subject: &str,
+        product_id: &str,
+    ) -> impl Future<Output = Result<Option<StoredEntitlement>, PlatformError>> + Send;
     /// The retained revision cursor, including expired snapshots.
     fn revision(
         &self,
         subject: &str,
         product_id: &str,
     ) -> impl Future<Output = Result<u64, PlatformError>> + Send;
-    /// Remove every product snapshot and revision cursor for this subject.
-    /// A late event can create the row again, unless the cache checks the
-    /// erasure, as `PostgresEntitlementCache::with_erasure_fence` does.
+    /// Serve and store nothing older than `revision`. A snapshot below it becomes an expired free
+    /// one at `revision`, also when there is none, so [`Self::store`] ignores an older answer that
+    /// arrives late. A snapshot at or above `revision` stays.
+    fn require_revision(
+        &self,
+        subject: &str,
+        product_id: &str,
+        revision: u64,
+    ) -> impl Future<Output = Result<(), PlatformError>> + Send;
+    /// Remove every product snapshot and revision cursor for this subject, for an erasure.
+    /// After a change use [`Self::require_revision`]. Without the cursor an older answer that
+    /// arrives late is stored again. A late event or read can also create the row again, unless the
+    /// cache checks the erasure, as `PostgresEntitlementCache::with_erasure_fence` does.
     fn forget(&self, subject: &str) -> impl Future<Output = Result<(), PlatformError>> + Send;
     /// Ignore older revisions and shorter-lived repeats of the same revision. An adapter may
     /// store nothing for a subject without a row, so do not read the row back.
@@ -138,17 +235,27 @@ pub trait EntitlementCache: Send + Sync + 'static {
         async move { self.store(snapshot).await }
     }
     /// Store the answer to a pull that began when the cache held `seen`, the result of
-    /// [`Self::retained`]. As [`Self::store`], except when `seen` is free without features:
+    /// [`Self::stored`]. A snapshot is free when its tier is `free` and it has no features.
     ///
-    /// - While the cache still holds exactly `seen`, the answer replaces it at any revision. The
-    ///   revision of a free snapshot can be higher than the hub's, and the answer is newer.
-    /// - Otherwise a free answer at the revision of `seen` changes nothing.
+    /// Only the version says whether the cache still holds `seen`. A row can look the same again
+    /// after other answers.
     ///
-    /// Compare and write in one step. The default calls [`Self::store`], so an account that buys
-    /// after free answers can stay without its plan until the hub's revision catches up.
+    /// - While the cache still holds `seen` and `seen` is free, the answer replaces it at any
+    ///   revision. The revision of a free snapshot can be higher than the hub's.
+    /// - When another row was stored since, the revision decides between two paid snapshots, and a
+    ///   free answer that is newer by the rule of [`Self::store`] replaces a free row.
+    /// - Any other answer that meets another row leaves a contested row: free, without features,
+    ///   at the higher of the two revisions, with a negative `valid_until`. Free answers
+    ///   have no revision of their own, so nobody knows which one is newer, and the next read asks
+    ///   the hub again.
+    /// - While the cache still holds a paid `seen`, the rule of [`Self::store`] applies.
+    ///
+    /// Compare and write in one step. The default calls [`Self::store`]. An account that buys
+    /// after free answers can then stay without its plan until the hub's revision catches up, and
+    /// an ended plan can stay until its ticket expires.
     fn store_after(
         &self,
-        _seen: Option<&EntitlementSnapshot>,
+        _seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
     ) -> impl Future<Output = Result<(), PlatformError>> + Send {
         async move { self.store(snapshot).await }
@@ -156,7 +263,7 @@ pub trait EntitlementCache: Send + Sync + 'static {
     /// [`Self::store_after`] with the transaction rule of [`Self::store_in_context`].
     fn store_after_in_context(
         &self,
-        _seen: Option<&EntitlementSnapshot>,
+        _seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
         context: &mut EventContext<'_>,
     ) -> impl Future<Output = Result<(), PlatformError>> + Send {
@@ -166,7 +273,35 @@ pub trait EntitlementCache: Send + Sync + 'static {
 
 #[derive(Default)]
 pub struct InMemoryEntitlementCache {
-    entries: RwLock<BTreeMap<(String, String), EntitlementSnapshot>>,
+    entries: RwLock<Entries>,
+}
+#[derive(Default)]
+struct Entries {
+    rows: BTreeMap<(String, String), StoredEntitlement>,
+    writes: u64,
+}
+impl InMemoryEntitlementCache {
+    async fn write(
+        &self,
+        snapshot: &EntitlementSnapshot,
+        origin: Origin<'_>,
+    ) -> Result<(), PlatformError> {
+        snapshot.validate()?;
+        let mut entries = self.entries.write().await;
+        let key = (snapshot.subject.clone(), snapshot.product_id.clone());
+        let row = match entries.rows.get(&key) {
+            Some(stored) => stored.merged(snapshot, origin),
+            None => Some(snapshot.clone()),
+        };
+        if let Some(snapshot) = row {
+            entries.writes += 1;
+            let version = RowVersion::from_token(entries.writes.to_string());
+            entries
+                .rows
+                .insert(key, StoredEntitlement { snapshot, version });
+        }
+        Ok(())
+    }
 }
 impl EntitlementCache for InMemoryEntitlementCache {
     async fn get(
@@ -179,19 +314,22 @@ impl EntitlementCache for InMemoryEntitlementCache {
             .entries
             .read()
             .await
+            .rows
             .get(&(subject.into(), product_id.into()))
-            .filter(|s| now < s.valid_until)
+            .map(|row| &row.snapshot)
+            .filter(|snapshot| now < snapshot.valid_until)
             .cloned())
     }
-    async fn retained(
+    async fn stored(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
+    ) -> Result<Option<StoredEntitlement>, PlatformError> {
         Ok(self
             .entries
             .read()
             .await
+            .rows
             .get(&(subject.into(), product_id.into()))
             .cloned())
     }
@@ -200,38 +338,42 @@ impl EntitlementCache for InMemoryEntitlementCache {
             .entries
             .read()
             .await
+            .rows
             .get(&(subject.into(), product_id.into()))
-            .map_or(0, |s| s.revision))
+            .map_or(0, |row| row.snapshot.revision))
+    }
+    async fn require_revision(
+        &self,
+        subject: &str,
+        product_id: &str,
+        revision: u64,
+    ) -> Result<(), PlatformError> {
+        self.store(&EntitlementSnapshot::expired_at(
+            subject, product_id, revision,
+        ))
+        .await
     }
     async fn forget(&self, subject: &str) -> Result<(), PlatformError> {
         self.entries
             .write()
             .await
+            .rows
             .retain(|(entry_subject, _), _| entry_subject != subject);
         Ok(())
     }
     async fn store(&self, snapshot: &EntitlementSnapshot) -> Result<(), PlatformError> {
-        self.store_after(None, snapshot).await
+        self.write(snapshot, Origin::Direct).await
     }
     async fn store_after(
         &self,
-        seen: Option<&EntitlementSnapshot>,
+        seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
     ) -> Result<(), PlatformError> {
-        snapshot.validate()?;
-        let mut entries = self.entries.write().await;
-        let key = (snapshot.subject.clone(), snapshot.product_id.clone());
-        if entries
-            .get(&key)
-            .is_none_or(|stored| snapshot.replaces(stored, seen))
-        {
-            entries.insert(key, snapshot.clone());
-        }
-        Ok(())
+        self.write(snapshot, Origin::pull(seen)).await
     }
     async fn store_after_in_context(
         &self,
-        seen: Option<&EntitlementSnapshot>,
+        seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
         _: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
@@ -324,14 +466,13 @@ impl EntitlementCache for NoEntitlementBackend {
     ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
         match *self {}
     }
-    async fn retained(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
+    async fn stored(&self, _: &str, _: &str) -> Result<Option<StoredEntitlement>, PlatformError> {
         match *self {}
     }
     async fn revision(&self, _: &str, _: &str) -> Result<u64, PlatformError> {
+        match *self {}
+    }
+    async fn require_revision(&self, _: &str, _: &str, _: u64) -> Result<(), PlatformError> {
         match *self {}
     }
     async fn forget(&self, _: &str) -> Result<(), PlatformError> {
@@ -472,34 +613,45 @@ impl<C: EntitlementCache, S: EntitlementSource, K: Clock> HubEntitlements<C, S, 
         if let Some(retry_after) = self.cooling_down() {
             return self.grace(subject, product_id, now, retry_after).await;
         }
-        let seen = self.cache.retained(subject, product_id).await?;
-        let pulled = pull_checked(
-            self.source.as_ref(),
-            subject,
-            product_id,
-            seen.as_ref(),
-            0,
-            now,
-        );
-        let snapshot = match pulled.await.and_then(|snapshot| unexpired(snapshot, now)) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                let retry_after = self.failed(error);
-                return self.grace(subject, product_id, now, retry_after).await;
+        let started = self.clock.instant();
+        for attempt in 1..=PULL_ATTEMPTS {
+            let waited = self.clock.instant().saturating_duration_since(started);
+            let now = now.saturating_add(i64::try_from(waited.as_secs()).unwrap_or(i64::MAX));
+            let seen = self.cache.stored(subject, product_id).await?;
+            let pulled = pull_checked(
+                self.source.as_ref(),
+                subject,
+                product_id,
+                seen.as_ref().map(|seen| &seen.snapshot),
+                0,
+                now,
+            );
+            let snapshot = match pulled.await.and_then(|snapshot| unexpired(snapshot, now)) {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    let retry_after = self.failed(error);
+                    return self.grace(subject, product_id, now, retry_after).await;
+                }
+            };
+            self.cache.store_after(seen.as_ref(), &snapshot).await?;
+            // A concurrent event may have stored a newer revision during the pull.
+            if let Some(read) = self.fresh(subject, product_id, now).await? {
+                return Ok(read);
             }
-        };
-        self.cache.store_after(seen.as_ref(), &snapshot).await?;
-        // A concurrent event may have stored a newer revision during the pull.
-        if let Some(read) = self.fresh(subject, product_id, now).await? {
-            return Ok(read);
+            match self.cache.retained(subject, product_id).await? {
+                Some(stored) if stored.is_contested() && attempt < PULL_ATTEMPTS => {}
+                Some(stored) if !stored.is_contested() && stored.revision > snapshot.revision => {
+                    break;
+                }
+                _ => {
+                    return Ok(EntitlementRead {
+                        snapshot,
+                        stale: false,
+                    });
+                }
+            }
         }
-        if self.cache.revision(subject, product_id).await? > snapshot.revision {
-            return Err(EntitlementError::Platform(PlatformError::Unavailable));
-        }
-        Ok(EntitlementRead {
-            snapshot,
-            stale: false,
-        })
+        Err(EntitlementError::Platform(PlatformError::Unavailable))
     }
     async fn fresh(
         &self,
@@ -673,7 +825,7 @@ impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler>
 /// The snapshot [`EntitlementEventHandler`] pulled, applied in the receipt transaction.
 pub struct PreparedEntitlements<C> {
     cache: Arc<C>,
-    seen: Option<EntitlementSnapshot>,
+    seen: Option<StoredEntitlement>,
     snapshot: EntitlementSnapshot,
 }
 impl<C: EntitlementCache> PlatformEventHandler for PreparedEntitlements<C> {
@@ -686,6 +838,20 @@ impl<C: EntitlementCache> PlatformEventHandler for PreparedEntitlements<C> {
         self.cache
             .store_after_in_context(self.seen.as_ref(), &self.snapshot, context)
             .await
+    }
+}
+impl<C, S, N> EntitlementEventHandler<C, S, N> {
+    fn reject_another_product(&self, event: &PlatformEvent) -> Result<(), PlatformError> {
+        let product = match event.kind() {
+            PlatformEventKind::EntitlementsChanged(changed) => &changed.product,
+            PlatformEventKind::SeatChanged(changed) => &changed.product,
+            _ => return Ok(()),
+        };
+        if *product == self.product_id {
+            Ok(())
+        } else {
+            Err(PlatformError::Invalid)
+        }
     }
 }
 impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> PlatformEventHandler
@@ -703,19 +869,17 @@ impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> Platfor
         event: &PlatformEvent,
         now: jiff::Timestamp,
     ) -> Result<Option<Self::Prepared>, PlatformError> {
+        self.reject_another_product(event)?;
         if let PlatformEventKind::EntitlementsChanged(changed) = event.kind() {
-            if changed.product != self.product_id {
-                return Err(PlatformError::Invalid);
-            }
             let seen = self
                 .cache
-                .retained(&changed.suite_subject, &self.product_id)
+                .stored(&changed.suite_subject, &self.product_id)
                 .await?;
             let snapshot = pull_checked(
                 self.source.as_ref(),
                 &changed.suite_subject,
                 &self.product_id,
-                seen.as_ref(),
+                seen.as_ref().map(|seen| &seen.snapshot),
                 changed.revision,
                 now.as_second(),
             )
@@ -737,6 +901,7 @@ impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> Platfor
         event: &PlatformEvent,
         context: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
+        self.reject_another_product(event)?;
         if matches!(event.kind(), PlatformEventKind::EntitlementsChanged(_)) {
             // A custom inbox that skipped preparation must leave the event retryable.
             return Err(PlatformError::Unavailable);

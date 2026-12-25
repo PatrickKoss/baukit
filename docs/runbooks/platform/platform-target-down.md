@@ -58,8 +58,7 @@ flux get helmreleases -A --status-selector ready=false
 
 ## Fix
 
-- The pod crashes: fix it from its previous logs, or roll back the HelmRelease
-  (`flux suspend hr <name> -n <namespace>`, revert in Git, `flux resume hr <name> -n <namespace>`).
+- The pod crashes: fix it from its previous logs, or revert the change of its HelmRelease in Git.
 - `lastError` is a timeout or connection refused while the pod is healthy: add a NetworkPolicy
   that admits ingress from the `observability` namespace on the metrics port.
 - The metrics port moved after a chart upgrade: update the ServiceMonitor or PodMonitor port name.

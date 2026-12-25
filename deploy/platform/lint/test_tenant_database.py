@@ -11,13 +11,18 @@ from test_flux_tenancy import PLATFORM, by_kind, rendered
 from test_kyverno_background_scan import roles_with
 
 NAMESPACE = "shop-prod"
-OWNER = "web-shop-owner"
-LOGINS = [f"{OWNER}-a", f"{OWNER}-b"]
-COPY = f"platform-db-{OWNER}"
+APP = "web-shop-app"
+LOGINS = [f"{APP}-a", f"{APP}-b"]
+COPY = f"platform-db-{APP}"
+MIGRATE = "web-shop-migrate"
+MIGRATE_COPY = f"platform-db-{MIGRATE}"
 SOURCE_SUFFIX = "-password"
 DIRECT = "web-shop-direct"
 CERTIFICATE = f"{DIRECT}-client-cert"
 CERTIFICATE_COPY = f"platform-db-{DIRECT}"
+MIGRATE_DIRECT = "web-shop-migrate-direct"
+MIGRATE_CERTIFICATE_COPY = f"platform-db-{MIGRATE_DIRECT}"
+PLACEHOLDER = {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"}
 MAPPING = "baukit.dev/credentials-namespace"
 BACKGROUND = {
     "kind": "ServiceAccount",
@@ -101,38 +106,37 @@ class TenantDatabaseTest(unittest.TestCase):
         policies = rendered(PLATFORM / "kyverno-policies")
         self.policies = {doc["metadata"]["name"]: doc for doc in policies}
 
-    def test_kyverno_gets_both_sources_and_updates_one_copy(self) -> None:
+    def test_kyverno_gets_the_three_sources_and_updates_the_two_copies(self) -> None:
         self.assertEqual(
             secret_grants(self.docs),
-            {("postgres", f"{login}{SOURCE_SUFFIX}"): ["get"] for login in LOGINS}
-            | {(NAMESPACE, COPY): ["get", "update"]},
+            {("postgres", f"{login}{SOURCE_SUFFIX}"): ["get"] for login in (*LOGINS, MIGRATE)}
+            | {(NAMESPACE, name): ["get", "update"] for name in (COPY, MIGRATE_COPY)},
         )
         self.assertEqual(by_kind(self.docs, "ClusterRole"), [])
         self.assertEqual(by_kind(self.docs, "ClusterRoleBinding"), [])
 
-    def test_both_logins_map_to_the_namespace_of_its_empty_copy(self) -> None:
+    def test_every_login_maps_to_the_namespace_of_its_empty_copy(self) -> None:
         mapped = {
             role["metadata"]["name"]: role["metadata"]["annotations"][MAPPING]
             for role in by_kind(self.docs, "DatabaseRole")
             if MAPPING in role["metadata"].get("annotations", {})
         }
-        self.assertEqual(mapped, dict.fromkeys(LOGINS, NAMESPACE))
-        [copy] = by_kind(self.docs, "Secret")
-        self.assertEqual(copy["metadata"]["namespace"], NAMESPACE)
-        self.assertEqual(copy["metadata"]["name"], COPY)
-        self.assertEqual(
-            copy["metadata"]["annotations"], {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"}
-        )
-        self.assertEqual({"data", "stringData"} & copy.keys(), set())
+        self.assertEqual(mapped, dict.fromkeys([*LOGINS, MIGRATE], NAMESPACE))
+        copies = by_kind(self.docs, "Secret")
+        self.assertEqual({c["metadata"]["name"] for c in copies}, {COPY, MIGRATE_COPY})
+        for copy in copies:
+            self.assertEqual(copy["metadata"]["namespace"], NAMESPACE)
+            self.assertEqual(copy["metadata"]["annotations"], PLACEHOLDER)
+            self.assertEqual({"data", "stringData"} & copy.keys(), set())
 
     def test_the_policies_use_the_names_of_the_component(self) -> None:
         copy = self.policies["copy-database-credentials"]["spec"]
         variables = {entry["name"]: entry["expression"] for entry in copy["variables"]}
         conditions = {c["name"]: c["expression"] for c in copy["targetMatchConditions"]}
-        prefix = COPY.removesuffix(OWNER)
+        prefix = COPY.removesuffix(APP)
         self.assertIn(f'replace("{prefix}", "", 1)', variables["name"])
         self.assertIn(f'"{MAPPING}"', conditions["mapped-namespace"])
-        self.assertIn('["-a", "-b"]', variables["logins"])
+        self.assertIn('endsWith("-migrate") ? [""] : ["-a", "-b"]', variables["logins"])
         self.assertIn(f'.metadata.name + "{SOURCE_SUFFIX}"', variables["source"])
         self.assertIn(f'"{prefix}" +', copy["targetMatchConstraints"]["expression"])
         guard = self.policies["protect-platform-database-credentials"]["spec"]
@@ -174,10 +178,12 @@ class TenantDatabaseTest(unittest.TestCase):
         resync = self.policies["resync-database-credentials"]["spec"]
         self.assertNotIn("targetMatchConstraints", resync, "Kyverno would skip it on schedule")
         self.assertTrue(resync["evaluation"]["mutateExisting"]["enabled"])
-        [turned] = [c for c in by_kind(self.docs, "ConfigMap") if c["metadata"]["name"] == COPY]
-        self.assertEqual(turned["metadata"]["namespace"], "postgres")
+        turned = by_kind(self.docs, "ConfigMap")
+        self.assertEqual({c["metadata"]["name"] for c in turned}, {COPY, MIGRATE_COPY})
         selector = resync["matchConstraints"]["objectSelector"]["matchLabels"]
-        self.assertEqual(turned["metadata"]["labels"], selector)
+        for config_map in turned:
+            self.assertEqual(config_map["metadata"]["namespace"], "postgres")
+            self.assertEqual(config_map["metadata"]["labels"], selector)
         copy = self.policies["copy-database-credentials"]["spec"]
         self.assertFalse(copy["evaluation"]["skipBackgroundRequests"])
         config_map_update = {
@@ -214,14 +220,16 @@ class TenantDatabaseCertificateTest(unittest.TestCase):
         [found] = [doc for doc in by_kind(self.docs, kind) if doc["metadata"]["name"] == name]
         return found
 
-    def test_kyverno_gets_one_more_source_and_updates_one_more_copy(self) -> None:
+    def test_kyverno_gets_two_more_sources_and_updates_two_more_copies(self) -> None:
         without = secret_grants(rendered(PLATFORM / "lint/tenant-database-universe"))
         self.assertEqual(
             secret_grants(self.docs),
             without
             | {
                 ("postgres", CERTIFICATE): ["get"],
+                ("postgres", f"{MIGRATE_DIRECT}-client-cert"): ["get"],
                 (NAMESPACE, CERTIFICATE_COPY): ["get", "update"],
+                (NAMESPACE, MIGRATE_CERTIFICATE_COPY): ["get", "update"],
             },
         )
         self.assertEqual(by_kind(self.docs, "ClusterRole"), [])
@@ -235,15 +243,15 @@ class TenantDatabaseCertificateTest(unittest.TestCase):
         after = {key(d): d for d in self.docs}
         self.assertEqual({k: after.get(k) for k in before}, before)
 
-    def test_the_login_maps_to_the_namespace_of_its_empty_copy(self) -> None:
-        role = self.named("DatabaseRole", DIRECT)
-        self.assertEqual(role["metadata"]["annotations"], {MAPPING: NAMESPACE})
-        copy = self.named("Secret", CERTIFICATE_COPY)
-        self.assertEqual(copy["metadata"]["namespace"], NAMESPACE)
-        self.assertEqual(
-            copy["metadata"]["annotations"], {"kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"}
-        )
-        self.assertEqual({"data", "stringData"} & copy.keys(), set())
+    def test_both_logins_map_to_the_namespace_of_their_empty_copies(self) -> None:
+        for login in (DIRECT, MIGRATE_DIRECT):
+            with self.subTest(login=login):
+                role = self.named("DatabaseRole", login)
+                self.assertEqual(role["metadata"]["annotations"], {MAPPING: NAMESPACE})
+                copy = self.named("Secret", f"platform-db-{login}")
+                self.assertEqual(copy["metadata"]["namespace"], NAMESPACE)
+                self.assertEqual(copy["metadata"]["annotations"], PLACEHOLDER)
+                self.assertEqual({"data", "stringData"} & copy.keys(), set())
 
     def test_the_policy_uses_the_names_of_the_component(self) -> None:
         copy = self.policies["copy-database-certificate"]["spec"]
@@ -253,32 +261,37 @@ class TenantDatabaseCertificateTest(unittest.TestCase):
         self.assertIn(f'variables.name + "{suffix}"', variables["source"])
 
     def test_each_copy_policy_takes_only_its_own_placeholders(self) -> None:
-        for policy, own, other in [
-            ("copy-database-credentials", COPY, CERTIFICATE_COPY),
-            ("copy-database-certificate", CERTIFICATE_COPY, COPY),
+        passwords = COPY, MIGRATE_COPY
+        certificates = CERTIFICATE_COPY, MIGRATE_CERTIFICATE_COPY
+        for policy, own, others in [
+            ("copy-database-credentials", passwords, certificates),
+            ("copy-database-certificate", certificates, passwords),
         ]:
-            with self.subTest(policy=policy):
-                pattern = placeholder_pattern(self.policies[policy])
-                self.assertRegex(own, pattern)
-                self.assertNotRegex(other, pattern)
+            pattern = placeholder_pattern(self.policies[policy])
+            for name in own:
+                self.assertRegex(name, pattern)
+            for name in others:
+                self.assertNotRegex(name, pattern)
 
     def test_the_scheduled_resync_repeats_the_copy_of_the_certificate(self) -> None:
         resync = self.policies["resync-database-credentials"]["spec"]
-        turned = self.named("ConfigMap", CERTIFICATE_COPY)
-        self.assertEqual(turned["metadata"]["namespace"], "postgres")
-        self.assertEqual(
-            turned["metadata"]["labels"],
-            resync["matchConstraints"]["objectSelector"]["matchLabels"],
-        )
+        for name in (CERTIFICATE_COPY, MIGRATE_CERTIFICATE_COPY):
+            turned = self.named("ConfigMap", name)
+            self.assertEqual(turned["metadata"]["namespace"], "postgres")
+            self.assertEqual(
+                turned["metadata"]["labels"],
+                resync["matchConstraints"]["objectSelector"]["matchLabels"],
+            )
         copy = self.policies["copy-database-certificate"]["spec"]
         self.assertFalse(copy["evaluation"]["skipBackgroundRequests"])
 
     def test_a_pod_reads_the_new_certificate_long_before_the_old_one_expires(self) -> None:
-        certificate = self.named("DatabaseRole", DIRECT)["spec"]["clientCertificate"]
-        self.assertTrue(certificate["enabled"])
-        renew_before = hours(certificate["renewBefore"])
-        self.assertGreater(renew_before, 24 * SWITCH)
-        self.assertLessEqual(2 * renew_before, hours(certificate["duration"]), "CNPG refuses more")
+        for login in (DIRECT, MIGRATE_DIRECT):
+            certificate = self.named("DatabaseRole", login)["spec"]["clientCertificate"]
+            self.assertTrue(certificate["enabled"])
+            renew_before = hours(certificate["renewBefore"])
+            self.assertGreater(renew_before, 24 * SWITCH)
+            self.assertLessEqual(2 * renew_before, hours(certificate["duration"]), "CNPG's limit")
 
 
 if __name__ == "__main__":

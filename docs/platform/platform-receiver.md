@@ -42,7 +42,8 @@ external call. Erasure remains a product handler responsibility. Call
 revision cursor for the subject. A late `entitlements.changed` still pulls a
 snapshot. Build the cache with `with_erasure_fence(erasures)`, so that it creates no
 row for a subject that was ever erased. The event is acknowledged and its receipt is
-stored, so the hub does not send it again. The erasure has to fence the suite subject:
+stored, so the hub does not send it again. A read that asked the hub before the erasure
+and ends after it stores nothing either, also in a worker without `with_write_fence`. The erasure has to fence the suite subject:
 return it from `ProductErasure::further_subjects` when it differs from the login
 subject. A product without `baukit-erasure` checks that the subject still exists
 before it forwards to `EntitlementEventHandler::prepare_at`, and before read-through
@@ -52,6 +53,61 @@ API after product erasure finishes, with
 `HubClient::report_erasure(erasure_id, ErasureReport::Completed)`, or
 `ErasureReport::Failed { error_code }` when it cannot finish.
 See [Erasure completion](#erasure-completion).
+
+### Rows about people in your own handler
+
+The fence of the entitlement cache does not cover the tables of the product. A handler
+that stores a row about a person, such as a seat holder, writes it through an
+`EventWriteGuard`. Otherwise a late event brings back a row of an erased person.
+
+```rust,ignore
+struct ProfileAccounts;
+
+impl SubjectAccounts for ProfileAccounts {
+    async fn has_account(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM profiles WHERE suite_subject = $1)")
+            .bind(subject)
+            .fetch_one(connection)
+            .await
+    }
+}
+
+// guard: EventWriteGuard::new(erasures, ProfileAccounts)
+let known_at = event.envelope().occurred_at;
+let mut writes = self.guard.lock(context, known_at, &holders).await?;
+for holder in &holders {
+    let Some(connection) = writes.connection_for(holder)? else {
+        continue;
+    };
+    store_seat(connection, holder).await?;
+}
+```
+
+`lock` takes the erasure lock of every named person until the receipt commits. A running
+erasure ends first. An erasure that starts later waits and then deletes the new rows.
+`connection_for` returns `None` for an erased person. Skip that person, write the others
+and return `Ok`, so the hub does not send the event again.
+
+- Call `lock` once per event, with all people it names and before you lock a row. Two
+  events that name the same people then cannot deadlock.
+- `known_at` is the time of the information. Use `occurred_at` for the payload. If
+  `prepare_at` asked the hub, take the time from before that call.
+- `has_account` looks for a row that only a sign-in creates and that the erasure deletes.
+- `connection_for` fails with `PlatformError::Unavailable` for a person that `lock` did not
+  name. `unguarded()` gives the connection for deletes and for rows that name no person.
+- The erasure has to fence the suite subject, as for the entitlement cache.
+
+A person who comes back gets rows from events that happened after the erasure, once the
+account exists again. Events between the erasure and the new sign-in are skipped and
+acknowledged. So commit the new profile first, and then pull the current seats from the hub.
+
+A generated platform product without auth has no erasure store. Its postgres crate has
+`lock_and_find_erased(connection, &people)`, which takes the lock of the product's own hub
+erasure and returns the erased people. Skip those, and delete the rows in `erase_subject`.
 
 Call `settings.platform.receiver(inbox, handler)?`. If it returns `Some(receiver)`,
 merge `platform::router(receiver)` into the public router at its root. It exposes
@@ -80,8 +136,19 @@ can construct `EventContext::detached()` or
 `ORGANIZATION_CACHE_TTL_SECONDS`. Wrap the product's event handler in
 `MembershipEvictionHandler::new(plan, next)` so `organization.membership_changed`,
 `seat.changed` and `organization.updated` evict the cached role and grant on this
-replica. A hub read that was in flight when the event arrived is discarded, not
-cached. Check roles with `require_role(plan, org, subject, role)`; `Billing` does
+replica. A membership read that was in flight when the event arrived is discarded, not
+cached.
+
+The organization's grant sits in the shared `EntitlementCache`, so one replica gets
+`organization.updated` for all of them. The handler calls
+`EntitlementCache::require_revision` with the event's revision. An older row becomes an
+expired one that keeps this revision. A summary that left the hub before the change and
+arrives after the event is not stored, and the request that waited for it asks the hub once more.
+If the hub still answers an older revision, the request fails with `entitlements_unavailable`.
+A custom `EntitlementCache` implements `require_revision` in one atomic step. Do not
+implement it as `forget`, because without the revision the late answer is stored again.
+
+Check roles with `require_role(plan, org, subject, role)`; `Billing` does
 not satisfy `Member`. `StandaloneAccountPlan::new` takes an
 `OrganizationMembership` port. `NoOrganizationMembers` admits nobody.
 
@@ -107,6 +174,13 @@ The memory inbox is a test adapter and loses receipts on restart.
 | 409 | Event ID reused with changed body. Permanent rejection. |
 | 413, 415, 422 | Body too large, wrong content type, or invalid known event. Permanent rejection. |
 | 503 | Handler or storage unavailable. Retry. |
+
+A hub sends a product only the events that name this product in `product`, and the
+events without a `product`. `EntitlementEventHandler` answers `entitlements.changed`
+for another product with 422, which the hub counts as a permanent failure. So a hub
+that sends one account's plan changes to all of its products gets one failure per
+change from each of the others. It checks `seat.changed` the same way, so your
+`PlatformEventHandler` gets only the seat events of its own product.
 
 Unknown types are acknowledged and deduplicated without dispatch. Known payloads
 reject unknown fields, nulls, unsupported schemas and mismatched owners through
@@ -154,7 +228,9 @@ because the hub does not backfill notifications emitted while it was disabled.
 unexpired snapshot. On a miss or expiry, it pulls through the source, validates
 the subject, product, revision and deadline, stores the result and reads it back.
 Clones of the service share one in-flight pull per subject. Concurrent subjects
-do not block each other. A newer revision arriving during the pull wins.
+do not block each other. A newer revision arriving during the pull wins. When a free and a
+paid answer meet in the cache and nobody can tell which one is newer, the read asks the hub
+again. After the third answer it returns that one, and the next read asks again.
 `has_entitlement(subject, feature, now)` checks a feature key;
 `has_tier(subject, tier, now)` compares the tier exactly. Neither method infers a
 tier hierarchy. When the source reports `NoEntitlements`, the API caches a
@@ -170,52 +246,91 @@ returning an expired grant.
 The hub counts its revision per account and does not count these free answers, so a
 cached free snapshot can have a higher revision than the hub's next plan. The hub's
 answer therefore replaces it at any revision when the pull began after the snapshot
-was stored and nothing else was stored since. 
+was stored and nothing else was stored since.
+
 ### Implement `store_after` in your own cache
 
 `store_after` and `store_after_in_context` of `EntitlementCache` have defaults that call
-`store`, so a cache of your own still compiles. An account that buys after free answers
-then stays without its plan until the hub's revision passes the cached one. Reads answer
-503, and the receiver rejects `entitlements.changed`. Implement both methods when you
-implement the trait. A wrapper around another cache passes both calls on.
+`store`, so a cache of your own still compiles. Two things then go wrong. An account that
+buys after free answers stays without its plan until the hub's revision passes the cached
+one. Reads answer 503, and the receiver rejects `entitlements.changed`. And an account whose
+plan ended keeps it until the ticket expires, up to 7 days, when a paid answer that was
+under way arrives after the free one. Implement both methods when you implement the trait. A
+wrapper around another cache passes both calls and `stored` on.
 
-Both take `seen`, the row that `retained` returned before the pull, and the new `snapshot`.
-Call `seen` free when its tier is `free` and it has no features. Write the snapshot in one
-statement by these rules, in this order:
+Both take `seen`, the row that `stored` returned before the pull, and the new `snapshot`.
+`stored` returns the row with its `RowVersion`. Every write gives the row a new version, also a
+write that repeats the content, and so does an insert after a delete. Build one with
+`RowVersion::from_token`, for example from a counter or a random value in a column of your table.
+A version is only valid during one hub call, so don't keep it anywhere else.
+Call a row free when its tier is `free` and it has no features. Call the snapshot newer when
+its revision is higher, or equal with a later `valid_until`. The stored row is unchanged when
+it has the version of `seen`. Write in one statement by these rules, in this order:
 
-1. When `seen` is free and the stored row still equals it, write the snapshot at any revision.
-2. When `seen` is free and the snapshot is also free at the revision of `seen`, change nothing.
-3. Otherwise write a higher revision, or the same revision with a later `valid_until`. This
-   is the rule of `store`, and it covers a `seen` that is paid or `None`.
+1. When there is no stored row, insert the snapshot.
+2. When the stored row is unchanged and free, write the snapshot at any revision, also when it
+   equals the row.
+3. When the snapshot is newer, and the stored row is unchanged or both are free or both are
+   paid, write the snapshot.
+4. When the stored row is not unchanged, and it or the snapshot is free, write a contested
+   row: tier `free`, no features, the higher of the two revisions, no `grace_until`, and the
+   `valid_until` -1.
+5. Otherwise change nothing.
 
-`PostgresEntitlementCache` puts the rules in the condition of its upsert:
+A free answer has no revision of its own. When it meets a paid answer in a row that the pull
+has not seen, the cache cannot tell a plan that ended from one that was just bought. The
+contested row is expired, so the next read asks the hub, and rule 2 lets that answer in. The
+order comes from rule 2 alone: a pull that began with the stored row is newer than the row.
+No rule compares the clocks of two processes. `Entitlements` recognizes a contested row by its
+negative `valid_until`.
 
-```sql
+Don't compare the content of the row instead of a version. A free row can get the same content
+again after a paid answer, for example when the hub says "no entitlements" twice in one second.
+A pull that began with the first row would take the second one for it, and its held paid answer
+would replace the newer free one.
+
+`store` and `store_in_context` don't say what the caller saw. They write a newer snapshot and
+never leave a contested row.
+
+`PostgresEntitlementCache` puts the rules in its upsert. `unchanged`, `newer` and `replaces`
+stand for the conditions below it:
+
+```text
 INSERT INTO platform_entitlement_cache AS cached
   (subject, product_id, tier, features, revision, valid_until, grace_until)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (subject, product_id) DO UPDATE
-SET tier = EXCLUDED.tier, features = EXCLUDED.features, revision = EXCLUDED.revision,
-    valid_until = EXCLUDED.valid_until, grace_until = EXCLUDED.grace_until, updated_at = now()
-WHERE (cached.tier = 'free' AND cached.features = '[]'::jsonb
-       AND cached.revision = $8 AND cached.valid_until = $9
-       AND cached.grace_until IS NOT DISTINCT FROM $10)
-   OR (NOT $11
-       AND (cached.revision < EXCLUDED.revision
-            OR (cached.revision = EXCLUDED.revision
-                AND cached.valid_until < EXCLUDED.valid_until)))
+SET (tier, features, revision, valid_until, grace_until) = (
+      SELECT $3::text, $4::jsonb, $5::bigint, $6::bigint, $7::bigint WHERE replaces
+      UNION ALL
+      SELECT 'free', '[]'::jsonb, GREATEST(cached.revision, $5), $11::bigint, NULL
+      WHERE NOT replaces),
+    updated_at = now()
+WHERE replaces OR ($9 AND NOT unchanged AND (cached_free OR $10))
+
+cached_free: cached.tier = 'free' AND cached.features = '[]'::jsonb
+unchanged:   cached.xmin::text IS NOT DISTINCT FROM $8::text
+newer:       cached.revision < $5 OR (cached.revision = $5 AND cached.valid_until < $6)
+replaces:    (unchanged AND cached_free)
+             OR (newer AND (NOT $9 OR unchanged OR cached_free = $10))
 ```
 
-`$8`, `$9` and `$10` are `revision`, `valid_until` and `grace_until` of a free `seen`. Bind
-`NULL` to all three when `seen` is paid or `None`, so the first branch never matches. `$11`
-is true when rule 2 applies, else false. Don't read the row and compare in Rust, because
-another replica can write between the two steps. `store_after_in_context` runs the same
-statement on `context.postgres()`, so the row commits with the receipt, and calls
-`store_after` when the context has no connection.
+The version is `xmin`, the transaction that wrote the row, so the table needs no column for it.
+Reading `xmin` needs `SELECT` on the whole table. Grant the application login that, not single
+columns. `$8` is the version of `seen`, `NULL` when `seen` is `None`. `$9` is true for
+`store_after` and false for `store`. `$10` is true when the snapshot is free. `$11` is -1.
+Read the version outside the transaction that stores the answer, because two writes of one
+transaction have the same `xmin`. Don't read the row and compare in Rust, because another replica can
+write between the two steps. `store_after_in_context` runs the same statement on
+`context.postgres()`, so the row commits with the receipt, and calls `store_after` when the
+context has no connection.
 
 `check_entitlement_cache_conformance` in `baukit-test` (feature `platform-conformance`)
-runs both methods through a purchase after a free row with a higher revision, and through
-free and paid answers that arrive late:
+runs both methods through a purchase after a free row with a higher revision, through free
+and paid answers that arrive late, and through pairs of answers that began without a row. It also
+brings a row back to the same content while a pull is held. A cache that lets the revision
+decide between a free and a paid answer fails it, and so does one that compares the content of
+the row:
 
 ```rust,ignore
 let mut connection = pool.acquire().await?;
@@ -269,7 +384,7 @@ A request can act for a hub organization instead of the account's own plan. `req
 
 A request names its organization with the `X-Organization-Id` header (`ORGANIZATION_HEADER`), a UUID. `FeatureSubject` is an Axum extractor: a `PlanOrganization(id)` extension, which the authentication layer inserts for an organization-owned token, gives `Organization`; otherwise the header and `PlanSubject` give `Member`; without the header, `PlanSubject` gives `Account`. A worker builds `FeatureSubject::Organization(id)` itself. A member's own plan never applies to an organization request, and an organization's grant never applies to the account's own requests.
 
-Enable it with `HubAccountPlan::new(...)?.with_organizations(Arc::new(HubOrganizations::new(hub)))`, which needs `organizations:read`. The grant is the hub's `GET /platform/v1/organizations/{id}` summary: its `tier` and `features`, which the hub derives from the plan's `organizationProducts`, and no features while the organization is suspended. The kit stores it in the `EntitlementCache` under the subject `organization_cache_subject(id)` (`organization:<id>`) for `ORGANIZATION_CACHE_TTL_SECONDS` (60), so a lost grant applies within 60 seconds. Membership comes from paging `GET /platform/v1/accounts/{suiteSubject}/organizations`; the kit keeps a confirmed membership in memory for the same 60 seconds and never caches a refusal. `StandaloneAccountPlan` gives every organization the configured grant and leaves membership to the product's authentication. Without `with_organizations`, and in `AccountPlan` implementations that don't override the organization methods, every organization subject answers `organization_not_accessible`.
+Enable it with `HubAccountPlan::new(...)?.with_organizations(Arc::new(HubOrganizations::new(hub)))`, which needs `organizations:read`. The grant is the hub's `GET /platform/v1/organizations/{id}` summary: its `tier` and `features`, which the hub derives from the plan's `organizationProducts`, and no features while the organization is suspended. The kit stores it in the `EntitlementCache` under the subject `organization_cache_subject(id)` (`organization:<id>`) for `ORGANIZATION_CACHE_TTL_SECONDS` (60). The 60 seconds start when the answer arrives. Without an `organization.updated` event, a lost grant therefore applies after at most 60 seconds plus the time the hub call took. With `MembershipEvictionHandler` it applies on every replica once one of them has handled the event. Membership comes from paging `GET /platform/v1/accounts/{suiteSubject}/organizations`; the kit keeps a confirmed membership in memory for the same 60 seconds and never caches a refusal. `StandaloneAccountPlan` gives every organization the configured grant and leaves membership to the product's authentication. Without `with_organizations`, and in `AccountPlan` implementations that don't override the organization methods, every organization subject answers `organization_not_accessible`.
 
 `GET /me/entitlement` with `X-Organization-Id` returns the organization's plan to a member: `suiteSubject` is the member, `organization` is `{organizationId, name}`, and `plansUrl` and `billing` are null, because members never buy for the organization. The account body omits `organization`. `GET /me/credits` ignores the header.
 
@@ -431,7 +546,8 @@ for them.
 An unknown or invisible organization returns `OrganizationError::NotFound`. A
 summary for another organization or product is `HubError::InvalidResponse`.
 `organization.updated` carries only `organizationId` and `revision`, so read the
-summary for current values when it arrives.
+summary for current values when it arrives. `MembershipEvictionHandler` does this for
+the cached grant.
 
 `HubOrganizations::members(id, cursor)` reads one page of the members who can
 use the calling product. For a business product these are the seat holders. For

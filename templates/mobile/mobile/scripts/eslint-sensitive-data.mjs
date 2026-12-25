@@ -13,20 +13,9 @@ export const SECRET_FRAGMENTS = [
   'apikey',
   'privatekey',
 ];
-const LOG_METHODS = new Set([
-  'log',
-  'info',
-  'warn',
-  'error',
-  'debug',
-  'trace',
-  'capture',
-  'captureError',
-  'captureException',
-  'captureMessage',
-  'track',
-]);
-const LOG_OBJECT = /^(?:log|.*(?:logger|telemetry|analytics|posthog|sentry))$/iu;
+const LOG_METHODS = new Set(['log', 'info', 'warn', 'error', 'debug', 'trace', 'capture', 'track']);
+const ERROR_REPORT_METHODS = new Set(['captureError', 'captureException', 'captureMessage']);
+const LOG_OBJECT = /^(?:log|.*(?:logger|telemetry|analytics|posthog))$/iu;
 const ERROR_OBJECT = /^(?:e|err|.*error|cause)$/iu;
 const ASYNC_STORAGE_MODULE = '@react-native-async-storage/async-storage';
 const CREDENTIAL_FILE = /auth|credential|secret|session|sign-?in|token/iu;
@@ -135,7 +124,11 @@ function calleeParts(node) {
 }
 
 function isLogCall({ object, method }) {
-  return object === 'console' || (LOG_OBJECT.test(object) && LOG_METHODS.has(method));
+  return (
+    object === 'console' ||
+    ERROR_REPORT_METHODS.has(method) ||
+    (LOG_OBJECT.test(object) && LOG_METHODS.has(method))
+  );
 }
 
 const noSensitiveLog = {

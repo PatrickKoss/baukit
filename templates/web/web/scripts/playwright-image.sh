@@ -3,7 +3,7 @@
 # browsers' system libraries are the same on every machine. The container has no network.
 set -eu
 
-image=mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+image=mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 
 # A WebKit worker took up to 203 processes and threads on 16 CPUs and more on more CPUs. The limit
 # only stops a runaway, so each worker gets more than twice that.
@@ -94,7 +94,7 @@ if [ -n "$report" ]; then
 fi
 # Runs in the container, because its pids.events is gone once it ends. The watcher reports while
 # Playwright still runs, since a run at the limit can hang, and it starts no process of its own
-# after the browsers. TINI_KILL_PROCESS_GROUP sends a signal to Playwright too, and the trap keeps
+# after the browsers. The line comes again at the end, below Playwright's list of timeouts. TINI_KILL_PROCESS_GROUP sends a signal to Playwright too, and the trap keeps
 # the shell alive for Playwright's status.
 run_playwright=$(
   cat <<'CONTAINER'
@@ -126,7 +126,8 @@ node node_modules/@playwright/test/cli.js "$@"
 status=$?
 if [ -n "${watcher:-}" ]; then
   kill "$watcher" 2>/dev/null
-  wait "$watcher" 2>/dev/null || report_refusals
+  wait "$watcher" 2>/dev/null
+  report_refusals
 fi
 exit "$status"
 CONTAINER

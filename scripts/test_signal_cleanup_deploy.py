@@ -73,7 +73,7 @@ registry_mirrors_k3s_config() { :; }
 registry_mirrors_cluster_args() { :; }
 k3d_create_local_cluster() { k3d cluster create; }
 free_subnet() { echo 10.0.0.0/24; }
-free_port() { echo 1; }
+free_ports() { echo 1 2 3; }
 prepare_snapshot() { waited-for || true; }
 build_echo_images() { waited-for || true; }
 sample_stats() { exec waited-for; }
@@ -87,7 +87,7 @@ main --suite smoke
 
 def platform_validate(sandbox: Sandbox) -> list[str]:
     sandbox.copy("deploy/platform/validate.sh")
-    deploy_tools(sandbox, "kustomize", "kubeconform", "helm", "flux", "kyverno")
+    deploy_tools(sandbox, "kustomize", "kubeconform", "helm", "flux", "kyverno", "pyyaml")
     return ["bash", "deploy/platform/validate.sh"]
 
 

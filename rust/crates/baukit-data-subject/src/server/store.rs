@@ -29,6 +29,8 @@ use crate::{
     OperationStatus,
 };
 
+const EXECUTION_LOCK_NAMESPACE: &str = "baukit-data-subject:execution:";
+
 /// PostgreSQL operation storage. Products apply the published migration first.
 ///
 /// `D` and `X` are the deleter and export product of its [`DataSubjectConfig`].
@@ -336,13 +338,15 @@ pub fn purges(pool: &PgPool) -> Purges {
         })
 }
 
-/// Takes the job locks before the operation locks, like execution does.
+/// Locks the operations before their jobs. An execution, and a call that ends a job, lock the job first,
+/// but then only a pending operation. The purge leaves those out, so neither side waits for the other in a
+/// circle.
 async fn purge_operations(
     connection: &mut PgConnection,
     now: Timestamp,
     batch_size: u32,
 ) -> Result<u64, sqlx::Error> {
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM data_subject_operations WHERE purge_after < $1 AND status <> 'pending' ORDER BY purge_after, id LIMIT $2")
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM data_subject_operations WHERE purge_after < $1 AND status <> 'pending' ORDER BY purge_after, id LIMIT $2 FOR UPDATE SKIP LOCKED")
         .bind(now.to_sqlx()).bind(i64::from(batch_size)).fetch_all(&mut *connection).await?;
     let locked_jobs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM job_outbox WHERE job_type = ANY($1) AND idempotency_key = ANY($2) ORDER BY id FOR UPDATE")
         .bind(vec![ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE]).bind(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
@@ -372,11 +376,17 @@ async fn purge_export_parts(
     Ok(deleted)
 }
 
+/// Reads the operation once no other attempt works on it. The advisory lock lasts until the
+/// transaction ends. The row stays unlocked, so a call that ends the job does not wait for the attempt.
 pub(super) async fn load_for_execution(
     connection: &mut PgConnection,
     id: Uuid,
 ) -> Result<Option<OperationResource>, DataSubjectError> {
-    sqlx::query("SELECT id, kind, status, subject_reference, created_at, completed_at, categories, restrictions, parts, receipt, error_code FROM data_subject_operations WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{EXECUTION_LOCK_NAMESPACE}{id}"))
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("SELECT id, kind, status, subject_reference, created_at, completed_at, categories, restrictions, parts, receipt, error_code FROM data_subject_operations WHERE id = $1")
         .bind(id).fetch_optional(connection).await?.map(|row| resource(&row)).transpose()
 }
 

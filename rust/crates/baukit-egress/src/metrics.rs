@@ -15,6 +15,9 @@ pub const EGRESS_REQUEST_DURATION_SECONDS: &str = "egress_request_duration_secon
 pub const EGRESS_CIRCUIT_STATE: &str = "egress_circuit_state";
 /// Counter of breaker transitions by `destination` and `to`.
 pub const EGRESS_CIRCUIT_TRANSITIONS_TOTAL: &str = "egress_circuit_transitions_total";
+/// Gauge, always 1, of the hosts each client's options name, by `destination` and
+/// `server_address`.
+pub const EGRESS_DESTINATION_INFO: &str = "egress_destination_info";
 
 const NO_STATUS: &str = "none";
 pub(crate) const SUCCESS: &str = "success";
@@ -35,6 +38,17 @@ pub(crate) fn register_request_families(destination: &Destination) {
     );
     metrics::counter!(EGRESS_REQUESTS_TOTAL, "destination" => destination.as_label()).increment(0);
     let _registered = metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.as_label());
+}
+
+/// Lists one configured host, or the fixed word that stands for the others.
+pub(crate) fn record_destination_info(destination: &Destination, server_address: &MetricLabel) {
+    metrics::describe_gauge!(EGRESS_DESTINATION_INFO, "Configured outbound hosts");
+    metrics::gauge!(
+        EGRESS_DESTINATION_INFO,
+        "destination" => destination.as_label(),
+        "server_address" => server_address.as_label()
+    )
+    .set(1.0);
 }
 
 /// Counts one call. A connected tunnel succeeds without a status.

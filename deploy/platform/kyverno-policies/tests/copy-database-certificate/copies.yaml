@@ -29,3 +29,10 @@ metadata:
   name: platform-db-stray-direct
   namespace: news
 type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-db-web-migrate-direct
+  namespace: shop
+type: Opaque

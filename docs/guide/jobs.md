@@ -48,7 +48,7 @@ PostgresJobStore::new(self.pool.clone())
     .enqueue_in_transaction(
         &mut transaction,
         NewJob::new(ITEM_CREATED_JOB_TYPE, payload, 3)
-            .idempotency_key(format!("item-created:{}", created.id)),
+            .idempotency_key(created_job_key(owner, created.id)),
     )
     .await
     .map_err(RepositoryError::unavailable)?;
@@ -56,7 +56,10 @@ PostgresJobStore::new(self.pool.clone())
 
 `NewJob::new` takes the job type, a JSON payload and the attempt budget. The idempotency key
 deduplicates across every status for as long as the row exists, so a retried request does not
-enqueue twice.
+enqueue twice. The key is unique for its job type over all owners. When a client can pick the ID, put
+the owner in the key too, or the second account that sends the same ID gets no job. A finished job
+stays after an account is erased, so `created_job_key` hashes the owner and the ID with
+`Uuid::new_v5` and stores neither the subject nor the owner ID.
 
 Two other modes deduplicate against a narrower set:
 
@@ -126,13 +129,13 @@ impl JobHandler for DemoJobHandler {
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
         if job.job_type != ITEM_CREATED_JOB_TYPE {
-            return Err(JobError::permanent("unsupported demo job type"));
+            return Err(JobError::permanent("unsupported_job_type"));
         }
         if cancellation.is_cancelled() {
-            return Err(JobError::retryable("demo job was cancelled"));
+            return Err(JobError::retryable("job_cancelled"));
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-            .map_err(|_| JobError::permanent("invalid item-created payload"))?;
+            .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
         tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
@@ -154,8 +157,46 @@ The error you return decides what happens next:
   attempt. For outbound calls, `egress_job_error` picks the deferral for you, see
   [outbound HTTP](outbound-and-limits.md#handle-failures-and-retries).
 
+Pass a code as the message, such as `provider_unavailable`. The runner logs it:
+
+| Outcome | Level | Message |
+|---|---|---|
+| The job fails for good | WARN | `job failed` |
+| The job gets another attempt | INFO | `job attempt failed, the job runs again` |
+
+Both lines have `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and `error_code`, and a retry has
+`retry_in_ms`. The runner writes the line after the store recorded the outcome. Success, cancellation, a
+free deferral and a release at shutdown write none.
+
+`error_code` is the message only when it is lower-case snake case, starts with a letter and has at most
+48 characters. For any other text it is `unclassified`, and the text is only in `last_error`. A text such
+as `error.to_string()` can repeat a name or an address from the payload. Build a code from fixed words,
+never from a value of a person.
+
+The runner has codes of its own:
+
+| Code | Cause |
+|---|---|
+| `job_timed_out` | The attempt took longer than `WorkerConfig::job_timeout`. |
+| `panicked` | The handler panicked. |
+| `lease_expired` | The worker of the last attempt died or lost the database. The next claim writes the line, with this code also when `last_error` holds another text. |
+| `deferral_limit_reached` | The job used up its free deferrals, and this one cost an attempt. |
+| `deferral_out_of_range` | The delay of a deferral ends past the last timestamp. |
+
+A lease that expires while attempts are left writes no `job failed` line. The next claim runs the job again.
+
+A database trigger can fail a job that is being cancelled. When the cancellation ran in a transaction of
+the caller, as with `request_cancellation_by_key_in_transaction`, no line appears, because the store does
+not see the commit.
+
 `max_attempts` still caps retries. A job that runs out ends with `failure_reason` set to
 `attempts_exhausted`.
+
+A panic in the handler counts as a retryable failure with `last_error = 'panicked'`. The worker and its
+other jobs keep running. The runner logs `job handler panicked` without the panic text, which can hold
+user data. The panic hook of the process still prints that text to stderr. Handler state that a panic can
+break, such as a `std::sync::Mutex`, stays broken for the next jobs. Return an error built with
+`JobError::stopping_worker` when the handler finds it broken, so the worker drains and the process can restart.
 
 If a test binary fails to compile with `queries overflow the depth limit`, the handler's future nests too
 deeply inside the runner's. `cargo clippy` does not report it. Box the inner call, so the compiler
@@ -182,8 +223,22 @@ completion together:
    lease is gone. Return `JobError::retryable` in that case.
 3. Commit, call `cancellation.mark_completed_in_transaction()`, then return `Ok(())`.
 
-`check_lease_held_in_transaction` checks the same condition without completing. Call it before
-an intermediate write in a long job.
+Two methods check the same condition without completing the job:
+
+- `check_lease_held_without_lock` fits the transaction above, also when it takes longer than one
+  lease. The runner renews the lease meanwhile, and step 2 decides whether the result is written.
+- `check_lease_held_in_transaction` locks the job's row until the transaction ends. Use it when a
+  result commits before the job completes. No other worker can claim the job before that commit. The
+  lock also holds up the renewal, so end the transaction well within one lease. The runner drops a
+  handler whose lease ends, and its open transaction rolls back.
+
+If the result commits in one transaction and the job completes in a later one, the job can run
+again although its result exists. That happens when the lease expires or the process dies between
+the two. The later completion then returns `false`. Look for an existing result at the start of the handler,
+or give the result a unique key. To rule the case out, move the completion into the result's
+transaction as in the steps above. The
+[crate README](../../rust/crates/baukit-jobs/README.md#lease-checks-before-intermediate-writes)
+has the code.
 
 ## Run the worker process
 
@@ -194,8 +249,14 @@ The generated `worker.rs` builds a `WorkerRunner` from a `PostgresJobStore`, the
 the runner stops claiming and cancels running attempts. It waits until `release_reserve` (5 s)
 before the drain deadline, then puts the unfinished ones back to pending without spending their
 attempt. A store error does not stop the runner. It backs off up to 30 s and reports through
-`WorkerRunner::store_health()`, which the generated readiness check reads. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
+`WorkerRunner::store_health()`, which the generated readiness check reads. A panicking handler does not
+stop it either. A panic while claiming does, and the supervisor then ends the process. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
 query with `LIMIT 0` and so catches a missing or incompatible table.
+
+Every store operation ends after 35 s without an answer, a cleanup batch after 5 minutes, so a dropped connection does
+not stop the runner. An enqueue that ends this way can have stored its job. Set an idempotency key and repeat the call. A
+loop of your own needs such a limit too. The [baukit-runtime README](../../rust/crates/baukit-runtime/README.md#limits-for-database-waits)
+has the helper and the limits of all background work.
 
 The generated product reads these settings from the `worker` section of its config. The defaults
 and checks live in `ProductConfig` in `backend/crates/<app>-bin/src/lib.rs`:
@@ -209,7 +270,7 @@ and checks live in `ProductConfig` in `backend/crates/<app>-bin/src/lib.rs`:
 
 Keep `worker.concurrency` below `database.max_connections` of the worker. A handler can hold a
 connection for its whole run, and the runner needs one to renew the leases. Without it every lease
-expires, and the jobs run again. An enqueue listener on the same pool takes one more. On a shared
+expires, and the jobs run again. An enqueue listener opens one more connection outside the pool. On a shared
 cluster the chart gives a worker with a direct connection a pool of 5.
 
 Set them with environment variables, for example `MY_PRODUCT__WORKER__CONCURRENCY=10`. The
@@ -239,7 +300,9 @@ with the body `{"jobType": "<type>", "ids": ["<uuid>"]}` and the header
 unset and allows 10 calls per 60 s per IP. Mount it with
 `baukit_ops::jobs_admin::requeue_failed_jobs_router` on the operations router only, never the
 public one. A requeued `identity.account.delete` job needs the baukit-erasure migration 0004, see
-[Identity deletion jobs](#identity-deletion-jobs).
+[Identity deletion jobs](#identity-deletion-jobs). A job whose dedupe key a pending or running job
+holds stays failed and is missing from the result, also when that job arrives during the call. Calls
+for one job type run one after the other.
 
 ### Split job types across deployments
 
@@ -277,7 +340,8 @@ cancelled. Running jobs get a cancellation request, which the runner sees throug
 `JobCancellation`. Such a job does not run again: a retryable error, a timeout or a deferral ends it as
 cancelled, also on its last attempt. A permanent error ends it as `failed`, so its error text stays
 visible. Cancelling an identity deletion job ends it as `failed`, see
-[identity deletion jobs](#identity-deletion-jobs).
+[identity deletion jobs](#identity-deletion-jobs). Cancelling a data subject job fails its export or
+erasure with `data_subject_operation_failed`, and the person has to ask again.
 
 ## Clean up terminal jobs
 
@@ -426,6 +490,7 @@ A queue-age alert with no failures often means a job type that no deployed handl
 
 ## Reference
 
+- [Lease tables](lease-tables.md), for work that needs its own table
 - [baukit-jobs README](../../rust/crates/baukit-jobs/README.md)
 - [baukit-runtime README](../../rust/crates/baukit-runtime/README.md)
 - [baukit-config README](../../rust/crates/baukit-config/README.md)
@@ -463,7 +528,7 @@ and `BAUKIT_TRACE_WORKER_2_ID`), and mounts `BAUKIT_TRACE_HOST_DIR` (default `./
 forwarding, because busybox `nc` needs `-e` for it, which starts a program per connection and which Falco
 reports as remote code execution. A JobLease event that changed a row goes into the
 `baukit_trace_events` table in the same transaction as the change, so a process killed after a commit
-still leaves its line. The table exists only in trace builds, which create it on first use; no migration
+still leaves its line. The table exists only in trace builds, whose `migrate` binary creates it; no migration
 adds it. `trace-export` writes it to `database.ndjson` in the trace directory, and the files hold only
 the events that changed no row. A web product with auth runs the same check after its Playwright stack
 specs: `E2E_TRACE_DIR` turns on the global teardown that runs `trace-export` and then
@@ -559,11 +624,12 @@ The exit status names the result, and the last line repeats it as `result=`:
 | 4 | collect rejected a trace | collect rejected any trace but the expected one |
 | 5 | not used | the scenario passed and collect accepted every trace |
 
-Each revert has one event its model rejects first:
+Each revert has the event its model rejects first. In `f05` the resumed process either renews its lost
+lease or completes the job first, whichever is due:
 
 | Revert | Model | Event |
 |---|---|---|
-| `joblease-attempt` | JobLease | `Complete` |
+| `joblease-attempt` | JobLease | `Extend` or `Complete` |
 | `bff-inline-refresh` | BffSessionFamily | `BackOff` |
 | `erasure-any-not-found` | ErasureSaga | `Inline` |
 | `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |

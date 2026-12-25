@@ -41,6 +41,32 @@ describe('installWebErrorHandlers', () => {
     ]);
   });
 
+  it.each([
+    {
+      fails: 'throws',
+      captureError: () => {
+        throw new Error('no storage');
+      },
+    },
+    { fails: 'rejects', captureError: () => Promise.reject(new Error('no storage')) },
+  ])('raises no new error when the client $fails', async ({ captureError }) => {
+    const listeners = new Map<string, (event: unknown) => unknown>();
+    const target = {
+      addEventListener: (type: string, listener: (event: unknown) => unknown) => {
+        listeners.set(type, listener);
+      },
+      removeEventListener: () => undefined,
+    };
+    installWebErrorHandlers({ captureError }, target);
+
+    for (const listener of listeners.values()) {
+      expect(() => listener({ error: new Error('bad'), reason: new Error('bad') })).not.toThrow();
+    }
+    await settle();
+
+    expect([...listeners.keys()]).toEqual(['error', 'unhandledrejection']);
+  });
+
   it('stops reporting after uninstall', async () => {
     const { recording, target, uninstall } = setup();
 

@@ -18,8 +18,15 @@ cd "$repo_root"
 . scripts/nextest-postgres.sh
 # shellcheck source=scripts/fixture-branches.sh
 . scripts/fixture-branches.sh
+# shellcheck source=deploy/lib/tools.sh
+. deploy/lib/tools.sh
+with_pyyaml() (
+    baukit_use_tools "$repo_root" pyyaml
+    "$@"
+)
 fixture_parent="$repo_root/.generated-fixture/flavors"
-PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+# shellcheck source=scripts/playwright-browsers.sh
+. scripts/playwright-browsers.sh
 case "$PLAYWRIGHT_BROWSERS_PATH" in
     /*) ;;
     *) PLAYWRIGHT_BROWSERS_PATH="$repo_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
@@ -379,11 +386,11 @@ backend_checks() {
     fi
     helm lint --strict deploy/chart/baukit-app -f "$fixture/deploy/values.yaml"
     helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" >/dev/null
-    python3 scripts/check-gitops-fixture.py "$fixture"
+    with_pyyaml python3 scripts/check-gitops-fixture.py "$fixture"
     (cd "$fixture" && "$repo_root/cli/target/debug/baukit" check architecture)
-    python3 scripts/check-deploy-values.py "$fixture" deploy/chart/baukit-app
+    with_pyyaml python3 scripts/check-deploy-values.py "$fixture" deploy/chart/baukit-app
     fixture_cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
-    python3 scripts/check-deploy-config.py "$fixture" deploy/chart/baukit-app "$fixture/backend/target/debug"
+    with_pyyaml python3 scripts/check-deploy-config.py "$fixture" deploy/chart/baukit-app "$fixture/backend/target/debug"
     python3 "$fixture/scripts/gitops-pins.test.py"
     python3 "$fixture/scripts/release-dry-run.test.py"
     python3 "$fixture/scripts/backend-image-inputs.test.py"
@@ -481,6 +488,12 @@ mobile_checks() {
         corepack pnpm --dir "$fixture/mobile" run build:sw
         corepack pnpm --dir "$fixture/mobile" run build:sw:check
         corepack pnpm --dir "$fixture/mobile" run csp
+    fi
+    if [[ "$flavor" == mobile-pwa-auth ]]; then
+        ensure_playwright_browsers
+        local issuer
+        issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")
+        scripts/with-loopback-network.sh node scripts/mobile-pwa-local-data.mjs "$fixture/mobile/dist" "$issuer"
     fi
 }
 
@@ -631,6 +644,7 @@ for flavor in "${flavors[@]}"; do
     if "$backend" && [[ "$backend_tests_mode" != skip || ( "$flavor" == auth && "$skip_image" != 1 ) ]]; then
         ensure_shared_postgres
     fi
+    if "$backend"; then scripts/install-deploy-tools.sh --only pyyaml; fi
     if "$backend"; then start_fixture_branch backend backend_checks "$fixture_parent/$flavor"; fi
     if "$web"; then start_fixture_branch web web_checks "$fixture_parent/$flavor"; fi
     if "$mobile"; then start_fixture_branch mobile mobile_checks "$fixture_parent/$flavor"; fi

@@ -183,6 +183,9 @@ settings:
 
 catalogs:
   default:
+    abort-controller:
+      specifier: 3.0.0
+      version: 3.0.0
     fast-check:
       specifier: ^4.11.0
       version: 4.11.0
@@ -304,6 +307,9 @@ importers:
       '@baukit/analytics-core':
         specifier: workspace:*
         version: link:../analytics-core
+      jsdom:
+        specifier: 30.1.1
+        version: 30.1.1(@noble/hashes@1.8.0)
       posthog-js:
         specifier: 1.435.8
         version: 1.435.8(@types/react@19.3.0)(react@19.3.0)
@@ -329,6 +335,9 @@ importers:
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
+      abort-controller:
+        specifier: 'catalog:'
+        version: 3.0.0
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
@@ -378,6 +387,12 @@ importers:
         specifier: ^0.51.4
         version: link:../type-guards
     devDependencies:
+      '@baukit/auth-web':
+        specifier: ^0.51.4
+        version: link:../auth-web
+      '@baukit/data-contracts':
+        specifier: ^0.51.4
+        version: link:../data-contracts
       '@baukit/purchases-core':
         specifier: ^0.51.4
         version: link:../purchases-core
@@ -431,8 +446,8 @@ importers:
         version: link:../type-guards
     devDependencies:
       '@playwright/test':
-        specifier: 1.66.0
-        version: 1.66.0
+        specifier: 1.66.1
+        version: 1.66.1
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
@@ -474,8 +489,8 @@ importers:
         specifier: 26.6.4
         version: 26.6.4
       playwright:
-        specifier: 1.66.0
-        version: 1.66.0
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -504,6 +519,9 @@ importers:
       '@types/react':
         specifier: 19.3.0
         version: 19.3.0
+      abort-controller:
+        specifier: 'catalog:'
+        version: 3.0.0
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
@@ -530,7 +548,7 @@ importers:
         version: link:../data-contracts
       '@vitest/browser-playwright':
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/ui@5.0.5)(playwright@1.66.0)(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
+        version: 5.0.5(@types/node@24.19.1)(@vitest/ui@5.0.5)(playwright@1.66.1)(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       dexie:
         specifier: 4.4.6
         version: 4.4.6
@@ -538,8 +556,8 @@ importers:
         specifier: 6.2.5
         version: 6.2.5
       playwright:
-        specifier: 1.66.0
-        version: 1.66.0
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -663,6 +681,9 @@ importers:
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.0)
+      abort-controller:
+        specifier: 'catalog:'
+        version: 3.0.0
       jsdom:
         specifier: 30.1.1
         version: 30.1.1(@noble/hashes@1.8.0)
@@ -680,6 +701,10 @@ importers:
         version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
 
   packages/integrations-client:
+    dependencies:
+      '@baukit/async':
+        specifier: ^0.51.4
+        version: link:../async
     devDependencies:
       typescript:
         specifier: 6.0.3
@@ -743,7 +768,7 @@ importers:
         version: 19.3.0(@types/react@19.3.0)
       '@vitest/browser-playwright':
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/ui@5.0.5)(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
+        version: 5.0.5(@types/node@26.6.4)(@vitest/ui@5.0.5)(playwright@1.66.1)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       axe-core:
         specifier: 4.13.0
         version: 4.13.0
@@ -769,8 +794,8 @@ importers:
         specifier: 30.1.1
         version: 30.1.1(@noble/hashes@1.8.0)
       playwright:
-        specifier: 1.66.0
-        version: 1.66.0
+        specifier: 1.66.1
+        version: 1.66.1
       react:
         specifier: 19.3.0
         version: 19.3.0
@@ -843,6 +868,9 @@ importers:
       '@baukit/type-guards':
         specifier: ^0.51.4
         version: link:../type-guards
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -901,6 +929,9 @@ importers:
 
   packages/pwa-web:
     devDependencies:
+      '@types/node':
+        specifier: 26.6.4
+        version: 26.6.4
       rolldown:
         specifier: 1.2.12
         version: 1.2.12
@@ -909,7 +940,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
 
   packages/suite-client:
     dependencies:
@@ -923,6 +954,9 @@ importers:
         specifier: 1.9.7
         version: 1.9.7
     devDependencies:
+      '@baukit/api-runtime':
+        specifier: workspace:*
+        version: link:../api-runtime
       '@baukit/auth-native':
         specifier: workspace:*
         version: link:../auth-native
@@ -981,6 +1015,9 @@ importers:
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
+      abort-controller:
+        specifier: 'catalog:'
+        version: 3.0.0
       dexie:
         specifier: 4.4.6
         version: 4.4.6
@@ -2589,8 +2626,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@playwright/test@1.66.0':
-    resolution: {integrity: sha512-P+EWb/ZNUIcVi5ohPAEZaNk1udV7Q+aW+AuQ4P2QKKOrU90AGjBL4TV0zZKNTON7KkEX6i7OQJisgwIqfozbAw==}
+  '@playwright/test@1.66.1':
+    resolution: {integrity: sha512-JDVkFvGJAOGyod8pCw6ts/Xz/IWaL0zo9VFLMRwZhrHocq2jEohmLJo1urZBTISHj2OGodaJX9y+O5Jpi85TgA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -6252,13 +6289,13 @@ packages:
     resolution: {integrity: sha512-HRDzbaKjC+AOWVXxAU/x54COGeIv9eb+6CkDSQoNTt4XyWoIJvuPsXizxu/Fr23EiekbtZwmh1IcIG/l/a10GQ==}
     engines: {node: '>=8'}
 
-  playwright-core@1.66.0:
-    resolution: {integrity: sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==}
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.66.0:
-    resolution: {integrity: sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==}
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -9594,9 +9631,9 @@ snapshots:
   '@oxc-resolver/binding-win32-x64-msvc@11.24.2':
     optional: true
 
-  '@playwright/test@1.66.0':
+  '@playwright/test@1.66.1':
     dependencies:
-      playwright: 1.66.0
+      playwright: 1.66.1
 
   '@pnpm/deps.graph-sequencer@1100.0.1': {}
 
@@ -10471,11 +10508,11 @@ snapshots:
 
   '@ungap/structured-clone@1.4.0': {}
 
-  '@vitest/browser-playwright@5.0.5(@types/node@24.19.1)(@vitest/ui@5.0.5)(playwright@1.66.0)(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)':
+  '@vitest/browser-playwright@5.0.5(@types/node@24.19.1)(@vitest/ui@5.0.5)(playwright@1.66.1)(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)':
     dependencies:
       '@vitest/browser': 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       '@vitest/mocker': 5.0.5(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
-      playwright: 1.66.0
+      playwright: 1.66.1
       tinyrainbow: 3.2.0
       vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
     transitivePeerDependencies:
@@ -10486,11 +10523,11 @@ snapshots:
       - utf-8-validate
       - vite
 
-  '@vitest/browser-playwright@5.0.5(@types/node@26.6.4)(@vitest/ui@5.0.5)(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)':
+  '@vitest/browser-playwright@5.0.5(@types/node@26.6.4)(@vitest/ui@5.0.5)(playwright@1.66.1)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)':
     dependencies:
       '@vitest/browser': 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       '@vitest/mocker': 5.0.5(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
-      playwright: 1.66.0
+      playwright: 1.66.1
       tinyrainbow: 3.2.0
       vitest: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
     transitivePeerDependencies:
@@ -14628,11 +14665,11 @@ snapshots:
     dependencies:
       find-up: 4.1.0
 
-  playwright-core@1.66.0: {}
+  playwright-core@1.66.1: {}
 
-  playwright@1.66.0:
+  playwright@1.66.1:
     dependencies:
-      playwright-core: 1.66.0
+      playwright-core: 1.66.1
 
   plist@5.2.2:
     dependencies:
@@ -15750,7 +15787,7 @@ snapshots:
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 24.19.1
-      '@vitest/browser-playwright': 5.0.5(@types/node@24.19.1)(@vitest/ui@5.0.5)(playwright@1.66.0)(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
+      '@vitest/browser-playwright': 5.0.5(@types/node@24.19.1)(@vitest/ui@5.0.5)(playwright@1.66.1)(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       '@vitest/ui': 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(vite@8.4.4(@types/node@24.19.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       jsdom: 30.1.1(@noble/hashes@1.8.0)
     transitivePeerDependencies:
@@ -15774,7 +15811,7 @@ snapshots:
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 26.6.4
-      '@vitest/browser-playwright': 5.0.5(@types/node@26.6.4)(@vitest/ui@5.0.5)(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
+      '@vitest/browser-playwright': 5.0.5(@types/node@26.6.4)(@vitest/ui@5.0.5)(playwright@1.66.1)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       '@vitest/ui': 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       jsdom: 30.1.1(@noble/hashes@1.8.0)
     transitivePeerDependencies:

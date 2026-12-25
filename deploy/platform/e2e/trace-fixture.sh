@@ -21,9 +21,10 @@
 # migrate images with BAUKIT_TRACE_VALIDATION=1. import loads them into the k3d cluster and removes
 # them from Docker. database creates a CNPG cluster, with one instance unless INSTANCES says otherwise and each on its own node, that admits pods labelled
 # baukit.dev/e2e-database=NAME. install deploys the product with the baukit-app chart against that
-# cluster, with a PVC at BAUKIT_TRACE_DIR, and starts the workload Job (trace_workload.py). traffic
-# waits for ROUNDS more finished workload rounds. evict sends the API and worker pods through the
-# Eviction API, as a drain does, and waits for their replacements. mark records the last workload
+# cluster, with a PVC at BAUKIT_TRACE_DIR, and starts the workload Job (trace_workload.py). The
+# migrate Job logs in as the owner of the tables, and every other process as trace_fixture_app, whose
+# rights come from the product's own migrations. traffic waits for ROUNDS more finished rounds. evict
+# sends the API and worker pods through the Eviction API, as a drain does, and waits for their replacements. mark records the last workload
 # round before an outage, and outage-seen fails unless a later round failed, so the traffic met the
 # outage. collect stops the workload and the product, exports the trace lines PostgreSQL committed,
 # copies the trace files out of the PVC into OUT, runs `baukit models trace --collect` and fails
@@ -39,6 +40,8 @@ e2e_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$e2e_dir/../../.." && pwd)
 chart=$repo_root/deploy/chart/baukit-app
 product=trace-fixture
+app_role=trace_fixture_app
+app_password=app
 image_repository=localhost/baukit-e2e/trace-fixture
 image_tag=local
 workload_image=python:3.15.3-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
@@ -53,7 +56,7 @@ database_timeout=8m
 mark_dir=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/traces
 
 usage() {
-  sed -n '5,34p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,36p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -93,6 +96,24 @@ validate_db_name() {
   }
 }
 
+owner_url() { kubectl -n "$1" get secret "$2-app" -o jsonpath='{.data.uri}' | base64 -d; }
+
+# Usage: database_url DB_NAME [USER PASSWORD] < URL. The URL with another database, and with another login when given.
+database_url() {
+  python3 -c '
+import sys, urllib.parse
+url = urllib.parse.urlsplit(sys.stdin.read().strip())
+name, *login = sys.argv[1:]
+netloc = ":".join(login) + "@" + url.netloc.rpartition("@")[2] if login else url.netloc
+print(urllib.parse.urlunsplit(url._replace(netloc=netloc, path="/" + name)))
+' "$@"
+}
+
+url_secret() {
+  kubectl -n "$1" create secret generic "$2" --from-literal="$3=$4" \
+    --dry-run=client -o yaml | kubectl -n "$1" apply -f - >/dev/null
+}
+
 shared_database() {
   local namespace=$1 cluster=$2 db_name=$3 secret_name=${4:-$3-db-url}
   validate_db_name "$db_name"
@@ -111,16 +132,11 @@ shared_database() {
     psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$db_name\";" >/dev/null
   kubectl -n "$namespace" exec "$pod" -c postgres -- \
     psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$db_name\" OWNER app;" >/dev/null
-  local base_uri db_uri
-  base_uri=$(kubectl -n "$namespace" get secret "$cluster-app" -o jsonpath='{.data.uri}' | base64 -d)
-  db_uri=$(python3 -c '
-import sys, urllib.parse
-u = urllib.parse.urlsplit(sys.argv[1])
-print(urllib.parse.urlunsplit((u.scheme, u.netloc, "/" + sys.argv[2], u.query, u.fragment)))
-' "$base_uri" "$db_name")
-  kubectl -n "$namespace" create secret generic "$secret_name" \
-    --from-literal="TRACE_FIXTURE__DATABASE__URL=$db_uri" \
-    --dry-run=client -o yaml | kubectl -n "$namespace" apply -f - >/dev/null
+  local owner_uri
+  owner_uri=$(owner_url "$namespace" "$cluster" | database_url "$db_name")
+  url_secret "$namespace" "$secret_name-migrate" TRACE_FIXTURE__DATABASE__URL "$owner_uri"
+  url_secret "$namespace" "$secret_name" TRACE_FIXTURE__DATABASE__URL \
+    "$(database_url "$db_name" "$app_role" "$app_password" <<<"$owner_uri")"
 }
 
 database() {
@@ -151,6 +167,8 @@ spec:
     initdb:
       database: app
       owner: app
+      postInitSQL:
+        - CREATE ROLE $app_role LOGIN PASSWORD '$app_password'
   ephemeralVolumesSizeLimit:
     shm: 64Mi
     temporaryData: 256Mi
@@ -208,12 +226,18 @@ spec:
         - {protocol: TCP, port: 443}
 YAML
   kubectl -n "$namespace" wait cluster/"$name" --for=condition=Ready --timeout="$database_timeout"
+  url_secret "$namespace" "$name-login" uri \
+    "$(owner_url "$namespace" "$name" | database_url app "$app_role" "$app_password")"
 }
 
 # Chart values for RELEASE against the CNPG cluster DATABASE. The trace build refuses staging and
 # production, so the release runs as local.
 values() {
-  local release=$1 database=$2 db_name=${3:-}
+  local release=$1 database=$2 db_name=${3:-} login='[]' owner='[]'
+  if [[ -n $db_name ]]; then
+    login="[{name: $release-db-url}]"
+    owner="[{name: $release-db-url-migrate}]"
+  fi
   cat <<YAML
 fullnameOverride: $release
 product: $product
@@ -228,19 +252,13 @@ backing:
     mode: dedicated
     dedicated:
       clusterName: $database
+      urlSecretRef:
+        name: $database-login
 YAML
   fi
   cat <<YAML
 config:
   otlpEndpoint: $collector_endpoint
-YAML
-  if [[ -n $db_name ]]; then
-    cat <<YAML
-  existingSecretRefs:
-    - name: $release-db-url
-YAML
-  fi
-  cat <<YAML
   overrides:
     # The workload calls the API directly, without an ingress hop.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: 0
@@ -277,6 +295,7 @@ api:
     repository: $image_repository
     tag: $image_tag
     pullPolicy: IfNotPresent
+  existingSecretRefs: $login
   env:
     - {name: BAUKIT_TRACE_DIR, value: /traces}
   volumes:
@@ -300,6 +319,7 @@ worker:
     tag: $image_tag
     pullPolicy: IfNotPresent
   command: [/app/worker]
+  existingSecretRefs: $login
   env:
     - {name: BAUKIT_TRACE_DIR, value: /traces}
   volumes:
@@ -315,6 +335,7 @@ migration:
     tag: $image_tag
     pullPolicy: IfNotPresent
   command: [/app/migrate]
+  existingSecretRefs: $owner
 YAML
 }
 
@@ -635,10 +656,11 @@ uninstall() {
       kubectl -n "$namespace" exec "$pod" -c postgres -- \
         psql -U postgres -d postgres -c "DROP DATABASE IF EXISTS \"$db_name\";" >/dev/null 2>&1 || true
     fi
-    kubectl -n "$namespace" delete secret "$release-db-url" --ignore-not-found
+    kubectl -n "$namespace" delete secret "$release-db-url" "$release-db-url-migrate" --ignore-not-found
   else
     kubectl -n "$namespace" delete cluster "$database" --ignore-not-found --wait=true --timeout=4m
     kubectl -n "$namespace" delete networkpolicy "$database" --ignore-not-found
+    kubectl -n "$namespace" delete secret "$database-login" --ignore-not-found
   fi
 }
 

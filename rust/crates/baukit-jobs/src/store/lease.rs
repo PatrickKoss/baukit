@@ -3,10 +3,11 @@ use std::time::Duration;
 use baukit_trace::{always, reachable};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction, postgres::PgRow};
+use sqlx::{PgConnection, Postgres, Row as _, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 use super::PostgresJobStore;
+use super::failures::ended_job_columns;
 use super::trace::lease_state_columns;
 use super::validation::{status_name, validate_worker_id};
 use crate::{FailureDisposition, JobLease, JobStatus, ReleaseReason, StoreError};
@@ -32,28 +33,29 @@ pub(super) fn lease_deadline(now: Timestamp, lease_for: Duration) -> Result<Time
         .map_err(|_| StoreError::InvalidInput("lease deadline is out of range".to_owned()))
 }
 
+/// Returns the renewed row, or `None` when the lease no longer owns the job.
 pub(super) async fn heartbeat_on(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     key: LeaseKey<'_>,
     locked_until: Timestamp,
     now: Timestamp,
-) -> Result<bool, StoreError> {
-    sqlx::query(
-        "UPDATE job_outbox SET locked_until = $4 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $3 AND attempts = $5",
-    )
+) -> Result<Option<PgRow>, StoreError> {
+    sqlx::query(concat!(
+        "UPDATE job_outbox SET locked_until = $4 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $3 AND attempts = $5 RETURNING ",
+        lease_state_columns!()
+    ))
     .bind(key.job_id)
     .bind(key.worker_id)
     .bind(now.to_sqlx())
     .bind(locked_until.to_sqlx())
     .bind(key.attempt)
-    .execute(pool)
+    .fetch_optional(connection)
     .await
-    .map(|result| result.rows_affected() == 1)
     .map_err(StoreError::database)
 }
 
 pub(super) async fn release_on(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     key: LeaseKey<'_>,
     run_after: Timestamp,
     reason: ReleaseReason,
@@ -66,7 +68,7 @@ pub(super) async fn release_on(
          attempts = CASE WHEN $5 THEN attempts ELSE GREATEST(attempts - 1, 0) END, \
          deferrals = CASE WHEN $6 THEN deferrals + 1 ELSE deferrals END, \
          failure_reason = CASE WHEN $5 AND attempts >= max_attempts THEN 'attempts_exhausted' ELSE NULL END, \
-         last_error = CASE WHEN $5 AND attempts >= max_attempts THEN COALESCE(last_error, 'deferral consumed the final attempt') ELSE last_error END, \
+         last_error = CASE WHEN $5 AND attempts >= max_attempts THEN COALESCE(last_error, 'deferral_limit_reached') ELSE last_error END, \
          locked_by = NULL, locked_until = NULL, updated_at = GREATEST($3, created_at) \
          WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $3 AND cancel_requested_at IS NULL AND attempts = $7 \
          RETURNING status",
@@ -78,7 +80,7 @@ pub(super) async fn release_on(
     .bind(reason.consumes_attempt())
     .bind(reason.counts_deferral())
     .bind(key.attempt)
-    .fetch_optional(pool)
+    .fetch_optional(connection)
     .await
     .map_err(StoreError::database)?;
     status
@@ -114,24 +116,47 @@ pub(super) fn attempt_param(attempt: u32) -> Result<i32, StoreError> {
         .map_err(|_| StoreError::InvalidInput("attempt exceeds PostgreSQL INTEGER".to_owned()))
 }
 
-pub(super) async fn check_lease_on(
+const CHECK_SQL: &str = concat!(
+    "SELECT id FROM job_outbox WHERE id = $1 AND ",
+    owned_lease_predicate!("$5")
+);
+
+const LOCKING_CHECK_SQL: &str = concat!(
+    "SELECT id FROM job_outbox WHERE id = $1 AND ",
+    owned_lease_predicate!("$5"),
+    " FOR UPDATE"
+);
+
+async fn check_lease_on(
     connection: &mut PgConnection,
+    sql: &'static str,
     key: LeaseKey<'_>,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    sqlx::query_scalar::<_, Uuid>(concat!(
-        "SELECT id FROM job_outbox WHERE id = $1 AND ",
-        owned_lease_predicate!("$5"),
-        " FOR UPDATE"
-    ))
-    .bind(key.job_id)
-    .bind(key.worker_id)
-    .bind(now.to_sqlx())
-    .bind(false)
-    .bind(key.attempt)
-    .fetch_optional(connection)
+    sqlx::query_scalar::<_, Uuid>(sql)
+        .bind(key.job_id)
+        .bind(key.worker_id)
+        .bind(now.to_sqlx())
+        .bind(false)
+        .bind(key.attempt)
+        .fetch_optional(connection)
+        .await
+        .map(|row| row.is_some())
+        .map_err(StoreError::database)
+}
+
+/// Whether the row ended as succeeded in the attempt of `lease`.
+pub(super) async fn completed_by_on(
+    connection: &mut PgConnection,
+    lease: &JobLease,
+) -> Result<bool, StoreError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM job_outbox WHERE id = $1 AND status = 'succeeded' AND attempts = $2)",
+    )
+    .bind(lease.job_id)
+    .bind(attempt_param(lease.attempt)?)
+    .fetch_one(connection)
     .await
-    .map(|row| row.is_some())
     .map_err(StoreError::database)
 }
 
@@ -148,7 +173,7 @@ pub(super) async fn finish_on(
         "UPDATE job_outbox SET status = $6, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = GREATEST($3, created_at) WHERE id = $1 AND ",
         owned_lease_predicate!("$5"),
         " RETURNING ",
-        lease_state_columns!()
+        ended_job_columns!()
     ))
     .bind(key.job_id)
     .bind(key.worker_id)
@@ -171,6 +196,60 @@ pub(super) async fn finish_on(
 }
 
 impl PostgresJobStore {
+    /// Checks that `lease` still owns the job and locks its row until the
+    /// transaction ends.
+    ///
+    /// Returns true only for a running job held by the lease's worker and
+    /// attempt, with a lease strictly later than `now` and no cancellation
+    /// request. The lock keeps every other worker from claiming the job until
+    /// commit, so a result can commit here and the job complete in a later
+    /// transaction. It also holds up the lease renewal: end the transaction
+    /// well within one lease, or use [`Self::check_lease_held_without_lock`].
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] for an invalid worker id or attempt and
+    /// [`StoreError::Database`] when the query fails.
+    pub async fn check_lease_held_in_transaction(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        lease: &JobLease,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        check_lease_on(
+            transaction,
+            LOCKING_CHECK_SQL,
+            LeaseKey::attempt(lease)?,
+            now,
+        )
+        .await
+    }
+
+    /// Checks that `lease` still owns the job, without locking its row.
+    ///
+    /// Applies the condition of [`Self::check_lease_held_in_transaction`], for
+    /// a transaction that may outlast one lease. Renewal, cancellation and
+    /// another worker's claim go on while it is open, so the answer can be out
+    /// of date right after the call. Complete the job in this same transaction
+    /// with [`Self::complete_lease_in_transaction`], and roll back when that
+    /// returns false: nothing else keeps an attempt that lost its lease from
+    /// writing a result.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] for an invalid worker id or attempt and
+    /// [`StoreError::Database`] when the query fails.
+    pub async fn check_lease_held_without_lock(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        lease: &JobLease,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        check_lease_on(transaction, CHECK_SQL, LeaseKey::attempt(lease)?, now).await
+    }
+
     /// [`Self::complete_lease_in_transaction`] for work that a cancellation cannot undo: the job
     /// succeeds also when its cancellation was requested while it ran.
     ///

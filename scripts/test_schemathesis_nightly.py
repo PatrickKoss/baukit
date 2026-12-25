@@ -10,13 +10,18 @@ from process_runner import run_process
 
 SCRIPT = Path(__file__).with_name("schemathesis-nightly.sh")
 FUZZING_FAILED = 1
+RUN_TIMEOUT_SECONDS = 60
 FAKE_DOCKER = f"""#!/bin/sh
 echo "$*" >> "$FAKE_DOCKER_CALLS"
 case "$*" in *" exec "*) exit {FUZZING_FAILED} ;; esac
 """
-FAKE_LOGIN = """#!/bin/sh
+FAKE_READINESS_AND_LOGIN = """#!/bin/sh
 cat > /dev/null
+until [ -s "${0%/*}/api.url" ]; do sleep 0.01; done
 echo token
+"""
+RECORD_URL = """#!/bin/sh
+echo "$PLATFORM_FIXTURE__DATABASE__URL" > "$0.url"
 """
 FAKE_SCHEMATHESIS = f"""#!/bin/sh
 echo "$2" >> "$FAKE_SCHEMATHESIS_CONFIGS"
@@ -45,7 +50,8 @@ class StackCleanupTest(unittest.TestCase):
                 }
             )
             (root / "scripts").mkdir()
-            shutil.copy(SCRIPT.with_name("own-session.sh"), root / "scripts")
+            for helper in ("own-session.sh", "docker-retry.sh"):
+                shutil.copy(SCRIPT.with_name(helper), root / "scripts")
             script = shutil.copy(SCRIPT, root / "scripts")
             environment = {
                 **os.environ,
@@ -68,10 +74,10 @@ class FuzzRunsTest(unittest.TestCase):
             configs = Path(directory) / "configs"
             write_programs(
                 {
-                    programs / "python3": FAKE_LOGIN,
+                    programs / "python3": FAKE_READINESS_AND_LOGIN,
                     programs / "st": FAKE_SCHEMATHESIS,
-                    programs / "migrate": "#!/bin/sh\n",
-                    programs / "api": "#!/bin/sh\n",
+                    programs / "migrate": RECORD_URL,
+                    programs / "api": RECORD_URL,
                 }
             )
             environment = {
@@ -86,7 +92,12 @@ class FuzzRunsTest(unittest.TestCase):
                 env=environment,
                 capture_output=True,
                 text=True,
+                timeout=RUN_TIMEOUT_SECONDS,
             )
+            address = "postgres:5432/platform_fixture"
+            for binary, login in (("migrate", "app"), ("api", "platform_fixture_app")):
+                url = (programs / f"{binary}.url").read_text().strip()
+                self.assertEqual(url, f"postgres://{login}:app@{address}")
             return run.returncode, configs.read_text().splitlines()
 
     def test_the_account_is_erased_after_the_other_operations_were_fuzzed(self) -> None:

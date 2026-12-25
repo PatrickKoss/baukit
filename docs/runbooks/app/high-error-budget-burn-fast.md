@@ -4,7 +4,7 @@
 
 The 5xx ratio of one service burns its 99.9% error budget more than 14.4 times faster than allowed
 in both the 5m and the 1h window. At this rate a 30-day budget is gone in about two days. The alert
-fires after 2m and carries the `product`, `service` and `environment` labels.
+fires after 2m, needs at least 100 requests and 5 failures in the 1h window, and carries the `product`, `service` and `environment` labels.
 
 ## Impact
 

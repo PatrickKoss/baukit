@@ -15,12 +15,12 @@ services:
       retries: 15
     volumes:
       - postgres-data:/var/lib/postgresql
-      # Runs only on an empty volume; `docker compose down -v` re-runs it.
+      # Runs only on an empty volume. `make db-up` runs 20-app-role.sql on every start.
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
 
 {% if context.auth_enabled %}  keycloak:
     restart: unless-stopped
-    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17}
+    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165}
     command: start-dev --import-realm
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
@@ -92,7 +92,7 @@ services:
     network_mode: service:trace-net
     env_file: *backend-env-file
     environment:
-      {{ context.app_env }}__DATABASE__URL: postgres://app:app@postgres:5432/{{ context.app_crate }}
+      {{ context.app_env }}__DATABASE__URL: postgres://{{ context.app_crate }}_app:app@postgres:5432/{{ context.app_crate }}
       {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://redis:6379/
       {{ context.app_env }}__HTTP__BIND_ADDRESS: 0.0.0.0
       {{ context.app_env }}__HTTP__PORT: "{{ context.api_container_port }}"
@@ -150,7 +150,7 @@ services:
   trace-net:
     profiles: [{% if context.mcp %}backend, {% endif %}trace]
     restart: unless-stopped
-{% if context.auth_enabled %}    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17}
+{% if context.auth_enabled %}    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165}
 {% else %}    image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
 {% endif %}    init: true
     user: "65532:65532"
@@ -232,10 +232,8 @@ services:
     env_file: &trace-env-file
       - path: .env
         required: false
-    environment: &trace-environment
+    environment:
       {{ context.app_env }}__DATABASE__URL: postgres://app:app@postgres:5432/{{ context.app_crate }}
-{% if context.auth_enabled %}      {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://redis:6379/
-{% endif %}      BAUKIT_TRACE_DIR: /traces
     depends_on:
       postgres:
         condition: service_healthy
@@ -251,7 +249,10 @@ services:
     user: ${BAUKIT_TRACE_USER:-65532:65532}
     env_file: *trace-env-file
     environment:
-      <<: *trace-environment
+      <<: &trace-environment
+        {{ context.app_env }}__DATABASE__URL: postgres://{{ context.app_crate }}_app:app@postgres:5432/{{ context.app_crate }}
+{% if context.auth_enabled %}        {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://redis:6379/
+{% endif %}        BAUKIT_TRACE_DIR: /traces
       # The shared network namespace shares one host name, which names each
       # trace file.
       HOSTNAME: trace-api

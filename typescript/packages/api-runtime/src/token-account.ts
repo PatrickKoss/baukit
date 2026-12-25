@@ -24,12 +24,17 @@ export interface ErasedProfile {
   readonly account?: TokenAccount | undefined;
 }
 
-/** What `clearSession` of the auth clients takes. */
-export interface ClearSessionOptions {
-  readonly reason?: 'profile_erased';
-  /** Reaches the listeners with the reason `profile_erased`, so they erase this profile only. */
-  readonly erased?: ErasedProfile | undefined;
-}
+/**
+ * What `clearSession` of the auth clients takes. An erasure names the profile, because the client only
+ * knows who is signed in when the call arrives, and that can be the next person.
+ */
+export type ClearSessionOptions =
+  | { readonly reason?: undefined; readonly erased?: undefined }
+  | {
+      readonly reason: 'profile_erased';
+      /** Reaches the listeners with the reason `profile_erased`, so they erase this profile only. */
+      readonly erased: ErasedProfile;
+    };
 
 /**
  * Reads the account of a JWT that the server accepted or refused. Resolves nothing for an opaque
@@ -64,4 +69,43 @@ export function refusedAccount(request: Request): TokenAccount | undefined {
   const authorization = request.headers.get('authorization');
   if (authorization === null) return undefined;
   return unverifiedTokenAccount(authorization.replace(/^Bearer /u, ''));
+}
+
+/** What `unverifiedTokenAccount` and `unverifiedSignInSessionFromJwt` read, plus the expiry. */
+const ACCOUNT_CLAIMS = [
+  'iss',
+  'sub',
+  'iat',
+  'exp',
+  'sid',
+  'o',
+  'org_id',
+  'role',
+  'permissions',
+] as const;
+
+function base64UrlJson(value: unknown): string {
+  const ascii = JSON.stringify(value).replace(
+    /[\u0080-\uffff]/gu,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+  return btoa(ascii).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+}
+
+/**
+ * A copy of a JWT that names the same account and that no server accepts. It keeps the end of the
+ * signature and the claims that tell accounts apart, and drops the header, the rest of the signature
+ * and every other claim, such as an e-mail address. Resolves nothing for an opaque token.
+ */
+export function withoutTokenCredential(token: string): string | undefined {
+  const payload = decodeUnverifiedJwtPayload(token);
+  if (payload === undefined) return undefined;
+  const claims = Object.fromEntries(
+    ACCOUNT_CLAIMS.filter((name) => payload[name] !== undefined).map((name) => [
+      name,
+      payload[name],
+    ]),
+  );
+  const tokenId = (token.split('.')[2] ?? '').slice(-TOKEN_ID_CHARACTERS);
+  return `${base64UrlJson({ alg: 'none' })}.${base64UrlJson(claims)}.${tokenId}`;
 }

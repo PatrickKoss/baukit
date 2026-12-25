@@ -6,7 +6,8 @@
 //! line then exists exactly when the change does, and lines from every process
 //! sort into the order PostgreSQL serialized them. The sequence comes from the
 //! baukit-jobs migration `0010_baukit_jobs_trace_seq.sql`. The table has no
-//! migration: [`DatabaseTrace::prepare`] creates it on first use.
+//! migration: [`create_events_table`] creates it in the step that runs the
+//! migrations, and [`DatabaseTrace::prepare`] on first use where it is missing.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -44,6 +45,27 @@ pub async fn next_seq(conn: &mut PgConnection) -> Result<u64, TraceError> {
     seq_value(value)
 }
 
+/// Creates `baukit_trace_events` when it is missing. Concurrent callers
+/// serialize on an advisory lock.
+///
+/// A trace build calls it with the login that runs the migrations when the
+/// login of its processes may not create tables.
+///
+/// # Errors
+/// [`TraceError::Database`] when a statement fails.
+pub async fn create_events_table(pool: &PgPool) -> Result<(), TraceError> {
+    let mut transaction = pool.begin().await?;
+    for sql in [TABLE_LOCK_SQL, CREATE_TABLE_SQL] {
+        sqlx::query(sql).execute(&mut *transaction).await?;
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
+async fn events_table_exists(pool: &PgPool) -> Result<bool, TraceError> {
+    Ok(sqlx::query_scalar(TABLE_EXISTS_SQL).fetch_one(pool).await?)
+}
+
 /// Every line in `baukit_trace_events`, ordered by `seq`; empty when no traced
 /// process created the table. Write them next to the trace files before
 /// `baukit models trace --collect` merges the directory.
@@ -51,8 +73,7 @@ pub async fn next_seq(conn: &mut PgConnection) -> Result<u64, TraceError> {
 /// # Errors
 /// [`TraceError::Database`] when a query fails.
 pub async fn database_trace_lines(pool: &PgPool) -> Result<Vec<String>, TraceError> {
-    let exists: bool = sqlx::query_scalar(TABLE_EXISTS_SQL).fetch_one(pool).await?;
-    if !exists {
+    if !events_table_exists(pool).await? {
         return Ok(Vec::new());
     }
     Ok(sqlx::query_scalar(EXPORT_SQL).fetch_all(pool).await?)
@@ -80,8 +101,9 @@ impl DatabaseTrace {
         &self.sink
     }
 
-    /// Creates `baukit_trace_events` once per process when the sink writes
-    /// lines. Concurrent processes serialize on an advisory lock.
+    /// Makes sure once per process that `baukit_trace_events` exists when the
+    /// sink writes lines. A login without `CREATE` on the schema needs
+    /// [`create_events_table`] to have run before.
     ///
     /// # Errors
     /// [`TraceError::Database`] when a statement fails.
@@ -89,11 +111,9 @@ impl DatabaseTrace {
         if self.sink.process().is_none() || self.table_ready.load(Ordering::Acquire) {
             return Ok(());
         }
-        let mut transaction = pool.begin().await?;
-        for sql in [TABLE_LOCK_SQL, CREATE_TABLE_SQL] {
-            sqlx::query(sql).execute(&mut *transaction).await?;
+        if !events_table_exists(pool).await? {
+            create_events_table(pool).await?;
         }
-        transaction.commit().await?;
         self.table_ready.store(true, Ordering::Release);
         Ok(())
     }

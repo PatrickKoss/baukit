@@ -32,6 +32,20 @@ Add one row per model directory.
 | `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
 | `<Name>/traces/*_invalid_at_<N>.ndjson` | golden traces with a schema error | invalid at line N |
 
+Every model starts with comment lines that say what it covers. `baukit check proofs` reads them, and
+paths are relative to the repo root:
+
+```tla
+\* Guards: backend/crates/app/src/payment.rs
+\* Mutant: models/Payment/Payment.tla: `/\ attempt = held[s]` -> `/\ TRUE`
+\* Omits: backend/crates/app/src/payment.rs::refund (a refund starts after the payment ended)
+```
+
+`Guards:` names the code the model describes and `Mutant:` a change that must break it, whose old text
+occurs once in its file. `Omits:` names a function of the protocol that the model leaves out, with the
+reason. Another module in the directory that declares variables needs its own header. Baukit's
+`docs/verification.md` describes the optional lines.
+
 Other `.cfg` files are kept for reference and not run. Each config uses small constants so TLC
 finishes in seconds.
 

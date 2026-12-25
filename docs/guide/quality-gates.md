@@ -28,12 +28,17 @@ capability leaves no placeholder job.
 ## Run the strict gate
 
 Install the tools the enabled capabilities need. `mise install` reads `mise.toml`, which pins
-Rust, the linters, the scanners and cosign. Docker must run, because the PostgreSQL tests are
+Rust, the linters, the scanners and cosign, and for a web or mobile app also Node and corepack.
+`scripts/rust-toolchain-pin.test.py` fails when a workflow, a Dockerfile or `engines` in a
+`package.json` disagrees with that Node version. Docker must run, because the PostgreSQL tests are
 `#[ignore]` tests and the gate runs them. Then:
 
 ```sh
-sh scripts/quality-gate.sh
+mise exec -- sh scripts/quality-gate.sh
 ```
+
+The gate exits with status 2 before the first step when `node` or `corepack` is not the version in
+`mise.toml`. `--plan`, `--step` and a product without these pins skip that check.
 
 For the migration guard and the OpenAPI comparison, set `BAUKIT_BASE_REVISION` to the pull
 request base. Without it the gate uses the merge base with `origin/main`, then `HEAD^`, then the
@@ -97,16 +102,18 @@ with a backend and web app:
 | fast | openapi, rust-fmt, migrations, scripts-tests, test-inventory, markdown-links, preflight, baukit-doctor, baukit-check, models, models-inductive, workflow-lint, secret-scan, osv, cargo-deny, deploy-values, python-lint, shell-lint, metric-names, spec-purposes |
 | backend | rust-clippy, rust-msrv, rust-tests, rust-doctests, deploy-config, model-traces |
 | fuzz | the fuzz targets |
-| images | builds the backend images and starts the API image until `/readyz` answers 200, when the Dockerfile, the lockfile or a file that `include_str!` names changed |
+| images | builds the backend images and starts the API image until `/readyz` answers 200, when the Dockerfile, the lockfile, a `.dockerignore`, a file copied from outside `backend/` or a file that `include_str!` names changed |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, playwright, webkit-repeats |
 | lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 
 A mobile product adds the mobile lane. Its `maestro-lint` and `native-lint` steps check the Maestro
 flows and the product's own Kotlin code before the emulators boot. `--list-steps` on your product is the real
-list. `baukit doctor` fails when it lacks a template step for a declared capability.
+list. `baukit doctor` fails when it lacks a template step for a declared capability. A changed Maestro flow
+runs only the steps that read flows, through
+[`affected_replaces`](manifest.md#globs-that-replace-wider-ones).
 
 `baukit-check` runs every `baukit check` rule. The [CLI reference](cli.md#baukit-check) lists
-them.
+them, and [Settings of `baukit check`](check-settings.md) lists the keys of `baukit-check.toml`.
 
 `deploy-config` renders each overlay and runs every product binary in it with `--check-config` and
 placeholder secrets. `deploy/config-check.toml` replaces a placeholder that has the wrong format.
@@ -258,7 +265,8 @@ Start at the first failed step in the summary, then open its lane log. A red ste
 unrelated until you have read its output. Fix the cause, then rerun only that step with
 `--only NAME`, and finish with `--affected` against the base. Do not lower a threshold, add a
 suppression without a reason, or raise a `baukit-check.toml` limit to get green. `baukit check`
-rejects most of those. The `baukit-quality-gates` agent skill walks through common failures.
+rejects most of those. When a `baukit check` finding is false,
+[show why and waive that one finding](check-settings.md#when-a-finding-is-false). The `baukit-quality-gates` agent skill walks through common failures.
 
 ## Reference
 
@@ -267,6 +275,7 @@ rejects most of those. The `baukit-quality-gates` agent skill walks through comm
 - [`docs/platform/native-quality-gates.md`](../platform/native-quality-gates.md)
 - [`lint/README.md`](../../lint/README.md)
 - [The baukit CLI](cli.md)
+- [Settings of `baukit check`](check-settings.md)
 - [`baukit.toml` reference](manifest.md)
 - [ADR 0014: one quality gate](../adr/0014-one-quality-gate.md)
 - [ADR 0027: verification strategy](../adr/0027-verification-strategy.md)

@@ -118,12 +118,34 @@ that names no function, and on a mutant whose `old` text is gone or no longer un
 `scripts/proof_headers.py` is the parser. `baukit check proofs` applies the same grammar to products,
 where paths are relative to `backend/`.
 
-Each `models/<Name>/<Name>.tla` and each check in `deploy/platform/lint/policy-smt` carries the same
-header with an `M-` or `S-` plan id. Paths there are relative to the repo root, `Guards:` names a
-file or directory, and `Mutant:` names a change to the model, the policy or the guarded code. A
-model puts the header in `\*` comments, a check in its module docstring. Both parsers report a
-missing header. Both test suites read `fixtures/proof-headers/cases.json`, so
-add a case there when you change the grammar.
+Each model and each check in `deploy/platform/lint/policy-smt` carries the same header with an `M-` or
+`S-` plan id. A model is `models/<Name>/<Name>.tla` or another module in that directory that declares
+variables. Trace specs and `models/lib` are none. Paths there are relative to the repo root,
+`Guards:` names a file or directory, and `Mutant:` names a change to the model, the check or the
+guarded code. A model's mutant runs against `<Name>.cfg`. If another config catches it, name that one at
+the end of the line, without `.cfg`: ``Mutant: models/Lease/Lease.tla: `old` -> `new` with Lease_two_fixed``.
+A model puts the header in `\*` comments, a check in its module docstring. Both parsers
+report a missing header. A product's models need the header too, without a plan id.
+
+A model may have more lines, each in one `\*` comment:
+
+| Line | Meaning |
+|---|---|
+| ``Omits: path/to/file::function (reason)`` | the model leaves this function out on purpose |
+| `Actor: slot in Slots "Runner slot" does Claim, Finish owns held` | who takes which actions and holds which variables. `in Set`, and one of `does` and `owns`, may be left out |
+| `Store: db "PostgreSQL" table job_outbox has status, attempts` | which variables a store holds. `table` may be left out |
+| `Ghost: writes` | variables that only the properties read |
+| `Hide: clock` | variables a diagram leaves out |
+| `States: status`, `States: held[s] for s in Slots`, `States: phase = <expression>` | what a state diagram shows |
+| `Scenario: reclaim "A second slot takes the job" with Lease_current via Claim, Expire: <goal>` | a run worth showing that ends where the goal holds. `with` a config and `via` some actions may be left out |
+
+A line that starts with one of these words and breaks the grammar fails, and so does an `Omits:` line
+without a reason, or one that names no file or no function in it. Nothing checks yet that the other
+lines name real variables, actions and sets. A mutant's old text must not occur in such a line, because
+it has to be unique in the file.
+
+Both test suites read `fixtures/proof-headers/cases.json`, so add a case there when you change the
+grammar.
 
 ## Declared mutants
 
@@ -137,6 +159,13 @@ mutant doesn't compile, when no test matches the proof, and when a run times out
 - The gate step `proof-mutants` uses `--changed-since` with the base of `--affected` or of the pull
   request. A gate run without a base compares with the merge base of `HEAD` and `origin/main`, as the
   pull request would. The nightly `proof-mutants-full` runs them all.
+- Each model and SMT check runs too. `M-01` runs the mutants of one model, and `--changed-since`
+  selects a model when a file in its directory or `models/check.sh` changed. It selects an SMT check
+  when a file next to it, a guarded file, a mutated file or the exported egress tables changed.
+- A model catches a mutant only with a violated invariant or property and TLC's exit status 12 or 13.
+  A deadlock, a parse error, a crash and a timeout are errors. An SMT check catches one only with a
+  counterexample. A changed policy pin is none, because it says nothing about the property.
+- A mutant of `baukit-egress` runs the crate's table export first, because the check reads the tables.
 - If a test proof writes traces, `models/trace-check.sh` must accept them. P-15 fails only there.
 
 Every Kani harness needs a `kani::cover!` on a case the proof is about. The `kani` and `verus` steps
@@ -162,14 +191,23 @@ The gate steps `mutants` and `ts-mutants` run on every change in their workspace
    has no mutant of gets the mean of the others.
 3. An estimate within `later` of `[quality.mutants_budget_seconds]` in `scripts/ci-gate.toml` runs
    those mutants. A larger estimate runs nothing, prints `deferred to nightly` with the make target
-   that runs the diff by hand, and passes.
+   that runs the diff by hand, and the gate shows the step as `not tested`.
 
-Without the timing of a full run, the steps test changed lines until the budget is used up, build
-included: `first_run` until a run has tested a mutant, then `later`. Proof-guarded and `kernels/`
+Without the timing of a full run, the steps test changed lines until the budget is used up:
+`first_run` until a run has tested a mutant, then `later`. Proof-guarded and `kernels/`
 files go first. The run stores the timing it measured, prints how many are left, and keeps what it
 tested in `.ci-gate/mutants/progress.json`, so the next run continues with the rest. `ts-mutants`
 counts in files, because Stryker has no listing. A run that ends before the first mutant prints
-`0 mutants tested` as its last line and passes. The second such run in a row fails.
+`0 mutants tested` with the reason, and the gate shows it as `not tested`. The second such run in a
+row fails. A mutant that does not compile is no verdict, so it does not end the row.
+
+`mutants` first builds the unmutated tests of the first package, for up to `build` seconds outside the
+budget. The next run goes on with a build that took longer. Such a run is `not tested` and counts for the row
+only when the build finished no crate. All checkouts on a host share this build,
+in `~/.cache/baukit/mutants/baukit`, under the size limit that
+[manifest.md](guide/manifest.md#qualitymutants_budget_seconds) describes. A gate that finds another
+one using it tests nothing, at once, and says so. `BAUKIT_MUTANTS_TARGET_DIR` and
+`BAUKIT_MUTANTS_USE_WORKSPACE_TARGET` keep the build in one checkout.
 
 The nightly jobs on main save their timing file to the Actions cache, and the pull request job
 restores the newest one, so hosted runs use the last nightly's timing. Before the first nightly
@@ -199,13 +237,15 @@ package, so it has no second call.
 A failing test catches a mutant only when that test also passed without it. All tests of a run share
 one PostgreSQL server, so a test that leaves a role behind can pass in the baseline of cargo-mutants
 and fail for every mutant after it. After each call the script therefore runs the tests that failed
-on the unmutated code, against the same server. They run alone five times, and once next to all
-other tests of the call. Then they run alone up to 100 times more, within a tenth of the time that
+on the unmutated code, against the same server. They run alone five times. Then the call's whole
+suite starts in its usual order, so they also run once next to all other tests. It ends as soon as
+each of them has a result. Then they run alone up to 100 times more, within a tenth of the time that
 their mutants took, a minute and the time limit. A test that fails in any of these runs is named and
 fails the run. A mutant that no other failed test caught gets no verdict, its shard does not count
-as covered, and the next `mutants` run tests it again. The check may pass the time limit by a
-minute. When it is cut off, a mutant keeps its verdict only if one of its failed tests had passed in
-both the first five runs and the run next to the others.
+as covered, and the next `mutants` run tests it again. The check may pass the time limit by four
+minutes, because it first builds the crate without its mutant. When it is cut off, a mutant keeps
+its verdict only if one of its failed tests had passed in both the first five runs and the run next
+to the others.
 
 A flaky test can still pass all these runs and count as the one that caught a mutant. A test that
 fails once in ten runs passes the five in 59 % of the cases, and further runs lower that. One that
@@ -224,11 +264,14 @@ the unmutated code once.
 When no test passes in the unmutated run of cargo-mutants, no mutant of that call gets a verdict. The
 run fails and its shard does not count as covered.
 
-cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
+cargo-mutants runs in a copy of the repository, because tests
 read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks
 and file modes, and the CLI's policy tests use the pinned tools of the checkout, which the step
-installs. Each shard has its own copy and build directory, which a full run deletes when it ends.
-`make mutants-diff` and the `mutants` step keep theirs for the next run. `make mutants`, `make
+installs. Each shard of a full run has its own copy and build directory under
+`<workspace>/target/mutants`, and the run deletes them when it ends. `make mutants-diff` and the
+`mutants` step share one copy and one build with all checkouts on the host, in
+`~/.cache/baukit/mutants/baukit`. Another rustc version or another `RUSTC_WRAPPER` empties that build. Without
+`RUSTC_WRAPPER` in the environment the script uses sccache when it is installed. `make mutants`, `make
 mutants-diff` and `make ts-mutants` lease a `docker-heavy` slot when `BAUKIT_HEAVY_SLOT_DIR` is set.
 Results land in `.ci-gate/mutants/`, Stryker reports in each package's `reports/mutation/`.
 
@@ -268,6 +311,22 @@ date does not make up for it: run the shard by hand with the printed command, or
 shard with survivors is covered, and fails the job when the [policy](#survivor-policy) says so.
 
 `BAUKIT_MUTANTS_SHARD=N make mutants` runs one shard. `make mutants` without it runs every mutant.
+
+### Nightly Stryker shards
+
+Four nightly jobs run `ts-mutants-full`, each on its share of the packages. `STRYKER_SECONDS` in
+`scripts/mutants.py` holds the measured seconds per package, and the packages are dealt out by them.
+Stryker is incremental: it tests only mutants whose code or tests changed since the saved result.
+
+Each job uploads the results of its packages as the artifact `stryker-incremental-<shard>`, and the
+next night starts from the newest artifact that holds a package. The results are not in the Actions
+cache, because GitHub evicts entries once the cache of the repository is over its size limit. The
+step "Restore the results of earlier nights" prints which packages start from nothing.
+
+A shard stops after `STRYKER_SHARD_LIMIT_SECONDS`, before GitHub's time limit. Stryker then saves the
+mutants it has tested. The job fails and prints `NOT FINISHED` with each package it did not finish,
+and the next night tests the rest. The job summary has the counts per package and the first
+survivors. The log lists every survivor of the finished packages.
 
 ### A red night
 
@@ -349,7 +408,6 @@ the matching one.
 | K-04 | baukit-egress | `ipv6_mask_has_prefix_leading_ones` | prefix 0 to 128, no loops. |
 | K-23 | baukit-erasure | `deletion_outcome_ok_only_for_2xx_or_missing_404` | every `u16` status, both body answers, no loops. |
 | K-22 | baukit-erasure | `fence_matches_truth_table` | every fence row and `i64` login time, no loops. |
-| K-22 | baukit-erasure | `replay_matches_truth_table` | all four boolean inputs, no loops. |
 | K-18 | baukit-integrations | `token_length_gate_admits_only_43_characters` | inputs of 0 to 44 characters, no loops. |
 | K-17 | baukit-jobs | `stale_attempt_never_holds_the_lease` | two worker ids, attempts below 4, `u8` instants (the predicate is generic over the instant type, so this covers ordering without jiff's internals). Worker ids are 8 bytes, so the string compare unwinds at most 9 times. |
 | K-12 | baukit-ratelimit | `window_bounds_contain_now` | `now` is an `i16` and `duration` is `u8 + 1`, both widened to `i64`. Full `i64` and `i32`/`u16 + 1` each exceeded 10 minutes in CBMC. The proptest `window_properties::window_bounds_contain_now` samples all of `i64`. No loops. |
@@ -375,10 +433,9 @@ the matching one.
 
 ## Known gaps
 
-- `scripts/migrations-old-binary.sh` runs the `[old_binary] tests` from `rust/migrations.toml`
-  against the previous release's binary. The list is empty because no published release read
-  `BAUKIT_TEST_DATABASE_URL` when it was added. Until it is filled, the double-apply and Postgres
-  suites cover the expand migrations, and no old binary runs against the new schema.
+- `scripts/migrations-old-binary.sh` covers the crates in `rust/migrations.toml` with the tests of the
+  previous release. Those tests start on an empty database, so nothing checks how old code reads
+  rows that a new migration rewrote.
 - Suite receivers still accept live deliveries signed only with v1. They refuse `x-suite-replay`
   without `x-suite-signature-v2`. Refusing every v1-only delivery waits until all peers send v2.
   See `docs/migrations/suite-correctness-hardening.md`.

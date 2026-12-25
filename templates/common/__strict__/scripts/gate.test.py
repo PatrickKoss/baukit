@@ -121,6 +121,46 @@ class MatcherTests(unittest.TestCase):
             names(gate.plan(steps, selection)), ["mobile-unit", "android-build", "android-e2e"]
         )
 
+    def test_a_replacing_glob_leaves_out_the_wider_ones(self):
+        affected = {
+            "mobile/**": ["mobile"],
+            "mobile/flows/**": ["android-e2e"],
+            "mobile/flows/screens*": ["mobile-unit"],
+        }
+        flow, screens = "mobile/flows/smoke.yaml", "mobile/flows/screens.yaml"
+        replaces = ("mobile/flows/**",)
+
+        def tokens(*paths, replaces=replaces, shared=SHARED):
+            selection = gate.select(list(paths), affected, shared, (), replaces)
+            return "full" if selection.full else selection.tokens
+
+        self.assertEqual(tokens(flow, replaces=()), {"mobile", "android-e2e"})
+        self.assertEqual(tokens(flow), {"android-e2e"})
+        self.assertEqual(tokens(screens), {"android-e2e", "mobile-unit"})
+        self.assertEqual(tokens(flow, "mobile/src/a.ts"), {"mobile", "android-e2e"})
+        self.assertEqual(tokens(flow, shared=["mobile/flows/smoke.yaml"]), "full")
+
+    def test_every_view_of_a_path_honors_the_replacing_globs(self):
+        settings = {
+            "quality": {
+                "affected": {"mobile/**": ["mobile"], "mobile/flows/**": ["android-e2e"]},
+                "affected_replaces": ["mobile/flows/**"],
+            }
+        }
+        flow = "mobile/flows/smoke.yaml"
+        inputs = gate.input_map(settings)
+        self.assertEqual(inputs.tokens_of(flow), {"android-e2e"})
+        self.assertTrue(inputs.names_every_reader(flow))
+        self.assertFalse(inputs.names_every_reader("mobile/src/a.ts"))
+        self.assertFalse(inputs.names_every_reader("unmapped"))
+        self.assertEqual(gate.tier_selection([flow], settings, "main").tokens, {"android-e2e"})
+
+    def test_a_replacing_glob_must_be_an_affected_glob(self):
+        settings = {"quality": {"affected": {"a/**": []}, "affected_replaces": ["a/**", "b/**"]}}
+        self.assertIn("b/**", gate.replacing_globs_error(settings))
+        settings["quality"]["affected"]["b/**"] = []
+        self.assertIsNone(gate.replacing_globs_error(settings))
+
     def test_shared_paths_run_the_full_gate(self):
         for path in (
             "backend/Cargo.lock",
@@ -1089,6 +1129,65 @@ class MaxCoresTests(unittest.TestCase):
         self.assertIn("images 4 is below its min_cores 6", error({"images": 4}, {"images": 6}))
 
 
+class DefaultCoreCapTests(unittest.TestCase):
+    def caps(self, quality=None, environment=None, **settings):
+        settings["quality"] = quality or {}
+        caps = gate.core_caps(settings, [step.name for step in STEPS], environment or {})
+        return caps.cores, caps.defaults
+
+    def test_a_step_that_waits_for_devices_or_browsers_has_a_default(self):
+        cores, defaults = self.caps()
+        self.assertEqual(cores["android-e2e"], 8)
+        self.assertEqual(defaults, frozenset(cores))
+        self.assertNotIn("rust-tests", cores)
+        self.assertNotIn("webkit-repeats", cores)
+
+    def test_the_value_of_the_product_wins_and_the_other_defaults_stay(self):
+        for wanted in (3, 24):
+            with self.subTest(wanted=wanted):
+                cores, defaults = self.caps({"max_cores": {"android-e2e": wanted, "images": 6}})
+                self.assertEqual((cores["android-e2e"], cores["images"]), (wanted, 6))
+                self.assertEqual(defaults & {"android-e2e", "images"}, frozenset())
+                self.assertIn("playwright", defaults)
+
+    def test_a_default_is_never_below_what_the_step_needs(self):
+        for quality, environment in (
+            ({"min_cores": {"android-e2e": 10}}, {}),
+            ({"emulator_cores": 10}, {}),
+            ({}, {"BAUKIT_GATE_EMULATOR_CORES": "10"}),
+            ({"emulator_cores": 2, "android_emulators": 5}, {}),
+            ({"emulator_cores": 2}, {"BAUKIT_QA_ANDROID_EMULATORS": "5"}),
+        ):
+            with self.subTest(quality=quality, environment=environment):
+                self.assertEqual(self.caps(quality, environment)[0]["android-e2e"], 10)
+
+    def test_a_product_with_more_browser_workers_keeps_them(self):
+        cores, _ = self.caps(gate={"worker-caps": {"E2E_WORKERS": 12}})
+        self.assertEqual((cores["playwright"], cores["android-e2e"]), (12, 8))
+
+    def lone_step(self, settings, directory):
+        """The runner of a gate whose only open step is android-e2e, on a pool of 24 cores."""
+        pool = {"BAUKIT_GATE_CORE_POOL": str(directory), "BAUKIT_GATE_CORES": "24"}
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        planned = [item for item in planned if item.step.name == "android-e2e"]
+        plenty_of_memory = unittest.mock.patch.object(gate, "total_memory_mb", return_value=None)
+        with plenty_of_memory, unittest.mock.patch.dict(os.environ, pool):
+            budget = gate.worker_budget(planned, frozenset(), settings, {}, [])
+        return gate.Runner(planned, gate.RunContext([], Path(directory), {}), budget=budget)
+
+    def test_a_long_device_step_alone_leaves_cores_for_a_second_gate(self):
+        for maximums, left in (({}, 16), ({"android-e2e": 24}, 0)):
+            with self.subTest(maximums=maximums), tempfile.TemporaryDirectory() as directory:
+                runner = self.lone_step({"quality": {"max_cores": maximums}}, directory)
+                runner.cores_for(runner.planned[0].step)
+                second = gate.CoreBudget(
+                    24, None, 1024, gate.EmulatorReserve(2), gate.CorePool(Path(directory), 24)
+                )
+                self.assertEqual(second.available(), left)
+                if left:
+                    self.assertEqual(second.acquire(1), 1)
+
+
 class RunIdTests(unittest.TestCase):
     def test_each_run_gets_its_own_id_even_under_an_outer_gate(self):
         selection = gate.Selection(True, [])
@@ -1947,6 +2046,20 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("grant android-boot 4", ran)
         self.assertIn("grant b none", ran)
 
+    def test_the_plan_marks_each_cap_that_is_a_default(self):
+        result, _, _, _ = self.run_gate(
+            ["android-e2e mobile - selected -", "playwright web - selected -", "b web - always -"],
+            [],
+            "--plan",
+            settings_text="[quality.max_cores]\nplaywright = 6\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "gate: workers: most cores a step gets, step costs on top: "
+            "android-e2e 8 (default), playwright 6\n",
+            result.stdout,
+        )
+
     def test_only_emulator_steps_get_the_emulator_settings(self):
         body = 'echo "emulators $2 ${BAUKIT_QA_ANDROID_EMULATORS:-none}" >> "$(dirname "$0")/ran"\n'
         result, ran, _, _ = self.run_gate(
@@ -2222,6 +2335,27 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("wrapper <>  basedirs=<>", ran_disabled)
             self.assertIn("gate: cache: rustc wrapper none (--no-compiler-cache)", disabled.stdout)
 
+    def test_a_server_of_sccache_without_its_folder_stops_the_run_before_the_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory)
+            for name, body in (
+                ("rustc", ""),
+                (
+                    "sccache",
+                    'case "$1" in */rustc) echo "Failed to create temp dir" >&2; exit 2 ;; esac',
+                ),
+            ):
+                (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+                (bin_dir / name).chmod(0o755)
+            env = {"PATH": self._isolated_path(bin_dir)}
+            steps = ["a fast - always -"]
+            result, ran, _, _ = self.run_gate(steps, [], env=env)
+            self.assertEqual((result.returncode, ran), (2, []), result.stdout)
+            self.assertIn("sccache --stop-server", result.stderr)
+            for flag in ("--plan", "--no-compiler-cache"):
+                result, _, _, _ = self.run_gate(steps, [], flag, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_unknown_worker_cap_fails(self):
         result, ran, _, _ = self.run_gate(
             ["a fast - always -"], [], settings_text="[gate.worker-caps]\nNOPE = 2\n"
@@ -2374,6 +2508,7 @@ class TierPlanTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(root / "home"),
                 "XDG_CACHE_HOME": str(root / "home/cache"),
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
@@ -2456,6 +2591,74 @@ ONLY_STEPS = (
 )
 
 
+class PinnedToolTests(unittest.TestCase):
+    PINS = '"npm:corepack" = "0.37.0"\nnode = "26.15.1"\n'
+
+    def gate(self, pins, versions, *extra):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "mise.toml").write_text(f"[tools]\n{pins}")
+            (root / "settings.toml").write_text("")
+            (root / "steps.sh").write_text(
+                "if [ \"$1\" = --list-steps ]; then echo 'a fast - always -'; exit 0; fi\n"
+                'echo "$2" >> ran\n'
+            )
+            programs = root / "programs"
+            programs.mkdir()
+            for tool in ("sh", "git"):
+                (programs / tool).symlink_to(shutil.which(tool))
+            for command, version in versions.items():
+                program = programs / command
+                program.write_text(f"#!/bin/sh\necho {version}\n")
+                program.chmod(0o755)
+            command = [sys.executable, str(SCRIPT), "run", "--script", f"sh {root}/steps.sh"]
+            result = subprocess.run(
+                [*command, "--settings", "settings.toml", "--log-dir", "logs", *extra],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+                env={
+                    "PATH": str(programs),
+                    "XDG_CACHE_HOME": str(root / "cache"),
+                    "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                    "BAUKIT_GATE_CACHE": "off",
+                    "BAUKIT_GATE_ADMISSION": "off",
+                },
+            )
+            return result, (root / "ran").exists()
+
+    def test_another_node_or_corepack_stops_the_gate_before_the_first_step(self):
+        for versions, message in (
+            (
+                {"node": "v26.10.0", "corepack": "0.37.0"},
+                "node is v26.10.0, mise.toml pins 26.15.1",
+            ),
+            ({"node": "v26.15.10", "corepack": "0.37.0"}, "node is v26.15.10, mise.toml pins"),
+            ({"node": "v26.15.1", "corepack": "0.34.0"}, "corepack is 0.34.0, mise.toml pins"),
+            ({"node": "v26.15.1"}, "corepack is missing, mise.toml pins 0.37.0"),
+        ):
+            with self.subTest(message=message):
+                result, ran = self.gate(self.PINS, versions)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertIn("mise install", result.stderr)
+                self.assertFalse(ran)
+
+    def test_the_pinned_tools_and_a_repository_without_pins_run(self):
+        pinned = {"node": "v26.15.1", "corepack": "0.37.0"}
+        for pins, versions in ((self.PINS, pinned), ('rust = "1.100.1"\n', {})):
+            with self.subTest(pins=pins):
+                result, ran = self.gate(pins, versions)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(ran)
+
+    def test_a_plan_needs_no_pinned_tools(self):
+        result, ran = self.gate(self.PINS, {}, "--plan")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(ran)
+
+
 class OnlyTests(unittest.TestCase):
     SETTINGS = textwrap.dedent("""\
         [quality]
@@ -2517,6 +2720,7 @@ class OnlyTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(self.root / "home"),
                 "XDG_CACHE_HOME": str(self.root / "home/cache"),
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
@@ -2724,6 +2928,7 @@ class PlanJsonTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(self.root / "home"),
                 "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
             },

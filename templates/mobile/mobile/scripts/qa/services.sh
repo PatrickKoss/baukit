@@ -100,7 +100,7 @@ start_default_services() {
   echo "qa: starting disposable PostgreSQL, Redis{% if context.auth_enabled %}, and Keycloak{% endif %}"
   "${compose[@]}" up -d --wait "${qa_compose_services[@]}"
 
-  export {{ context.app_env }}__DATABASE__URL="postgres://app:app@127.0.0.1:${postgres_port}/{{ context.app_crate }}"
+  export {{ context.app_env }}__DATABASE__URL="postgres://{{ context.app_crate }}_app:app@127.0.0.1:${postgres_port}/{{ context.app_crate }}"
   export {{ context.app_env }}__RATE_LIMIT__REDIS_URL="redis://127.0.0.1:${redis_port}/"
   export {{ context.app_env }}__HTTP__BIND_ADDRESS=127.0.0.1
   export {{ context.app_env }}__HTTP__PORT="$api_port"
@@ -120,7 +120,8 @@ start_default_services() {
   done
   cargo build --locked --manifest-path "$root/backend/Cargo.toml" \
     -p {{ context.app_name }}-bin "${cargo_bins[@]}"
-  "$qa_backend_bin_dir/migrate"
+  {{ context.app_env }}__DATABASE__URL="postgres://app:app@127.0.0.1:${postgres_port}/{{ context.app_crate }}" \
+    "$qa_backend_bin_dir/migrate"
   qa_before_api
 
   nohup "$qa_backend_bin_dir/api" \

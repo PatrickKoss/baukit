@@ -58,6 +58,26 @@ while not pathlib.Path(sys.argv[1]).exists() and os.getppid() == runner:
     time.sleep(0.1)
 """
 # Longer than the lease watchdog's 2 s poll, so a watchdog keyed to the boot step would fire.
+# Runs what the scripts send through su in a PATH of the phone, everything else in the shared fake.
+FAKE_PHONE_ADB = r"""
+if [[ "$*" != *'shell su 0 '* ]]; then exec "$0-host" "$@"; fi
+[[ ! -e "$PHONE/gone" ]] || { echo 'error: device offline' >&2; exit 1; }
+export PHONE_RULES="$PHONE/rules-$2"
+PATH="$PHONE/bin" exec /bin/sh -c "${*:4}"
+"""
+FAKE_PHONE_SU = r"""
+shift
+exec "$@"
+"""
+FAKE_PHONE_IPTABLES = r"""
+[[ ! -e "$PHONE/no-nat" ]] || { echo "can't initialize iptables table nat" >&2; exit 3; }
+rule="${*:5}"
+case "$4" in
+  -C) while read -r known; do [[ "$known" != "$rule" ]] || exit 0; done 2>/dev/null <"$PHONE_RULES"
+    exit 1 ;;
+  -A) echo "$rule" >>"$PHONE_RULES" ;;
+esac
+"""
 OWNER_CHECK_SECONDS = "5"
 BROKER = "https://pruefstand.lab.example"
 SIGTERM_WAIT_SECONDS = 15
@@ -204,6 +224,91 @@ class AndroidBrokerTests(BrokerTestCase):
         self.assertIn("adb -s 10.0.0.1:5555 reverse tcp:18080 tcp:18080", self.events.read_text())
 
 
+class AndroidHostAddressTests(BrokerTestCase):
+    PHONE = "10.0.0.1:5555"
+
+    def setUp(self):
+        super().setUp()
+        self.phone = self.root / "phone"
+        self.environment["PHONE"] = str(self.phone)
+        adb = self.sdk / "platform-tools/adb"
+        adb.rename(adb.with_name("adb-host"))
+        self.executable(adb, FAKE_PHONE_ADB)
+        self.executable(self.phone / "bin/su", FAKE_PHONE_SU)
+        self.executable(self.phone / "bin/iptables", FAKE_PHONE_IPTABLES)
+        self.executable(self.phone / "bin/id", "echo 0\n")
+        for program in (self.phone / "bin").iterdir():
+            program.write_text(program.read_text().replace("/usr/bin/env bash", "/bin/bash", 1))
+        (self.scripts / "local.sh").write_text("qa_reverse_ports=(18015)\n")
+
+    def reverse(self, device):
+        return run_process(
+            ["bash", str(self.scripts / "android-env.sh"), "reverse", device],
+            env={**self.environment, "BAUKIT_QA_DEVICE_BROKER": BROKER},
+            capture_output=True,
+            text=True,
+            timeout=qa.HANG_WATCHDOG_SECONDS,
+            check=False,
+        )
+
+    def rules(self, device):
+        path = self.phone / f"rules-{device}"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_a_leased_phone_sends_each_reversed_port_of_10_0_2_2_to_this_machine_once(self):
+        for _ in range(2):
+            result = self.reverse(self.PHONE)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        reversed_ports = {
+            event.rsplit("tcp:", 1)[1]
+            for event in self.events.read_text().splitlines()
+            if f"-s {self.PHONE} reverse tcp:" in event
+        }
+        self.assertLessEqual({"18080", "18015"}, reversed_ports)
+        self.assertCountEqual(
+            self.rules(self.PHONE),
+            [
+                f"OUTPUT -d 10.0.2.2 -p tcp --dport {port} -j REDIRECT --to-ports {port}"
+                for port in reversed_ports
+            ],
+        )
+
+    def test_a_local_emulator_gets_no_rule(self):
+        (self.phone / "bin/su").unlink()
+        result = self.reverse("emulator-5556")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rules("emulator-5556"), [])
+
+    def test_a_phone_image_without_root_ends_the_start_and_names_the_image_to_use(self):
+        (self.phone / "bin/su").unlink()
+        self.prepare_start()
+        self.executable(self.tools / "pruefstand", FAKE_PRUEFSTAND)
+        self.environment.pop("ANDROID_AVD_HOME")
+        self.events.write_text("{}\n")
+        self.attached.touch()
+        result = self.run_script(
+            "android-env.sh",
+            "start",
+            BAUKIT_QA_DEVICE_BROKER=BROKER,
+            BAUKIT_QA_ANDROID_EMULATORS="1",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"the system image of {self.PHONE} has no 'su 0'", result.stderr)
+        self.assertIn("google_apis image, not google_apis_playstore", result.stderr)
+        self.assertNotIn("install -r", self.events.read_text())
+
+    def test_another_failure_of_the_rule_does_not_blame_the_image(self):
+        for state, answer in (("no-nat", "iptables table nat"), ("gone", "device offline")):
+            with self.subTest(state=state):
+                (self.phone / state).touch()
+                result = self.reverse(self.PHONE)
+                (self.phone / state).unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"could not send 10.0.2.2:18080 on {self.PHONE}", result.stderr)
+                self.assertIn(answer, result.stderr)
+                self.assertNotIn("google_apis", result.stderr)
+
+
 PS_THAT_ANSWERS_AFTER_THE_LEASE_SCRIPT = r"""
 pid="${!#}"
 command_line="$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline")" || true
@@ -338,6 +443,7 @@ class GateOwnedLeaseTests(BrokerTestCase):
             cwd=self.root,
             env={
                 **self.environment,
+                "RUSTC_WRAPPER": "",
                 "PYTHONPATH": str(PROCESS_RUNNER),
                 "QA_SCRIPTS": str(self.scripts),
                 "OWNER_CHECK_SECONDS": OWNER_CHECK_SECONDS,

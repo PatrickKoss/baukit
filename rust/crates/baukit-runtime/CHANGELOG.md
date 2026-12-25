@@ -4,6 +4,19 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Each iteration of `supervised_loop` starts a trace of its own. Before, a loop started inside a span put every iteration into one trace that never ended.
+
+### Added
+
+- Feature `sqlx-postgres` with the module `answer_limit`: `answered`, `answered_on` and `in_transaction` end background work when PostgreSQL stops answering, and `ANSWER_LIMIT` is 35 seconds. sqlx waits without a limit, so a loop stood still after the network dropped a connection. With `answered_on` and `in_transaction` the server also ends the statement, and the connection keeps its place in the pool until the server answered.
+- `catch_panic` turns a panic of a future into the value `Panicked`. `join_failure` names a `JoinError` as `panicked` or `cancelled`, without the text of the panic.
+
+### Changed
+
+- The log lines of supervised tasks and the text of `ListenerPairError::Task` no longer contain the text of a panic, because it can hold user data. Change alerts and log queries that match it.
+
 ## [0.51.4] - 2026-12-23
 
 ## [0.51.3] - 2026-12-20

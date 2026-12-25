@@ -102,6 +102,11 @@ def _read_resp_frame(reader: IO[bytes]) -> list[str] | None:
     return parts
 
 
+class FreeLoopbackPortTests(unittest.TestCase):
+    def test_the_port_lies_below_the_range_that_docker_and_the_kernel_hand_out(self) -> None:
+        self.assertIn(STACK.free_loopback_port(), range(20000, 25000))
+
+
 def _start_fake_redis(test_case: unittest.TestCase) -> tuple[int, list[list[str]]]:
     commands: list[list[str]] = []
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -175,7 +180,7 @@ class WebSessionStackTest(unittest.TestCase):
         )
         stack = override.split("  stack:\n", 1)[1]
         self.assertIn("    image: localhost/baukit-playwright-python:", stack)
-        self.assertIn("        FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:", stack)
+        self.assertIn("        FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:", stack)
         self.assertIn("COPY --from=docker.io/library/python:", stack)
 
     def test_binaries_follow_the_cargo_target_directory(self) -> None:
@@ -230,7 +235,8 @@ class WebSessionStackTest(unittest.TestCase):
                         STACK.run(Path("/repo/fixture"), Path("/repo"))
                 commands = [call.args[0] for call in mocked.call_args_list]
                 self.assertEqual(commands[-1][-2:], ["down", "--volumes"])
-                self.assertTrue(all("baukit-web-session-" in command[3] for command in commands))
+                projects = [command[command.index("--project-name") + 1] for command in commands]
+                self.assertTrue(all("baukit-web-session-" in project for project in projects))
 
     def test_keep_stack_info_hands_off_to_mcp_smoke_and_teardown_cleans_up(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -438,10 +444,11 @@ class WebSessionStackTest(unittest.TestCase):
         assert isinstance(redis_commands, list)
         assert isinstance(kc_events, list)
         assert isinstance(captured_env, list)
-        self.assertEqual(len(psql_commands), 2)
-        db_name = psql_commands[0][-1].split('"')[1]
-        self.assertIn("CREATE DATABASE", psql_commands[0][-1])
-        self.assertIn(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)', psql_commands[1][-1])
+        self.assertEqual(len(psql_commands), 3)
+        self.assertIn('CREATE ROLE "demo_app_app" LOGIN', psql_commands[0][-1])
+        db_name = psql_commands[1][-1].split('"')[1]
+        self.assertIn("CREATE DATABASE", psql_commands[1][-1])
+        self.assertIn(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)', psql_commands[2][-1])
         self.assertEqual(
             redis_commands,
             [["SELECT", "1"], ["FLUSHDB"], ["SELECT", "1"], ["FLUSHDB"]],
@@ -465,6 +472,10 @@ class WebSessionStackTest(unittest.TestCase):
         expected_issuer = f"http://127.0.0.1:{kc_port}/realms/{realm_name}"
         self.assertEqual(
             stack_env.backend["DEMO_APP__DATABASE__URL"],
+            f"postgres://demo_app_app:app@127.0.0.1:5432/{db_name}",
+        )
+        self.assertEqual(
+            stack_env.migrate_database_url,
             f"postgres://postgres:postgres@127.0.0.1:5432/{db_name}",
         )
         self.assertEqual(
@@ -516,6 +527,7 @@ class WebSessionStackTest(unittest.TestCase):
             with (
                 patch.dict(STACK.os.environ, shared_env, clear=False),
                 patch.object(STACK, "fixture_ports", return_value=PORTS),
+                patch.object(STACK, "free_loopback_port", return_value=20001),
                 stack_commands_go_to(MagicMock(side_effect=fake_run_process)),
                 patch.object(STACK, "run_inside", side_effect=fake_run_inside),
             ):

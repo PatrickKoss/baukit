@@ -154,6 +154,7 @@ impl<'a> Machine<'a> {
                     state: query(&started.authorize_url, "state"),
                     code_challenge: query(&started.authorize_url, "code_challenge"),
                     hint: None,
+                    automatic: false,
                 },
                 Timestamp::now(),
             )
@@ -187,6 +188,7 @@ impl<'a> Machine<'a> {
                 Completer::Done => {}
             }
         }
+        trace_event!(self.sink, model: MODEL, node: "alpha", event: "Settled", args: {}, state: {});
         Ok(())
     }
 

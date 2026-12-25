@@ -173,23 +173,24 @@ impl IdentityAccountDeleter for RacingDeleter {
 /// Names operations and keys alike on both sides of the comparison.
 ///
 /// When two unused keys race for one subject, either may win, and the winner decides how later
-/// commands on both keys answer. Until then the keys are interchangeable, so the winner takes
-/// the name of the first key from there on.
+/// commands of the subject on both keys answer. Until then the keys are interchangeable, so the
+/// winner takes the name of the first key from there on. A key belongs to its subject, so a race
+/// renames nothing for another one.
 struct Names {
-    keys: [usize; KEYS],
+    keys: [[usize; KEYS]; SUBJECTS.len()],
     operations: Vec<Uuid>,
 }
 
 impl Names {
     fn new() -> Self {
         Self {
-            keys: std::array::from_fn(|index| index),
+            keys: [std::array::from_fn(|index| index); SUBJECTS.len()],
             operations: Vec::new(),
         }
     }
 
-    fn key(&self, name: usize) -> String {
-        key(self.keys[name])
+    fn key(&self, subject: usize, name: usize) -> String {
+        key(self.keys[subject][name])
     }
 
     fn is_new(&self, erased: &Erased) -> bool {
@@ -212,10 +213,16 @@ impl Names {
         }))
     }
 
-    fn shown_race(&mut self, names: (usize, usize), first: Erased, second: Erased) -> Vec<String> {
+    fn shown_race(
+        &mut self,
+        subject: usize,
+        names: (usize, usize),
+        first: Erased,
+        second: Erased,
+    ) -> Vec<String> {
         let second_won = matches!(first, Err(ErasureError::ProfileErased)) && self.is_new(&second);
         if second_won {
-            self.keys.swap(names.0, names.1);
+            self.keys[subject].swap(names.0, names.1);
             return vec![self.shown(second), self.shown(first)];
         }
         let mut results = vec![self.shown(first), self.shown(second)];
@@ -380,7 +387,9 @@ where
                 self.deleter.alone(inline_fails);
                 let login =
                     signed_in_again.then(|| Timestamp::now() + SignedDuration::from_hours(1));
-                let erased = self.erase(subject, login, &self.names.key(key)).await;
+                let erased = self
+                    .erase(subject, login, &self.names.key(subject, key))
+                    .await;
                 vec![self.names.shown(erased)]
             }
             Command::Concurrent {
@@ -389,7 +398,10 @@ where
                 inline_fails,
             } => {
                 self.deleter.race(inline_fails);
-                let (first_key, second_key) = (self.names.key(keys.0), self.names.key(keys.1));
+                let (first_key, second_key) = (
+                    self.names.key(subject, keys.0),
+                    self.names.key(subject, keys.1),
+                );
                 let first = self.erase(subject, None, &first_key);
                 let second = self.erase(subject, None, &second_key);
                 let (first, second) = match self.race_start {
@@ -399,7 +411,7 @@ where
                         (first, second)
                     }
                 };
-                self.names.shown_race(keys, first, second)
+                self.names.shown_race(subject, keys, first, second)
             }
             Command::RunJob { fails } => {
                 self.deleter.alone(fails);
@@ -571,7 +583,7 @@ impl ProductErasure for PostgresProfiles {
     }
 }
 
-const MIGRATIONS: [&str; 18] = [
+const MIGRATIONS: [&str; 20] = [
     baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
@@ -590,6 +602,8 @@ const MIGRATIONS: [&str; 18] = [
     baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
     baukit_erasure::POSTGRES_JOB_TRIGGER_MIGRATION_SQL,
     baukit_erasure::POSTGRES_CANCELLED_JOB_MIGRATION_SQL,
+    baukit_erasure::POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL,
+    baukit_erasure::POSTGRES_SUBJECT_KEYS_MIGRATION_SQL,
 ];
 
 impl Postgres {
@@ -694,7 +708,7 @@ async fn the_winner_of_a_race_never_changes_the_comparison() -> Result<(), Box<d
     };
     check_differential(
         config,
-        generate,
+        || generate,
         async || {
             Memory::new(RaceStart::FirstKey)
                 .await
@@ -734,7 +748,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<
     };
     check_differential(
         config,
-        generate,
+        || generate,
         async || {
             let database = match &local_template {
                 Some((_, databases, template)) => TestDatabase::Cloned(

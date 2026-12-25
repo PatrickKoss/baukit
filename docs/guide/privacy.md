@@ -113,7 +113,16 @@ Entitlement events arrive without a request, so they have no scope. Build the ca
 was ever erased then creates no row and counts as handled. The suite subject has to be the
 erased subject or one that `ProductErasure::further_subjects` returns.
 
+Your own `PlatformEventHandler` has no scope either. Write its rows about people through
+`EventWriteGuard`. It skips an erased person until that person has an account again. See
+[Rows about people in your own handler](../platform/platform-receiver.md#rows-about-people-in-your-own-handler).
+
 ### Jobs and refreshes
+
+`TokenRenewals` from `baukit-integrations` needs no fence. It only replaces the credentials that it
+read, so it never writes a row for an erased owner or over a new connection. See
+[Renew the access token](integrations.md#renew-the-access-token). The rest of this section is for a
+job that stores something itself.
 
 A job has no request either. Give it the time it was created as its login time. Then an erasure
 after that moment refuses its writes, also when the user has come back since:
@@ -157,11 +166,16 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | Table | Without the key |
 |---|---|
 | `baukit_credentials` | the credentials stay unless `ProductErasure` calls `erase_owner_credentials`, and a late `store` writes them again |
+| `baukit_token_renewals` | the row of a renewal stays unless `ProductErasure` calls `erase_owner_renewals`. A renewal that starts during the erasure deletes its row itself, unless the process is killed first |
 | `push_devices`, `push_pending_receipts`, `push_delivery_claims` | a registration or a send that ends after the erasure leaves a row with a device token or a claim |
 | `api_tokens` | a token created by a late request stays in the table |
+| `baukit_idempotency_receipts` | the answer of a write that ends after the erasure stays until its retention ends |
 
 With the key, the late insert fails because the owner is gone. For API tokens you can also call
-`insert_api_token` on the connection of a `begin_fenced_write` transaction.
+`insert_api_token` on the connection of a `begin_fenced_write` transaction. Claim an idempotency key the
+same way. Its receipts have a text owner, so a key to a table with another type needs a generated column. The
+[baukit-http README](../../rust/crates/baukit-http/README.md#keep-receipts-in-postgresql) has the SQL.
+Delete the receipts in `ProductErasure` with `erase_owner_idempotency_receipts`.
 
 `oauth_states` has no owner key, because its `user_id` is text that the product chooses. A row
 that a request starts just before the erasure can outlive it until `expires_at`, 10 minutes by
@@ -277,12 +291,16 @@ in `after`. For privacy, the order is:
 1. `baukit-jobs`, `0001` to `0004`. `0001_erasure.sql` adds a trigger on `job_outbox`.
 2. `baukit-erasure`, `0001_erasure.sql` (`POSTGRES_MIGRATION_SQL`) and
    `0002_erasure_reonboarding.sql` (`POSTGRES_REONBOARDING_MIGRATION_SQL`) to
-   `0007_erasure_cancelled_job.sql` (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`).
+   `0009_erasure_subject_keys.sql` (`POSTGRES_SUBJECT_KEYS_MIGRATION_SQL`).
    `0005_erasure_hash_keys.sql` (`POSTGRES_HASH_KEYS_MIGRATION_SQL`) references the
    tables of `baukit-credential-vault`'s `0001_baukit_data_keys.sql`, so that comes first.
-3. `baukit-data-subject`, `0001_data_subject.sql` (`POSTGRES_MIGRATION_SQL`) and
-   `0002_data_subject_exports.sql` (`POSTGRES_EXPORTS_MIGRATION_SQL`). `0001` adds a
-   trigger to `job_outbox` and references `erasure_operations`. Apply both files even for an
+   The last `UPDATE` in `0007` marks pending operations without a pending or running job as failed. Leave it out if your
+   product creates the job later than the operation.
+3. `baukit-data-subject`, `0001_data_subject.sql` (`POSTGRES_MIGRATION_SQL`),
+   `0002_data_subject_exports.sql` (`POSTGRES_EXPORTS_MIGRATION_SQL`),
+   `0004_data_subject_expired_attempt.sql` (`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`) and
+   `0005_data_subject_cancelled_job.sql` (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`). `0001` adds a
+   trigger to `job_outbox` and references `erasure_operations`. Apply all four files even for an
    erasure-only product.
 
 `baukit-erasure` lists `baukit-jobs` and `baukit-credential-vault` under `after`, and

@@ -13,7 +13,7 @@ SHARED = (
     "product=shop",
 )
 DIRECT = (*SHARED, "backing.postgres.shared.directUrlSecretRef.name=shop-db-direct")
-PASSWORD_SECRET = "backing.postgres.passwordSecretRef.name=platform-db-shop-owner"
+PASSWORD_SECRET = "backing.postgres.passwordSecretRef.name=platform-db-shop-app"
 CERTIFICATE = "backing.postgres.shared.clientCertificateSecretRef.name=platform-db-shop-direct"
 PROCESSES = [("Deployment", "api"), ("Deployment", "worker"), ("Job", "migrate")]
 URL = "SHOP__DATABASE__URL"
@@ -124,7 +124,7 @@ class SharedPostgresSplitTest(unittest.TestCase):
                 login = [
                     item
                     for source in volume["projected"]["sources"]
-                    if source["secret"]["name"] == "platform-db-shop-owner"
+                    if source["secret"]["name"] == "platform-db-shop-app"
                     for item in source["secret"]["items"]
                 ]
                 self.assertEqual(
@@ -146,11 +146,11 @@ class SharedPostgresSplitTest(unittest.TestCase):
                     if "secret" in source
                 ]
                 with self.subTest(process=process, sources=names):
-                    self.assertEqual(names.count("platform-db-shop-owner"), 1)
+                    self.assertEqual(names.count("platform-db-shop-app"), 1)
 
     def test_the_volume_names_the_password_secret_for_the_kubelet_event(self) -> None:
         for secret, volume in [
-            ("platform-db-shop-owner", "baukit-secrets-platform-db-shop-owner"),
+            ("platform-db-shop-app", "baukit-secrets-platform-db-shop-app"),
             ("db.login", "baukit-secrets-db-login"),
             ("a" * 47 + "-" + "b" * 60, "baukit-secrets-" + "a" * 47),
         ]:
@@ -182,8 +182,8 @@ class SharedPostgresSplitTest(unittest.TestCase):
         password = (
             "password",
             {
-                "USERNAME": "platform-db-shop-owner/username",
-                "PASSWORD": "platform-db-shop-owner/password",
+                "USERNAME": "platform-db-shop-app/username",
+                "PASSWORD": "platform-db-shop-app/password",
             },
         )
         seed = ("seed.enabled=true", "deploymentEnvironment=local")
@@ -220,6 +220,141 @@ class SharedPostgresSplitTest(unittest.TestCase):
         ]:
             with self.subTest(reason=reason):
                 result = render_result(ALL_OPTIONS, CERTIFICATE, *settings)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+
+
+MIGRATE = ("Job", "migrate")
+APP = [("Deployment", "api"), ("Deployment", "worker"), ("Job", "seed")]
+SEED = ("seed.enabled=true", "deploymentEnvironment=local")
+MIGRATION_PASSWORD = "migration.passwordSecretRef.name=platform-db-shop-migrate"
+MIGRATION_CERTIFICATE = "migration.clientCertificateSecretRef.name=platform-db-shop-migrate-direct"
+MIGRATION_URL = "migration.urlSecretRef.name=shop-db-migrate"
+DEDICATED = (*SHARED, *SEED, "backing.postgres.mode=dedicated")
+APP_URL = "backing.postgres.dedicated.urlSecretRef.name=shop-db-app"
+PASSWORD_LOGIN = (
+    "password",
+    {
+        "USERNAME": "platform-db-shop-migrate/username",
+        "PASSWORD": "platform-db-shop-migrate/password",
+    },
+)
+CERTIFICATE_LOGIN = (
+    "client_certificate",
+    {
+        "USERNAME": "platform-db-shop-migrate-direct/username",
+        "CERT": "platform-db-shop-migrate-direct/tls.crt",
+        "KEY": "platform-db-shop-migrate-direct/tls.key",
+    },
+)
+
+
+def secrets(docs: list[dict], kind: str, process: str) -> set[str]:
+    [workload] = find(docs, kind, f"{RELEASE}-baukit-app-{process}")
+    return {
+        source["secret"]["name"]
+        for volume in workload["spec"]["template"]["spec"]["volumes"]
+        for source in volume.get("projected", {}).get("sources", [])
+        if "secret" in source
+    }
+
+
+class MigrationLoginTest(unittest.TestCase):
+    def assert_only_the_migrate_job_changes(
+        self, before: tuple[str, ...], settings: tuple[str, ...]
+    ) -> list[dict]:
+        old, new = render(*before), render(*before, *settings)
+        migrate = f"{RELEASE}-baukit-app-migrate"
+
+        def others(docs: list[dict]) -> list[dict]:
+            return [doc for doc in docs if not doc["metadata"]["name"].startswith(migrate)]
+
+        self.assertEqual(others(new), others(old))
+        return new
+
+    def test_only_the_migrate_job_gets_a_shared_migration_login(self) -> None:
+        for app in ((PASSWORD_SECRET,), (PASSWORD_SECRET, CERTIFICATE)):
+            for setting, expected in [
+                (MIGRATION_PASSWORD, PASSWORD_LOGIN),
+                (MIGRATION_CERTIFICATE, CERTIFICATE_LOGIN),
+            ]:
+                with self.subTest(app=app, setting=setting):
+                    docs = self.assert_only_the_migrate_job_changes(
+                        (*DIRECT, *SEED, *app), (f"backing.postgres.shared.{setting}",)
+                    )
+                    self.assertEqual(login(docs, *MIGRATE), expected)
+                    self.assertEqual(
+                        database_secret(docs, *MIGRATE), [{"name": "shop-db-direct", "key": "uri"}]
+                    )
+                    self.assertTrue(
+                        secrets(docs, *MIGRATE).isdisjoint(
+                            {"platform-db-shop-app", "platform-db-shop-direct"}
+                        )
+                    )
+
+    def test_a_shared_migration_url_replaces_the_login_and_leaves_the_pooler(self) -> None:
+        docs = self.assert_only_the_migrate_job_changes(
+            (*SHARED, *SEED, PASSWORD_SECRET),
+            (
+                f"backing.postgres.shared.{MIGRATION_URL}",
+                "backing.postgres.shared.migration.urlSecretRef.key=url",
+            ),
+        )
+        self.assertEqual(login(docs, *MIGRATE), (None, {}))
+        self.assertEqual(
+            database_secret(docs, *MIGRATE), [{"name": "shop-db-migrate", "key": "url"}]
+        )
+        self.assertNotIn(POOLER, pod_selectors(docs, "migrate"))
+        self.assertIn(POOLER, pod_selectors(docs, "worker"))
+
+    def test_a_dedicated_app_url_leaves_the_owner_to_the_migrate_job(self) -> None:
+        owner = [{"name": f"{RELEASE}-postgres-app", "key": "uri"}]
+        docs = render(*DEDICATED)
+        for process in (*APP, MIGRATE):
+            self.assertEqual(database_secret(docs, *process), owner)
+        for password, app_login in [((), None), ((PASSWORD_SECRET,), "password")]:
+            docs = render(*DEDICATED, APP_URL, *password)
+            for process in APP:
+                with self.subTest(process=process, password=password):
+                    self.assertEqual(
+                        database_secret(docs, *process), [{"name": "shop-db-app", "key": "uri"}]
+                    )
+                    self.assertEqual(login(docs, *process)[0], app_login)
+                    self.assertNotIn(owner[0]["name"], secrets(docs, *process))
+            self.assertEqual(database_secret(docs, *MIGRATE), owner)
+            self.assertEqual(login(docs, *MIGRATE), (None, {}))
+
+    def test_a_dedicated_migration_login_reaches_only_the_migrate_job(self) -> None:
+        for setting, expected in [
+            (MIGRATION_PASSWORD, PASSWORD_LOGIN),
+            (MIGRATION_CERTIFICATE, CERTIFICATE_LOGIN),
+        ]:
+            with self.subTest(setting=setting):
+                docs = self.assert_only_the_migrate_job_changes(
+                    (*DEDICATED, APP_URL),
+                    tuple(f"backing.postgres.dedicated.{s}" for s in (MIGRATION_URL, setting)),
+                )
+                self.assertEqual(login(docs, *MIGRATE), expected)
+                self.assertEqual(
+                    database_secret(docs, *MIGRATE), [{"name": "shop-db-migrate", "key": "uri"}]
+                )
+
+    def test_a_migration_login_that_the_job_could_not_use_does_not_render(self) -> None:
+        shared = f"backing.postgres.shared.{MIGRATION_PASSWORD}"
+        dedicated = f"backing.postgres.dedicated.{MIGRATION_PASSWORD}"
+        for settings, reason in [
+            ((*SHARED, shared), "needs its urlSecretRef or shared.directUrlSecretRef"),
+            ((*DEDICATED, shared), "needs mode shared"),
+            ((*DIRECT, dedicated), "needs mode dedicated"),
+            ((*DEDICATED, dedicated), "dedicated.migration needs its urlSecretRef"),
+            ((*DIRECT, shared, "config.secretDelivery=env"), "needs config.secretDelivery files"),
+            (
+                (*DIRECT, shared, f"backing.postgres.shared.{MIGRATION_CERTIFICATE}"),
+                "not both",
+            ),
+        ]:
+            with self.subTest(reason=reason):
+                result = render_result(ALL_OPTIONS, *settings)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(reason, result.stderr)
 

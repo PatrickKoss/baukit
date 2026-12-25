@@ -30,12 +30,12 @@ pub struct Payload {
 /// not exactly one well-formed provider path segment.
 pub fn parse_payload(value: &serde_json::Value, provider_id: &str) -> Result<Payload, JobError> {
     let payload: Payload = serde_json::from_value(value.clone())
-        .map_err(|_| JobError::permanent("invalid identity deletion payload"))?;
+        .map_err(|_| JobError::permanent("invalid_deletion_payload"))?;
     if payload.provider_id != provider_id {
-        return Err(JobError::permanent("identity deletion provider mismatch"));
+        return Err(JobError::permanent("identity_provider_mismatch"));
     }
     if !crate::kernel::is_well_formed_subject(&payload.subject) {
-        return Err(JobError::permanent("invalid identity deletion payload"));
+        return Err(JobError::permanent("invalid_deletion_payload"));
     }
     Ok(payload)
 }
@@ -107,7 +107,8 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
 impl<D, S: ErasureStore> IdentityDeletionHandler<D, S> {
     /// `Claim` and `WorkerDelete` for an attempt whose request reached the provider, in
     /// `work` when the attempt's outcome commits there. The claim is logged with the answer,
-    /// because a deferred job consumes no attempt and the model has no step for it.
+    /// because a deferral up to `WorkerConfig::max_deferrals` consumes no attempt and the model
+    /// has no step for it.
     async fn trace_attempt(
         &self,
         work: Option<&mut S::UnitOfWork>,
@@ -131,7 +132,7 @@ impl<D, S: ErasureStore> IdentityDeletionHandler<D, S> {
                 Err(error) => Err(error),
             },
         };
-        emitted.map_err(|_| JobError::retryable("erasure trace line unavailable"))
+        emitted.map_err(|_| JobError::retryable("trace_line_unavailable"))
     }
 }
 
@@ -166,7 +167,7 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
         if job.job_type != IDENTITY_DELETE_JOB_TYPE {
-            return Err(JobError::permanent("identity deletion provider mismatch"));
+            return Err(JobError::permanent("identity_provider_mismatch"));
         }
         let payload = match parse_payload(&job.payload, &self.provider_id) {
             Ok(payload) => payload,
@@ -175,14 +176,14 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
         self.store
             .prepare_trace()
             .await
-            .map_err(|_| JobError::retryable("erasure trace table unavailable"))?;
+            .map_err(|_| JobError::retryable("trace_table_unavailable"))?;
         let (result, recorded) = observing(self.deleter.delete_account(&payload.subject)).await;
         let answer = answer_of(recorded, &result);
         let attempt = Some((payload.subject.as_str(), answer));
         match result {
             Ok(()) => {}
             Err(IdentityDeletionError::Retryable) => {
-                let error = JobError::retryable("identity deletion temporarily unavailable");
+                let error = JobError::retryable("identity_deletion_unavailable");
                 if job.attempts < job.max_attempts {
                     let requeued = Saga::PENDING;
                     self.trace_attempt(None, &payload.subject, job, answer, requeued)
@@ -201,7 +202,7 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
             }
             Err(IdentityDeletionError::Unavailable { retry_after }) => {
                 return Err(JobError::deferred(
-                    "identity provider unavailable",
+                    "identity_provider_unavailable",
                     retry_after,
                 ));
             }
@@ -210,7 +211,7 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
                     .fail_for_good(
                         job,
                         payload.operation_id,
-                        JobError::permanent("identity deletion rejected permanently"),
+                        JobError::permanent("identity_deletion_rejected"),
                         "identity deletion rejected permanently",
                         attempt,
                     )
@@ -233,14 +234,14 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
             .store
             .begin()
             .await
-            .map_err(|_| JobError::retryable("erasure completion database unavailable"))?;
+            .map_err(|_| JobError::retryable("database_unavailable"))?;
         let owned = self
             .store
             .complete_lease(&mut work, cancellation.lease())
             .await
-            .map_err(|_| JobError::retryable("erasure completion job store unavailable"))?;
+            .map_err(|_| JobError::retryable("job_store_unavailable"))?;
         if !owned {
-            return Err(JobError::retryable("erasure completion lease lost"));
+            return Err(JobError::retryable("job_lease_lost"));
         }
         crate::store::assert_identity_erased(answer, "worker");
         self.store
@@ -248,21 +249,21 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
             .await
             .map_err(|error| match error {
                 crate::ErasureError::OperationFailed => {
-                    JobError::permanent("erasure operation already failed")
+                    JobError::permanent("erasure_already_failed")
                 }
-                _ => JobError::retryable("erasure completion receipt unavailable"),
+                _ => JobError::retryable("receipt_unavailable"),
             })?;
         self.store
             .delete_job(&mut work, job.id)
             .await
-            .map_err(|_| JobError::retryable("erasure completed job cleanup unavailable"))?;
+            .map_err(|_| JobError::retryable("job_cleanup_unavailable"))?;
         let completed = Saga::COMPLETED;
         self.trace_attempt(Some(&mut work), &payload.subject, job, answer, completed)
             .await?;
         self.store
             .commit(work)
             .await
-            .map_err(|_| JobError::retryable("erasure completion commit unavailable"))?;
+            .map_err(|_| JobError::retryable("commit_failed"))?;
         Ok(())
     }
 }

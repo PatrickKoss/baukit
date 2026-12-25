@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Security
+
+- Traefik no longer answers on 80 and 443 with a masked client address. k3s ServiceLB forwarded requests from its own pod address on a node without a Traefik pod, on every node address outside the status of Service `traefik`, and while its pod restarted. An IP allowlist with the pod network admitted these requests, and all clients of that node shared one rate-limit bucket. The `traefik` base sets `allocateLoadBalancerNodePorts: false` and adds the NetworkPolicy `deny-traefik-servicelb-ingress` in `kube-system`, so such a connection is refused. **This can take an address offline**: before you update, check that every address your clients use is in the Service status, and afterwards remove the node ports once. Step 37 of the 0.52.0 upgrade has the commands.
+- The access log of Traefik no longer has `RequestPath`, because a path such as `/invite/CODE` can hold a code. A line keeps the time, host, method, router, service, status and duration. If a query or a dashboard of yours reads `RequestPath`, use the access log of the web image, which has the first path segment, or the `request completed` lines of the API, which have the route pattern.
+
+### Changed
+
+- The `keycloak` base runs the rebuilt image of Keycloak 26.8.4 (`sha256:d6fa62cd...54bb165`). Upstream updated the NSS and NSPR libraries, which fixes CVE-2026-149235 (high). The files of Keycloak are the same.
+- The ZooKeeper of PostHog runs the rebuilt image of 3.9.7 (`sha256:0601c901...ca23c5d6`), which has the fixed glibc of CVE-2026-136270. `lint/image-findings.toml` allows CVE-2026-93452 for it, because upstream still ships the old snappy-java. ZooKeeper calls that library only when snapshot compression is on, and it is off.
+- `components/tenant-database` splits the role that owned a product's database. `<database>_schema` owns it, the logins `<database>_app_a` and `<database>_app_b` of the processes only have the rights that the migrations grant to the group `appRole`, and the login `<database>_migrate` changes tables. The copies are `platform-db-<name>-app` and `platform-db-<name>-migrate`, and `platform-db-<name>-owner` is gone. `components/tenant-database-certificate` adds `<database>_migrate_direct`, and `<database>_direct` is limited to 12 connections. The ConfigMap needs the new key `appRole`, and one environment per cluster adds the new `components/tenant-database-group`. Upgrade note: an existing database has to move first, or its processes lose access to their tables. The component's README has the order, `move-owner.sql` and `finish-move.sql`.
+- `copy-database-credentials` also copies the single login of a `DatabaseRole` `*-migrate`. Names that end in `-owner` still work.
+- `lint/database_roles.py` fails when an app login is a member of the role that owns the database, directly or through another role. `lint/connection_budget.py` counts the migration login against its own limit and fails when the migrate Job does not use it.
+
+### Fixed
+
+- The e2e cluster, `deploy/smoke/k3d-smoke.sh` and `observe-forward.sh --free-ports` take local ports between 20000 and 24999. Before, they came from the range that Docker and the kernel hand out, so a container started in between could take one and `k3d cluster create` ended with "port is already allocated".
+- `tailscale-proxy-class` gives a proxy 256Mi of memory, up from 128Mi, and sets `GOMEMLIMIT=200MiB`. One proxy pod can carry every name of the tailnet. With downloads running through it, a proxy ran out of memory twice in a day, and all of its names were unreachable for some seconds each time. The request rises by 128Mi per proxy, so check that the node has room.
+- The offboarding steps of `components/tenant-database` work for a product that used the pooler. They now end PgBouncer's idle connections, which made PostgreSQL refuse `DROP DATABASE` for ten minutes, and list the drops in an order that PostgreSQL accepts.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

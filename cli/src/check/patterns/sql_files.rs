@@ -6,8 +6,9 @@ use anyhow::{Context, Result};
 use regex::{Captures, Regex};
 use serde::Deserialize;
 
-use super::{NAME, RULES};
+use super::NAME;
 use crate::check::{Finding, relative, walk};
+use crate::embedded::AST_GREP_RULES;
 
 const RULE_FILE: &str = "rules/rust-sql-limited-lock-in-subquery.yml";
 static COMMENT: LazyLock<Result<Regex, regex::Error>> =
@@ -26,7 +27,7 @@ struct Literal {
 }
 
 pub(super) fn findings(root: &Path) -> Result<Vec<Finding>> {
-    let source = RULES
+    let source = AST_GREP_RULES
         .get_file(RULE_FILE)
         .and_then(include_dir::File::contents_utf8)
         .with_context(|| format!("the CLI embeds no {RULE_FILE}"))?;

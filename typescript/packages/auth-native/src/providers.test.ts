@@ -18,7 +18,9 @@ it('rejects missing and malformed scheduling claims without exposing token text'
     'header.invalid.signature',
     `header.${btoa('{"sub":false,"exp":30}')}.signature`,
   ])
-    expect(() => tokenTiming(value)).toThrow('OIDC token endpoint returned an invalid response.');
+    expect(() => tokenTiming(value)).toThrow(
+      'The sign-in service returned an invalid token response.',
+    );
 });
 
 describe('Clerk native contract', () => {
@@ -228,7 +230,8 @@ describe('Clerk native local clearing', () => {
     ['a sign-out', (client: ClerkNativeClient) => client.signOut()],
     [
       'an erasure',
-      (client: ClerkNativeClient) => client.clearSession({ reason: 'profile_erased' as const }),
+      (client: ClerkNativeClient) =>
+        client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } }),
     ],
   ])('drops a token that arrives after %s', async (_name, end) => {
     const { client, hold, answer } = heldToken();
@@ -349,9 +352,13 @@ it('persists WorkOS fresh authentication across erasure, reload, failed exchange
   await client.signIn();
   expect(authorize.mock.calls.at(-1)?.[0].prompt).toBeUndefined();
 
-  await client.clearSession({ reason: 'profile_erased' });
+  await client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } });
   expect(expired).toHaveBeenCalledTimes(1);
-  expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
+  expect(expired).toHaveBeenCalledWith({
+    type: 'session-expired',
+    reason: 'profile_erased',
+    erased: { profileId: 'profile' },
+  });
   expect(client.session()).toBeUndefined();
   expect(values.has('workos-test.session')).toBe(false);
   expect(values.get('workos-test.force-login')).toBe('1');
@@ -431,6 +438,37 @@ describe('WorkOS cold-start restore', () => {
     );
     expect(await rejected.client.initialize()).toBeUndefined();
     expect(rejected.values.has('restore.session')).toBe(false);
+  });
+
+  it('opens with the expired session after 5 s and publishes the late refresh', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (response: Response) => void = () => undefined;
+      const { client } = restoreEnvironment(
+        expired,
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      const started = vi.fn();
+      void client.initialize().then(started);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(started).toHaveBeenCalledWith(expect.objectContaining({ subject: 'user_123' }));
+      const changes = vi.fn();
+      client.subscribe(changes);
+      answer(
+        new Response(
+          JSON.stringify({ access_token: token('user_123', 900), refresh_token: 'refresh_new' }),
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(changes).toHaveBeenCalledWith(
+        expect.objectContaining({ refreshToken: 'refresh_new' }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('restores a live session without a token request', async () => {

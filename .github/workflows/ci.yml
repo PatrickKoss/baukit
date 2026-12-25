@@ -486,10 +486,8 @@ jobs:
           path: cli/target/debug
       - name: Mark baukit CLI executable
         run: chmod +x cli/target/debug/baukit
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Hash the image pins of the platform
         id: platform-images
@@ -851,11 +849,8 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust cargo:kani-verifier
-      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - env:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
           BAUKIT_PROOF_MUTANTS_USE_WORKSPACE_TARGET: "1"
@@ -939,11 +934,8 @@ jobs:
           key: deploy-tools-tla2tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
           restore-keys: |
             deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
-      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - env:
           BAUKIT_GATE_WORKERS: 4
         run: scripts/ci-gate.sh --step models
@@ -962,11 +954,8 @@ jobs:
         with:
           path: .tools
           key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
-      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - run: scripts/install-deploy-tools.sh
       - env:
           BAUKIT_GATE_WORKERS: 4
@@ -995,11 +984,8 @@ jobs:
           key: deploy-tools-tla2tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
           restore-keys: |
             deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
-      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
@@ -1272,15 +1258,31 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
       - if: startsWith(matrix.flavor, 'platform')
-        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        name: Install the pinned Java
+        run: bash scripts/ci-java.sh
+      - if: matrix.flavor == 'mobile-pwa-auth'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+          path: typescript/.playwright-browsers
+          key: ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+      - name: Restore an empty Ubuntu apt source
+        if: matrix.flavor == 'mobile-pwa-auth'
+        run: bash scripts/ci-apt-sources.sh
+      - name: Install the browsers of the local data check
+        if: matrix.flavor == 'mobile-pwa-auth'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
+        run: |
+          corepack pnpm --dir typescript install --frozen-lockfile
+          corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install --with-deps chromium webkit
       - name: Generate and verify the fixture
         env:
           BAUKIT_CLI_BUILT: "1"
           BAUKIT_TYPESCRIPT_BUILT: "1"
           BAUKIT_FIXTURE_FLAVORS: ${{ matrix.flavor }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
           BAUKIT_FIXTURE_SKIP_IMAGE: ${{ matrix.flavor == 'auth' && '1' || '0' }}
           MISE_GITHUB_TOKEN: ${{ github.token }}
         run: scripts/ci-gate.sh --step generated-fixture
@@ -1433,10 +1435,8 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-playwright-
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
@@ -1527,10 +1527,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - name: Install Corepack
         run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
@@ -1840,10 +1838,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - name: Install Corepack
         run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm

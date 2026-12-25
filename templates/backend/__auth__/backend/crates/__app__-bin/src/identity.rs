@@ -49,19 +49,18 @@ pub async fn mcp_verifier(
     startup_budget: Duration,
 ) -> Result<Arc<ProviderVerifier>, Box<dyn Error>> {
     if auth.provider == AuthProvider::Clerk {
-        let client_id = config
-            .oauth_client_id
-            .as_deref()
-            .filter(|id| !id.is_empty());
+        let clients = &config.oauth_client_ids;
+        let any_client = clients.is_empty();
         let jwks = config.jwks_uri.as_deref();
-        let verifier: Arc<ProviderVerifier> = match (client_id, jwks) {
-            (Some(id), Some(uri)) => Arc::new(
-                baukit_auth::ClerkOAuthVerifier::from_jwks_uri(&config.issuer, id, uri)?.into(),
+        let verifier: Arc<ProviderVerifier> = match (any_client, jwks) {
+            (false, Some(uri)) => Arc::new(
+                baukit_auth::ClerkOAuthVerifier::from_jwks_uri(&config.issuer, clients, uri)?
+                    .into(),
             ),
-            (Some(id), None) => {
-                Arc::new(baukit_auth::ClerkOAuthVerifier::new(&config.issuer, id)?.into())
+            (false, None) => {
+                Arc::new(baukit_auth::ClerkOAuthVerifier::new(&config.issuer, clients)?.into())
             }
-            (None, Some(uri)) => Arc::new(
+            (true, Some(uri)) => Arc::new(
                 baukit_auth::ClerkMcpVerifier::from_jwks_uri(
                     &config.issuer,
                     config.required_scopes.clone(),
@@ -69,7 +68,7 @@ pub async fn mcp_verifier(
                 )?
                 .into(),
             ),
-            (None, None) => Arc::new(
+            (true, None) => Arc::new(
                 baukit_auth::ClerkMcpVerifier::new(&config.issuer, config.required_scopes.clone())?
                     .into(),
             ),

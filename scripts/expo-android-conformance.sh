@@ -6,12 +6,13 @@ BOOT_SECONDS=240
 EMULATOR_EXIT_SECONDS=30
 RESULT_SECONDS=240
 # Bump when the saved quick-boot state changes; it keys the snapshot name.
-EXPO_ANDROID_SNAPSHOT_SCHEMA=expo-1
+EXPO_ANDROID_SNAPSHOT_SCHEMA=expo-2
 # The apps' saveResult writes this file, relative to the app's data directory.
 RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPO_ANDROID_REPO="$(cd "$EXPO_ANDROID_SCRIPTS/.." && pwd)"
 EXPO_ANDROID_QA="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa"
+EMULATOR_IMAGE=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 EMULATOR_HOST_LOCK_SCRIPT="$EXPO_ANDROID_QA/android-host-lock.py"
 EMULATOR_HOST_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock"
 # The keeper of a gate looks for containers only when the file of its session is here.
@@ -59,12 +60,28 @@ expo_android_init() {
   trap 'expo_android_cleanup || true; trap - EXIT; exit 143' TERM
 }
 
+# A signal can arrive before the run keeps the pid of the job it just started. The emulator is the
+# first job and Metro the second.
+expo_android_keep_last_job() {
+  local last_job=${!:-}
+  if [[ -z "$emulator_pid" ]]; then
+    emulator_pid=$last_job
+  elif [[ -z "$metro_pid" && "$last_job" != "$emulator_pid" ]]; then
+    metro_pid=$last_job
+  fi
+}
+
 # Invoked indirectly by the traps.
 # shellcheck disable=SC2329
 expo_android_cleanup() {
   trap '' HUP INT TERM
-  if [[ -n "$metro_pid" ]]; then kill -- "-$metro_pid" 2>/dev/null || true; fi
+  expo_android_keep_last_job
+  # Metro has no group of its own until setsid ran.
+  if [[ -n "$metro_pid" ]]; then
+    kill -- "-$metro_pid" 2>/dev/null || kill "$metro_pid" 2>/dev/null || true
+  fi
   if [[ -e "$EMULATOR_CONTAINERS/$emulator_session" ]]; then
+    if [[ -n "$emulator_pid" ]]; then kill "$emulator_pid" 2>/dev/null || true; fi
     # The process that holds the host lock tries again once this run ended.
     expo_android_stop_containers "$emulator_session" || return 1
   elif [[ -n "$emulator_pid" ]]; then
@@ -158,6 +175,28 @@ expo_android_wait_boot() {
   done
 }
 
+expo_android_wait_ready() {
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --wait-until-ready adb "$android_serial" \
+    "$artifacts/android-health.log" || {
+    echo "The system UI of $android_serial did not become ready after the boot" >&2
+    expo_android_drop_loaded_snapshot
+    exit 1
+  }
+}
+
+# Arguments: the snapshot name.
+expo_android_save_snapshot() {
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --settle adb "$android_serial" || exit 1
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --wait-for-idle adb "$android_serial" || {
+    echo "The system UI of $android_serial did not become idle; not saving the snapshot" >&2
+    exit 1
+  }
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --check-health adb "$android_serial" \
+    "$artifacts/android-health.log" || exit 1
+  expo_adb logcat -b all -c || exit 1
+  python3 "$EXPO_ANDROID_QA/android-adb.py" --save-snapshot adb "$android_serial" "$1" || exit 1
+}
+
 # Generated projects take the same lock, because every emulator on a host shares one adb server.
 expo_android_acquire_host() {
   [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" != held ]] || return 0
@@ -232,6 +271,8 @@ expo_android_boot() {
     else
       emulator_args+=(-snapshot "$snapshot_name" -no-snapshot-save -read-only)
     fi
+    docker image inspect "$EMULATOR_IMAGE" >/dev/null 2>&1 ||
+      bash "$EXPO_ANDROID_SCRIPTS/docker-retry.sh" docker pull --quiet "$EMULATOR_IMAGE" >/dev/null
     # Some WSL/Linux hosts expose KVM without granting the current login group
     # access. A short-lived container keeps the current uid but selects KVM's
     # gid, avoiding chmod, setfacl, group edits, or other host-system mutation.
@@ -255,7 +296,7 @@ expo_android_boot() {
         -e ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
         -e ANDROID_AVD_HOME="$ANDROID_AVD_HOME" \
         -e ANDROID_ADB_SERVER_PORT \
-        ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
+        "$EMULATOR_IMAGE" \
         "$ANDROID_SDK_ROOT/emulator/emulator" \
         "${emulator_args[@]}"
     ) >"$artifacts/emulator.log" 2>&1 &
@@ -268,8 +309,9 @@ expo_android_boot() {
   [[ " ${emulator_args[*]} " != *" -snapshot "* ]] || loads_snapshot=1
 
   expo_android_wait_boot
+  expo_android_wait_ready
   if (( seed_snapshot == 1 )); then
-    python3 "$EXPO_ANDROID_QA/android-adb.py" --save-snapshot adb "$android_serial" "$snapshot_name"
+    expo_android_save_snapshot "$snapshot_name"
     touch "$snapshot_ready"
     python3 "$EXPO_ANDROID_QA/android-adb.py" --prune-snapshots "$avd_dir" "$snapshot_name" "$avd_name"
     if [[ -n "$snapshot_lock_fd" ]]; then
@@ -337,7 +379,13 @@ expo_android_launch() {
   expo_adb shell am force-stop "$app_id"
   expo_adb shell run-as "$app_id" rm -f "$RESULT_FILE" || return 1
   expo_adb logcat -c
-  expo_adb shell monkey -p "$app_id" -c android.intent.category.LAUNCHER 1 >"$artifacts/launch.txt" 2>&1
+  local status=0
+  expo_adb shell am start -n "$app_id/.MainActivity" -W >"$artifacts/launch.txt" 2>&1 || status=$?
+  if ((status)) || grep -q '^Error' "$artifacts/launch.txt"; then
+    cat "$artifacts/launch.txt" >&2
+    echo "Could not start $app_id" >&2
+    return 1
+  fi
 }
 
 # The file does not exist until the app finishes.
@@ -349,6 +397,12 @@ expo_android_read_result() {
 # Arguments: the failure marker, then every marker this launch must report.
 expo_android_await_markers() {
   expo_await_markers expo_android_read_result "$artifacts/result.txt" "$@"
+}
+
+expo_android_check_keyboard() {
+  rm -rf "$artifacts/keyboard"
+  mkdir -p "$artifacts/keyboard"
+  python3 "$EXPO_ANDROID_SCRIPTS/expo_keyboard_probe.py" --artifacts "$artifacts/keyboard"
 }
 
 expo_android_run_device() {
@@ -382,4 +436,5 @@ expo_android_run_device() {
     BAUKIT_HERMES_VECTORS_PASS \
     BAUKIT_NOTIFICATIONS_DENIED_PASS
   expo_record_device_counts "$artifacts/result-granted.txt" "$artifacts/result.txt"
+  expo_android_check_keyboard
 }

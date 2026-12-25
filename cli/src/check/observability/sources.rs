@@ -8,8 +8,8 @@ use anyhow::Result;
 use super::{
     super::{relative, walk},
     has_extension,
-    promql::{CATALOG_METRICS, is_metric_name},
-    tokens::{self, MetricCall, MetricName},
+    promql::{CATALOG_HISTOGRAMS, CATALOG_METRICS, is_metric_name},
+    tokens::{self, BucketCall, MetricCall, MetricName},
 };
 
 const HISTOGRAM_MARKER: &str = "histogram";
@@ -43,7 +43,22 @@ pub struct SourceProblem {
 #[derive(Debug, Default)]
 pub struct SourceScan {
     pub metrics: BTreeMap<String, EmittedMetric>,
+    /// Metrics that a `.histogram_buckets(..)` call gives buckets.
+    pub bucketed: BTreeSet<String>,
     pub problems: Vec<SourceProblem>,
+}
+
+impl SourceScan {
+    /// Emitted histograms without buckets, which Prometheus sees as summaries. Baukit gives its
+    /// catalog histograms buckets itself.
+    pub fn unbucketed_histograms(&self) -> BTreeSet<&str> {
+        self.metrics
+            .iter()
+            .filter(|(_, metric)| metric.kind == MetricKind::Histogram)
+            .map(|(name, _)| name.as_str())
+            .filter(|name| !self.bucketed.contains(*name) && !CATALOG_HISTOGRAMS.contains(name))
+            .collect()
+    }
 }
 
 /// Metrics that the production Rust files under `directories` emit.
@@ -71,6 +86,7 @@ pub fn scan_directories(root: &Path, directories: &[impl AsRef<Path>]) -> Result
 #[derive(Default)]
 struct MetricScanner {
     calls: Vec<(String, MetricCall)>,
+    buckets: Vec<(String, BucketCall)>,
     /// Values of each constant name, per file.
     constants: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
     problems: Vec<SourceProblem>,
@@ -99,6 +115,12 @@ impl MetricScanner {
         }
         self.calls
             .extend(source.calls.into_iter().map(|call| (path.to_owned(), call)));
+        self.buckets.extend(
+            source
+                .buckets
+                .into_iter()
+                .map(|call| (path.to_owned(), call)),
+        );
     }
 
     fn finish(mut self) -> SourceScan {
@@ -119,8 +141,22 @@ impl MetricScanner {
                 }),
             }
         }
+        let mut bucketed = BTreeSet::new();
+        for (path, call) in std::mem::take(&mut self.buckets) {
+            match self.resolve(&path, &call.name) {
+                Ok(name) => {
+                    bucketed.insert(name);
+                }
+                Err(message) => self.problems.push(SourceProblem {
+                    path,
+                    line: call.line,
+                    message,
+                }),
+            }
+        }
         SourceScan {
             metrics,
+            bucketed,
             problems: self.problems,
         }
     }
@@ -209,7 +245,8 @@ pub fn naming_problems(name: &str, kind: MetricKind, prefix: Option<&str>) -> Ve
 #[derive(Debug, Default)]
 pub struct MetricList {
     pub names: Vec<String>,
-    pub histograms: Vec<String>,
+    /// `(line, name)` of the names marked as histograms.
+    pub histograms: Vec<(usize, String)>,
     /// `(line, message)` for lines the Python linter rejects as a configuration error.
     pub problems: Vec<(usize, String)>,
 }
@@ -242,7 +279,7 @@ pub fn parse_metric_list(text: &str) -> MetricList {
         }
         list.names.push((*name).to_owned());
         if !kind.is_empty() {
-            list.histograms.push((*name).to_owned());
+            list.histograms.push((line_number, (*name).to_owned()));
         }
     }
     list
@@ -317,6 +354,34 @@ mod tests {
     }
 
     #[test]
+    fn scanner_tells_histograms_with_buckets_from_those_without() {
+        let scan = scan(&[
+            (
+                "metrics.rs",
+                "pub const LATENCY: &str = \"shop_latency_seconds\";\nfn f() { histogram!(LATENCY); histogram!(\"shop_basket_items\"); histogram!(\"http_request_duration_seconds\"); gauge!(\"shop_open\"); }",
+            ),
+            (
+                "main.rs",
+                "fn main() { TelemetryBuilder::new(id).histogram_buckets(metrics::LATENCY, &[0.5, 2.0]).init(); }",
+            ),
+            (
+                "dynamic.rs",
+                "fn f(name: &'static str) {\n b.histogram_buckets(name, BOUNDS);\n}",
+            ),
+        ]);
+        assert_eq!(
+            scan.unbucketed_histograms(),
+            BTreeSet::from(["shop_basket_items"])
+        );
+        let problems: Vec<(&str, usize)> = scan
+            .problems
+            .iter()
+            .map(|problem| (problem.path.as_str(), problem.line))
+            .collect();
+        assert_eq!(problems, vec![("dynamic.rs", 2)]);
+    }
+
+    #[test]
     fn scanner_reports_names_it_cannot_resolve() {
         let scan = scan(&[
             ("a.rs", "const TWICE: &str = \"a_total\";"),
@@ -386,7 +451,10 @@ mod tests {
             list.names,
             vec!["shop_orders_total", "shop_latency_seconds"]
         );
-        assert_eq!(list.histograms, vec!["shop_latency_seconds"]);
+        assert_eq!(
+            list.histograms,
+            vec![(3, "shop_latency_seconds".to_owned())]
+        );
         assert_eq!(
             list.problems,
             vec![

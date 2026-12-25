@@ -2,9 +2,20 @@ import { getLayoutMode } from '@baukit/ui-tokens';
 import type { ReactNode } from 'react';
 
 export * from './back-or-replace.js';
-export { createRouteGuard, type RouteOf } from './route-guard.js';
+export {
+  createRouteGuard,
+  type RouteGuardOptions,
+  type RouteOf,
+  type RouteQuery,
+  type RouteStorage,
+} from './route-guard.js';
 export * from './route-state.js';
 export { startScrollHistory } from './scroll-history.js';
+export {
+  createSignInReturn,
+  type SignInReturn,
+  type SignInReturnOptions,
+} from './sign-in-return.js';
 
 export interface NavigationSubItem<Route extends string, Icon = unknown> {
   readonly id: string;
@@ -73,6 +84,7 @@ export const NAVIGATION_BAR_DIMENSIONS = {
   border: 1,
   targetBorder: 3,
   targetPadding: 8,
+  barTargetPadding: 2,
   labelFontSize: 11,
   labelLineHeight: 16,
   spacing: 8,

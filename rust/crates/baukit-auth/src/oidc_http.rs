@@ -28,7 +28,7 @@ pub(crate) fn configured_client(
             AllowedEndpoint::from_url(url).map_err(|_| VerificationError::EgressEndpoint)?,
         ),
     };
-    build(config, policy)
+    build(config, policy, url)
 }
 
 /// Returns the client for a JWKS URL named by the discovery document.
@@ -46,14 +46,19 @@ pub(crate) fn discovered_jwks_client(
     if config.egress_policy.is_some()
         || validate_destination(jwks_uri, discovery.options().policy()).is_ok()
     {
-        return build(config, discovery.options().policy().clone());
+        return build(config, discovery.options().policy().clone(), jwks_uri);
     }
     configured_client(config, jwks_uri)
 }
 
-fn build(config: &OidcConfig, policy: AddressPolicy) -> Result<GuardedClient, VerificationError> {
+fn build(
+    config: &OidcConfig,
+    policy: AddressPolicy,
+    url: &Url,
+) -> Result<GuardedClient, VerificationError> {
     let options = EgressOptions::default()
         .with_policy(policy)
+        .with_named_host(url)
         .with_request_timeout(config.request_timeout)
         .map_err(VerificationError::EgressOptions)?;
     GuardedClient::new("oidc", options).map_err(VerificationError::Client)

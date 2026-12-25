@@ -25,7 +25,7 @@ database=$(printf %s "$name" | tr - _)
 # No rate limits, because a 429 hides what the operation answers, and hub mode, because
 # only a configured hub mounts the documented /platform/inbound route.
 backend_environment() {
-  export "${env_prefix}__DATABASE__URL=postgres://app:app@postgres:5432/$database"
+  export "${env_prefix}__DATABASE__URL=postgres://${database}_app:app@postgres:5432/$database"
   export "${env_prefix}__RATE_LIMIT__REDIS_URL=redis://redis:6379/"
   for scope in IDENTITY IP; do
     export "${env_prefix}__RATE_LIMIT__${scope}__ENABLED=false"
@@ -64,7 +64,7 @@ stop_api() {
 run_inside() {
   repo_root=$1 fixture=$2 binaries=$3 report_dir=$4
   backend_environment
-  "$binaries/migrate"
+  env "${env_prefix}__DATABASE__URL=postgres://app:app@postgres:5432/$database" "$binaries/migrate"
   "$binaries/api" >"$report_dir/api.log" 2>&1 &
   api_pid=$!
   trap stop_api EXIT
@@ -153,6 +153,12 @@ compose() {
   docker compose --project-name "$project" --file "$fixture/compose.yaml" --file "$override" "$@"
 }
 
+start_stack() {
+  bash scripts/docker-retry.sh docker compose --project-name "$project" \
+    --file "$fixture/compose.yaml" --file "$override" \
+    up --detach --wait postgres redis keycloak fuzz
+}
+
 remove_stack() {
   trap '' HUP INT TERM
   status=$1
@@ -161,7 +167,6 @@ remove_stack() {
     echo "schemathesis-nightly: the compose project $project was not removed" >&2
     [ "$status" -ne 0 ] || status=1
   fi
-  rm -f "$override"
   trap - EXIT
   exit "$status"
 }
@@ -185,14 +190,14 @@ run() {
   CARGO_TARGET_DIR=$target cargo build --manifest-path "$fixture/backend/Cargo.toml" \
     -p "$name-bin" --bin api --bin migrate
 
-  override=$(mktemp)
+  override=$fixture_parent/override.yaml
   project=baukit-contract-fuzz-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')
   compose_override >"$override"
   trap 'remove_stack "$?"' EXIT
   trap 'remove_stack 129' HUP
   trap 'remove_stack 130' INT
   trap 'remove_stack 143' TERM
-  compose up --detach --wait postgres redis keycloak fuzz
+  start_stack
   compose exec --no-TTY --env "BAUKIT_CONTRACT_FUZZ_SEED=$seed" \
     --env "BAUKIT_CONTRACT_FUZZ_EXAMPLES=$max_examples" --env "BAUKIT_CONTRACT_FUZZ_PHASES=$phases" \
     fuzz sh "$repo_root/scripts/schemathesis-nightly.sh" --inside \

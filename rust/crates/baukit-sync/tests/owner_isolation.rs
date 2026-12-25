@@ -2,8 +2,9 @@ use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use std::{error::Error, num::NonZeroU32, path::PathBuf};
 
-use baukit_sync::purge::{
-    PullGuardError, TombstoneTable, guard_pull_cursor, purge_horizon, purge_tombstone_batch,
+use baukit_sync::{
+    pull::{PullCursor, open_pull_window},
+    purge::{PullGuardError, TombstoneTable, purge_horizon, purge_tombstone_batch},
 };
 use jiff::SignedDuration;
 use proptest::{
@@ -162,7 +163,8 @@ async fn write(
         "INSERT INTO isolated_records (owner_id, id, lane, deleted_at, revision)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (owner_id, id) DO UPDATE
-         SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision, updated_at = now()
+         SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision,
+             updated_at = GREATEST(now(), isolated_records.updated_at + interval '1 millisecond')
          WHERE isolated_records.owner_id = EXCLUDED.owner_id",
     )
     .bind(owner)
@@ -180,8 +182,8 @@ async fn pull(
     owner: Uuid,
     cursor: i64,
 ) -> Result<(), TestError> {
-    match guard_pull_cursor(transaction, owner, cursor).await {
-        Ok(()) => {}
+    match open_pull_window(transaction, owner, PullCursor::after_revision(cursor), None).await {
+        Ok(_) => {}
         Err(PullGuardError::Cursor(_)) => return Ok(()),
         Err(error) => return Err(error.into()),
     }

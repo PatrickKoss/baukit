@@ -184,9 +184,12 @@ process refuses to start with it on, until `config_loader` registers it with
 Clerk session tokens carry no `aud` by default, and the verifier refuses one that
 does. If your session token template writes `aud`, call `with_audiences` on the
 `ClerkVerifier` in `backend/crates/{{ context.app_name }}-bin/src/identity.rs`.
-Session tokens authenticate REST, while MCP uses separate OAuth access tokens. Set `mcp.oauth_client_id` for a
-dedicated OAuth client, or `mcp.required_scopes` for clients that register
-dynamically; see the remote MCP docs.
+Session tokens authenticate REST, while MCP uses separate OAuth access tokens. List the
+OAuth clients that are dedicated to this product's MCP endpoint in
+`mcp.oauth_client_ids`, or set `mcp.required_scopes` for clients that register
+dynamically; see the remote MCP docs. Clerk's OAuth tokens are not checked
+against an audience, so never list a client that also signs in to another
+product, and grant each client only the scopes it needs.
 
 Set `BAUKIT_WEB_CLERK_PUBLISHABLE_KEY` and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`.
 The web adapter uses `@clerk/clerk-js`. Mobile uses `@clerk/expo` hosted sign-in

@@ -140,7 +140,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | --- | --- | --- | --- |
 | `profile` | `"standard"` or `"strict"` | `"standard"` | Set by `--quality`. |
 | `backend_coverage_lines` | integer 1 to 100 | `70` | Line coverage floor of the backend tests. |
-| `critical_paths` | list of strings | `[]` | `e2e/tests/*.spec.ts` paths under `web/`, repeated on WebKit. Needs `web`. |
+| `critical_paths` | list of strings | `[]` | `e2e/tests/*.spec.ts` paths under `web/`, repeated on WebKit. With an empty list the gate shows `webkit-repeats` as `not tested`. Needs `web`. |
 | `webkit_repeats` | integer above 0 | `3` | Repeats per critical path. |
 | `webkit_config` | string | `e2e/playwright.config.ts` | `e2e/*.config.ts` Playwright config under `web/` that `webkit-repeats` runs. When set, the step runs on the host network and the config starts its own stack. Needs `web`. |
 | `full_stack_e2e` | bool | `false` | Runs `scripts/full-stack-e2e.sh`, which must exist. |
@@ -150,6 +150,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `android_emulators` | integer 1 to 4 | `2` | Emulators the gate boots. Mobile only. |
 | `android_wifi` | bool | `false` | Gives each emulator its own Wi-Fi network. Mobile only. |
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
+| `affected_replaces` | list of globs from `[quality.affected]` | `[]`; `baukit new` writes `mobile/.maestro/**` with mobile | Globs that replace the wider ones instead of adding to them. |
 | `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
@@ -158,10 +159,44 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `emulator_steps` | list of step names | `[]` | Read by `scripts/gate.py` only. Steps that boot emulators, on top of `android-boot` and `android-e2e`. Other steps do not get the emulator settings, such as `BAUKIT_QA_ANDROID_EMULATORS`. |
 | `emulator_cores` | integer above 0 | 2 per emulator | Read by `scripts/gate.py` only. Cores an emulator step waits for. `BAUKIT_GATE_EMULATOR_CORES` overrides it. |
 | `min_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Cores a step waits for before it starts. |
-| `max_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. |
+| `max_cores` | table of step name to integer | gate default for device and browser steps | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. `--plan` marks each default. |
 
 `baukit new` writes `android_emulator_port` from a hash of the product name into one of the 16
 blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its block.
+
+#### Globs that replace wider ones
+
+The steps of every matching glob in `[quality.affected]` add up, so a file under `mobile/.maestro/`
+would also run every step of `mobile/**`. A glob in `affected_replaces` drops the wider globs that
+contain it, for `--affected` and for the keys of the result cache. Its entry then has to name every
+step that reads its files. A narrower glob still adds its steps:
+
+```toml
+[quality]
+affected_replaces = ["mobile/.maestro/**"]
+
+[quality.affected]
+"mobile/**" = ["mobile"]
+"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]
+"mobile/.maestro/screens*" = ["mobile"]
+"mobile/.maestro/navigation-back*" = ["mobile"]
+```
+
+A changed `smoke.yaml` runs the three named steps and `android-boot`. A changed `screens.yaml` runs
+the whole mobile lane. The steps that run on every change, such as `mobile-typecheck`, run for both.
+
+The gate step `test-inventory` fails when a test or script names the folder and the entry leaves out
+the step that runs it. It follows the paths, package scripts and imports in a step's code. It misses a
+path that code builds without the folder's name, an import whose target is known only at run time, and
+files that a tool searches by itself. It prints a file that names the folder when no step leads to it.
+Add the missing step to the entry. When the file reads nothing in the folder, for example because the
+test writes its own flows, put it into `scripts/test-inventory.local.toml`:
+
+```toml
+[[not_read]]
+files = ["mobile/scripts/flows.test.mjs"]
+reason = "writes flows of its own into a temporary folder"
+```
 
 ### `[quality.gate_budget_minutes]`
 
@@ -176,14 +211,62 @@ The gate prints a warning over budget and never fails on it.
 
 | Key | Type | Default |
 | --- | --- | --- |
+| `build` | integer above 0 | `900` |
 | `first_run` | integer above 0 | `300` |
 | `later` | integer above 0 | `60` |
 
-The seconds the `mutants` step may use, build included. `first_run` applies until the step has tested
-a mutant, `later` after that. `later` is also the limit for the estimate from a nightly full run.
-The step skips the unmutated tests. When their time, stored by `make mutants-diff` or the nightly run,
-is at least `first_run`, the step passes with `deferred to nightly` until `first_run` is raised above it.
+The seconds the `mutants` step may use. It first builds the unmutated tests for up to `build` seconds.
+The next run goes on with a build that took longer. Then it tests mutants: for `first_run` seconds
+until a run has tested one, for `later` seconds after that. A later run that has tested none by then
+goes on for up to `first_run` seconds. The check of the caught mutants without them may take up to
+`first_run` seconds more. `later` is also the limit for the estimate from a nightly full
+run. The step skips the unmutated tests.
+
+All checkouts of a product on a host share the build, in `~/.cache/baukit/mutants/<app>`, or below
+`$XDG_CACHE_HOME` when it is set. So a gate in a new worktree starts from the build of the last one. The
+folders of all products together take at most 20 GB. `BAUKIT_MUTANTS_CACHE_GB` in the environment sets
+another limit. One build takes 8 to 13 GB, and about 4 to 7 GB with sccache or kache, which turn
+incremental compilation off. So 20 GB hold one to four products. On a host for more, set the limit to
+the sum of their builds, or each gate may start with a first build. A run that needs more empties the
+folders of the products that ran longest ago, but never one that a run uses. With
+`BAUKIT_MUTANTS_TARGET_DIR` or `BAUKIT_MUTANTS_USE_WORKSPACE_TARGET` the build stays in the directory
+these name.
+
+A run that tests no mutant is not a pass. The gate shows the step as `not tested`, repeats the reason
+in its last lines and stores no result. The reasons are:
+
+- The build did not finish in time, but finished at least one more crate. The next run goes on there.
+- The build finished no crate at all, so `build` is too short for this computer. The second such run in
+  a row fails. `python3 scripts/mutants.py build` finishes the build without a limit.
+- The build is done, but no mutant got a verdict in time. This counts for the same row of two. A mutant
+  that does not compile is no verdict, and the message says how many there were.
+- Another gate of the product runs mutants on this host.
+- The disk has less space than the build needs.
+- None of the mutants that were left compiles.
+- The step left the mutants to the nightly run, because the estimate is over `later`, or because the
+  unmutated tests take at least `first_run` by the time that `make mutants-diff` or the nightly run
+  stored. Raise `first_run` above that time.
+
+The three defaults come from a backend with 25,000 mutants, on 4 build jobs of a busy computer with 16 cores.
+`build` is over twice the 400 seconds of its first build. A mutant there takes 58 to 77 seconds, nearly
+all of it for the build. So `first_run` holds four of them, and `later` holds one. The check without the
+mutants took 62 seconds before the whole suite started, and `first_run` is over four times that. On a
+slower computer or in a larger workspace, set `build` to twice the time of `python3 scripts/mutants.py
+build` in an empty folder, and `first_run` to at least four times the seconds of one mutant.
+
 `scripts/mutants.py` rejects an unknown key and a value below 1.
+
+### `mutants_first` under `[quality]`
+
+Files whose mutants a budgeted `mutants` run tests after the changed lines and before the rest of the
+workspace, in this order. An array of paths from the repository root, empty by default.
+
+```toml
+[quality]
+mutants_first = ["backend/crates/app-domain/src/pricing.rs"]
+```
+
+`scripts/mutants.py` rejects a path that is no file under `backend/`.
 
 ### `[quality.mutants_fixtures]`
 
@@ -291,6 +374,7 @@ generated product describes when it skips a step.
 | `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Android SDK |
 | `step_probes` | table of step name to list of probe names | `{}` |
 | `opt_in_probes` | list of probe names | `[]` |
+| `image_inputs` | list of globs | unset |
 
 `never` lists steps that always run because they read data outside the tree. `baukit new` writes
 `secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend.
@@ -301,6 +385,42 @@ runs. A probe in `opt_in_probes` goes only into the keys of the steps whose `ste
 so a step that reads something outside the tree, such as a release tag, keys on it without
 invalidating every other step. Doctor rejects a step name the product's gate does not list and a
 probe name `probes` does not define.
+
+The key of the step `images` holds only the files that `scripts/backend-image-inputs.py --list`
+prints, plus the files that force a full gate and those whose globs name `images`. When a script of
+the product replaces `step_images`, the key holds every tracked file until `image_inputs` names the
+files that step reads on top of the list, such as the settings of a scanner. An empty list says that
+it reads no others.
+
+The same holds when the Dockerfile copies or mounts a path that matches no tracked file, such as a
+folder that a script writes before the build and `.gitignore` excludes. The gate names the path. List
+what the folder is made from, the script that writes it included. When git tracks part of a copied
+folder, the gate counts only that part and does not notice the rest, so list the origin of the rest
+too. The step itself looks only at tracked files when it compares with the base revision, and prints
+each path that it did not check.
+
+#### Cached passes that age
+
+A pass does not expire, so a step whose result changes with time needs a probe that changes with
+time. The generated `images` step scans nothing and pins its base images by digest. A `step_images` of
+your own that scans for vulnerabilities reads a database that gets new entries. Give its pass one day
+with the date as a probe. `probes` replaces the default probes, so repeat the ones your steps need:
+
+```toml
+[quality.cache]
+image_inputs = ["deploy/scan/**", "scripts/scan-images.sh"]
+opt_in_probes = ["day"]
+
+[quality.cache.probes]
+day = "date -u +%F"
+docker = "docker version"
+python = "python3 --version"
+
+[quality.cache.step_probes]
+images = ["day", "docker", "python"]
+```
+
+With `images` in `never` the step runs in every gate instead.
 
 ### `[quality.admission]`
 
@@ -366,8 +486,9 @@ E2E_WORKERS = 4
 | `login_theme` | string | `"baukit-accessible"` | `new` and doctor. The Keycloak login theme. |
 | `mobile_client_id` | string | `"<app>-mobile"` | `new` and doctor. The mobile app's Keycloak client. |
 | `mobile_redirect_path` | string | `"oauth"` | `new` and doctor. The path after `<scheme>://` in the mobile redirect URI. |
+| `open_registration` | boolean | `false` | `new` and doctor. People may create an account in the Keycloak realm, and the sign-in screens offer it. Only for the `oidc` provider. |
 
-Each value holds letters, digits, `.`, `_` and `-` and starts with a letter or digit. The redirect
+Each string holds letters, digits, `.`, `_` and `-` and starts with a letter or digit. The redirect
 path may hold several such segments separated by `/`.
 
 ## `[ports]`
@@ -627,7 +748,7 @@ Validation, from `cli/src/dockerfile.rs`:
   `ADD --checksum`, checks the extracted binary and installs it as root with mode `0555`.
 - Variant names match `[a-z][a-z0-9-]*` and do not repeat. Each variant has at least one feature.
   `builder-<name>` builds every binary with those features into its own
-  `<app>-target-<name>` cache, and each binary gets a `<binary>-<name>` stage after the base stages.
+  `<app>-cargo-target-<name>` cache, and each binary gets a `<binary>-<name>` stage after the base stages.
 - `pre_build` arguments are literals. Use `["sh", "-c", "..."]` for shell syntax. Outputs needed
   at runtime must live outside `target/`, which is a cache mount.
 
@@ -636,8 +757,10 @@ The Rust, distroless and Debian slim bases are digest-pinned by baukit, not by t
 Dockerfile always sets `SQLX_OFFLINE=true`, so builds use the committed `.sqlx` metadata. It also
 takes `BACKEND_CONTEXT`, `BAUKIT_CONTEXT`, `BAUKIT_DESTINATION`, `LIMITS_FILE`, `GIT_COMMIT` and
 `CARGO_TARGET_CACHE_PREFIX`. `scripts/docker.sh` sets that last one to `<app>-<hash>`, where the
-hash is the first 12 hex digits of the SHA-256 of the checkout path, so two checkouts never share
-a Cargo target cache:
+hash is the first 12 hex digits of the SHA-256 of the checkout path, so two checkouts never wait for
+or rebuild each other's Cargo target cache. A plain `docker build` uses one cache for all checkouts. It
+still builds the right program, because the Dockerfile gives every file that changed since the last
+build in the cache a new time:
 
 ```sh
 sh scripts/docker.sh build --target api -f backend/Dockerfile \

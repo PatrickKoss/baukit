@@ -195,6 +195,7 @@ spec:
         - script:
             timeout: 8m
             content: |
+              set -eu
               kubectl -n e2e-tenant delete job e2e-failover-client --ignore-not-found --wait=false --cascade=foreground
               kubectl -n e2e-tenant delete networkpolicy e2e-failover-client --ignore-not-found
               ../../trace-fixture.sh uninstall e2e-tenant trace-failover e2e-failover-postgres

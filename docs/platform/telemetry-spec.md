@@ -76,7 +76,7 @@ Every process emits `build_info{version, commit, rust_version} = 1` (gauge).
 
 Forbidden as label values anywhere: raw URL paths, user identifiers, email addresses, tokens, error message text, trace IDs, request IDs, and provider payload fields. Every label's value set must be bounded and known at build time.
 
-Domain metrics are product-owned, use the product name as prefix (for example `fittrack_sync_conflicts_total`), and follow the same label rules.
+Domain metrics are product-owned, use the product name as prefix (for example `fittrack_sync_conflicts_total`), and follow the same label rules. A product histogram gets its buckets from `TelemetryBuilder::histogram_buckets`; without them it is exposed as a summary.
 
 ### 2.6 Remote MCP (owned by `baukit-mcp`)
 
@@ -95,6 +95,7 @@ numeric HTTP codes. Token values, subjects, and tool arguments are never labels.
 Mounting the MCP router registers `mcp_requests_total` as one zero series without
 `status` and an empty `mcp_request_duration_seconds`, so both are in a scrape
 before the first request.
+The three duration histograms use the buckets of `http_request_duration_seconds`.
 `tool` is a name from the tool catalog the server was built with. A call naming
 no catalog tool counts once as `tool="unknown"`, `outcome="unknown_tool"`.
 Building the server registers each catalog tool at zero for `success`, `error`
@@ -136,8 +137,11 @@ outcomes `allowed` or `limited`.
 | `egress_request_duration_seconds` | histogram | `destination` |
 | `egress_circuit_state` | gauge | `destination` (`0` closed, `1` half-open, `2` open) |
 | `egress_circuit_transitions_total` | counter | `destination`, `to` (`closed`, `half_open`, `open`) |
+| `egress_destination_info` | gauge | `destination`, `server_address` (a configured host or wildcard, `user-chosen`, `other`), always `1` |
 
 `destination` is the name passed to `GuardedClient::new` (`oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `mcp-introspection`, or a product provider name), never a host. `status` is the numeric response status, or `none` when no response arrived. `GuardedClient` construction registers `egress_requests_total{destination}` at `0` and an empty `egress_request_duration_seconds{destination}`, so both families are in a scrape before the first request; that zero series has no `status` or `outcome`. Each call to `execute` or `execute_stream` adds one `egress_requests_total` sample, including calls refused by an open circuit or a full in-flight cap. Each `GuardedConnector::connect_tunnel` adds one too, always with `status="none"`, and no duration. Each call through a `GuardedGrpcChannel` adds one when it ends: `status` is the HTTP status, `outcome` follows the gRPC status, and `canceled` marks a call the caller dropped before the first message. `egress_request_duration_seconds` measures the time to the response headers of requests that were sent and uses the HTTP buckets from 2.1. `egress_circuit_state` is the worst state across the `(scheme, host, port)` breakers of one destination. A breaker reports open until the next call moves it to half-open, so a destination nobody calls keeps reporting open.
+
+`egress_destination_info` is set when a client is built. `server_address` is the host of an operator's `AllowedEndpoint` an entry of the client's `with_host_allowlist`, with a wildcard entry as written, or a host given to `with_named_host`. An IPv6 address has no brackets. A client without any of them, or with a tenant's endpoint, reports one series with `user-chosen`. A client lists at most 20 hosts and then `other`. The `egress.request` span follows the same rule: `server.address` is the configured host or wildcard, otherwise `user-chosen`, and `server.port` is present only next to a configured host. No other egress metric carries a host.
 
 ### 2.10 Push (owned by `baukit-push`)
 
@@ -212,6 +216,17 @@ failed operation logs at `warn` with `op` and `outcome`; a successful one logs a
 Scope ids, field names and values are never labels or fields.
 The first `CredentialCipher::parse` in a process registers every operation with the four
 cipher outcomes at zero.
+
+Renewals of provider tokens, owned by the `token-renewal` feature of `baukit-integrations`:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `integration_token_renewals_total` | counter | `outcome` (`renewed`, `superseded`, `disconnected`, `refused`, `try_later`, `answer_lost`, `unreadable`, `misconfigured`, `not_stored`) |
+
+Each request to a token endpoint counts once, when its renewal ends. `unreadable`, `misconfigured` and
+`not_stored` log at `warn`, the others at `info`, with `outcome` and `attempt`. A rising `attempt` with
+`unreadable` means that the adapter no longer understands the provider. Owners, scopes and tokens are
+never labels or fields. The first `TokenRenewals` in a process registers every outcome at zero.
 
 ### 2.16 Readiness (owned by `baukit-ops`)
 
@@ -331,6 +346,19 @@ The alerts and the dashboard read the state of that CronJob from kube-state-metr
 `kube_cronjob_status_active`, `kube_cronjob_status_last_schedule_time` and
 `kube_cronjob_status_last_successful_time`. Baukit does not export them. The linter allows these names and no
 other `kube_*` metric.
+
+### 2.25 Panics (owned by `baukit-telemetry`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `panics_total` | counter | `file`, `line` |
+
+The panic hook adds one sample per panic, also for one that the HTTP server or the job runner
+catches, and logs `panicked` at `error` with target `baukit::panic`, `code.filepath` and
+`code.lineno`. The labels name the source line that raised the panic, so the source bounds their values.
+Neither the metric nor the line has the text of the panic, because it can hold user data. The
+counter appears with its first panic; `baukit:panics:increase15m` counts that first sample too. A process
+that ends before the next scrape leaves only the log line.
 
 ## 3. Logs
 

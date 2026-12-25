@@ -443,7 +443,7 @@ async fn memory_stores_match_postgres_on_generated_streams() -> Result<(), TestE
     for device_check in [false, true] {
         assert_differential(
             DifferentialConfig::default(),
-            generate,
+            || generate,
             async || {
                 sqlx::query("TRUNCATE push_devices, push_delivery_claims, push_pending_receipts")
                     .execute(&pool)

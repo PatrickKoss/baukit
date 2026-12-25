@@ -8,3 +8,4 @@ data:
   namespace: e2e-rotation
   name: e2e-rotation
   database: e2e_rotation
+  appRole: e2e_rotation_app

@@ -42,6 +42,11 @@ own wrangler leases get 180s/150s/10s through the `CATTLE_ELECTION_*` env. `plat
 in `local-git-http.sh` prints these k3d args for this cluster and the local ones. It holds no product
 gate lock such as `android.lock` or `browser.lock`.
 
+Only this cluster also runs etcd with `unsafe-no-fsync`. etcd blocks every read and write while it syncs a commit to
+disk, so a busy host disk stalls the API server, and webhook calls time out. Without the sync, etcd keeps
+its data when k3s or its container restarts, but a crash of the host can corrupt it. The run deletes the cluster anyway.
+The local clusters live on and keep the sync.
+
 `--without NAME` drops `e2e-NAME` from the rendered overlay and from every `dependsOn` list. It is for
 debugging and for measuring while a known blocker is open; a run with it is not a passing gate. If the
 platform does not converge, the runner prints every Kustomization and HelmRelease that is not Ready
@@ -74,8 +79,8 @@ CI runners do not promise; `emulator-slots/test_emulator_slots.py` covers its re
 ## Three nodes
 
 `run.sh --three-nodes` (or `make platform-e2e-nodes`) builds one server and two agents and runs the suites
-in which a connection between nodes matters: `tests/netpol`, `tests/admission` and everything in
-`node-tests/`. The gate step `platform-e2e-nodes` runs it in the release tier only.
+in which a connection between nodes matters: `tests/netpol`, `tests/admission`, `tests/traefik-edge` and
+everything in `node-tests/`. The gate step `platform-e2e-nodes` runs it in the release tier only.
 
 It has its own cluster name (`baukit-platform-e2e-nodes`), lock file and artifacts directory
 (`.ci-gate/platform-e2e-nodes/`). The ports, the subnet and the state directory are new for each run, and
@@ -91,6 +96,8 @@ the cleanup deletes only its own cluster.
 - `tests/netpol` runs with `--across-nodes`. A probe pod starts on a node without an endpoint of its
   destination, and `host: node` is the server. The suite fails unless at least one allowed and one denied
   connection went from one node to another.
+- `tests/traefik-edge` calls every node from two containers. The node with the Traefik pod must pass on each
+  container's address. The two nodes without one must refuse, although a svclb pod runs there.
 - A suite that runs here reads a pod's port with `kubectl port-forward`, which ends on the pod's own node.
   `kubectl get --raw .../proxy/...` connects from the server, and the NetworkPolicies deny that.
 - `node-tests/webhook-placement` checks that no admission webhook runs on the server and that the calls to
@@ -180,7 +187,9 @@ These cases show that requests and jobs survive disruptions of the pods and node
   Its client inserts one row per second, and the suite records the recovery time and data-loss
   window described below.
 - `tests/postgres-failover` and `tests/node-drain` also run a generated backend built with the trace
-  feature, each with its own CNPG cluster. `trace-fixture.sh` builds and deploys it, and
+  feature, each with its own CNPG cluster. `trace-fixture.sh` builds and deploys it. Only
+  its migrate Job logs in as the owner of the tables. The API and worker log in as
+  `trace_fixture_app`, which has the rights that the product's migrations grant.
   `trace_workload.py` writes and pulls items in a Job, which also queues jobs for the worker. The
   traffic runs while the primary is gone, and while the API and worker pods go through the Eviction
   API. The API and worker write traces to a PVC. Before the suite ends it copies them to
@@ -216,15 +225,32 @@ These cases show that requests and jobs survive disruptions of the pods and node
 - `tests/secret-reload` installs the API image of the trace fixture without a database and with its
   ops admin token in a mounted Secret. It patches the Secret and waits until `PUT /ops/log-level`
   accepts the new token. The old token must then get 401, from the same pod with no restart.
+- `tests/stop-sequence` runs "Stop the old release before the new one starts" of
+  `docs/migrations/release-order.md` on a tenant's HelmRelease with a worker, a migrate Job, a canary and an HPA.
+  The HelmRelease stays suspended while Flux applies the next release. The first release after the stop never gets
+  ready, the second one works. A watch records all pods, and none may have the old image.
 - `tests/database-rotation` stamps `../components/tenant-database` for a tenant. The app pod waits with
   an event that names the empty Secret and starts once Kyverno fills it. After CNPG rotates the other
-  login, a probe moves to it without a failed login, directly and through the pooler, and alters a
-  table that the first login created. A placeholder that is deleted and created again is filled
+  login, a probe moves to it without a failed login, directly and through the pooler. A placeholder that is deleted and created again is filled
   without a rotation, and the tenant's admin cannot change the copy.
 - `tests/database-certificate` adds `../components/tenant-database-certificate` for two tenants. Each logs in
   directly with its certificate. A probe that logs in all the time must not fail while CNPG renews the
   certificate and Kyverno copies it. PostgreSQL refuses the certificate of the other tenant, one of another CA,
-  a password on the certificate login and the other database, each next to a login that works.
+  a password on the certificate login and the other database, each next to a login that works. The
+  certificate of the migration login creates a table, and that of the processes cannot act as the owner.
+- `tests/database-roles` moves a database whose logins own the schema to app logins, in the order of the
+  README of `../components/tenant-database`, with its two SQL scripts and its query. `before.yaml` is that
+  component as it was. The chart's migrate Job runs at each step. The app login must then fail to create,
+  alter, drop and truncate a table, to take the owner's role and to read `_sqlx_migrations`. Two later releases
+  each add a table, the second after a rotation of the migration login, and the app login uses both.
+  The group of the app logins also joins two roles `WITH INHERIT FALSE`, one listed in `inRoles` and one that
+  another role granted. CNPG must keep that option, and the logins have the rights only after `SET ROLE`.
+  The SQL runs as a superuser that lives for this suite, from a pod in its own namespace, so that the
+  suite execs into no pod of `postgres`.
+
+The four suites with a database on the shared `postgres-cluster` drop it when they end. They delete their namespace, and
+then `end-sessions.sh DATABASE...` ends the sessions that PgBouncer still holds. Without that, PostgreSQL refuses to drop
+the database for ten minutes. A cleanup that leaves something behind fails the suite.
 
 ## Continuity records
 

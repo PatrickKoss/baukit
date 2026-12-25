@@ -162,8 +162,9 @@ unknown and foreign operation IDs both return 404.
 In delete mode, the server executes this sequence:
 
 1. Lock the idempotency key and subject. Same-subject replay returns the stored
-   receipt; another subject's reuse returns 409. A different key cannot start
-   another erasure until a fresh login passes the fence after completion.
+   receipt. A key that another subject used counts as unused, so no answer shows
+   that it exists. A different key cannot start another erasure until a fresh
+   login passes the fence after completion.
 2. In one PostgreSQL transaction, call the product callback to erase every owned
    row and owned job, write a pending operation with keyed subject and key
    hashes, insert a keyed subject fence, and enqueue `identity.account.delete`
@@ -182,7 +183,7 @@ In delete mode, the server executes this sequence:
 Products using suite links call `erase_with_suite`. It runs the read-only
 `ErasureService::preflight` before resolving the current profile's links and
 sending peer revokes. Preflight validates the key and nonempty subject, returns
-same-subject replay receipts or foreign-key conflicts, then checks the login
+same-subject replay receipts, then checks the login
 time against the fence. Replays and errors return without notifying peers.
 Only `Proceed` sends revokes, then calls `erase`, which repeats every check under
 its locks. No advisory lock is held across peer calls. Two concurrent first
@@ -267,6 +268,11 @@ both. Before, the operation stayed `pending` with no job. The migration also
 repairs operations that are already stuck. An operation whose cancelled job was
 already purged ends `failed` with nothing to requeue.
 
+Copy `POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL` and then
+`POSTGRES_SUBJECT_KEYS_MIGRATION_SQL` after 0007, and apply both before the new
+binaries start. They make a key hash unique for its subject instead of over all
+subjects.
+
 Copy `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` after 0003. A failed operation
 is one that no job will retry, and nothing completes it. With this migration,
 requeueing the failed job returns the operation to `pending` in the same
@@ -303,9 +309,10 @@ three clocks; the timestamp comparison alone cannot remove this residual risk.
 
 Shared SSO clients must use `prompt=login` after `profile_erased`. A silent login
 or refresh returns the old `auth_time`. Use
-`clearSession({ reason: 'profile_erased' })` in auth-web and auth-native so the
-next login requires fresh authentication. `iat` cannot replace `auth_time`
-because refresh changes the token's issuance time.
+`clearSession({ reason: 'profile_erased', erased })` in auth-web and auth-native so the
+next login requires fresh authentication. With a
+browser session, auth-web also has the backend delete the session cookie. `iat`
+cannot replace `auth_time` because refresh changes the token's issuance time.
 
 Clerk session tokens have no `auth_time`. A Retain-erased Clerk user stays fenced
 until the product adds it through a Clerk JWT template. The claim must be the
@@ -364,7 +371,6 @@ The minimum stable product code set is:
 | `profile_erased` | This session cannot access product data or create a profile after erasure. |
 | `unauthenticated` | A valid authenticated principal is required. |
 | `permission_denied` | The principal may not erase the addressed profile. |
-| `erasure_idempotency_conflict` | The key was already used for an incompatible request. |
 | `erasure_operation_not_found` | The receipt is unknown or is not visible to this principal. |
 | `product_profile_erasure_failed` | Authoritative erasure definitively failed without a success result. |
 | `erasure_operation_failed` | An accepted asynchronous erasure reached a terminal failure. |
@@ -464,7 +470,7 @@ template's `DELETE /me`, `GET /me/erasures/{operation}` and `GET /me`. A product
 that erases elsewhere, such as `POST /v1/me/erasure`, passes its own routes.
 The helper still expects the receipt bodies and status codes described above. It injects one provider failure, checks that
 product rows are erased while the receipt and job remain pending, verifies
-replay and 409 conflict, rejects fenced profile resolution, runs the worker,
+replay and a key that another subject used, rejects fenced profile resolution, runs the worker,
 and checks completed replay plus the absence of every raw-subject location.
 Use `FakeIdentityAccountDeleter` for the provider; its calls and scripted errors
 are test observations, never log fields.
@@ -537,7 +543,14 @@ when a session fails its subject fence. `@baukit/api-runtime` calls
 `onProfileErased` once for that response, skips `onUnauthorized` and
 `onUnauthorizedExhausted`, and rejects
 with an `ApiError` whose code is `profile_erased`. The response body remains
-available to the handler. Handler failures do not replace the API error.
+available to the handler. Handler failures do not replace the API error. The option needs
+`sessionSubject`, so that a late answer for one account never ends the session of another. The handler
+ends the session before it does anything else.
+
+When the refused request may belong to another profile than the current one, for example because its account
+signed out or the next one signed in while it was open, `onOtherProfileErased` runs instead. It gets the same
+context and keeps the session. The templates pass it to `handleAccountErased`, so the data of the erased
+profile goes and the open partition stays. With an opaque token nothing is deleted.
 
 Authenticated templates call `clearSession({ reason: 'profile_erased', erased })`. `erased` names the
 profile and the account of the refused request.

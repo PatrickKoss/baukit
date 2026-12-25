@@ -14,6 +14,7 @@ vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
     session = {};
     load = sdk.clerkLoad;
+    loaded = true;
     addListener = () => () => undefined;
   },
 }));

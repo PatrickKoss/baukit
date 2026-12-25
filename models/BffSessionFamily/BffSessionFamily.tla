@@ -6,16 +6,17 @@
 \* Guards: rust/crates/baukit-auth/src/browser_session/store.rs
 \* Guards: rust/crates/baukit-auth/src/browser_session/store/answers.rs
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN "detached" ELSE "rotated"` -> `THEN "rotated" ELSE "rotated"`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN k + 1 = nrows`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN TRUE`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN k + 1 = nrows` with BffSessionFamily_failed_commit_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN TRUE` with BffSessionFamily_crash_fixed
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `ELSE famRevoked' = TRUE /\ UNCHANGED gone` -> `ELSE UNCHANGED <<famRevoked, gone>>`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves == Design \in {"fixed", "one_look"}` -> `Reserves == FALSE`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves == Design \in {"fixed", "one_look"}` -> `Reserves == FALSE` with BffSessionFamily_outages_fixed
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `SecondLookRevokes == Design = "one_look"` -> `SecondLookRevokes == TRUE`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ pc[t] = "again" \* it arrived earlier` -> `/\ Looking(t)`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Proves == Min(age, 1)` -> `Proves == age`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ pc[t] = "again" \* it arrived earlier` -> `/\ Looking(t)` with BffSessionFamily_copied_cookie_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE` with BffSessionFamily_outages_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE` with BffSessionFamily_outages_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves` with BffSessionFamily_outages_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Proves == Min(age, 1)` -> `Proves == age` with BffSessionFamily_outages_fixed
+\* Omits: rust/crates/baukit-auth/src/browser_session/store.rs::erase_subject_browser_sessions (waits for the open transactions of the subject, erasure_tests.rs covers it)
 \* Synced: 6f6618d97152f4b0ce54a60439acf0cb297f6abd
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.

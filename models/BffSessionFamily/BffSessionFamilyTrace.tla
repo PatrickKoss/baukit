@@ -18,11 +18,11 @@ TraceSchema ==
      LookAgain |-> [args |-> {"tab"}, state |-> {}],
      GiveWay |-> [args |-> {"tab"}, state |-> {}],
      Replay |-> [args |-> {"tab"}, state |-> {"access", "loggedOut"}],
-     IdpRefresh |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
-     CommitStore |-> [args |-> {"tab"}, state |-> {"nrows", "cookie", "delivered"}],
+     IdpRefresh |-> [args |-> {"tab"}, state |-> {"loggedOut"}, optional |-> {"idpCur"}],
+     CommitStore |-> [args |-> {"tab"}, state |-> {"nrows"}, optional |-> {"cookie", "delivered"}],
      StoreFailed |-> [args |-> {"tab"}, state |-> {}],
      StoreAbandoned |-> [args |-> {"tab"}, state |-> {}],
-     RecoverHead |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
+     RecoverHead |-> [args |-> {"tab"}, state |-> {"loggedOut"}, optional |-> {"idpCur"}],
      GraceLapse |-> [args |-> {"row"}, state |-> {}],
      Logout |-> [args |-> {"tab"}, state |-> {"cookie", "gone", "revoked"}],
      SignIn |-> [args |-> {"tab"}, state |-> {"cookie", "revoked"}],
@@ -106,6 +106,7 @@ IsGraceLapse ==
 IsLogout ==
     /\ IsEvent("Logout")
     /\ logline.args.tab \in Tabs
+    /\ pc[logline.args.tab] = "idle"
     /\ \E inCap \in BOOLEAN :
        \/ /\ Logged(logline.state, "cookie", cookie)
           /\ Logout(logline.args.tab, inCap)

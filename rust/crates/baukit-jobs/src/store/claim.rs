@@ -11,22 +11,36 @@ use crate::{ClaimedJob, StoreError};
 
 use super::trace::{TraceSeq, trace_seq_column};
 
+use super::failures::ended_job_columns;
 use super::row_to_job;
-use super::trace::lease_state_columns;
 
 /// Candidates whose key turned out to be full or locked by a concurrent claim
 /// before the claim gives up and reports an empty queue for this poll.
 const MAX_KEY_PROBES: usize = 4;
 const KEY_LOCK_NAMESPACE: &str = "baukit-jobs:concurrency:";
 
+/// The expired running rows with this condition that no transaction holds. A
+/// later claim ends the ones it skips.
+macro_rules! unlocked_expired {
+    ($condition:literal) => {
+        concat!(
+            " WHERE id = ANY(ARRAY(SELECT id FROM job_outbox WHERE status = 'running' AND locked_until <= $1 AND ",
+            $condition,
+            " FOR UPDATE SKIP LOCKED)) RETURNING "
+        )
+    };
+}
+
 const RECLAIM_CANCELLED_SQL: &str = concat!(
-    "UPDATE job_outbox SET status = 'cancelled', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, updated_at = GREATEST($1, created_at) WHERE status = 'running' AND locked_until <= $1 AND cancel_requested_at IS NOT NULL RETURNING ",
-    lease_state_columns!()
+    "UPDATE job_outbox SET status = 'cancelled', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, updated_at = GREATEST($1, created_at)",
+    unlocked_expired!("cancel_requested_at IS NOT NULL"),
+    ended_job_columns!()
 );
 
 const FAIL_EXPIRED_FINAL_SQL: &str = concat!(
-    "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'worker lease expired after final attempt'), failure_reason = 'attempts_exhausted', updated_at = GREATEST($1, created_at) WHERE status = 'running' AND locked_until <= $1 AND attempts >= max_attempts RETURNING ",
-    lease_state_columns!()
+    "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'lease_expired'), failure_reason = 'attempts_exhausted', updated_at = GREATEST($1, created_at)",
+    unlocked_expired!("attempts >= max_attempts AND cancel_requested_at IS NULL"),
+    ended_job_columns!("'lease_expired'")
 );
 
 /// Oldest claimable row of the handler's types. With a key limit (`$2`), rows

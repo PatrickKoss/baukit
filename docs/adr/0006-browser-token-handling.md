@@ -69,15 +69,20 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   `BroadcastChannel`. The browser has one session cookie, so a late answer to an old request would
   delete the cookie of a new sign-in. Only its session calls use
   `credentials: 'include'`. `localStorage` holds the account hint `{ subject, signedInAt }` and two
-  session counters, and `OidcClient` keeps a force-login flag there. None of them is a
-  token. `sessionStorage` holds the PKCE transaction. `@baukit/pwa-web` never caches
-  `/auth/session/`.
+  session counters, and `OidcClient` keeps the time of the last sign-out there, which forces the next login. None of them is a
+  token. `sessionStorage` holds the PKCE transaction and two flags about its answer. A callback in a tab
+  that started no sign-in is never redeemed. "Create account" first asks the IdP with `prompt=none` whether the
+  browser is signed in there, and a code in that answer is never redeemed either. No other sign-in sends
+  `prompt=none` as its first request. `@baukit/pwa-web` never caches
+  `/auth/session/`, and it stores no page under its own address, which can hold the code of a sign-in return.
 - `SecurityHeadersLayer` in `baukit-http` sets `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, a
   `default-src 'none'` CSP on API responses, and `no-store` on responses to requests with
   `Authorization`. `@baukit/csp` builds the web CSP the templates serve. Scripts never get
   `'unsafe-inline'`.
 - On web, the mobile template's `auth-storage.ts` throws `WebTokenStorageRefused`, and OIDC uses the
-  same backend routes. Clerk and WorkOS keep their vendor's browser session model.
+  same backend routes. Clerk and WorkOS keep their vendor's browser session model. Their
+  adapters in `@baukit/auth-web` keep the hint `{ subject, signedInAt }` with the vendor's user ID in
+  `localStorage`, without a token, so an outage does not look like a sign-out.
 - Keycloak is the development and test IdP. Production signs in with Clerk or WorkOS. See [ADR 0017](0017-identity-providers-and-bearer-verification.md).
 
 ## Enforced by
@@ -133,3 +138,7 @@ API must share a registrable domain. A reload costs one refresh round trip.
 - 2026-12-21: the browser redeems the code under the lock of refresh and logout. It waits 45 seconds at most.
 - 2026-12-21: a refresh answer no longer restores a session that another tab cleared during the request. A sign-in
   that a reload stopped is reported by a flag in `sessionStorage`. The code and the verifier are not kept for it.
+- 2026-12-23: "Create account" asks the IdP with `prompt=none` before it opens the form. Keycloak refuses the link of a
+  confirmation mail when the browser is signed in as somebody else. Asking costs one more round trip, during which the
+  app shows "Opening registration". The form replaces that page in the history. The native client does not ask, because
+  the browser sheet would open twice.

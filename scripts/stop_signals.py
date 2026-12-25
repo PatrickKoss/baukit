@@ -7,9 +7,7 @@ import subprocess
 import sys
 from typing import NoReturn
 
-from process_runner import run_process
-
-STOP_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+from process_runner import STOP_SIGNALS, run_process
 
 
 def stop(number: int, _: object) -> NoReturn:

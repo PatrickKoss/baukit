@@ -64,6 +64,7 @@ three_node_server_taint='--node-taint=node-role.kubernetes.io/control-plane:NoSc
 three_node_suites=(
   "$e2e_dir/tests/netpol"
   "$e2e_dir/tests/admission"
+  "$e2e_dir/tests/traefik-edge"
   "$e2e_dir/node-tests/webhook-placement"
   "$e2e_dir/node-tests/postgres-replica-failover"
 )
@@ -71,6 +72,7 @@ three_node_suites=(
 # default, image GC would delete it and the tenant pod fails with ErrImageNeverPull.
 kubelet_image_gc_arg='--kubelet-arg=image-gc-high-threshold=100@server:0'
 kubelet_sync_frequency_arg='--kubelet-arg=sync-frequency=5s@server:0'
+etcd_no_fsync_arg='--etcd-arg=unsafe-no-fsync=true@server:0'
 node_registration_poll_seconds=${BAUKIT_E2E_NODE_POLL_SECONDS:-2}
 failed_poll_limit=18
 gate_locks=$repo_root/templates/common/__strict__/scripts/gate_locks.py
@@ -311,6 +313,17 @@ cluster_created=false
 artifacts_collected=false
 started=
 
+# k3d keeps the network when a container outside the cluster is still attached, such as the client of
+# an interrupted suite.
+remove_cluster_network() {
+  local network=k3d-$cluster_name containers container
+  containers=$(docker network inspect "$network" --format '{{range $id, $_ := .Containers}}{{$id}} {{end}}' 2>/dev/null) || return 0
+  for container in $containers; do
+    in_own_session docker network disconnect --force "$network" "$container" >/dev/null || true
+  done
+  in_own_session docker network rm "$network" >/dev/null
+}
+
 cleanup() {
   trap '' HUP INT TERM
   local status=$1 running
@@ -326,12 +339,13 @@ cleanup() {
   if [[ $keep_cluster == true ]]; then
     printf 'Kept cluster %s. KUBECONFIG=%s\n' "$cluster_name" "$kubeconfig"
   else
+    if [[ $local_registry_created == true && -n $local_registry_name ]]; then
+      in_own_session k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+    fi
     if [[ $cluster_created == true ]]; then
       in_own_session bash "$platform_dir/registry-mirrors.sh" detach "k3d-$cluster_name" || true
       in_own_session k3d cluster delete "$cluster_name" >/dev/null || ((status)) || status=1
-    fi
-    if [[ $local_registry_created == true && -n $local_registry_name ]]; then
-      in_own_session k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+      remove_cluster_network || ((status)) || status=1
     fi
     [[ -n $snapshot_container ]] && in_own_session docker rm -f -v "$snapshot_container" >/dev/null 2>&1 || true
     [[ -n $state_dir ]] && rm -rf -- "$state_dir"
@@ -397,13 +411,13 @@ create_k3d_cluster() {
   done
 }
 
-free_port() {
-  python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+free_ports() {
+  python3 "$platform_dir/free_ports.py" "$1"
 }
 
 create_local_registry() {
   local_registry_name="${cluster_name}-reg"
-  local_registry_port=$(free_port)
+  local_registry_port=$(free_ports 1)
   k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
   local_registry_created=true
   k3d registry create "$local_registry_name" \
@@ -437,11 +451,15 @@ create_cluster() {
   mapfile -t etcd_args < <(platform_local_etcd_args)
   mapfile -t kubelet_args < <(platform_local_kubelet_args)
   [[ $three_nodes == false ]] || mapfile -t node_args < <(three_node_args)
-  create_k3d_cluster "$image" "$(free_port)" "$(free_port)" "$(free_port)" \
+  local ports api_port http_port https_port
+  ports=$(free_ports 3)
+  read -r api_port http_port https_port <<<"$ports"
+  create_k3d_cluster "$image" "$api_port" "$http_port" "$https_port" \
     --registry-config "$state_dir/registries.yaml" \
     --registry-use "k3d-${local_registry_name}:5000" \
     --k3s-arg "$kubelet_image_gc_arg" \
     --k3s-arg "$kubelet_sync_frequency_arg" \
+    --k3s-arg "$etcd_no_fsync_arg" \
     --servers-memory "$server_memory" \
     "${node_args[@]}" \
     "${etcd_args[@]}" \
@@ -662,7 +680,7 @@ validate_without() {
 }
 
 # Needs the cluster: kubectl converts the YAML to JSON with the server's type mapping.
-# Renders the overlay as a JSON List without the Kustomizations named in $without.
+# Renders the overlay as a stream of JSON objects without the Kustomizations named in $without.
 render_overlay() {
   kubectl kustomize "$overlay_dir" |
     kubectl create --dry-run=client --validate=false -o json -f - |

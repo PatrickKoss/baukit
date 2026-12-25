@@ -4,6 +4,16 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Feature `token-renewal` with `TokenRenewals`, which renews the tokens of a connected provider. One renewal per connection runs at a time over all instances, in a task that a dropped job does not end. Only the database write is repeated, and it replaces only the tokens that the renewal read, so a disconnect stays. The product implements `TokenProvider`. `PostgresRenewalStore` needs the new migration `0002_baukit_integrations_token_renewals.sql`.
+- `read_token_answer` tells which answers of a token endpoint mean that the owner has to connect again and which mean to try later.
+- Metric `integration_token_renewals_total{outcome}`.
+
+### Changed
+
+- `InMemoryOAuthStateStore` stores `expires_at` to the microsecond, as `PostgresOAuthStateStore` does, so a consumed flow and a purge see the same expiry in both. `PostgresOAuthStateStore::insert` refuses a state hash that was already consumed, as the in-memory store did; before, it stored the flow and the next consume failed on the used marker. `tests/adapter_vs_fake.rs` holds both stores equal on generated command streams.
+
 ## [0.51.4] - 2026-12-23
 
 ## [0.51.3] - 2026-12-20

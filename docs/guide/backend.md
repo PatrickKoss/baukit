@@ -137,7 +137,8 @@ pub fn api_router(
 Config comes from `config/*.toml` and environment variables with the product prefix, two
 underscores between levels: `NOTES__DATABASE__URL`. `NOTES_ENVIRONMENT` picks the environment
 and defaults to `local`. Without a database URL the API falls back to an in-memory repository.
-Migrations run only through `make migrate`, never at startup. A variable or secret file under the prefix
+Migrations run only through `make migrate`, never at startup. They log in as the owner of the tables, and every
+other process as `<app>_app`, which can read and write rows but not change a table. A variable or secret file under the prefix
 that no field reads is in `BaukitConfig::unknown_keys`, and the startup log names it. Declare a key that your
 own code reads with `ConfigLoader::read_elsewhere(path, reason)`.
 
@@ -199,7 +200,8 @@ pooler drops the parameters that the API sends, so set them on the database as t
 [component's README](../../deploy/platform/components/tenant-database/README.md#database-timeouts) shows.
 
 If another role owns the database and the login is a member of it, the connection acts as the owner.
-The two logins of a tenant database on shared Postgres can so alter each other's tables. Run
+On shared Postgres only the migration login of a tenant database is a member, and the logins of the API and
+the worker cannot change tables. Run
 migrations on a direct connection and not through the pooler.
 
 ## Add a resource
@@ -257,7 +259,8 @@ cargo test --manifest-path backend/Cargo.toml --test integration openapi_drift
 
 All modules share one process under `cargo test`. Telemetry installs process-global recorders, so take
 the Prometheus handle from `support::telemetry` instead of a second `TelemetryBuilder`. The
-`test-programs` rule of `baukit check` prints a note when a crate links more than ten test programs.
+`test-programs` rule of `baukit check` prints a note when a crate links more than ten test programs. It fails on a
+test or source file without a `mod` line, because Cargo would never compile it.
 
 `backend/Cargo.toml` sets how much debug info each profile keeps:
 

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- The conformance kit has five cases for a refused edit of a pulled row. They fail for a client that settles the edit without taking the server's row: with a clock behind the pulled row (an edit and a deletion), after a pull that brought a newer row or a tombstone, and when the client already has the revision of the server's row. With `fullResync`, one more case fails for a client whose reset waits until every refused edit is resolved. The adapter interface is unchanged. A product with its own adapter can see these cases fail after the upgrade.
+
+### Fixed
+
+- A sync request that reaches its time limit says so on a phone also when the app passes its own `request`. Before, the error could name only an abort, because React Native drops the reason of an abort.
+
 ## 0.51.4
 
 ### Fixed

@@ -32,6 +32,22 @@ baukit generate dockerfile --check   # fails if the committed file differs from 
 
 Each process gets its own image: `api`, `migrate`, and `worker` when the product has one.
 
+An operator command, such as a binary that issues a service token, runs in the cluster without a local build.
+List it in `binaries` and copy it into the API image with `runtime_binaries`, as the
+[maintenance CronJob](jobs.md) does for `purge`:
+
+```toml
+[backend.image]
+binaries = ["api", "migrate", "service-token"]
+runtime_binaries = [{ stage = "api", binary = "service-token" }]
+```
+
+Then run it in an API pod, which already has the configuration and secrets of the environment:
+
+```sh
+kubectl exec deploy/<release>-api -c api -- /app/service-token --help
+```
+
 A product with a Vite web app also gets `web/Dockerfile` and `web/Dockerfile.dockerignore` from the same command, and `--check` covers them too. The web image is the same in every environment; it reads its origins from `BAUKIT_WEB_*` variables at start. [Build the web and mobile frontend](frontend.md#web-image) describes the image and its variables.
 
 ## Add the GitOps files
@@ -105,7 +121,7 @@ The API trusts the web origin of its own environment. OIDC products sign in thro
 
 In production, the Clerk and WorkOS web images sign in with the vendor, so `AUTH__ISSUER` in `config.overrides` holds `REPLACE_ME`, and WorkOS adds `AUTH__CLIENT_ID` the same way. The values are in `config.overrides` and not in `api.env`, because the migration Job and the worker check them too. The Clerk overlay also sets `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts. A product without a web app keeps the issuer placeholders in testing too.
 
-With MCP, `mcp.issuer` holds `REPLACE_ME` in the same overlays, and the testing overlay of a web product points `mcp.issuer` and `mcp.jwksUri` at the lab realm. The Clerk overlays also set `MCP__REQUIRED_SCOPES` in `config.overrides`, because the API refuses Clerk MCP without it or `MCP__OAUTH_CLIENT_ID`.
+With MCP, `mcp.issuer` holds `REPLACE_ME` in the same overlays, and the testing overlay of a web product points `mcp.issuer` and `mcp.jwksUri` at the lab realm. The Clerk overlays also set `MCP__REQUIRED_SCOPES` in `config.overrides`, because the API refuses Clerk MCP without it or `MCP__OAUTH_CLIENT_IDS`.
 
 ### Clerk and WorkOS products on a testing cluster
 
@@ -135,7 +151,7 @@ Every image needs `image.tag` or `image.digest`. The chart has no default tag an
 
 The chart renders `migration-job.yaml` as a Helm `pre-install,pre-upgrade` hook. `migration.enabled` defaults to `true`, and the Job runs `/app/migrate` from the migrate image. The API never migrates on startup.
 
-The Job connects as the database owner. That is the tenant role on shared Postgres, or `app` on a dedicated cluster. Neither is a superuser. A migration that creates roles needs `owner_create_role = true` under `[postgres]` in `baukit.toml`, and that needs dedicated Postgres in every environment. `baukit doctor` fails otherwise. The product's `deploy/gitops/README.md` lists the role rules that follow from PostgreSQL 16.
+The Job connects as the owner of the tables, `app` on a dedicated cluster. The API, the worker and the purges use the login `<app>_app`, which reads and writes rows and cannot change a table. On shared Postgres, `backing.postgres.shared.migration` names the login of the Job. Neither login is a superuser. A migration that creates roles needs `owner_create_role = true` under `[postgres]` in `baukit.toml`, and that needs dedicated Postgres in every environment. `baukit doctor` fails otherwise. The product's `deploy/gitops/README.md` lists the role rules that follow from PostgreSQL 16.
 
 Locking and expand, migrate, contract ordering stay the application's job. See [ADR 0026](../adr/0026-reference-sql-migrations.md).
 

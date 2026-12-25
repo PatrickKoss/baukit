@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- `@baukit/a11y-core/native` has `KeyboardAwareView`, `keyboardAwareScrollProps` and `useKeyboardOpen`. They keep text fields and buttons of native pages, modals and dialogs above the open keyboard and scroll to the focused field.
+
+### Fixed
+
+- `useFocusTrap` and `useOverlayA11y` bring focus back into the topmost open overlay when it falls to
+  the document body, for example because a save button disables itself during a request or a new
+  `key` replaces it. Before, Escape and Tab did nothing there. Focus returns to the same element once
+  it is enabled again. Until then the container holds it, and a container without a `tabindex` gets
+  `tabindex="-1"`.
+- `useRovingMenu` moves focus off a removed item before the overlay around it reacts.
+- Two `announce()` calls in a row both reach the screen reader. Before, the second one replaced the first in
+  the live region of the web, and on iOS it interrupted the first. On the web each message is an element of
+  its own that is removed after 7 seconds, and the region has `aria-atomic="false"`. Native calls
+  `announceForAccessibilityWithOptions` with `queue: true`, and `announceForAccessibility` for
+  `assertive: true`. Change the mock in tests of your own.
+- The first `announce()` of a page on the web reaches the screen reader. Before, the region and its text
+  arrived together, and Chromium on Windows reports no change for a new polite region. The first message now
+  follows its region after 0.4 seconds. A test that reads the region after the first message has to wait for it.
+
 ## 0.51.4
 
 ### Patch Changes

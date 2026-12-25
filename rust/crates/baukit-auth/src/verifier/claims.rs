@@ -128,8 +128,8 @@ pub(super) fn validate_token_profile(
             }
             Ok(())
         }
-        TokenProfile::ClientBound { client_id, .. } => {
-            validate_client_id(claims.extra.get("client_id"), Some(client_id.as_str()))
+        TokenProfile::ClientBound { client_ids, .. } => {
+            validate_client_id(claims.extra.get("client_id"), Some(client_ids))
         }
         TokenProfile::ScopeBound { required_scopes } => {
             validate_client_id(claims.extra.get("client_id"), None)?;

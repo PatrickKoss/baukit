@@ -1,8 +1,9 @@
+use super::authorize_request::AuthorizeRequest;
 pub use super::http_support::SuiteHttpState;
 use super::http_support::*;
 use crate::domain::*;
 use crate::error_codes::SuiteErrorCode;
-use crate::services::{AuthorizationDeny, AuthorizationRequest, SignedHeaders, SuiteLinkView};
+use crate::services::{AuthorizationDeny, SignedHeaders, SuiteLinkView};
 use axum::{
     Json,
     body::Bytes,
@@ -223,14 +224,6 @@ struct PatchRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReplayRequest {
     since: Date,
-}
-#[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct AuthorizeRequest {
-    client: String,
-    state: String,
-    code_challenge: String,
-    hint: Option<String>,
 }
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -707,7 +700,7 @@ async fn preview<A: SuiteApi>(
 #[utoipa::path(
     summary = "Authorize a suite link",
     operation_id = "suite_authorize",
-    description = "Requires a user bearer token. Issues a sixty-second PKCE-bound code. Matching hints auto-approve; other hints require explicit consent.",
+    description = "Requires a user bearer token. Issues a sixty-second PKCE-bound code. Matching hints auto-approve; other hints require explicit consent. A client that did not ask the user sends automatic: true, and the server then refuses a hint that does not name the signed-in account.",
     post,
     path = "/suite/authorizations",
     request_body = AuthorizeRequest,
@@ -717,6 +710,7 @@ async fn preview<A: SuiteApi>(
         (status = 400, description = "suite_peer_unknown or invalid request", body = ErrorResponse),
         (status = 401, body = ErrorResponse),
         (status = 403, body = ErrorResponse),
+        (status = 409, description = "suite_link_account_mismatch for an automatic approval", body = ErrorResponse),
         (status = 413, body = ErrorResponse),
         (status = 415, body = ErrorResponse),
         (status = 422, body = ErrorResponse),
@@ -731,16 +725,7 @@ async fn authorize<A: SuiteApi>(
     ApiJson(r): ApiJson<AuthorizeRequest>,
 ) -> Result<Json<RedirectResponse>, HttpError> {
     let r = api(&state)?
-        .authorize(
-            user(context)?,
-            AuthorizationRequest {
-                client: r.client,
-                state: r.state,
-                code_challenge: r.code_challenge,
-                hint: r.hint,
-            },
-            Timestamp::now(),
-        )
+        .authorize(user(context)?, r.into(), Timestamp::now())
         .await?;
     Ok(Json(RedirectResponse {
         redirect_url: r.redirect_url,
@@ -924,7 +909,7 @@ async fn revoke<A: SuiteApi>(
 #[utoipa::path(
     summary = "Receive a signed suite event",
     operation_id = "suite_inbound",
-    description = "Public signed event call. Unregistered sources return 401 without a database read or limiter key. Known links are limited to 120 requests per minute per link; unknown IDs share a twenty-per-minute bucket per registered source. Known-link traffic never charges the unknown-ID bucket. Rate-limited calls return 429 with Retry-After. Verifies up to 16384 raw bytes before parsing. Commits inbox and applier work together; duplicates return 200.",
+    description = "Public signed event call. Unregistered sources return 401 without a database read or limiter key. Calls with a valid signature are limited to 120 per minute per link. Unknown IDs and wrong signatures get the same answers and share a twenty-per-minute bucket per registered source, which a valid signature never charges. Rate-limited calls return 429 with Retry-After. Verifies up to 16384 raw bytes before parsing. Commits inbox and applier work together; duplicates return 200.",
     post,
     path = "/suite/inbound/{linkId}",
     request_body = SuiteEnvelope,

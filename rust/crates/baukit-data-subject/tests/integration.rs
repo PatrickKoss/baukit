@@ -8,6 +8,8 @@ mod fixture;
 mod memory;
 
 #[cfg(feature = "consent")]
+mod adapter_vs_fake;
+#[cfg(feature = "consent")]
 mod consent_domain;
 #[cfg(feature = "consent")]
 mod consent_postgres;

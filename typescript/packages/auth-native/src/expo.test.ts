@@ -7,7 +7,19 @@ interface AuthRequestConfig {
 }
 
 const authRequestConfigs: AuthRequestConfig[] = [];
+const promptResults: unknown[] = [];
 const DEFAULT_STATE = 'auth-session-state';
+
+interface OpenOptions {
+  readonly createTask?: boolean;
+}
+
+/** A page in a task of its own outlives the app, and Android shows it again instead of a new page. */
+const leftover = { page: false };
+
+function showsNewPage({ createTask = true }: OpenOptions = {}): boolean {
+  return !createTask || !leftover.page;
+}
 
 vi.mock('expo-auth-session', () => ({
   AuthRequest: class {
@@ -19,11 +31,13 @@ vi.mock('expo-auth-session', () => ({
       this.state = config.state ?? DEFAULT_STATE;
     }
 
-    public promptAsync() {
-      return Promise.resolve({ type: 'success', params: { code: 'code', state: this.state } });
+    public promptAsync(_discovery: unknown, options?: OpenOptions) {
+      if (!showsNewPage(options)) return Promise.resolve({ type: 'error', params: {} });
+      return Promise.resolve(
+        promptResults.shift() ?? { type: 'success', params: { code: 'code', state: this.state } },
+      );
     }
   },
-  Prompt: { Login: 'login' },
   ResponseType: { Code: 'code' },
 }));
 
@@ -37,7 +51,8 @@ vi.mock('expo-secure-store', () => ({
 
 vi.mock('expo-web-browser', () => ({
   maybeCompleteAuthSession: vi.fn(),
-  openAuthSessionAsync: vi.fn(),
+  openAuthSessionAsync: (_url: string, _redirectUri: string, options?: OpenOptions) =>
+    Promise.resolve({ type: showsNewPage(options) ? 'success' : 'dismiss' }),
 }));
 
 import * as SecureStore from 'expo-secure-store';
@@ -55,6 +70,7 @@ const zeroBytes = (size: number) => new Uint8Array(size);
 
 afterEach(() => {
   authRequestConfigs.length = 0;
+  leftover.page = false;
 });
 
 describe('createExpoOidcEnvironment', () => {
@@ -93,6 +109,19 @@ describe('createExpoOidcEnvironment', () => {
 });
 
 describe('createExpoBrowserFlow', () => {
+  it('opens a new page after Android ended the app during a sign-in', async () => {
+    leftover.page = true;
+    const browser = createExpoBrowserFlow();
+
+    await expect(browser.authorize(request)).resolves.toMatchObject({ type: 'success' });
+    await expect(
+      browser.endSession({
+        url: 'https://identity.example.test/logout',
+        redirectUri: 'product://oauth',
+      }),
+    ).resolves.toBe(true);
+  });
+
   it('passes resource and audience to AuthSession while retaining PKCE and state', async () => {
     const result = await createExpoBrowserFlow().authorize({
       ...request,
@@ -109,6 +138,39 @@ describe('createExpoBrowserFlow', () => {
       expectedState: DEFAULT_STATE,
     });
   });
+  it.each(['login', 'create'] as const)('sends prompt=%s to the provider', async (prompt) => {
+    await createExpoBrowserFlow().authorize({ ...request, prompt });
+
+    expect(authRequestConfigs[0]?.extraParams).toEqual({ prompt });
+  });
+
+  it.each([
+    {
+      error: 'temporarily_unavailable',
+      error_description: 'authentication_expired',
+      reason: 'already_signed_in',
+    },
+    { error: 'temporarily_unavailable', error_description: 'maintenance', reason: 'other' },
+    { error: 'access_denied', reason: 'access_denied' },
+    { error: 'server_error', reason: 'other' },
+  ])('reports $error with $error_description as $reason', async ({ reason, ...params }) => {
+    promptResults.push({ type: 'error', params: { ...params, state: DEFAULT_STATE } });
+
+    await expect(createExpoBrowserFlow().authorize(request)).resolves.toEqual({
+      type: 'error',
+      reason,
+    });
+  });
+
+  it('gives no reason of the provider for the answer to another sign-in', async () => {
+    promptResults.push({ type: 'error', params: { error: 'access_denied', state: 'foreign' } });
+
+    await expect(createExpoBrowserFlow().authorize(request)).resolves.toEqual({
+      type: 'error',
+      reason: 'other',
+    });
+  });
+
   it('prefixes the decoration to a random nonce', async () => {
     const browser = createExpoBrowserFlow({ randomBytes: zeroBytes });
 

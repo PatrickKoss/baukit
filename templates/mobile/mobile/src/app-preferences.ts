@@ -1,4 +1,5 @@
 import type { ConsentState } from '@baukit/analytics-core';
+import { ignoreFailure } from '@baukit/async';
 import type { RecordStore } from '@baukit/data-contracts';
 import { normalizeLocalePreference } from '@baukit/localization-core';
 import {
@@ -62,16 +63,22 @@ class RecordPreferenceRepository implements PreferenceRecordRepository<
   AppPreferenceRecord,
   AppPreferenceRecordPatch
 > {
+  #lastWrite: Promise<unknown> = Promise.resolve();
+
   public constructor(private readonly records: RecordStore<AppPreferenceRecord>) {}
 
   public get(subjectId: string): Promise<AppPreferenceRecord | undefined> {
     return this.records.get(subjectId);
   }
 
-  public async upsert(
-    subjectId: string,
-    patch: AppPreferenceRecordPatch,
-  ): Promise<AppPreferenceRecord> {
+  /** Runs one write at a time, so two changes at once do not drop each other. */
+  public upsert(subjectId: string, patch: AppPreferenceRecordPatch): Promise<AppPreferenceRecord> {
+    const write = this.#lastWrite.then(() => this.#merge(subjectId, patch));
+    this.#lastWrite = ignoreFailure(write, 'the caller of this write gets the failure');
+    return write;
+  }
+
+  async #merge(subjectId: string, patch: AppPreferenceRecordPatch): Promise<AppPreferenceRecord> {
     const current = await this.records.get(subjectId);
     const next: AppPreferenceRecord = {
       id: subjectId,
@@ -89,6 +96,7 @@ class RecordPreferenceRepository implements PreferenceRecordRepository<
 export class AppPreferenceRuntime {
   readonly #repository: RecordPreferenceRepository;
   readonly #controller: PreferenceController<AppPreferences>;
+  #identity = Symbol('identity');
 
   public constructor(
     records: RecordStore<AppPreferenceRecord>,
@@ -107,7 +115,13 @@ export class AppPreferenceRuntime {
     return this.#controller.getState().values;
   }
 
+  /** Changes with each `switchIdentity`. An answer that started under another value is outdated. */
+  public get identity(): symbol {
+    return this.#identity;
+  }
+
   public switchIdentity(subjectId: string | null): Promise<AppPreferences> {
+    this.#identity = Symbol('identity');
     const store =
       subjectId === null
         ? new InMemoryPreferenceStore(defaultAppPreferences, {
@@ -130,6 +144,11 @@ export class AppPreferenceRuntime {
             }),
           });
     return this.#controller.switchIdentity(store);
+  }
+
+  /** Shows what something else wrote to the record, such as a sync. */
+  public refresh(): Promise<AppPreferences> {
+    return this.#controller.refresh();
   }
 
   public update(patch: Partial<AppPreferences>): Promise<AppPreferences> {

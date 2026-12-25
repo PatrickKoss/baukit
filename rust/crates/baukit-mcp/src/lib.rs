@@ -9,6 +9,7 @@ mod security;
 mod server;
 #[cfg(feature = "suite")]
 mod suite;
+mod tool_labels;
 mod tool_metrics;
 #[cfg(feature = "suite")]
 pub use suite::{SuiteLinksTool, SuiteOwnerResolver, WithSuiteLinks, suite_links_definition};
@@ -29,6 +30,10 @@ pub use policy::{
 };
 pub use security::router;
 pub use server::{ScopedTool, ToolError, ToolService, tool_schema};
+pub use tool_labels::{
+    MAX_FIELD_LABEL_CHARS, MAX_TOOL_TITLE_CHARS, TOOL_LABELS_META_KEY, ToolLabel, ToolLabelError,
+    ToolLabels,
+};
 pub use tool_metrics::{MCP_TOOL_CALLS_TOTAL, MCP_TOOL_DURATION_SECONDS};
 
 /// MCP request headers to add to a product's CORS policy.

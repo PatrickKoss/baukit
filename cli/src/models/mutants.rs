@@ -10,9 +10,9 @@ use super::{
     declaration::{CodeMutant, PairedTest},
     run_trace_script,
     scripts::{BaukitSpecs, TRACE_SCRIPT, TlcSource, Workspace},
-    tlc::{Fetch, ignore_in_git},
     verify::{count, run_test, split_runs},
 };
+use crate::tools::{Fetch, ignore_in_git};
 
 const TOOLS: &str = ".tools";
 const NODE_MODULES: &str = "node_modules";

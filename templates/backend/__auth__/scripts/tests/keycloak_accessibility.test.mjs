@@ -20,7 +20,9 @@ class FakeElement {
     this.disabled = options.disabled ?? false;
     this.hidden = options.hidden ?? false;
     this.required = options.required ?? false;
-    this.textContent = options.textContent ?? '';
+    this.text = options.textContent ?? '';
+    this.autofocus = options.autofocus ?? false;
+    this.defaultValue = this.value;
     this.attributes = new Map();
     this.children = [];
     this.listeners = new Map();
@@ -31,6 +33,15 @@ class FakeElement {
 
   get validationMessage() {
     return this.required && this.value.length === 0 ? 'Fill out this field.' : '';
+  }
+
+  get textContent() {
+    return this.text + this.children.map((child) => child.textContent).join('');
+  }
+
+  set textContent(text) {
+    this.children = [];
+    this.text = text;
   }
 
   addEventListener(type, listener) {
@@ -132,9 +143,18 @@ class FakeDocument {
     this.elements = new Map();
     this.readyState = 'complete';
     this.root = new FakeElement(this, 'main');
+    this.body = this.root;
+    this.listeners = new Map();
   }
 
-  addEventListener() {}
+  addEventListener(type, listener) {
+    this.listeners.set(type, listener);
+  }
+
+  finishParsing() {
+    this.readyState = 'interactive';
+    this.listeners.get('readystatechange')?.();
+  }
 
   createElement(tagName) {
     return new FakeElement(this, tagName);
@@ -197,9 +217,23 @@ function submitEvent() {
   };
 }
 
-async function runTheme(document) {
+async function runTheme(document, window = new EventTarget()) {
   const source = await readFile(SCRIPT_URL, 'utf8');
-  vm.runInNewContext(source, { document });
+  vm.runInNewContext(source, { document, window, Event });
+}
+
+async function pollingStopsAfterLoad(formId) {
+  const document = new FakeDocument();
+  form(document, formId);
+  const window = new EventTarget();
+  let stops = 0;
+  window.addEventListener('beforeunload', () => {
+    stops += 1;
+  });
+  await runTheme(document, window);
+  assert.equal(stops, 0);
+  window.dispatchEvent(new Event('load'));
+  return stops === 1;
 }
 
 test('empty login describes every error and focuses username', async () => {
@@ -312,6 +346,80 @@ test('server field errors stay associated, live, and focused', async () => {
   assert.equal(username.getAttribute('aria-describedby'), 'username-help input-error-username');
 });
 
+function loginWithAlert(username = {}) {
+  const document = new FakeDocument();
+  const login = form(document, 'kc-form-login');
+  const controls = {
+    username: field(document, login, 'username', { autofocus: true, ...username }),
+    password: field(document, login, 'password', { type: 'password' }),
+  };
+  const alert = append(
+    document.root,
+    new FakeElement(document, 'div', { className: 'pf-v5-c-alert pf-m-danger' }),
+  );
+  return { document, alert, ...controls };
+}
+
+test('a server error is live as soon as the page is parsed, before the module scripts ran', async () => {
+  const { document, alert } = loginWithAlert();
+  document.readyState = 'loading';
+
+  await runTheme(document);
+  assert.equal(alert.getAttribute('role'), null);
+  document.finishParsing();
+
+  assert.equal(alert.getAttribute('role'), 'alert');
+  assert.equal(document.activeElement, alert);
+});
+
+test('a server error takes the focus from an untouched autofocus field', async () => {
+  const { document, alert, username } = loginWithAlert({ value: 'test' });
+  username.focus();
+
+  await runTheme(document);
+
+  assert.equal(document.activeElement, alert);
+});
+
+test('a server error leaves the focus where a person already types', async () => {
+  const elsewhere = loginWithAlert();
+  elsewhere.password.focus();
+  await runTheme(elsewhere.document);
+  assert.equal(elsewhere.document.activeElement, elsewhere.password);
+  assert.equal(elsewhere.alert.getAttribute('role'), 'alert');
+
+  const typed = loginWithAlert();
+  typed.username.focus();
+  typed.username.value = 't';
+  await runTheme(typed.document);
+  assert.equal(typed.document.activeElement, typed.username);
+  assert.equal(typed.alert.getAttribute('role'), 'alert');
+});
+
+test('a client error has the markup of an error from Keycloak', async () => {
+  const document = new FakeDocument();
+  const login = form(document, 'kc-form-login');
+  field(document, login, 'username');
+
+  await runTheme(document);
+  login.dispatch('submit', submitEvent());
+  login.dispatch('submit', submitEvent());
+
+  const error = document.getElementById('baukit-client-error-username');
+  const classes = [];
+  for (let element = error; element; element = element.children[0]) {
+    classes.push(element.getAttribute('class'));
+  }
+  assert.deepEqual(classes, [
+    'pf-v5-c-form__helper-text',
+    'pf-v5-c-helper-text',
+    'pf-v5-c-helper-text__item pf-m-error',
+    'pf-v5-c-helper-text__item-text pf-m-error kc-feedback-text',
+  ]);
+  assert.equal(error.getAttribute('data-baukit-client-error'), 'true');
+  assert.equal(error.textContent, 'Fill out this field.');
+});
+
 test('a global credential alert receives focus when no field error exists', async () => {
   const document = new FakeDocument();
   const login = form(document, 'kc-form-login');
@@ -370,6 +478,11 @@ test('native invalid events cover the inherited username-hidden form', async () 
   assert.ok(document.getElementById('baukit-client-error-password'));
   assert.equal(document.activeElement, password);
   assert.equal(password.getAttribute('autocomplete'), 'current-password');
+});
+
+test('only the registration form ignores a sign-in in another tab', async () => {
+  assert.equal(await pollingStopsAfterLoad('kc-register-form'), true);
+  assert.equal(await pollingStopsAfterLoad('kc-form-login'), false);
 });
 
 test('other Keycloak pages remain unchanged', async () => {

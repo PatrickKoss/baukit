@@ -150,13 +150,14 @@ fn failed<E>(_: E) -> IdentityErasureConformanceError {
     IdentityErasureConformanceError("adapter call failed".into())
 }
 
-/// Verifies durable acceptance, replay, conflict, fences, worker completion and subject removal.
+/// Verifies durable acceptance, replay, fences, worker completion, subject removal, and that a key
+/// another subject used behaves like an unused one.
 ///
 /// # Errors
 ///
 /// Returns [`IdentityErasureConformanceError`] naming the first failed check, such
 /// as equal subjects, a malformed status path, a failed adapter call, or a missing
-/// replay, conflict, fence or removal behavior.
+/// replay, fence or removal behavior.
 pub async fn check_identity_erasure_conformance<A: IdentityErasureAdapter>(
     adapter: &mut A,
     routes: &IdentityErasureRoutes,
@@ -185,7 +186,8 @@ pub async fn check_identity_erasure_conformance<A: IdentityErasureAdapter>(
     let key = Uuid::now_v7().to_string();
     let operation =
         check_pending_phase(adapter, routes, subject, foreign_subject, &fake, &key).await?;
-    check_completion_phase(adapter, routes, subject, &fake, &key, operation).await
+    check_completion_phase(adapter, routes, subject, &fake, &key, operation).await?;
+    check_key_of_another_subject(adapter, routes, foreign_subject, &key, operation).await
 }
 
 async fn check_pending_phase<A: IdentityErasureAdapter>(
@@ -222,11 +224,6 @@ async fn check_pending_phase<A: IdentityErasureAdapter>(
     require(
         client.erase(subject, key).await? == pending,
         "pending replay must return the same response",
-    )?;
-    let conflict = client.erase(foreign_subject, key).await?;
-    require(
-        conflict.status == 409 && conflict.body["error"]["code"] == "erasure_idempotency_conflict",
-        "cross-identity key reuse must conflict",
     )?;
     require(
         client.status(foreign_subject, operation).await?.status == 404,
@@ -279,4 +276,27 @@ async fn check_completion_phase<A: IdentityErasureAdapter>(
         "completion must remove all raw subjects and preserve the fence",
     )?;
     Ok(())
+}
+
+async fn check_key_of_another_subject<A: IdentityErasureAdapter>(
+    adapter: &A,
+    routes: &IdentityErasureRoutes,
+    foreign_subject: &str,
+    key: &str,
+    operation: Uuid,
+) -> Result<(), IdentityErasureConformanceError> {
+    let client = Client { adapter, routes };
+    let own = client.erase(foreign_subject, key).await?;
+    require(
+        own.status == 200
+            && own.body["status"] == "completed"
+            && own.body["operationId"]
+                .as_str()
+                .is_some_and(|id| id != operation.to_string()),
+        "a key that another subject used must erase like an unused key",
+    )?;
+    require(
+        client.erase(foreign_subject, key).await? == own,
+        "each subject must replay its own receipt of a shared key",
+    )
 }

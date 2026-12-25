@@ -5,11 +5,13 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Getting started](getting-started.md): install the CLI, scaffold a product and run its checks.
 - [Scaffolding](scaffolding.md): every `baukit new` flag and what it renders.
 - [CLI](cli.md): `new`, `doctor`, `generate` and `check`.
+- [Settings of `baukit check`](check-settings.md): every key of `baukit-check.toml`, waivers, and what to do about a false finding.
 - [Manifest](manifest.md): the `baukit.toml` reference.
 - [Backend](backend.md): runtime, config, HTTP, the error envelope, the ops listener and OpenAPI drift.
 - [Authentication](auth.md): OIDC, Clerk and WorkOS, tokens, browser sessions and a local Keycloak.
 - [Data and sync](data-and-sync.md): sync tables, pull windows, push batches and the client sync loop.
 - [Jobs](jobs.md): the outbox, the worker, leases and recurring jobs.
+- [Lease tables](lease-tables.md): a table of your own that several workers claim rows from, with its test and model.
 - [Remote MCP](mcp.md): the OAuth flow, tool ports, client setup and personal access tokens.
 - [Suite and platform](suite-and-platform.md): suites, hubs, signed events, entitlements and mobile purchases.
 - [Integrations](integrations.md): connectors, verified webhooks, OAuth state and the credential vault.
@@ -47,7 +49,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 |---|---|---|
 | [`baukit-runtime`](../../rust/crates/baukit-runtime/README.md) | Process lifecycle, graceful drain, supervised background tasks and listener composition. | [Backend](backend.md) |
 | [`baukit-config`](../../rust/crates/baukit-config/README.md) | Layered file and environment config with validation and secret wrappers that refuse to print. | [Backend](backend.md) |
-| [`baukit-http`](../../rust/crates/baukit-http/README.md) | Axum middleware, the error envelope, upstream retry classification, CORS and the default cache policy. | [Backend](backend.md) |
+| [`baukit-http`](../../rust/crates/baukit-http/README.md) | Axum middleware, the error envelope, upstream retry classification, CORS, the default cache policy and receipts of keyed writes. | [Backend](backend.md) |
 | [`baukit-ops`](../../rust/crates/baukit-ops/README.md) | Separate liveness, readiness, metrics and build-info endpoints on a private listener. | [Backend](backend.md) |
 | [`baukit-telemetry`](../../rust/crates/baukit-telemetry/README.md) | Structured logs, OpenTelemetry traces and Prometheus metrics from one builder. | [Observability](observability.md) |
 | [`baukit-openapi`](../../rust/crates/baukit-openapi/README.md) | Utoipa metadata, deterministic schema output and drift checks. | [Backend](backend.md) |
@@ -96,7 +98,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`@baukit/analytics-posthog-web`](../../typescript/packages/analytics-posthog-web/README.md) | PostHog transport for `@baukit/analytics-core` on the web. | [Frontend](frontend.md) |
 | [`@baukit/analytics-posthog-native`](../../typescript/packages/analytics-posthog-native/README.md) | PostHog transport for `@baukit/analytics-core` in React Native. | [Frontend](frontend.md) |
 | [`@baukit/ui-tokens`](../../typescript/packages/ui-tokens/README.md) | Design-token schema, contrast checks, CSS and React Native compilers and a `no-raw-color` eslint rule. | [Frontend](frontend.md) |
-| [`@baukit/a11y-core`](../../typescript/packages/a11y-core/README.md) | Focus traps, inert backgrounds, announcements and reduced motion on web and native. | [Frontend](frontend.md) |
+| [`@baukit/a11y-core`](../../typescript/packages/a11y-core/README.md) | Focus traps, inert backgrounds, announcements and reduced motion on web and native, and a view that keeps fields above the keyboard on native. | [Frontend](frontend.md) |
 | [`@baukit/navigation`](../../typescript/packages/navigation/README.md) | Collapsible navigation for React DOM and React Native with product-owned routes and tokens. | [Frontend](frontend.md) |
 | [`@baukit/localization-core`](../../typescript/packages/localization-core/README.md) | Locale resolution, formatting policy and time-zone-safe civil-date math. | [Frontend](frontend.md) |
 | [`@baukit/flags-core`](../../typescript/packages/flags-core/README.md) | OFREP fetch provider, in-memory flag store bootstrapped by the server, and `useFlag`. | [baukit-flags](../../rust/crates/baukit-flags/README.md) |

@@ -85,6 +85,12 @@ jest.mock('@baukit/data-contracts-expo-sqlite', () => ({
     }
   },
 }));
+const mockCaptureError = jest.fn<Promise<void>, [Error, object?]>(() => Promise.resolve());
+jest.mock('./api', () => ({
+  telemetry: {
+    captureError: (error: Error, context?: object) => mockCaptureError(error, context),
+  },
+}));
 jest.mock('./analytics', () => ({
   loadAnalytics: () => Promise.resolve({ reset: mockAnalyticsReset }),
 }));
@@ -97,6 +103,13 @@ jest.mock('./consent', () => ({
         mockForgetConsent(subject);
       },
     }),
+}));
+
+const mockDeletePreferences = jest.fn(() => Promise.resolve());
+const mockClosePreferences = jest.fn(() => Promise.resolve());
+jest.mock('./record-store', () => ({
+  openAppPreferenceStore: () =>
+    Promise.resolve({ records: { delete: mockDeletePreferences }, close: mockClosePreferences }),
 }));
 
 import { profileErasureMarker } from './erasure-marker';
@@ -147,6 +160,7 @@ async function renderReady(subject: string) {
     expect(rendered.result.current.state.status).toBe('ready');
   });
   mockStoreClose.mockClear();
+  mockCaptureError.mockClear();
   return rendered;
 }
 
@@ -213,6 +227,8 @@ describe('authenticated local data', () => {
     const registry = storedRegistry();
     expect(registry).not.toContain('subject-erase');
     expect(mockForgetConsent).toHaveBeenCalledWith('subject-erase');
+    expect(mockDeletePreferences).toHaveBeenCalledWith('subject-erase');
+    expect(mockClosePreferences).toHaveBeenCalledTimes(1);
   });
 
   it('blocks local data when the session expires', async () => {
@@ -259,6 +275,7 @@ describe('authenticated local data', () => {
       expect(mockDeleteDatabase).toHaveBeenCalledWith(`${state.partition.storeName}.db`);
       const registry = storedRegistry();
       expect(registry).not.toContain(state.partition.subject);
+      expect(mockDeletePreferences).toHaveBeenCalledWith(state.partition.subject);
     },
   );
 
@@ -466,6 +483,42 @@ describe('authenticated local data', () => {
     await waitFor(() => {
       expect(result.current.state.status).toBe('ready');
     });
+  });
+
+  it('reports why the partition stayed closed, without the profile or the database', async () => {
+    const cause = new TypeError('no database for subject-reported');
+    mockStoreInitialize.mockImplementationOnce(() => {
+      const file = mockOpenDatabase.mock.lastCall?.[0] ?? '';
+      return Promise.reject(
+        Object.assign(new Error(`cannot open ${file}`, { cause }), { code: 'ERR_OPEN' }),
+      );
+    });
+
+    const { result } = await renderLocalData({
+      profileId: 'subject-reported',
+      sessionExpiredReason: undefined,
+    });
+    await waitFor(() => {
+      expect(result.current.state).toMatchObject({ reason: 'initialization-failed' });
+    });
+
+    expect(mockCaptureError).toHaveBeenCalledTimes(1);
+    const [report, context] = mockCaptureError.mock.lastCall ?? [];
+    expect(report?.name).toBe('Error ERR_OPEN, TypeError');
+    expect(context).toEqual({ componentName: 'local data initialization-failed' });
+    expect(report?.message).toBe('Local data is blocked.');
+    expect(report?.cause).toBeUndefined();
+  });
+
+  it('reports nothing when the session ends', async () => {
+    const { result, rerender } = await renderReady('subject-not-reported');
+
+    await rerender({ profileId: undefined, sessionExpiredReason: 'refresh_rejected' });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('blocked');
+    });
+
+    expect(mockCaptureError).not.toHaveBeenCalled();
   });
 
   it('ignores a transition that settles after unmount', async () => {

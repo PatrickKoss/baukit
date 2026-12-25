@@ -7,6 +7,7 @@ import { screensFlow, skippedPaths, staticScreens } from './screens-flow.mjs';
 const TYPES = [
   '      hrefInputParams: { pathname: Router.RelativePathString, params?: Router.UnknownInputParams }',
   '{ pathname: `/_sitemap`; params?: Router.UnknownInputParams; }',
+  '{ pathname: `/+not-found`, params: Router.UnknownInputParams & {  } }',
   "{ pathname: `${'/(auth)'}/sign-in` | `/sign-in`; params?: Router.UnknownInputParams; }",
   "{ pathname: `${'/(tabs)'}` | `/`; params?: Router.UnknownInputParams; }",
   "{ pathname: `${'/(auth)'}` | `/`; params?: Router.UnknownInputParams; }",

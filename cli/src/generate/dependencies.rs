@@ -49,7 +49,17 @@ const PREFERENCES_PACKAGE: &str = "@baukit/preferences-core";
 const TYPE_GUARDS_PACKAGE: &str = "@baukit/type-guards";
 /// Hooks that keep the failure of a load or an action.
 const ASYNC_PACKAGE: &str = "@baukit/async";
+/// Browser storage of a mobile app that is also the PWA. Expo SQLite and SecureStore stay native.
+const DEXIE_STORAGE_PACKAGE: &str = "@baukit/data-contracts-dexie";
 const MOBILE_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-native";
+
+/// Storage of a started suite connection, which the account deletion of each client clears.
+/// `@baukit/suite-client` has the other two as peers.
+const SUITE_PACKAGES: [&str; 3] = [
+    "@baukit/integrations-client",
+    "@baukit/localization-core",
+    "@baukit/suite-client",
+];
 
 /// Lint presets every generated web and mobile client extends.
 const ESLINT_CONFIG_PACKAGE: &str = "@baukit/eslint-config";
@@ -87,6 +97,7 @@ impl BaukitPackages {
         web_packages.extend([WEB_TELEMETRY_PACKAGE, TYPE_GUARDS_PACKAGE, FLAGS_PACKAGE]);
         if web && auth_enabled {
             web_packages.push(ASYNC_PACKAGE);
+            web_packages.extend(SUITE_PACKAGES);
         }
         if pwa && web {
             web_packages.push("@baukit/pwa-web");
@@ -100,8 +111,15 @@ impl BaukitPackages {
                 FLAGS_PACKAGE,
             ]);
         }
+        if mobile && auth_enabled {
+            for package in SUITE_PACKAGES {
+                if !mobile_packages.contains(&package) {
+                    mobile_packages.push(package);
+                }
+            }
+        }
         if pwa && mobile && !web {
-            mobile_packages.push("@baukit/pwa-web");
+            mobile_packages.extend(["@baukit/pwa-web", DEXIE_STORAGE_PACKAGE]);
             if auth_enabled {
                 mobile_packages.extend(EXPECTED_WEB_AUTH_DEPENDENCIES);
             }

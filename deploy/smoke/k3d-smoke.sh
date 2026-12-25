@@ -103,7 +103,7 @@ for image in $images; do
 done
 
 if [ -z "$k3d_api_port" ]; then
-    k3d_api_port=127.0.0.1:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    k3d_api_port=127.0.0.1:$(python3 "$deploy_root/platform/free_ports.py" 1)
 fi
 set -- cluster create "$cluster_name" \
     --servers 1 \

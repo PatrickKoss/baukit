@@ -163,6 +163,14 @@ describe('profile erasure transport', () => {
     expect(remove).toHaveBeenCalledOnce();
   });
 
+  it('releases a key whose answer the server no longer has', async () => {
+    const persisted = storage();
+    const { client, transport } = setup(persisted);
+    transport.enqueueJson(errorBody('idempotency_key_expired'), { status: 409 });
+    await expect(client.erase()).rejects.toMatchObject({ code: 'idempotency_key_expired' });
+    expect(persisted.entries.size).toBe(0);
+  });
+
   it('accepts a 401 profile_erased as committed with identity deletion still unconfirmed', async () => {
     const persisted = storage();
     const { client, transport } = setup(persisted);
@@ -307,7 +315,7 @@ describe('profile erasure polling', () => {
     transport.enqueueJson(pending);
     const controller = new AbortController();
     const polling = client.poll(operationId, { signal: controller.signal });
-    const rejected = expect(polling).rejects.toMatchObject({ name: 'AbortError' });
+    const rejected = expect(polling).rejects.toMatchObject({ aborted: true });
     await vi.advanceTimersByTimeAsync(0);
     controller.abort();
     await rejected;
@@ -327,9 +335,38 @@ describe('profile erasure polling', () => {
       aborted: true,
     });
     await expect(client.poll(operationId, { signal: controller.signal })).rejects.toMatchObject({
-      name: 'AbortError',
+      aborted: true,
     });
     expect(transport.requests).toHaveLength(1);
+  });
+
+  it('is not ambiguous when it is aborted while the token is loading', async () => {
+    const transport = new MockFetch();
+    const persisted = storage();
+    const controller = new AbortController();
+    const runtime = createApiRuntime({
+      baseUrl: 'https://api.example.test',
+      environment: 'test',
+      fetch: transport.fetch,
+      retry: false,
+      tokenProvider: () => {
+        controller.abort();
+        return Promise.resolve('token');
+      },
+    });
+    const client = createProfileErasureClient({
+      fetch: runtime.fetch,
+      account: 'subject-a',
+      storage: persisted,
+      keyFactory: () => key,
+    });
+
+    await expect(client.erase(controller.signal)).rejects.toMatchObject({
+      name: 'NetworkError',
+      aborted: true,
+    });
+    expect(transport.requests).toHaveLength(0);
+    expect([...persisted.entries.values()].map((entry) => entry.key)).toEqual([key]);
   });
 
   it('keeps profile_erased during polling pending rather than guessing that the IdP finished', async () => {

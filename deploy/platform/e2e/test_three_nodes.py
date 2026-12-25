@@ -98,9 +98,8 @@ class TopologyTests(unittest.TestCase):
         suites = 'parse_args "$@"; printf "%s\\n" "${test_dirs[@]}"'
         three = bash(suites, "--three-nodes").splitlines()
         node_tests = {str(path.parent) for path in E2E.glob("node-tests/*/chainsaw-test.yaml")}
-        self.assertEqual(
-            set(three), node_tests | {str(E2E / "tests/netpol"), str(E2E / "tests/admission")}
-        )
+        shared = {str(E2E / "tests" / name) for name in ("netpol", "admission", "traefik-edge")}
+        self.assertEqual(set(three), node_tests | shared)
         self.assertEqual(bash(suites).splitlines(), [str(E2E / "tests")])
         one = bash(suites, "--three-nodes", "--suite", "webhook-placement").splitlines()
         self.assertEqual(one, [str(E2E / "node-tests/webhook-placement")])
@@ -195,7 +194,7 @@ class DatabaseTests(unittest.TestCase):
             kubectl.write_text(
                 "#!/bin/sh\n"
                 'case "$*" in\n'
-                f"  *apply*) cat >{manifest} ;;\n"
+                f"  *--as=*apply*) cat >{manifest} ;;\n"
                 "  *nodes*control-plane*) printf 10.89.100.2 ;;\n"
                 "  *nodes*) printf 10.89.100.3 ;;\n"
                 "  *status.image*) printf image ;;\n"
@@ -220,6 +219,11 @@ class DatabaseTests(unittest.TestCase):
     def test_one_instance_has_no_placement_rule(self):
         cluster = self.applied()["Cluster"]["spec"]
         self.assertEqual((cluster["instances"], cluster["affinity"]), (1, {}))
+
+    def test_the_server_has_the_login_that_the_grants_migration_names(self):
+        initdb = self.applied()["Cluster"]["spec"]["bootstrap"]["initdb"]
+        login = "CREATE ROLE trace_fixture_app LOGIN PASSWORD 'app'"
+        self.assertEqual(initdb["postInitSQL"], [login])
 
     def test_the_instances_reach_the_api_server_on_the_control_plane_node(self):
         policy = json.dumps(self.applied("2")["NetworkPolicy"])

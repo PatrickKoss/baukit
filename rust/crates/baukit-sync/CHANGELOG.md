@@ -4,6 +4,20 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+### Breaking
+
+- `purge::guard_pull_cursor` is gone. Call `pull::open_pull_window`, which was already in 0.51. `docs/migrations/sync-pull-window.md` shows both calls.
+
+### Changed
+
+- The SyncPull trace spec requires one `ReadRow` line per returned row, in key order, before the next `ReadTable`, `Finish` or `Abort`.
+- The documentation asks for the owner in every unique key of a synced table. A global key shows an account which IDs another account uses.
+- The documentation of `TombstoneTable` asks the `SELECT` to compare the cutoff with a time that the server set. With the time of the client, a deletion from a device that was offline for longer than the retention is purged at once.
+
+### Fixed
+
+- The SQL examples in the README raise `updated_at` above the row's old time instead of setting it to `now()`. After the server's clock went back, a client that compares `updated_at` skipped such a change.
+
 ## [0.51.4] - 2026-12-23
 
 ### Changed

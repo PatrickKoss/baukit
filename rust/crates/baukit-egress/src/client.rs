@@ -27,6 +27,7 @@ use crate::{
     breaker::{Guard, error_outcome, judges_destination, status_outcome},
     capture::CallCapture,
     metrics::{record_duration, record_request},
+    named_hosts::{NamedHosts, USER_CHOSEN, withhold_host},
     resolve_destination,
 };
 
@@ -52,7 +53,7 @@ pub enum ResponseBody {
 
 /// An outbound request for a [`GuardedClient`].
 ///
-/// Its `Debug` output names only the method, host, header names, and body
+/// Its `Debug` output names only the method, header names, and body
 /// length, so logging a request does not leak a URL secret or a header value.
 #[derive(Clone)]
 pub struct EgressRequest {
@@ -145,7 +146,6 @@ impl fmt::Debug for EgressRequest {
         formatter
             .debug_struct("EgressRequest")
             .field("method", &self.method)
-            .field("host", &self.url.host_str())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("body_len", &self.body.len())
             .field("response_body", &self.response_body)
@@ -212,8 +212,9 @@ impl EgressResponse {
 ///
 /// Each `(scheme, host, port)` gets its own circuit breaker and in-flight cap,
 /// shared by all clones. The breaker is checked before the lookup, so an open
-/// circuit costs no DNS query. Metrics carry the client's `destination` name,
-/// never the host. Inside a request served by `baukit-http`, the timeout is
+/// circuit costs no DNS query. Request metrics carry the client's `destination`
+/// name, never the host. Spans name a host only when `options` list it, as the
+/// crate documentation describes. Inside a request served by `baukit-http`, the timeout is
 /// capped by the time left before the request deadline, which is never sent
 /// to the destination.
 #[derive(Clone)]
@@ -223,6 +224,7 @@ pub struct GuardedClient {
     options: EgressOptions,
     deployment_hosts: Option<HostAllowlist>,
     guard: Guard,
+    hosts: NamedHosts,
     transport: EgressTransport,
 }
 
@@ -309,6 +311,7 @@ impl GuardedClient {
         Ok(Self {
             https,
             plain_http,
+            hosts: NamedHosts::register(guard.destination(), &options),
             options,
             deployment_hosts,
             guard,
@@ -430,7 +433,7 @@ impl GuardedClient {
         &self,
         request: EgressRequest,
     ) -> Result<(EgressStreamResponse, Option<OwnedSemaphorePermit>), EgressError> {
-        let span = request_span(&request.method, &request.url);
+        let span = request_span(&request.method, &request.url, &self.hosts);
         if let EgressTransport::Cassette(cassette) = &self.transport {
             let replayed = replay(cassette, &request, &self.options, span);
             return replayed.map(|response| (response, None));
@@ -479,6 +482,7 @@ impl GuardedClient {
         let client = self.client_for(&request.url)?;
         let (timeout, judged) = request_timeout(&self.options)?;
         let admitted = self.guard.admit(&request.url)?;
+        let hidden_host = self.hosts.hidden_host(&request.url);
         let started = SystemClock.instant();
         let sent = client
             .request(request.method, request.url)
@@ -487,7 +491,7 @@ impl GuardedClient {
             .timeout(timeout)
             .send()
             .await
-            .map_err(send_error);
+            .map_err(|error| withhold_host(send_error(error), hidden_host.as_ref()));
         record_duration(self.guard.destination(), started.elapsed());
         let response = match sent {
             Ok(response) => response,
@@ -526,13 +530,15 @@ impl GuardedClient {
     }
 }
 
-pub(crate) fn request_span(method: &Method, url: &Url) -> Span {
+/// Opens the span of one call. The host and port stay out unless `hosts` names the host.
+pub(crate) fn request_span(method: &Method, url: &Url, hosts: &NamedHosts) -> Span {
+    let name = hosts.name(url);
     tracing::info_span!(
         target: TARGET,
         "egress.request",
         http.request.method = %method,
-        server.address = url.host_str().unwrap_or_default(),
-        server.port = url.port_or_known_default(),
+        server.address = name.as_deref().unwrap_or(USER_CHOSEN),
+        server.port = name.as_ref().and_then(|_| url.port_or_known_default()),
         http.response.status_code = Empty,
         rpc.grpc.status_code = Empty,
         error.type = Empty,

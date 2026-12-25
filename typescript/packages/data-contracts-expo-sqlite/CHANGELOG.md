@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- `foreignKeys: false` in the options of `ExpoSqliteConnection` switches foreign keys off on the handle. Use it when synced tables reference each other: a pull can bring a child before its parent, and with foreign keys on that page fails on every retry. `ON DELETE` actions then no longer fire. The default stays on.
+
+### Fixed
+
+- `ExpoSqliteStore.withTransaction` and `ExpoSqliteConnection.transaction` wait for every running statement before they commit, roll back or close. Before, one failed write among several at once rolled back while the others still ran, and on `ExpoSqliteConnection` those were stored for good.
+- The caller gets the error of the callback, also when the rollback itself fails.
+- When SQLite rolls a transaction back by itself, for example because the disk is full, later statements of that transaction fail with `storage_closed`. Before, SQLite committed each of them on its own. `withTransaction` rejects with the error that ended the transaction.
+
+### Changed
+
+- Statements of one transaction run one at a time. `ExpoSqliteDatabase` and the connection it passes to the callback need `isInTransactionAsync`, which expo-sqlite has.
+- A statement that starts after the callback has settled fails with `storage_closed`.
+- A statement that fails after the callback resolved, or a nested transaction that is still open then, rolls the transaction back.
+
 ## 0.51.4
 
 ### Patch Changes

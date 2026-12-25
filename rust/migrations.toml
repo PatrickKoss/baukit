@@ -1,7 +1,8 @@
 # Order in which a product applies baukit's reference migrations, as data for
 # scripts/check-migrations.py and docs/migrations/authoring-sql-migrations.md. Crates apply in list order, each
 # crate's files in file-name order. `after` names crates whose tables this crate's SQL touches;
-# the checker fails when a crate appears before one it names.
+# the checker fails when a crate appears before one it names. `separate` names files that a product
+# can apply without the crate's other files, so no later file builds on them.
 schema = 1
 postgres_image = "postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 
@@ -36,6 +37,7 @@ after = ["baukit-jobs", "baukit-credential-vault"]
 [[crate]]
 name = "baukit-data-subject"
 after = ["baukit-jobs"]
+separate = ["0003_consent.sql"]
 
 [[crate]]
 name = "baukit-suite"
@@ -43,6 +45,10 @@ after = ["baukit-jobs", "baukit-credential-vault"]
 
 [[crate]]
 name = "baukit-audit"
+after = []
+
+[[crate]]
+name = "baukit-http"
 after = []
 
 # Files shipped before docs/migrations/authoring-sql-migrations.md. squawk skips them and the double-apply
@@ -74,6 +80,18 @@ files = [
 ]
 
 # Store tests of the previous release that scripts/migrations-old-binary.sh runs against HEAD's
-# schema, as "crate:test-target". Empty until baukit-test reads DATABASE_URL in a released version.
+# schema, as "crate:test-target". Every crate above belongs here with the target that holds its
+# PostgreSQL tests.
 [old_binary]
-tests = []
+tests = [
+  "baukit-jobs:integration",
+  "baukit-credential-vault:integration",
+  "baukit-auth:integration",
+  "baukit-sync:integration",
+  "baukit-push:integration",
+  "baukit-integrations:oauth_state_postgres",
+  "baukit-erasure:integration",
+  "baukit-data-subject:integration",
+  "baukit-suite:integration",
+  "baukit-audit:integration",
+]

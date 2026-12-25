@@ -31,10 +31,12 @@ export function DeleteProfileRoute({
       available={subject !== undefined && ready}
       {...(signedIn ? {} : { onSignIn })}
       erase={async () => {
-        if (subject === undefined) throw new Error('No signed-in account.');
+        if (subject === undefined || profileId === undefined) {
+          throw new Error('No confirmed profile.');
+        }
         client.current = await createDeleteProfileClient(subject);
         return deleteProfile({
-          ...(profileId === undefined ? {} : { profileId }),
+          profileId,
           client: client.current,
           eraseLocalPartition,
           onSignedOut,

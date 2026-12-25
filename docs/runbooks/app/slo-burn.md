@@ -10,7 +10,8 @@ API routes spends that budget too fast. The alert name says which budget and whi
 - `BaukitSloAvailabilityBurnSlow` and `BaukitSloLatencyBurnSlow` fire when the 30m and 6h windows
   both burn more than 6 times the allowed rate, for 15m.
 
-Every alert needs at least 100 requests of the class in its long window. The `slo_class` label names
+Every alert needs at least 100 requests of the class in its long window, and at least 5 of them failed
+or slower than the target. The `slo_class` label names
 the route class; `default` covers every route. The description names the objective and, for latency,
 the target in seconds.
 

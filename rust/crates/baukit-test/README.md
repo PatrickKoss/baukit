@@ -60,16 +60,18 @@ opted into:
   outbox message across first delivery, replay, concurrent replay, and transaction failures.
 - `check_purge_horizon_conformance`: a product tombstone purge keeps a per-owner horizon that never
   drops, stays within its batch limit, and rejects stale pull cursors without losing a deletion to
-  a concurrent pull.
+  a concurrent pull or to a purge between two pages of a full resync.
 - `check_replay_safe_mutation_conformance`: a product's keyed mutation applies its effect once,
   replays the stored result after a lost response or a restart, rejects a reused key with other
   input, leaves nothing after a rollback, and expires, cleans up, and erases its replay records.
 
+- `protocol::lease_conformance`: a product's own lease table gives a row to one claim at a time and refuses
+  every write of a claim that lost it. [Lease tables](../../../docs/guide/lease-tables.md) has an example.
 - `check_job_store_conformance` (feature `job-conformance`): a `JobStore` claims in order, honors
   idempotency keys, expires leases, retries, cancels, heartbeats and enforces per-key limits.
 - `check_entitlement_cache_conformance` (feature `platform-conformance`): an `EntitlementCache` lets a
-  hub answer replace the free row its pull began with at any revision, and no late answer replaces
-  a newer row.
+  hub answer replace the free row its pull began with at any revision, no late answer replaces a newer
+  row, and a free and a paid answer that nobody can order make the next read ask the hub again.
 
 ## Fakes held equal to the adapters
 
@@ -492,6 +494,28 @@ With these grants a test passes although a migration forgot one. When the runtim
 its tables, create it with `PostgresAppRole::new(..)?.with_migration_grants_only()`. It then has only the rights
 that your migrations grant.
 
+Run the product under test with that login, not only the migrations, or a missing right shows up in production
+first:
+
+```rust,no_run
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+use baukit_test::{PostgresAppRole, PostgresMigrationOwner, PostgresTestOptions};
+
+let postgres = PostgresTestOptions::new()
+    .with_migrations("migrations")
+    .with_migration_owner(PostgresMigrationOwner::default())
+    .with_app_role(PostgresAppRole::new("shop_app", "app")?.with_migration_grants_only())
+    .start()
+    .await?;
+let product = sqlx::PgPool::connect(postgres.app_connection_url().expect("app role is set")).await?;
+# let _ = product;
+# Ok(())
+# }
+```
+
+Roles belong to the whole server. The fixture creates the role before the migrations run, and tests that start at the
+same time on one server share it. `owner_connection_url` is for `assert_subject_erased`, which reads every table.
+
 `create_database` gives one test its own database on a shared container, named
 `baukit_test_<uuid>`, with the same grants and migrations. `drop_database` drops it with
 `WITH (FORCE)` and reports errors; dropping the value without calling it runs the same statement on
@@ -721,6 +745,17 @@ after its cursor check and before it reads rows, inside the same transaction. Th
 owner while the pull is paused. A pull that passed its cursor check must still return the purged
 tombstone, or the purge must wait for the pull to finish. A product that reads the horizon in one
 transaction and rows in another fails this case.
+
+`pull_page` serves one page of a full resync with one row per table. Its `Position` is all that a
+client stores after a page and sends with the next request, so for `open_pull_window` it is the
+cursor and `horizonRevision`. Two cases use it, on an owner whose live rows lie below the horizon.
+A pass must finish with every live row. A pass must get `resync_required` when a purge raises the
+horizon between two pages, because an earlier page may have returned the row whose tombstone is now
+gone.
+
+`push_deletion` deletes a row through the product's push, with the time the client claims. The check
+pushes one deletion 90 days behind the server's clock and one 90 days ahead. Both must stay pullable
+until the retention has passed since the server got them, and both must be purged after it.
 
 ## Replay-safe mutation fixtures
 

@@ -36,6 +36,10 @@ impl<C> ResealBatch<C> {
 /// lock. A PostgreSQL adapter reaches it through
 /// [`PostgresKeyRingStep::connection`](super::PostgresKeyRingStep::connection).
 ///
+/// Each call may take 2 minutes. Then the rotation drops it, its step rolls back, and the pass ends
+/// with an error. The next pass starts at the first batch again, so a call that is always slower
+/// never gets further.
+///
 /// Each table needs a foreign key on `(ring, key_version)` to `baukit_data_keys` with
 /// `ON DELETE RESTRICT`, and an index that starts with those columns.
 pub trait SealedRows<S>: Send + Sync {

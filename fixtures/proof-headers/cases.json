@@ -438,5 +438,174 @@
       "deploy/platform/lint/policy-smt/rbac.py: `Guards: src/gone.rs` names no file",
       "deploy/platform/lint/policy-smt/rbac.py: mutant text `held > 0` occurs 0 times in src/lease.rs"
     ]
+  },
+  {
+    "name": "mutants that name the config that catches them",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE` with Lease_two_fixed\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `FALSE` with Lease_gone_fixed\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `held = 1` with\nVARIABLES held\nInit == held = 0\n====\n",
+      "models/Lease/Lease_two_fixed.cfg": "INIT Init\n",
+      "deploy/platform/lint/policy-smt/rbac.py": "\"\"\"Prove the RBAC.\n\nS-01: tenant RBAC.\nGuards: src/lease.rs\nMutant: src/lease.rs: `held == 0` -> `held != 0` with Lease\n\"\"\"\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla",
+      "S-01 deploy/platform/lint/policy-smt/rbac.py"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: malformed header line `Mutant: models/Lease/Lease.tla: `held = 0` -> `held = 1` with`",
+      "models/Lease/Lease.tla: `with Lease_gone_fixed` names no config of the model",
+      "deploy/platform/lint/policy-smt/rbac.py: `with Lease` names no config of the model"
+    ]
+  },
+  {
+    "name": "actor lines",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "src/tabs.ts": "export class Tabs {\n  private closeTab(): void {}\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\n\\* Actor: slot in Slots \"Runner slot\" does Claim, Finish owns held, run\n\\* Actor: hub \"The hub\" owns answer\n\\* Actor: cron \"Cron job\" owns due does Tick\n\\* Actor: slot in Slots does Claim\n\\* Actor: slot \"Runner slot\"\n\\* Actor: slot \" \" does Claim\n\\* Actor: slot \"Runner slot\" does\n\\* Actors: slot \"Runner slot\" does Claim\nVARIABLES held\nInit == held = 0\n====\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: malformed header line `Actor: slot in Slots does Claim`",
+      "models/Lease/Lease.tla: malformed header line `Actor: slot \"Runner slot\"`",
+      "models/Lease/Lease.tla: malformed header line `Actor: slot \" \" does Claim`",
+      "models/Lease/Lease.tla: malformed header line `Actor: slot \"Runner slot\" does`",
+      "models/Lease/Lease.tla: malformed header line `Actors: slot \"Runner slot\" does Claim`"
+    ]
+  },
+  {
+    "name": "store lines",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "src/tabs.ts": "export class Tabs {\n  private closeTab(): void {}\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\n\\* Store: db \"PostgreSQL\" table job_outbox, job_runs has status, attempts\n\\* Store: cache \"Memory\" has held\n\\* Store: db \"PostgreSQL\" table job_outbox\n\\* Store: db has status\n\\* Store: \"PostgreSQL\" has status\nVARIABLES held\nInit == held = 0\n====\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: malformed header line `Store: db \"PostgreSQL\" table job_outbox`",
+      "models/Lease/Lease.tla: malformed header line `Store: db has status`",
+      "models/Lease/Lease.tla: malformed header line `Store: \"PostgreSQL\" has status`"
+    ]
+  },
+  {
+    "name": "ghost and hide lines",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "src/tabs.ts": "export class Tabs {\n  private closeTab(): void {}\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\n\\* Ghost: writes, latest\n\\* Hide: clock\n\\* Ghost: writes latest\n\\* Ghosts: writes\n\\* Hide:\n\\* Hide: 1st\nVARIABLES held\nInit == held = 0\n====\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: malformed header line `Ghost: writes latest`",
+      "models/Lease/Lease.tla: malformed header line `Ghosts: writes`",
+      "models/Lease/Lease.tla: malformed header line `Hide:`",
+      "models/Lease/Lease.tla: malformed header line `Hide: 1st`"
+    ]
+  },
+  {
+    "name": "states lines",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "src/tabs.ts": "export class Tabs {\n  private closeTab(): void {}\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\n\\* States: status\n\\* States: held[s] for s in Slots\n\\* States: phase = IF held # 1 THEN \"free\" ELSE \"taken\"\n\\* States: held[s] for t in Slots\n\\* States: held[s]\n\\* States: phase =\n\\* State: status\nVARIABLES held\nInit == held = 0\n====\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: malformed header line `States: held[s] for t in Slots`",
+      "models/Lease/Lease.tla: malformed header line `States: held[s]`",
+      "models/Lease/Lease.tla: malformed header line `States: phase =`",
+      "models/Lease/Lease.tla: malformed header line `State: status`"
+    ]
+  },
+  {
+    "name": "scenario lines",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "src/tabs.ts": "export class Tabs {\n  private closeTab(): void {}\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\n\\* Scenario: reclaim \"A second slot takes the job\": held = 2\n\\* Scenario: stale \"An old attempt writes\" with Lease_current via Claim, Expire: held = 1\n\\* Scenario: reclaim \"A second slot takes the job\"\n\\* Scenario: reclaim: held = 2\n\\* Scenario: reclaim \"A second slot takes the job\" via: held = 2\nVARIABLES held\nInit == held = 0\n====\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: malformed header line `Scenario: reclaim \"A second slot takes the job\"`",
+      "models/Lease/Lease.tla: malformed header line `Scenario: reclaim: held = 2`",
+      "models/Lease/Lease.tla: malformed header line `Scenario: reclaim \"A second slot takes the job\" via: held = 2`"
+    ]
+  },
+  {
+    "name": "omits lines",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "src/tabs.ts": "export class Tabs {\n  private closeTab(): void {}\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\n\\* Omits: src/lease.rs::release (gives the lease back, held is 0 again as after `Expire`)\n\\* Omits: src/tabs.ts::closeTab (a closed tab holds nothing)\n\\* Omits: src/lease.rs::release\n\\* Omits: src/lease.rs::release ()\n\\* Omits: src/lease.rs::release ( )\n\\* Omits: src/lease.rs (no function named)\n\\* Omits: release (no file named)\nVARIABLES held\nInit == held = 0\n====\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: malformed header line `Omits: src/lease.rs::release`",
+      "models/Lease/Lease.tla: malformed header line `Omits: src/lease.rs::release ()`",
+      "models/Lease/Lease.tla: malformed header line `Omits: src/lease.rs::release ( )`",
+      "models/Lease/Lease.tla: malformed header line `Omits: src/lease.rs (no function named)`",
+      "models/Lease/Lease.tla: malformed header line `Omits: release (no file named)`"
+    ]
+  },
+  {
+    "name": "omits lines that name nothing",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "src/tabs.ts": "export class Tabs {\n  private closeTab(): void {}\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\n\\* Omits: src/gone.rs::release (the file moved)\n\\* Omits: src/lease.rs::renew (renamed)\n\\* Omits: src/lease.rs::dropped (only in a comment)\n\\* Omits: src/tabs.ts::close (part of a longer name)\nVARIABLES held\nInit == held = 0\n====\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: `Omits: src/gone.rs::release` names no file",
+      "models/Lease/Lease.tla: `Omits: src/lease.rs::renew` names no function",
+      "models/Lease/Lease.tla: `Omits: src/lease.rs::dropped` names no function",
+      "models/Lease/Lease.tla: `Omits: src/tabs.ts::close` names no function"
+    ]
+  },
+  {
+    "name": "several models in one directory",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "src/tabs.ts": "export class Tabs {\n  private closeTab(): void {}\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE`\nVARIABLES held\nInit == held = 0\n====\n",
+      "models/Lease/Receipt.tla": "---- MODULE Receipt ----\nVARIABLE stored\n====\n",
+      "models/Lease/Sizes.tla": "---- MODULE Sizes ----\nCONSTANT Max\n====\n",
+      "models/Lease/ReceiptTrace.tla": "---- MODULE ReceiptTrace ----\nEXTENDS Receipt\nVARIABLE l\n====\n",
+      "models/lib/BaukitTrace.tla": "---- MODULE BaukitTrace ----\nVARIABLE cursor\n====\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla",
+      "- models/Lease/Receipt.tla"
+    ],
+    "errors": [
+      "models/Lease/Receipt.tla: no plan id such as M-01 or S-01",
+      "models/Lease/Receipt.tla: no `Guards:` line",
+      "models/Lease/Receipt.tla: no `Mutant:` line"
+    ]
+  },
+  {
+    "name": "model lines are prose in an SMT check",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",
+      "deploy/platform/lint/policy-smt/rbac.py": "\"\"\"Prove the RBAC.\n\nS-01: tenant RBAC.\nActor: any service account.\nGuards: src/lease.rs\nMutant: src/lease.rs: `held == 0` -> `held != 0`\n\"\"\"\n"
+    },
+    "proofs": [
+      "S-01 deploy/platform/lint/policy-smt/rbac.py"
+    ],
+    "errors": []
   }
 ]

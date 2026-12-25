@@ -77,7 +77,7 @@ fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
 models-inductive models models selected -
-model-traces model-traces - selected -
+model-traces model-traces fixture-cli selected -
 kani kani - selected -
 verus verus - selected -
 verus-equivalence verus-equivalence - selected verus
@@ -112,13 +112,18 @@ cli_built() {
 # it. A step with no report, or one that checked nothing, fails in gate_counts.py finish. The file's
 # path stays out of the steps' environment, so a gate script that a test runs cannot write to it.
 count() {
-  PYTHONPATH="$repository_root/templates/common/scripts${count_path:+:$count_path}" BAUKIT_GATE_COUNTS=$counts_file \
+  PYTHONPATH="$repository_root/templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" BAUKIT_GATE_COUNTS=$counts_file \
     python3 "$repository_root/templates/common/__strict__/scripts/gate_counts.py" "$@"
 }
 counted() { BAUKIT_GATE_COUNTS=$counts_file "$@"; }
+use_pyyaml() {
+  scripts/install-deploy-tools.sh --only pyyaml
+  # shellcheck source=deploy/lib/tools.sh
+  . deploy/lib/tools.sh
+  baukit_use_tools "$repository_root" pyyaml
+}
 run_counted_step() {
   counts_file=$gate_log_dir/counts/$1
-  count_path=
   mkdir -p "$gate_log_dir/counts"
   rm -f "$counts_file" "$counts_file.json"
   "step_$(printf %s "$1" | tr - _)"
@@ -171,22 +176,31 @@ step_osv() {
   osv-scanner scan source --config osv-scanner.toml "$@"
   count checked $(($# / 2)) lockfiles
 }
+repository_files() {
+  git ls-files -z --cached --others --exclude-standard -- "$@" \
+    | python3 -c '
+import os, sys
+for name in sys.stdin.buffer.read().split(b"\0"):
+    if os.path.isfile(name):
+        sys.stdout.buffer.write(name + b"\0")
+'
+}
 # templates/ hold Jinja sources that generated products lint after rendering. Their Python
 # carries no Jinja, so python-lint also checks it with the products' ruff config.
-tracked_sources() {
-  git ls-files -z -- "$@" | grep -zvE '(^|/)(node_modules|target|vendor)/|^templates/'
+repository_sources() {
+  repository_files "$@" | grep -zvE '(^|/)(node_modules|target|vendor)/|^templates/'
 }
 step_python_lint() {
-  tracked_sources '*.py' | xargs -0 ruff check --force-exclude
-  tracked_sources '*.py' | xargs -0 ruff format --check --force-exclude
-  git ls-files -z -- 'templates/*.py' | xargs -0 ruff check --config templates/common/ruff.toml
-  git ls-files -z -- 'templates/*.py' | xargs -0 ruff format --check --config templates/common/ruff.toml
-  tracked_sources '*.py' | tr '\0' '\n' | count lines Python files
+  repository_sources '*.py' | xargs -0 ruff check --force-exclude
+  repository_sources '*.py' | xargs -0 ruff format --check --force-exclude
+  repository_files 'templates/*.py' | xargs -0 ruff check --config templates/common/ruff.toml
+  repository_files 'templates/*.py' | xargs -0 ruff format --check --config templates/common/ruff.toml
+  repository_sources '*.py' | tr '\0' '\n' | count lines Python files
   count files "Python template files" 'templates/*.py'
 }
 step_shell_lint() {
-  tracked_sources '*.sh' | xargs -0 shellcheck
-  tracked_sources '*.sh' | tr '\0' '\n' | count lines shell scripts
+  repository_sources '*.sh' | xargs -0 shellcheck
+  repository_sources '*.sh' | tr '\0' '\n' | count lines shell scripts
 }
 step_metric_names() {
   counted python3 deploy/observability/lint/check-metric-names.py --runbooks docs/runbooks/app
@@ -198,6 +212,7 @@ step_metric_names() {
 }
 step_observability_tests() {
   scripts/install-deploy-tools.sh --only promtool,pint,helm
+  use_pyyaml
   count discover deploy/observability/lint 'test_*.py'
 }
 step_observability_rules() {
@@ -205,26 +220,22 @@ step_observability_rules() {
   counted deploy/observability/lint/check-rules.sh deploy/observability deploy/observability-platform
 }
 step_platform_validate() {
-  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl,tla2tools
+  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl,tla2tools,pyyaml
   counted ./deploy/platform/validate.sh
 }
 step_kyverno_policies() {
-  scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno
+  scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno,pyyaml
   counted sh scripts/kyverno-policies.sh all
 }
 step_policy_smt() {
   scripts/install-deploy-tools.sh --only helm,z3
-  (
-    # shellcheck source=deploy/lib/tools.sh
-    . deploy/lib/tools.sh
-    baukit_use_tools "$repository_root" helm
-    z3_lib="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3"
-    count_path=$z3_lib
-    count discover deploy/platform/lint/policy-smt 'test_*.py'
-    env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/check.py
-    env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/egress.py
-    count checked 2 solver scripts
-  )
+  # shellcheck source=deploy/lib/tools.sh
+  . deploy/lib/tools.sh
+  baukit_use_tools "$repository_root" helm z3
+  count discover deploy/platform/lint/policy-smt 'test_*.py'
+  python3 deploy/platform/lint/policy-smt/check.py
+  python3 deploy/platform/lint/policy-smt/egress.py
+  count checked 2 solver scripts
 }
 step_runbook_queries() { counted scripts/runbook-queries.sh; }
 step_release_diff() { counted scripts/release-diff.sh; }
@@ -260,7 +271,7 @@ step_trace_e2e() {
     ${BAUKIT_TRACE_E2E_LANE:+--lane "$BAUKIT_TRACE_E2E_LANE"}
 }
 step_platform_images() {
-  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy
+  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy,pyyaml
   counted scripts/platform-images.sh
 }
 step_openapi_breaking() {
@@ -274,8 +285,10 @@ step_media_grants() {
   count junit "$node_report"
 }
 step_scripts_tests() {
+  use_pyyaml
   python3 scripts/list-proofs.py --check
-  counted python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
+  jar=$(tla2tools_jar)
+  counted env TLA2TOOLS_JAR="$jar" python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
 }
 step_scripts_slow_tests() {
   counted python3 scripts/unittest_runner.py --start scripts --pattern 'test_slow_*.py' \
@@ -395,6 +408,10 @@ step_proof_mutants_full() {
 run_proof_mutants() {
   kani_setup
   jar=$(tla2tools_jar)
+  scripts/install-deploy-tools.sh --only helm,z3
+  # shellcheck source=deploy/lib/tools.sh
+  . deploy/lib/tools.sh
+  baukit_use_tools "$repository_root" helm z3
   counted env TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
 }
 no_browsers=/nonexistent
@@ -451,7 +468,7 @@ step_models_inductive() {
 # TypeScript C-02 test and the sync conformance cases) write traces under BAUKIT_TRACE_DIR/<Model>/.
 # models/trace-check.sh checks them against models/<Model>, then checks the golden traces, with up
 # to 4 TLC worker JVMs capped at -Xmx1g each.
-trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace"
+trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace baukit-test:lease_trace baukit-integrations:token_renewal/trace"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -497,21 +514,27 @@ step_model_traces() {
     --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile model-traces
   count junit rust/target/nextest/model-traces/junit.xml
   # C-02 in data-contracts and the account switch tests in auth-native and api-runtime write
-  # ClientAccountSwitch traces, and the conformance kit in sync-client writes ClientSync traces, all
-  # through @baukit/trace-validation. They run against the built packages.
+  # ClientAccountSwitch traces, the conformance kit in sync-client writes ClientSync traces, and the
+  # idempotency test in api-runtime writes IdempotencyLifecycle traces, all through
+  # @baukit/trace-validation. They run against the built packages.
   corepack pnpm --dir typescript install --frozen-lockfile
   (cd typescript && corepack pnpm exec turbo run build --concurrency=2 \
     --filter '@baukit/data-contracts^...' --filter '@baukit/auth-native^...' \
     --filter '@baukit/api-runtime^...' \
     --filter @baukit/sync-client)
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
-    vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
+    vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts \
+    src/partition-owner-trace.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
     vitest run --config ../../vitest.config.ts src/conformance.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/api-runtime exec \
-    vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
+    vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts \
+    src/idempotency-trace.property.test.ts
+  cli_built fixture-cli
+  [ -n "${BAUKIT_CLI_BUILT:-}" ] || cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  counted cli/target/debug/baukit models coverage "$traces"
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
   [ "$trace_check_jobs" -le 4 ] || trace_check_jobs=4
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh "$traces"/*
@@ -523,6 +546,7 @@ step_migrations() {
   counted sh scripts/migrations-old-binary.sh
 }
 step_workflows() {
+  use_pyyaml
   actionlint
   zizmor --offline --persona auditor --min-severity low --config zizmor.yml .github/workflows
   counted python3 scripts/check-release-shape.py .github/workflows
@@ -698,7 +722,7 @@ step_target_dirs() {
   fi
   case "$1" in
     rust-* | suite-features | kani | kani-full) echo rust/target ;;
-    model-traces) echo rust/target/model-traces ;;
+    model-traces) echo rust/target/model-traces cli/target ;;
     vectors | twin-diff) echo rust/target/vectors ;;
     cli-* | baukit-check | fixture-cli | template-duplicates) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;

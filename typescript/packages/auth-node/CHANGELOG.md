@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- After a crash, two processes can no longer hold the lock of the token cache at the same time. Before, a process that removed the stale lock could remove the new lock of another one, and both renewed the tokens. The lock is now a numbered file, `tokens.json.lock.<number>`, and the highest number holds it. The last file stays after the release, and the next holder removes it. Do not delete lock files while a command runs.
+- A process that lost the lock, for example because the computer slept longer than `staleLockMs`, no longer writes its tokens over newer ones. It rejects with the retryable `cache_lock_timeout`.
+
+### Changed
+
+- The holder also takes `tokens.json.lock`, so a tool with version 0.51 or older on the same cache still waits for it.
+- Test with Playwright 1.66.1.
+
 ## 0.51.4
 
 ### Patch Changes

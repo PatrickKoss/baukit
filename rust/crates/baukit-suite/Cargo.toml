@@ -17,9 +17,9 @@ workspace = true
 
 [features]
 default = []
-postgres = ["dep:sqlx", "dep:baukit-core", "baukit-core/sqlx-postgres", "dep:jiff-sqlx", "dep:baukit-jobs", "dep:baukit-erasure", "dep:metrics", "dep:tracing"]
+postgres = ["dep:sqlx", "dep:baukit-core", "baukit-core/sqlx-postgres", "dep:baukit-runtime", "baukit-runtime/sqlx-postgres", "dep:jiff-sqlx", "dep:baukit-jobs", "dep:baukit-erasure", "dep:metrics", "dep:tracing"]
 http = ["runtime", "dep:axum", "dep:utoipa", "dep:baukit-http"]
-jobs = ["runtime"]
+jobs = ["runtime", "dep:baukit-runtime"]
 runtime = ["postgres", "dep:baukit-core", "dep:baukit-telemetry", "dep:baukit-credential-vault", "baukit-credential-vault/managed-keys", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
 delivery = ["runtime", "dep:baukit-egress", "dep:reqwest"]
 platform = ["dep:utoipa", "dep:axum", "dep:baukit-http", "dep:baukit-core", "dep:baukit-egress", "dep:reqwest", "dep:tokio", "dep:aws-lc-rs", "dep:baukit-auth", "baukit-auth/client-auth", "dep:baukit-resilience"]
@@ -45,6 +45,7 @@ baukit-events.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-ratelimit = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true }
+baukit-runtime = { workspace = true, optional = true }
 baukit-trace = { workspace = true }
 baukit-telemetry = { workspace = true, optional = true }
 jiff.workspace = true

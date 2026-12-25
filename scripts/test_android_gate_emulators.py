@@ -99,6 +99,7 @@ class GateTestCase(unittest.TestCase):
                 stderr=log,
                 env={
                     **inherited,
+                    "RUSTC_WRAPPER": "",
                     "PYTHONPATH": str(broker.PROCESS_RUNNER),
                     "XDG_CACHE_HOME": str(self.root / "cache"),
                     "MOBILE": str(MOBILE),
@@ -334,6 +335,7 @@ class BrokerFallbackTests(broker.BrokerTestCase):
                 stderr=log,
                 env={
                     **self.environment,
+                    "RUSTC_WRAPPER": "",
                     "PYTHONPATH": str(broker.PROCESS_RUNNER),
                     "QA_SCRIPTS": str(self.scripts),
                     "OWNER_CHECK_SECONDS": "0",

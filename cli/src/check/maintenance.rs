@@ -16,20 +16,23 @@ use crate::{
 
 mod crate_tables;
 mod image;
+mod synced;
 
 use crate_tables::{CRATE_TABLES, CrateTable, PurgeCall};
+use synced::TombstoneTables;
+pub(super) use synced::owner_column;
 
 const NAME: &str = "maintenance";
 const BACKEND: &str = "backend";
+/// The column of a `TombstoneTable` selector that `baukit_sync` reads the owner from.
+const PURGED_OWNER: &str = "owner_id";
+/// The table `baukit_sync` counts revisions in. A purge locks its row of the owner.
+const SYNC_COUNTERS: [&str; 2] = ["sync_revisions", "public.sync_revisions"];
 const TEST_MODULE: &str = "#[cfg(test)]";
 static INLINE_TEST_MODULE: LazyLock<Result<Regex, regex::Error>> =
     LazyLock::new(|| Regex::new(r"#\[cfg\(test\)\]\s*(?:pub(?:\(\w+\))?\s+)?mod\s+\w+\s*\{"));
-const TOMBSTONE_COLUMNS: [&str; 3] = ["owner_id", "revision", "deleted_at"];
-static TABLE_LITERAL: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?:\.(?P<method>with|without)|TombstoneTable\s*::\s*new)\s*\(\s*"(?P<table>\w+)""#,
-    )
-});
+static TABLE_LITERAL: LazyLock<Result<Regex, regex::Error>> =
+    LazyLock::new(|| Regex::new(r#"\.(?P<method>with|without)\s*\(\s*"(?P<table>\w+)""#));
 static METHOD: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     Regex::new(r"\bfn\s+(\w+)\s*(?:<[^()]*>)?\s*\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b")
 });
@@ -69,7 +72,10 @@ impl Rule for Maintenance {
 
 enum Purge {
     Crate(&'static CrateTable),
-    Tombstones,
+    /// The purge of a synced table, with the column that names the owner.
+    Tombstones(&'static str),
+    /// Deleted rows of a product without the sync counter, which `baukit_sync` cannot purge.
+    DeletedRows,
 }
 
 impl Purge {
@@ -84,16 +90,32 @@ impl Purge {
                 (!called || code.dropped.contains(table))
                     .then(|| format!("add `{}` to the product's purges", shipped.purge))
             }
-            Self::Tombstones if code.synced.contains(table) && code.purges_tombstones() => None,
-            Self::Tombstones => Some(format!(
-                "first make every client rebuild on a 409 `resync_required`, or a device that was offline for longer than the retention stays stuck (docs/guide/data-and-sync.md in baukit), then add `baukit_sync::purge::tombstone_purges` with a `TombstoneTable::new(\"{table}\", ...)` to the product's purges"
+            Self::Tombstones(_) if code.synced.contains(table) && code.purges_tombstones() => None,
+            Self::Tombstones(owner) => Some(format!(
+                "first make every client rebuild on a 409 `resync_required`, or a device that was offline for longer than the retention stays stuck (docs/guide/data-and-sync.md in baukit), then add `baukit_sync::purge::tombstone_purges` with a `TombstoneTable::new(\"{table}\", ...)`{} to the product's purges",
+                selected_owner(owner)
+            )),
+            Self::DeletedRows => Some(format!(
+                "add `Purges::with(\"{table}\", ...)` that deletes rows whose `deleted_at` is older than your retention to the product's purges"
             )),
         }
     }
 }
 
+/// What the selector of a `TombstoneTable` has to do when the owner column has another name than the
+/// one the purge reads.
+fn selected_owner(owner: &str) -> String {
+    if owner == PURGED_OWNER {
+        return String::new();
+    }
+    format!(" whose selector returns `{owner} AS {PURGED_OWNER}`")
+}
+
 /// The tables of `schema` whose rows expire.
 fn expiring_tables(schema: &Schema) -> Vec<(&str, Purge)> {
+    let counted = SYNC_COUNTERS
+        .iter()
+        .any(|table| schema.contains_key(*table));
     schema
         .iter()
         .filter_map(|(table, columns)| {
@@ -108,10 +130,13 @@ fn expiring_tables(schema: &Schema) -> Vec<(&str, Purge)> {
             if let Some(shipped) = shipped {
                 return Some((name, Purge::Crate(shipped)));
             }
-            TOMBSTONE_COLUMNS
-                .iter()
-                .all(|column| columns.contains(*column))
-                .then_some((name, Purge::Tombstones))
+            let owner = owner_column(columns)?;
+            let purge = if counted {
+                Purge::Tombstones(owner)
+            } else {
+                Purge::DeletedRows
+            };
+            Some((name, purge))
         })
         .collect()
 }
@@ -124,8 +149,7 @@ struct Purging {
     store_methods: StoreMethods,
     /// Tables named in `Purges::with`.
     own: BTreeSet<String>,
-    /// Tables named in `TombstoneTable::new`.
-    synced: BTreeSet<String>,
+    synced: TombstoneTables,
     /// Tables named in `Purges::without`.
     dropped: BTreeSet<String>,
 }
@@ -156,14 +180,15 @@ impl Purging {
             }
         }
         let literal = TABLE_LITERAL.as_ref().map_err(Clone::clone)?;
-        for found in literal.captures_iter(&uncommented(&text, true)) {
+        let text = uncommented(&text, true);
+        self.synced.read(&text, &code)?;
+        for found in literal.captures_iter(&text) {
             let Some(table) = found.name("table") else {
                 continue;
             };
             let tables = match found.name("method").map(|method| method.as_str()) {
                 Some("without") => &mut self.dropped,
-                Some(_) => &mut self.own,
-                None => &mut self.synced,
+                _ => &mut self.own,
             };
             tables.insert(table.as_str().to_owned());
         }
@@ -277,9 +302,14 @@ mod tests {
 
     fn purges_in(table: &str, sources: &[&str]) -> Result<bool> {
         let shipped = CRATE_TABLES.iter().find(|shipped| shipped.table == table);
-        let columns = shipped.map_or(&TOMBSTONE_COLUMNS[..], |shipped| shipped.columns);
+        let columns = shipped.map_or(&["owner_id", "revision", "deleted_at"][..], |shipped| {
+            shipped.columns
+        });
         let columns = columns.iter().map(|column| (*column).to_owned()).collect();
-        let schema = Schema::from([(table.to_owned(), columns)]);
+        let schema = Schema::from([
+            (table.to_owned(), columns),
+            ("sync_revisions".to_owned(), ["owner_id".to_owned()].into()),
+        ]);
         let mut code = Purging::default();
         for source in sources {
             code.read(source)?;
@@ -412,6 +442,26 @@ mod tests {
         let columns = ["id", "tenant_id", "state_hash", "provider", "expires_at"];
         let schema = Schema::from([("oauth_states".to_owned(), columns.map(str::to_owned).into())]);
         assert!(expiring_tables(&schema).is_empty());
+    }
+
+    #[test]
+    fn deleted_rows_without_a_sync_counter_need_a_purge_of_the_product() -> Result<()> {
+        let columns = ["user_id", "revision", "deleted_at"].map(str::to_owned);
+        let schema = Schema::from([("notes".to_owned(), columns.into())]);
+        let [(name, purge)] = expiring_tables(&schema)
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("one table"))?;
+        let mut code = Purging::default();
+        code.read("const N: TombstoneTable = TombstoneTable::new(\"notes\", a, b);\nfn p() { baukit_sync::purge::tombstone_purges(pool, &[N], d); }")?;
+        let advice = purge.missing_purge(name, &code).unwrap_or_default();
+        assert!(
+            advice.contains("add `Purges::with(\"notes\", ...)`"),
+            "{advice}"
+        );
+        assert!(!advice.contains("TombstoneTable"), "{advice}");
+        code.read("fn p() { Purges::new().with(\"notes\", f); }")?;
+        assert_eq!(purge.missing_purge(name, &code), None);
+        Ok(())
     }
 
     #[test]

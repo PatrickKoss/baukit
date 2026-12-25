@@ -84,11 +84,24 @@ services:
       - "127.0.0.1::8080"
 YAML
 
+free_other_host_ports() {
+  compose_for "$project_26_8_4" "$image_26_8_4" config --format json keycloak \
+    > "$work_dir/services.json"
+  python3 -c '
+import json
+import sys
+
+for name, service in json.load(sys.stdin)["services"].items():
+    if name != "keycloak" and service.get("ports"):
+        print(f"  {json.dumps(name)}:\n    ports: !reset []")
+' < "$work_dir/services.json" >> "$theme_compose"
+}
+
 run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 project_26_7_5="{{ context.app_name }}-keycloak-theme-$run_id-26-7-5"
 project_26_8_4="{{ context.app_name }}-keycloak-theme-$run_id-26-8-4"
-image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
-image_26_8_4="quay.io/keycloak/keycloak:26.8.4"
+image_26_7_5="quay.io/keycloak/keycloak:26.7.5@sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85"
+image_26_8_4="quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165"
 active_versions=""
 child_pids=""
 ended_pid=""
@@ -164,6 +177,8 @@ trap 'finish "$?"' EXIT
 trap 'finish 129' HUP
 trap 'finish 130' INT
 trap 'finish 143' TERM
+
+free_other_host_ports
 
 active_versions="26.7.5 26.8.4"
 

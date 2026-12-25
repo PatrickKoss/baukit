@@ -241,6 +241,25 @@ fn a_bug_in_the_code_fails_on_the_rejected_trace() -> Result<()> {
 }
 
 #[test]
+fn a_rejected_paired_trace_leaves_no_ok_line_for_the_rule() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.replace(
+        SOURCE,
+        "CHECKS_HOLDER: bool = true",
+        "CHECKS_HOLDER: bool = false",
+    )?;
+    let output = product.verify(&[])?;
+    assert_outcome(
+        &output,
+        FINDINGS_EXIT,
+        "event names: ok\npaired traces: failed\ngolden traces: ok\n",
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(!text.contains("model-traces: ok"), "{text}");
+    Ok(())
+}
+
+#[test]
 fn a_golden_trace_with_another_verdict_fails() -> Result<()> {
     let product = Product::with_lease()?;
     product.write(

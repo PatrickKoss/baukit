@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Platform, type TextStyle, type ViewStyle } from 'react-native';
+import { PixelRatio, Platform, type TextStyle, type ViewStyle } from 'react-native';
 import {
   getNavigationBarLineHeight,
   NAVIGATION_BAR_DIMENSIONS,
@@ -18,6 +18,7 @@ export interface NavigationTypography {
   readonly barFontSize?: number;
   readonly subtitleFontSize?: number;
   readonly fontWeight?: TextStyle['fontWeight'];
+  /** Defaults to 700 in the system font and to `fontWeight` in a font family of the app. */
   readonly activeFontWeight?: TextStyle['fontWeight'];
   readonly lineHeight?: number;
   readonly letterSpacing?: number;
@@ -70,24 +71,44 @@ function fontFamily(typography: NavigationTypography, selected: boolean): string
   return selected ? (typography.activeFontFamily ?? typography.fontFamily) : typography.fontFamily;
 }
 
-function fontSize(typography: NavigationTypography, bar: boolean): number {
-  return bar
-    ? (typography.barFontSize ?? NAVIGATION_BAR_DIMENSIONS.labelFontSize)
-    : (typography.fontSize ?? DEFAULT_FONT_SIZE);
-}
-
 function fontWeight(typography: NavigationTypography, selected: boolean): TextStyle['fontWeight'] {
-  return selected ? (typography.activeFontWeight ?? '700') : (typography.fontWeight ?? '400');
+  const weight = typography.fontWeight ?? '400';
+  if (!selected) return weight;
+  const systemFont = fontFamily(typography, selected) === undefined;
+  return typography.activeFontWeight ?? (systemFont ? '700' : weight);
 }
 
-export function textStyle(theme: NavigationTheme, selected = false, bar = false): TextStyle {
+/**
+ * The line height for a text with a fixed `lineHeight`. Android 14 and newer enlarge letters more than
+ * a line, which cuts the lower part of g, j and p in some fonts. So with an enlarged font size on
+ * Android the text gets the line height of its font.
+ */
+export function lineHeightStyle(lineHeight: number | undefined): TextStyle {
+  const enlargedOnAndroid = Platform.OS === 'android' && PixelRatio.getFontScale() > 1;
+  return enlargedOnAndroid ? { includeFontPadding: false } : { lineHeight };
+}
+
+export function textStyle(theme: NavigationTheme, selected = false): TextStyle {
   const typography = theme.typography ?? {};
   return {
     fontFamily: fontFamily(typography, selected),
-    fontSize: fontSize(typography, bar),
+    fontSize: typography.fontSize ?? DEFAULT_FONT_SIZE,
     fontWeight: fontWeight(typography, selected),
-    lineHeight: bar ? getNavigationBarLineHeight(barMetrics(theme)) : typography.lineHeight,
+    ...lineHeightStyle(typography.lineHeight),
     letterSpacing: typography.letterSpacing,
+  };
+}
+
+/** For a label of the compact bar, which draws at `scale` instead of at the text size of the system. */
+export function barTextStyle(theme: NavigationTheme, selected: boolean, scale: number): TextStyle {
+  const { barFontSize = NAVIGATION_BAR_DIMENSIONS.labelFontSize, letterSpacing } =
+    theme.typography ?? {};
+  return {
+    ...textStyle(theme, selected),
+    includeFontPadding: undefined,
+    fontSize: barFontSize * scale,
+    lineHeight: getNavigationBarLineHeight(barMetrics(theme)) * scale,
+    letterSpacing: letterSpacing === undefined ? undefined : letterSpacing * scale,
   };
 }
 

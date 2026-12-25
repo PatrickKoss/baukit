@@ -5,9 +5,9 @@
   SignInOptions,
 } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
-import { ignoreFailure } from '@baukit/async';
+import { OidcError } from '@baukit/auth-web';
 
-import { SignInStoppedError, type SignInClient } from './port';
+import { SessionUnconfirmedError, SignInStoppedError, type SignInClient } from './port';
 
 type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reason: string };
 
@@ -17,10 +17,18 @@ export interface BrowserProviderClient {
   login(options?: SignInOptions): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
+  opensRegistration?(): boolean;
   handleCallback(): Promise<boolean>;
+  /** The account that signed in last and was not signed out, also while nobody can confirm it. */
+  account?(): { readonly subject: string } | undefined;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
-  logout(options?: { readonly onSignedOut?: () => void }): Promise<boolean>;
+  /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
+  logout(options?: {
+    readonly onSignedOut?: () => void;
+    readonly endIdpSession?: 'always';
+    readonly thenLogin?: SignInOptions;
+  }): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
 }
 
@@ -32,11 +40,17 @@ function expiredEvent(event: BrowserSessionEvent): SessionExpiredEvent | undefin
   return undefined;
 }
 
+function stoppedSignIn(cause: unknown): SignInStoppedError {
+  const isRefusal = cause instanceof OidcError && cause.code === 'authorization_failed';
+  return new SignInStoppedError({ cause }, isRefusal ? (cause.reason ?? 'other') : undefined);
+}
+
 /** The session the app sees, which follows the account the browser client holds. */
 function publishedSession(provider: () => BrowserProviderClient) {
   const listeners = new Set<(session: OidcSession | undefined) => void>();
   let current: OidcSession | undefined;
   let accountChanges = 0;
+  let nextAccounts = 0;
 
   const publish = (session: OidcSession | undefined): void => {
     current = session;
@@ -46,6 +60,12 @@ function publishedSession(provider: () => BrowserProviderClient) {
   const endSession = (): void => {
     accountChanges += 1;
     publish(undefined);
+  };
+
+  /** Ends the session because another tab signed in another account. */
+  const leaveForNextAccount = (): void => {
+    nextAccounts += 1;
+    endSession();
   };
 
   const accessToken = async (options: { readonly forceRefresh?: boolean } = {}) => {
@@ -69,18 +89,50 @@ function publishedSession(provider: () => BrowserProviderClient) {
     return token;
   };
 
-  /** Publishes the account another tab signed in, without a sign-out in between. */
-  const loadNextAccount = async (unavailable: () => void): Promise<void> => {
-    endSession();
-    const change = accountChanges;
+  return {
+    current: () => current,
+    changes: () => ({ accountChanges, nextAccounts }),
+    listeners,
+    endSession,
+    leaveForNextAccount,
+    accessToken,
+  };
+}
+
+/** Finishes a sign-in that returned to the page, then loads the session of the remembered account. */
+function sessionRestorer(
+  provider: () => BrowserProviderClient,
+  { accessToken, changes, current }: ReturnType<typeof publishedSession>,
+): Record<'initialize' | 'restore', SignInClient['initialize']> {
+  const isOutage = (cause: unknown): boolean =>
+    cause instanceof OidcError && cause.retryable && provider().account?.() !== undefined;
+
+  const restore = async (stopped?: SignInStoppedError): Promise<OidcSession | undefined> => {
+    const { accountChanges, nextAccounts } = changes();
+    const isOver = () => changes().accountChanges !== accountChanges;
     try {
       await accessToken();
-    } catch {
-      if (change === accountChanges) unavailable();
+    } catch (cause) {
+      if (!isOver() && isOutage(cause)) throw new SessionUnconfirmedError({ cause: stopped });
+      if (!isOver() && stopped === undefined) throw cause;
     }
+    if (changes().nextAccounts !== nextAccounts) return restore(stopped);
+    if (isOver()) return current();
+    if (stopped !== undefined) throw stopped;
+    return current();
   };
 
-  return { current: () => current, listeners, endSession, accessToken, loadNextAccount };
+  const initialize = async () => {
+    try {
+      await provider().handleCallback();
+    } catch (cause) {
+      const isSignIn = !(cause instanceof OidcError && cause.code === 'refresh_failed');
+      return restore(isSignIn ? stoppedSignIn(cause) : undefined);
+    }
+    return restore();
+  };
+
+  return { initialize, restore: () => restore() };
 }
 
 /**
@@ -91,22 +143,17 @@ function publishedSession(provider: () => BrowserProviderClient) {
 export function browserSignInClient(create: () => BrowserProviderClient): SignInClient {
   let instance: BrowserProviderClient | undefined;
   const provider = (): BrowserProviderClient => (instance ??= create());
-  const { current, listeners, endSession, accessToken, loadNextAccount } =
-    publishedSession(provider);
+  const published = publishedSession(provider);
+  const { current, listeners, endSession, leaveForNextAccount, accessToken } = published;
+  const nextAccountListeners = new Set<(restore: SignInClient['initialize']) => void>();
+  const { initialize, restore } = sessionRestorer(provider, published);
 
   return {
     session: current,
     hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
-    initialize: async () => {
-      try {
-        await provider().handleCallback();
-      } catch (cause) {
-        await ignoreFailure(accessToken(), 'the stopped sign-in is the failure to report');
-        throw new SignInStoppedError({ cause });
-      }
-      await accessToken();
-      return current();
-    },
+    opensRegistration: () =>
+      typeof window !== 'undefined' && provider().opensRegistration?.() === true,
+    initialize,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -116,15 +163,20 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     subscribeSessionExpired: (listener) =>
       provider().subscribeSessionExpired((event) => {
         if (event.reason === 'account_changed') {
-          void loadNextAccount(() => {
-            listener({ type: 'session-expired', reason: 'refresh_unavailable' });
-          });
+          leaveForNextAccount();
+          for (const follow of nextAccountListeners) follow(restore);
           return;
         }
         endSession();
         const mapped = expiredEvent(event);
         if (mapped !== undefined) listener(mapped);
       }),
+    subscribeNextAccount: (listener) => {
+      nextAccountListeners.add(listener);
+      return () => {
+        nextAccountListeners.delete(listener);
+      };
+    },
     accessToken,
     signIn: async (options) => {
       await provider().login(options);
@@ -142,6 +194,13 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
       } catch {
         return { providerLogout: 'failed' };
       }
+    },
+    signOutThenSignIn: async (options) => {
+      await provider().logout({
+        endIdpSession: 'always',
+        thenLogin: options,
+        onSignedOut: endSession,
+      });
     },
     clearSession: (options = {}) => {
       provider().clearSession(options);

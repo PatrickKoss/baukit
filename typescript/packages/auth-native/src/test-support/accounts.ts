@@ -13,7 +13,7 @@ const UNAUTHORIZED = 401;
 
 /** Lets every promise that does not wait for the test run to its end. */
 export function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 /** Work that stays open until the test finishes it. */
@@ -112,14 +112,23 @@ export function unauthorized(code: string): Response {
 }
 
 /** The product's API as `account` calls it. */
-export function apiOf(account: AccountSession, server: FakeAccountServer): FetchImplementation {
+export function apiOf(
+  subject: string,
+  account: AccountSession,
+  server: FakeAccountServer,
+): FetchImplementation {
   return createApiRuntime({
     baseUrl: 'https://api.example.test',
     environment: 'test',
     fetch: server.fetch,
     retry: false,
+    sessionSubject: () => subject,
     tokenProvider: async () => (await account.accessToken()) ?? null,
-    onProfileErased: () => account.clearSession({ reason: 'profile_erased' }),
+    onProfileErased: ({ subject, refusedAccount }) =>
+      account.clearSession({
+        reason: 'profile_erased',
+        erased: { profileId: subject, account: refusedAccount },
+      }),
     onUnauthorized: async () => {
       const token = await account.accessToken({ forceRefresh: true });
       return token === undefined ? 'handled' : 'retry-once';
@@ -144,7 +153,7 @@ export function signedIn(subject: string): SignedInAccount {
     client.switchTo(next);
     return createAccountSession(client, next);
   };
-  return { client, server, account, api: apiOf(account, server), switchTo };
+  return { client, server, account, api: apiOf(subject, account, server), switchTo };
 }
 
 /** Accounts that share one device. The server sends to the last one that registered the token. */

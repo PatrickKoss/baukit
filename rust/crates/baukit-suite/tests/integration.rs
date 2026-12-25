@@ -5,15 +5,29 @@
 mod ring;
 
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
+mod automatic_approval;
+#[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod compose;
+#[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
+mod database_failure;
 #[cfg(feature = "jobs")]
 mod delivery_withheld;
 #[cfg(feature = "platform")]
 mod entitlement_cache_conformance;
 #[cfg(all(feature = "platform", feature = "postgres"))]
+mod entitlement_cache_vs_fake;
+#[cfg(all(feature = "platform", feature = "postgres"))]
 mod erasure_fence;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod event_write_guard;
+#[cfg(feature = "hub-stand-in")]
+mod foreign_product_events;
 #[cfg(feature = "platform")]
 mod hub_organizations_trace;
+#[cfg(feature = "jobs")]
+mod job_failure_codes;
+#[cfg(feature = "jobs")]
+mod job_lock_order;
 #[cfg(feature = "delivery")]
 mod peer_breaker;
 #[cfg(feature = "platform")]
@@ -22,6 +36,8 @@ mod platform;
 mod platform_custom_inbox;
 #[cfg(all(feature = "platform", feature = "postgres"))]
 mod platform_free_answers;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod platform_held_answers;
 #[cfg(feature = "platform")]
 mod platform_hub;
 #[cfg(feature = "platform")]
@@ -36,6 +52,8 @@ mod platform_plan;
 mod platform_plan_organizations;
 #[cfg(feature = "hub-stand-in")]
 mod platform_receiver_rotation;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod platform_returning_rows;
 #[cfg(feature = "platform")]
 mod platform_signatures;
 #[cfg(all(feature = "platform", feature = "postgres"))]

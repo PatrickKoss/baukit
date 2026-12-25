@@ -130,9 +130,9 @@ class TraceE2eSuiteTests(unittest.TestCase):
 
 # Plays trace-e2e.sh: `fixture` ends at once, `run` waits in a child and cleans up at its end.
 FAKE_SCRIPT = """#!/usr/bin/env bash
+[ "$1" != run ] || trap 'echo "cleaned $4" >>"$FAKE_LOG"' EXIT
 echo "start $1 ${4:-} $$" >>"$FAKE_LOG"
 [ "$1" = run ] || exit 0
-trap 'echo "cleaned $4" >>"$FAKE_LOG"' EXIT
 sleep 60
 """
 RUN_FAKE = """

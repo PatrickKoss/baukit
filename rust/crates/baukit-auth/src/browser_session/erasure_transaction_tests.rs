@@ -180,7 +180,7 @@ async fn an_erasure_between_a_failed_commit_and_its_retry_ends_the_session() -> 
             (StatusCode::OK, 2)
         };
         assert_eq!((status, sessions.rows_of(QUOTED_SUBJECT).await?), expected);
-        assert!(successor.is_some());
+        assert_eq!(successor.is_some(), !erases);
         erase_subject_browser_sessions(&sessions.pool, QUOTED_SUBJECT).await?;
     }
     Ok(())

@@ -52,20 +52,6 @@ impl TraceSeq {
     }
 }
 
-/// The transaction a single-statement write runs in, so its trace line
-/// commits with it.
-pub(in crate::store) struct TraceTx(database::TraceTx);
-
-impl TraceTx {
-    pub(in crate::store) fn conn(&mut self) -> &mut PgConnection {
-        self.0.conn()
-    }
-
-    pub(in crate::store) async fn commit(self) -> Result<(), StoreError> {
-        self.0.commit().await.map_err(store_error)
-    }
-}
-
 /// A write whose predicate matched no row changed nothing and holds no lock.
 /// Its sequence value comes after the statement returned, so it is above the
 /// value of every conflicting write that statement saw.
@@ -130,13 +116,6 @@ impl Tracer {
             Some(trace) => trace.prepare(pool).await.map_err(store_error),
             None => Ok(()),
         }
-    }
-
-    pub(in crate::store) async fn begin(&self, pool: &PgPool) -> Result<TraceTx, StoreError> {
-        database::TraceTx::begin(pool)
-            .await
-            .map(TraceTx)
-            .map_err(store_error)
     }
 
     /// Inserts the event on `conn`, in the transaction of the change it describes.
@@ -241,6 +220,7 @@ impl Tracer {
         let event = match write {
             LeaseWrite::Complete => "Complete",
             LeaseWrite::Cancel => "Cancel",
+            LeaseWrite::Extend => "Extend",
         };
         self.owned_write(conn, event, None, lease, row).await
     }

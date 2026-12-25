@@ -15,7 +15,7 @@ SYSTEM_TOOLS = (
     *("awk", "bash", "cat", "cut", "dirname", "env", "grep", "head", "make", "mkdir", "python3"),
     *("rm", "sh", "sleep", "tail", "touch", "tr"),
 )
-MAESTRO_PIN = "2.13.0"
+MAESTRO_PIN = "2.14.0"
 GIB_IN_KIB = 1048576
 RUNTIMES = """\
 == Runtimes ==
@@ -90,7 +90,7 @@ class IosSetupTests(IosQaTests):
         self.tool("xcodebuild", "echo 'Xcode 27.2'")
         self.tool("xcrun", f"cat <<'LIST'\n{RUNTIMES}LIST")
         self.tool("pod", "echo 1.17.0")
-        self.tool("node", "echo v26.10.0")
+        self.tool("node", "echo v26.15.1")
         self.tool("corepack", "echo 0.36.0")
         self.tool("java", "echo 'openjdk version \"25.0.5\" 2026-10-20' >&2")
         self.tool("maestro", f"echo {MAESTRO_PIN}")

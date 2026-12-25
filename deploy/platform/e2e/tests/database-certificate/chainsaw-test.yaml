@@ -10,7 +10,8 @@ spec:
     a's certificate for tenant b's user and database, a certificate of another CA with the right name,
     and a password on the certificate login over TLS, without TLS and through the pooler, while the
     same probe logs in with the right proof. The password logins of the same tenants still work,
-    directly and through the pooler, and alter a table that the certificate login created. CNPG then
+    directly and through the pooler. The certificate of the migration login creates a table, and the
+    certificate of the processes cannot act as the owner. CNPG then
     issues a new certificate, the probe moves to it without a refused login, and the old one still
     works. A placeholder that is deleted and created again gets the certificate back, and the
     tenant's admin cannot edit the copy or read the source.
@@ -30,7 +31,7 @@ spec:
         - script:
             timeout: 30m
             content: |
-              kubectl -n postgres wait database/e2e-cert-a database/e2e-cert-b databaserole/e2e-cert-a-owner-a databaserole/e2e-cert-a-owner-b databaserole/e2e-cert-a-direct databaserole/e2e-cert-a-database databaserole/e2e-cert-b-owner-a databaserole/e2e-cert-b-owner-b databaserole/e2e-cert-b-direct databaserole/e2e-cert-b-database --for=delete --timeout=29m
+              kubectl -n postgres wait database/e2e-cert-a database/e2e-cert-b databaserole/e2e-cert-a-app-a databaserole/e2e-cert-a-app-b databaserole/e2e-cert-a-migrate databaserole/e2e-cert-a-direct databaserole/e2e-cert-a-migrate-direct databaserole/e2e-cert-a-schema databaserole/e2e-cert-a-app-group databaserole/e2e-cert-a-database databaserole/e2e-cert-b-app-a databaserole/e2e-cert-b-app-b databaserole/e2e-cert-b-migrate databaserole/e2e-cert-b-direct databaserole/e2e-cert-b-migrate-direct databaserole/e2e-cert-b-schema databaserole/e2e-cert-b-app-group databaserole/e2e-cert-b-database --for=delete --timeout=29m
     - name: each-tenant-logs-in-with-its-certificate
       try:
         - script:
@@ -80,8 +81,8 @@ spec:
                 kubectl -n "$ns" create secret generic foreign-certificate --from-file=tls.crt="$dir/$tenant.crt" --from-file=tls.key="$dir/$tenant.key"
               done
               for tenant in a b; do
-                kubectl -n postgres wait databaserole/e2e-cert-$tenant-direct databaserole/e2e-cert-$tenant-owner-a databaserole/e2e-cert-$tenant-owner-b database/e2e-cert-$tenant --for=jsonpath='{.status.applied}'=true --timeout=3m
-                kubectl -n e2e-cert-$tenant wait secret/platform-db-e2e-cert-$tenant-direct secret/platform-db-e2e-cert-$tenant-owner --for=jsonpath='{.data.username}' --timeout=1m
+                kubectl -n postgres wait databaserole/e2e-cert-$tenant-direct databaserole/e2e-cert-$tenant-migrate-direct databaserole/e2e-cert-$tenant-app-a databaserole/e2e-cert-$tenant-app-b database/e2e-cert-$tenant --for=jsonpath='{.status.applied}'=true --timeout=3m
+                kubectl -n e2e-cert-$tenant wait secret/platform-db-e2e-cert-$tenant-direct secret/platform-db-e2e-cert-$tenant-migrate-direct secret/platform-db-e2e-cert-$tenant-app --for=jsonpath='{.data.username}' --timeout=1m
                 [ "$(kubectl -n postgres get databaserole e2e-cert-$tenant-direct -o jsonpath='{.spec.password}')" = "" ]
               done
               for tenant in a b; do
@@ -104,14 +105,16 @@ spec:
               echo "PASS: both tenants log in with a certificate and no password"
       cleanup:
         - script:
-            timeout: 5m
+            timeout: 20m
             content: |
+              set -eu
               kubectl delete namespace e2e-cert-a e2e-cert-b --ignore-not-found --wait=true --timeout=3m
+              ../../end-sessions.sh e2e_cert_a e2e_cert_b
               for tenant in a b; do
-                kubectl -n postgres delete database e2e-cert-$tenant --ignore-not-found --wait=false
-                kubectl -n postgres delete databaserole e2e-cert-$tenant-owner-a e2e-cert-$tenant-owner-b e2e-cert-$tenant-direct e2e-cert-$tenant-database --ignore-not-found --wait=false
-                kubectl -n postgres delete role,rolebinding e2e-cert-$tenant-owner-password e2e-cert-$tenant-direct-certificate --ignore-not-found
-                kubectl -n postgres delete configmap platform-db-e2e-cert-$tenant-owner platform-db-e2e-cert-$tenant-direct --ignore-not-found
+                kubectl -n postgres delete database e2e-cert-$tenant --ignore-not-found --wait=true --timeout=2m
+                kubectl -n postgres delete databaserole e2e-cert-$tenant-app-a e2e-cert-$tenant-app-b e2e-cert-$tenant-migrate e2e-cert-$tenant-direct e2e-cert-$tenant-migrate-direct e2e-cert-$tenant-schema e2e-cert-$tenant-app-group e2e-cert-$tenant-database --ignore-not-found --wait=true --timeout=2m
+                kubectl -n postgres delete role,rolebinding e2e-cert-$tenant-database-passwords e2e-cert-$tenant-direct-certificates --ignore-not-found
+                kubectl -n postgres delete configmap platform-db-e2e-cert-$tenant-app platform-db-e2e-cert-$tenant-migrate platform-db-e2e-cert-$tenant-direct platform-db-e2e-cert-$tenant-migrate-direct --ignore-not-found
               done
     - name: only-the-right-proof-gets-in
       try:
@@ -138,8 +141,8 @@ spec:
                 }
                 once() { printf '%s\n' "$seen" | grep -Fx "$1" || { echo "tenant $tenant has no line: $1" >&2; exit 1; }; }
                 once 'own password set ok'
-                once 'table created ok'
-                once 'table altered ok'
+                once 'migration certificate creates a table ok'
+                always 'act as the owner' "refused: .*permission denied to set role \\"e2e_cert_${tenant}_schema\\""
                 always certificate '[0-9a-f]{12} ok$'
                 always 'password login direct' 'ok$'
                 always 'password login pooled' 'ok$'

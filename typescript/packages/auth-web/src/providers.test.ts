@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { OidcError } from './index.js';
 import { ClerkWebClient } from './clerk.js';
 import { WorkOsWebClient } from './workos.js';
@@ -45,6 +45,7 @@ vi.mock('@clerk/clerk-js', () => ({
       return () => undefined;
     }
     load = mocks.clerkLoad;
+    loaded = true;
     redirectToSignIn = mocks.clerkSignIn;
     navigate = mocks.clerkNavigate;
     get client() {
@@ -109,7 +110,10 @@ describe('Clerk browser contract', () => {
     expect(await client.accessToken({ forceRefresh: true })).toBe('clerk-token');
     expect(mocks.getToken).toHaveBeenCalledWith({ skipCache: true, template: 'api' });
     await client.login();
-    expect(mocks.clerkSignIn).toHaveBeenCalledWith({ signInForceRedirectUrl: 'https://app.test' });
+    expect(mocks.clerkSignIn).toHaveBeenCalledWith({
+      signInForceRedirectUrl: 'https://app.test',
+      signUpForceRedirectUrl: 'https://app.test',
+    });
     expect(await client.logout()).toBe(true);
     expect(mocks.clerkNavigate).toHaveBeenCalledWith('https://app.test');
     expect(client.hasSession()).toBe(false);
@@ -202,6 +206,24 @@ describe.each([
     expect(client.hasSession()).toBe(false);
     expect(await client.accessToken()).toBeUndefined();
     expect(expired).not.toHaveBeenCalled();
+  });
+
+  it('ends the session of a caller without types that names nobody', async () => {
+    const client = create();
+    await client.handleCallback();
+    const expired = vi.fn();
+    client.subscribeSessionExpired(expired);
+
+    const options = { reason: 'profile_erased' as const };
+    expectTypeOf(options).not.toExtend<Parameters<typeof client.clearSession>[0]>();
+    const untyped: { clearSession(options: object): void } = client;
+    untyped.clearSession(options);
+
+    expect(client.hasSession()).toBe(false);
+    expect(expired).toHaveBeenCalledExactlyOnceWith({
+      type: 'session-expired',
+      reason: 'profile_erased',
+    });
   });
 
   it('emits profile_erased once and isolates throwing listeners', async () => {

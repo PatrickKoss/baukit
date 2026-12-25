@@ -3,7 +3,8 @@
    CompletePrepare, ExchangeAtA and Persist, with what the driver observed:
    the link id a complete returned ("Li" for the id the first exchange
    carried, "other" for any other id, "none" for an error), the link id each
-   exchange carried, and whether A answered with a link. See README.md. *)
+   exchange carried, and whether A answered with a link. The
+   driver ends its trace with Settled. See README.md. *)
 EXTENDS SuiteLink
 
 VARIABLES l
@@ -11,9 +12,10 @@ VARIABLES l
 TraceSchema ==
     [Start |-> [args |-> {}, state |-> {}],
      Authorize |-> [args |-> {}, state |-> {}],
-     CompletePrepare |-> [args |-> {"c"}, state |-> {"result"}],
-     ExchangeAtA |-> [args |-> {"c"}, state |-> {"delivered", "link", "ok"}],
-     Persist |-> [args |-> {"c"}, state |-> {"result"}]]
+     CompletePrepare |-> [args |-> {"c"}, state |-> {}, optional |-> {"result"}],
+     ExchangeAtA |-> [args |-> {"c"}, state |-> {"link", "ok"}, optional |-> {"delivered"}],
+     Persist |-> [args |-> {"c"}, state |-> {"result"}],
+     Settled |-> [args |-> {}, state |-> {}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
@@ -46,12 +48,20 @@ IsPersist ==
     /\ Persist(logline.args.c)
     /\ Logged(logline.state, "result", result'[logline.args.c])
 
+\* Every complete returned. Only the driver logs it: a service does not know
+\* whether a process that sent an exchange still runs.
+IsSettled ==
+    /\ IsEvent("Settled")
+    /\ \A c \in Completers : pc[c] \in {"idle", "done"}
+    /\ UNCHANGED vars
+
 TraceNext ==
     \/ IsStart
     \/ IsAuthorize
     \/ IsCompletePrepare
     \/ IsExchangeAtA
     \/ IsPersist
+    \/ IsSettled
 
 TraceInit == Init /\ TraceCursorInit
 

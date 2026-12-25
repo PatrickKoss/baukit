@@ -20,7 +20,7 @@ default = ["tokio-metrics"]
 # Exports stable Tokio runtime metrics; needs no `tokio_unstable` cfg.
 tokio-metrics = []
 # Exposes `testing::TraceCapture`, an in-memory span and log capture for tests.
-test-support = ["opentelemetry_sdk/testing"]
+test-support = ["opentelemetry_sdk/testing", "dep:tracing-log"]
 # Marks a build that writes TLA+ trace files. `init` then refuses the staging
 # and production deployment environments. Turned on by baukit-jobs/trace-validation.
 trace-validation = []
@@ -39,6 +39,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 tracing.workspace = true
+tracing-log = { workspace = true, optional = true }
 tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 

@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- Breaking: suite protocol, `POST /suite/authorizations`. The web client of this release sends `automatic: true` for an approval that the user did not click. A server of an earlier release refuses a request with that field, so update the server before the web app. Requests of older clients work as before.
+- `AuthorizationRequest` has the field `automatic`. Set it to `false` in Rust code that builds the struct. In JSON it is optional and means `false`.
+- `EntitlementCache` has the new required methods `stored` and `require_revision`. `retained` has a default that calls `stored`. `store_after` and `store_after_in_context` take `Option<&StoredEntitlement>` in place of `Option<&EntitlementSnapshot>`.
+- `AccountPlan::evict_organization` takes the revision of the event.
+- `EntitlementEventHandler` answers a `seat.changed` event for another product with 422 and does not pass it to the product's handler. Before, the handler had to compare the product itself.
+
+### Changed
+
+- The suite job handler no longer writes `Suite job failed`. Its span still names the code of a failed call at WARN. The job runner writes one line for each failed attempt, with the same code in `error_code`.
+- The SuiteLink trace spec accepts a closing `Settled` line. The test driver writes it, services do not.
+- The hourly cleanup revokes a link that nobody used for 7 days and tells the peer. Before, it deleted the row, and the other app still showed the link. The row goes 30 days later. `SuiteCleanupOutcome::unused_links` counts the links that were revoked.
+- The peer client of `DefaultSuitePeer` names the hosts of the configured peers in telemetry.
+
+### Fixed
+
+- An account erasure or the hourly cleanup no longer deadlocks with a requeue of failed suite jobs or a cancellation by key prefix. Both deletes locked the jobs of a link in the order in which PostgreSQL found them, and one side could fail with a database error. They now lock in the order of the ids, like every call of `baukit-jobs` that changes several jobs.
+- A paid hub answer that was under way when a plan ended no longer brings the plan back. When a free and a paid answer meet and nobody can tell which is newer, the cache keeps an expired row and the read asks the hub again.
+- A cached free row that gets the same content again counts as a new row. Before, a held paid answer could replace it.
+- A held organization summary no longer undoes a suspension. Before, that could last 60 seconds plus the length of the hub call. The event now leaves an expired row at its revision instead of deleting the row.
+- A read that ends after an erasure no longer creates an entitlement row for the erased subject when the cache has an erasure fence.
+- The cleanup ends when PostgreSQL gives no answer to a statement for 5 minutes, and the next one starts an hour later. `run_hourly_cleanup` also goes on after a panic. Both count in `suite_cleanup_failures_total`.
+
+### Added
+
+- `EventWriteGuard` keeps a product's own `PlatformEventHandler` from writing rows for an erased person. It locks all people of an event at once, skips the erased ones and lets the rest through. A person who comes back gets rows from events after the erasure. The product says with `SubjectAccounts` who has an account.
+- `StoredEntitlement` and `RowVersion` tell a cached row from a later one with the same content. `PostgresEntitlementCache` uses `xmin`, so there is no migration. The database login needs `SELECT` on the whole table `platform_entitlement_cache`.
+- `tests/entitlement_cache_vs_fake.rs` holds `InMemoryEntitlementCache` equal to `PostgresEntitlementCache` on generated command streams.
+- `POST /suite/authorizations` accepts `automatic: true` for an approval the user did not click. It answers 409 `suite_link_account_mismatch` and stores no code when the hint is missing or does not name the signed-in account. A request without the field behaves as before.
+- `ReqwestSuitePeerClient::from_config(&config)` builds a client whose telemetry names the hosts of the configured peers. A client from `new` shows them as `user-chosen`.
+- `From<sqlx::Error>` for `SuiteStoreError`.
+
+### Security
+
+- An unsigned or wrongly signed call to the event route answers the same for a known and an unknown link. Before, the two counted against different rate limits, which showed whether a link exists. Only signed calls count against the limit of the link, so the service checks that limit after the signature. The router puts no limit in front of this route. Mount it inside the rate limiter of the product.
+
 ## [0.51.4] - 2026-12-23
 
 ### Changed

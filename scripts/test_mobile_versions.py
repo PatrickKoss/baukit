@@ -36,15 +36,14 @@ class MobileReactVersionsTest(unittest.TestCase):
         mise = (ROOT / "mise.toml").read_text()
         self.assertIn('java = "temurin-25.0.4+101.0.LTS"', mise)
         workflows = [
-            ROOT / ".github/workflows/ci.yml",
-            ROOT / ".github/workflows/nightly.yml",
             ROOT / "templates/common/.github/workflows/ci.yml",
             ROOT / "templates/common/.github/workflows/native.yml",
         ]
-        for path, expected_count in zip(workflows, (9, 2, 1, 1), strict=True):
+        for path in workflows:
             with self.subTest(workflow=path):
                 pins = re.findall(r'java-version: "([^"\n]+)"', path.read_text())
-                self.assertEqual(pins, ["25.0.4+101.0.LTS"] * expected_count)
+                self.assertEqual(pins, ["25.0.4+101.0.LTS"])
+        self.assertIn('build="25.0.4.1+1"', (ROOT / "scripts/ci-java.sh").read_text())
         matrix = (ROOT / "docs/platform/compatibility-matrix.md").read_text()
         self.assertNotIn("Java 21", matrix)
         self.assertNotIn("Temurin 21", matrix)

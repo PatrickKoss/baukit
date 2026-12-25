@@ -2,6 +2,51 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- An approval that the user did not click carries `automatic: true`. A server of an earlier release refuses it,
+  so update the server before the web app.
+- `SuiteLinkedMachine` takes `platform`. On `web` its `login` state returns to `/suite/linked` without the
+  query, so the one-time code of a connection no longer reaches `sessionStorage` during a sign-in.
+- `SuiteClient` requires a second argument, `isCurrentIdentity`, that says whether its account is still
+  signed in. Every request of the client fails with `unauthenticated` once it answers `false`.
+- `SuiteTransport` requires `accountBound: true`, and `suiteFetchTransport` takes only a `fetch` that has it.
+  `createApiRuntime` and `createApiFetch` of `@baukit/api-runtime` return one when you pass `sessionSubject`.
+- `AuthorizeState` has the new type `ended`. `SuiteAuthorizeMachine` belongs to the account of its client.
+  When that account is gone, the machine is `ended`: it sends nothing more, reports no late error and no
+  redirect, and does not return the redirect of an earlier approval again. Before, such a page could show
+  `failed` with `unauthenticated`. Show neither an error nor anything of the old account.
+
+### Added
+
+- `runtime.notices` keeps the last notice of a link or connection. It is the `SuiteNoticeStore` that
+  `createSuiteNoticeStore` builds, so an app needs none of its own. The README also shows a transport that
+  loads with its first request.
+- `deleteSuiteOAuthRecord(port, { product, subject })` deletes the started connection of an erased account.
+  `@baukit/suite-client/oauth-storage` exports it without the rest of the client.
+- `connect` of the session, the store and `ConnectedApps` takes a `signal` that drops a connect before
+  the sign-in opens. `useConnectedApps` takes `focused` for a screen that stays mounted behind another one.
+- `SuiteAuthorizeMachine.end()`, for a page that closes or changes its account.
+- `SuiteClient.isCurrentIdentity()` and the type `SuiteIdentityCheck`.
+- `@baukit/suite-client/conformance` checks the authorize and the linked page of a product while another
+  account signs in.
+
+### Fixed
+
+- `useSuiteLinked` completes the callback of the next connection when the router keeps the page open for it.
+  Before, the page only knew the first callback, and the new connection was not finished.
+- `useSuiteAuthorize` shows the next request that arrives while the account switches. Before, the sign-in
+  led back to the request before.
+- A connect no longer opens the other app or the sign-in window after the user left the screen or the
+  account changed while it was prepared. `useConnectedApps` drops it on unmount and `deactivate()` with the
+  account. The record is deleted and no notice appears.
+- A connect whose start fails leaves no record in the storage.
+- `createSuiteOAuthStorage` deletes the record of a started connection that is ten minutes old and reads it
+  as none. Before, it stayed on the device until the next connect of that account.
+- `useSuiteAuthorize` sends no approval after its page closed or another account signed in, also when the
+  preview was still loading. A sign-in in another tab counts too. The name of the account and the peer leave
+  the screen with the account.
+
 ## 0.51.4
 
 ### Patch Changes

@@ -167,6 +167,47 @@ fn ob_l2_rejects_adapter_spans_that_log_errors_at_error_level() -> Result<()> {
 }
 
 #[test]
+fn spans_leave_the_level_to_log_failure_only_when_it_sees_every_error() -> Result<()> {
+    let methods = r#"impl Bookings for PgBookings {
+    #[tracing::instrument(skip_all)]
+    async fn book(&self) -> Result<Slot, BookingError> {
+        log_failure(async {
+            let slot = self.free().await?;
+            slot.ok_or(BookingError::NoFreeSlot)
+        })
+        .await
+    }
+    #[tracing::instrument(skip_all, err(level = "info"))]
+    async fn cancel(&self) -> Result<(), BookingError> { self.remove().await }
+    #[tracing::instrument(skip_all)]
+    async fn unlogged(&self) -> Result<(), BookingError> { self.remove().await }
+    #[tracing::instrument(skip_all)]
+    async fn partly_logged(&self) -> Result<(), BookingError> {
+        let slot = self.free().await?;
+        log_failure(self.reserve(slot)).await
+    }
+}
+"#;
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-postgres/src/lib.rs", methods),
+        ("backend/crates/shop-services/src/lib.rs", methods),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/shop-postgres/src/lib.rs:11: ob-adapter-span",
+            "backend/crates/shop-postgres/src/lib.rs:13: ob-adapter-span",
+            "backend/crates/shop-postgres/src/lib.rs:15: ob-adapter-span",
+            "backend/crates/shop-services/src/lib.rs:11: ob-service-span",
+            "backend/crates/shop-services/src/lib.rs:13: ob-service-span",
+            "backend/crates/shop-services/src/lib.rs:15: ob-service-span",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn ob_l3_requires_method_named_spans_on_public_service_methods() -> Result<()> {
     let service = r#"impl<R: ItemRepository> ItemService<R> {
     pub fn new(repository: R) -> Self { Self { repository } }

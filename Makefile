@@ -84,7 +84,8 @@ sbom:
 	scripts/sbom.sh
 
 scripts-test:
-	python3 -m unittest discover -s scripts -p 'test_*.py'
+	scripts/install-deploy-tools.sh --only pyyaml
+	. deploy/lib/tools.sh && baukit_use_tools "$(CURDIR)" pyyaml && python3 -m unittest discover -s scripts -p 'test_*.py'
 
 example-lockfiles-check:
 	python3 scripts/check-example-lockfiles.py

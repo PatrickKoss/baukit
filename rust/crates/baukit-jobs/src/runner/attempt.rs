@@ -1,7 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{pin::pin, sync::Arc, time::Duration};
 
 use baukit_core::clock::Clock;
 use baukit_resilience::Backoff;
+use baukit_runtime::{Panicked, catch_panic};
 use baukit_telemetry::TraceContext;
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::{Instant, MissedTickBehavior};
@@ -12,18 +13,23 @@ use uuid::Uuid;
 use crate::{
     ClaimedJob, FailureDisposition, JobError, JobLease, JobStore, RecurringJob, ReleaseReason,
     RunnerError, StoreError,
+    failure_log::{DEFERRAL_LIMIT_REACHED, FailedAttempt},
     metrics::{self, Outcome},
 };
 
 use super::{JobCancellation, JobHandler, SharedJitter, WorkerConfig};
 
 const HEARTBEATS_PER_LEASE: u32 = 3;
+const TIMED_OUT: &str = "job_timed_out";
+const DEFERRAL_OUT_OF_RANGE: &str = "deferral_out_of_range";
+const PANICKED_LAST_ERROR: &str = "panicked";
 
 /// Shared state every attempt of one runner needs.
 pub(super) struct AttemptContext<H, S, C> {
     pub(super) clock: C,
     pub(super) store: Arc<S>,
     pub(super) handler: Arc<H>,
+    pub(super) job_types: &'static [&'static str],
     pub(super) config: WorkerConfig,
     /// Cancelled when drain begins, by shutdown or by a handler error that
     /// stops the worker; parent of every attempt's cancellation.
@@ -41,11 +47,13 @@ enum AttemptResult {
     Cancelled,
     LeaseLost,
     Interrupted,
+    Panicked,
 }
 
 enum Unsettled {
     LeaseLost,
     Store(StoreError),
+    Panicked,
     Fatal(RunnerError),
 }
 
@@ -93,25 +101,30 @@ async fn process_in_span<H: JobHandler, S: JobStore, C: Clock>(
 ) -> Result<(), RunnerError> {
     let started = Instant::now();
     let cancellation = JobCancellation::new(attempt_lease(context.as_ref(), &job), &context.drain);
-    let result = run_attempt(&context, &job, &cancellation).await;
+    let result = {
+        let attempt = pin!(run_attempt(&context, &job, &cancellation));
+        catch_panic(attempt).await
+    };
+    let result = result.unwrap_or_else(|Panicked| {
+        cancellation.cancel();
+        tracing::error!(job_id = %job.id, job_kind = %job.job_type, job_attempt = job.attempts, "job handler panicked");
+        AttemptResult::Panicked
+    });
     let stops_worker =
         matches!(&result, AttemptResult::Handled(Err(error)) if error.stops_worker());
     let settled = if cancellation.was_completed_in_transaction() {
         Ok(Outcome::Success)
     } else {
-        settle_attempt(&context, &job, result).await
+        catch_panic(pin!(settle_attempt(&context, &job, result)))
+            .await
+            .unwrap_or(Err(Unsettled::Panicked))
     };
     if stops_worker {
         context.drain.cancel();
     }
     match settled {
         Ok(outcome) => {
-            metrics::record(
-                &job.job_type,
-                context.handler.job_types(),
-                outcome,
-                started.elapsed(),
-            );
+            metrics::record(&job.job_type, context.job_types, outcome, started.elapsed());
             Ok(())
         }
         Err(Unsettled::LeaseLost) => {
@@ -121,6 +134,10 @@ async fn process_in_span<H: JobHandler, S: JobStore, C: Clock>(
         }
         Err(Unsettled::Store(error)) => {
             tracing::error!(job_id = %job.id, job_kind = %job.job_type, %error, "job outcome was not recorded; the lease expires and the job is reclaimed");
+            Ok(())
+        }
+        Err(Unsettled::Panicked) => {
+            tracing::error!(job_id = %job.id, job_kind = %job.job_type, "recording the job outcome panicked; an outcome that is not recorded leaves the job to be reclaimed after its lease");
             Ok(())
         }
         Err(Unsettled::Fatal(error)) => Err(error),
@@ -177,13 +194,16 @@ async fn settle_attempt<H: JobHandler, S: JobStore, C: Clock>(
             if store.cancel(&lease, context.clock.now()).await? {
                 Ok(Outcome::Cancelled)
             } else {
-                Err(Unsettled::LeaseLost)
+                success_unless_lost(store, &lease).await
             }
         }
-        AttemptResult::LeaseLost => Err(Unsettled::LeaseLost),
+        AttemptResult::LeaseLost => success_unless_lost(store, &lease).await,
         AttemptResult::Interrupted => release_for_shutdown(context, job).await,
         AttemptResult::TimedOut => {
-            record_failure(context, job, &JobError::retryable("job timed out")).await
+            record_failure(context, job, &JobError::retryable(TIMED_OUT)).await
+        }
+        AttemptResult::Panicked => {
+            record_failure(context, job, &JobError::retryable(PANICKED_LAST_ERROR)).await
         }
         AttemptResult::Handled(Ok(())) => {
             let now = context.clock.now();
@@ -226,18 +246,24 @@ async fn defer<H: JobHandler, S: JobStore, C: Clock>(
     job: &ClaimedJob,
     delay: Duration,
 ) -> Result<Outcome, Unsettled> {
-    metrics::record_deferral(&job.job_type, context.handler.job_types());
+    let now = context.clock.now();
+    let Ok(run_after) = add_duration(now, delay) else {
+        let error = JobError::retryable(DEFERRAL_OUT_OF_RANGE);
+        return record_failure(context, job, &error).await;
+    };
+    metrics::record_deferral(&job.job_type, context.job_types);
     let reason = if job.deferrals >= context.config.max_deferrals {
         ReleaseReason::DeferredPastCap
     } else {
         ReleaseReason::Deferred
     };
-    let now = context.clock.now();
-    let run_after = add_duration(now, delay).map_err(Unsettled::Fatal)?;
     let released = context
         .store
         .release(&attempt_lease(context, job), run_after, reason, now)
         .await?;
+    if reason.consumes_attempt() {
+        log_failed_attempt(job, released, DEFERRAL_LIMIT_REACHED, delay);
+    }
     disposition_outcome(context, job, released, now).await
 }
 
@@ -256,17 +282,39 @@ async fn record_failure<H: JobHandler, S: JobStore, C: Clock>(
         |after| after.min(context.config.retry_max),
     );
     let retry_at = add_duration(now, delay).map_err(Unsettled::Fatal)?;
+    let last_error = error.to_string();
     let disposition = context
         .store
         .record_failure(
             &attempt_lease(context, job),
             error.is_retryable(),
             retry_at,
-            &error.to_string(),
+            &last_error,
             now,
         )
         .await?;
+    log_failed_attempt(job, disposition, &last_error, delay);
     disposition_outcome(context, job, disposition, now).await
+}
+
+fn log_failed_attempt(
+    job: &ClaimedJob,
+    disposition: Option<FailureDisposition>,
+    last_error: &str,
+    delay: Duration,
+) {
+    let failed = FailedAttempt {
+        job_id: job.id,
+        job_kind: &job.job_type,
+        attempt: i64::from(job.attempts),
+        max_attempts: i64::from(job.max_attempts),
+        error: last_error,
+    };
+    match disposition {
+        Some(FailureDisposition::Retry) => failed.log_retry(delay),
+        Some(FailureDisposition::Failed) => failed.log_final(),
+        None => {}
+    }
 }
 
 async fn disposition_outcome<H: JobHandler, S: JobStore, C: Clock>(
@@ -285,20 +333,35 @@ async fn disposition_outcome<H: JobHandler, S: JobStore, C: Clock>(
     }
 }
 
-/// A transition that matched no lease is a cancellation only when one was
-/// requested; otherwise another worker owns the job.
+/// A transition that matched no lease is a cancellation when one was requested,
+/// and a success when the attempt had completed the job already. Otherwise
+/// another worker owns the job.
 async fn cancel_after_lost_transition<H: JobHandler, S: JobStore, C: Clock>(
     context: &AttemptContext<H, S, C>,
     job: &ClaimedJob,
     now: Timestamp,
 ) -> Result<Outcome, Unsettled> {
     let store = context.store.as_ref();
-    if store.cancellation_requested(job.id).await?
-        && store.cancel(&attempt_lease(context, job), now).await?
-    {
+    let lease = attempt_lease(context, job);
+    if store.cancellation_requested(job.id).await? && store.cancel(&lease, now).await? {
         Ok(Outcome::Cancelled)
     } else {
-        Err(Unsettled::LeaseLost)
+        success_unless_lost(store, &lease).await
+    }
+}
+
+/// The completion of a dropped handler can commit after the worker stopped waiting for it.
+async fn success_unless_lost(
+    store: &impl JobStore,
+    lease: &JobLease,
+) -> Result<Outcome, Unsettled> {
+    match store.completed_by(lease).await {
+        Ok(true) => Ok(Outcome::Success),
+        Ok(false) => Err(Unsettled::LeaseLost),
+        Err(error) => {
+            tracing::warn!(job_id = %lease.job_id, %error, "could not check whether the attempt completed its job");
+            Err(Unsettled::LeaseLost)
+        }
     }
 }
 

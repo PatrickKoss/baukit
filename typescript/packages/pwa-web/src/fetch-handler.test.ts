@@ -10,8 +10,11 @@ import {
 
 const APP_ORIGIN = 'https://app.example.com';
 
+const headers = new Headers();
+
 interface TestResponse {
   readonly body: string;
+  readonly headers: Headers;
   readonly cacheable?: boolean;
 }
 
@@ -30,7 +33,7 @@ function harness(overrides: {
   const puts: Harness['puts'] = [];
   const fetchCalls: Harness['fetchCalls'] = [];
   const matchCalls: string[] = [];
-  const network = overrides.network ?? { body: 'network' };
+  const network = overrides.network ?? { body: 'network', headers };
 
   return {
     puts,
@@ -72,7 +75,7 @@ function dispatch(
 
 describe('createFetchListener', () => {
   it('bypasses the cache for a never-cached path', async () => {
-    const { ports, fetchCalls, puts } = harness({ cached: { body: 'stale' } });
+    const { ports, fetchCalls, puts } = harness({ cached: { body: 'stale', headers } });
     const listener = createFetchListener({
       appOrigin: APP_ORIGIN,
       neverCachedPathPrefixes: ['/api/v1/sync'],
@@ -81,6 +84,7 @@ describe('createFetchListener', () => {
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/api/v1/sync/pull` })).resolves.toEqual({
       body: 'network',
+      headers,
     });
     expect(fetchCalls).toEqual([{ url: `${APP_ORIGIN}/api/v1/sync/pull`, noStore: true }]);
     expect(puts).toEqual([]);
@@ -96,10 +100,10 @@ describe('createFetchListener', () => {
       },
     },
   ])('neither reads nor writes the cache for $name', async ({ request }) => {
-    const { ports, fetchCalls, puts, matchCalls } = harness({ cached: { body: 'stale' } });
+    const { ports, fetchCalls, puts, matchCalls } = harness({ cached: { body: 'stale', headers } });
     const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports });
 
-    await expect(dispatch(listener, request)).resolves.toEqual({ body: 'network' });
+    await expect(dispatch(listener, request)).resolves.toEqual({ body: 'network', headers });
     expect(fetchCalls).toEqual([{ url: request.url, noStore: true }]);
     expect(puts).toEqual([]);
     expect(matchCalls).toEqual([]);
@@ -108,7 +112,7 @@ describe('createFetchListener', () => {
   it.each(['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])(
     'leaves a %s request to the browser',
     (method) => {
-      const { ports, fetchCalls, matchCalls } = harness({ cached: { body: 'stale' } });
+      const { ports, fetchCalls, matchCalls } = harness({ cached: { body: 'stale', headers } });
       const respondWith = vi.fn();
       const listener = createFetchListener({
         appOrigin: APP_ORIGIN,
@@ -125,11 +129,12 @@ describe('createFetchListener', () => {
   );
 
   it('serves a cache-first hit without touching the network', async () => {
-    const { ports, fetchCalls } = harness({ cached: { body: 'cached-icon' } });
+    const { ports, fetchCalls } = harness({ cached: { body: 'cached-icon', headers } });
     const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports });
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/icon.png` })).resolves.toEqual({
       body: 'cached-icon',
+      headers,
     });
     expect(fetchCalls).toEqual([]);
   });
@@ -140,6 +145,7 @@ describe('createFetchListener', () => {
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/icon.png` })).resolves.toEqual({
       body: 'network',
+      headers,
     });
     expect(puts).toEqual([
       { strategy: CACHE_STRATEGIES.cacheFirst, url: `${APP_ORIGIN}/icon.png`, body: 'network' },
@@ -147,11 +153,12 @@ describe('createFetchListener', () => {
   });
 
   it('does not store an uncacheable cache-first response', async () => {
-    const { ports, puts } = harness({ network: { body: 'error', cacheable: false } });
+    const { ports, puts } = harness({ network: { body: 'error', headers, cacheable: false } });
     const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports });
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/icon.png` })).resolves.toEqual({
       body: 'error',
+      headers,
       cacheable: false,
     });
     expect(puts).toEqual([]);
@@ -159,12 +166,17 @@ describe('createFetchListener', () => {
 
   it('stores a successful network-first response', async () => {
     const { ports, puts } = harness({});
-    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports });
+    const listener = createFetchListener({
+      appOrigin: APP_ORIGIN,
+      storedPaths: ['/plans'],
+      ports,
+    });
 
     await expect(
       dispatch(listener, { url: `${APP_ORIGIN}/plans`, mode: 'navigate' }),
     ).resolves.toEqual({
       body: 'network',
+      headers,
     });
     expect(puts).toEqual([
       { strategy: CACHE_STRATEGIES.networkFirst, url: `${APP_ORIGIN}/plans`, body: 'network' },
@@ -173,21 +185,26 @@ describe('createFetchListener', () => {
 
   it('falls back to the cache when a network-first fetch fails', async () => {
     const { ports } = harness({
-      cached: { body: 'shell' },
+      cached: { body: 'shell', headers },
       network: () => Promise.reject(new Error('offline')),
     });
-    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports });
+    const listener = createFetchListener({
+      appOrigin: APP_ORIGIN,
+      storedPaths: ['/plans'],
+      ports,
+    });
 
     await expect(
       dispatch(listener, { url: `${APP_ORIGIN}/plans`, mode: 'navigate' }),
     ).resolves.toEqual({
       body: 'shell',
+      headers,
     });
   });
 
   it('uses the configured app shell after a navigation request misses the cache', async () => {
     const { ports, matchCalls } = harness({
-      cachedByUrl: { '/index.html': { body: 'app-shell' } },
+      cachedByUrl: { '/index.html': { body: 'app-shell', headers } },
       network: () => Promise.reject(new Error('offline')),
     });
     const listener = createFetchListener({
@@ -200,54 +217,31 @@ describe('createFetchListener', () => {
       dispatch(listener, { url: `${APP_ORIGIN}/plans/active`, mode: 'navigate' }),
     ).resolves.toEqual({
       body: 'app-shell',
+      headers,
     });
-    expect(matchCalls).toEqual([`${APP_ORIGIN}/plans/active`, '/index.html']);
+    expect(matchCalls).toEqual(['/index.html']);
   });
 
-  it('runs an overridden navigation strategy before the fallback lookup', async () => {
-    const { ports, matchCalls } = harness({
-      cachedByUrl: { '/index.html': { body: 'app-shell' } },
-      network: () => Promise.reject(new Error('offline')),
-    });
-    const listener = createFetchListener({
-      appOrigin: APP_ORIGIN,
-      defaultStrategy: CACHE_STRATEGIES.cacheFirst,
-      navigationFallback: '/index.html',
-      ports,
-    });
+  it.each([
+    ['an API route', '/api/v1/me', { navigationFallback: '/index.html' }],
+    ['an app without a fallback', '/plans', {}],
+  ])('leaves a navigation to the browser for %s', (_name, path, options) => {
+    const { ports, fetchCalls, matchCalls } = harness({});
+    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ...options, ports });
 
-    await expect(
-      dispatch(listener, { url: `${APP_ORIGIN}/plans`, mode: 'navigate' }),
-    ).resolves.toEqual({
-      body: 'app-shell',
-    });
-    expect(matchCalls).toEqual([`${APP_ORIGIN}/plans`, '/index.html']);
-  });
-
-  it('does not use the navigation fallback for an API route', async () => {
-    const { ports, matchCalls } = harness({
-      cachedByUrl: { '/index.html': { body: 'app-shell' } },
-      network: () => Promise.reject(new Error('offline')),
-    });
-    const listener = createFetchListener({
-      appOrigin: APP_ORIGIN,
-      navigationFallback: '/index.html',
-      ports,
-    });
-
-    await expect(
-      dispatch(listener, { url: `${APP_ORIGIN}/api/v1/me`, mode: 'navigate' }),
-    ).rejects.toThrow('offline');
-    expect(matchCalls).toEqual([`${APP_ORIGIN}/api/v1/me`]);
+    expect(dispatch(listener, { url: `${APP_ORIGIN}${path}`, mode: 'navigate' })).toBeUndefined();
+    expect(fetchCalls).toEqual([]);
+    expect(matchCalls).toEqual([]);
   });
 
   it('does not use the navigation fallback for a non-navigation request', async () => {
     const { ports, matchCalls } = harness({
-      cachedByUrl: { '/index.html': { body: 'app-shell' } },
+      cachedByUrl: { '/index.html': { body: 'app-shell', headers } },
       network: () => Promise.reject(new Error('offline')),
     });
     const listener = createFetchListener({
       appOrigin: APP_ORIGIN,
+      defaultStrategy: CACHE_STRATEGIES.networkFirst,
       navigationFallback: '/index.html',
       ports,
     });
@@ -256,27 +250,19 @@ describe('createFetchListener', () => {
     expect(matchCalls).toEqual([`${APP_ORIGIN}/plans`]);
   });
 
-  it('keeps navigation misses unchanged when no fallback is configured', async () => {
-    const { ports, matchCalls } = harness({
-      network: () => Promise.reject(new Error('offline')),
-    });
-    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports });
-
-    await expect(
-      dispatch(listener, { url: `${APP_ORIGIN}/plans`, mode: 'navigate' }),
-    ).rejects.toThrow('offline');
-    expect(matchCalls).toEqual([`${APP_ORIGIN}/plans`]);
-  });
-
   it('rethrows when a network-first fetch fails with nothing cached', async () => {
     const { ports } = harness({ network: () => Promise.reject(new Error('offline')) });
-    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports });
+    const listener = createFetchListener({
+      appOrigin: APP_ORIGIN,
+      apiStrategy: CACHE_STRATEGIES.networkFirst,
+      ports,
+    });
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/api/v1/me` })).rejects.toThrow('offline');
   });
 
   it('returns the cached response and revalidates in the background', async () => {
-    const { ports, puts } = harness({ cached: { body: 'stale' } });
+    const { ports, puts } = harness({ cached: { body: 'stale', headers } });
     const listener = createFetchListener({
       appOrigin: APP_ORIGIN,
       staticStrategy: CACHE_STRATEGIES.staleWhileRevalidate,
@@ -285,6 +271,7 @@ describe('createFetchListener', () => {
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/icon.png` })).resolves.toEqual({
       body: 'stale',
+      headers,
     });
     await vi.waitFor(() => {
       expect(puts).toEqual([
@@ -307,6 +294,7 @@ describe('createFetchListener', () => {
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/icon.png` })).resolves.toEqual({
       body: 'network',
+      headers,
     });
     expect(puts).toHaveLength(1);
   });
@@ -314,7 +302,7 @@ describe('createFetchListener', () => {
   it('reports a background revalidation failure instead of rejecting', async () => {
     const onRevalidateError = vi.fn();
     const { ports } = harness({
-      cached: { body: 'stale' },
+      cached: { body: 'stale', headers },
       network: () => Promise.reject(new Error('offline')),
     });
     const listener = createFetchListener({
@@ -326,6 +314,7 @@ describe('createFetchListener', () => {
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/icon.png` })).resolves.toEqual({
       body: 'stale',
+      headers,
     });
     await vi.waitFor(() => {
       expect(onRevalidateError).toHaveBeenCalledWith(new Error('offline'));
@@ -334,7 +323,7 @@ describe('createFetchListener', () => {
 
   it('swallows a background revalidation failure with no reporter', async () => {
     const { ports } = harness({
-      cached: { body: 'stale' },
+      cached: { body: 'stale', headers },
       network: () => Promise.reject(new Error('offline')),
     });
     const listener = createFetchListener({
@@ -345,6 +334,7 @@ describe('createFetchListener', () => {
 
     await expect(dispatch(listener, { url: `${APP_ORIGIN}/icon.png` })).resolves.toEqual({
       body: 'stale',
+      headers,
     });
   });
 });

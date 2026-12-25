@@ -64,6 +64,15 @@
           "readOnlyHint": true,
           "destructiveHint": false,
           "openWorldHint": false
+        },
+        "_meta": {
+          "baukit/labels": {
+            "fields": {},
+            "title": {
+              "de": "Einträge anzeigen",
+              "en": "Show items"
+            }
+          }
         }
       }
     ],

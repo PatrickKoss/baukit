@@ -52,7 +52,18 @@ const api = createClient<paths>({ baseUrl: runtime.baseUrl, fetch: runtime.fetch
 Set `onUnauthorizedExhausted` when the product must stop schedulers or move to
 a signed-out state after that replay also returns 401. It receives the final
 normalized error with `canRetry: false`; observer failures never replace the
-API failure.
+API failure. It needs `sessionSubject`, see [hooks that end the session](#hooks-that-end-the-session).
+
+Let the hook reject when it could not renew the token, for example because the sign-in service answered 503
+or 429 or did not answer. The caller then gets a `NetworkError` with that error as its `cause`, not the 401,
+so an app can keep the local data and try again later. The same goes for a `tokenProvider` that rejects,
+before the first send or after the hook returned `'retry-once'`. The message `API credentials could not be renewed`
+and the `cause` tell it from an API that cannot be reached. The runtime does not send the request again,
+`onUnauthorizedExhausted` does not run, and the failure does not count for the cooldown of the API. Return
+`'handled'` when the session is over. After a 401 the caller also gets that 401 when one of the two rejects and `tokenProvider`
+then answers `null`, or with the token of another account when `sessionSubject` is set, or when the hook
+rejects with `account_changed`. To find that out the runtime calls `tokenProvider` once more after such a
+rejection, and a second time when it answers `null`.
 
 With `sessionSubject`, a token that was renewed while the request ran is replayed without a call of
 `onUnauthorized`, see [a request stays with its account](#a-request-stays-with-its-account).
@@ -62,6 +73,66 @@ profile, so new credentials cannot help. The runtime then skips `onUnauthorized`
 and `onUnauthorizedExhausted` and calls `onProfileErased` once. It awaits the
 handler and ignores its return value. The request still rejects with the
 `ApiError` whose code is `profile_erased`, and a handler failure never replaces it.
+
+### Hooks that end the session
+
+`onProfileErased` and `onUnauthorizedExhausted` need `sessionSubject`, and so does
+`onOtherProfileErased` below. Without it a late 401 of account A
+would run them after account B signed in, and the hook would end B's session. The combination does not
+compile, and a caller without types gets an error when it creates the runtime. An app without accounts
+leaves them all out.
+
+End the session first and do everything else afterwards:
+
+```ts
+const runtime = createApiRuntime({
+  ...environment,
+  tokenProvider: async () => (await session.accessToken()) ?? null,
+  sessionSubject: () => session.subject,
+  onProfileErased: async ({ subject, refusedAccount }) => {
+    const erased = { profileId: subject, account: refusedAccount };
+    await session.clearSession({ reason: 'profile_erased', erased });
+    await removeLocalData(erased);
+  },
+  onUnauthorizedExhausted: async ({ subject }) => {
+    await session.clearSession();
+    await stopSchedulers(subject);
+  },
+});
+```
+
+The runtime compares the accounts right before it calls the hook and not again later. If the hook waits for
+something else first, another account can sign in meanwhile and lose its session. Work after `clearSession`
+uses the account from `context`, not the one that is signed in by then.
+
+### A hook for the data of another profile
+
+A request of account A can still be open when A signs out or B signs in. When its answer is
+`profile_erased`, `onProfileErased` doesn't run, because it would end B's session. `onOtherProfileErased`
+runs instead, so the app can delete what A left on the device:
+
+```ts
+onOtherProfileErased: ({ subject, refusedAccount }) =>
+  removeLocalData({ profileId: subject, account: refusedAccount }),
+```
+
+- It must keep the session. The runtime calls it whenever it can't prove that the refusal is about the
+  current profile. After a token renewal it can be the current profile after all, and the next request then
+  runs `onProfileErased`.
+- `subject` is what `sessionSubject` returned for the refused request. Use it as `profileId` only when that is
+  the ID that names the profile's local data. If `sessionSubject` returns a counter or the `sub` of the token,
+  return the confirmed profile ID instead, or keep the profile ID of each request yourself. Otherwise the
+  deletion finds nothing, and nothing fails.
+- It needs a name: `subject`, `refusedAccount` or both. With neither, no hook runs. One answer never runs
+  both hooks.
+- It also runs when the caller aborts the request while the runtime compares the accounts, because an app
+  often aborts the requests of an account that signs out. The caller gets the abort error. `onProfileErased`
+  doesn't run then.
+- Several open requests of A call it once each, so the deletion must be safe to repeat.
+- The caller gets the same error as without the hook, also when the hook fails.
+
+`ErasedProfileReports` and the option `otherErasures` of `useSessionPersistence` in
+`@baukit/data-contracts` connect it to the local data.
 
 This handshake does not make arbitrary mutations safe. Replaying `POST`, `PATCH`, or any write whose outcome may already have committed requires an `Idempotency-Key` the server honors; see [idempotent mutations](#idempotent-mutations) and the [replay-safe mutations protocol](../../../docs/platform/replay-safe-mutations.md). Follow the repository's [integration reliability recipe](../../../docs/platform/integration-reliability.md), [offline replay contract](../../../docs/platform/offline-readiness-contract.md), and [add-endpoint replay/idempotency guidance](../../../agent-skills/skills/baukit-add-endpoint/SKILL.md).
 
@@ -109,9 +180,11 @@ try {
 
 - `ApiError`: a valid Baukit `{ error: { code, message, requestId, details } }` envelope.
 - `HttpError`: an HTTP failure with a missing or malformed envelope, including non-JSON bodies.
-- `NetworkError`: no HTTP response, such as an offline, DNS, fetch, or CORS failure. Aborts set `aborted` to `true`.
+- `NetworkError`: no HTTP response, such as an offline, DNS, fetch, or CORS failure. Aborts set `aborted` to `true`. Also a request whose token could not be renewed, see [unauthorized recovery](#unauthorized-recovery).
 
 The backend `message` is public, safe fallback text. Localized clients should resolve `ApiError.code` plus structured `ApiError.details` through their product catalog and use `ApiError.message` only when that resolution is unavailable. Do not parse the message or use it as a stable localization key.
+
+The sign-in packages throw the `OidcError` of `@baukit/api-runtime/oidc-error`. Import it from `@baukit/auth-web` or `@baukit/auth-native`, which export the same class. `retryable` says that another try can succeed without a new sign-in, so keep the account.
 
 ## Retry semantics
 
@@ -127,6 +200,7 @@ Retries use exponential backoff with full jitter, capped by `maxDelayMs`. The sa
 | Keyed `POST`, `PATCH`                      | No retry                    | May be explicitly opted in through `methods` |
 | Unkeyed `POST`, `PATCH`                    | Never                       | No                                           |
 | 4xx other than 429 with `Retry-After`      | Never                       | No                                           |
+| Token that could not be renewed            | Never                       | No                                           |
 | Abort                                      | Stop immediately            | No                                           |
 
 Defaults are two retries, a 100 ms initial ceiling, and a 2,000 ms maximum ceiling. Use `retry: false` to disable retries. A `POST` or `PATCH` counts as keyed when the request carries the `Idempotency-Key` header (`IDEMPOTENCY_KEY_HEADER`). Every attempt resends the same headers and body, so the server sees one key.
@@ -201,7 +275,7 @@ When it goes from false to true, the cooldown from network failures ends early. 
 
 ## Idempotent mutations
 
-`@baukit/api-runtime/idempotency` keeps one `Idempotency-Key` per account, operation, and body until the outcome is definite or the key expires. The server half is `baukit-http`'s `IdempotencyKeyRule`, and the protocol is [replay-safe mutations](../../../docs/platform/replay-safe-mutations.md).
+`@baukit/api-runtime/idempotency` keeps one `Idempotency-Key` per account, operation, and body until the effect is committed or the key expires. The server half is `baukit-http`'s `IdempotencyKeyRule`, and the protocol is [replay-safe mutations](../../../docs/platform/replay-safe-mutations.md).
 
 ```ts
 import { createApiFetch, IDEMPOTENCY_KEY_HEADER } from '@baukit/api-runtime';
@@ -233,15 +307,22 @@ await sendIdempotentMutation(
 | --------------------------------------------------------------------------------------- | -------------------- | ------- |
 | 2xx                                                                                     | `committed`          | Dropped |
 | Network error, abort, 408, 429, 5xx, 409 `idempotency_key_in_progress`, any other throw | `possibly-committed` | Kept    |
-| Any other 4xx                                                                           | `not-committed`      | Dropped |
+| `idempotency_key_reused`, `idempotency_key_expired`                                     | `key-refused`        | Dropped |
+| Any other 4xx                                                                           | `not-committed`      | Kept    |
 
-A kept key is reused for the same intent until `ttlMs` passes; keep `ttlMs` below the server's replay retention. After that the store mints a new key, so a request never carries a key the server may already have purged. Keys default to `crypto.randomUUID()` and live in memory, so a reload forgets them. Pass `storage`, an `IdempotencyKeyStorage` with `get`, `set`, and `delete` (sync or async), to keep keys in `sessionStorage`, AsyncStorage, or SQLite. Its slot argument is the intent's canonical JSON; store a digest of it when bodies are sensitive.
+A rejection keeps the key, because it says nothing about another send with the same key: a retry can get a 401 while the first send, whose answer was lost, wrote the row. Keeping it costs nothing. A server that stores a receipt only with an effect has none for the rejected send, so the key still runs once.
 
-Calls for the same intent share one key from the first `keyFor` until the intent settles. A double submit therefore sends two requests with one key, and the server replays the first result or answers 409 `idempotency_key_in_progress`, which keeps the key. This holds while storage is still reading and when storage drops writes, as a full `sessionStorage` does. The store does not merge the two requests into one; each caller gets its own response. A lookup that fails does not block the next one.
+A kept key is reused for the same intent until `ttlMs` passes. Keep `ttlMs` plus the slowest request below the time your server remembers a key. After `ttlMs` nobody knows whether the write happened, so the next `keyFor` or `sendIdempotentMutation` rejects once with the code `idempotency_key_expired` and sends nothing. The call after that starts a new write with a new key. `isIdempotencyKeyExpired(error)` recognizes the error, also when a server answers with that code. Load the server's state or ask the user before you send again, and keep the error out of the automatic retries of an outbox.
+
+The error comes also when every send ended with a 4xx, for example when a person sends a rejected form again the next day. The store cannot tell that case apart: `createApiFetch` can repeat a `POST` after a 502, and when the repeat gets a 403, the first try may still have written. After a restart of the app the error can come a second time.
+
+Keys default to `crypto.randomUUID()`. React Native has no global `crypto`, so an app passes `keyFactory: randomUUID` from `expo-crypto`, and without it `keyFor` throws an error that says so. Keys live in memory, so a reload forgets them. Pass `storage`, an `IdempotencyKeyStorage` with `get`, `set`, and `delete` (sync or async), to keep keys in `sessionStorage`, AsyncStorage, or SQLite. Its slot argument is the intent's canonical JSON; store a digest of it when bodies are sensitive.
+
+Calls for the same intent share one key from the first `keyFor` until one of them commits. `settle(intent, key, outcome)` takes the key of the send it reports on, so a late answer never drops the key of a newer intent. A double submit therefore sends two requests with one key, and the server replays the first result or answers 409 `idempotency_key_in_progress`, which keeps the key. This holds while storage is still reading and when storage drops writes, as a full `sessionStorage` does. Stores that share a storage, such as `localStorage` in two tabs, choose the key one after the other under a Web Lock and send the same one. Without Web Locks this holds only inside one JavaScript context, which is the usual case in React Native. After a commit the next intent gets a new key, also while storage is still deleting the old one. The store does not merge the two requests into one; each caller gets its own response. A lookup that fails does not block the next one.
 
 `body` takes any value that JSON carries unchanged, checked against its own type through `JsonCompatible<Body>`. Interfaces without an index signature pass, and so do optional members typed `T | undefined`. A `Date`, a function, or an `unknown` member fails to compile. Members set to `undefined` are left out of the key, as `JSON.stringify` leaves them out of the request.
 
-The Baukit classifier knows `ApiError`, `HttpError`, and `NetworkError`. A product that throws its own API error passes `classifyError` to the store. Return an outcome for the errors the product knows and `undefined` for the rest, which falls through to `classifyMutationError`. `classifyMutationStatus(status, code)` applies the table above, including the in-progress code:
+The Baukit classifier knows `ApiError`, `HttpError`, and `NetworkError`. A product that throws its own API error passes `classifyError` to the store. Return an outcome for the errors the product knows and `undefined` for the rest, which falls through to `classifyMutationError`. `classifyMutationStatus(status, code)` applies the table above, including the codes of the key protocol. A product with its own code for a reused key returns `key-refused` for it, or the store keeps a key that the server will never accept:
 
 ```ts
 const keys = createIdempotencyKeyStore({
@@ -343,6 +424,7 @@ const { consent: state, notice, loading } = consent.getSnapshot();
 - A refusal applies at once. The device keeps it for that account until the API has it.
 - A refusal made before sign-in, or before the API confirmed the account, stays on the device through reload and sign-out. The next confirmed account gets it. A grant made before sign-in is not sent, so the app asks again.
 - After a policy change the app asks again and never resends the old answer.
+- An app that also stores the choice in its own settings calls `choose` for a refusal first and saves after. If the app closes in between, a refusal that waits for the save is lost. A grant can come after the save.
 
 `notice` tells the UI why to say something: `policy_changed`, `global_privacy_control` or `not_saved`.
 `loading` is true until the first read of a signed-in account's choice ends. Show a loading text instead of `state` until then, and a retry that calls `refresh()` for `not_saved`.
@@ -389,18 +471,22 @@ The runtime reads it when a request starts, before each send and after each 401.
   its token is the refused one or names the same `sub`. With opaque tokens both subjects must be set and
   equal. With renewed opaque tokens and an unset subject neither hook runs, because it could sign out
   another account. The caller still gets the 401, and the next request with the current token decides.
+  For `profile_erased`, `onOtherProfileErased` runs instead when the refused request has a name.
 - **Which account was erased.** `onProfileErased` gets the subject the request started with. It runs only
   when that subject was still set when the 401 arrived. The check after the 401 can then renew the token
   or find its refresh rejected, which unsets the subject, and the hook still runs. It doesn't run when the
   subject changed or was unset before the 401 arrived, because another account or a new profile can have
-  been confirmed since then. The next request of the current profile decides.
+  been confirmed since then. `onOtherProfileErased` runs then. Whether the current session ends is up to
+  the next request of the current profile.
   `context.refusedAccount` holds the account of the refused token, unless the token is opaque. Pass both on
   as `erased` of `clearSession()`, and the local data of another profile stays:
-  `{ profileId: subject, account: refusedAccount }`.
+  `{ profileId: subject, account: refusedAccount }`. `ClearSessionOptions` requires `erased` with the reason
+  `profile_erased`. Only the refused request knows who was erased, because another person can be signed in by
+  the time `clearSession()` runs.
 - **The first profile request can miss the erasure.** It starts with an unset subject, so the hook runs
   with `subject: undefined`, and only while `tokenProvider` still answers with the refused token, or with
-  none when the request had none. When the token was renewed during that request, no hook runs. The next
-  request with the new token runs it.
+  none when the request had none. When the token was renewed during that request, `onOtherProfileErased`
+  runs with `refusedAccount` only. The next request with the new token runs `onProfileErased`.
 - **A replay that cannot go out because its new token is missing.** The credentials are exhausted, so
   `onUnauthorizedExhausted` runs under the same rule.
 
@@ -410,7 +496,12 @@ store it.
 
 **This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
 apart. A request of account A that gets a 401 while account B signs in is then sent again with the
-token of B, and a `POST` writes A's body into B's account.
+token of B, and a `POST` writes A's body into B's account. `onUnauthorized` runs there too, so it must not
+end the session without a check of its own. The two hooks that exist to end a session
+[do not compile without the option](#hooks-that-end-the-session).
+
+Code that must not run without the option asks for an `AccountBoundFetch`. `createApiRuntime` and
+`createApiFetch` return it when you pass `sessionSubject`, and a `fetch` without it does not compile there.
 
 `sessionSubject` must change or become unset in the same tick as the token. A value that React state or
 an effect sets later leaves a gap in which the old subject goes with the new token. In that gap a request

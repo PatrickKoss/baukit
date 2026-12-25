@@ -168,6 +168,21 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
         }
         Ok(())
     }
+    /// Charges the bucket of the source and answers alike for an unknown link and a wrong signature,
+    /// so an unsigned caller neither finds links nor uses up the limit of one.
+    async fn refuse_unsigned(&self, source: &str) -> SuiteServiceError {
+        let limited = self
+            .context
+            .limit(
+                &format!("suite:inbound:unknown:{source}"),
+                SUITE_INBOUND_UNKNOWN_LIMIT,
+            )
+            .await;
+        match limited {
+            Ok(()) => SuiteServiceError::SignatureInvalid,
+            Err(error) => error,
+        }
+    }
     async fn authenticate(
         &self,
         id: Uuid,
@@ -182,19 +197,16 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
             return Err(SuiteServiceError::SignatureInvalid);
         }
         let Some(link) = self.context.store.find_link(id).await? else {
-            self.context
-                .limit(
-                    &format!("suite:inbound:unknown:{}", h.source),
-                    SUITE_INBOUND_UNKNOWN_LIMIT,
-                )
-                .await?;
-            return Err(SuiteServiceError::SignatureInvalid);
+            return Err(self.refuse_unsigned(&h.source).await);
         };
+        let verified = self.verify(&link, h, body, now).await;
+        if matches!(verified, Err(SuiteServiceError::SignatureInvalid)) {
+            return Err(self.refuse_unsigned(&h.source).await);
+        }
         self.context
             .limit(&format!("suite:inbound:{id}"), SUITE_INBOUND_LINK_LIMIT)
             .await?;
-        self.verify(&link, h, body, now).await?;
-        Ok(link)
+        verified.map(|()| link)
     }
     /// # Errors
     ///

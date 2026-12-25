@@ -5,9 +5,10 @@ use crate::{
     services::{SuiteDeliveryRunner, SuiteServiceError},
 };
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
+use baukit_runtime::{Panicked, catch_panic};
 use jiff::Timestamp;
 
-use std::sync::Arc;
+use std::{pin::pin, sync::Arc};
 pub struct SuiteJobHandler<D> {
     service: Arc<D>,
 }
@@ -32,76 +33,65 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                 worker_id: cancellation.lease().worker_id.clone(),
                 attempt: cancellation.lease().attempt,
             };
-            let result = async {
-                let action = match job.job_type.as_str() {
-                    SUITE_EVENTS_DELIVER_JOB_TYPE => {
-                        self.service
-                            .deliver(
-                                serde_json::from_value(job.payload.clone()).map_err(|_| {
-                                    JobError::permanent(
-                                        SuiteErrorCode::SuitePayloadInvalid.as_str(),
-                                    )
-                                })?,
-                                Timestamp::now(),
-                                &lease,
-                            )
-                            .await
-                    }
-                    SUITE_LINKS_REVOKE_JOB_TYPE => {
-                        self.service
-                            .revoke(
-                                serde_json::from_value(job.payload.clone()).map_err(|_| {
-                                    JobError::permanent(
-                                        SuiteErrorCode::SuitePayloadInvalid.as_str(),
-                                    )
-                                })?,
-                                Timestamp::now(),
-                            )
-                            .await
-                    }
-                    _ => {
-                        return Err(JobError::permanent(
-                            SuiteErrorCode::SuiteJobTypeUnsupported.as_str(),
-                        ));
-                    }
+            let action = match job.job_type.as_str() {
+                SUITE_EVENTS_DELIVER_JOB_TYPE => {
+                    self.service
+                        .deliver(
+                            serde_json::from_value(job.payload.clone()).map_err(|_| {
+                                JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str())
+                            })?,
+                            Timestamp::now(),
+                            &lease,
+                        )
+                        .await
                 }
-                .map_err(|error| service_job_error(&error))?;
-                match action {
-                    DeliveryAction::Retry { after: Some(delay) } => Err(JobError::retryable_after(
-                        SuiteErrorCode::SuitePeerUnreachable.as_str(),
-                        delay,
-                    )),
-                    DeliveryAction::Retry { after: None } => Err(JobError::retryable(
-                        SuiteErrorCode::SuitePeerUnreachable.as_str(),
-                    )),
-                    DeliveryAction::Deferred { after } => Err(JobError::deferred(
-                        SuiteErrorCode::SuitePeerUnreachable.as_str(),
-                        after,
-                    )),
-                    a if a.permanent_code().is_some() => Err(JobError::permanent(
-                        a.permanent_code()
-                            .unwrap_or(SuiteErrorCode::SuiteRejected.as_str()),
-                    )),
-                    DeliveryAction::Delivered if job.job_type == SUITE_EVENTS_DELIVER_JOB_TYPE => {
-                        cancellation.mark_completed_in_transaction();
-                        Ok(())
-                    }
-                    DeliveryAction::Withheld => {
-                        self.service
-                            .withhold(&lease, Timestamp::now())
-                            .await
-                            .map_err(|error| service_job_error(&error))?;
-                        cancellation.mark_completed_in_transaction();
-                        Ok(())
-                    }
-                    _ => Ok(()),
+                SUITE_LINKS_REVOKE_JOB_TYPE => {
+                    self.service
+                        .revoke(
+                            serde_json::from_value(job.payload.clone()).map_err(|_| {
+                                JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str())
+                            })?,
+                            Timestamp::now(),
+                        )
+                        .await
+                }
+                _ => {
+                    return Err(JobError::permanent(
+                        SuiteErrorCode::SuiteJobTypeUnsupported.as_str(),
+                    ));
                 }
             }
-            .await;
-            if let Err(error) = &result {
-                tracing::warn!(job_id=%job.id, code=%error, "Suite job failed");
+            .map_err(|error| service_job_error(&error))?;
+            match action {
+                DeliveryAction::Retry { after: Some(delay) } => Err(JobError::retryable_after(
+                    SuiteErrorCode::SuitePeerUnreachable.as_str(),
+                    delay,
+                )),
+                DeliveryAction::Retry { after: None } => Err(JobError::retryable(
+                    SuiteErrorCode::SuitePeerUnreachable.as_str(),
+                )),
+                DeliveryAction::Deferred { after } => Err(JobError::deferred(
+                    SuiteErrorCode::SuitePeerUnreachable.as_str(),
+                    after,
+                )),
+                a if a.permanent_code().is_some() => Err(JobError::permanent(
+                    a.permanent_code()
+                        .unwrap_or(SuiteErrorCode::SuiteRejected.as_str()),
+                )),
+                DeliveryAction::Delivered if job.job_type == SUITE_EVENTS_DELIVER_JOB_TYPE => {
+                    cancellation.mark_completed_in_transaction();
+                    Ok(())
+                }
+                DeliveryAction::Withheld => {
+                    self.service
+                        .withhold(&lease, Timestamp::now())
+                        .await
+                        .map_err(|error| service_job_error(&error))?;
+                    cancellation.mark_completed_in_transaction();
+                    Ok(())
+                }
+                _ => Ok(()),
             }
-            result
         })
     }
 }
@@ -122,7 +112,7 @@ fn service_job_error(error: &SuiteServiceError) -> JobError {
 }
 
 /// Runs cleanup on UTC hour boundaries until the shutdown channel closes or becomes true.
-/// Storage failures are logged and counted, then retried at the next boundary.
+/// Storage failures and panics are logged and counted, then retried at the next boundary.
 ///
 /// # Errors
 ///
@@ -161,10 +151,12 @@ async fn run_hourly_cleanup_with_clock<D: SuiteDeliveryRunner>(
         tokio::select! {
             () = shutdown_requested(&mut shutdown) => { return Ok(()); }
             () = tokio::time::sleep(wait) => {
-                if let Err(error) = service.cleanup(now()).await {
-                    tracing::warn!(code = error.code(), error = %error, "Suite cleanup failed; retrying next hour");
-                    metrics::counter!("suite_cleanup_failures_total").increment(1);
+                match catch_panic(pin!(service.cleanup(now()))).await {
+                    Ok(Ok(_)) => continue,
+                    Ok(Err(error)) => tracing::warn!(code = error.code(), error = %error, "Suite cleanup failed; retrying next hour"),
+                    Err(Panicked) => tracing::error!("Suite cleanup panicked; retrying next hour"),
                 }
+                metrics::counter!("suite_cleanup_failures_total").increment(1);
             }
         }
     }
@@ -260,14 +252,15 @@ mod tests {
             &self,
             _: jiff::Timestamp,
         ) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
-            if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                return Err(SuiteStoreError::Storage("cleanup database unavailable".into()).into());
+            match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Err(SuiteStoreError::Storage("cleanup database unavailable".into()).into()),
+                1 => panic!("cleanup panics"),
+                _ => Ok(SuiteCleanupOutcome::default()),
             }
-            Ok(SuiteCleanupOutcome::default())
         }
     }
     #[tokio::test(start_paused = true)]
-    async fn cleanup_survives_storage_failure_and_retries_at_the_next_boundary() {
+    async fn cleanup_survives_a_storage_failure_and_a_panic_and_retries_at_the_next_boundary() {
         let failures = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let recorder = CleanupMetrics(Arc::clone(&failures));
         let _guard = metrics::set_default_local_recorder(&recorder);
@@ -295,9 +288,12 @@ mod tests {
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
         assert_eq!(service.0.load(std::sync::atomic::Ordering::SeqCst), 2);
+        tokio::time::advance(std::time::Duration::from_secs(3600)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(service.0.load(std::sync::atomic::Ordering::SeqCst), 3);
         sender.send(true).expect("shutdown");
         task.await.expect("task").expect("shutdown after failures");
-        assert_eq!(failures.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(failures.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
     #[tokio::test(start_paused = true)]
     async fn cleanup_stops_on_shutdown_or_channel_close_without_accessing_storage() {

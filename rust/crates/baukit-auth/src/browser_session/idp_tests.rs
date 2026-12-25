@@ -16,6 +16,7 @@ use axum::{
     routing::{get, post},
 };
 use baukit_egress::{AddressPolicy, EgressError};
+use baukit_telemetry::testing::TraceCapture;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
@@ -434,12 +435,26 @@ async fn revocation_outside_the_issuer_keeps_its_own_address() -> Result<(), Tes
     );
     let idp = serve_revoking_idp(&other_host).await?;
     let config = config(Some(&idp.origin))?.with_egress_policy(AddressPolicy::AllowLoopback);
+    let capture = TraceCapture::install();
     let client = OidcTokenClient::discover(&config).await?;
 
     client.revoke("refresh-token").await?;
 
     assert_eq!(elsewhere.revoked(), ["refresh-token"]);
     assert!(idp.revoked().is_empty());
+    let addresses: Vec<String> = capture
+        .finished_spans()
+        .iter()
+        .filter(|span| span.name == "egress.request")
+        .flat_map(|span| &span.attributes)
+        .filter(|attribute| attribute.key.as_str() == "server.address")
+        .map(|attribute| attribute.value.to_string())
+        .collect();
+    assert!(
+        addresses.iter().all(|address| address == "127.0.0.1"),
+        "{addresses:?}"
+    );
+    assert_eq!(addresses.len(), 2);
     Ok(())
 }
 

@@ -34,8 +34,10 @@ and `Requests = "guarded"` (product writes run `guard_subject` in their own tran
   covers the refusal.
 - A write that begins outside `with_write_fence` or on another task. It takes no lock and checks no fence, as in
   the design before F-42.
-- An attempt that gives its claim back: a deferral, or a retryable failure while the worker shuts down. The job
-  is pending again with the attempts it had before the claim. `max_deferrals` bounds the deferrals.
+- An attempt that gives its claim back: one of the first `max_deferrals` deferrals, or a retryable failure while
+  the worker shuts down. The job is pending again with the attempts it had before the claim. A deferral past
+  `max_deferrals` keeps its attempt. It is `WorkerDelete` with a retryable answer, so the last attempt fails the
+  job and the operation, and an operator can requeue them. `tests/deferred_past_cap.rs` covers it.
 - Purging the failed identity job. The operation stays `failed` and there is nothing left to requeue.
 - Clock skew. The model compares `auth_time` and `erased_at` on one clock. In production the first comes from the
   IdP and the second from the api process. An IdP clock that runs ahead can date a login from just before the
@@ -211,8 +213,8 @@ Not emitted, by design:
 - `OperatorCancel`, for the same reason. A production trace is rejected at the next line of a job that was cancelled
   while it was pending.
 - `Tick`, and the `authAt`, `rows`, `deleted` and `account` state, which the code cannot see.
-- A deferred worker attempt (`Unavailable`), which consumes no attempt and is no model step. Its `Claim` is
-  dropped with it.
+- A deferred worker attempt (`Unavailable`). Its `Claim` is dropped with it. Up to `max_deferrals` it consumes no
+  attempt and is no model step.
 
 Known gaps, in which the spec may reject the trace of a correct run:
 
@@ -221,7 +223,8 @@ Known gaps, in which the spec may reject the trace of a correct run:
 - A worker that is shutting down gives a retryable attempt back after the handler logged `WorkerDelete`. The next
   `Claim` then has the same attempt number.
 - A worker whose completion transaction fails logs neither its `Claim` nor its `WorkerDelete`, so the next `Claim`
-  skips an attempt number. A lost lease does the same.
+  skips an attempt number. A lost lease does the same, and so does a deferral past `max_deferrals`, which uses an
+  attempt.
 - An inline attempt that ends right as its reservation runs out can find the job claimed. It then logs `Inline`
   before the worker's `Claim`, which logs only with its answer.
 - `Login` is logged after the session commits. An erase that fences the login in between has its `EraseCommit` line first.
@@ -242,4 +245,4 @@ the old code: F-40 as a deleter that accepts any 404, rejected at its `Inline(40
 ## Paired tests
 
 P-14 (erasure service state machine on Postgres, concurrent product writes through the template helper),
-K-22 (`fence_rejects`, `replay_outcome`), K-23 (`deletion_status_outcome`), fuzz Z-12.
+K-22 (`fence_rejects`), K-23 (`deletion_status_outcome`), fuzz Z-12.

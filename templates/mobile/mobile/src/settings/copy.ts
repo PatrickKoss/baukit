@@ -10,8 +10,26 @@ export const englishSettings = {
   signedInAs: 'Signed in as {{subject}}',
   signingOut: 'Signing out…',
   finishingSignIn: 'Finishing sign-in…',
+  openingRegistration: 'Opening registration…',
   signInStopped: 'Sign-in did not finish. Sign in again.',
+  sessionUnavailable:
+    'The server cannot be reached. You stay signed in, and the app keeps trying by itself.',
   signOutFailed: 'Could not sign out. Try again.',
+  createAccount: 'Create account',
+  signInRefusal: {
+    already_signed_in: {
+      register:
+        'This browser is already signed in. Continue with that account, or sign out to create a new one.',
+      login:
+        'This browser is already signed in. Continue with that account, or sign out to use another one.',
+    },
+    access_denied: 'You declined access, so you are not signed in. Sign in again to continue.',
+    other: 'The sign-in service stopped with an error. Sign in again, or sign out and start over.',
+    continue: 'Continue',
+    signInAgain: 'Sign in again',
+    signOutFirst: { register: 'Sign out and create account', login: 'Sign out and start over' },
+    signOutFailed: 'Signing out did not work. Try again.',
+  },
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -40,8 +58,28 @@ export const germanSettings = {
   signedInAs: 'Angemeldet als {{subject}}',
   signingOut: 'Du wirst abgemeldet…',
   finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  openingRegistration: 'Registrierung wird geöffnet…',
   signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
+  sessionUnavailable:
+    'Der Server ist nicht erreichbar. Du bleibst angemeldet, und die App versucht es von selbst weiter.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
+  createAccount: 'Konto erstellen',
+  signInRefusal: {
+    already_signed_in: {
+      register:
+        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein neues zu erstellen.',
+      login:
+        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein anderes zu verwenden.',
+    },
+    access_denied:
+      'Du hast den Zugriff abgelehnt, deshalb bist du nicht angemeldet. Melde dich erneut an, um fortzufahren.',
+    other:
+      'Der Anmeldedienst hat mit einem Fehler abgebrochen. Melde dich erneut an oder melde dich ab und beginne neu.',
+    continue: 'Fortfahren',
+    signInAgain: 'Erneut anmelden',
+    signOutFirst: { register: 'Abmelden und Konto erstellen', login: 'Abmelden und neu beginnen' },
+    signOutFailed: 'Die Abmeldung hat nicht geklappt. Versuche es erneut.',
+  },
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',

@@ -149,7 +149,9 @@ def step_seconds(step: dict) -> str:
     if step.get("cached"):
         return "cached"
     seconds = step.get("seconds")
-    return MISSING if seconds is None else str(seconds)
+    if seconds is None:
+        return MISSING
+    return f"{seconds}, not tested" if step.get("status") == "not tested" else str(seconds)
 
 
 def slowest_steps(runs: list[Run], limit: int = SLOWEST_STEPS) -> list[str]:

@@ -14,10 +14,13 @@ The development database uses PostgreSQL 18.7 Alpine. Its named volume mounts
 switching PostgreSQL major versions. New clusters keep data checksums enabled
 and use SCRAM password encryption.
 
-The API and `make migrate` connect as `app`, which owns the database and is not
-a superuser, like the owner of a CNPG cluster. `postgres/initdb/10-owner.sql`
-creates it when the volume is new; on a volume from an older template, run
-`docker compose down -v` once. Migrations follow the rules in
+`make migrate` connects as `app`, which owns the database and is not a
+superuser, like the owner of a CNPG cluster. Every other process connects as
+`{{ context.app_crate }}_app`, which reads and writes rows and cannot change a table.
+`postgres/initdb/10-owner.sql` creates `app` when the volume is new; on a volume
+without it, run `docker compose down -v` once. `make db-up` creates
+`{{ context.app_crate }}_app` when it is missing, also on an old volume. `make migrate`
+reads its URL from `MIGRATE_DATABASE_URL`. Migrations follow the rules in
 `deploy/gitops/README.md` under "Migrations and roles".
 
 ## Run locally
@@ -25,7 +28,7 @@ creates it when the volume is new; on a volume from an older template, run
 The unauthenticated API uses the in-memory repository when `{{ context.app_env }}__DATABASE__URL` is absent. To use PostgreSQL, configure the standard database section and run migrations explicitly:
 
 ```sh
-export {{ context.app_env }}__DATABASE__URL=postgres://app:app@localhost{% if context.port_offset > 0 %}:{{ context.postgres_host_port }}{% endif %}/{{ context.app_crate }}
+export {{ context.app_env }}__DATABASE__URL=postgres://{{ context.app_crate }}_app:app@localhost{% if context.port_offset > 0 %}:{{ context.postgres_host_port }}{% endif %}/{{ context.app_crate }}
 make migrate
 make run
 ```
@@ -53,9 +56,18 @@ Every generated API route requires a bearer token. `GET /me` also maps the token
 
 `make dev` starts Keycloak and Redis, validates the declared development policy, and reconciles the retained Keycloak volume. Run `make db-up` separately when the API needs PostgreSQL. The API's rate limiter connects to Redis at startup in every environment and exits with `RateLimitStoreError` when it cannot, so run `make dev` before `make run`. Compose publishes Redis on `127.0.0.1:{{ context.redis_host_port }}`{% if context.port_offset > 0 %} and `make run` passes that address as `{{ context.app_env }}__RATE_LIMIT__REDIS_URL`{% else %}, which matches the `{{ context.app_env }}__RATE_LIMIT__REDIS_URL` default of `redis://127.0.0.1/`{% endif %}. Deployments set that variable to their own Redis. Sign in as `test` / `development-password`; the imported realm contains the confidential backend client{% if context.web %}, a PKCE-only web client{% endif %}{% if context.mobile %}, and a PKCE-only mobile client{% endif %}. The checked-in credentials are development-only. Existing generated realms used the shorter `password` credential. The reconciler leaves that existing password unchanged unless you request a reset.
 
-The development realm selects the unbranded `baukit-accessible` login theme. Compose mounts `keycloak/themes` read-only at `/opt/keycloak/themes`. The theme inherits `keycloak.v2` and adds two scripts. It does not copy Keycloak FreeMarker templates. The first script adds required-field semantics, linked live errors, and deliberate error focus to the inherited login and registration forms. A second script reads the app's appearance from the OAuth `state`. When the state looks like `ap1.<d|l|s>[.<PRIMARY>.<SECONDARY>].<nonce>`, the page keeps the requested light or dark mode even if the operating system prefers the other one, and it sets `--baukit-auth-primary`, `--baukit-auth-secondary`, and `--baukit-auth-on-primary` on the root element. The base theme does not paint with those colors, but a product child's CSS can. `@baukit/auth-native` and `@baukit/auth-web` build that state with `appearanceStateDecoration`. Any other state leaves the page on its defaults. Registration remains disabled by default. Set `registrationAllowed` to `true` in `keycloak/realm.json` when the product needs self-registration, then run `make dev` to reconcile the retained realm.
+The development realm selects the unbranded `baukit-accessible` login theme. Compose mounts `keycloak/themes` read-only at `/opt/keycloak/themes`. The theme inherits `keycloak.v2` and adds two scripts. It does not copy Keycloak FreeMarker templates. The first script adds required-field semantics, linked live errors, and deliberate error focus to the inherited login and registration forms. It moves the focus to an error from the server only while nobody has moved it or typed. Its own messages use the PatternFly classes of Keycloak's errors, so they get the same color. `kcMarginTopClass` in `theme.properties` keeps a gap above "Try another way" and "Sign in with Passkey" on phones, where Keycloak has none. A second script reads the app's appearance from the OAuth `state`. When the state looks like `ap1.<d|l|s>[.<PRIMARY>.<SECONDARY>].<nonce>`, the page keeps the requested light or dark mode even if the operating system prefers the other one, and it sets `--baukit-auth-primary`, `--baukit-auth-secondary`, and `--baukit-auth-on-primary` on the root element. The base theme does not paint with those colors, but a product child's CSS can. `@baukit/auth-native` and `@baukit/auth-web` build that state with `appearanceStateDecoration`. Any other state leaves the page on its defaults. {% if context.open_registration %}Registration is open, because `baukit.toml` sets `open_registration = true` under `[auth]`. To close it, delete that line, set `registrationAllowed` to `false` in `keycloak/realm.json` and `SIGN_IN.openRegistration` to `false` in the `product.ts` of each app, then run `make dev` to reconcile the retained realm.{% else %}Registration remains disabled by default. When the product needs self-registration, set `open_registration = true` under `[auth]` in `baukit.toml`, `registrationAllowed` to `true` in `keycloak/realm.json` and `SIGN_IN.openRegistration` to `true` in the `product.ts` of each app, then run `make dev` to reconcile the retained realm.{% endif %}
 
 Products can select `baukit-accessible` directly or add a product theme under `keycloak/themes/PRODUCT/login` with `parent=baukit-accessible`. Put product CSS in `resources/css`, translated message overrides in `messages`, and list the CSS in the child `theme.properties`. A child that adds its own `scripts` property must also list `js/accessibility.js` and `js/theme-preferences.js`, which Keycloak resolves through the parent. The generated `baukit-accessible-test` child is a neutral fixture that proves CSS, message, script, and parent lookup. Do not use that fixture as a product theme.
+
+Four rules for the CSS of a product theme:
+
+- Leave at least 7 px between a field and the message below it (`.pf-v5-c-form__helper-text`). Keycloak leaves 4 px, and a ring of 3 px with an `outline-offset` of 3 px then cuts through the text.
+- If your theme draws its own focus ring outside the fields, for example with an `outline-offset` of 3 px on `.pf-v5-c-form-control:focus-within`, also add `.pf-v5-c-form-control:focus-within { z-index: 1; }`. The "Show" button beside a password field is positioned and comes later, so it otherwise covers the right edge of the ring.
+- Give a button with a `min-height` also `display: flex`, `align-items: center` and `justify-content: center`. "Try another way" is a link with the classes of a button, and its text otherwise stays at the top.
+- To change the gap above "Try another way", set `kcMarginTopClass` in the child `theme.properties`. The PatternFly class sets it with `!important`.
+
+An open registration form stays open when the person signs in in another tab. Keycloak's `authChecker.js` would leave the form, and the request that follows deletes the session cookies, so the other tab could not sign in. `accessibility.js` stops that check on the registration page. A theme that copies this one needs the script too.
 
 The appearance hint in detail: the nonce in `ap1.<d|l|s>[.<PRIMARY>.<SECONDARY>].<nonce>` is at least 64 lowercase hex characters, and the colors are six-digit hex values. `js/theme-preferences.js` reads `state` from the authorization URL, or `st` from the base64url `client_data` parameter that Keycloak adds after a form post. For `d` or `l` it sets `data-baukit-theme` on the root element and pins the `pf-v5-theme-dark` class. `keycloak.v2` toggles that class from `prefers-color-scheme` in its own module script, so the script watches the class list and restores the requested mode. For `s` it leaves Keycloak's handling alone. `--baukit-auth-on-primary` is black or white, whichever contrasts more with the primary color. The contrast is at least 4.5:1 on every color. The hint carries no user data. The provider and its access logs see the whole state, so do not add anything else to it.
 

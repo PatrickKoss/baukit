@@ -42,8 +42,8 @@ The generated manifest keeps `capabilities.pwa = false`. To add a PWA, first add
 `public/baukit-pwa-worker.js`. It does not generate `sw.js`, registration code, a manifest, icons,
 routes, cache names, offline copy, or identity partition keys.
 
-Load the copied artifact with `importScripts('/baukit-pwa-worker.js')` in a product-owned `sw.js`, and register `globalThis.BaukitPwa.createFetchListener({...})` as its `fetch` listener. The listener answers GET requests and leaves every other method to the browser, so a CSP report keeps its content type. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
-The worker must never cache `/runtime-config.json`, so add `'/runtime-config.json'` to the `neverCachedPathPrefixes` cache strategy option.
+Load the copied artifact with `importScripts('/baukit-pwa-worker.js')` in a product-owned `sw.js`, and register `globalThis.BaukitPwa.createFetchListener({...})` as its `fetch` listener. The listener answers navigations, static files and the paths you list, and leaves every other request to the browser, so a CSP report keeps its content type. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
+To start offline, the app needs `/runtime-config.json`. nginx serves it with `no-store`, so name it with `storedPaths: ['/runtime-config.json']`. The worker then asks the network first and stores the last answer. It stores no other answer with `no-store` or `private`, and no page under its own address, because the address can hold a sign-in or invitation code. Set `navigationFallback` and `navigationTimeoutFallback` to the start page, which then opens without network and on a slow one, and store that page in the `install` handler.
 Run `pnpm build:sw:check` in CI to reject a missing or stale copy. When PWA support remains disabled,
 the check verifies that no copied artifact is present.
 
@@ -70,6 +70,8 @@ docker build -f web/Dockerfile .
 ```
 
 The image is the same in every environment. nginx serves `dist/` as uid 101 on port 8080 with a read-only root; only `/tmp` and `/var/cache/nginx` need to be writable. `nginx/30-baukit-runtime.sh` runs before nginx starts. It checks every value listed in `nginx/runtime-values.conf`, then writes `/runtime-config.json` and the CSP header. A missing required value or one that is not a plain absolute URL stops the start with the variable's name in the log. Values must use https unless `BAUKIT_WEB_ALLOW_HTTP=true`.
+
+An address can hold a code, so the access log has the whole path only for files of the image, missing files below `/assets/` and pages with one segment such as `/settings`. A request for `/invite/CODE?token=x` is `GET /invite/*`, with its time and status. A segment counts as a name when it has only lowercase letters, `.`, `_` and `-`, otherwise the line says `/*`. Do not put a code directly below `/`. The error log starts with the level `emerg`, because nginx adds the whole address and the `Referer` to each line about a request. If a location in `nginx/product.d/` sends requests to another server and you need the reason of a failure, set `error_log /dev/stderr error;` in that location, but only when its addresses hold no code.
 
 | Variable                        | Required                                         | JSON key           |
 | ------------------------------- | ------------------------------------------------ | ------------------ |
@@ -123,7 +125,9 @@ overrides it. These ports do not follow `port_offset`. Re-render the affected
 files after changing the manifest, then run `baukit doctor`.
 {% endif %}## Browser quality gate
 
-`pnpm test:e2e` builds the app with `--mode e2e`, serves it with `vite preview`, and runs the `qa-*` Playwright specs against Chromium and WebKit at desktop and mobile viewports. The specs stub every API path themselves, so the gate needs no backend, database, or identity provider.
+`pnpm test:e2e` builds the app with `--mode e2e`, serves it with `scripts/serve-dist.mjs`, and runs the `qa-*` Playwright specs against Chromium and WebKit at desktop and mobile viewports. The specs stub every API path themselves, so the gate needs no backend, database, or identity provider.
+
+`scripts/serve-dist.mjs` sends the cache headers of the image. If you serve the build with another test server, send `Cache-Control: public, max-age=31536000, immutable` for `/assets/`. `vite preview` does not. Without it WebKit asks for every script again each time a page is reopened, which can take seconds on a loaded host.
 
 `e2e/qa.config.ts` is the only file a product edits. It lists routes, overlays, submit targets, deep links that must land in a route state, protected routes, geometry selectors, authentication state, and API stubs. Cases can add their own stubs, mark an authenticated load, use a regular expression for a heading, select a control role, override the screen selector, or opt out of the scroll check. Each spec reads that file. Add product routes and selectors there instead of editing a spec.
 
@@ -133,8 +137,8 @@ When updating QA files generated before this template version, replace `field` a
 
 | Spec                 | What it proves                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, on any route, overlay, or route state                                              |
-| `qa-smoke`           | Every static page opens without an axe violation, an uncaught exception or a console error                                           |
+| `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, and no text of unknown contrast, on any screen, in dark and in light               |
+| `qa-smoke`           | Every static page opens without an axe violation in dark or light, an uncaught exception or a console error                          |
 | `qa-keyboard`        | Modal focus entry, Tab containment, Escape, focus restoration, no tab stop on inert or hidden content, a distinct visible focus ring |
 | `qa-overlay-dismiss` | Every overlay closes without committing, by Escape, by its dismiss control, and by an outside click when one is configured           |
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |
@@ -156,9 +160,9 @@ Install the browsers once with `pnpm exec playwright install --with-deps chromiu
 
 ## Random exploration
 
-`make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. Add your own properties to that file. Baukit owns the other files in `e2e/explore`.
+`make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. A dialog that stays open on Escape because it needs an answer goes into `dialogsThatStayOpen` of `e2e/qa.config.ts`, with a reason. It has to show a button that works, and a test of the app has to name it. Add your own properties to `e2e/explore/spec.ts`. Baukit owns the other files in `e2e/explore`.
 
-A violation prints the actions before it, the property and the command that opens the trace with a screenshot per action. The reproduce command that Bombadil prints can diverge from the first run, and its exit 0 does not mean that the violation is fixed. Fix the finding together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week, and the quality gate does not. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
+A violation prints the actions before it, the property and the command that opens the trace with a screenshot per action. The reproduce command that Bombadil prints can diverge from the first run, and its exit 0 does not mean that the violation is fixed. Fix the finding together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week. The quality gate only checks that Bombadil can load the spec. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
 
 ## Screenshots
 

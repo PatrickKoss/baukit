@@ -28,12 +28,16 @@ injection. baukit ships the same rules to every product.
 | `rust-rc-refcell` | error | `Rc<RefCell<_>>` outside tests |
 | `rust-box-leak` | error | `Box::leak` outside tests |
 | `rust-clone-call` | error | `Clone::clone(x)` outside tests |
-| `rust-ambient-time-rng` | error | `SystemTime::now`, std `Instant::now`, `Utc::now`, `Timestamp::now`, `thread_rng` and `rand::rng` outside adapter crates and modules (`adapters/`, the `-api`, `-bin`, `-postgres`, `-worker` and `-mcp` crates, `baukit-core/src/clock.rs`, the crates listed under `[patterns] adapter-crates` in `baukit-check.toml`) and tests. It scans only `backend/crates/`, `rust/crates/` and `cli/src/`, so fakes and test servers elsewhere are out of scope. std `Instant::now` stays flagged for metric durations too, because a simulation cannot replay a timeout or TTL measured with it; `tokio::time::Instant` is allowed because it follows paused test time |
+| `rust-ambient-time-rng` | error | `SystemTime::now`, std `Instant::now`, `Utc::now`, `Timestamp::now`, `thread_rng` and `rand::rng` outside adapter crates and modules (`adapters/`, the `-api`, `-bin`, `-postgres`, `-worker` and `-mcp` crates, `baukit-core/src/clock.rs`, the crates listed under `[patterns.adapter-crates]` in `baukit-check.toml`) and tests. It scans only `backend/crates/`, `rust/crates/` and `cli/src/`, so fakes and test servers elsewhere are out of scope. std `Instant::now` stays flagged for metric durations too, because a simulation cannot replay a timeout or TTL measured with it; `tokio::time::Instant` is allowed because it follows paused test time |
 | `ts-double-cast` | error | `as unknown as T` outside tests |
 | `ts-token-web-storage` | error | token-like keys or values in `localStorage`/`sessionStorage`, token puts into IndexedDB |
 | `ts-dangerous-html` | error | `dangerouslySetInnerHTML`, `innerHTML =`/`outerHTML =` with non-constant values |
 
 Each rule's `message` says what to do instead and its `note` says why.
+
+`baukit check protocols` runs two more, `proto-ts-weblock` for `locks.request(...)` and
+`proto-ts-broadcast` for `new BroadcastChannel(...)`. They pass once `models/protocols.toml` lists the
+function; see [Protocols](../docs/guide/cli.md#protocols).
 
 The Rust rules follow a name through its import. They find `use tonic::{transport::{Channel}}`,
 `use reqwest::Client as Http` with `Http::new()`, and `use axum as web` with `web::serve(..)`. The
@@ -64,7 +68,8 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 | `baukit/no-hidden-parameter-tab` | a `Tabs.Screen` with a parameter in its name and `href: null`, in mobile apps only |
 | `baukit/no-hook-result-prop` | a prop typed `ReturnType<typeof useX>` |
 | `baukit/no-local-type-guard` | a local copy of `isRecord` |
-| `baukit/no-missing-hermes-api` | a call to an API that Hermes lacks, such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`, without a test for it, in mobile apps only |
+| `baukit/no-missing-device-crypto` | the global `crypto` without a test for it, and `v4`, `v7` and other random functions of `uuid`, in mobile apps and in `deviceFiles` of a library |
+| `baukit/no-missing-hermes-api` | a call to an API that Hermes lacks, such as `signal.throwIfAborted()`, `toSorted()` or `new Intl.PluralRules()`, without a test for it, in mobile apps and in `deviceFiles` of a library |
 | `baukit/no-number-fallback` | `Number(x) \|\| y`, which replaces a 0 |
 | `baukit/no-partial-fake` | `as unknown as T` in tests |
 | `baukit/no-react-mock` | a test that mocks `react` |
@@ -102,7 +107,7 @@ The Rust rules skip tests the same way: `tests/`, `benches/`, `examples/`, `test
 | Rule | ID | Flags |
 |---|---|---|
 | `ob-log-format` | OB-L1 | a `{...}` placeholder in the message of `trace!`, `debug!`, `info!`, `warn!`, `error!` or `event!` (`info!("user {id}")`, `info!("user {}", id)`); field values and `target:` are not messages, and `{{` is a literal brace |
-| `ob-adapter-span` | OB-L2 | an `async fn`, or a `fn` returning `impl Future`, in an `impl Trait for Type` in an adapter path, without `#[tracing::instrument(skip_all, err(level = "warn"))]` (`skip_all` alone when the return type has no `Result`; the level may be `"warn"`, `"WARN"` or `Level::WARN`). Bare `err` and `err(level = "error")` fail, because the HTTP boundary already logs the one ERROR line per failed request; axum `FromRequestParts` and `FromRequest` impls are exempt because they run inside the request span |
+| `ob-adapter-span` | OB-L2 | an `async fn`, or a `fn` returning `impl Future`, in an `impl Trait for Type` in an adapter path, without `#[tracing::instrument(skip_all, err(level = "warn"))]` (`skip_all` alone when the return type has no `Result`; the level may be `"warn"`, `"WARN"` or `Level::WARN`). Bare `err` and `err(level = "error")` fail, because the HTTP boundary already logs the one ERROR line per failed request; axum `FromRequestParts` and `FromRequest` impls are exempt because they run inside the request span. A method that can refuse a request by a product rule carries `skip_all` alone when its whole body is one `log_failure(..)` call from `baukit_trace`, which logs a refusal at INFO and a fault at WARN; `err(level = "info")` fails |
 | `ob-service-span` | OB-L3 | the same for a `pub` method of an inherent impl and every method of a trait impl in a service path; the attribute may not set `name =`, so the span carries the method name |
 | `ob-spawn-span` | OB-L4 | `tokio::spawn`, `tokio::task::spawn`, `task::spawn`, `spawn` imported from tokio, and `x.spawn(f)` / `x.spawn_local(f)` (`JoinSet`, `Handle`) whose argument does not end in `.instrument(..)` or `.in_current_span()`; closures (`std::thread`) are not futures and pass |
 | `ob-loop-heartbeat` | OB-L5 | the outermost `loop` or `while` that calls `sleep`, `sleep_until` or `.tick()` and neither awaits an event source, ends with a result nor checks a deadline, outside `baukit-*`, `*-load`, `load`, `xtask`, `tools`, `test-support`, `*-cli`, `fake-*`, `*-fake` and `fakes` directories; run the work as a `baukit-jobs` recurring job or through `baukit_runtime::supervised_loop` |
@@ -271,16 +276,18 @@ Lines marked `note:` never fail the run.
 | `agent-docs` | `CLAUDE.md` holds exactly one managed block equal to `lint/agent-rules.md`, and `AGENTS.md` is a symlink to `CLAUDE.md`. Every skill that `CLAUDE.md` names exists in `.claude/skills` and `.agents/skills`, and no link in it and no symlink in the agent folders leaves the repository. |
 | `observability` | Dashboards, alerts and recording rules from `[observability]` in `baukit-check.toml`. See below. Without that table it prints a note and passes. |
 | `template-files` | Every file in `.baukit/template-files.toml` still has the SHA-256 that `baukit new` recorded. `--update` rewrites the hashes after a deliberate upgrade, drops rows whose file is gone, and adds a row for each file the current template owns for this product (rendered from `baukit.toml`) that the product holds with identical content. A template-owned file with different content is not added and is printed as `template-owned but diverged, not tracked`. Without the manifest it prints a note and passes. |
-| `proofs` | A proof breaks the [header grammar](../docs/verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
+| `proofs` | A proof breaks the [header grammar](../docs/verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, a TLA+ model has no header or an `Omits:` line without a reason or a real function, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
 | `fuzz-lockfile` | In a product whose `baukit.toml` sets `[quality] profile = "strict"` and that has `backend/fuzz/Cargo.toml`, git must not track `backend/fuzz/Cargo.lock`. The gate's fuzz step copies `backend/Cargo.lock` over it, so a committed copy drifts from the backend pins. Other repositories pass. |
-| `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. |
+| `login-theme` | Every text of a Keycloak login theme that builds on `keycloak.v2` has a contrast of 4.5:1 or more in light and in dark. A color that the check cannot work out fails. The [CLI guide](../docs/guide/cli.md#login-theme) lists the texts. |
+| `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. Fails on a `.rs` file under a crate's `tests/`, or under the `tests/` directory a `[[test]]` path points into, that Cargo never compiles: it is no target, and no `mod`, `#[path]` or `include!` in compiled code of the repository names it. A `mod` behind any `#[cfg]` counts. A file directly under `tests/` needs the `mod` line only when Cargo does not discover it, as with `autotests = false`; a file further down always needs it. The check skips a crate inside `tests/`, and a folder without compiled files that the code names as a path, such as `compile_fail("tests/ui/*.rs")`, `include_str!("samples/a.rs")` or `.join("fixtures")`. Fails in the same way on a `.rs` file under a crate's `src/` that no target reaches. There it accepts a file that `include_str!` or `include_bytes!` names, and one that a string in the build script names, such as `"src/schema.rs"`, or `"src/queries"` for a folder without compiled files. A generated file needs a `mod` or an `include!` like any other. |
 | `security` | In non-test Rust code, every `axum::serve(` call passes `into_make_service_with_connect_info`, so the IP rate limiter sees the client address. In a crate whose directory ends in `-bin`, every `.merge(x)` wraps `x` in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`, or calls a function of the same file whose tail expression is one of those calls. The Rust checks skip `tests.rs`, `*_tests.rs`, files under `tests`, `benches`, `examples`, `e2e` and `baukit-test` directories or a directory ending in `-test-support`, and everything after the first `#[cfg(test)]`. In YAML, `opsService.type` must be `ClusterIP`. In YAML and TOML, a CORS origin is a string under a key that, lowercased with non-alphanumerics dropped, contains `allowedorigin`, `corsorigin` or `apiorigin`. A bare `origin` key is not one. YAML files with a top-level `openapi`, `swagger` or `$schema` key are not checked for origins. A value can hold a JSON array or a comma-separated list, and the rule judges each element. `${VAR:-default}` resolves to its default. A value that is only `${VAR}` or `${VAR:?message}` is skipped, and inside a longer value such a reference resolves to nothing. An origin must not be `null` anywhere. It must start with `https://` unless the file path contains `local`. `http://` on `localhost`, `127.0.0.1` or `[::1]`, with or without a port, also passes in `compose*` and `docker-compose*` YAML files, under `.github/workflows/` and under an `e2e` directory. The rule also checks [manifests, image builds and access probes](../docs/guide/security.md#secrets-tokens-and-database-urls-in-manifests). |
 
 `target/`, `node_modules/`, `vendor/`, `.generated-fixture/` and `.git/` are never scanned.
 
 ## `baukit-check.toml`
 
-Optional, at the checked root. Limits may only go down; a higher value is a config error.
+Optional, at the checked root. Limits may only go down; a higher file size limit is a config error.
+[Settings of `baukit check`](../docs/guide/check-settings.md) lists every key with its default.
 
 ```toml
 [file_size]
@@ -312,9 +319,10 @@ sibling-values = ["suite"]
 # policy there and prints a note for each.
 non-tenant-namespaces = ["devices"]
 
-# The longest product doc `baukit check docs` accepts, in lines.
+# The longest product doc `baukit check docs` accepts, in lines. Above 400 it needs the reason.
 [docs]
 max-lines = 600
+max-lines-reason = "The API reference is one long page."
 
 # Accepted `baukit check docs` findings. Each one needs a reason.
 [[docs.waivers]]
@@ -439,6 +447,9 @@ On top of that it checks what the product linters checked:
   alert, or delete the metric; there is no exemption list;
 - a metric name is a string literal or a string constant defined in `sources`. Any other name is a
   finding, because the rule cannot tell which metric it is;
+- a dashboard, a rule and a `metrics` list use an emitted product histogram as a histogram only when a
+  `.histogram_buckets(name, ..)` call in `sources` gives it buckets. Without one Prometheus gets a
+  summary, so a query on `_bucket` and a `histogram` marker are findings. `_sum` and `_count` pass;
 - every dashboard `datasource` names a datasource variable declared in `templating` or `__inputs`,
   a uid from `datasource-uids`, or a Grafana built-in;
 - a recording rule does not reuse the name of an emitted metric.

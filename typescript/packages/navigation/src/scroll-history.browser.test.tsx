@@ -19,8 +19,12 @@ async function push(path: string): Promise<void> {
 }
 
 async function scrollTo(top: number): Promise<void> {
+  const scrolled = new Promise((resolve) => {
+    app.window.addEventListener('scroll', resolve, { once: true });
+  });
   app.window.scrollTo(0, top);
-  await expect.poll(scrollY).toBe(top);
+  await scrolled;
+  expect(scrollY()).toBe(top);
 }
 
 beforeEach(async () => {
@@ -72,11 +76,7 @@ it('returns to the position when the page was reloaded before Back', async () =>
 
 it('returns to the position the user saw when the page reflows as it unloads', async () => {
   await push('/scroll/detail');
-  const scrolled = new Promise((resolve) => {
-    app.window.addEventListener('scroll', resolve, { once: true });
-  });
   await scrollTo(700);
-  await scrolled;
   app.window.addEventListener(
     'pagehide',
     () => {

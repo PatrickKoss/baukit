@@ -11,18 +11,15 @@ import { useConsent } from './consent';
 import { ConsentNoticeText } from './consent-notice';
 import { useAuthSession, type AuthSession } from './auth-session';
 import { IdentityPanel, SessionUnavailable, SignInError } from './identity-panel';
-import {
-  DELETE_PROFILE_HREF,
-  DELETE_PROFILE_PAGE,
-  rememberSignInReturn,
-  takeSignInReturn,
-} from './account-deletion-link';
+import { DELETE_PROFILE_HREF, DELETE_PROFILE_PAGE } from './account-deletion-link';
 import { DeleteProfileRoute } from './delete-profile-route';
 import { useLanguage } from './localization/language';
 import { profileMenu } from './profile-menu';
 import { settingsCopy } from './settings/copy';
 import { SETTINGS_PAGE } from './settings/page';
 import { SettingsPage } from './settings/settings-page';
+import { SignInRefusalNotice } from './sign-in-choice';
+import { useSignInReturn } from './sign-in-return';
 
 import { PRODUCT_NAME } from './product';
 
@@ -56,10 +53,11 @@ function ItemsPanel({
 }
 
 function statusText(
-  copy: { readonly signingOut: string; readonly finishingSignIn: string },
+  copy: Record<'signingOut' | 'finishingSignIn' | 'openingRegistration', string>,
   session: AuthSession,
 ): string {
   if (session.signingOut) return copy.signingOut;
+  if (session.openingRegistration) return copy.openingRegistration;
   return session.finishingSignIn ? copy.finishingSignIn : '';
 }
 
@@ -88,18 +86,6 @@ function AccountNavigation({
   );
 }
 
-const browserSessionStorage = (): Storage => window.sessionStorage;
-
-function useSignInReturn(authenticated: boolean, refreshSearch: () => void): void {
-  useEffect(() => {
-    if (!authenticated) return;
-    const route = takeSignInReturn(browserSessionStorage);
-    if (route === null) return;
-    window.history.replaceState(null, '', route);
-    refreshSearch();
-  }, [authenticated, refreshSearch]);
-}
-
 const itemsQuery = (subject: string | undefined, shown: boolean) =>
   queryOptions({
     queryKey: ['items', subject],
@@ -109,15 +95,14 @@ const itemsQuery = (subject: string | undefined, shown: boolean) =>
 
 export function App(): ReactElement {
   useAriaHiddenInert();
-  const session = useAuthSession(useQueryClient());
+  const [search, refreshSearch] = useLocationSearch();
+  const session = useSignInReturn(useAuthSession(useQueryClient()), refreshSearch);
   const { partition, user } = session;
   const analyticsSetting = useConsent(session.authenticated, user?.id, session.sessionUnavailable);
   const { consent, notice, loading, choose, refresh } = analyticsSetting;
-  const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
   const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
   const items = useQuery(itemsQuery(partition?.subject, !settingsOpen));
-  useSignInReturn(session.authenticated, refreshSearch);
   useItemsViewedEvent(items.data, consent);
 
   if (settingsOpen) {
@@ -125,6 +110,7 @@ export function App(): ReactElement {
       <main className="shell">
         <AccountNavigation session={session} onLocationChange={refreshSearch} />
         <SignInError message={session.authError} />
+        <SignInRefusalNotice session={session} />
         <SessionUnavailable session={session} />
         <SettingsPage analytics={analyticsSetting} />
       </main>
@@ -143,10 +129,7 @@ export function App(): ReactElement {
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute
           signedIn={session.authenticated}
-          onSignIn={() => {
-            rememberSignInReturn(browserSessionStorage, DELETE_PROFILE_HREF);
-            void session.signIn();
-          }}
+          onSignIn={() => void session.signIn({ returnTo: DELETE_PROFILE_HREF })}
           subject={user?.subject}
           profileId={user?.id}
           ready={partition !== undefined}

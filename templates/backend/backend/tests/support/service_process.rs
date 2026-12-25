@@ -1,4 +1,4 @@
-{% if not context.auth_enabled or context.worker %}use std::{
+{% if context.worker or context.auth_oidc or not context.auth_enabled %}use std::{
     error::Error,
     fmt,
     io::{BufRead as _, BufReader},

@@ -3,10 +3,15 @@ import {
   assertDeep,
   expectReject,
   errorCode,
+  hold,
   RECORDS,
+  TRANSACTION_HOLD_MS,
   type Case,
   type CaseContext,
 } from './harness';
+
+const CONCURRENT_WRITES = 20;
+const FAILED_TRANSACTION_ROUNDS = 10;
 
 function syntheticQuotaError(): Error {
   const error = new Error('simulated adapter quota');
@@ -176,6 +181,92 @@ export const transactionCases: readonly Case[] = [
         ['first:start', 'first:end', 'second:start', 'second:end'],
         'transaction order mismatch',
       );
+    },
+  },
+  {
+    name: 'writes that run at once commit together',
+    run: async ({ makeStore }: CaseContext): Promise<void> => {
+      const store = await makeStore();
+      const records = [RECORDS.first, RECORDS.second, RECORDS.third];
+      await store.withTransaction((transaction) =>
+        Promise.all(records.map((record) => transaction.records.put(record))),
+      );
+      assertDeep((await store.records.list()).items, records, 'concurrent writes missing');
+    },
+  },
+  {
+    name: 'failed transaction waits for its running writes',
+    run: async ({ makeStore }: CaseContext): Promise<void> => {
+      const store = await makeStore();
+      const failure = new Error('deliberate rollback');
+      for (let round = 0; round < FAILED_TRANSACTION_ROUNDS; round += 1) {
+        let settled = 0;
+        const countSettled = (): void => {
+          settled += 1;
+        };
+        const cause = await expectReject(
+          store.withTransaction((transaction) => {
+            const writes = Array.from({ length: CONCURRENT_WRITES }, (_, index) =>
+              transaction.records
+                .put({ ...RECORDS.first, id: `late-${String(index)}` })
+                .then(countSettled, countSettled),
+            );
+            return Promise.all([...writes, Promise.reject(failure)]);
+          }),
+          'failed concurrent transaction',
+        );
+        assert(cause === failure, 'callback error was replaced');
+        assert(settled === CONCURRENT_WRITES, 'transaction ended before its writes');
+      }
+      assertDeep((await store.records.list()).items, [], 'rolled-back writes were stored');
+    },
+  },
+  {
+    name: 'write the callback did not await commits',
+    run: async ({ makeStore }: CaseContext): Promise<void> => {
+      const store = await makeStore();
+      let started: Promise<void> = Promise.resolve();
+      await store.withTransaction((transaction) => {
+        started = transaction.records.put(RECORDS.first);
+      });
+      await started;
+      assertDeep(await store.records.get('b'), RECORDS.first, 'started write missing');
+    },
+  },
+  {
+    name: 'ended transaction context refuses calls',
+    run: async ({ makeStore }: CaseContext): Promise<void> => {
+      const store = await makeStore();
+      const retained = await store.withTransaction((transaction) => ({ transaction }));
+      const cause = await expectReject(
+        retained.transaction.records.put(RECORDS.first),
+        'write after the transaction',
+      );
+      assert(errorCode(cause) === 'storage_closed', 'ended context error code mismatch');
+      assert((await store.records.get('b')) === undefined, 'write after the transaction stored');
+    },
+  },
+  {
+    name: 'write from outside the callback rolls back with its transaction',
+    run: async ({ makeStore }: CaseContext): Promise<void> => {
+      const store = await makeStore();
+      let opened: (put: () => Promise<void>) => void = () => undefined;
+      const context = new Promise<() => Promise<void>>((resolve) => {
+        opened = resolve;
+      });
+      const transaction = expectReject(
+        store.withTransaction(async ({ records }) => {
+          await records.put(RECORDS.first);
+          opened(() => records.put(RECORDS.second));
+          await hold(TRANSACTION_HOLD_MS);
+          throw new Error('deliberate rollback');
+        }),
+        'transaction with a write from outside',
+      );
+      const putFromOutside = await context;
+      await putFromOutside();
+      await transaction;
+      assertDeep((await store.records.list()).items, [], 'a write from outside was stored');
     },
   },
 ];

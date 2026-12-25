@@ -97,7 +97,7 @@ pub const SYNCED_TABLES: &[TombstoneTable] = &[TombstoneTable::new(
 /// Namespace of the UUIDv5 that keys an owner's sync counter and rows.
 const OWNER_NAMESPACE: Uuid = Uuid::from_u128(0x6a3f_2c1e_8d4b_4f7a_9e05_b1c2_d3e4_f5a6);
 
-const TOMBSTONE_ITEM: &str = "UPDATE items SET name = NULL, deleted_at = now(), updated_at = now(), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL";
+const TOMBSTONE_ITEM: &str = "UPDATE items SET name = NULL, deleted_at = now(), updated_at = GREATEST(now(), items.updated_at + interval '1 millisecond'), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL";
 
 /// The `owner_id` of an owner's items and sync counter: a UUIDv5 of the owner key, so every
 /// replica derives the same partition without a lookup.
@@ -106,7 +106,12 @@ pub fn sync_owner_id(owner_id: &str) -> Uuid {
     Uuid::new_v5(&OWNER_NAMESPACE, owner_id.as_bytes())
 }
 
-fn item_from_row(owner_id: &str, (id, name): ItemRow) -> Item {
+{% if context.worker %}fn created_job_key(owner_id: Uuid, item_id: Uuid) -> String {
+    let scoped = Uuid::new_v5(&owner_id, item_id.as_bytes());
+    format!("item-created:{scoped}")
+}
+
+{% endif %}fn item_from_row(owner_id: &str, (id, name): ItemRow) -> Item {
     Item {
         id,
         owner_id: owner_id.to_owned(),
@@ -248,7 +253,7 @@ impl ItemRepository for PostgresItemRepository {
             .enqueue_in_transaction(
                 &mut transaction,
                 NewJob::new(ITEM_CREATED_JOB_TYPE, payload, 3)
-                    .idempotency_key(format!("item-created:{}", created.id)),
+                    .idempotency_key(created_job_key(owner, created.id)),
             )
             .await
             .map_err(RepositoryError::unavailable)?;
@@ -267,7 +272,8 @@ impl ItemRepository for PostgresItemRepository {
         let mut transaction = fenced::begin_write(&self.pool).await?;
         let revision = allocate_revision(&mut transaction, owner).await?;
         let updated = sqlx::query_as::<_, ItemRow>(
-            "UPDATE items SET name = $3, revision = $4, updated_at = now() \
+            "UPDATE items SET name = $3, revision = $4, \
+             updated_at = GREATEST(now(), items.updated_at + interval '1 millisecond') \
              WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL \
              RETURNING id, name",
         )

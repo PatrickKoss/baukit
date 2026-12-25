@@ -41,6 +41,15 @@ pub const REJECTED_SESSION_SQL: &str = "SELECT EXISTS (
 /// again, so two snapshots could show neither the old fence nor the key of the new one.
 const SNAPSHOT_SQL: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY";
 
+/// A subject that an erasure fenced, as [`PostgresErasureStore::lock_and_find_erased`] returns it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ErasedSubject<'a> {
+    /// The subject as it was passed.
+    pub subject: &'a str,
+    /// Whether the information is from before the latest erasure, or that erasure is unfinished.
+    pub outdated: bool,
+}
+
 /// PostgreSQL receipt and fence store. Products apply the reference migration.
 #[derive(Clone)]
 pub struct PostgresErasureStore<C = SystemClock> {
@@ -202,7 +211,7 @@ impl<C: Clock> PostgresErasureStore<C> {
         connection: &mut PgConnection,
         subject: &str,
     ) -> Result<(), ErasureError> {
-        lock_value(connection, SUBJECT_DOMAIN, subject).await
+        lock_id_on(connection, lock_id(SUBJECT_DOMAIN, subject)).await
     }
     /// Locks subject resolution against erasure and checks this session in the same transaction.
     /// Admission requires a login after the fence and no unfinished erasure operations.
@@ -266,6 +275,46 @@ impl<C: Clock> PostgresErasureStore<C> {
         self.lock_subject(connection, subject).await?;
         self.fenced(connection, subject, None).await
     }
+    /// Locks all `subjects` in the order of [`Self::lock_subjects`] until the transaction of
+    /// `connection` ends, and returns those that an erasure ever fenced, in the given order.
+    ///
+    /// Use it for a write that no session asked for and that names several subjects. `known_at`
+    /// is the time of the information to write. [`ErasedSubject::outdated`] compares it with the
+    /// erasure like the login time of a session. A subject that is not outdated may still have
+    /// stayed away since, see [`Self::lock_and_check_erased`].
+    ///
+    /// # Errors
+    ///
+    /// [`ErasureError::HashKeys`] when the hash keys do not load, and [`ErasureError::Database`]
+    /// when locking or the fence query fails.
+    pub async fn lock_and_find_erased<'a>(
+        &self,
+        connection: &mut PgConnection,
+        subjects: &[&'a str],
+        known_at: Timestamp,
+    ) -> Result<Vec<ErasedSubject<'a>>, ErasureError> {
+        self.lock_subjects(connection, subjects).await?;
+        let keys = self.opened_keys(connection).await?;
+        let hashed: Vec<_> = subjects
+            .iter()
+            .map(|subject| (*subject, every_hash(&keys, SUBJECT_DOMAIN, subject)))
+            .collect();
+        let wanted: Vec<_> = hashed.iter().flat_map(|(_, hashes)| hashes).collect();
+        let fenced: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT subject_hash FROM erasure_fences WHERE subject_hash = ANY($1)",
+        )
+        .bind(wanted)
+        .fetch_all(&mut *connection)
+        .await?;
+        let mut erased = Vec::new();
+        for (subject, hashes) in hashed {
+            if hashes.iter().any(|hash| fenced.contains(hash)) {
+                let outdated = rejected(connection, &hashes, Some(known_at)).await?;
+                erased.push(ErasedSubject { subject, outdated });
+            }
+        }
+        Ok(erased)
+    }
     async fn guard(
         &self,
         connection: &mut PgConnection,
@@ -296,11 +345,8 @@ impl<C: Clock> PostgresErasureStore<C> {
         authenticated_at: Option<Timestamp>,
     ) -> Result<bool, ErasureError> {
         let keys = self.opened_keys(connection).await?;
-        Ok(sqlx::query_scalar(REJECTED_SESSION_SQL)
-            .bind(every_hash(&keys, SUBJECT_DOMAIN, subject))
-            .bind(authenticated_at.map(ToSqlx::to_sqlx))
-            .fetch_one(connection)
-            .await?)
+        let hashes = every_hash(&keys, SUBJECT_DOMAIN, subject);
+        Ok(rejected(connection, &hashes, authenticated_at).await?)
     }
     /// Begins a product write transaction that already holds the subject lock and passed the
     /// fence. Run every product write for an authenticated subject through it: an erase
@@ -447,14 +493,19 @@ impl<C: Clock> PostgresErasureStore<C> {
         }
     }
 }
-/// Serializes every transaction on one subject or idempotency key until the caller's ends.
-async fn lock_value(
+/// Whether the fence of the subject with `hashes` rejects a session from `authenticated_at`.
+async fn rejected(
     connection: &mut PgConnection,
-    domain: &[u8],
-    value: &str,
-) -> Result<(), ErasureError> {
-    lock_id_on(connection, lock_id(domain, value)).await
+    hashes: &[Vec<u8>],
+    authenticated_at: Option<Timestamp>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(REJECTED_SESSION_SQL)
+        .bind(hashes)
+        .bind(authenticated_at.map(ToSqlx::to_sqlx))
+        .fetch_one(connection)
+        .await
 }
+/// Serializes every transaction on one subject or idempotency key until the caller's ends.
 async fn lock_id_on(connection: &mut PgConnection, id: i64) -> Result<(), ErasureError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(id)

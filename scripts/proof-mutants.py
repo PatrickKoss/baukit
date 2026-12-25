@@ -7,6 +7,9 @@ of its mutants must make it fail. A mutant that does not compile, a proof that m
 run that times out are errors, and so is a Kani harness with a `kani::cover!` that is missing or not
 reached.
 
+The models under models/ and the SMT checks run the same way. A mutant of a model runs against the
+one config its header names.
+
 A test proof that writes traces runs models/trace-check.sh on them, as the model-traces step does. A
 rejected trace is a failed proof. The equivalence tests check the mutants of a Verus twin.
 """
@@ -19,19 +22,17 @@ import os
 import re
 import shutil
 import signal
-import subprocess
 import sys
 import time
 import tomllib
-from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 
+import proof_artifacts
 import proof_headers
 import proof_kani
 from cargo_target import create_target_dir
-from process_runner import run_process, start_process
 from proof_headers import Mutant, Proof
+from proof_scratch import Outcome, Output, ScratchCopy, Verdict, execute, git, repository
 from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,84 +45,6 @@ TEST_RESULT = re.compile(
     r"^test (?P<path>\S+)(?: - should panic)? \.\.\. (?P<result>ok|FAILED)$", re.MULTILINE
 )
 REJECTED_TRACE = re.compile(r"^FAIL .*, got (?:rejected|invalid) at line \d+$", re.MULTILINE)
-ERROR_LINES = 15
-
-
-class Verdict(Enum):
-    HOLDS = "holds"
-    FAILS = "fails"
-    ERROR = "error"
-
-
-@dataclass(frozen=True)
-class Outcome:
-    verdict: Verdict
-    detail: str = ""
-
-
-@dataclass(frozen=True)
-class Output:
-    status: int | None
-    stdout: str
-    stderr: str
-
-    def error(self, reason: str) -> Outcome:
-        if self.status is None:
-            return Outcome(Verdict.ERROR, "timed out")
-        if "error: could not compile" in self.stderr:
-            reason = "does not compile"
-        lines = (self.stdout + self.stderr).splitlines()[-ERROR_LINES:]
-        return Outcome(Verdict.ERROR, "\n".join([reason, *lines]))
-
-
-def git(root: Path, *args: str) -> list[str]:
-    command = ["git", "-C", str(root), *args]
-    result = run_process(command, capture_output=True, text=True, check=True)
-    return [line for line in result.stdout.split("\0") if line]
-
-
-def repository(workspace: Path) -> Path:
-    command = ["git", "-C", str(workspace), "rev-parse", "--show-toplevel"]
-    return Path(run_process(command, capture_output=True, text=True, check=True).stdout.strip())
-
-
-def write_newer_than_last_build(path: Path, content: bytes) -> None:
-    """Cargo rebuilds only for a source newer than its last build, and a cached build can end in the
-    same tick of the clock that stamps files. The system clock is finer than that tick.
-    """
-    path.write_bytes(content)
-    now = time.time_ns()
-    os.utime(path, ns=(now, now))
-
-
-class ScratchCopy:
-    """A copy of the repository whose files return to their snapshot before each run."""
-
-    def __init__(self, workspace: Path, work: Path):
-        root = repository(workspace)
-        self.path = work / "copy"
-        self.workspace = self.path / workspace.relative_to(root)
-        names = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-        self.snapshot = {
-            name: (root / name).read_bytes() for name in names if (root / name).is_file()
-        }
-
-    def restore(self) -> None:
-        for path in self.path.rglob("*"):
-            if path.is_file() and path.relative_to(self.path).as_posix() not in self.snapshot:
-                path.unlink()
-        for name, content in self.snapshot.items():
-            path = self.path / name
-            if path.is_file() and path.read_bytes() == content:
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_newer_than_last_build(path, content)
-
-    def apply(self, mutant: Mutant, offset: int) -> None:
-        path = self.workspace / mutant.file
-        text = path.read_text(encoding="utf-8")
-        mutated = text[:offset] + mutant.new + text[offset + len(mutant.old) :]
-        write_newer_than_last_build(path, mutated.encode())
 
 
 def package_directory(path: Path) -> Path:
@@ -165,25 +88,7 @@ class Runner:
         }
 
     def execute(self, command: list[str], directory: Path) -> Output:
-        process = start_process(
-            command,
-            cwd=directory,
-            env=self.environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
-            start_new_session=True,
-        )
-        try:
-            stdout, stderr = process.communicate(timeout=self.timeout)
-        except subprocess.TimeoutExpired:
-            return Output(None, "", "")
-        finally:
-            if process.returncode is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.communicate()
-        return Output(process.returncode, stdout, stderr)
+        return execute(command, directory, self.environment, self.timeout)
 
     def prove(self, proof: Proof) -> tuple[Outcome, Output]:
         shutil.rmtree(self.traces, ignore_errors=True)
@@ -255,7 +160,7 @@ class Runner:
         offsets = proof_headers.locate(mutant, proof.guards, workspace)
         if len(offsets) != 1:
             return Outcome(Verdict.ERROR, f"mutant text occurs {len(offsets)} times")
-        self.copy.apply(mutant, offsets[0])
+        self.copy.apply(workspace / mutant.file, mutant, offsets[0])
         outcome, output = self.prove(proof)
         package = package_name(workspace / mutant.file)
         if outcome.verdict is not Verdict.ERROR and f"Compiling {package} " not in output.stderr:
@@ -263,7 +168,13 @@ class Runner:
         return outcome
 
 
-def touched(proof: Proof, copy: ScratchCopy, changed: set[str]) -> bool:
+AnyProof = Proof | proof_artifacts.ArtifactProof
+AnyRunner = Runner | proof_artifacts.ArtifactRunner
+
+
+def touched(proof: AnyProof, copy: ScratchCopy, changed: set[str]) -> bool:
+    if isinstance(proof, proof_artifacts.ArtifactProof):
+        return proof.is_touched(changed)
     spans = [
         span.path for guard in proof.guards for span in proof_headers.resolve(guard, copy.workspace)
     ]
@@ -283,7 +194,7 @@ def report(label: str, started: float, detail: str) -> None:
     )
 
 
-def run_proofs(runner: Runner, proofs: list[Proof]) -> int:
+def run_proofs(runner: AnyRunner, proofs: list[AnyProof]) -> int:
     """The number of proofs without a baseline plus the number of mutants not caught."""
     failures = 0
     holding = []
@@ -326,7 +237,9 @@ def parse_shard(spec: str) -> tuple[int, int]:
     return index, total
 
 
-def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy) -> list[Proof]:
+def select(
+    arguments: argparse.Namespace, proofs: list[AnyProof], copy: ScratchCopy
+) -> list[AnyProof]:
     if arguments.changed_since:
         changed = changed_files(repository(arguments.root), arguments.changed_since)
         return [proof for proof in proofs if touched(proof, copy, changed)]
@@ -371,12 +284,21 @@ def main(argv: list[str] | None = None) -> int:
         fcntl.flock(lock, fcntl.LOCK_EX)
         copy = ScratchCopy(arguments.root, work)
         copy.restore()
-        copied = proof_headers.collect(copy.workspace)[0]
+        copied = [
+            *proof_headers.collect(copy.workspace)[0],
+            *proof_artifacts.collect(copy.path),
+        ]
         if missing := proof_labels(arguments.root) - proof_labels(copy.workspace):
             names = "\n".join(sorted(missing))
             raise SystemExit(f"proof-mutants: git ignores these proofs:\n{names}")
         proofs = select(arguments, copied, copy)
-        failures = run_proofs(Runner(copy, work, arguments.timeout), proofs)
+        runner = Runner(copy, work, arguments.timeout)
+        artifact_runner = proof_artifacts.ArtifactRunner(
+            copy, work, arguments.timeout, runner.environment
+        )
+        artifacts = [proof for proof in proofs if isinstance(proof, proof_artifacts.ArtifactProof)]
+        failures = run_proofs(runner, [proof for proof in proofs if proof not in artifacts])
+        failures += run_proofs(artifact_runner, artifacts)
         copy.restore()
     if proofs or not arguments.changed_since:
         note(f"checked {len(proofs)} proofs")

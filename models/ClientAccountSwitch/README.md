@@ -71,8 +71,9 @@ also asks the server, whose fence would reject an erased subject's token, so the
 data leaving the device's control (the partition reopens and tries to sync) rather than the server
 accepting it.
 
-The model keeps a marked partition closed. The code also deletes it at the next transition
-(`finishErasures`), which is outside the model. So is a refused token whose profile this process never
+The model keeps a marked partition closed. The code also deletes it, at the next transition
+(`PartitionErasures.finishAll`) or at once while another profile is open (`eraseUnselected`). Both are
+outside the model. So is a refused token whose profile this process never
 confirmed: `handleAccountErased` looks up the partition by its owner, see
 [ErasedPartitionOwner](../ErasedPartitionOwner/README.md).
 
@@ -138,6 +139,7 @@ unsets the subject. The request gets a 401. The caller gets that 401, although A
 ## Paired tests
 
 - C-02 (fast-check `fc.commands` with `fc.scheduler` over `ScopedPersistenceLifecycle` and `InMemoryStorePool`).
+  It also checks that a `handleProfileErased(subject)` that resolved left no data of `subject`.
 - `auth-native/src/account-switch.property.test.ts` drives the real `createAccountSession`,
   `PurchaseSession`, `PushRegistration` and `AccountAnalytics` over services that answer in random order.
 - `api-runtime/src/account-switch.property.test.ts` drives the real `createApiFetch` over a token provider
@@ -153,7 +155,7 @@ lifecycle's queue ran them:
 
 | Event | Emission point (in the test) | Action | Checked |
 |---|---|---|---|
-| `Deliver` | `selectSubject`, `clear` or a `handleSessionExpired` that started a transition settled | `Deliver` | `active` is the subject of the partition the operation published, or `none` |
+| `Deliver` | `selectSubject`, `clear` or a `handleSessionExpired` that started a transition settled | `Deliver` | `active` is the subject of the partition the operation published, or `none`. A `select` names its `subject` and publishes that partition or none. `clear` and `expire` have `subject` `none` and publish nothing |
 | `Respond` | a `handleProfileErased(subject)` that started a transition settled | `Respond` | the request that drew the signal carried `subject`'s token and the server erased `subject` |
 | `EraseLocalDelete` | `eraseActivePartition` resolved `true` | `EraseLocalDelete` | `subject` is the partition this tab's erasure started on |
 
@@ -169,6 +171,17 @@ lines before it are a prefix of the run, and a prefix of a behavior is a behavio
 What the check catches: a lifecycle that reopens a subject after `handleProfileErased(subject)` (the
 erased-profile block, `traces/erased_subject_reopens_rejected_at_3.ndjson`) and an erasure that deletes a
 partition other than the one it started on (`traces/erase_deletes_other_partition_rejected_at_2.ndjson`).
+Three more traces publish a partition that the operation did not ask for:
+`select_publishes_other_partition_rejected_at_5.ndjson`, `clear_publishes_partition_rejected_at_4.ndjson` and
+`expiry_publishes_partition_rejected_at_2.ndjson`.
+
+What it accepts on purpose:
+
+- A `select` with `active` `none`. Opening the partition may fail, or a later operation replaces the select, and
+  the caller gets no partition in both cases.
+- `clear` in place of `expire`. Both sign the tab out, and the model has one action for it.
+- A missing or repeated `Deliver` line. The sign-ins between two lines happen in other tabs, so the lifecycle
+  cannot say how many there were.
 
 The account switch test writes `account_switch-<run>.ndjson` into the same directory.
 `traces/account_switch_settled.ndjson` is one of its runs, with every event below:

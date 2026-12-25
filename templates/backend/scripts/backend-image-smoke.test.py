@@ -3,6 +3,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 SCRIPTS = Path(__file__).resolve().parent
-COPIED = ["backend-image-smoke.sh", "docker.sh"]
+COPIED = ["backend-image-smoke.sh", "docker.sh", "docker-retry.sh"]
+RESET = "read tcp 10.0.0.2:4->10.0.0.3:443: read: connection reset by peer"
+MISSING = "docker.io/library/rust:0: not found"
 DOCKERFILE = """\
 FROM rust AS build
 RUN cargo build
@@ -32,6 +35,15 @@ echo "$*" >>"$FAKE/calls"
 if [ "$1" = buildx ] && [ "$2" = build ]; then
   shift
 fi
+case "$*" in
+  *" --call=outline "*)
+    [ -s "$FAKE/registry-failures" ] || exit 0
+    head -n 1 "$FAKE/registry-failures" >&2
+    tail -n +2 "$FAKE/registry-failures" >"$FAKE/left"
+    mv "$FAKE/left" "$FAKE/registry-failures"
+    exit 1
+    ;;
+esac
 case $1 in
   build)
     for context; do :; done
@@ -48,8 +60,9 @@ case $1 in
   run)
     [ "$2" = --name ] || exit 64
     echo "$3" >>"$FAKE/started"
+    image=${3##*-}
     while [ "$#" -gt 0 ]; do
-      [ "$1" != --env-file ] || cp "$2" "$FAKE/env"
+      [ "$1" != --env-file ] || cp "$2" "$FAKE/$image.env"
       shift
     done
     ! grep -q -- -migrate "$FAKE/started" || [ ! -f "$FAKE/migrate-fails" ] || exit 1
@@ -131,6 +144,27 @@ class BackendImageSmokeTest(unittest.TestCase):
         calls = self.recorded("calls").splitlines()
         return [call for call in calls if call.startswith("run ") and " id-" in call]
 
+    def docker_builds(self, prefix: str) -> tuple[list[str], list[str]]:
+        """The calls that only ask the registry for images, and the builds."""
+        calls = [c for c in self.recorded("calls").splitlines() if c.startswith(prefix)]
+        asks = [call for call in calls if " --call=outline " in call]
+        return asks, [call for call in calls if call not in asks]
+
+    def test_a_reset_registry_connection_does_not_fail_the_build(self) -> None:
+        self.command("registry-failures", f"{RESET}\n{RESET}\n")
+        result = self.smoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        asks, builds = self.docker_builds("build ")
+        self.assertEqual((len(asks), len(builds)), (4, 2))
+
+    def test_a_missing_image_fails_at_the_first_try(self) -> None:
+        self.command("registry-failures", f"{MISSING}\n")
+        result = self.smoke()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(MISSING, result.stderr)
+        asks, builds = self.docker_builds("build ")
+        self.assertEqual((len(asks), len(builds)), (1, 0))
+
     def test_migrates_then_starts_the_api_image_until_it_is_ready(self) -> None:
         result = self.smoke()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -146,23 +180,46 @@ class BackendImageSmokeTest(unittest.TestCase):
     def test_the_product_settings_reach_the_images(self) -> None:
         self.write("backend/image-smoke.env", "PRODUCT_SETTING=1\n")
         self.assertEqual(self.smoke().returncode, 0)
-        self.assertIn("__DATABASE__URL=postgres://image_smoke_", self.recorded("env"))
-        self.assertIn("PRODUCT_SETTING=1\n", self.recorded("env"))
+        for image in ("migrate", "api"):
+            self.assertIn("PRODUCT_SETTING=1\n", self.recorded(f"{image}.env"))
+
+    def database_url(self, image: str) -> re.Match[str]:
+        url = re.search(
+            r"__DATABASE__URL=postgres://(?P<login>\w+):\w+@127\.0\.0\.1:5432/(?P<database>\w+)$",
+            self.recorded(f"{image}.env"),
+            re.MULTILINE,
+        )
+        assert url is not None
+        return url
+
+    def test_only_the_migrate_image_logs_in_as_the_owner_of_the_database(self) -> None:
+        self.assertEqual(self.smoke().returncode, 0)
+        migrate, api = self.database_url("migrate"), self.database_url("api")
+        self.assertEqual(migrate["database"], api["database"])
+        sql = self.recorded("sql")
+        self.assertIn(f"CREATE DATABASE {api['database']} OWNER {migrate['login']};", sql)
+        self.assertRegex(sql, rf"CREATE ROLE {api['login']} LOGIN .* IN ROLE \w+_app;")
+        self.assertNotEqual(migrate["login"], api["login"])
 
     def test_a_second_database_setting_gets_the_url_of_the_fresh_database(self) -> None:
         self.write("backend/image-smoke.env", "APP_DATABASE__URL=@DATABASE_URL@\n")
         self.assertEqual(self.smoke().returncode, 0)
-        settings = dict(line.split("=", 1) for line in self.recorded("env").splitlines())
-        second = settings.pop("APP_DATABASE__URL")
-        self.assertRegex(
-            second, r"^postgres://(image_smoke_\d+_[0-9a-f]{8}):\w+@127\.0\.0\.1:5432/\1$"
-        )
-        self.assertIn(second, settings.values())
+        for image, login in (("migrate", r"\1"), ("api", r"\1_app")):
+            lines = self.recorded(f"{image}.env").splitlines()
+            settings = dict(line.split("=", 1) for line in lines)
+            second = settings.pop("APP_DATABASE__URL")
+            self.assertIn(second, settings.values())
+            address, database = second.rsplit("/", 1)
+            self.assertRegex(database, r"^image_smoke_\d+_[0-9a-f]{8}$")
+            self.assertRegex(
+                f"{database} {address}",
+                rf"^(\w+) postgres://{login}:\w+@127\.0\.0\.1:5432$",
+            )
 
     def test_sign_in_and_redis_settings_come_from_the_product_only(self) -> None:
         self.assertEqual(self.smoke().returncode, 0)
         for setting in ("__AUTH__", "__RATE_LIMIT__"):
-            self.assertNotIn(setting, self.recorded("env"))
+            self.assertNotIn(setting, self.recorded("api.env"))
         self.assertNotIn("-redis", self.recorded("started"))
 
     def test_redis_starts_when_a_setting_names_it(self) -> None:
@@ -208,7 +265,7 @@ class BackendImageSmokeTest(unittest.TestCase):
         with (self.root / "baukit.toml").open("rb") as source:
             app = tomllib.load(source)["app"]["name"]
         checkout = hashlib.sha256(str(self.root.resolve()).encode()).hexdigest()[:12]
-        builds = [c for c in self.recorded("calls").splitlines() if c.startswith("build ")]
+        _, builds = self.docker_builds("build ")
         self.assertEqual(len(builds), 2)
         for build in builds:
             self.assertIn(f"CARGO_TARGET_CACHE_PREFIX={app}-{checkout} ", build)
@@ -278,10 +335,9 @@ class BackendImageSmokeTest(unittest.TestCase):
             }
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.recorded("calls").splitlines()
-        builds = [call for call in calls if call.startswith("buildx build ")]
-        self.assertEqual(len(builds), 2)
-        self.assertTrue(all("--builder baukit-docker-test " in call for call in builds))
+        asks, builds = self.docker_builds("buildx build ")
+        self.assertEqual((len(asks), len(builds)), (2, 2))
+        self.assertTrue(all("--builder baukit-docker-test " in call for call in asks + builds))
         self.assertTrue(
             any("--cache-from type=gha,scope=auth-image-api" in call for call in builds)
         )

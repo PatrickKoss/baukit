@@ -1,0 +1,64 @@
+id: proto-ts-weblock
+language: tsx
+severity: error
+message: A web lock makes the open tabs a protocol. Register the function in models/protocols.toml with a model and a test.
+note: The check "protocols" reads the matches and compares them with the register.
+ignores:
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.spec.ts"
+  - "**/*.spec.tsx"
+  - "**/__tests__/**"
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/e2e/**"
+  - "**/test-utils/**"
+  - "**/test-support/**"
+  - "**/testing/**"
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        kind: member_expression
+        all:
+          - has:
+              field: property
+              regex: '^request$'
+          - has:
+              field: object
+              regex: '(^|[.#])locks$'
+    - any:
+        - inside:
+            stopBy: end
+            any:
+              - any:
+                  - kind: function_declaration
+                  - kind: generator_function_declaration
+                  - kind: method_definition
+                has:
+                  field: name
+                  pattern: $OWNER
+              - any:
+                  - kind: variable_declarator
+                  - kind: public_field_definition
+                all:
+                  - has:
+                      field: name
+                      pattern: $OWNER
+                  - has:
+                      field: value
+                      any:
+                        - kind: arrow_function
+                        - kind: function_expression
+              - kind: pair
+                all:
+                  - has:
+                      field: key
+                      pattern: $OWNER
+                  - has:
+                      field: value
+                      any:
+                        - kind: arrow_function
+                        - kind: function_expression
+        - kind: call_expression

@@ -107,6 +107,7 @@ pub(crate) struct TemplateContext {
     pub(crate) login_theme: String,
     pub(crate) mobile_client_id: String,
     pub(crate) mobile_redirect_path: String,
+    pub(crate) open_registration: bool,
     pub(crate) port_offset: u32,
     pub(crate) postgres_host_port: u16,
     pub(crate) api_host_port: u16,
@@ -438,9 +439,6 @@ pub(crate) fn render_directory(
         if context.auth.is(AuthProvider::Oidc) && is_provider_shaped_realm_only(relative) {
             continue;
         }
-        if is_python_cache_artifact(relative) {
-            continue;
-        }
         if is_ghcr_pull_secret(relative) && !context.gitops.ghcr_pull_secret {
             continue;
         }
@@ -484,9 +482,6 @@ pub(crate) fn render_directory(
             && !context.components.backend()
             && is_client_stack_only(child.path())
         {
-            continue;
-        }
-        if is_python_cache_artifact(child.path()) {
             continue;
         }
         if is_auth_only(child.path()) && !auth_overlay {
@@ -584,12 +579,6 @@ fn is_image(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "png")
 }
 
-pub(crate) fn is_python_cache_artifact(path: &Path) -> bool {
-    path.components()
-        .any(|component| component.as_os_str() == "__pycache__")
-        || path.extension().is_some_and(|extension| extension == "pyc")
-}
-
 #[cfg(test)]
 mod generator_tests {
     use std::{collections::BTreeMap, path::PathBuf};
@@ -601,16 +590,6 @@ mod generator_tests {
     use crate::REMOTE_MCP_CLIENT_SCOPES;
     use crate::{Component, Components};
 
-    static PYTHON_CACHE_ENTRIES: &[DirEntry<'_>] = &[DirEntry::File(File::new(
-        "__pycache__/template.cpython-313.pyc",
-        &[0, 159, 146, 150],
-    ))];
-    static TEMPLATE_ENTRIES: &[DirEntry<'_>] = &[
-        DirEntry::File(File::new("kept.txt.jinja", b"{{ context.app_name }}")),
-        DirEntry::File(File::new("stray.pyc", &[0, 159, 146, 150])),
-        DirEntry::Dir(Dir::new("__pycache__", PYTHON_CACHE_ENTRIES)),
-    ];
-    static TEMPLATE: Dir<'_> = Dir::new("", TEMPLATE_ENTRIES);
     static CONDITIONAL_ENTRIES: &[DirEntry<'_>] = &[
         DirEntry::File(File::new(
             "skipped.rs.jinja",
@@ -654,26 +633,6 @@ mod generator_tests {
         assert_eq!(
             rendered.map_err(|error| error.to_string()),
             Err("could not render template base.py".to_owned())
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn embedded_python_cache_artifacts_do_not_reach_the_generated_tree() -> anyhow::Result<()> {
-        let context = test_context()?;
-        let mut rendered = BTreeMap::new();
-
-        render_directory(
-            &TEMPLATE,
-            &Environment::new(),
-            &context,
-            &mut rendered,
-            false,
-        )?;
-
-        assert_eq!(
-            rendered,
-            BTreeMap::from([(PathBuf::from("kept.txt"), b"cache-test".to_vec())])
         );
         Ok(())
     }
@@ -726,6 +685,7 @@ mod generator_tests {
             login_theme: "baukit-accessible".to_owned(),
             mobile_client_id: "product-mobile".to_owned(),
             mobile_redirect_path: "oauth".to_owned(),
+            open_registration: false,
             port_offset: 0,
             postgres_host_port: 5432,
             api_host_port: 8080,

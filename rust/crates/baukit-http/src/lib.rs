@@ -115,11 +115,24 @@ pub use client_telemetry::{
 };
 pub use error::ApiError;
 pub use extract::{ApiJson, ApiPath, ApiQuery, Path, Query};
+#[cfg(any(feature = "idempotency-postgres", feature = "test-support"))]
 pub use idempotency::{
-    IDEMPOTENCY_KEY, IDEMPOTENCY_KEY_IN_PROGRESS_CODE, IDEMPOTENCY_KEY_REQUIRED_CODE,
-    IDEMPOTENCY_KEY_REUSED_CODE, INVALID_IDEMPOTENCY_KEY_CODE, IdempotencyError, IdempotencyKey,
-    IdempotencyKeyRule, InvalidIdempotencyKey, InvalidIdempotencyKeyRule,
-    MAX_IDEMPOTENCY_KEY_BYTES,
+    ClaimError, Claimed, IdempotencyReceipts, NotASuccess, ReceiptClaim, ReceiptRequest,
+    ReceiptRetention, StoredAnswer,
+};
+pub use idempotency::{
+    IDEMPOTENCY_KEY, IDEMPOTENCY_KEY_EXPIRED_CODE, IDEMPOTENCY_KEY_IN_PROGRESS_CODE,
+    IDEMPOTENCY_KEY_REQUIRED_CODE, IDEMPOTENCY_KEY_REUSED_CODE, INVALID_IDEMPOTENCY_KEY_CODE,
+    IdempotencyError, IdempotencyKey, IdempotencyKeyRule, InvalidIdempotencyKey,
+    InvalidIdempotencyKeyRule, MAX_IDEMPOTENCY_KEY_BYTES,
+};
+#[cfg(feature = "test-support")]
+pub use idempotency::{MemoryIdempotencyReceipts, MemoryReceiptError, MemoryReceiptTransaction};
+#[cfg(feature = "idempotency-postgres")]
+pub use idempotency::{
+    POSTGRES_IDEMPOTENCY_RECEIPTS_MIGRATION_SQL, PostgresIdempotencyReceipts,
+    erase_owner_idempotency_receipts, idempotency_purges, purge_idempotency_answers,
+    purge_idempotency_receipts,
 };
 pub use locale::{
     LocaleQueryOverride, MAX_ACCEPT_LANGUAGE_BYTES, MAX_LOCALE_QUERY_BYTES, MAX_SUPPORTED_LOCALES,

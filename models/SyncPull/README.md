@@ -72,7 +72,8 @@ same-revision writes on). Nothing is silent: every write, purge and pull step lo
 differ from `SyncPull.cfg`, besides the page size:
 
 - The isolation level is chosen per pull. `Begin` logs it, the trace spec keeps it in `iso`, and the cfg
-  replaces `View` with `TraceView`, which reads `snap` under `RR` and `srv` under `RC`.
+  replaces `View` with `TraceView`, which reads `snap` under `RR` and `srv` under `RC`. It also replaces
+  `Snapshot` with `TraceSnapshot`, because the model keeps a snapshot only with `Isolation = "RR"`.
 - Rows are `1..512` (`RowBound`). TLC evaluates a constant that a cfg replaces with a definition at every
   use, so the bound is a literal instead of the largest row in the trace. `MaxId` is 512, the row number
   that stands for `Uuid::max()` in a drained cursor.
@@ -99,7 +100,9 @@ one client against the owner's whole server history, which is what the model des
 because the model's client state (cursor, replica, pass) belongs to one device and devices share nothing
 but the server rows, and a pull's reads never change those rows. Without `client` an owner stays one part,
 so traces from one device and the golden traces check as before. `ReadTable` logs the query's `LIMIT` and row count, and one
-`ReadRow` line follows per returned row, so a trace matches at any page size.
+`ReadRow` line follows per returned row, so a trace matches at any page size. The trace spec keeps the rows without
+a `ReadRow` line in `unread`. Each `ReadRow` must be the smallest of them in key order, and the next `ReadTable`,
+`Finish` or `Abort` needs `unread` to be empty. A trace that ends inside a pull may end before the last rows are named.
 
 `WriteOne`, `WriteSameRev` and `Purge` follow a database commit. `Erase` and `Finish` come before theirs, while the transaction still holds the lock that orders it against other pulls. A write's counter `UPDATE` does not conflict with the pull guard's `FOR KEY SHARE`, so `SyncTrace::commit_write` commits and logs under an in-process lock that `open_pull_window` also holds across the guard and `Begin`: a pull's `hi` and its `Begin` line then sit on the same side of every `WriteOne`. The lock exists only with the `trace-validation` feature. They are logged only by
 `SyncTrace::committed_write` and by the purge's `committed` step in `trace.rs`.
@@ -112,7 +115,7 @@ so traces from one device and the golden traces check as before. `ReadTable` log
 | `Erase` | `Erase` | `SyncTrace::erased`, inside the account erasure's transaction after it locked the owner's `sync_revisions` row `FOR UPDATE`; owners the trace never saw are skipped | `owner` | `counter`, `horizon` (both the retired revision) |
 | `Begin` | `Begin` | `SyncTrace::open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `owner`, `resync` | `hi` (the window's `hi`) unless resync |
 | `ReadTable` | `ReadTable(table)` with `Limit` replaced by `TraceLimit`, the logged `limit` | `table_read` after each windowed table query | `limit`, `owner`, `rows` (how many the query returned), `table` | none |
-| `ReadRow` | none; checks that the last query returned the row at that version | `table_read`, once per returned row in key order | `owner`, `row`, `table` | `live`, `rev` |
+| `ReadRow` | none; checks that the row is the next one of the last query, at that version | `table_read`, once per returned row in key order | `owner`, `row`, `table` | `live`, `rev` |
 | `Finish` | `Finish` | `page_served` after `merge_pull_page`, before the pull commits | `drained` (`more` is false), `owner` | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
 | `Abort` | `Abort` | `pull_failed` when a statement after `Begin` fails, before the transaction rolls back | `owner` | none |
 
@@ -122,13 +125,15 @@ so traces from one device and the golden traces check as before. `ReadTable` log
 seeds of 40 steps and only takes the steps the model has: one-row writes (live or tombstone), two live rows
 at one revision, purges between pulls, and pulls with page size 1, 3 or 50 at `RC` or `RR`, where a writer may commit
 between the two table reads. P-11 itself also writes three rows per revision, mixes tombstones into
-multi-row writes, erases the owner and pages two rows at a time; the model has none of those. After every
+multi-row writes and pages two rows at a time; the model has none of those. After every
 full pull the replica must equal the reference, as in P-11. With `--features trace-validation` and
 `BAUKIT_TRACE_DIR` set, each seed writes `SyncPull/pull_trace-<seed>.ndjson`, and `make model-traces`
 checks all eight. `sync_pull_v7_ids_trace_matches_the_model` runs the same machine with `Uuid::now_v7()` ids
 and writes `SyncPull/pull_v7-<seed>.ndjson`. `sync_pull_trace_pages_of_three_match_the_model` and
 `sync_pull_trace_pages_of_fifty_match_the_model` run it with `LIMIT 3` and `LIMIT 50` and write
 `SyncPull/pull_trace_page3-<seed>.ndjson` and `pull_trace_page50-<seed>.ndjson`.
+`sync_pull_trace_erases_match_the_model` also deletes every row of the owner now and then, as an erasure does,
+and writes `SyncPull/pull_erase-<seed>.ndjson`. The device then has to resync.
 
 The model's `PageSize` constant is the `LIMIT` of the fixed design. `ReadTable` returns the `PageSize`
 smallest keys of a table, and `Finish` cuts the page at the smallest last key of the tables that filled
@@ -151,11 +156,14 @@ catches the revert.
 | File | Expect | Shows |
 |---|---|---|
 | `traces/same_revision_paged.ndjson` | accepted | two rows at one revision, paged one at a time with the tuple cursor |
-| `traces/revision_only_cursor_skips_row_rejected_at_7.ndjson` | rejected at 7 | F-06: the second page comes back empty, as with a revision-only cursor |
+| `traces/revision_only_cursor_skips_row_rejected_at_8.ndjson` | rejected at 8 | F-06: the second page comes back empty, as with a revision-only cursor |
 | `traces/repeatable_read_snapshot.ndjson` | accepted | a write commits between the table reads; the `RR` pull still sees the old version |
-| `traces/read_committed_sees_old_version_rejected_at_6.ndjson` | rejected at 6 | the same run at `RC`: the newer version is above `hi`, so the old one cannot come back |
+| `traces/read_committed_sees_old_version_rejected_at_7.ndjson` | rejected at 7 | the same run at `RC`: the newer version is above `hi`, so the old one cannot come back |
+| `traces/returned_row_not_named_rejected_at_4.ndjson` | rejected at 4 | the first query returned a row and no `ReadRow` line names it |
+| `traces/returned_row_named_twice_rejected_at_5.ndjson` | rejected at 5 | one returned row has two `ReadRow` lines |
+| `traces/returned_rows_out_of_order_rejected_at_4.ndjson` | rejected at 4 | the query returned two rows and the larger key comes first |
 | `traces/purge_forces_resync.ndjson` | accepted | a purge raises the horizon past the cursor, the next pull resyncs |
-| `traces/stale_cursor_skips_resync_rejected_at_9.ndjson` | rejected at 9 | the pull after the purge is served without a resync |
+| `traces/stale_cursor_skips_resync_rejected_at_10.ndjson` | rejected at 10 | the pull after the purge is served without a resync |
 | `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
 | `traces/pull_trace_seed1_highest_cut_rejected_at_165.ndjson` | rejected at 165 | the first 165 lines of seed 1 with the merged-page fix reverted |
 | `traces/pull_trace_page3_seed1_highest_cut_rejected_at_129.ndjson` | rejected at 129 | the first 129 lines of page-3 seed 1 with the merged-page fix reverted |
@@ -176,14 +184,28 @@ client holds them; a pull from cursor 0 carried no pass, so `Abort` restores `No
 needs `~quiet` like the writers, so `ResyncCompletes` still holds: failures stop when the system
 quiesces. `IndInv` stays inductive with `Abort` in `Next`.
 
-`Abort` comes before the rollback, while the guard's `FOR KEY SHARE` still orders the pull against a
-purge or erasure. When the connection itself is gone the server has already dropped that lock, so a
-purge of the same owner that commits between the failure and the line would show as a `Purge` during an
-open pull. That needs a tombstone of the same owner past its cutoff in that window.
+Two failures still have no line. Neither is a safety gap. A pull changes no server row, so a
+client that drops a pull's result is in a state the model reaches when that pull never ran: the
+same cursor, replica and pass, against whatever the writers and purges did meanwhile. The model
+checks that state, and `Begin` resyncs it when a purge moved the horizon past the cursor. Both
+cases make trace validation reject a correct run, and they need no model change.
 
-A failed commit after `Finish` is not covered: the line says the page was served, the client never got
-it, and its next pull reads rows the model already applied. A pull is read-only, so its commit fails
-only when the connection does.
+- A commit that fails after `Finish` was logged. `page_served` logs `Finish` before the commit, so
+  the line holds the lock that orders it against a purge. A pull is read-only, so its commit fails
+  only when the connection does. The client gets an error and keeps its old cursor, while the trace
+  spec has moved its cursor. The next pull reads rows the model already applied, and the trace is
+  rejected at the first read that returns a row the model's cursor has passed. A response lost after
+  a good commit does the same to the client, and no server-side line can see that.
+- A purge or an erasure that commits while a failed-over primary's connection is dead. `Abort` comes
+  before the rollback, while the guard's `FOR KEY SHARE` still orders the pull against a purge or an
+  erasure. When the connection is gone, the server dropped that lock with it, so a purge of the same
+  owner can commit before the server sees the failed query and logs `Abort`. The trace then shows a
+  `Purge` during an open pull, which the model's `Purge` forbids. The pull returned nothing, so the
+  client keeps its cursor, and the next `Begin` sees the raised horizon. It needs a tombstone of the
+  same owner past its cutoff in that window. An erasure in the window shows the same way.
+
+A trace from a failover test can therefore be rejected without a fault in the code. Read such a
+rejection against these two cases before you change the model.
 
 `sync_pull_trace_failed_pulls_match_the_model` (`tests/pull_trace.rs`) fails one pull in four before one
 of its table queries and writes `SyncPull/pull_failures-<seed>.ndjson`.

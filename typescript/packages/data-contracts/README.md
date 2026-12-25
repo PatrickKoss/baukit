@@ -435,11 +435,12 @@ opens another subject, resets product-provided user-scoped memory, and publishes
 only an open/migrated/hydrated partition. Call `handleSessionExpired(subject)` for a
 terminal authentication expiry; it closes and blocks without inventing a
 subject switch. For the auth reason `profile_erased`, call `handleProfileErased(subject)`
-with a configured `erase` hook. It closes and deletes the last selected partition,
-removes its registry entry, and ends blocked with reason `profile-erased`. The
+with a configured `erase` hook. It closes and deletes the partition of `subject`,
+removes its registry entry, and ends blocked with reason `profile-erased`. The registry names the
+partition when it is still opening or when an earlier start of the app opened it. The
 `cleanup` field is `pending` while the transition is queued or running, `complete`
-after erasure or when no partition needs erasing, and `failed` if closing or
-erasing fails or no `erase` hook is configured. The `error` is a sign-in reminder
+after erasure or when this device has no partition of `subject`, and `failed` if closing or
+erasing fails, the registry cannot be read, or no `erase` hook is configured. The `error` is a sign-in reminder
 unless cleanup fails, when it holds the cleanup error. Show a cleanup-failure
 alert only when `cleanup === 'failed'`. The lifecycle retains the partition
 context after `clear()` or `handleSessionExpired(subject)`, so token clearing can happen
@@ -448,7 +449,15 @@ the erased subject again preserves its cleanup outcome and error. Concurrent
 selection cannot reopen the erased profile; a new profile ID opens a fresh
 partition after cleanup. The registry entry is marked before anything is deleted, so the next start
 finishes a deletion that failed or that the end of the app cut off. When the mark cannot be written, the
-deletion still runs, and `cleanup` is `failed`.
+deletion still runs, and `cleanup` is `failed`. The same goes for a registry that cannot be read. A mark
+that was set before then stays, and the next start deletes again. With a custom `resolveStore` the call asks it
+for the store name, so `erase` also runs for a profile that this device never had.
+
+While another profile is selected or opens, `handleProfileErased(subject)` deletes the partition of `subject` in
+the background. The open partition, the state and the user memory stay as they are. The call resolves when the
+data is gone or this device never had it. When the deletion fails, or the registry cannot be read, it rejects.
+`failedErasures` then lists it, the state does not change, and the next transition tries again. When
+`resolveStore` fails, there is no store name to try again with, so the call only rejects.
 
 After a restart no profile is confirmed, so a `profile_erased` answer names only the account of its token.
 Pass `account` and `erased` to `useSessionPersistence`, or `selectSubject(profileId, account)` and
@@ -460,8 +469,57 @@ useSessionPersistence(lifecycle, {
   sessionExpiredReason,
   account: unverifiedTokenAccount(accessToken),
   erased: sessionExpiredEvent?.erased,
+  client: authClient,
 });
 ```
+
+`client` is optional. With it the hook hears a `profile_erased` event itself and deletes the named profile
+at once. Without it, a session or another end that arrives before React renders this one hides the event,
+and the data stays. An event that names only the account also counts when React renders another end instead.
+
+An answer can also say that a profile is erased after its account left. The session of the next account
+must stay then, so this goes another way:
+
+```ts
+export const otherErasures = new ErasedProfileReports();
+
+createApiRuntime({
+  ...options,
+  onOtherProfileErased: ({ subject, refusedAccount }) =>
+    otherErasures.report({ profileId: subject, account: refusedAccount }),
+});
+
+useSessionPersistence(lifecycle, { ...session, otherErasures });
+```
+
+A report made while no hook is mounted waits for the next one. A deletion that fails is in
+`failedErasures`, and the next transition tries again.
+
+A report has these limits:
+
+- `profileId` must be the ID that the app passes to `selectSubject`, or as `profileId` to
+  `useSessionPersistence`. With any other value, such as a counter that `sessionSubject` returns, nothing is
+  deleted, and nothing fails.
+- With an opaque token, or an `account` that is left out, it deletes nothing, also when the profile ID is
+  known.
+- A profile that is still selected goes when its partition closes, but only if the report has a `profileId`.
+  A report with an account alone is not repeated, because the same token can have confirmed a new profile
+  by then.
+- A report that waits for a hook, for the partition to close or for a registry that could not be written is
+  only in memory. When the app ends before that, it is gone and the data stays. It goes when the
+  same account is refused again on this device, or with `purgeSignedOutPartitions`. Once the registry entry
+  is marked, the next start finishes the deletion.
+
+`handleAccountErased` resolves with what it found, so a test in your app can prove that the ID is right:
+
+- `erased`: At least one partition is deleted.
+- `waits-for-close`: The partition of `profileId` is still selected and goes when it closes.
+- `kept`: The account has a partition, but the report does not prove that it is erased, for example because a
+  newer token confirmed it.
+- `not-found`: Nothing here matches. The report has another profile ID or no readable account, or no owner is
+  recorded. Normal for a repeated report and on another device.
+
+It still rejects when a deletion fails.
 
 `unverifiedTokenAccount` comes from `@baukit/api-runtime`, `erased` from the session event of the auth
 packages. The registry entry then records which account and token confirmed the profile, as a digest of the
@@ -561,7 +619,9 @@ must expose a callback-scoped view and make all callback writes visible
 together, or none if the callback throws/rejects. The stronger composite suite
 also proves callback results, compound and write-plus-outbox-shaped atomicity,
 joined reentrancy, quota normalization, close behavior, and concurrent
-transaction serialization. The scoped suite proves offline E→F→E record and
+transaction serialization. It also starts several writes at once: they commit
+together, or none is stored when one fails, and an ended transaction context
+rejects with `storage_closed`. The scoped suite proves offline E→F→E record and
 outbox isolation, close-before-open ordering, memory reset,
 corrupt-registry blocking, server-subject checks, and terminal expiry. It also
 proves that a deleted account leaves nothing in the store and that other

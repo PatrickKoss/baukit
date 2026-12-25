@@ -4,6 +4,15 @@ All notable changes to `baukit-trace` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `database::create_events_table` creates `baukit_trace_events` in the step that runs the migrations, for processes whose login may not create tables.
+- `log_failure(attempt)` logs the error of a service method once. An expected refusal writes `request refused` at INFO and leaves the span without an error. A fault writes WARN and marks the span as failed.
+
+### Changed
+
+- `DatabaseTrace::prepare` creates the table only when it is missing, so it needs no `CREATE` on the schema once the table exists.
+
 ## [0.51.4] - 2026-12-23
 
 ### Changed

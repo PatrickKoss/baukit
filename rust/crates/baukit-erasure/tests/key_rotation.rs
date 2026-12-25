@@ -128,12 +128,10 @@ async fn every_reader_finds_a_fence_under_a_key_its_instance_never_saw() -> Test
         .erase("alice", login, ERASE_KEY, &Product)
         .await?;
     assert_eq!(replayed, erased);
-    assert!(matches!(
-        service(&stale)?
-            .erase("bob", login, ERASE_KEY, &Product)
-            .await,
-        Err(ErasureError::Conflict)
-    ));
+    assert_eq!(
+        service(&stale)?.preflight("bob", login, ERASE_KEY).await?,
+        ErasurePreflight::Proceed
+    );
     assert_eq!(versions(&pool, "operations").await?, [2]);
     Ok(())
 }
@@ -143,13 +141,13 @@ async fn every_reader_finds_a_fence_under_a_key_its_instance_never_saw() -> Test
 async fn instances_that_know_different_keys_wait_for_each_other() -> TestResult {
     let (_container, pool, store) = database().await?;
     let mut before = store.begin().await?;
-    store.lock_key(&mut before, ERASE_KEY).await?;
+    store.lock_key(&mut before, "alice", ERASE_KEY).await?;
     let guarded = store.begin_guarded_write("alice", None).await?;
     let rotated = instance(&pool).await?;
     rotate(&rotated).await?;
 
     let mut after = rotated.begin().await?;
-    let same_key = rotated.lock_key(&mut after, ERASE_KEY);
+    let same_key = rotated.lock_key(&mut after, "alice", ERASE_KEY);
     assert!(tokio::time::timeout(LOCK_WAIT, same_key).await.is_err());
     let same_subject = rotated.begin_guarded_write("alice", None);
     assert!(tokio::time::timeout(LOCK_WAIT, same_subject).await.is_err());
@@ -174,12 +172,10 @@ async fn one_idempotency_key_stays_one_operation_across_a_rotation() -> TestResu
         .erase("alice", later_login(), ERASE_KEY, &Product)
         .await?;
     assert_eq!(replayed, erased);
-    assert!(matches!(
-        service(&store)?
-            .erase("bob", login, ERASE_KEY, &Product)
-            .await,
-        Err(ErasureError::Conflict)
-    ));
+    assert_eq!(
+        service(&store)?.preflight("bob", login, ERASE_KEY).await?,
+        ErasurePreflight::Proceed
+    );
     assert_eq!(versions(&pool, "operations").await?, [1]);
     Ok(())
 }
@@ -371,11 +367,15 @@ async fn fence(store: &MemoryErasureStore, subject: &str, key: &str) -> TestResu
 async fn a_locked_erase_key_holds_back_only_itself_in_memory() -> TestResult {
     let store = started_memory_store(MemoryJobStore::new()).await?;
     let mut holder = store.begin().await?;
-    store.lock_key(&mut holder, ERASE_KEY).await?;
+    store.lock_key(&mut holder, "alice", ERASE_KEY).await?;
     let mut other = store.begin().await?;
-    tokio::time::timeout(LOCK_ACQUIRE, store.lock_key(&mut other, SECOND_KEY)).await??;
+    tokio::time::timeout(
+        LOCK_ACQUIRE,
+        store.lock_key(&mut other, "alice", SECOND_KEY),
+    )
+    .await??;
     let mut waiting = store.begin().await?;
-    let same_key = store.lock_key(&mut waiting, ERASE_KEY);
+    let same_key = store.lock_key(&mut waiting, "alice", ERASE_KEY);
     assert!(tokio::time::timeout(LOCK_WAIT, same_key).await.is_err());
     Ok(())
 }

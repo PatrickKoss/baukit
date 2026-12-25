@@ -49,7 +49,7 @@ ensure_kubernetes_definitions() {
     mkdir -p "$cache_dir"
     local download
     download=$(mktemp "$kubernetes_definitions.download.XXXXXX")
-    if ! curl -fsSL --retry 3 -o "$download" "$kubernetes_definitions_url"; then
+    if ! curl -fsSL --retry 3 --retry-all-errors -o "$download" "$kubernetes_definitions_url"; then
       rm -f -- "$download"
       printf 'ERROR: kubernetes-json-schema definitions are not cached and could not be fetched\n' >&2
       return 1
@@ -169,6 +169,10 @@ if [[ -n $pre_rendered ]]; then
     printf 'ERROR: rendered platform directory is missing or empty: %s\n' "$pre_rendered" >&2
     exit 2
   fi
+fi
+
+if [[ -z $render_output ]]; then
+  baukit_use_tools "$repo_root" pyyaml
 fi
 
 pinned_flux_version=v$(baukit_tool_version "$repo_root" flux)

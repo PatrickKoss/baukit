@@ -1,7 +1,7 @@
 # Replay-safe HTTP mutations
 
-**Status:** Shared protocol with a header parser, a client key store, and a conformance check.
-Storage stays in each product.
+**Status:** Shared protocol with a header parser, a client key store, a receipt store for
+PostgreSQL, and a conformance check. A product may keep a replay table of its own that follows it.
 **Applies to:** `POST` and `PATCH` routes, and any other write whose effect must not repeat when a
 client resends it after a lost response.
 **Related:** [revision preconditions](../../rust/crates/baukit-http/README.md#revision-preconditions),
@@ -20,10 +20,12 @@ server stores the result of the first attempt in the same transaction as the eff
 | --- | --- |
 | Header parser and error mapping | `baukit_http::IdempotencyKeyRule`, `IdempotencyError` |
 | Default CORS allowlist entry for `Idempotency-Key` | `baukit_http::finalize` and `layers` |
+| Receipts: port, PostgreSQL adapter, in-memory fake, fingerprint, purge, erasure | `baukit_http::IdempotencyReceipts`, `PostgresIdempotencyReceipts`, `MemoryIdempotencyReceipts` |
 | Conformance check for the storage path | `baukit_test::check_replay_safe_mutation_conformance` |
 | Client key store and outcome classifier | `@baukit/api-runtime/idempotency` |
 | Keyed `POST` and `PATCH` retries | `createApiFetch` with `retry.methods` |
-| Replay table, fingerprint, snapshot, cleanup | the product |
+| Model of the key's life from the client to the purge | [`models/IdempotencyLifecycle`](../../models/IdempotencyLifecycle/README.md) |
+| Canonical body, the body of the answer, the owner | the product |
 
 ## Which routes take a key
 
@@ -58,7 +60,8 @@ itself, so the column width does not depend on `max` and a leaked table does not
 | Required key missing | 400 | `idempotency_key_required` | none |
 | Repeated header, empty, too short, too long, or a byte outside visible ASCII | 400 | `invalid_idempotency_key` | `reason`, one of `InvalidIdempotencyKey::reason` |
 | Same key, same scope, different fingerprint | 409 | `idempotency_key_reused` | none |
-| First request with the key still running, and the product chose not to wait | 409 | `idempotency_key_in_progress` | none |
+| First request with the key still running, and the claim no longer waits | 409 | `idempotency_key_in_progress` | none |
+| First request committed, and its answer is no longer stored | 409 | `idempotency_key_expired` | none |
 
 The IETF `Idempotency-Key` draft suggests 422 for key reuse. Every Baukit product already used
 409, and a client treats both the same way, so the contract keeps 409.
@@ -82,7 +85,12 @@ The fingerprint is SHA-256 over canonical bytes of the request as the handler un
 2. Build `{"operation": ..., "target": ..., "expectedRevision": ..., "input": ...}` as a
    `serde_json::Value`. Baukit builds `serde_json` without `preserve_order`, so object members
    sort by key.
-3. Serialize with `serde_json::to_vec` and hash.
+3. Serialize with `serde_json::to_vec` and pass the bytes to `ReceiptRequest::new`. It hashes them
+   together with the owner, the operation and the key.
+
+The key belongs in the hash. A plain digest of a short body, such as a yes or a date, tells anyone who
+can read the table what the body was after a few guesses. With the random key in it they would have
+to guess the key too, and the server has the key whenever it compares.
 
 Hashing the raw body makes a retry with different whitespace or member order look like a new
 request. Hashing a Rust struct directly ties the digest to field declaration order, so moving a
@@ -105,14 +113,23 @@ COMMIT
 ```
 
 The claim, the effect, and the snapshot share one transaction. A rollback leaves no replay row, so
-the next attempt runs as new. A pending row committed before the effect, with a second transaction
-to finish it, is not allowed. A crash between the two leaves a key that can neither run nor replay.
+the next attempt runs as new. That is why the client keeps its key after a 4xx. A pending row
+committed before the effect, with a second transaction to finish it, is not allowed. A crash between
+the two leaves a key that can neither run nor replay.
 
-Claim with `INSERT ... ON CONFLICT DO NOTHING RETURNING`, and on no row read it with
-`SELECT ... FOR UPDATE`. A second request with the same key blocks on the unique index until the
-first commits or rolls back, then replays or runs. A product that sets `lock_timeout` maps the
-timeout to 409 `idempotency_key_in_progress`. An advisory lock on the scope works as well, as long
-as the lookup happens after the lock.
+`PostgresIdempotencyReceipts` claims with `INSERT ... ON CONFLICT ... DO UPDATE ... WHERE`, where the
+`WHERE` lets only a forgotten row be taken over. A second request with the same key blocks on the
+unique index until the first commits or rolls back, then replays or runs. The statement locks a row
+that it finds, also when the `WHERE` is false. So no purge can delete the row before the next
+statement reads it. A product with a query of its own needs the same: with `DO NOTHING` a purge can
+delete the row between the `INSERT` and the `SELECT`, and the claim has to start over.
+
+`lock_timeout` ends the whole transaction, not only the statement. The claim therefore runs in a
+savepoint and sets the timeout there. When it runs out, the claim answers 409
+`idempotency_key_in_progress` and the transaction goes on with the timeout it had before.
+
+The table refuses a commit that leaves a claim without an answer. An advisory lock on the scope works
+as well in a table of your own, as long as the lookup happens after the lock.
 
 Only committed effects get a snapshot. Validation and precondition failures are not replayed,
 because the rollback removes the row.
@@ -127,12 +144,17 @@ to tell them apart.
 
 ## Expiry and cleanup
 
-Every replay row has `expires_at`. The retention horizon is a product constant of 24 hours to
-7 days. An expired row is invisible. A request with that key runs as new and replaces the row.
-Clients must stop reusing a key before the server horizon, which is why the client key store takes
-`ttlMs`.
+A receipt has two deadlines. Until `expires_at` it answers a repeat, for 24 hours by default. Then the
+purge clears status and body, and the row refuses its key with `idempotency_key_expired` until
+`forget_at`, for 30 more days by default. A key whose row was simply deleted would run again, and a
+client that retries late would write twice without a sign of it.
 
-Cleanup deletes expired rows in bounded batches, for example
+After `forget_at` the server no longer knows the key. Clients must stop using a key before that. The
+client key store takes `ttlMs` for it. Keep `ttlMs` plus the longest time a request can wait in a
+queue of the app below both retentions together. A `ttlMs` below `expires_at` gives the user the
+stored answer instead of an error.
+
+Cleanup deletes rows in bounded batches, for example
 `WITH batch AS MATERIALIZED (SELECT pk ... WHERE expires_at < now() ORDER BY expires_at LIMIT $1 FOR
 UPDATE SKIP LOCKED) DELETE ... WHERE pk IN (SELECT pk FROM batch)`, looped until a batch comes back
 short or a per-run cap is hit. Keep the limited `SELECT` in the `WITH` part. Written directly inside
@@ -146,16 +168,21 @@ that holds `BYPASSRLS`. The conformance check fails a product whose cleanup dele
 
 ## Erasure
 
-Account erasure removes the owner's replay rows in the erasure transaction, through
-`ON DELETE CASCADE` from the owner row or an explicit delete. A soft delete or pseudonymization of
-the owner row does not fire the cascade, so products that erase that way delete replay rows
-explicitly. The replay table belongs in the product's erasure inventory.
+Account erasure removes the owner's replay rows in the erasure transaction, through `ON DELETE
+CASCADE` from the owner row or an explicit delete such as `erase_owner_idempotency_receipts`. The
+delete does not see a claim that is still open. Its receipt would come back after the erasure. Open
+the handler's transaction with `baukit_erasure::begin_fenced_write`, or add a foreign key to the
+owner. The [baukit-http README](../../rust/crates/baukit-http/README.md#receipts-and-erasure) shows
+both. A soft delete or pseudonymization of the owner row does not fire the cascade, so products that
+erase that way delete replay rows explicitly. The replay table belongs in the product's erasure
+inventory.
 
 ## Privacy
 
 - Keys and bodies are never logged, traced, or put in metrics labels. `IdempotencyKey` hides its
   value from `Debug`.
 - Error messages do not echo the key or the stored result.
+- `ReceiptRequest` and `StoredAnswer` hide owner, digests and body from `Debug`.
 - A snapshot holds only what the first response held. Snapshots of personal content live no longer
   than the retention horizon and go with erasure.
 
@@ -164,9 +191,10 @@ explicitly. The replay table belongs in the product's erasure inventory.
 Encryption of snapshots is not required. It is required for one class: a response that carries a
 value the product does not store in plaintext anywhere else, such as a new API token, a webhook
 signing secret, or a one-time recovery code. Such a snapshot is encrypted with
-`baukit-credential-vault`'s `CredentialCipher`, using the replay row's ID as the scope so the
-associated data binds the ciphertext to that row. A product that does not want to hold the key
-makes the route non-replayable and documents that a lost response means rotating again.
+`baukit-credential-vault`'s `CredentialCipher`, using owner, operation and key as the scope so the
+associated data binds the ciphertext to that row. The receipt store takes the ciphertext as the
+body. A product that does not want to hold the key makes the route non-replayable and documents that
+a lost response means rotating again.
 
 An ordinary snapshot is a copy of rows that sit in plaintext in the same database,
 so encrypting the copy protects nothing an attacker with table access could not read next door.
@@ -203,15 +231,48 @@ await sendIdempotentMutation(keys, intent, (key) =>
 
 `classifyMutationError` sorts each failure into `committed`, `not-committed`, or
 `possibly-committed`. Network errors, aborts, 408, 429, 5xx, and 409 `idempotency_key_in_progress`
-are possibly committed, and the store keeps the key for the next attempt. Other 4xx responses are
-not committed, and the store drops the key. A different body is a different intent and gets a new
-key. The default store lives in memory. Pass `storage` to keep keys across reloads or app restarts.
-A product whose API client throws its own error type passes `classifyError` to the store, so its
-definite rejections drop the key instead of counting as possibly committed.
+are possibly committed. `idempotency_key_reused` and `idempotency_key_expired` are `key-refused`.
+Other 4xx responses are not committed. The store drops the key after a commit and after
+`key-refused`, and keeps it otherwise. A 4xx keeps it too, because it does not tell what an earlier
+or parallel send with the same key did, and the server stored nothing for the rejected one. A
+different body is a different intent and gets a new key. The default store lives in memory. Pass
+`storage` to keep keys across reloads or app restarts. A product whose API client throws its own
+error type passes `classifyError` to the store, so that a code of its own for a reused key drops the
+key.
 
 Two sends of one intent that overlap carry one key, because the store holds the key from the first
-`keyFor` until the intent settles. The server then replays the first result or answers
-`idempotency_key_in_progress`, and the effect happens once.
+`keyFor` until a send commits. Tabs that share a storage choose the key under a Web Lock. The server
+then replays the first result or answers `idempotency_key_in_progress`, and the effect happens once.
+
+### When a key runs out
+
+A key can pass `ttlMs` while nobody knows whether its write happened. The next `keyFor` then rejects
+with the code `idempotency_key_expired`. A server that still knows the key and no longer has its
+answer uses the same code. So an app handles one case:
+
+```ts
+import { isIdempotencyKeyExpired } from '@baukit/api-runtime/idempotency';
+
+try {
+  await sendIdempotentMutation(keys, intent, send);
+} catch (error) {
+  if (!isIdempotencyKeyExpired(error)) throw error;
+  await reloadNotes();
+  askWhetherToSaveAgain();
+}
+```
+
+The error comes once. The next call for the same intent gets a new key and writes again. So the user
+or a fresh look at the server's data has to decide in between.
+
+- No Baukit package repeats this error by itself. `createApiFetch` retries 429, 502, 503 and 504 only.
+- An outbox or a queue of your own must not repeat it either. Take the item out of the automatic
+  retries, load the server's state and drop the item when its effect is there. Otherwise ask the user.
+- The error comes also when each send ended with a 4xx. The store cannot see that nothing is in doubt.
+  `createApiFetch` can repeat a `POST` after a 502, and when the repeat gets a 403, the first try may
+  still have written.
+- After a restart of the app the error can come a second time, because the store writes nothing before
+  it throws.
 
 `createApiFetch` retries `POST` and `PATCH` only when `retry.methods` names them and the request
 carries `Idempotency-Key`. An unkeyed `POST` never retries.

@@ -4,7 +4,7 @@ use std::{
     pin::pin,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     task::{Context, Poll, Waker},
     time::Duration,
@@ -28,19 +28,32 @@ use baukit_auth::{
 use baukit_config::Secret;
 use baukit_data_subject::*;
 use baukit_erasure::{
-    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
-    reject_fenced_subject, test_support::started_hash_keys,
+    ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureService,
+    PostgresErasureStore, reject_fenced_subject, test_support::started_hash_keys,
 };
 use baukit_jobs::{JobHandler, PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
 use baukit_test::{
     FakeIdentityAccountDeleter, InMemoryApiTokenStore, MockOidcServer, PostgresTestContainer,
+    SimClock,
 };
 
 use serde_json::{Value, json};
 use sqlx::{Connection as _, PgConnection, PgPool};
 use tower::ServiceExt as _;
 use uuid::Uuid;
+
+const WORKER_WAIT: Duration = Duration::from_secs(5);
+
+pub fn fast_worker() -> WorkerConfig {
+    WorkerConfig {
+        concurrency: 1,
+        poll_interval: Duration::from_millis(10),
+        retry_initial: Duration::from_millis(10),
+        retry_max: Duration::from_millis(10),
+        ..WorkerConfig::default()
+    }
+}
 
 pub const ERASURES: &str = "/api/v1/data-subject/erasures";
 pub const SIGNING_KEY: &[u8] =
@@ -71,11 +84,21 @@ pub struct Product {
     pub fail_subject: AtomicBool,
     /// This hook call, counted from the next one as 1, ends the lent transaction and returns `Ok`.
     end_on_call: std::sync::Mutex<Option<(usize, End)>>,
+    /// While a test holds it, an export or erasure that has begun does not go on.
+    pub work_gate: tokio::sync::Mutex<()>,
+    /// How long every export or erasure takes.
+    pub work_millis: AtomicU64,
 }
 
 impl Product {
     pub fn end_on_call(&self, call: usize, end: End) {
         *self.end_on_call.lock().expect("no test panicked") = Some((call, end));
+    }
+
+    async fn work(&self) {
+        drop(self.work_gate.lock().await);
+        let millis = self.work_millis.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(millis)).await;
     }
 
     async fn end_when_told(&self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
@@ -159,6 +182,7 @@ impl DataSubjectProduct for Product {
         subject: &LocalSubject,
     ) -> Result<ErasureReport, sqlx::Error> {
         self.erases.fetch_add(1, Ordering::SeqCst);
+        self.work().await;
         let retained: i64 =
             sqlx::query_scalar("SELECT count(*) FROM legal_records WHERE subject_id = $1")
                 .bind(&subject.subject_id)
@@ -205,6 +229,7 @@ impl DataSubjectExportProduct for Product {
         subject: &LocalSubject,
     ) -> Result<Vec<ExportCategory>, sqlx::Error> {
         self.exports.fetch_add(1, Ordering::SeqCst);
+        self.work().await;
         let id: Option<String> =
             sqlx::query_scalar("SELECT id FROM product_subjects WHERE id = $1")
                 .bind(&subject.subject_id)
@@ -251,14 +276,17 @@ impl DataSubjectExportProduct for Product {
 
 pub type Deleter = Arc<FakeIdentityAccountDeleter>;
 pub type Audit = RecordingAuditEvents;
-pub type FixtureErasure = ErasureService<Deleter, Audit>;
-pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X, Audit>;
+/// Time that ignores steps of the host's clock, so no step can end a lease of a few seconds.
+pub type FixtureClock = SimClock;
+pub type FixtureErasure = PostgresErasureService<Deleter, Audit, FixtureClock>;
+pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X, Audit, FixtureClock>;
 
 pub struct Fixture<X = NoExport> {
     pub hash_keys: ErasureHashKeys,
     pub container: PostgresTestContainer,
     pub pool: PgPool,
-    pub store: PostgresDataSubjectStore<Deleter, X, Audit>,
+    pub clock: FixtureClock,
+    pub store: PostgresDataSubjectStore<Deleter, X, Audit, FixtureClock>,
     pub erasure: FixtureErasure,
     pub audit: Audit,
     pub product: Arc<Product>,
@@ -329,7 +357,9 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let pool = PgPool::connect(container.connection_url()).await?;
         seed_database(&pool).await?;
         let hash_keys = started_hash_keys(&pool).await?;
-        let erasure_store = PostgresErasureStore::new(pool.clone(), hash_keys.clone());
+        let clock = SimClock::starting_at(Timestamp::now());
+        let erasure_store =
+            PostgresErasureStore::new(pool.clone(), hash_keys.clone()).with_clock(clock);
         let deleter = Arc::new(FakeIdentityAccountDeleter::default());
         let retention = identity_retention(delete_identity, &deleter);
         let audit = Audit::new();
@@ -363,6 +393,7 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
             hash_keys,
             container,
             pool,
+            clock,
             store,
             erasure,
             audit,
@@ -516,7 +547,18 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         .await
     }
     pub async fn run_until(&self, id: Uuid) -> Result<OperationResource, Box<dyn Error>> {
-        self.run_handler_until(
+        self.run_until_with(id, fast_worker(), WORKER_WAIT).await
+    }
+
+    pub async fn run_until_with(
+        &self,
+        id: Uuid,
+        config: WorkerConfig,
+        wait: Duration,
+    ) -> Result<OperationResource, Box<dyn Error>> {
+        self.run_worker_until(
+            config,
+            wait,
             Arc::new(DataSubjectHandler::new(
                 self.store.clone(),
                 Arc::<Product>::clone(&self.product),
@@ -574,6 +616,22 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
     pub async fn run_handler_until<H, F, Fut>(
         &self,
         handler: Arc<H>,
+        done: F,
+    ) -> Result<(), Box<dyn Error>>
+    where
+        H: JobHandler,
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Result<bool, sqlx::Error>>,
+    {
+        self.run_worker_until(fast_worker(), WORKER_WAIT, handler, done)
+            .await
+    }
+
+    async fn run_worker_until<H, F, Fut>(
+        &self,
+        config: WorkerConfig,
+        wait: Duration,
+        handler: Arc<H>,
         mut done: F,
     ) -> Result<(), Box<dyn Error>>
     where
@@ -584,17 +642,12 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let runner = WorkerRunner::new(
             Arc::new(PostgresJobStore::new(self.pool.clone())),
             handler,
-            WorkerConfig {
-                concurrency: 1,
-                poll_interval: Duration::from_millis(10),
-                retry_initial: Duration::from_millis(10),
-                retry_max: Duration::from_millis(10),
-                ..WorkerConfig::default()
-            },
-        )?;
+            config,
+        )?
+        .with_clock(self.clock);
         let shutdown = ShutdownToken::new(Duration::from_secs(1));
         let worker = tokio::spawn(runner.run(shutdown.clone()));
-        let result = tokio::time::timeout(Duration::from_secs(5), async {
+        let result = tokio::time::timeout(wait, async {
             loop {
                 if done().await? {
                     return Ok::<_, sqlx::Error>(());
@@ -671,6 +724,8 @@ async fn seed_database(pool: &PgPool) -> Result<(), Box<dyn Error>> {
         baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
         POSTGRES_MIGRATION_SQL,
         POSTGRES_EXPORTS_MIGRATION_SQL,
+        POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL,
+        POSTGRES_CANCELLED_JOB_MIGRATION_SQL,
         "CREATE TABLE product_subjects (id TEXT PRIMARY KEY, authentication_subject TEXT, lookup_hash BYTEA NOT NULL); CREATE TABLE legal_records (subject_id TEXT NOT NULL); INSERT INTO legal_records VALUES ('internal-restricted');",
     ] {
         sqlx::raw_sql(sql).execute(pool).await?;
@@ -708,7 +763,7 @@ fn identity_retention(
 
 async fn fixture_router(
     issuer: &MockOidcServer,
-    store: &PostgresDataSubjectStore<Deleter, impl DataSubjectExportProduct, Audit>,
+    store: &PostgresDataSubjectStore<Deleter, impl DataSubjectExportProduct, Audit, FixtureClock>,
     product: &Arc<Product>,
     erasure: &FixtureErasure,
 ) -> Result<(Router, String), Box<dyn Error>> {

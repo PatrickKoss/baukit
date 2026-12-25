@@ -53,10 +53,10 @@ def kustomization(name, depends_on=()):
     }
 
 
-def run_without(document, *names):
+def run_without(items, *names):
     return process_runner.run_process(
         [sys.executable, str(E2E / "without.py"), *names],
-        input="\n".join(json.dumps(item) for item in document["items"]),
+        input="\n".join(json.dumps(item) for item in items),
         capture_output=True,
         text=True,
         check=False,
@@ -84,25 +84,26 @@ def referenced_bases():
     }
 
 
+def json_lines(text):
+    return [json.loads(line) for line in text.splitlines()]
+
+
 class WithoutTests(unittest.TestCase):
     def test_drops_the_kustomization_and_its_dependency_edges(self):
-        document = {
-            "kind": "List",
-            "items": [kustomization("e2e-a"), kustomization("e2e-b", ["e2e-a", "e2e-c"])],
-        }
-        result = run_without(document, "e2e-a")
+        items = [kustomization("e2e-a"), kustomization("e2e-b", ["e2e-a", "e2e-c"])]
+        result = run_without(items, "e2e-a")
         self.assertEqual(result.returncode, 0, result.stderr)
-        items = json.loads(result.stdout)["items"]
-        self.assertEqual([item["metadata"]["name"] for item in items], ["e2e-b"])
-        self.assertEqual(items[0]["spec"]["dependsOn"], [{"name": "e2e-c"}])
+        kept = json_lines(result.stdout)
+        self.assertEqual([item["metadata"]["name"] for item in kept], ["e2e-b"])
+        self.assertEqual(kept[0]["spec"]["dependsOn"], [{"name": "e2e-c"}])
 
     def test_keeps_everything_without_names(self):
-        document = {"apiVersion": "v1", "kind": "List", "items": [kustomization("e2e-a")]}
-        result = run_without(document)
-        self.assertEqual(json.loads(result.stdout), document)
+        items = [kustomization("e2e-a"), kustomization("e2e-b")]
+        result = run_without(items)
+        self.assertEqual(json_lines(result.stdout), items)
 
     def test_unknown_name_exits_2(self):
-        result = run_without({"kind": "List", "items": [kustomization("e2e-a")]}, "e2e-x")
+        result = run_without([kustomization("e2e-a")], "e2e-x")
         self.assertEqual(result.returncode, 2)
         self.assertIn("e2e-x", result.stderr)
 
@@ -271,6 +272,17 @@ class HeavySlotTests(unittest.TestCase):
         self.assertEqual(output, f"held={Path(slot_dir, 'docker-heavy.slot-2.lock')}\n")
 
 
+def pinned_k3s_tag():
+    helper = PLATFORM / "local-git-http.sh"
+    result = process_runner.run_process(
+        ["bash", "-c", f'source "{helper}"; platform_k3s_image'],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.split(":", 1)[1].split("@", 1)[0]
+
+
 class DatastoreTests(unittest.TestCase):
     def test_cluster_uses_the_local_etcd_helper(self):
         text = (E2E / "run.sh").read_text()
@@ -278,6 +290,19 @@ class DatastoreTests(unittest.TestCase):
         self.assertIn('"${etcd_args[@]}" \\', text)
         self.assertIn("mapfile -t kubelet_args < <(platform_local_kubelet_args)", text)
         self.assertIn('"${kubelet_args[@]}" \\', text)
+
+    def test_only_the_throwaway_cluster_runs_etcd_without_fsync(self):
+        flag = "--etcd-arg=unsafe-no-fsync=true"
+        text = (E2E / "run.sh").read_text()
+        self.assertIn(f"etcd_no_fsync_arg='{flag}@server:0'", text)
+        self.assertIn('--k3s-arg "$etcd_no_fsync_arg" \\', text)
+        for script in ("local-git-http.sh", "platform-up.sh", "platform-lifecycle.sh"):
+            with self.subTest(script=script):
+                self.assertNotIn("unsafe-no-fsync", (PLATFORM / script).read_text())
+
+    def test_the_pinned_k3s_takes_etcd_arguments(self):
+        help_text = (PLATFORM / f"k3s/server-help-{pinned_k3s_tag()}.txt").read_text()
+        self.assertRegex(help_text, r"(?m)^\s+--etcd-arg ")
 
 
 class NodeRegistrationTests(unittest.TestCase):
@@ -1043,6 +1068,44 @@ class FalcoEventsTests(unittest.TestCase):
         self.assertIsNotNone(prefix)
         self.assertIn(f"{prefix.group(1)}-", excluded)
         self.assertIn("e2e-backup-", excluded)
+        self.assertIn("roles-app-migrate-", excluded)
+        self.assertFalse([name for name in excluded if "postgres-cluster-1".startswith(name)])
+
+    def test_the_roles_suite_opens_its_superuser_session_in_its_own_namespace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kubectl = Path(tmp) / "kubectl"
+            kubectl.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$@" >>"$STUB/calls"\ncat >"$STUB/stdin"\n'
+            )
+            kubectl.chmod(0o755)
+            result = process_runner.run_process(
+                [str(E2E / "tests/database-roles/superuser.sh"), "-v", "app_role=two words"],
+                env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "STUB": tmp},
+                input="select 1;\n",
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = Path(tmp, "calls").read_text().splitlines()
+            self.assertEqual(Path(tmp, "stdin").read_text(), "select 1;\n")
+        self.assertEqual(calls[:5], ["-n", "e2e-roles", "exec", "-i", "job/roles-superuser"])
+        self.assertNotIn("postgres", calls)
+        self.assertEqual(calls[-2:], ["-v", "app_role=two words"])
+
+    def test_the_noise_check_reports_the_shared_postgres_and_other_migrate_jobs(self):
+        self.EVENTS = [
+            falco_event("Critical", SHELL_RULE, "e2e-roles", "bash", "roles-app-migrate-k9cl7"),
+            falco_event("Critical", SHELL_RULE, "e2e-tenant", "bash", "other-migrate-k9cl7"),
+            falco_event("Critical", EXEC_RULE, "postgres", "psql", "postgres-cluster-1"),
+        ]
+        chainsaw = (E2E / "tests/falco/chainsaw-test.yaml").read_text()
+        step = chainsaw.split("name: no-warning-events-outside-the-triggers", 1)[1]
+        prefixes = re.findall(r"--exclude-pod ([a-z][^\s)]+)", step.split("if [", 1)[0])
+        filters = [word for prefix in prefixes for word in ("--exclude-pod", prefix)]
+        self.assertEqual(
+            self.rules(self.query("falco", "Warning", *filters)), [SHELL_RULE, EXEC_RULE]
+        )
 
     def test_pod_filter_matches_the_exact_pod(self):
         filters = ("--rule", SHADOW_RULE, "--pod", "shadow-reader")
@@ -1282,9 +1345,10 @@ class SpeedupBehaviorTests(unittest.TestCase):
 
     def test_local_registry_is_cluster_scoped_and_deleted_on_cleanup(self):
         body = (
-            "free_port() { echo 39123; }\n"
+            "free_ports() { echo 39123; }\n"
             'k3d() { printf "k3d %s\\n" "$*" >>"$CALLS"; }\n'
             "curl() { return 0; }\n"
+            "docker() { return 1; }\n"
             "registry_mirrors_detach() { :; }\n"
             "cluster_name=baukit-platform-e2e-s1of2\n"
             'state_dir="$TMP/state"\n'
@@ -1307,6 +1371,51 @@ class SpeedupBehaviorTests(unittest.TestCase):
             calls,
         )
         self.assertIn("k3d registry delete baukit-platform-e2e-s1of2-reg", calls)
+
+    def cleanup_calls(self, status, attached):
+        body = (
+            'in_own_session() { "$@"; }\n'
+            "bash() { :; }\n"
+            'k3d() { printf "k3d %s\\n" "$*" >>"$CALLS"; }\n'
+            "docker() {\n"
+            '  printf "docker %s\\n" "$*" >>"$CALLS"\n'
+            f"  [[ $2 != inspect ]] || {attached}\n"
+            "}\n"
+            "cluster_name=demo\n"
+            "cluster_created=true\n"
+            "local_registry_created=true\n"
+            "local_registry_name=demo-reg\n"
+            "keep_cluster=false\n"
+            "artifacts_collected=true\n"
+            'artifacts_dir="$TMP/artifacts"\n'
+            f"cleanup {status}\n"
+        )
+        result, calls = self.source_run(body)
+        self.assertEqual(result.returncode, status, result.stderr)
+        return calls
+
+    def test_cleanup_deletes_the_registry_before_the_cluster_whose_network_it_is_attached_to(self):
+        for status in (0, 1):
+            with self.subTest(status=status):
+                calls = self.cleanup_calls(status, "return 1")
+                self.assertLess(
+                    calls.index("k3d registry delete demo-reg"),
+                    calls.index("k3d cluster delete demo"),
+                )
+                self.assertNotIn("docker network rm k3d-demo", calls)
+
+    def test_cleanup_removes_a_network_that_a_leftover_container_kept(self):
+        for status in (0, 1):
+            with self.subTest(status=status):
+                calls = self.cleanup_calls(status, "echo client-a client-b")
+                self.assertEqual(
+                    calls[-3:],
+                    [
+                        "docker network disconnect --force k3d-demo client-a",
+                        "docker network disconnect --force k3d-demo client-b",
+                        "docker network rm k3d-demo",
+                    ],
+                )
 
     def test_monitoring_crds_oci_pin_matches_observability_stack(self):
         obs_docs = [

@@ -3,6 +3,1243 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.51.4 to 0.52.0
+
+Start with the pins: bump them, install the 0.52.0 CLI and skills, and [copy the template-owned
+files](../guide/upgrading.md#copy-the-template-owned-files) in one commit. `baukit check` fails until they match.
+`.baukit/template-files.toml` lists them. Most are in `scripts/`, `web/scripts/`, `mobile/scripts/`,
+`web/e2e/explore/` and `.github/workflows/`. Where a step below asks you to copy one of them, that commit already did
+it. The step then matters only if you keep a changed copy.
+
+After the bump, run the steps that release branches often miss before you start the full gate:
+`sh scripts/quality-gate.sh --only ts-duplicates,ts-unused,web-service-worker`. An app without `web/` calls the last one
+`mobile-service-worker`. It fails when the tracked `baukit-pwa-worker.js` comes from an older release. Then run
+`build:sw` in `web` and `mobile` and commit the file.
+
+1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
+   the `quantile` label of the `mcp_*` histograms to `_bucket`.
+   Follow [egress-host-names.md](egress-host-names.md) too. A trace shows the host of an outbound request only when the
+   options of the client list it, and `user-chosen` otherwise. `RUST_LOG=debug` no longer shows the debug lines of
+   the HTTP and TLS libraries.
+2. Clusters that load the observability packs: burn-rate alerts also need a minimum of bad requests, 5 for the
+   fast and slow pairs and 25 for the tickets. Load the recording rules together with the alerts, which read
+   the new `baukit:http_requests_5xx:increase1h`, `increase6h`, `increase3d`,
+   `baukit:http_requests_over_target:increase3d` and `baukit:traefik_service_requests_5xx:increase1h`.
+3. Bare metal servers: copy `audit-log-maxbackup=60` from `deploy/platform/k3s/baremetal/config.yaml` and
+   check that `/var/log/kubernetes/audit` has 6.4 GB free. Then restart k3s, one server at a time.
+4. `baukit check` has a new check, `protocols`. It fails on a table, web lock or channel that coordinates
+   several processes or tabs and has no entry in `models/protocols.toml`. If it finds more than you can fix with
+   the bump, start on `report` in `baukit-check.toml`, which prints the findings as notes:
+
+   ```toml
+   [protocols]
+   level = "report"
+   level-reason = "First run after the bump to 0.52.0, the findings are in issue 42."
+   ```
+
+   Then add the entries, or a waiver with a reason where a finding is false, and delete both lines. To enforce
+   one finished rule earlier, set `[protocols.rules] proto-register = { level = "enforce" }`.
+   [Settings of `baukit check`](../guide/check-settings.md) has every key.
+
+   For a table with a lease you need no model of your own. Set `model = "baukit:Lease"`, implement
+   `baukit_test::protocol::LeaseStore` for the table and call `lease_conformance` in the test you name.
+   [Lease tables](../guide/lease-tables.md) has a complete example. When the test fails, fix the store: it
+   found a write that a worker without the lease can still make.
+5. Products with a trace spec under `models/`: every `state` key of an event is required now. Move the keys the
+   code cannot always log to `optional`. See [trace-state-keys.md](trace-state-keys.md).
+6. `baukit check` is stricter about `baukit-check.toml`. Look for these in yours:
+   - `adapter-crates = ["shop-bank-client"]` under `[patterns]` is a config error. Write a table with the reason
+     for each crate:
+
+     ```toml
+     [patterns.adapter-crates]
+     shop-bank-client = "Signs each request with the time, as the bank asks."
+     ```
+
+     Leave out a crate that `rust-ambient-time-rng` does not report without the entry.
+   - `max-lines` above 400 under `[docs]` needs `max-lines-reason = "..."` next to it.
+   - A name under `[suppressions.max]` that is no kind of suppression is a config error, which lists the kinds.
+   - An entry in `[file_size.allowlist]` for a file without a limit, such as a test or generated code, is a
+     finding. Delete it.
+7. `baukit check test-programs` fails on a Rust file under `tests/` that Cargo never compiles. This happens when a
+   crate has `autotests = false`, or the file lies in a subdirectory, and no `mod` line names it. Add the line to
+   `backend/tests/main.rs` or the `mod.rs` beside the file, then run the tests in it, because nothing ran them
+   before. Delete the file if another test covers the same behaviour.
+   A product without a worker deletes `backend/tests/support/outbound_job.rs`, which only the worker tests use.
+8. [overflow-checks.md](overflow-checks.md): set `overflow-checks = true` for release builds, add `overflow` to
+   the `baukit check` lists, and copy the supervised erasure tasks. Panics now have a metric, an alert and a
+   log line with the source line.
+
+   The check also fails on a file under `src/` that no target reaches. It is dead code: delete it, or add the
+   `mod` line if the crate should have it. For a file that only the build script reads, name it in the script
+   from `src/` on, such as `"src/schema.rs"`.
+9. `baukit check protocols` allows no entry without a `model` in `models/protocols.toml`. Add
+   `max-without-model = 0` under `[protocols]` in `baukit-check.toml`. If you have entries with a `tool`
+   instead, set their number and the reason:
+
+   ```toml
+   [protocols]
+   max-without-model = 1
+   max-without-model-reason = "The draft lock guards one stored value. Its test runs random orders."
+   ```
+
+   Lower the number when an entry gets a model. A number higher than needed fails.
+10. `baukit check` has a new check, `login-theme`. Products with a Keycloak login theme do this:
+    - Copy `keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js`. When the application asked
+      for light on a device set to dark, the old script left the title and the labels white on white. Also copy
+      `keycloak/themes/baukit-accessible-test/login/theme.properties`, `scripts/keycloak-theme.browser.mjs` and
+      `scripts/tests/keycloak_theme_preferences.test.mjs`. If another repository builds your Keycloak image from
+      its own copy of the themes, update that copy too.
+    - Run `baukit check login-theme --root .` and change each color that it names. It fails below a contrast of
+      4.5:1. The red mark of a required field is the usual one, because Keycloak's `#c9190b` is too faint on a
+      dark card. The [CLI guide](../guide/cli.md#login-theme) lists what it measures.
+    - In your stylesheet, write the dark colors under `.pf-v5-theme-dark` and the light ones without a condition.
+      `@media (prefers-color-scheme: ...)` ignores the mode that the application asked for.
+    - Add `login-theme` after `overflow` to the `baukit check` lists in `.github/workflows/ci.yml` and `CLAUDE.md`.
+      Strict products copy `scripts/quality-gate.sh` and `docs/quality-gate.md`.
+11. `baukit check proofs` reads the header of every TLA+ model under `models/`. Each `<Name>/<Name>.tla`, and each
+    other module there that declares variables, needs at least one `Guards:` and one `Mutant:` line. Trace specs
+    and `models/lib` need none. Write each line in a `\*` comment, with paths from the repo root:
+
+    ```tla
+    \* Guards: backend/crates/app/src/payment.rs
+    \* Mutant: models/Payment/Payment.tla: `/\ attempt = held[s]` -> `/\ TRUE`
+    \* Omits: backend/crates/app/src/payment.rs::refund (a refund starts after the payment ended)
+    ```
+
+    The old text of a mutant occurs once in its file, `Mutant:` lines not counted. The check does not run the
+    mutant, so make the change once and see that `baukit models check <Name>` fails.
+    Add an `Omits:` line for each function that writes the same state and has no action in the model. It needs a
+    reason and a function that exists. A `\*` comment that already starts with `Actor:`, `Store:`, `Ghost:`,
+    `Hide:`, `States:`, `Scenario:` or `Omits:` must follow the [grammar](../verification.md#proof-headers), so
+    reword a comment that only happens to start like that.
+12. `baukit_sync::purge::guard_pull_cursor` is gone. Call `baukit_sync::pull::open_pull_window` instead, which was
+    already in 0.51, so you can switch before the bump. [sync-pull-window.md](sync-pull-window.md) shows the old and
+    the new call, what happens to the cursors that devices hold and how a full resync over several pages survives
+    a purge. An adapter for `baukit_test::check_purge_horizon_conformance` also needs `pull_page`,
+    `Position` and `push_deletion`.
+
+    Two more helpers of `baukit-test` changed. Pass `|| generate` instead of `generate` to `assert_differential` and
+    `check_differential`, which now build a fresh generator for each seed. `check_identity_erasure_conformance` now
+    erases `foreign_subject` too, so do not use that subject after the check.
+13. Products that purge tombstones: the `SELECT` of a `TombstoneTable` must go by a time the server set. If a push
+    stores the client's time in `deleted_at`, follow
+    [Purge by the time of the server](sync-pull-window.md#purge-by-the-time-of-the-server).
+14. Every product: copy `scripts/process_runner.py` and `scripts/process_runner.test.py` from a fresh render. A program
+    that runs out of time now ends with everything it started. Start a program that has to outlive its caller with
+    `start_new_session=True`.
+15. Web products: copy `web/e2e/tests/qa.ts`, so the axe specs check every page in dark and in light. Then give
+    `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type from the template, and keep your page
+    background as its first color per mode. Fix the dark colors that the specs now name. Text whose contrast axe
+    cannot measure fails too. Put a plain background color behind text on an image or a gradient. A spec that calls
+    `expectNoAxeViolations` leaves the page in light.
+16. Mobile products: when the account changes, a late answer for the earlier one no longer changes the settings of
+    the next. It could apply the default language and analytics choice, or store the default colors for the next
+    start. The code that reads, saves and applies the preferences moved from `mobile/src/app-shell.tsx` to the new
+    `mobile/src/app-preference-state.ts`. From a fresh render, copy both files, `mobile/src/app-preferences.ts` and
+    `mobile/src/app-shell-late-answers.test.tsx`. If you changed one of these files, take over `applyAnswer` and
+    `switchSubject`, and run every read, save and sync of the preferences through them. `AppPreferenceRuntime` has
+    `identity` instead of `ready`.
+
+    Products without sign-in, and apps that copied `usePreferenceActions` to store the analytics choice on the
+    device: a refusal now stops analytics before the app saves it. It stays stopped for the session when the save
+    fails, also after another setting changes or a sync writes the preferences. A sync no longer starts analytics for
+    a grant that is still being saved. When that save fails, analytics follows the choice that the sync stored. The
+    settings and the start screen say when the choice was not saved. Copy also
+    `mobile/src/settings/analytics-choice.tsx`, `mobile/src/app-shell-refusal.test.tsx` and
+    `mobile/src/unsaved-choice.test.tsx`. In `mobile/app/(tabs)/index.tsx` show `AnalyticsChoice` also while `notice`
+    is `not_saved`. If you changed `app-shell.tsx`, take over `createDeviceConsent` with its calls in
+    `app-preference-state.ts`, and the values that `AppShell` puts into its context without `accountConsent`. An own
+    screen that shows the choice reads `consent` from `useAnalyticsConsent()`, not `preferences.analyticsConsent`.
+    This part changes nothing for products that pass `accountConsent` to `AppShell`.
+17. Products with a backend: copy `scripts/mutants.py` and `scripts/mutants.test.py`. Strict products: copy
+    `scripts/gate.py`. Both need the `scripts/process_runner.py` of step 14, which has the new `running_process`.
+    Mobile products: copy `mobile/scripts/qa/android-host-lock.py`. In own scripts whose handler of a stop signal
+    raises, start programs with `running_process` and wait with `wait_for_end` instead of `Popen.wait` with a timeout.
+18. Mobile apps with sign-in and a web build from Expo: a link that somebody opens signed out, and the page on which
+    a session expired, now open after the sign-in. After a sign-out the next account starts on the start screen.
+    - Every sign-in provider: copy the new `mobile/src/web-sign-in-return.ts` and
+      `mobile/src/web-sign-in-link.test.tsx`, and `mobile/src/sign-in-return.ts` and
+      `mobile/src/session-restore.test.tsx`. In `mobile/app/_layout.tsx` call
+      `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount`. In
+      `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` and `useReturnTo` from `web-sign-in-return` and
+      read `returnTo` as the template does. Add `SIGN_IN_QUERY` and `parseSignInReturn` to `mobile/src/routes.ts`. Mock
+      `./web-sign-in-return` in `mobile/src/account-erasure.test.tsx` and
+      `mobile/src/authenticated-layout.test.tsx`, as the template does.
+    - `useSignInReturn` now waits for the `state` event of the navigation container before it decides. Without this,
+      the web build could open the start screen instead of the opened page when the session came back at once. Copy the
+      new `mobile/src/session-before-router.test.tsx`. Do not add a `router.replace` to the page that is already open.
+      It mounts the screen again, and typed text is lost. A test of yours that mocks `expo-router` and expects a
+      `replace` has to call the listener that `addListener` of `useNavigationContainerRef` gets.
+    - Without a web build too: `useLinkForOneAccount` takes the signed-in account instead of a boolean. In
+      `mobile/app/_layout.tsx` call `useLinkForOneAccount(signedIn ? auth.subject : undefined)`, and copy
+      `mobile/src/sign-in-return.ts` and the new `mobile/src/link-next-account.test.tsx`. The link of one account then
+      stays closed for the next one, also when React changes the account in a transition.
+    - Without a web build too: copy `mobile/src/opened-link.ts` and `opened-link.test.ts`. The app now remembers the
+      link that started it apart from the last link it received while it ran, so neither opens again for the next
+      account. A newer link that waits for the sign-in also stays when Android creates the activity anew. One limit
+      stays without the change in `MainActivity`. If someone signs out and closes the app with Back, Android can keep
+      its process. A tap on the link that was used last, or that started the app, then opens the start screen, for the
+      same account and for the next one. A second tap in the running app opens it.
+    - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
+      code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
+      `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
+      `'/reports': ['reportId']`. This is about the web build only. The native app
+      keeps the whole query while it runs. If Android ends it during the sign-in, the link opens without its query.
+    - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret.
+      Mark a route whose path holds a secret as `'memory'` in `ROUTE_STORAGE`, see step 44.
+    - The address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
+      that the sign-in did not finish. Copy the new `mobile/index.ts`, `mobile/src/sign-in/web-address.ts` and
+      `mobile/src/sign-in/take-web-answer.ts`, and `mobile/src/web-sign-in-storage.test.ts`. Set
+      `"main": "./index.ts"` in `mobile/package.json` and add `"index.ts"` to `include` in
+      `mobile/tsconfig.json`. In `mobile/src/auth.ts` take `webRedirectUri()` as `redirectUri` and pass
+      `webSessionEnvironment()` as the second argument of `BrowserSessionClient`. If you have an entry file of
+      your own, import `./src/sign-in/take-web-answer` in it before `expo-router/entry`.
+    - With Clerk or WorkOS, do the same in `browserClient` of `mobile/src/sign-in/local.ts` and `lab.ts` instead of
+      `mobile/src/auth.ts`. Also copy `mobile/src/sign-in/take-web-answer.web.ts` and add
+      `"src/sign-in/take-web-answer.web.ts!"` to `entry` in `mobile/knip.json`. With WorkOS, `browserClient` in
+      `mobile/src/sign-in/production.ts` creates the `WorkOsWebClient` at once and calls its `takeCallback()`.
+19. Web apps with sign-in: the page on which the user starts the sign-in opens again after it, also after an expired
+    session. After a sign-out the next account starts on the start page.
+    - Copy the new `web/src/sign-in-return.ts` and `web/src/sign-in-return.test.tsx`, and
+      `web/src/account-deletion-link.ts`, `account-deletion-link.test.ts` and `routes.test.ts`. In `web/src/App.tsx`
+      wrap `useAuthSession` in `useSignInReturn`, and pass its `signIn` to every sign-in button. Make `refreshSearch`
+      in `web/src/app-hooks.ts` a `useCallback`, as the template does.
+    - Add `SIGN_IN_QUERY` and `parseSignInReturn` to `web/src/routes.ts`. Name each query parameter that a page needs
+      to open, or it is gone after the sign-in and nothing fails. Name none that is a secret, because
+      `sessionStorage` holds it until the sign-in ends. Delete `parseAppRoute` if nothing else uses it.
+    - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn({ returnTo: route })`
+      instead.
+20. Products in a suite with a web build: a person who comes back to `/suite/linked` signed out has to connect the app
+    again after the sign-in, because the one-time code no longer goes into `sessionStorage`. Check that your text for
+    `suite_code_invalid` asks for that. Leave `/suite/linked` without an entry in `SIGN_IN_QUERY`. If you list
+    `/suite/authorize`, name `client`, `state`, `code_challenge`, `hint` and `hint_domain`. Code that builds a
+    `SuiteLinkedMachine` itself passes `platform`.
+21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
+    a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
+    storage adapter of your own has to pass the new cases of the transaction contract suite in
+    `@baukit/data-contracts/vitest`. A fake of `ExpoSqliteDatabase` that you wrote for tests needs
+    `isInTransactionAsync()`.
+22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
+    `KeyboardAwareView`, and spread `keyboardAwareScrollProps` onto that `ScrollView`. Both come from
+    `@baukit/a11y-core/native`. Remove your own `KeyboardAvoidingView` or keyboard padding there. Each `Modal` needs its
+    own wrapper, and a dialog's backdrop has to be a `ScrollView`. Drop the bottom safe-area padding while
+    `useKeyboardOpen()` is true.
+23. Mobile apps with sign-in: a signed-in person who starts the app without network, or while the server fails, gets
+    their local data.
+    - In `mobile/` copy `src/server-profile.ts`, `src/api-session.ts`, `app/_layout.tsx` and `app/(tabs)/index.tsx`,
+      and in `src/` the tests `server-profile.test.tsx`, `authenticated-layout.test.tsx` and the new
+      `home-screen.test.tsx`. With Clerk or WorkOS also copy `sign-in/production.test.tsx`. If you built such a start
+      yourself, delete your own entry in the secure store when you switch.
+    - `useServerProfile` takes a third argument that says whether the sign-in was restored. It returns `profileId`
+      without `profile` while only the device knows the profile. Search your code for every read of `profile`. A missing
+      profile means unknown. Do not read it as "no", such as a feature that is off, and do not write it over cached
+      data.
+    - A screen that compares `apiSessionSubject()` after a load has to use `useApiSessionSubject()`, and load when the
+      subject equals the one of the open partition. The local data can now be open before the server confirmed the
+      profile.
+    - Show local data first and the failure of a request beside it. Say "no items yet" only after the server answered.
+    - Update the rows of your threat model from `docs/threat-model.md` of a fresh render, `M-04` and the data class of
+      the saved account.
+24. Mobile apps with Clerk through `createClerkExpoClient`: the app no longer renders below `ClerkProvider`. Search for
+    imports from `@clerk/expo` and replace its hooks with the client or your `useAuth()`. Tests that mock `@clerk/expo`
+    need `getClerkInstance`, and `status`, `on` and `off` on the value of `useClerk`.
+25. Mobile apps with a `ClerkProvider` of their own that call `ClerkNativeClient.bind()`: `initialize()` returns after
+    at most 5 seconds without a change on your side. For a start without network pass `{ storage, storageKey }` to the
+    client, call `bind()` only once Clerk answered, call `loadFailed(cause)` when the SDK fails to load, and load it
+    again. The section "Provider adapters" of the
+    [auth-native README](../../typescript/packages/auth-native/README.md) has the details.
+26. Mobile products that lease a phone from a device broker: copy `mobile/scripts/qa/android-env.sh`. It sends
+    `10.0.2.2` on the leased phone to the machine that runs the tests. Delete a route of your own in
+    `mobile/scripts/qa/local.sh` and list extra ports in `qa_reverse_ports`. The phone needs a `google_apis` system
+    image. A `google_apis_playstore` image has no `su 0`, and the run fails with a message that says so, also when
+    the app only uses `localhost`.
+27. Mobile apps that set a font family for the native tabs: the open tab keeps the normal weight, because Android shows
+    Roboto when a family without a bold file gets a bold weight. If your family has a real bold, set
+    `activeFontWeight: '700'`. For a bold family with its own name, set `activeFontFamily`. Look in your own styles
+    for a weight of 600 or more, or italic, next to a family with a single file.
+    - All mobile apps: with an enlarged font size, Android draws the letters larger than a fixed line and can cut the
+      lower part of g, j and p. Copy `mutedTextStyle` in `mobile/src/screen-styles.ts`, its use in
+      `mobile/src/settings/analytics-choice.tsx` and the test `mobile/src/screen-styles.test.ts`. In your own styles
+      replace a fixed `lineHeight` on text with `...lineHeightStyle(value)` from `@baukit/navigation/native`.
+    - All mobile apps: native dialogs and the buttons of the Android navigation bar follow the look chosen in the app.
+      Add `expo-navigation-bar` 57.0.3 and copy `mobile/src/theme.ts` with `mobile/src/theme-provider.test.tsx`. This
+      needs a new native build.
+    - All mobile apps: in a release build the app ends after a fatal error once the report was sent, or after two
+      seconds. Nothing to change. A test that calls the global error handler with `isFatal` true outside `__DEV__`
+      must wait for the previous handler.
+28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
+    gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
+    `sccache --stop-server` when no other build uses the server.
+29. Web and mobile apps with sign-in, and every client that passes `onUnauthorized` to `createApiFetch`: when the token
+    renewal fails, the call now rejects with a `NetworkError` whose `cause` is the error of the hook, or of
+    `tokenProvider` when that rejects for the replay. Before, it rejected with the 401, as if the server had refused the
+    session.
+    - Delete code of your own that remembered such a failure to tell it from a refusal.
+    - A `tokenProvider` that rejects before the first send now gives the message `API credentials could not be renewed`
+      too, not `API network request failed`. Search your code and tests for the old text. With Clerk copy
+      `mobile/src/sign-in/production.test.tsx`.
+    - A hook of your own that throws to say that the session is over has to return `'handled'`. The caller then gets the
+      401 as before.
+    - Search for code that reads a 401 as a temporary failure because the renewal could have failed, and remove it. A
+      401 now means a refusal wherever the hook rejects on a failed renewal, as `NativeOidcClient` does.
+    - In `mobile/src/` copy `authenticated-api.test.ts` and `server-profile.test.tsx`, in `web/src/`
+      `authenticated-api.test.ts`. They prove that a failed renewal keeps the session, and on mobile also the saved
+      profile and the local data.
+30. Web and mobile apps: declare the error reports that the app sends. `baukit check data-inventory` fails when an
+    app creates the baukit telemetry client and `data-inventory.toml` has no `[reports.<name>]` entry.
+    - Raise the CLI pin first. Older versions reject `[reports]` and the store purpose `diagnostics`.
+    - Copy `[purposes.diagnostics]` and `[reports.client-errors]` from `data-inventory.toml` of a fresh render. Set
+      `retention` to the retention of your log store.
+    - Keep `linked = true` unless none of your logs and tables can lead from a report to a person.
+      [Compliance](../guide/compliance.md#whether-a-report-is-linked-to-a-person) lists the facts for each answer.
+    - Run `baukit compliance render` and commit `mobile/privacy-manifest.json`. Update the privacy answers in App
+      Store Connect and the Data safety form in the Play Console, which now name crash logs and diagnostics.
+31. Web apps: copy the template-owned `properties.ts`, `dialogs.ts`, `dialogs.test.ts`, `vite.config.ts` and
+    `vite.config.test.ts` from `web/e2e/explore/`, also when you took some of them for 0.51.4. An app whose
+    `web/vite.config.ts` exports a function no longer needs its own version of the explore config. In
+    `web/e2e/qa.config.ts` add the type `QaDialogException` and the optional field `dialogsThatStayOpen` of `QaConfig`
+    from a fresh render, or the type check of `web/e2e` fails. The file is yours, so no check compares it.
+    - List each dialog that stays open on Escape on purpose, with its `data-testid` or accessible name and a reason.
+      [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) has the rules.
+    - If your `spec.ts` exports the properties by name instead of `*`, add `listedDialogsHaveAButton`.
+32. Backend products: run `baukit generate dockerfile`. A plain `docker build` of a second checkout could put the
+    program of the first one into the image, because both share a Cargo target cache and Cargo compares only file
+    times. Builds through `scripts/docker.sh` were safe. The cache has a new name, so the next image build compiles
+    everything once. `docker buildx prune` removes the old cache.
+33. If your product queued its recurring slots itself before it uses `WorkerRunner::with_recurring`, pass the
+    text in front of the slot identifier in your old idempotency keys to `RecurringJob::with_key_prefix`.
+    Otherwise each slot that is already queued runs a second time after the deploy.
+34. Web and mobile apps with sign-in: the sign-in screen says why the provider refused, for example because a signed-in
+    person opened the registration form, and offers to go on or to sign out first.
+    - Web: copy `sign-in-refusal.ts`, `sign-in-choice.tsx` and `sign-in-refusal.test.tsx` into `web/src/`, and merge
+      `App.tsx`, `auth-session.ts`, `sign-in-return.ts` and `identity-panel.tsx`. `signIn` takes
+      `{ entry, returnTo }` now, so write `signIn({ returnTo: route })` for `signIn(route)`.
+    - Mobile: copy `sign-in-refusal.ts`, `sign-in-choice.tsx` and `sign-in-refusal.test.tsx` into `mobile/src/`, and
+      merge `auth.ts` and `app/(auth)/sign-in.tsx`. `signIn` takes the entry as its second argument.
+    - With Clerk or WorkOS, or with an Expo web build, also merge the files in `src/sign-in/`.
+    - Copy the texts `createAccount`, `openingRegistration` and `signInRefusal` from both languages of
+      `src/settings/copy.ts`.
+    - "Create account" on the web, also in an Expo web build, first asks Keycloak with `prompt=none` whether the browser
+      is signed in there. If it is, the app shows the notice above and signs nobody in. If not, it shows "Opening
+      registration…" and then the form. No other sign-in asks. Copy `App.test.tsx`, `sign-in-return.test.tsx`
+      and `sign-in/entry.test.ts` into `web/src/`. A test of
+      your own that expects `prompt=create` in the first request must answer it with `error=login_required` first. A
+      mock of `./auth` whose `hasCallback` returns `true` needs `opensRegistration: () => false`. The native apps open
+      the form at once.
+    - A `BrowserFlowPort` of your own for `@baukit/auth-native` must pass on `prompt: 'create'`, which opens the
+      registration form. Before, `prompt` was only ever `'login'`.
+    - Add `SIGN_IN` to `src/product.ts` of each app. If your realm allows registration, set its `openRegistration` to
+      `true`, and set `open_registration = true` under `[auth]` in `baukit.toml`. The screens then offer "Create
+      account". Keep it `false` with Clerk or WorkOS.
+    - If your realm asks people to confirm their e-mail address, the link in the mail may open a new tab. That tab
+      now shows the sign-in screen when it has no session, and the first tab signs in on its own. Delete code of
+      your own that waits for the other tab or that reads the text of `authorization_failed`.
+35. Sign-in with Keycloak: copy `accessibility.js` in `keycloak/themes/baukit-accessible/login/resources/js/` and
+    `theme.properties` in `keycloak/themes/baukit-accessible/login/`, also in every other place that holds a copy of
+    the theme. From `scripts/`, copy `test-keycloak-theme-patches.sh`, `keycloak-theme.browser.mjs`, the new
+    `keycloak-theme-realm.mjs` and `tests/keycloak_accessibility.test.mjs`. In `compose.yaml`, set both digests of
+    Keycloak 26.8.4 to the one in that script. A theme that is a copy and not a child of `baukit-accessible` needs
+    `keepRegistrationOpen` of `accessibility.js`. Without it, a registration form open in a second tab stops the
+    first tab from signing in after the e-mail address is confirmed. If your own theme styles the message under an
+    empty field through `[data-baukit-client-error]`, delete those rules: the message now has the classes of
+    Keycloak's errors. In your stylesheet leave at least 7 px between a field and `.pf-v5-c-form__helper-text`, or a
+    focus ring of 3 px with an offset of 3 px cuts through the text. If your theme draws such a ring outside the fields,
+    also add `.pf-v5-c-form-control:focus-within { z-index: 1; }`, or the "Show" button covers its right edge. Delete a
+    rule of your own that adds the gap above "Try another way", and your changed copy of
+    `test-keycloak-theme-patches.sh` if a second service with a fixed host port was its reason.
+36. Web apps with `@baukit/data-contracts-dexie`: search your code for `withTransaction`. Inside the callback use only
+    the context, call it from the callback itself and await each call. A call on the store in there does not join the
+    transaction. The browser then commits what the callback wrote so far, and `withTransaction` rejects. A context call
+    from an event handler, a timer or after the callback ended rejects with `storage_closed`.
+37. Platform operators on k3s: from now on 80 and 443 answer only on the addresses in
+    `kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress}'`. A node without a Traefik pod
+    refuses, and so does a node with one on any other address, such as a private or VPN address while the status
+    lists the public one. Behind 1:1 NAT with the public address in `node-external-ip`, that is every request. Until now
+    these answered, but Traefik saw a pod address instead of the client.
+    1. Before the update, count the clients that use such an address with the access log commands in
+       [Client IP](../../deploy/platform/traefik/README.md#client-ip). Then call every address from your DNS records,
+       health checks and VPN with `curl --resolve <host>:443:<address> https://<host>/`, and compare the list with the
+       status.
+    2. Move clients to an address in the status, or change what is in it with `node-external-ip`. The same section says
+       how, and which two patches keep the old behavior if you need the `node-ip` address and another one together.
+    3. Update. The policy works at once.
+    4. Remove the node ports that the Service still has. Without this, a restarted ServiceLB pod can pass requests
+       with its own address for up to 2 seconds. A new cluster has no node ports, and you do not need this there:
+
+       ```sh
+       kubectl -n traefik patch svc traefik --type json \
+         -p '[{"op":"remove","path":"/spec/ports/0/nodePort"},{"op":"remove","path":"/spec/ports/1/nodePort"}]'
+       ```
+
+    5. Call every address from the first step again.
+38. Apps that link with other apps: roll the backend out before the web app and before the web build of the mobile app.
+    Both send `automatic: true` with an approval the user did not click, and an older backend answers that with 422. The
+    native app never sends it, because it shows no approval page. Then, in the app:
+    - Where you call `new SuiteClient(transport)`, pass a second argument that says whether the account of this client
+      is still signed in, such as `() => currentSubject() === subject`. `createSuiteRuntime` does it for you.
+    - `suiteFetchTransport` takes only the `fetch` of an `@baukit/api-runtime` runtime with `sessionSubject`. With
+      another `fetch`, a request can leave with the token of an account that signed in while the token was read. In
+      `authenticated-api.ts` make `sessionSubject` required, pass it on without a condition and return
+      `AccountBoundApiRuntime`. In `api.ts` keep the mark on the wrapper:
+      `Object.assign(trackApiAvailability(api.fetch, apiAvailability), { accountBound: api.fetch.accountBound })`. The
+      templates have both changes.
+    - If you implement `SuiteTransport` yourself, add `accountBound: true`, and only when its requests really go
+      through such a `fetch`.
+    - Handle the new state `ended` of `SuiteAuthorizeMachine` and `useSuiteAuthorize`. Another account signed in. Show
+      no error and nothing of the old account. Offer to load the page again.
+    - If you use `SuiteAuthorizeMachine` without the React hook, build one per account and call `end()` when the page
+      closes or the account changes. Keep the `key` or the check that starts your page over for another account. The
+      machine notices the change only when it sends a request, so an open question would stay visible without it. An
+      ended machine never starts again. An effect that runs twice, as in React's StrictMode, needs a new one.
+    - Run the cases of `@baukit/suite-client/conformance` against your authorize and linked page. The package README
+      describes the adapter.
+    - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
+    - `cleanup` of the suite links now revokes an unused link and enqueues `suite.links.revoke`, so the other product
+      ends its side too. Before, it deleted the link. A `SuiteLinkStore` of your own that deletes unused links must do
+      the same.
+    - Generate your OpenAPI document and its client again. `POST /suite/authorizations` has a new optional field and
+      a 409 answer.
+39. Web and mobile apps with sign-in: `@baukit/auth-web` and `@baukit/auth-native` export the same `OidcError`, so
+    keep your imports and delete code that treated the two as different classes. If you wrapped `ClerkWebClient` to
+    translate Clerk's own errors, delete that too: it rejects with an `OidcError`, and `retryable` says whether the
+    account stays. `WorkOsWebClient.handleCallback()` now rejects the same way during an outage instead of resolving
+    `false`. A test that mocks `Clerk` needs `loaded = true` in its fake. A `switch` or a `Record` over
+    `OidcErrorCode` needs the codes of both packages. A test that compares the message of `invalid_token_response`
+    needs `The sign-in service returned an invalid token response.` Web apps with Clerk or WorkOS also take
+    `web/src/session-failure.ts` and `auth-session.ts` from a fresh render, so a page that opens during an outage
+    shows the retry button and no error text.
+40. Mobile apps with sign-in and an Expo web build: when the web build opens without a connection, it keeps the account
+    and offers a retry. Copy `mobile/src/session-start.ts` and `session-unavailable.tsx`, and take `src/auth.ts`,
+    `src/sign-in/port.ts`, `src/sign-in/browser-client.ts`, `app/(auth)/sign-in.tsx`, `app/_layout.tsx` and the text
+    `sessionUnavailable` in `src/settings/copy.ts` from a fresh render.
+    - `initialize()` rejects with `SessionUnconfirmedError` in this case. If your app publishes a session without a
+      token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
+      can take it for a session.
+    - The phone still opens the saved profile. Nothing changes there.
+41. Products with background loops of their own that query PostgreSQL: give each query a limit with
+    `baukit_runtime::answer_limit` (feature `sqlx-postgres`). Without one, a loop whose connection the network
+    dropped waits until the process restarts. The [baukit-runtime
+    README](../../rust/crates/baukit-runtime/README.md#limits-for-database-waits) shows the calls. Handlers that run
+    as jobs have the timeout of the job and need nothing. Neither do the loops of the baukit crates, and there is no
+    setting. To find your loops:
+
+    ```sh
+    git grep -nE 'supervised_loop|tokio::spawn|tasks\.spawn' -- 'backend/*.rs' ':!*/tests/*'
+    ```
+
+    Platform backends without sign-in: copy the three methods `unreported`, `mark_reported` and
+    `purge_reported_before` in `backend/crates/<app>-postgres/src/platform.rs` from a fresh render, and the
+    `baukit-runtime` line in the `Cargo.toml` of that crate.
+    `spawn_enqueue_listener` now opens its connection outside the pool you pass. Count one connection more for the
+    process, and one place less for that pool.
+    `PostgresJobStore` ends its own statements after 30 s, also in a worker whose pool has a longer `statement_timeout`.
+    An enqueue outside a transaction of yours can return an error although the job is stored. If a caller repeats it,
+    set `NewJob::idempotency_key`.
+42. Products with an `EntitlementCache` of their own, which `git grep -nE 'EntitlementCache for' -- backend` finds. This
+    step replaces step 21 of 0.51.4.
+    - Rename `retained` to `stored` and return the row with a `RowVersion`. Every write gives the row a new version,
+      also a write that repeats the content and an insert after a delete. On PostgreSQL select `xmin::text`.
+    - Implement `require_revision` in one atomic step. When the row is missing or has a lower revision, write a free row
+      at that revision with `valid_until` 0. Otherwise change nothing.
+    - Implement `store_after` and `store_after_in_context` by the
+      [rules in the receiver guide](../platform/platform-receiver.md#implement-store_after-in-your-own-cache). Compare
+      the version, not the content. A cache that wraps another one passes `stored` and both calls on.
+    - Enable the `platform-conformance` feature of `baukit-test` in your dev-dependencies and call
+      `check_entitlement_cache_conformance` with your cache in a database test.
+
+    An `AccountPlan` of your own takes the `revision` of the event as a new parameter of `evict_organization`. With the
+    caches and plans of baukit there is nothing to do and no migration to run. If you grant the database login rights
+    column by column, grant it `SELECT` on the whole table `platform_entitlement_cache`. While replicas of the older
+    release still run, a held answer can bring an ended plan back until it expires.
+43. Platform operators with `components/tenant-database`: the processes of a product get database logins that cannot
+    change tables, and the migrate Job gets one that can. An update of the component alone takes the tables away from
+    the running product, so move each database first. The order is in
+    [Move a database whose logins own the
+    schema](../../deploy/platform/components/tenant-database/README.md#move-a-database-whose-logins-own-the-schema):
+    1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
+       `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, because CNPG puts
+       the old owner back at the next change of that object.
+    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login. It is
+       `backend/migrations/0031_app_role_grants.sql` of the render, under the next free number of the product.
+    3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update
+       the component, and set `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and
+       `backing.postgres.shared.migration.passwordSecretRef.name: platform-db-<name>-migrate` in one commit. With
+       `components/tenant-database-certificate`, set
+       `migration.clientCertificateSecretRef.name: platform-db-<name>-migrate-direct` instead of the second value.
+    4. Run `finish-move.sql`. Only this takes the owner's rights from the logins of the processes. Then run the query
+       from the README, which must return no row.
+
+    To go back after the last step, run `GRANT <database>_schema TO <database>`. A dedicated cluster changes nothing
+    until you set `backing.postgres.dedicated.urlSecretRef`.
+44. Mobile apps with sign-in: a link that was opened signed out opens after the sign-in, also when Android ended the
+    app in the meantime. A page with a code, such as an invitation, closes when its account ends or changes.
+    - Copy `src/kept-route.ts`, `src/page-of-one-account.tsx` and the tests `link-after-restart.test.tsx`,
+      `page-of-one-account.test.tsx` and `memory-route.test.tsx`. Take `src/opened-link.ts`, `src/sign-in-return.ts`,
+      `src/web-sign-in-return.ts` and `src/link-next-account.test.tsx` from a fresh render. In `app/_layout.tsx`, import
+      `pageOfOneAccount` and add `screenLayout={pageOfOneAccount}` to the `Stack`. Then remove your own file that stores
+      a link for the sign-in, and your own code that closes an invitation when the account changes.
+    - Add each page that a link opens to `LINKABLE_ROUTES`. Take `ROUTE_STORAGE` and `parseStoredRoute` in
+      `src/routes.ts` from a fresh render. With a web build of the mobile app, also pass `storage: ROUTE_STORAGE` to
+      `parseSignInReturn`.
+    - Give each route with a placeholder an entry in `ROUTE_STORAGE`, or the typecheck fails: `'stored'` for an ordinary
+      ID, `'memory'` when the path holds a secret, such as `/invite/[token]`. A `memory` route opens after the sign-in
+      while the native app runs. After Android ended the process, and in the web build after the page load of the
+      sign-in, the start screen opens and the person taps the link again.
+    - The device keeps a `'stored'` route for 30 minutes and without its query, because a query can hold a one-time
+      code.
+    - If you call `createRouteGuard` with `keepQuery` yourself, in the web app too, pass `storage` as soon as the list
+      has a route with a placeholder.
+    - Every page at the root with parameters now closes when its account ends, except `delete-profile`. If a page offers
+      another account, call `router.navigate` with the page and its parameters after `signOut` has resolved. If your API
+      names the page that a person has to see after the sign-in, open it from the start screen as the
+      [navigation guide](../guide/navigation.md) describes.
+    - In tests that mock `./auth`, `useAuth` has to return the same session to every caller, because each root screen
+      now calls it. Tests that mock `./routes` need `parseStoredRoute`.
+45. Web apps with `createPostHogWebTransport`: events no longer carry `$current_url`, `$pathname`, `$referrer` or the
+    first address of a session or person, because a path can hold a secret. Change insights that use them to an event
+    property with the route pattern. `posthog-js` has to be 1.187.0 or newer. The SDK now keeps its state in memory,
+    because it stored the first address of a session in `localStorage`. PostHog therefore counts one session and one
+    device per page load. The ID of the person and a refusal of analytics stay, because Baukit stores them itself. To go
+    back, pass `options: { persistence: 'localStorage+cookie' }`, but only if no path or query of your app holds a
+    secret. If you wrap your own PostHog instance, set `persistence: 'memory'` and add a `before_send` that removes the
+    addresses.
+46. Web and mobile apps with sign-in: the record of a started suite connection is deleted with its account. Copy
+    `src/suite-connection.ts` of each client from a fresh render, and call `eraseSuiteConnection(subject)` in the
+    `erase` hook of `src/local-data.ts` as the fresh render does. Add `@baukit/suite-client`,
+    `@baukit/integrations-client` and `@baukit/localization-core` to the client, and `src/suite-connection.ts!` to
+    `entry` in its `knip.json`.
+
+    Apps that connect to another app also check these points:
+    - Pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`, and delete a record that your app
+      kept under a key of its own. A record older than ten minutes reads as none.
+    - `useConnectedApps` drops a connect that is still being prepared when its screen unmounts. On Expo a screen stays
+      mounted behind another one, so pass `focused: useIsFocused()`. If you call `connect` yourself, pass `{ signal }`
+      and show nothing for the result `skipped` of the store, or `cancelled` with `dropped: true` of the session.
+      Remove your own code for that.
+    - Use `runtime.notices` instead of a notice store of your own. A transport that loads lazily has to ask
+      `isCurrentIdentity` again after it has loaded.
+47. Sign-in and announcements:
+    - Expo web build with sign-in: when another tab signs in another account during an outage, the app closes the
+      local data of the first one and offers a retry. Copy `src/session-start.ts`, `src/sign-in/browser-client.ts`,
+      `src/sign-in/port.ts`, their tests and `src/other-tab-outage.test.tsx` from a fresh render, and take
+      `onNextAccount` and `setHasCallback` in `src/auth.ts` from it. `useAuth().ready` can become `false` again while
+      the account of another tab loads.
+    - `WorkOsWebClient.handleCallback()` rejects with `token_exchange_failed` when WorkOS did not finish a sign-in. Code
+      that calls it itself needs a `catch` that asks for a new sign-in.
+    - It also rejects with `authorization_failed` and a `reason` when the person declined or WorkOS refused the sign-in.
+      The template screens show it without a change. If you call `WorkOsWebClient` yourself, handle this error as you
+      do for `BrowserSessionClient`. `logout({ thenLogin })` now opens the sign-in page of WorkOS after the sign-out.
+    - `announce` keeps every message of the same moment. A test that mocks `AccessibilityInfo.announceForAccessibility`
+      for a message without `assertive` has to mock `announceForAccessibilityWithOptions` and expect `{ queue: true }`.
+      A test that reads the web live region finds each message in an element of its own, which goes away after
+      7 seconds. The first message comes 0.4 seconds after `announce` created the region, because a screen reader can
+      miss a text that arrives together with its region. To avoid the wait, render an empty, visually hidden
+      `<div id="baukit-announcer" aria-live="polite"></div>` from the start of the page.
+48. Web images, also with the web build of the mobile app: the logs no longer hold a code from a path.
+    `web/nginx/default.conf` and `web/scripts/image-smoke.sh` are template-owned, so you get both when you copy the
+    template-owned files. If your product keeps its own `default.conf`, copy the maps `$baukit_requested_part` and
+    `$baukit_request_path`, the three CSP maps, `log_format baukit_access` and the `error_log` line by hand, and remove
+    the `error_log` line in `/csp-reports`. The access log now has `GET /invite/*` for `/invite/CODE`, so change log
+    queries that read a whole page path. The error log has only `emerg` lines, so look for a failed request by its
+    status in the access log. A location in `product.d` can set its own `error_log`, but its lines hold whole
+    addresses. Old log lines keep their codes until your log retention removes them.
+49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
+    web image logs the first path segment, and the API logs the route pattern in `request completed`.
+50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,
+    and it caps the cores of device and browser steps.
+    - With mobile, add `affected_replaces = ["mobile/.maestro/**"]` under `[quality]`. Under `[quality.affected]` set
+      `"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]`, and add
+      `"mobile/.maestro/screens*" = ["mobile"]` and `"mobile/.maestro/navigation-back*" = ["mobile"]`. Name your own
+      steps that read flows in the first entry. If your `mobile/**` entry has extra steps, copy them into the two
+      others.
+    - Run `python3 scripts/test-inventory.py`. For each finding, add the step to the entry, or put the file under
+      `[[not_read]]` with a reason in `scripts/test-inventory.local.toml`.
+    - If your scripts replace `step_images`, list what that step reads beyond the template's list in `image_inputs`
+      under `[quality.cache]`. If the Dockerfile copies a folder that git does not track, or tracks only in part, list
+      there what the folder is made from, with the script that writes it. For a wholly untracked folder every changed
+      file reruns `images` until you do, and the gate names the path. For a partly tracked one the gate says nothing.
+    - If your own `images` step scans for vulnerabilities, add the `day` probe or put `images` into `never`. Setting
+      `probes` replaces the default ones, so repeat those you need.
+    - If you keep a changed copy of `quality-gate.sh`, take over the new `after` values of `maestro-lint` and
+      `android-build`, and add `gate_images.test.py` and `gate_readers.test.py` to `scripts-tests`.
+    - `android-boot` gets at most 4 cores, and `android-e2e`, `playwright` and `webkit-repeats` at most 8.
+      `sh scripts/quality-gate.sh --plan` shows the caps and marks each default. If one of these steps does heavy work
+      of its own in your product, such as a large build inside `android-e2e`, set a higher value in
+      `[quality.max_cores]`.
+    - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
+51. Products that sync data: check the statements that write `updated_at`, see the last point. With your own adapter
+    for `createSyncConformanceTests` you also get six new cases, and a failing one is a bug in your sync client. The
+    adapter interface is unchanged.
+    - Cases that start with `a refused`: apply the server's row from the push answer in the transaction that settles
+      the refused edit, unless a newer edit of the same row is pending. Do not require a newer revision or a newer
+      time than the local row has. If the answer carries no row, let the server return it.
+    - `an unresolved refused edit does not block a full resync`, only with `fullResync`: let `isResetSafe` ignore
+      recorded refusals.
+    - Rows that already differ from the server stay different after the fix. Set the pull cursor to zero once on
+      each device. That helps only if a pull then replaces a row without a pending edit also at the same revision. If
+      your client compares with `>`, change that to `>=` first. If it also skips a row because the local time is later,
+      such as `updated_at` or a hybrid clock, run your full resync once instead.
+
+      Don't tie this to a change of the local schema if that change drops tables. Unsent rows and the outbox must
+      survive the reset, because the server does not have them. Store a marker next to the cursor instead, and write
+      both in one transaction. This works with `ExpoSqliteStore` and `DexieStore`:
+
+      ```ts
+      import type { StoredRecord, TransactionalStorageStore } from '@baukit/data-contracts';
+      import { FULL_RESYNC_CURSOR } from '@baukit/sync-client';
+
+      const CURSOR_KEY = 'sync:cursor';
+      const RESET_KEY = 'sync:cursor-reset:0.52.0';
+
+      export function resetPullCursorOnce<T extends StoredRecord>(
+        store: TransactionalStorageStore<T>,
+      ): Promise<void> {
+        return store.withTransaction(async ({ keyValues }) => {
+          if ((await keyValues.get(RESET_KEY)) !== undefined) return;
+          await keyValues.set(CURSOR_KEY, FULL_RESYNC_CURSOR);
+          await keyValues.set(RESET_KEY, true);
+        });
+      }
+      ```
+
+      Use the key and the form of your own cursor. If you store `horizonRevision` with it, clear that in the same
+      transaction. Call the function for each account after its store has opened, before the first pull and while none
+      is under way. Otherwise the late answer of an interrupted pull writes the old cursor back. `SyncScheduler` must
+      not have started yet.
+
+      With tables of your own, do both writes in one `transaction` of `ExpoSqliteConnection`, or in one Dexie
+      transaction. Put the marker where any key is allowed. A table that is read as the list of applied schema versions
+      is the wrong place, and so is a record whose unknown fields are dropped when it is read. Test it with an unsent
+      row in the store, and open the store a second time.
+    - Mobile apps whose synced tables reference each other with foreign keys: open the database with
+      `new ExpoSqliteConnection(database, { foreignKeys: false })`. A pull can bring a child before its parent. With
+      foreign keys on, which stays the default, that page fails at each retry and the device stops syncing. `ON DELETE`
+      then does nothing, so delete the children yourself. The [sync guide](../guide/data-and-sync.md#apply-a-pull-page)
+      has the rules.
+    - Servers whose clients compare `updated_at`: search for `updated_at = now()` in updates, upserts and tombstones
+      of synced tables. Write `GREATEST(now(), <table>.updated_at + interval '1 millisecond')` instead.
+      The generated `items` statements, the erasure statement in `data-inventory.toml` and the examples in the guide
+      had `now()`, so check every table whose SQL started as a copy of them. This lists the places, also those that
+      write a bound value:
+
+      ```sh
+      git grep -nE 'updated_at *= *(now\(\)|CURRENT_TIMESTAMP|EXCLUDED\.|\$[0-9])' -- '*.rs' '*.sql' '*.toml'
+      ```
+
+      Change an erasure statement in `data-inventory.toml` and in the source together, because `baukit check` compares
+      them. Tables that no client pulls can keep `now()`. Leave migrations that already ran unchanged.
+52. Backends: the API, the worker and the purges use a database login that cannot change tables. Only the migrate
+    binary logs in as the owner. The login is `<product>_app`, with `_` for each `-` in the name. Create the role on a
+    server before you release the migration of the first point, because the migration stops without it.
+    - Copy `backend/migrations/0031_app_role_grants.sql` from the render under your next free number, and correct its
+      name in the comment of `postgres/initdb/20-app-role.sql`. Add a `REVOKE` for each append-only table of your own.
+    - If a migration of your own already grants rights to `<product>_app`, don't copy the file. Compare, and put what
+      is missing into a new migration:
+      - `CONNECT` on the database and `USAGE` on the schema `public`
+      - `SELECT`, `INSERT`, `UPDATE` and `DELETE` on all tables, `USAGE` and `SELECT` on all sequences
+      - the same rights as `ALTER DEFAULT PRIVILEGES`, for the tables of later migrations. They hold only for objects
+        of the role that ran the statement, so that has to be the role that runs your migrations. `\ddp` in `psql`
+        shows it.
+      - no right on `_sqlx_migrations`
+      - with sign-in: on `baukit_audit_entries` `UPDATE` only for the column `payload`, no `DELETE` on
+        `baukit_audit_heads` and no `UPDATE` on `consent_records`
+
+      If your role has another name, use it also in the files of the next point and in `managed.roles`.
+    - Search your own scripts for `CREATE ROLE` and for reads of `_sqlx_migrations`. A script that builds a database,
+      such as a restore drill, has to create `<product>_app` before it migrates, and only the owner can read
+      `_sqlx_migrations` now. A seed that calls the migrator has to stop doing that, because it uses the login of the
+      processes. The migrate Job runs before it.
+    - `CREATE TEMP TABLE` still works for `<product>_app`. PostgreSQL gives `TEMPORARY` on a database to `PUBLIC`, and
+      neither the migration nor compose, the test databases, a dedicated cluster or `components/tenant-database` take
+      it away. If you revoked it yourself, grant it. This must return `t`:
+      `SELECT has_database_privilege('<product>_app', current_database(), 'TEMPORARY')`. Behind the shared pooler,
+      create and use the table in one transaction, with `ON COMMIT DROP`.
+    - `SET ROLE` and `SET LOCAL ROLE` work only when the login is a member of the target role. The target role needs
+      its own rights on the tables, because the grants of 0031 do not apply after the switch.
+      - With `owner_create_role = true` a migration creates the role and runs `GRANT <role> TO <product>_app`. Add
+        `WITH INHERIT FALSE` when the login must have these rights only after the switch. Don't list such a role in
+        `inRoles`. CNPG grants without that option, so the login could then use the rights all the time. The setting
+        works only when the cluster is created. On an existing cluster, a superuser runs `ALTER ROLE app CREATEROLE`.
+      - CNPG keeps a membership that the owner granted, although `inRoles` does not list it. PostgreSQL 16 and newer
+        store who granted a membership, and the operator's `REVOKE` covers only grants of a superuser. The log then
+        repeats the warning `has not been granted membership`, and the `Cluster` status keeps the role under
+        `pending-reconciliation`. Both are expected. So let the owner run these migrations, never a superuser.
+      - On shared PostgreSQL the owner cannot create roles. Add the role as a `DatabaseRole` with `login: false` in the
+        platform repository, and list it under `inRoles` of the group `<product>_app`. For `INHERIT FALSE` a superuser
+        then runs `GRANT <role> TO <product>_app WITH INHERIT FALSE` once. CNPG leaves that option alone while the
+        membership exists. Until that `GRANT`, the login has the rights of the role all the time, so run it before a
+        migration gives the role any rights.
+      - Check the result. One line with `inherit_option` true is enough to give the login the rights:
+
+        ```sql
+        SELECT roleid::regrole, grantor::regrole, inherit_option, set_option
+        FROM pg_auth_members WHERE member = '<product>_app'::regrole;
+        ```
+    - Take over `postgres/initdb/10-owner.sql` and `20-app-role.sql`, the `db-up` and `migrate` targets of the
+      `Makefile`, and the login `<product>_app` in `compose.yaml`, `.env.example` and, with a mobile app,
+      `mobile/scripts/qa/services.sh`. Change your own `.env` too.
+    - On every machine with an existing volume run `make db-up` before `make migrate`. Without it the migration stops
+      with `role <product>_app is missing`.
+    - In `migrate.rs` call `baukit_trace::database::create_events_table` behind the feature `trace-validation`. Add
+      the optional dependency `baukit-trace` and the feature lines to the `Cargo.toml` of the bin crate.
+    - Take over `backend/tests/support/database.rs`, `backend/tests/app_role.rs` and, with sign-in,
+      `backend/tests/signed_in_processes.rs`. Start test databases through `support::database`. Use `owner_pool` only
+      for setup that the product itself must not do. A test that then fails with `permission denied` shows a
+      statement that would fail in production too.
+    - Take over `scripts/backend-image-smoke.sh`, which uses both logins.
+    - If you call `allow_outside_local` for `database.url`, `database.listen_url` or `rate_limit.redis_url`, set that
+      URL outside local too. The call now allows only an address on this host. Before, it also allowed a missing one.
+    - Dedicated PostgreSQL: create `app-login.enc.yaml` with the Secret `<app>-postgres-login` as
+      `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
+      existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
+      Let the Secret and `managed.roles` arrive before the release with the migration, but `urlSecretRef` only in the
+      same push as the image tags. With it, a worker on the old image has no rights on its tables.
+      [Release an image together with its settings](release-order.md#order) has the order.
+      Give the new login a Secret with a new name. If only the URL inside `<app>-runtime` changes, Flagger rolls the
+      API, but the worker keeps the owner's login until `kubectl rollout restart deployment/<app>-worker`. The old
+      pods of the API use the owner's login until the canary has the status `Succeeded`. Lower the owner's connection
+      limit only then, and only when `SELECT DISTINCT usename FROM pg_stat_activity` lists no owner. Before you go
+      back to the old release, raise the limit again, or its pods get no connections.
+    - Shared PostgreSQL: follow the order in step 43. The migrate Job gets its login from
+      `backing.postgres.shared.migration`. Without it the Job uses the login of the processes, which then has to own
+      the tables.
+    - If `baukit check` reports a grant on a guarded table, revoke that right in a new migration, as 0031 does. The
+      audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
+    - With TimescaleDB, check `timescaledb_information.job_stats` for failed jobs. Its policies run as the owner of the
+      table, so a table that a migration gave to a `NOLOGIN` role keeps its old rows for ever.
+      A new image does not update the extension in an existing database. `deploy/gitops/README.md` shows how to compare
+      the versions and update it.
+    - A `pg_dump` of one database holds no roles. Create the role before you restore one.
+53. Mobile and web apps: a page that shows one record starts anew when the address names another one. Before, a link
+    could swap the record under an open form, and the form saved the draft of A into B.
+    - Mobile: list your pages with `git ls-files 'mobile/app/**' | grep '\['`. Each of them with a form, a selection
+      or loaded data in its state has the fault in a section, in the tabs and in any nested navigator. On the root
+      `Stack` only `dismissTo` and `useGoUp` cause it.
+    - Set `screenLayout={pageOfOneRecord}` from `@baukit/navigation/expo-router` on `Tabs` and on the `Stack` of each
+      section. Without sign-in also set it on the root `Stack`. With sign-in keep `pageOfOneAccount` there and copy
+      `mobile/src/page-of-one-account.tsx` with its test, because it includes the new layout. In your own tests that
+      mock `@baukit/navigation/expo-router`, spread `jest.requireActual` of the module, as `memory-route.test.tsx`
+      does.
+    - If you have such a layout of your own, replace it with the import and delete the file. Keep your tests of the
+      pages. If you combined it with another layout, pass that one as `children`, as in the guide. A `key={id}` on a
+      page can go once its navigator has the layout, but not where the id comes from the query.
+    - A flow whose steps share their state, such as `setup/[step]`, and a page that waits for an outside service must
+      keep their state. Leave them out by their route name, as the guide shows. In the root `Stack` of an app with
+      sign-in they get `flowOfOneAccount`. Look for these pages before you set the layout.
+    - The layout does not stop a request of the closed page. Check that each late write to a cache, a draft store or the
+      database uses the id it started with.
+    - Web: copy `web/src/route-state-view.tsx` and its test, and pass `record={id}` to each `DetailRouteStateView`. With
+      a router of your own, follow [Screens that show one record](../guide/navigation.md#screens-that-show-one-record).
+54. Mobile and web apps with the compact bar: the bar no longer scrolls sideways at a large text size. The labels shrink
+    until all entries fit.
+    - Remove a test or a Maestro step that scrolls the bar.
+    - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
+      `var(--bk-navigation-label-scale, 1)`.
+    - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+55. Mobile apps: a Back button on a page that opens signed in and signed out needs a target for both states.
+    `useGoBack('/')` and `useGoUp('/')` do nothing while `Stack.Protected` hides `/`.
+    - Look at the page for an unknown address, legal pages, the page to which another service returns, and the page that
+      stays open after an account was deleted. Pass `signedIn ? '/' : '/sign-in'` there, also to a `router.replace`.
+    - A development build and tests now throw an error that names the hidden target. Jest counts as a development build,
+      so a test that presses Back on such a page can fail after the bump with `a route guard hides`. The app has the
+      same dead button. Pass the target for the state of the test, and expect that page. A test that renders the page
+      in a route tree of its own needs the target there too.
+    - The template has a page for an unknown address, `mobile/app/+not-found.tsx`. If you have one of your own, delete
+      the new file and `mobile/src/not-found.test.tsx`, or merge them. Take over `mobile/scripts/screens-flow.mjs`,
+      which leaves that page out of the Maestro flow.
+56. Apps with an MCP server: tools can have names for people, which a client can show next to
+    the tool name when it asks to approve a call.
+    - To set them, call `with_tool_labels` in the function that builds your `McpServices`, as in
+      [Name tools for people](../guide/mcp.md#name-tools-for-people). Labels are optional.
+    - An app with labels must change `backend/tests/tool_drift.rs` to `service_schema`. `tool_schema` and
+      `capability_schema` cannot see labels, so with them the test stays green when a label changes. Copy the test and
+      `NoItems` from the fresh copy, and let `tools_schema` in the MCP crate return
+      `service_schema(&services(Arc::new(NoItems)))`. Give the test the same function that the router gets its services
+      from.
+    - Export `backend/mcp-tools.json` again with the `mcp-tools` program and review it. It now also has resources,
+      prompts and suite tools that this function adds.
+    - A `match` on `McpConfigError` without a wildcard arm needs an arm for `ToolLabel`.
+57. Web and mobile apps with `@baukit/api-runtime/idempotency`: search for `.settle(`. It takes the key of the send now,
+    `settle(intent, key, outcome)`. Apps that only call `sendIdempotentMutation` change nothing there. If a
+    `classifyError` of your own handles a code for a reused key other than `idempotency_key_reused`, return
+    `'key-refused'` for it, and pass the code to `classifyMutationStatus(status, code)`. Without it the store keeps a
+    key that the server never accepts. Tests that repeat a rejected write must expect the same key.
+    - Before you take the new client, look at what your server stores for a rejected request. A receipt table of your
+      own must hold nothing for a 4xx. The client keeps its key after a 4xx now, so a stored rejection would come back
+      on every new try until `ttlMs` ends, for example "not enough credit" after the user topped up. The same goes for
+      a row that you commit before the effect and mark as failed. Let the receipt roll back with the rejected write,
+      and test that the same key succeeds once the reason is gone.
+    - A key that is older than `ttlMs` while nobody knows whether its write happened: `keyFor` and
+      `sendIdempotentMutation` now reject once with `idempotency_key_expired`. Before, the next send got a new key and
+      could write twice. Show the user the state of the server and ask, or drop the write. Recognize it with
+      `isIdempotencyKeyExpired(error)`.
+    - The error comes also for a write that was only ever rejected, for example when a person sends the same form again
+      the next day. Word the message so that it fits this case too.
+    - An app that holds a claim on the server during a provider call answers "pending" for the same key until the claim
+      ends, also after the provider answered with 429 or 400. The person now waits for that, because the key stays. Test
+      the checkout once after the upgrade.
+    - Search your outbox and queues for code that repeats a send after every error. It must not repeat this one.
+    - Backends: a `match` on `IdempotencyError` of `baukit-http` without a wildcard arm needs an arm for `Expired`.
+    - Optional, backends with a replay table of their own: `baukit-http` now has a receipt store. See
+      [Keep receipts in PostgreSQL](../../rust/crates/baukit-http/README.md#keep-receipts-in-postgresql). Rows
+      of the old table are not needed in the new one, but keep the old lookup until your retention is over, or
+      switch while no client can have an open retry.
+58. Web and mobile apps: pin Node and corepack in `mise.toml`, so the local gate uses the versions of the workflows.
+    - Put these lines at the start of `[tools]`, in this order. If you pinned Node yourself, replace your line. When
+      `node` comes first, mise uses an older corepack that somebody installed into the Node folder. A `postinstall`
+      of `node` does not run again for a Node that is already installed.
+
+      ```toml
+      "npm:corepack" = "0.37.0"
+      node = "26.15.1"
+      ```
+
+    - Set `node-version: 26.15.1` in every workflow. `baukit generate dockerfile` already writes this version.
+    - Copy `scripts/rust-toolchain-pin.test.py` and run `python3 scripts/rust-toolchain-pin.test.py`. It names each
+      workflow, Dockerfile, `.nvmrc` and `.node-version` with another Node version, and each `package.json` whose
+      `engines` exclude it. Backends without an app copy only the script.
+    - Run `mise install`, then `mise exec -- node --version` and `mise exec -- corepack --version`.
+    - Strict: on each host in `gate-hosts.toml`, run `mise install` in a checkout and list the mise shims first in
+      `path`. The gate leaves out a host with another Node or corepack than the pinned one.
+    - Strict: copy `scripts/gate.py`, `scripts/gate.test.py` and `scripts/gate_remote.py`. On your machine the gate
+      now stops with exit 2 before the first step when `node` or `corepack` is not the pinned version. Start it with
+      `mise exec -- sh scripts/quality-gate.sh`, also in your own scripts.
+59. An account must not learn which IDs and keys another account uses:
+    - Backends with sign-in: copy `0028_identity_erasure_subject_key_index.sql` and
+      `0029_identity_erasure_subject_keys.sql` from `backend/migrations/` under your next free numbers, in this order.
+      Keep `-- no-transaction` in the first line of the first one. They can come before or after the grants of step 52.
+      Apply both before the new binary starts. The old binary keeps working on the new schema.
+    - If the second migration stops with "the unique index erasure_operations_subject_key_idx is missing or invalid",
+      the index build was interrupted. Run `DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx;`,
+      run the SQL of the first migration again, then the second one. It drops nothing before that.
+    - Delete your code for `ErasureError::Conflict`, and the 409 `erasure_idempotency_conflict` from the erasure route.
+      Generate your OpenAPI document and its client again. A client may keep its handling while an old server runs.
+    - If you have an `ErasureStore` of your own: `lock_key` takes the subject before the key, and `KeyReceipt` has no
+      `same_subject`. `receipt_for_key` and `peek_receipt_for_key` return only a receipt of the subject that asks.
+    - Put the owner into the idempotency key of each job whose key holds an ID that a client can pick. The template's
+      `created_job_key` hashes both. A job that is already queued keeps its old key, so a request that is retried
+      across the upgrade can queue a second job.
+    - Run `baukit check data-inventory`. It names each synced table with a unique key without its owner column, which is
+      `owner_id` or `user_id`. Change the key to `(owner_id, id)` or `(user_id, id)`, together with the foreign keys and
+      `ON CONFLICT` clauses that use it. If only the server picks the value, name the table with a reason under
+      `[data-inventory.global-keys]` in `baukit-check.toml`.
+    - Synced tables with `user_id`: run `baukit check maintenance` too. It skipped these tables before and now names
+      each one that nothing purges. First make sure that every client rebuilds on a 409 `resync_required`. Then add a
+      `TombstoneTable` whose selector returns `user_id AS owner_id`. `sync_revisions` and `sync_purge_horizons` must
+      have the column `owner_id`. Without a table `sync_revisions`, `baukit-sync` cannot purge, so the finding asks
+      for `Purges::with` and a delete of your own. To keep the rows, name the table with a reason under
+      `[maintenance.unpurged-tables]` in `baukit-check.toml`.
+60. Backends that renew the access tokens of connected providers themselves: replace that code with `TokenRenewals`
+    from `baukit-integrations`. It renews a connection once at a time over all processes, keeps new tokens when the
+    database is away for a moment, and does not bring back a connection that its owner removed.
+    [Renew the access token](../guide/integrations.md#renew-the-access-token) has the calls. Keep this order:
+
+    1. Enable the features `postgres` and `token-renewal` of `baukit-integrations`. Copy
+       `TOKEN_RENEWALS_MIGRATION_SQL` into a migration under your next free number, after the one from step 52. It
+       needs no `GRANT`, because the default privileges of that step cover new tables. Add the foreign key at the end
+       of the file, with your owner table:
+
+       ```sql
+       ALTER TABLE baukit_token_renewals ADD CONSTRAINT baukit_token_renewals_owner
+           FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE;
+       ```
+
+    2. Call `erase_owner_renewals(connection, owner_id)` in your `ProductErasure`, after the statement that deletes the
+       credentials and in the same transaction. Do it with the foreign key too. The key covers a renewal that starts
+       after the call, and the call covers a product that keeps the owner row.
+    3. Classify the table in `data-inventory.toml`, or `baukit check data-inventory` fails with one error per column.
+       Use a purpose that your file defines:
+
+       ```toml
+       [tables.baukit_token_renewals]
+       purpose = "operations"
+       retention = "until the renewal ends or the owner connects again, disconnects or erases the account"
+       legal_basis = "Art. 6(1)(b) GDPR"
+       erasure = { delete = "erase_owner_renewals" }
+       export = { exempt = "state of a running token renewal, not data the user gave" }
+
+       [tables.baukit_token_renewals.columns]
+       owner_id = { category = "user-id", personal = true }
+       scope_id = { category = "identifier", personal = false }
+       claim_id = { category = "identifier", personal = false }
+       claimed_until = { category = "operational", personal = false }
+       tokens_digest = { category = "credential", personal = true }
+       attempts = { category = "operational", personal = false }
+       retry_at = { category = "operational", personal = false }
+       refused = { category = "operational", personal = false }
+       ```
+
+       The table needs no purge and no entry in your `models/protocols.toml`.
+    4. With a vault table of your own, add a nullable `uuid` column for the version and implement
+       `VersionedCredentialVault`. Run `check_versioned_vault_conformance` against it.
+       `PostgresCredentialVault` implements the trait already.
+    5. Compare the field names of your stored connections with the ones that a renewal reads. These are
+       `access_token`, `refresh_token`, `access_expires_at` and `access_renew_at`. Both times are RFC 3339 text, and
+       `access_renew_at` may be missing. Under other names a connection breaks. `current` returns it without an
+       `access_token`, and `renew_refused` finds no `refresh_token` and answers `NeedsReconnect` without asking the
+       provider. If only the expiry has another name or format, `current` never renews and each renewal waits for a 401.
+
+       SQL cannot rename a field, because its name is part of what the vault authenticates. Convert a connection
+       before its first `current` or `renew_refused`, and only if it still has an old name. This function is for the
+       old names `token`, `refresh` and `expires_at`, with the expiry in RFC 3339:
+
+       ```rust
+       const RENAMED: [(&str, &str); 3] = [
+           ("token", ACCESS_TOKEN),
+           ("refresh", REFRESH_TOKEN),
+           ("expires_at", ACCESS_EXPIRES_AT),
+       ];
+
+       async fn rename_fields<V: VersionedCredentialVault>(
+           vault: &V,
+           owner_id: Uuid,
+           scope_id: Uuid,
+       ) -> Result<(), CredentialVaultError> {
+           loop {
+               let stored = vault.load_version(owner_id, scope_id).await?;
+               if stored.secrets.get(ACCESS_TOKEN).is_some() {
+                   return Ok(());
+               }
+               let mut secrets = CredentialSecrets::new();
+               for name in stored.secrets.field_names() {
+                   let renamed = RENAMED.iter().find(|(old, _)| *old == name);
+                   if let Some(value) = stored.secrets.get(name) {
+                       secrets.insert(renamed.map_or(name, |(_, new)| *new), value)?;
+                   }
+               }
+               let replaced = vault
+                   .replace_version(owner_id, scope_id, stored.version, &secrets)
+                   .await?;
+               if matches!(replaced, Replacement::Replaced(_)) {
+                   return Ok(());
+               }
+           }
+       }
+       ```
+
+       Adapt the first check when your access token already has the right name and another field does not.
+    6. Implement `TokenProvider` with one request and no retry. Replace your refresh code with `current` and
+       `renew_refused`, store new connections with `ProviderTokens::into_secrets`, and remove a connection with
+       `disconnect`. At shutdown run `shutdown.run_during_drain(renewals.pending().stored())` before the pool closes.
+    7. For this release stop every process with the old refresh code before the first new one starts. The old code knows
+       neither the claim nor the new names, so in a rolling deploy both could send the same refresh token. A Flagger
+       canary is such a deploy, for the API and for the worker.
+       [Stop the old release before the new one starts](release-order.md#stop-the-old-release-before-the-new-one-starts)
+       has the commands. The API is down for several minutes. If only the worker reads, stores and renews these tokens,
+       stop only the worker. The API then stays up, and its canary may run as usual.
+
+       An old process that gets a new token and is killed before it stores it loses that token, as in each deploy
+       before. Release when no renewal is due, and check that your old code ends a running one
+       within `terminationGracePeriodSeconds`. If it does not, raise that value in a release before this one.
+
+       Don't go back to the old release once `rename_fields` has converted a connection. The old code does not find its
+       fields. Fix the new release instead.
+    8. Remove `rename_fields` once every connection is converted. The names are not encrypted. With
+       `PostgresCredentialVault` this lists what is stored:
+       `SELECT field_names, count(*) FROM baukit_credentials GROUP BY field_names`.
+    9. Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `misconfigured` and `not_stored`.
+       The owner of the connection does not see these.
+61. Apps with a browser session (`BrowserSessionClient` and the `/auth/session` routes): a refused refresh keeps the
+    cookie, and the client has the cookie deleted after an account deletion.
+    - `POST /auth/session/refresh` answers `401` without a `Set-Cookie`. Remove the assertion from a test that expects
+      `Max-Age=0` there. `POST /auth/session/logout` still deletes the cookie.
+    - `clearSession({ reason: 'profile_erased', erased })` sends one more `POST /auth/session/logout` in the
+      background. Let a fetch double that fails on an unknown request answer it with `204`.
+    - The template calls only `clearSession` after a deletion, so there is nothing to copy. If your app also calls the
+      logout route itself to remove the cookie, drop that call. Keep a `logout()` that opens the sign-out page of the
+      provider, because `clearSession` does not open it.
+62. Strict, with `slots` in `gate-hosts.toml`: copy `scripts/gate.py`, `scripts/gate_remote.py`,
+    `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. The gate frees a host's slot once no step needs it.
+63. Products with MCP: `mcp.oauth_client_ids`, a list, replaces `mcp.oauth_client_id`. Find the old key with
+    `git grep -niE 'oauth_client_id\b'`. It stops the start, in a file and as an environment variable. Only products
+    with Clerk set it. The code below changes in every product with MCP.
+
+    ```toml
+    # before
+    [mcp]
+    oauth_client_id = "client_a"
+    # after
+    [mcp]
+    oauth_client_ids = ["client_a"]
+    ```
+
+    - In the environment, `<PREFIX>__MCP__OAUTH_CLIENT_ID: client_a` becomes
+      `<PREFIX>__MCP__OAUTH_CLIENT_IDS: '["client_a"]'`. The chart's `config.overrides` leaves the prefix out.
+    - The new image refuses the old name, and the old image refuses the new one, in the API, the worker, the purges and
+      the migrate Job. Put the variable into `environment.yaml` of each environment, not into `base/`, and let it reach
+      Flux in the same push as the image tags of that environment. During the canary, `<app>-api-primary` keeps the old
+      image and the old name. To go back, revert both in one push.
+      [Release an image together with its settings](release-order.md) has the commands, what happens when only one half
+      arrives, and the case that the variable is in a Secret.
+    - Don't remove the old name first to get around this. Without a client list, a Clerk API either stops or, with
+      `mcp.required_scopes`, accepts every client that carries these scopes.
+    - In `backend/crates/<app>-bin/src/config.rs` add `.environment_collection("mcp.oauth_client_ids")` next to
+      `mcp.allowed_origins`. Without it the variable fails the load.
+    - In `lib.rs` of that crate the check for Clerk reads `self.mcp.oauth_client_ids.is_empty()`. In `identity.rs` copy
+      the Clerk branch of `mcp_verifier`. Choose `ClerkMcpVerifier` only when the list is empty, and don't filter blank
+      entries out first. Otherwise a blank entry opens the endpoint to every client that carries the required scopes.
+    - Copy the changes of `backend/tests/config_loader.rs` and `backend/tests/provider_config.rs`, and accept the
+      renamed key in the snapshot of the effective settings.
+    - Own code that calls `ClerkOAuthVerifier::new` or `from_jwks_uri` passes a list: `["client_a"]` instead of
+      `"client_a"`.
+    - Before you list a second client, check that it is dedicated to this MCP resource. Clerk's OAuth tokens are not
+      checked against an audience, so a client that serves several products must not be listed. Grant each client only
+      the scopes it needs. See [Clerk](../guide/mcp.md#clerk).
+64. Mobile apps with sign-in: a new session no longer keeps the reason why the last one ended. Before, an app that
+    showed "Your session expired" could get a session without its own sign-in button, for example from the QA link. It
+    then waited on an empty page until a restart.
+    - `mobile/src/auth.ts`: keep the `AccountState` of `@baukit/auth-native` in one `useState`, and set it in the
+      listener of `subscribeAccountState(authClient, listener)`. That one call replaces `authClient.subscribe` and
+      `authClient.subscribeSessionExpired`.
+    - Remove your state for the session, `sessionExpiredReason` and `erased`, also where they are part of a `Notice`,
+      and the text "Your session expired" that you kept beside them. Read them from `session` and `ended`.
+    - Remove an effect or a listener that clears the reason when a session arrives. The page rendered once with both.
+    - When `initialize()` returns no session, leave the state as it is. The end can come during the start.
+    - When a sign-in starts, set the state to `{ session }` or `{}`. A `subscribeNextAccount` listener sets `{}`.
+    - A handler of your own for `profile_erased` erases the profile that `erased` names, by `profileId` or by `account`.
+      It never takes the open partition or the last account seen, because that can already be the next person.
+      `useSessionPersistence` does this when it gets `erased`. Without it, it erases the last confirmed profile.
+    - `mobile/app/_layout.tsx`: pass `client: authClient` to `useSessionPersistence`, as the fresh render does through
+      `persistence`. The hook then erases at the event. Without it, a next session that arrives before React renders
+      the end hides the event, and the erased data stays on the device.
+    - An app that ends the session itself after an erasure calls `clearSession({ reason: 'profile_erased', erased })`
+      through `createAccountSession(authClient, subject)`, so a late answer cannot end the session of the next account.
+      Erase the local data before that call, because it does nothing once another account is signed in.
+    - Copy `mobile/src/account-erasure.test.tsx`. Its last four tests fail while an app keeps both,
+      and the one before them fails without `client`.
+    - With an Expo web build, copy `mobile/src/web-sign-in-return.ts` and `web-sign-in-link.test.tsx`, after `auth.ts`.
+    - `subscribeSessionExpired()` of the OIDC, WorkOS and Clerk clients in `@baukit/auth-native` now calls the listener
+      before the device has deleted the saved session. A listener that needs the deletion to be over must wait for
+      the call that ended the session.
+    - Web apps with sign-in: pass `client: authClient` in `web/src/auth-session.ts` too, and copy
+      `web/src/account-erasure.test.tsx`.
+65. Web and mobile apps that pass `onProfileErased` or `onUnauthorizedExhausted` to `createApiRuntime`, `createApiFetch`
+    or `createApiClient`: both need `sessionSubject` now. Without it the code does not compile, and JavaScript gets an
+    error when it creates the runtime. Before, a late 401 of one account could end the session of the account that
+    signed in meanwhile. The generated `authenticated-api.ts` passes it already.
+    - Pass `sessionSubject` with the subject or the confirmed profile of the session that `tokenProvider` answers for,
+      or `undefined` while you don't know it. Read it from the session client, not from React state, so that it changes
+      in the same tick as the token.
+    - An account check of your own in these hooks can go then. The runtime compares before it calls them.
+    - End the session first and do everything else afterwards. The runtime does not compare again while the hook runs. A
+      hook that first waits for storage can end the session of an account that signed in during that wait. Work after
+      `clearSession` uses `context.subject` and `context.refusedAccount`, the `erased` of step 24 under 0.51.4, not the
+      account that is signed in by then.
+    - An app without accounts leaves all three options out.
+    - `ApiRuntimeOptions` is a union now. Replace `interface X extends ApiRuntimeOptions` with
+      `type X = ApiRuntimeOptions & { ... }`.
+66. Web and mobile apps with sign-in: when the server says that a profile is erased after its account signed out or the
+    next one signed in, the app now deletes the local data of that profile. Before, nothing told the app, and the data
+    stayed on the device. Do steps 64 and 65 first.
+    - Copy `src/erased-profiles.ts`. It holds one `ErasedProfileReports` of `@baukit/data-contracts`.
+    - `src/authenticated-api.ts`: take the option `onOtherProfileErased`. `src/api.ts`: pass `otherErasures.report`.
+    - `src/local-data.ts`: pass `otherErasures` to `useSessionPersistence`. An app that calls the lifecycle itself calls
+      `handleAccountErased({ profileId: subject, account: refusedAccount })`.
+    - `profileId` must be the ID that your app passes to `selectSubject` or, with the hook, as `profileId` to
+      `useSessionPersistence`. `subject` is what `sessionSubject` returned for the refused request. The confirmed
+      profile ID is right. A counter of sessions or the `sub` of the token also binds a request to its session, but
+      names no local data. Return the confirmed profile ID instead, or keep the profile ID of each request yourself
+      and report that. With another value nothing is deleted, and nothing fails. Without `profileId`, a report about
+      the partition that is still selected is lost.
+    - Test it once in your app: confirm a profile, read what your `sessionSubject` returns, sign out, and call
+      `handleAccountErased({ profileId: thatValue, account })` on the lifecycle with the account of the token. It
+      resolves `erased`, or `waits-for-close` when the partition is still open. A wrong ID gives `not-found`.
+      `kept` means that a partition of that profile exists, but the report does not prove that it is the erased one.
+    - `handleAccountErased` returns that result now instead of nothing. TypeScript refuses a hook that returns the call
+      directly, so write `async ({ ... }) => { await lifecycle.handleAccountErased({ ... }); }`.
+    - A handler of your own for `onOtherProfileErased` never ends the session and never touches the open partition. It
+      can run more than once for one profile.
+    - Delete what your app keeps for a profile outside the local store in the `erase` hook of the lifecycle. It
+      runs for these profiles too, with their `subject`, not the one that is signed in.
+    - With opaque access tokens nothing is deleted this way. Keep `purgeSignedOutPartitions` for them.
+    - Copy `src/account-erasure.test.tsx`. Its tests for a late refusal fail without these changes.
+67. Apps with sign-in: `clearSession({ reason: 'profile_erased', erased })` requires `erased`. Before, a call without it
+    could end the session and leave the data of the deleted profile on the device.
+    - In `onProfileErased`, pass `erased: { profileId: context.subject, account: context.refusedAccount }`.
+    - Do not read the account from the client in the event. The client has no session by then, and after a late call it
+      already has the next person.
+    - `deleteProfile` in `mobile/src/delete-profile.ts` and `web/src/delete-profile.ts` requires `profileId`. Copy both
+      with their tests and `web/src/delete-profile-route.tsx`. Pass the profile whose local data is open.
+    - In `authenticated-api.ts`, type `clearSession` of `AuthTokenClient` with `ClearSessionOptions` from
+      `@baukit/api-runtime`, and remove your own `ErasedProfile`.
+68. Apps with a service worker that uses `@baukit/pwa-web`: earlier workers stored every page, and every API answer
+    to a request without `Authorization`, under its full address. So sign-in codes, invitation codes and private
+    answers may lie in the browsers of your users now. The new worker stores none of them, but it does not delete the
+    old entries.
+    - Change every cache name that your `putCache` writes to, and delete the old names in the `activate` handler with
+      `cleanupCaches`. It deletes whole caches by name, so a cache that keeps its name keeps its entries. Install the
+      app shell into the new cache.
+    - Build the worker copy again with `build:sw`.
+    - Name the runtime configuration that the app needs to start offline: `storedPaths: ['/runtime-config.json']`, or
+      `/runtime-config.js` if you serve that. The web image sends it with `no-store`, so without this line the app no
+      longer starts offline. Remove the same path from `neverCachedPathPrefixes`, which comes first.
+    - Remove checks of `Cache-Control` from your own `putCache` and `isCacheable`. The listener makes them before it
+      calls either, and a check of your own would refuse the paths in `storedPaths`.
+    - Set `navigationFallback` if the app opens offline, and store that page in the `install` handler. A visit no
+      longer refreshes it. A new version of `sw.js` does, or `'/'` in both fallbacks and in `storedPaths`.
+    - A single-page app sets both `navigationFallback` and `navigationTimeoutFallback` to its start page. The first
+      one is for a failed network, the second for a network that has not answered after `networkTimeoutMs`. Without the
+      second, every page waits without a limit on a slow network, because its address is no longer stored. If your
+      fallback is an offline notice, leave the second out, so that nobody who is online sees the notice.
+    - Put pages that a server answers with its own content under `neverCachedPathPrefixes`. They get no fallback.
+    - Requests to other origins, API reads and other reads go to the browser. To store them, name the origin in
+      `cachedOrigins`, or set `apiStrategy` or `defaultStrategy`. `defaultStrategy` no longer applies to pages.
+      An answer with `no-store` or `private` is not stored then either, and `baukit-http` sends both by default.
+    - The listener reads `response.headers`. Add `headers: new Headers()` to the answers in your worker tests.
+      `decideCacheStrategy` returns `browser` for a method other than GET and for an origin that is not named.
+
+    To check it, open an address with `?code=test` in a build with the worker, and look at Cache Storage in the
+    developer tools. No entry may have that address.
+
+69. Mobile and web apps: search for `AbortError` near `poll`, `erase` and `recheckServerSubjectBeforeSyncAdoption`.
+    An abort of these calls is now a `NetworkError` with `aborted: true`, so check `error.aborted`. On a phone the
+    page after an account deletion can now read the status, before that every read with a `signal` failed there.
+    - Your own mobile code: React Native has no `signal.throwIfAborted()` and no `signal.reason`, and
+      `controller.abort(error)` drops `error`. Use `throwIfAborted(signal)` from `@baukit/api-runtime`, and keep a
+      reason that someone reads in a variable of your own.
+    - A repository with packages that its mobile app loads: name them in `deviceFiles` of the factory `library`, and
+      fix what the lint rules then report.
+70. Mobile apps: fix the findings of `baukit/no-missing-device-crypto`. React Native has no global `crypto`, so
+    `crypto.randomUUID()` and `v4()` or `v7()` of `uuid` throw on a device. Use `randomUUID` from `expo-crypto`.
+    - Pass `keyFactory: randomUUID` from `expo-crypto` to every `createIdempotencyKeyStore` and
+      `createProfileErasureClient`. Without it the first send throws on a device. Pass `uuidFactory: randomUUID` to
+      `new AnalyticsClient`. Without it the client throws when it is created and no anonymous id is stored yet,
+      and on every `reset()`.
+    - Copy `mobile/src/test/native-runtime.ts`. It removes the global `crypto` in Jest, so a test fails where the
+      device would. A test that needs hashes gets them from its mock of `expo-crypto`. A Jest test that simulates a
+      browser defines `crypto` itself, with `webcrypto` from `node:crypto`, and restores it afterwards, as
+      `mobile/src/web-sign-in-storage.test.ts` in the render of an app with sign-in shows.
+71. Workers: a failed job writes a log line with `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and
+    `error_code`. It is a WARN `job failed` when the job fails for good and an INFO `job attempt failed, the job runs
+    again` for a retry. Before, the error was only in `last_error`.
+    - `error_code` is the message of the `JobError` only when it is lower-case snake case of at most 48 characters.
+      Otherwise the line says `unclassified`. Search your handlers for `JobError::` and give each error a code such
+      as `provider_unavailable`. Replace `error.to_string()` too, because it can hold personal data.
+    - Remove log lines of your own that repeat the failure of an attempt.
+    - `last_error` of the jobs in baukit is a code now, for example `job_timed_out` in place of `job timed out` and
+      `lease_expired` in place of `worker lease expired after final attempt`. `egress_job_error` writes `circuit_open`
+      without `outbound call failed: ` in front. Change the queries, alerts and tests that compare these texts. The
+      changelogs of `baukit-jobs`, `-audit`, `-ops`, `-erasure` and `-data-subject` name the changes. Rows from before
+      the upgrade keep their text.
+    - An alert or a saved search on `Suite job failed` finds nothing any more. Search for `job failed` with the
+      `job_kind` of the suite jobs.
+72. Backends with the strict gate: the `mutants` step shares one build between all checkouts of the product on a
+    host. Copy `scripts/mutants.py`, `scripts/mutants_build.py`, `scripts/mutants_progress.py`,
+    `scripts/caught_mutants.py`, `scripts/gate.py`, `scripts/gate_counts.py`, the tests beside them and
+    `docs/quality-gate.md`.
+    - Run `python3 scripts/mutants.py build` once on each host that runs the gate. It builds the unmutated tests
+      without a time limit into `~/.cache/baukit/mutants/<app>`. Without it the first gates build for up to `build`
+      seconds of `[quality.mutants_budget_seconds]` each, until the build is done. If your gate runs with
+      `RUSTC_WRAPPER` set, set the same value here, because another wrapper empties the build.
+    - A step that tests no mutant now shows as `not tested`, with the reason in the last lines of the gate. A script
+      of your own that reads step statuses from `timings.json` must not count it as a pass. `deferred to nightly` is
+      such a step too.
+    - When the step says that the limit of the build is too short for this computer, run the same command there, or
+      raise `build`.
+    - If you set `first_run` high because the build was part of it, set it back to the time your slowest crate needs
+      for one mutant.
+    - The folders of all products on a host together take at most 20 GB. One build takes 8 to 13 GB, and about 4 to
+      7 GB with sccache or kache. A host that runs the gates of many products builds less often with a higher
+      `BAUKIT_MUTANTS_CACHE_GB`.
+    - Delete `.mutants/target` and `.mutants/tree` in your checkouts. Only `make mutants` still uses them.
+73. Apps whose mobile app serves the PWA, so without a web app: copy `mobile/scripts/build-tracked-worker.sh` and
+    `scripts/quality-gate.sh`, and in `.github/workflows/ci.yml` the step "Export and verify the mobile PWA". Before,
+    the gate built the worker and then compared it with itself, so a stale worker in git never failed. Now
+    `mobile-service-worker` fails when `build:sw` changes a file that git tracks. If you commit the worker, for
+    example in `mobile/public/`, run `corepack pnpm --dir mobile run build:sw` and commit the file. A worker that is
+    only in `mobile/dist/` needs nothing else.
+74. Products that mount the data subject server: add `0004_data_subject_expired_attempt.sql` of `baukit-data-subject`
+    (`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`) to your migrations as the next file. It replaces one trigger function
+    and locks no table. Until it has run, a claim that ends an expired job waits for the attempt that still works on
+    the operation, and jobs of other types wait with it.
+75. Web apps with the strict gate: an empty `quality.critical_paths` no longer passes unseen. The gate shows
+    `webkit-repeats` as `not tested` and repeats that in its last lines. Copy `scripts/quality-gate.sh`, and list the
+    specs of the paths your users need most, such as `critical_paths = ["e2e/tests/checkout.spec.ts"]`.
+76. Backends whose `PlatformEventHandler` stores rows about people, such as seat holders: write those rows through
+    `EventWriteGuard` of `baukit-suite`, as
+    [the receiver guide](../platform/platform-receiver.md#rows-about-people-in-your-own-handler) shows. Before, a late
+    event could store a row of a person who had erased the account. Check your tables for rows that such events left.
+    `EntitlementEventHandler` now rejects `seat.changed` for another product, so you can delete your own comparison of
+    the product.
+77. Mobile apps: copy `mobile/scripts/check-js-bundle.mjs`, its test and `mobile/scripts/qa/build-android.sh`, and add
+    `scripts/check-js-bundle.test.mjs` to `test:scripts` in `mobile/package.json`. A debug build for the Android tests
+    now stops when Hermes would run a function of the bundle wrongly. If it does, look for a tool of your own that
+    minifies the bundle or for a dependency that ships such a function already.
+78. Web apps: copy `web/scripts/ui-explore.mjs` and `web/scripts/ui-explore.test.mjs`. `web-unit` now fails when
+    Bombadil cannot load `web/e2e/explore/spec.ts`. Move imports to the top of each file the spec reaches, and use no
+    `URL`, `URLSearchParams` or `btoa` outside `extract` and custom actions. Then run `make ui-explore` once. It fails
+    with fewer than 2.5 steps per second that are not `Waiting`.
+    [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) says how to find the cause.
+79. Products with the platform receiver and without auth: a hub erasure and an `entitlements.changed` event that ran at
+    once could leave an entitlement row of the erased person.
+    - Copy `backend/crates/<app>-postgres/src/platform.rs` and the new tests in `backend/tests/platform_integration.rs`.
+      Keep your own deletes in `erase_subject`.
+    - Call `forget_if_erased(subject)` after each `entitlements.current(subject, now)`, and drop the answer when it
+      returns `true`.
+    - If your `PlatformEvents` stores rows about people, call `lock_and_find_erased` before it writes and skip the people
+      that it returns.
+    - When every replica runs the new version, delete the rows that are left:
+      `DELETE FROM platform_entitlement_cache WHERE sha256(convert_to(subject, 'UTF8')) IN (SELECT subject_digest FROM platform_erasures);`
+80. Backends and web apps: run `baukit generate dockerfile`. The Dockerfiles now pin the `docker/dockerfile` frontend by
+    digest, so BuildKit asks no registry for it once it has it. Copy the new `scripts/docker-retry.sh` together with
+    `scripts/backend-image-smoke.sh`, `scripts/backend-image-smoke.test.py` and `web/scripts/image-smoke.sh`, which
+    need it. They ask the registry for the images before each build and try again after a network error.
+    - A Dockerfile of your own: add the digest to its `# syntax=` line and to its base images. With a tag alone,
+      BuildKit asks the registry on every build.
+81. Products that mount the data subject server: add `0005_data_subject_cancelled_job.sql` of `baukit-data-subject`
+    (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`) to your migrations, after the file of step 74. Until it has run, an export
+    or erasure whose job was cancelled stays `pending` for ever. The migration also fails the operations that are stuck
+    like that already.
+82. Web apps with sign-in that have `web/e2e/stack`: copy `session.ts`, `session.spec.ts`, `stored-tokens.ts` and
+    `stored-tokens.test.ts` from there. When the check for sign-in tokens in browser storage failed, it printed the
+    whole storage, tokens included, into the log. It now names only the places. It also reads IndexedDB keys, maps, sets
+    and binary values, so it can find a token that it missed before.
+    - `persistedBrowserState` returns a list of entries instead of a string. Pass it to `expectNoToken`. In a check of
+      your own, compare `tokenPlaces(entries, tokens)` with `[]`, because `expect(entries)` prints the stored values.
+    - If such a check failed in a log that others can read, revoke the sessions of the accounts it used.
+    - Run these tests with throwaway accounts only. The Playwright trace of a failed test records requests and answers,
+      tokens included. If your gate runs these tests, CI uploads that trace.
+83. Mobile apps: local data has one file per storage, and the web build of a mobile app (`--mobile --pwa` without `--web`)
+    uses IndexedDB and localStorage. Before, a signed-in person saw "Could not open your local data." there, because Expo
+    SecureStore does nothing in a browser and Expo SQLite refuses file names of more than 64 bytes.
+    - All mobile apps: copy `mobile/src/record-store.ts` with its test and merge `app-shell.tsx`.
+      `openAppPreferenceStore()` replaces `createAppPreferenceRecordStore(database)` and opens the database itself. Change
+      the mock of `./record-store` in your tests of the app shell.
+    - With sign-in: copy the new `device-storage.ts`, `partition-storage.ts` and `local-data-failure.ts`, and merge
+      `delete-profile.ts`, `erasure-marker.ts`, `local-data.ts` and their tests. The persistence in
+      `AuthenticatedLocalData` is a `TransactionalStorageStore<Item>` instead of an `ExpoSqliteStore<Item>`. If you added
+      stores or migrations to `open`, move them into `openPartition`. If `baukit.toml` names a file for
+      `mobile_local_data` under `[doctor.sources]`, change it to `mobile/src/partition-storage.ts`.
+    - With the web build: copy the `*.web.ts` files and their tests, and add `@baukit/data-contracts-dexie`, `dexie` and,
+      for the tests, `fake-indexeddb` to `mobile/package.json`, and the `.web.ts` entries to `mobile/knip.json`. Give each
+      native store of your own a `.web.ts` file with the same exports. Remove the `wasm` line from
+      `mobile/metro.config.js` and the headers `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` from your
+      host, unless something else of yours needs them.
+    - Language, colors and other preferences that a browser saved start fresh. The old file stays in the private file
+      storage of the browser until the person clears the data of the site, and a deletion of the profile does not reach
+      it. The partition of a signed-in person never opened in a browser, so it holds nothing to move.
+    - With sign-in: a deleted profile no longer leaves its language, colors and analytics choice on the device, on phones
+      too. `deleteProfile` looked for the record under the account of the sign-in provider, but it has the ID of the
+      profile. Now `erasePartition` in `local-data.ts` deletes it. A record that an earlier deletion left stays until the
+      app is removed or the person clears its data.
+    - If your app keeps preferences in the partition or already deletes them in the `erase` of its lifecycle, do not add a
+      second delete. Then list the keys that your own code writes to AsyncStorage, SecureStore, localStorage and files.
+      `erase` must delete every key of a person. A key without an owner, such as a draft, shows its content to the next
+      person on the device, so put the profile ID in it or delete it at sign-out too.
+    - When local data does not open or cannot be deleted, the app now sends a crash report, `Local data is blocked.`, with
+      the names and codes of the errors. It has no profile ID and no database name.
+84. Mobile apps with a web build: `react-native-web` ignores `accessibilityState`, so a screen reader in the browser did
+    not hear which choice in the settings is active. Copy `mobile/src/settings/choice-group.tsx`. In components of your
+    own, replace `accessibilityState={{ checked }}` with `aria-checked={checked}`, and `expanded` with `aria-expanded`.
+    React Native turns both into the same state on Android and iOS. Do not turn `selected` into `aria-selected` on a
+    button, link or menu item, where ARIA does not allow it. Add `aria-current` there on the web.
+85. Web apps: set `@playwright/test` in `web/package.json` to 1.66.1 in the same commit as the new
+    `web/scripts/playwright-image.sh`, and run `corepack pnpm install`. The script refuses an image whose version differs
+    from the installed package. Chromium moves from 160 to 161 and WebKit to a newer build of 27.2, so compare your
+    screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
+    your own to the same version.
+
 ## Upgrading to 0.51.4
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
@@ -92,6 +1329,10 @@ Work through the parts in order. The numbers run through all of them.
    `packageManagerDependencies` of every `pnpm-lock.yaml`. `git grep -nE 'pnpm(@| = |.*: )' -- '*package.json' '*mise.toml'`
    and `git grep -nA6 packageManagerDependencies` list them. osv-scanner stays green with an old version there. Only
    the install with `--frozen-lockfile` fails, and the `tool-versions` step in a product that has it.
+
+   In a product with `web/csp/script-inventory.json`, run `corepack pnpm run scripts:inventory` in `web/` after the
+   install, and write a purpose for each new entry. The build can have new chunks, for example `assets/react.js`,
+   and `web-build` fails for each one without a purpose.
 
    If a config plugin of yours calls `simple-plist`, a `<data>` value now reads as a `Uint8Array` instead of a
    `Buffer`, and writing skips `null` and `undefined` values.
@@ -234,10 +1475,14 @@ Work through the parts in order. The numbers run through all of them.
 
 18. Backends with sign-in: copy `backend/migrations/0027_identity_erasure_cancelled_job.sql` under your next free
     number. sqlx refuses two migrations with one version, and a platform product can already have a
-    `0027_platform.sql`. The fresh render calls that one `0028_platform.sql`. Keep your file and its path in
+    `0027_platform.sql`. The fresh render of 0.51.4 calls that one `0028_platform.sql`, and the one of 0.52.0
+    calls it `0032_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
-    are already stuck. Then list the ones that need work:
+    are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for
+    `ErasureService::erase`, which writes both in one transaction. If your code creates the job later than the
+    operation, leave the last `UPDATE` out of your copy, or it marks deletions that are under way as failed. Then
+    list the ones that need work:
 
     ```sql
     SELECT operation.id, job.id AS job_id
@@ -555,8 +1800,6 @@ so that the ports are yours.
 These steps are for the people who run them, not for products.
 
 43. Hosts and platforms, not products:
-    - A host that runs gate steps for others needs PyYAML in its first `python3`, or the GitOps checks fail there.
-      See [remote gate steps](gate-remote-steps.md).
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`
       of the security-pager and security-tickets routes. Without them a burst of alerts in one namespace hides those
       of another, and the lint fails.
@@ -1437,7 +2680,7 @@ There are no SQL migrations.
    and `ItemStore` over Postgres and the in-memory store without auth. MCP flavors call the free
    functions `tool_definitions()` and `tools_schema()`. Drop `async-trait` from the backend manifests.
    `templates/common/CHANGELOG.md` lists the files to copy for your flavor.
-5. `baukit check` is stricter, so run it before you gate the upgrade:
+6. `baukit check` is stricter, so run it before you gate the upgrade:
    - `lints` requires 14 more clippy lints in `[workspace.lints.clippy]`: `redundant_clone`,
      `implicit_clone`, `assigning_clones`, `cloned_instead_of_copied`, `str_to_string`,
      `clone_on_ref_ptr`, `unnecessary_to_owned`, `needless_pass_by_ref_mut`,

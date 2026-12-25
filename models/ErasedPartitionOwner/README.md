@@ -35,6 +35,28 @@ accounts are left out, because an entry with another owner digest never matches.
 
 Each config has two sign-ins, four tokens and three seconds.
 
+## Trace validation
+
+`typescript/packages/data-contracts/src/partition-owner-trace.property.test.ts` plays the server and the identity
+provider of the model. It hands their answers to `ScopedPersistenceLifecycle` in random order and starts the app
+again before each one, so no profile is known. With `BAUKIT_TRACE_DIR` set, each run writes
+`ErasedPartitionOwner/partition_owner-<n>.ndjson`, and `ErasedPartitionOwnerTrace.tla` checks it with the constants
+of `ErasedPartitionOwner.cfg` and room for 64 seconds, sessions and tokens. Nothing is silent.
+
+| Event | `args` | `state` |
+|---|---|---|
+| `TakeConfirm` | `profile`, `token` | `owners`: the token the registry holds for each profile, 0 without a partition |
+| `TakeRefusal` | `token` | `owners` |
+| `SignIn`, `Renew`, `Tick`, `Ask`, `EraseOnServer` | steps of the test's server | `tokens`, `now` or `live` |
+
+Only the first two run production code. Golden traces in `traces/`:
+
+| File | Expect | Shows |
+|---|---|---|
+| `older_answers_come_late.ndjson` | accepted | a late confirmation opens the partition of an erased profile again, and only a refusal of the newer token erases it |
+| `older_confirm_replaces_newer_rejected_at_9.ndjson` | rejected at 9 | `recordPartitionUse` without the comparison of `tokenIssuedAt` |
+| `other_session_erases_partition_rejected_at_10.ndjson` | rejected at 10 | `isErased` without the comparison of sessions |
+
 ## The case that stays open
 
 In `ErasedPartitionOwner_unnamed_renewal_current.cfg` session 1 confirms a profile, the server erases it, and

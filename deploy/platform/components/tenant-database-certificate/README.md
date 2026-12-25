@@ -1,8 +1,9 @@
 # Tenant database certificate component
 
-Adds a third login to the database of [`components/tenant-database`](../tenant-database/README.md), one that
-proves itself with a client certificate and has no password. Use it for the processes that connect to PostgreSQL directly,
-which are the worker, the migrations and the seed Job. The API goes through the pooler and keeps its password.
+Adds two logins to the database of [`components/tenant-database`](../tenant-database/README.md) that prove
+themselves with a client certificate and have no password. `shop_direct` is for the processes that connect to PostgreSQL
+directly, which are the worker and the seed Job. It has the rights of the app logins and cannot change tables.
+`shop_migrate_direct` is for the migrate Job. The API goes through the pooler and keeps its password.
 
 The component is optional. Put it next to the other one. Both read the same ConfigMap `baukit-tenant-database`:
 
@@ -13,16 +14,18 @@ resources:
   - tenant-database.yaml
 components:
   - ../../baukit/deploy/platform/components/tenant-database
+  - ../../baukit/deploy/platform/components/tenant-database-group
   - ../../baukit/deploy/platform/components/tenant-database-certificate
 ```
 
 | Object | Namespace | What it is |
 |---|---|---|
-| `DatabaseRole` `shop-direct` | `postgres` | login `shop_direct`, member of `shop` and `baukit_tenants_cert`, at most 13 connections of the database's 30 |
-| Role and RoleBinding `shop-direct-certificate` | `postgres` | Kyverno may `get` the one Secret `shop-direct-client-cert` that CNPG writes |
-| Secret `platform-db-shop-direct` | tenant | the copy, with the keys `username`, `tls.crt` and `tls.key` |
-| Role and RoleBinding `platform-db-shop-direct` | tenant | Kyverno may `get` and `update` the one copy |
-| ConfigMap `platform-db-shop-direct` | `postgres` | Kyverno changes it every hour to repeat a missed copy |
+| `DatabaseRole` `shop-direct` | `postgres` | login `shop_direct`, member of `shop`, `shop_app` and `baukit_tenants_cert`, at most 12 connections of the database's 30 |
+| `DatabaseRole` `shop-migrate-direct` | `postgres` | login `shop_migrate_direct`, member of `shop`, `shop_schema` and `baukit_tenants_cert`, at most 2 connections |
+| Role and RoleBinding `shop-direct-certificates` | `postgres` | Kyverno may `get` the two Secrets `shop-direct-client-cert` and `shop-migrate-direct-client-cert` that CNPG writes |
+| Secrets `platform-db-shop-direct`, `platform-db-shop-migrate-direct` | tenant | the copies, with the keys `username`, `tls.crt` and `tls.key` |
+| Role and RoleBinding `platform-db-shop-certificates` | tenant | Kyverno may `get` and `update` the two copies |
+| ConfigMaps with the names of the copies | `postgres` | Kyverno changes them every hour to repeat a missed copy |
 
 ## Use it in the app
 
@@ -31,16 +34,19 @@ backing:
   postgres:
     mode: shared
     passwordSecretRef:
-      name: platform-db-shop-owner
+      name: platform-db-shop-app
     shared:
       directUrlSecretRef:
         name: shop-db-direct  # postgres://postgres-cluster-rw.postgres.svc:5432/shop?sslmode=require
       clientCertificateSecretRef:
         name: platform-db-shop-direct
+      migration:
+        clientCertificateSecretRef:
+          name: platform-db-shop-migrate-direct
 ```
 
-The login has at most 13 connections. Two worker pods with a pool of 5 and a listener each take 12 during a rollout,
-and the migration Job takes one. The app chart sets that pool size, see "Connection budget" in
+`shop_direct` has at most 12 connections, which two worker pods with a pool of 5 and a listener each take during a
+rollout. The app chart sets that pool size, see "Connection budget" in
 [`postgres-cluster`](../../postgres-cluster/README.md#connection-budget). Run `lint/connection_budget.py` on your
 rendered release after you change the pool, the replicas or the surge. Beyond the limit PostgreSQL refuses the login,
 and the pool tries again until `acquire_timeout`, so a request waits and then fails.
@@ -52,10 +58,10 @@ pooler, so its listener keeps the password too.
 
 `pg_hba` in `postgres-cluster` lets a member of `baukit_tenants_cert` in only over TLS, with a certificate whose
 common name is the login, and only to the database named like a role it belongs to. It rejects every other attempt,
-so a password on `shop_direct` is of no use. The role can set one, but `pg_hba` never asks for it.
+so a password on `shop_direct` is of no use. The login can set one, but `pg_hba` never asks for it.
 `e2e/tests/database-certificate` shows each refusal next to a login that works.
 
-The two password logins are not members of that group. The certificate narrows what a stolen worker file can do. It does not
+The password logins are not members of that group. The certificate narrows what a stolen worker file can do. It does not
 take the password away from the product, because the API needs it.
 
 ## Renewal
@@ -90,7 +96,7 @@ kubectl -n postgres get databaserole shop-direct -o jsonpath='{.status.clientCer
 2. Update `kyverno-policies`, which brings `copy-database-certificate`.
 3. Add the component. Wait until the copy has its three keys:
    `kubectl -n shop-prod get secret platform-db-shop-direct -o jsonpath='{.data.username}'`.
-4. Set `clientCertificateSecretRef` in the app chart. A pod that starts before the copy is filled waits in
+4. Set both `clientCertificateSecretRef` values in the app chart. A pod that starts before the copy is filled waits in
    `ContainerCreating`, and its event names the Secret.
 
 The component does not work before step 1. While the group is missing, CNPG does not create the login, and
@@ -100,8 +106,8 @@ not have.
 
 ## A leaked key
 
-CNPG manages no revocation list. Whoever has `tls.key` and a network path to `postgres-cluster-rw` reads and changes the
-product's whole database. New logins work until the certificate expires, at most 168 hours after its issue. A session
+CNPG manages no revocation list. Whoever has `tls.key` and a network path to `postgres-cluster-rw` reads and changes the rows of the
+product's whole database, and with the key of `shop_migrate_direct` also its tables. New logins work until the certificate expires, at most 168 hours after its issue. A session
 opened before that stays open until someone ends it, also after the expiry and after either step below. Other databases
 refuse the login.
 
@@ -123,7 +129,7 @@ certificate's Secret. Open sessions stay, so end them:
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '<database>_direct';
 ```
 
-The worker and the migrations cannot connect from then on. Take `clientCertificateSecretRef` out of the chart values
+The worker cannot connect from then on, or the migrations if you patched `<name>-migrate-direct`. Take `clientCertificateSecretRef` out of the chart values
 to move them to the password login. The API does not notice.
 
 Do not set `login: true` again before the leaked certificate has expired. The old certificate then works at once.
@@ -158,10 +164,14 @@ did not fail, and neither did the pooler's own login.
 ## Offboarding
 
 Take `clientCertificateSecretRef` out of the chart values first, then remove the component. Flux deletes the
-`DatabaseRole`, the copy and Kyverno's rights. `databaseRoleReclaimPolicy: retain` keeps the role in PostgreSQL, and
-its last certificate works until it expires. Close it at once from a superuser session, and end what is open:
+`DatabaseRole`s, the copies and Kyverno's rights. `databaseRoleReclaimPolicy: retain` keeps the roles in PostgreSQL, and
+their last certificates work until they expire. Close them at once from a superuser session, and end what is open:
 
 ```sql
 ALTER ROLE shop_direct NOLOGIN;
-SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'shop_direct';
+ALTER ROLE shop_migrate_direct NOLOGIN;
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename IN ('shop_direct', 'shop_migrate_direct');
 ```
+
+`DROP ROLE shop_direct, shop_migrate_direct` removes them. When the whole product leaves, do that after the `DROP DATABASE` in
+"Offboarding" of `../tenant-database`.

@@ -61,12 +61,12 @@ that locked removal directly and resolves `true` when it removes an entry or
 parse, edit, or rewrite the serialized registry JSON themselves.
 
 Auth integration must pass the session-expired reason to local-data cleanup.
-For `profile_erased`, call `handleProfileErased(subject)` to close and erase the last
-selected partition and remove its registry entry. The lifecycle keeps that
-partition's context after `clear()` or `handleSessionExpired(subject)`, so token clearing
-can close storage before the erasure reason arrives. The state has reason
+For `profile_erased`, call `handleProfileErased(subject)` to close and erase the partition of
+`subject` and remove its registry entry. The lifecycle finds it after `clear()` or
+`handleSessionExpired(subject)`, so token clearing can close storage before the erasure reason
+arrives. It also finds a partition that is still opening or that only an earlier start opened. The state has reason
 `profile-erased` and `cleanup: 'pending'` while the transition is queued or running.
-It becomes `cleanup: 'complete'` after erasure or when no partition needs erasing.
+It becomes `cleanup: 'complete'` after erasure or when this device has no partition of `subject`.
 If closing or erasing fails, or no erase hook is configured, it becomes
 `cleanup: 'failed'` and keeps the cleanup error and registry entry. Otherwise,
 `error` holds the generic sign-in reminder. Show cleanup-failure alerts only for
@@ -87,14 +87,18 @@ erasure marker. An unreadable marker stops no deletion, but no partition opens u
 With `erased`, the hook erases the named profile, also when the app was restarted and has no confirmed
 profile. `handleAccountErased(erased)` on the lifecycle decides which partition that is:
 
-- It never touches the partition that is selected, and never one whose owner is unknown or another
-  account. An older refused token never erases the partition of a newer confirmation.
+- It never touches the partition that is selected. When the `profileId` names it, that partition goes
+  as soon as it closes, unless a newer token confirmed it. It never touches one whose owner is unknown or
+  another account. An older refused token never erases the partition of a newer confirmation.
 - When the request started with a confirmed profile, it looks only at the partition of that profile.
 - When no profile was confirmed, the refused token must be newer than the confirming one, or be the same
   token. `iat` counts whole seconds, so another token of the same second erases nothing. When both tokens
   have a `sid`, they must name the same session, because an older session can still renew its token after
   a new profile was confirmed.
 - A token without `iss`, `sub` or `iat`, and an opaque token, name no account. The partition stays.
+
+It resolves `erased`, `waits-for-close`, `kept` or `not-found`. A wrong `profileId` gives `not-found` and
+deletes nothing.
 
 When this deletion fails, the method rejects and the state is `profile-erased` with `cleanup: 'failed'`,
 unless another profile is selected by then. The next transition or start tries again.
@@ -103,6 +107,15 @@ A partition of another account that can't be deleted does not make the call reje
 it in `failedErasures`, each entry with the `subject`, the `error` and `dataDeleted`, and tells the
 listeners of `subscribe` when an entry comes or goes. `dataDeleted: true` means that the data is gone and
 only the registry entry or the erasure marker is left.
+
+Pass the sign-in client as `client` as well. The hook then starts the erasure at the `profile_erased` event.
+Without it, the hook sees only what React renders, and a session that arrives before that hides the event.
+The erased data then stays on the device.
+
+Pass an `ErasedProfileReports` as `otherErasures`, and report to it from `onOtherProfileErased` of
+`@baukit/api-runtime`. The hook then deletes the data of an account whose refusal arrives after it left. The
+session and the open partition stay. A report that waits for the hook or for a partition to close is only in
+memory, so the end of the app loses it.
 
 Without `erased`, `profile_erased` erases the last profile that was confirmed while the app runs, whoever
 the refused request belonged to. That is the behaviour of products that don't pass it yet.
@@ -220,6 +233,12 @@ the injected open/migrate/hydrate hook finishes. Product auth integration calls
 `handleAccountErased(erased)` when only the refused token is known. Other terminal expiry reasons call
 `handleSessionExpired(subject)` directly. That method closes and blocks; it does not
 erase retained data.
+
+While another profile is selected or opens, `handleProfileErased(subject)` deletes the partition of `subject` in
+the background. The open partition, the state and the user memory stay as they are. The call resolves when the
+data is gone or this device never had it. When the deletion fails, or the registry cannot be read, it rejects.
+`failedErasures` then lists it, the state does not change, and the next transition tries again. When
+`resolveStore` fails, there is no store name to try again with, so the call only rejects.
 
 The adapter-parameterized `describeScopedPersistenceContract` Vitest suite is
 exported from the test-only `@baukit/data-contracts/vitest` subpath, not the

@@ -262,7 +262,7 @@ def job_manifest(row: Row, name: str, avoid_nodes: list[str] | None = None) -> d
                         {
                             "name": "probe",
                             "image": IMAGE,
-                            "imagePullPolicy": "Never",
+                            "imagePullPolicy": "IfNotPresent",
                             "command": ["sleep", str(POD_DEADLINE_SECONDS)],
                             "readinessProbe": {
                                 "exec": {"command": ["false"]},

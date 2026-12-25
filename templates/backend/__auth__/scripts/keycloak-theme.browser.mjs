@@ -8,19 +8,30 @@ import {
   requiredRegistrationFields,
   requireOverlayTheme,
 } from './keycloak-theme-product.mjs';
+import {
+  adminRequest,
+  authenticateAdministrator,
+  baseUrl,
+  clientId,
+  createBrowserFlow,
+  realm,
+  realmName,
+  requiredEnvironment,
+  unlockTestUser,
+  updateRealm,
+  webClient,
+  withBrowserFlow,
+} from './keycloak-theme-realm.mjs';
 
 const productRoot = new URL('../', import.meta.url);
 const { chromium } = createRequire(import.meta.url)(playwrightEntry(productRoot));
 requireOverlayTheme(productRoot);
 
-const baseUrl = requiredEnvironment('KEYCLOAK_BASE_URL').replace(/\/$/u, '');
-const realmName = requiredEnvironment('KEYCLOAK_REALM');
-const clientId = requiredEnvironment('KEYCLOAK_CLIENT_ID');
 const loginTheme = process.env.KEYCLOAK_LOGIN_THEME ?? 'baukit-accessible';
-const adminUsername = requiredEnvironment('KEYCLOAK_ADMIN_USERNAME');
-const adminPassword = requiredEnvironment('KEYCLOAK_ADMIN_PASSWORD');
 const testUsername = requiredEnvironment('KEYCLOAK_TEST_USERNAME');
 const testPassword = requiredEnvironment('KEYCLOAK_TEST_PASSWORD');
+const PHONE = { width: 360, height: 740 };
+const TRY_ANOTHER_WAY_GAP = 16;
 const CHROMIUM_LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
   '--disable-gpu',
@@ -34,63 +45,6 @@ const CHROMIUM_LAUNCH_ARGS = [
   '--no-first-run',
   '--js-flags=--max-old-space-size=512',
 ];
-
-function requiredEnvironment(name) {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is required`);
-  return value;
-}
-
-async function adminRequest(path, options = {}) {
-  const response = await fetch(`${baseUrl}${path}`, {
-    ...options,
-    headers: {
-      authorization: `Bearer ${adminRequest.token}`,
-      'content-type': 'application/json',
-      ...options.headers,
-    },
-  });
-  if (!response.ok) throw new Error(`Keycloak Admin API ${options.method ?? 'GET'} ${path} failed`);
-  if (response.status === 201 || response.status === 204) return null;
-  return response.json();
-}
-
-adminRequest.token = '';
-
-async function authenticateAdministrator() {
-  const body = new URLSearchParams({
-    client_id: 'admin-cli',
-    grant_type: 'password',
-    username: adminUsername,
-    password: adminPassword,
-  });
-  const response = await fetch(`${baseUrl}/realms/master/protocol/openid-connect/token`, {
-    method: 'POST',
-    body,
-  });
-  if (!response.ok) throw new Error('Keycloak administrator authentication failed');
-  adminRequest.token = (await response.json()).access_token;
-}
-
-async function realm() {
-  return adminRequest(`/admin/realms/${encodeURIComponent(realmName)}`);
-}
-
-async function webClient() {
-  const [client] = await adminRequest(
-    `/admin/realms/${encodeURIComponent(realmName)}/clients?clientId=${encodeURIComponent(clientId)}`,
-  );
-  if (!client) throw new Error(`Realm ${realmName} has no client ${clientId}`);
-  return client;
-}
-
-async function updateRealm(changes) {
-  const current = await realm();
-  await adminRequest(`/admin/realms/${encodeURIComponent(realmName)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ ...current, ...changes }),
-  });
-}
 
 function authorizationUrl(registration = false, locale = null) {
   const endpoint = registration ? 'registrations' : 'auth';
@@ -298,63 +252,12 @@ async function testConditionalWebAuthn(page) {
   console.log('PASS conditional WebAuthn login');
 }
 
-async function createSplitBrowserFlow() {
-  const alias = `baukit-split-browser-${Date.now()}`;
-  const response = await adminRequest(
-    `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        alias,
-        providerId: 'basic-flow',
-        topLevel: true,
-        builtIn: false,
-      }),
-    },
-  );
-  assert.equal(response, null);
-  const flows = await adminRequest(
-    `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows`,
-  );
-  const flow = flows.find((candidate) => candidate.alias === alias);
-  assert.ok(flow);
-  for (const [provider, priority] of [
-    ['auth-username-form', 10],
-    ['auth-password-form', 20],
-  ]) {
-    await adminRequest(
-      `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(alias)}/executions/execution`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ provider, requirement: 'REQUIRED', priority }),
-      },
-    );
-    const executions = await adminRequest(
-      `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(alias)}/executions`,
-    );
-    const execution = executions.find((candidate) => candidate.providerId === provider);
-    assert.ok(execution);
-    if (execution.requirement !== 'REQUIRED') {
-      await adminRequest(
-        `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(alias)}/executions`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            id: execution.id,
-            requirement: 'REQUIRED',
-            priority,
-          }),
-        },
-      );
-    }
-  }
-  return flow;
-}
-
 async function testUsernameHidden(page, originalBrowserFlow) {
-  const flow = await createSplitBrowserFlow();
-  try {
-    await updateRealm({ browserFlow: flow.alias });
+  const flow = await createBrowserFlow('split-browser', 'REQUIRED', [
+    'auth-username-form',
+    'auth-password-form',
+  ]);
+  await withBrowserFlow(flow, originalBrowserFlow, async () => {
     await page.context().clearCookies();
     await openLogin(page);
     assert.equal(await page.locator('#username').count(), 1);
@@ -366,14 +269,78 @@ async function testUsernameHidden(page, originalBrowserFlow) {
     await page.locator('#kc-login').click();
     assert.equal(await page.locator('[data-baukit-client-error]').count(), 1);
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'password');
-  } finally {
-    await updateRealm({ browserFlow: originalBrowserFlow });
-    await adminRequest(
-      `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(flow.id)}`,
-      { method: 'DELETE' },
-    );
-  }
+  });
   console.log('PASS username-hidden login');
+}
+
+async function testTryAnotherWay(page, originalBrowserFlow) {
+  const flow = await createBrowserFlow('two-ways', 'ALTERNATIVE', [
+    'auth-username-password-form',
+    'auth-username-form',
+  ]);
+  await withBrowserFlow(flow, originalBrowserFlow, async () => {
+    await updateRealm({ webAuthnPolicyPasswordlessPasskeysEnabled: false });
+    await page.setViewportSize(PHONE);
+    await page.context().clearCookies();
+    await openLogin(page);
+    const button = await page.locator('#kc-login').boundingBox();
+    const link = await page.locator('#try-another-way').boundingBox();
+    assert.equal(Math.round(link.y - (button.y + button.height)), TRY_ANOTHER_WAY_GAP);
+  });
+  console.log('PASS gap above "Try another way"');
+}
+
+async function recordRolesOfServerErrors(page) {
+  await page.addInitScript(() => {
+    globalThis.recordedRoles = [];
+    new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (target.id.startsWith('input-error-')) {
+          globalThis.recordedRoles.push(target.getAttribute('role'));
+        }
+      }
+    }).observe(document, { attributes: true, attributeFilter: ['role'], subtree: true });
+  });
+}
+
+async function testServerErrorBeforeModuleScripts(page) {
+  await page.context().clearCookies();
+  await openLogin(page);
+  await recordRolesOfServerErrors(page);
+  const arrival = Promise.withResolvers();
+  await page.route('**/passwordVisibility.js*', async (route) => {
+    await arrival.promise;
+    await route.continue();
+  });
+  await page.locator('#username').fill(testUsername);
+  await page.locator('#password').fill(`${testPassword}-wrong`);
+  await page.locator('#kc-login').click({ noWaitAfter: true });
+  await page.locator('#input-error-username[role="alert"]').waitFor();
+  assert.equal(await page.evaluate(() => document.readyState), 'interactive');
+
+  await page.locator('#password').pressSequentially('typed');
+  arrival.resolve();
+  await page.waitForLoadState('load');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'password');
+  assert.equal(await page.locator('#password').inputValue(), 'typed');
+  assert.deepEqual(await page.evaluate(() => globalThis.recordedRoles), ['alert']);
+  console.log('PASS server error before the module scripts');
+}
+
+async function errorColor(page, error) {
+  return page
+    .locator(`${error} .kc-feedback-text`)
+    .evaluate((element) => getComputedStyle(element).color);
+}
+
+async function assertClientErrorLooksLikeServerError(page) {
+  const clientError = await errorColor(page, '#baukit-client-error-username');
+  const label = page.locator('label[for="username"]');
+  assert.notEqual(clientError, await label.evaluate((element) => getComputedStyle(element).color));
+  await page.locator('#username').fill(testUsername);
+  await page.locator('#password').fill(`${testPassword}-wrong`);
+  await submitCredentials(page);
+  assert.equal(clientError, await errorColor(page, '#input-error-username'));
 }
 
 async function testChildOverlay(page) {
@@ -399,6 +366,7 @@ async function testChildOverlay(page) {
   );
   await page.locator('#kc-login').click();
   assert.equal(await page.locator('[data-baukit-client-error]').count(), 2);
+  await assertClientErrorLooksLikeServerError(page);
   console.log('PASS child overlay with internationalization');
 }
 
@@ -463,14 +431,17 @@ try {
     testEmptyLogin,
     testRecoveryAndValidPost,
     testServerCredentialError,
+    testServerErrorBeforeModuleScripts,
     testEmptyRegistration,
     testConditionalWebAuthn,
     (page) => testUsernameHidden(page, originalRealm.browserFlow),
+    (page) => testTryAnotherWay(page, originalRealm.browserFlow),
     testAppearanceState,
     testChildOverlay,
   ]) {
     const page = await browser.newPage();
     try {
+      await unlockTestUser();
       await browserTest(page);
     } finally {
       await page.close();

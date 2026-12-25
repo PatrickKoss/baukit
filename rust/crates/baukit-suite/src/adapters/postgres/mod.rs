@@ -16,7 +16,6 @@ use uuid::Uuid;
 
 mod cleanup;
 mod erasure;
-use cleanup::cleanup_in_transaction;
 mod lease;
 mod lent;
 pub(crate) use lent::{lend, take_back, warn_of};
@@ -150,6 +149,12 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
         return invalid(e);
     }
     SuiteStoreError::Storage(e.to_string())
+}
+/// Gives a product port or a wrapper of `SuiteApi` the classification of the suite store.
+impl From<sqlx::Error> for SuiteStoreError {
+    fn from(error: sqlx::Error) -> Self {
+        storage(error)
+    }
 }
 pub(crate) fn invalid(e: impl std::fmt::Display) -> SuiteStoreError {
     SuiteStoreError::InvalidData(e.to_string())
@@ -919,10 +924,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
-        let mut tx = self.begin_transaction().await?;
-        let outcome = cleanup_in_transaction(&mut tx, now).await?;
-        self.commit_transaction(tx).await?;
-        Ok(outcome)
+        cleanup::run(&self.pool, now, cleanup::STATEMENT_LIMIT).await
     }
 }
 

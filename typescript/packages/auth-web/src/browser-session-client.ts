@@ -13,9 +13,17 @@ import {
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
-import { LOGOUT_TIMEOUT_MS, requestLogout } from './logout-request.js';
+import {
+  LOGOUT_TIMEOUT_MS,
+  removeErasedCookie,
+  requestLogout,
+  type LogoutTransport,
+} from './logout-request.js';
 import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
+import { ProviderSignOut } from './provider-sign-out.js';
+import { continueSignInOrThrow } from './repeated-sign-in.js';
+import { refreshLeewayMs } from './refresh-leeway.js';
 import { SessionBackend } from './session-backend.js';
 import { SessionHandoff } from './session-handoff.js';
 import { SessionOrder } from './session-order.js';
@@ -23,10 +31,10 @@ import { SessionRecord } from './session-record.js';
 import { readJson } from './session-response.js';
 import {
   sessionExpiredEvent,
+  SessionListeners,
   type ClearSessionOptions,
   type ErasedProfile,
   type LogoutOptions,
-  type SessionExpiredEvent,
   type SessionExpiredListener,
 } from './session-events.js';
 import { SessionTurns } from './session-turns.js';
@@ -37,10 +45,10 @@ export interface BrowserSessionClientConfig extends OidcClientConfig {
   readonly apiBaseUrl: string;
   /** Defaults to 30 seconds. */
   readonly refreshLeewaySeconds?: number;
+  /** Where the provider returns from its sign-out page. Defaults to `redirectUri`. */
+  readonly postLogoutRedirectUri?: string;
 }
 
-const DEFAULT_REFRESH_LEEWAY_SECONDS = 30;
-const MS_PER_SECOND = 1000;
 const HTTP_NO_CONTENT = 204;
 
 interface RunningLogout {
@@ -61,6 +69,7 @@ interface MemoryToken extends IssuedSession {
 export class BrowserSessionClient {
   private readonly oidc: OidcClient;
   private readonly environment: BrowserSessionEnvironment;
+  private readonly providerSignOut: ProviderSignOut;
   private readonly backend: SessionBackend;
   private readonly refreshLeewayMs: number;
   private readonly record: SessionRecord;
@@ -69,7 +78,7 @@ export class BrowserSessionClient {
   private readonly turns: SessionTurns;
   private readonly handoff = new SessionHandoff();
   private readonly channel: SessionChannel | undefined;
-  private readonly listeners = new Set<SessionExpiredListener>();
+  private readonly listeners = new SessionListeners();
   private token: MemoryToken | undefined;
   /** The account this tab shows. The account hint can already name the one from another tab. */
   private subject: string | undefined;
@@ -86,6 +95,10 @@ export class BrowserSessionClient {
   ) {
     this.oidc = new OidcClient(config, environment);
     this.environment = environment;
+    this.providerSignOut = new ProviderSignOut(this.oidc, environment, {
+      clientId: config.clientId,
+      postLogoutRedirectUri: config.postLogoutRedirectUri ?? config.redirectUri,
+    });
     this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch);
     this.refreshLeewayMs = refreshLeewayMs(config.refreshLeewaySeconds);
     const prefix = this.oidc.storageKeyPrefix;
@@ -124,7 +137,12 @@ export class BrowserSessionClient {
    * before that call to show that a sign-in finishes, because the call can take over a minute.
    */
   public hasCallback(): boolean {
-    return this.oidc.hasCallback();
+    return this.providerSignOut.hasReturned() || this.oidc.hasCallback();
+  }
+
+  /** True while `hasCallback()` is, when `handleCallback()` opens the registration form of the provider. */
+  public opensRegistration(): boolean {
+    return this.providerSignOut.opensRegistration() || this.oidc.opensRegistration();
   }
 
   /**
@@ -186,10 +204,7 @@ export class BrowserSessionClient {
    * erasure other tabs get `profile_erased` only when `clearSession()` named the erased profile.
    */
   public onSessionExpired(listener: SessionExpiredListener): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return this.listeners.add(listener);
   }
 
   public subscribeSessionExpired(listener: SessionExpiredListener): () => void {
@@ -233,7 +248,10 @@ export class BrowserSessionClient {
     return result;
   }
 
-  /** Clears local state in every tab without contacting the backend. */
+  /**
+   * Clears local state in every tab at once. With the reason `profile_erased` it also asks the backend to
+   * delete the session cookie, in the background and without reporting a failure.
+   */
   public clearSession(options: ClearSessionOptions = {}): void {
     if (options.reason !== undefined) {
       this.expire(options.reason, options.erased);
@@ -248,7 +266,13 @@ export class BrowserSessionClient {
   }
 
   private async handleCallbackOnce(): Promise<boolean> {
-    const callback = this.oidc.completeCallback();
+    if (this.providerSignOut.hasReturned()) return this.providerSignOut.resume();
+    let callback: AuthorizationCallback | undefined;
+    try {
+      callback = this.oidc.completeCallback();
+    } catch (cause) {
+      return continueSignInOrThrow(this.oidc, cause);
+    }
     if (callback === undefined) {
       if (this.unfinished.take()) throw new OidcError('token_exchange_failed');
       return false;
@@ -285,9 +309,7 @@ export class BrowserSessionClient {
     const endedBefore = this.record.ended();
     const isEnded = () => this.record.ended() > endedBefore;
     const answer = await requestLogout({
-      send: (signal) => this.backend.logout(signal),
-      now: () => this.environment.now(),
-      takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
+      ...this.logoutTransport(),
       replaced: () => this.replaced(subject) || (isEnded() && this.account() !== undefined),
       endedElsewhere: isEnded,
       end: () => {
@@ -299,12 +321,17 @@ export class BrowserSessionClient {
     onEnded();
     await options.onSignedOut?.();
     const { response } = answer;
-    if (response === undefined || response.status === HTTP_NO_CONTENT) return false;
-    if (options.endIdpSession === false) return false;
-    const endSessionUrl = readEndSessionUrl(await readJson(response));
-    if (endSessionUrl === undefined) return false;
-    this.environment.navigate(endSessionUrl);
-    return true;
+    const isNamed = response !== undefined && response.status !== HTTP_NO_CONTENT;
+    const endSessionUrl = isNamed ? readEndSessionUrl(await readJson(response)) : undefined;
+    return this.providerSignOut.leave(endSessionUrl, options);
+  }
+
+  private logoutTransport(): LogoutTransport {
+    return {
+      send: (signal) => this.backend.logout(signal),
+      now: () => this.environment.now(),
+      takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
+    };
   }
 
   /** Whether this browser holds the session of another account than `subject`. */
@@ -380,7 +407,7 @@ export class BrowserSessionClient {
     await this.handoff.next();
     if (this.revision === revision && this.account() === undefined) {
       this.clearLocal();
-      this.notify(sessionExpiredEvent('signed_out'));
+      this.listeners.notify(sessionExpiredEvent('signed_out'));
     }
     return this.token?.accessToken;
   }
@@ -399,14 +426,9 @@ export class BrowserSessionClient {
     if (options.newSignIn || (hint !== undefined && hint.subject !== session.subject)) {
       this.record.setAccount({ subject: session.subject, signedInAt: this.environment.now() });
     }
-    this.broadcast({
-      type: 'session',
-      accessToken: session.accessToken,
-      expiresAt: session.expiresAt,
-      subject: session.subject,
-    });
+    this.broadcast({ type: 'session', ...session });
     if (accountChanged && !options.newSignIn) {
-      this.notify(sessionExpiredEvent('account_changed'));
+      this.listeners.notify(sessionExpiredEvent('account_changed'));
     }
   }
 
@@ -433,7 +455,7 @@ export class BrowserSessionClient {
       const accountChanged = this.remember(message);
       this.handoff.arrived();
       if (accountChanged) {
-        this.notify(sessionExpiredEvent('account_changed'));
+        this.listeners.notify(sessionExpiredEvent('account_changed'));
       }
       return;
     }
@@ -442,16 +464,18 @@ export class BrowserSessionClient {
     this.token = undefined;
     this.subject = undefined;
     this.handoff.arrived();
-    this.notify(signedOutEvent(message));
+    this.listeners.notify(signedOutEvent(message));
   }
 
   private expire(reason: SignedOutReason, erased?: ErasedProfile): void {
+    const isReplaced = this.replaced(this.subject);
     this.clearLocal();
     if (reason === 'profile_erased') {
       this.oidc.requireFreshLogin();
+      void removeErasedCookie(this.logoutTransport(), () => isReplaced || this.hasSession());
     }
     this.broadcast(signedOutMessage(reason, erased));
-    this.notify(sessionExpiredEvent(reason, erased));
+    this.listeners.notify(sessionExpiredEvent(reason, erased));
   }
 
   private clearLocal(): void {
@@ -465,16 +489,6 @@ export class BrowserSessionClient {
     this.oidc.clearTransaction();
   }
 
-  private notify(event: SessionExpiredEvent): void {
-    for (const listener of this.listeners) {
-      try {
-        listener(event);
-      } catch {
-        // Observers cannot change the terminal unauthenticated result.
-      }
-    }
-  }
-
   private broadcast(message: SessionMessage): void {
     this.channel?.postMessage({ ...message, generation: this.order.latest() });
   }
@@ -483,11 +497,4 @@ export class BrowserSessionClient {
     const window = Math.min(this.refreshLeewayMs, (token.expiresAt - token.receivedAt) / 2);
     return token.expiresAt > this.environment.now() + window;
   }
-}
-
-function refreshLeewayMs(seconds = DEFAULT_REFRESH_LEEWAY_SECONDS): number {
-  if (!Number.isFinite(seconds) || seconds < 0) {
-    throw new RangeError('OIDC refresh leeway must be a non-negative number.');
-  }
-  return seconds * MS_PER_SECOND;
 }

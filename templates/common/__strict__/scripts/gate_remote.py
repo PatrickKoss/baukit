@@ -34,13 +34,14 @@ import os
 import queue
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
 import threading
 import time
 import tomllib
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
@@ -53,6 +54,7 @@ from gate_remote_host import DEPENDENCY_DIRECTORY, EVENT_PREFIX, NO_STORE_SUFFIX
 from gate_results import (
     Git,
     ResultCache,
+    cache_root,
     context_variables,
     dirty_reason,
     path_dependency_reason,
@@ -145,6 +147,9 @@ SCOPE_VARIABLES = (
     "BAUKIT_GATE_RUST_PACKAGES",
     "BAUKIT_GATE_RUN_ID",
 )
+MISE_FILE = Path("mise.toml")
+PINNED_TOOLS = {"node": "node", "npm:corepack": "corepack"}
+PINNED_PROBE_PREFIX = "pinned-"
 RUSTC_WRAPPER_PROBE = "rustc-wrapper"
 RUSTC_WRAPPER_COMMAND = (
     'if [ -z "${RUSTC_WRAPPER:-}" ]; then echo none; else '
@@ -524,19 +529,79 @@ def parse_event(line: str) -> dict | None:
     return json.loads(line[len(EVENT_PREFIX) :])
 
 
+def pinned_versions(mise_file: Path) -> dict[str, str]:
+    """The Node and corepack that `mise.toml` pins by number, by command name."""
+    if not mise_file.is_file():
+        return {}
+    tools = tomllib.loads(mise_file.read_text(encoding="utf-8")).get("tools", {})
+    pins = {}
+    for tool, command in PINNED_TOOLS.items():
+        entry = tools.get(tool)
+        version = entry.get("version") if isinstance(entry, dict) else entry
+        if isinstance(version, str) and version[:1].isdigit():
+            pins[command] = version
+    return pins
+
+
+def differs_from_pin(version: str, pin: str) -> bool:
+    return not f"{version.removeprefix('v')}.".startswith(f"{pin}.")
+
+
+def local_version(command: str, environment: Mapping[str, str]) -> str | None:
+    program = shutil.which(command, path=environment.get("PATH"))
+    if program is None:
+        return None
+    result = run_process(
+        [program, "--version"], env=environment, capture_output=True, text=True, check=False
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def local_pins_error(mise_file: Path, environment: Mapping[str, str]) -> str | None:
+    """Names each tool on this machine that is not the one `mise.toml` pins."""
+    wrong = []
+    for command, pin in pinned_versions(mise_file).items():
+        version = local_version(command, environment)
+        if version is None or differs_from_pin(version, pin):
+            wrong.append(f"{command} is {version or 'missing'}, mise.toml pins {pin}")
+    if not wrong:
+        return None
+    return (
+        f"{'; '.join(wrong)}. Workflows use the pinned versions, so a pass here would not count "
+        "for them. Run mise install and start the gate with mise exec -- in front"
+    )
+
+
+def check_pins(versions: dict[str, str], pins: Mapping[str, str]) -> None:
+    """Takes the probes of the pinned tools out of `versions`. A step on a host with another
+    version would pass or fail with a tool that no workflow uses."""
+    for command, pin in pins.items():
+        answer = versions.pop(f"{PINNED_PROBE_PREFIX}{command}")
+        code, _, output = answer.partition(":")
+        if code != "0" or differs_from_pin(output, pin):
+            raise RemoteError(
+                f"{command} is {output or answer}, mise.toml pins {pin}; run mise install in a "
+                "checkout there and list the mise shims first in its path"
+            )
+
+
 def probe_host(host: Host, run: Run, probes: Mapping[str, str]) -> dict[str, str]:
-    """The host's output of every probe command, with its rustc wrapper."""
+    """The host's output of every probe command, with its rustc wrapper. A host whose Node or
+    corepack is not the pinned one is a RemoteError."""
+    pins = pinned_versions(MISE_FILE)
+    pinned_probes = {f"{PINNED_PROBE_PREFIX}{name}": f"{name} --version" for name in pins}
     request = {
         "host": host.request(),
         "repository": run.repository,
         "run": run.name,
-        "probes": {**probes, RUSTC_WRAPPER_PROBE: RUSTC_WRAPPER_COMMAND},
+        "probes": {**probes, **pinned_probes, RUSTC_WRAPPER_PROBE: RUSTC_WRAPPER_COMMAND},
     }
     stdin = f"{json.dumps(request)}\n".encode()
     result = checked(host_program(host, run, "probe"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
     for line in result.stderr.decode(errors="replace").splitlines():
         event = parse_event(line)
         if event is not None and event["event"] == "probed":
+            check_pins(event["versions"], pins)
             return event["versions"]
     raise RemoteError("it reported no tool versions")
 
@@ -617,11 +682,20 @@ def claim_file(log_directory: Path, step: str) -> Path:
     return log_directory / REMOTE_DIRECTORY / f"{step}.hosts.json"
 
 
-def claimed_hosts(log_directory: Path, step: str) -> list[str]:
+def ended_file(log_directory: Path, step: str) -> Path:
+    """Holds the names of the hosts that are done with the step and cleaned up after it."""
+    return log_directory / REMOTE_DIRECTORY / f"{step}.ended.json"
+
+
+def host_names(path: Path) -> list[str]:
     try:
-        return json.loads(claim_file(log_directory, step).read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+
+
+def claimed_hosts(log_directory: Path, step: str) -> list[str]:
+    return host_names(claim_file(log_directory, step))
 
 
 class Connection:
@@ -729,6 +803,10 @@ class Connection:
             f"result {self.end['result']}"
         )
 
+    def ended_there(self) -> bool:
+        """Whether the host program came to its own end, so nothing of the step runs there."""
+        return self.end is not None and self.process.returncode == 0
+
     def records(self) -> list[Record]:
         return [parse_record(line) for line in (self.end or {}).get("records", [])]
 
@@ -798,15 +876,60 @@ def host_from(entry: dict) -> Host:
     return Host(**{**entry, "path": tuple(entry["path"]), "slots": tuple(entry["slots"])})
 
 
+def last_hosts_file(environment: Mapping[str, str], repository: str) -> Path:
+    """Names the host that last ran each step of the repository, kept across gate runs."""
+    return cache_root(environment).parent / "gate-remote-hosts" / f"{repository}.json"
+
+
+def last_hosts(path: Path) -> dict[str, str]:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def last_host_first(hosts: list[Host], last: str | None) -> list[Host]:
+    """The host that ran the step last goes first, so its kept build stays warm."""
+    return sorted(hosts, key=lambda host: host.name != last)
+
+
+def remember_host(path: Path, step: str, host: str) -> None:
+    found = last_hosts(path)
+    found[step] = host
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(found), encoding="utf-8")
+
+
+def wait_for_ends(connections: list[Connection], ended: Path) -> list[str | None]:
+    """The failure of each connection. Names each host in `ended` as soon as it is done."""
+    names: list[str] = []
+    lock = threading.Lock()
+
+    def wait(connection: Connection) -> str | None:
+        failure = connection.failure()
+        if connection.ended_there():
+            with lock:
+                names.append(connection.host.name)
+                ended.write_text(json.dumps(names), encoding="utf-8")
+        return failure
+
+    with ThreadPoolExecutor(max_workers=len(connections)) as pool:
+        return list(pool.map(wait, connections))
+
+
 def run_request(path: Path, parent: int) -> int:
     request = json.loads(path.read_text(encoding="utf-8"))
     step, log_directory = request["step"], path.parents[1]
     hosts, run = [host_from(entry) for entry in request["hosts"]], Run(**request["run"])
     connections: list[Connection] = []
     watched(connections, request["silence_seconds"], parent)
+    remembered = last_hosts_file(os.environ, run.repository)
+    hosts = last_host_first(hosts, last_hosts(remembered).get(step))
     claim(request, hosts, run, connections)
     if not connections:
         return NO_HOST_EXIT
+    remember_host(remembered, step, connections[0].host.name)
     names = [connection.host.name for connection in connections]
     claim_file(log_directory, step).write_text(json.dumps(names), encoding="utf-8")
     total = len(connections)
@@ -815,10 +938,11 @@ def run_request(path: Path, parent: int) -> int:
         if shard:
             connection.prefix = f"[{connection.host.name} {shard}] ".encode()
         connection.send({"shard": shard})
-    with ThreadPoolExecutor(max_workers=total) as pool:
-        failures = [
-            failure for failure in pool.map(lambda one: one.failure(), connections) if failure
-        ]
+    failures = [
+        failure
+        for failure in wait_for_ends(connections, ended_file(log_directory, step))
+        if failure
+    ]
     if failures:
         print("\n".join(f"gate: {failure}" for failure in failures), flush=True)
         return 1
@@ -832,18 +956,64 @@ def run_request(path: Path, parent: int) -> int:
         return 1
 
 
-def give_back_slots(remote: Remote, log_directory: Path) -> None:
-    """Frees the slots that this run kept on the hosts that took its steps."""
-    names = {name for step in remote.steps for name in claimed_hosts(log_directory, step)}
-    for host in remote.hosts:
-        if host.name not in names or not host.slots:
-            continue
-        request = {"host": host.request(), "run": remote.run.name}
-        stdin = f"{json.dumps(request)}\n".encode()
+class SlotReturns:
+    """Gives the slot of each host back once no step of this run uses the host or can still go
+    there. One thread of the gate decides that, and `return_rest` frees what is left at the end."""
+
+    def __init__(self, remote: Remote, log_directory: Path):
+        self.remote = remote
+        self.log_directory = log_directory
+        self.hosts = {host.name: host for host in remote.hosts if host.slots}
+        self.sent: set[str] = set()
+        self.stayed: set[str] = set()
+        self.returns: dict[str, threading.Thread] = {}
+        self.returned: set[str] = set()
+
+    def taken(self) -> set[str]:
+        """The hosts that took a step and have slots."""
+        steps = self.remote.steps
+        names = {name for step in steps for name in claimed_hosts(self.log_directory, step)}
+        return names & self.hosts.keys()
+
+    def used_by(self, step: str, can_run: Callable[[str], bool]) -> set[str]:
+        """The hosts whose slots the step needs now or may need later. A host that did not report
+        its end may still run the step."""
+        waiting = can_run(step)
+        if step in self.stayed:
+            return set()
+        if step in self.sent:
+            claimed = set(claimed_hosts(self.log_directory, step))
+            ended = host_names(ended_file(self.log_directory, step))
+            return claimed.difference(ended) if claimed else set(self.hosts)
+        return set(self.hosts) if waiting else set()
+
+    def return_unused(self, can_run: Callable[[str], bool]) -> None:
+        """Starts the return of every slot this run is done with, without waiting for it."""
+        candidates = self.taken() - self.returns.keys()
+        if not candidates:
+            return
+        for step in self.remote.steps:
+            candidates -= self.used_by(step, can_run)
+        for name in sorted(candidates):
+            thread = threading.Thread(target=self.give_back, args=(name,), daemon=True)
+            self.returns[name] = thread
+            thread.start()
+
+    def return_rest(self) -> None:
+        for thread in self.returns.values():
+            thread.join()
+        for name in sorted(self.taken() - self.returned):
+            self.give_back(name)
+
+    def give_back(self, name: str) -> None:
+        host, run = self.hosts[name], self.remote.run
+        stdin = f"{json.dumps({'host': host.request(), 'run': run.name})}\n".encode()
         try:
-            checked(host_program(host, remote.run, "release"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
+            checked(host_program(host, run, "release"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
         except RemoteError as error:
-            print(f"gate: {host.name} keeps the slot of this run: {error}", flush=True)
+            print(f"gate: {name} keeps the slot of this run: {error}", flush=True)
+        else:
+            self.returned.add(name)
 
 
 def locked_git_commits(git: Git) -> set[tuple[str, str]]:

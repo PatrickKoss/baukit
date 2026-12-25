@@ -26,6 +26,7 @@ use baukit_jobs::{
     RecurringJob, StoreError,
 };
 use baukit_resilience::startup::ErrorChain;
+use baukit_runtime::answer_limit::answered;
 use baukit_telemetry::{MetricLabel, metrics, tracing};
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -41,6 +42,9 @@ pub const MAINTENANCE_JOB_TYPE: &str = "retention.purge";
 
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_ATTEMPTS: u32 = 5;
+/// How long one batch may take. It is longer than the default timeout of a job, so it matters in a
+/// CronJob, where it leaves time for the other tables. An audit batch verifies a whole chain.
+const BATCH_LIMIT: Duration = Duration::from_mins(15);
 
 /// Registers the descriptions of the maintenance metrics.
 pub fn describe_metrics() {
@@ -166,7 +170,8 @@ impl<T: Tables> Maintenance<T> {
 
     /// Runs every purge until it finds no more rows, and records both metrics per table.
     ///
-    /// A failed purge is logged and the run goes on with the next table. `is_cancelled` is asked
+    /// A failed purge is logged and the run goes on with the next table. A batch that takes longer
+    /// than 15 minutes fails its purge, for example on a dead connection. `is_cancelled` is asked
     /// before every batch. Running it again, or in two replicas at once, is safe.
     pub async fn run(
         &self,
@@ -227,7 +232,7 @@ impl<T: Tables> Maintenance<T> {
             if is_cancelled() {
                 return Ok(PurgeOutcome::Cancelled);
             }
-            let batch = purge.batch(now).await?;
+            let batch = answered(BATCH_LIMIT, purge.batch(now)).await?;
             total.deleted = total.deleted.saturating_add(batch.deleted);
             total.findings = total.findings.saturating_add(batch.findings);
             if !batch.more {
@@ -255,7 +260,7 @@ impl<S: JobStore, T: Tables> MaintenanceJob<S, T> {
     /// [`JobError`] when the daily interval is rejected.
     pub fn new(maintenance: Maintenance<T>, store: S) -> Result<Self, JobError> {
         let interval = FixedUtcInterval::new(DAILY)
-            .map_err(|_| JobError::permanent("invalid maintenance interval"))?;
+            .map_err(|_| JobError::permanent("invalid_maintenance_interval"))?;
         Ok(Self {
             maintenance,
             store,
@@ -306,22 +311,22 @@ impl<S: JobStore, T: Tables, C: Clock> JobHandler for MaintenanceJob<S, T, C> {
     ) -> Result<(), JobError> {
         self.recurring
             .slot_of(job)
-            .map_err(|_| JobError::permanent("invalid maintenance payload"))?;
+            .map_err(|_| JobError::permanent("invalid_maintenance_payload"))?;
         let report = self
             .maintenance
             .run(&self.clock, || cancellation.is_cancelled())
             .await;
         if !report.is_complete() {
-            return Err(JobError::retryable("a purge did not finish"));
+            return Err(JobError::retryable("purge_incomplete"));
         }
         let next = self
             .recurring
             .next_job(job, self.clock.now())
-            .map_err(|_| JobError::permanent("invalid next maintenance slot"))?;
+            .map_err(|_| JobError::permanent("invalid_next_slot"))?;
         self.store
             .enqueue(next)
             .await
-            .map_err(|_| JobError::retryable("could not enqueue the next maintenance run"))?;
+            .map_err(|_| JobError::retryable("next_slot_not_enqueued"))?;
         Ok(())
     }
 }

@@ -1,5 +1,229 @@
 id: ob-service-span
 snapshots:
+  "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { let slot = self.free().await?; log_failure(self.reserve(slot)).await } }\n":
+    labels:
+    - source: >-
+        async fn book(&self) -> Result<Slot, BookingError> { let slot =
+        self.free().await?; log_failure(self.reserve(slot)).await }
+      style: primary
+      start: 68
+      end: 191
+    - source: BookingStore
+      style: secondary
+      start: 5
+      end: 17
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { let slot = self.free().await?; log_failure(self.reserve(slot)).await } }"
+      style: secondary
+      start: 0
+      end: 193
+    - source: "{ #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { let slot = self.free().await?; log_failure(self.reserve(slot)).await } }"
+      style: secondary
+      start: 33
+      end: 193
+    - source: async
+      style: secondary
+      start: 68
+      end: 73
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { let slot = self.free().await?; log_failure(self.reserve(slot)).await } }"
+      style: secondary
+      start: 0
+      end: 193
+    - source: "{ #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { let slot = self.free().await?; log_failure(self.reserve(slot)).await } }"
+      style: secondary
+      start: 33
+      end: 193
+  "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await?; Ok(slot) } }\n":
+    labels:
+    - source: >-
+        async fn book(&self) -> Result<Slot, BookingError> {
+        log_failure(self.reserve()).await?; Ok(slot) }
+      style: primary
+      start: 68
+      end: 167
+    - source: BookingStore
+      style: secondary
+      start: 5
+      end: 17
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await?; Ok(slot) } }"
+      style: secondary
+      start: 0
+      end: 169
+    - source: "{ #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await?; Ok(slot) } }"
+      style: secondary
+      start: 33
+      end: 169
+    - source: async
+      style: secondary
+      start: 68
+      end: 73
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await?; Ok(slot) } }"
+      style: secondary
+      start: 0
+      end: 169
+    - source: "{ #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await?; Ok(slot) } }"
+      style: secondary
+      start: 33
+      end: 169
+  "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve(self.free().await?)).await } }\n":
+    labels:
+    - source: >-
+        async fn book(&self) -> Result<Slot, BookingError> {
+        log_failure(self.reserve(self.free().await?)).await }
+      style: primary
+      start: 68
+      end: 174
+    - source: BookingStore
+      style: secondary
+      start: 5
+      end: 17
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve(self.free().await?)).await } }"
+      style: secondary
+      start: 0
+      end: 176
+    - source: "{ #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve(self.free().await?)).await } }"
+      style: secondary
+      start: 33
+      end: 176
+    - source: async
+      style: secondary
+      start: 68
+      end: 73
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve(self.free().await?)).await } }"
+      style: secondary
+      start: 0
+      end: 176
+    - source: "{ #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve(self.free().await?)).await } }"
+      style: secondary
+      start: 33
+      end: 176
+  "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }\n":
+    labels:
+    - source: async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await }
+      style: primary
+      start: 68
+      end: 143
+    - source: BookingStore
+      style: secondary
+      start: 5
+      end: 17
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }"
+      style: secondary
+      start: 0
+      end: 145
+    - source: "{ #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }"
+      style: secondary
+      start: 33
+      end: 145
+    - source: async
+      style: secondary
+      start: 68
+      end: 73
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }"
+      style: secondary
+      start: 0
+      end: 145
+    - source: "{ #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }"
+      style: secondary
+      start: 33
+      end: 145
+  "impl BookingStore for PgBookings { #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }\n":
+    labels:
+    - source: >-
+        async fn book(&self) -> Result<Slot, BookingError> {
+        log_failure(self.reserve()).await }
+      style: primary
+      start: 89
+      end: 177
+    - source: BookingStore
+      style: secondary
+      start: 5
+      end: 17
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }"
+      style: secondary
+      start: 0
+      end: 179
+    - source: "{ #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }"
+      style: secondary
+      start: 33
+      end: 179
+    - source: async
+      style: secondary
+      start: 89
+      end: 94
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }"
+      style: secondary
+      start: 0
+      end: 179
+    - source: "{ #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }"
+      style: secondary
+      start: 33
+      end: 179
+  "impl BookingStore for PgBookings { #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }\n":
+    labels:
+    - source: async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await }
+      style: primary
+      start: 89
+      end: 164
+    - source: BookingStore
+      style: secondary
+      start: 5
+      end: 17
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }"
+      style: secondary
+      start: 0
+      end: 166
+    - source: "{ #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }"
+      style: secondary
+      start: 33
+      end: 166
+    - source: async
+      style: secondary
+      start: 89
+      end: 94
+    - source: "impl BookingStore for PgBookings { #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }"
+      style: secondary
+      start: 0
+      end: 166
+    - source: "{ #[tracing::instrument(skip_all, err(level = \"info\"))] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }"
+      style: secondary
+      start: 33
+      end: 166
+  "impl BookingStore for PgBookings { async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }\n":
+    labels:
+    - source: >-
+        async fn book(&self) -> Result<Slot, BookingError> {
+        log_failure(self.reserve()).await }
+      style: primary
+      start: 35
+      end: 123
+    - source: BookingStore
+      style: secondary
+      start: 5
+      end: 17
+    - source: >-
+        impl BookingStore for PgBookings { async fn book(&self) -> Result<Slot,
+        BookingError> { log_failure(self.reserve()).await } }
+      style: secondary
+      start: 0
+      end: 125
+    - source: "{ async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }"
+      style: secondary
+      start: 33
+      end: 125
+    - source: async
+      style: secondary
+      start: 35
+      end: 40
+    - source: >-
+        impl BookingStore for PgBookings { async fn book(&self) -> Result<Slot,
+        BookingError> { log_failure(self.reserve()).await } }
+      style: secondary
+      start: 0
+      end: 125
+    - source: "{ async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }"
+      style: secondary
+      start: 33
+      end: 125
   "impl PlatformEvents for LoggingPlatformEvents {\n    async fn handle(&self, event: &PlatformEvent) -> Result<(), PlatformError> { Ok(()) }\n}\n":
     labels:
     - source: "async fn handle(&self, event: &PlatformEvent) -> Result<(), PlatformError> { Ok(()) }"

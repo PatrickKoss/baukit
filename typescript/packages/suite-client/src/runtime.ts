@@ -1,21 +1,24 @@
-import { hasErrorCode } from '@baukit/type-guards';
 import type {
   NativeAuthSessionRunner,
   OAuthSessionResult,
   OAuthSessionStorage,
 } from '@baukit/integrations-client';
-import { SuiteClient, SuiteFlowError, type SuiteTransport } from './api.js';
+import { SuiteClient, type SuiteIdentityCheck, type SuiteTransport } from './api.js';
 import { ConnectedApps } from './connected.js';
 import { SuiteConnectedAppsStore } from './connected-store.js';
 import { createDefaultLoginClaims, type SuiteLoginClaims } from './login-claims.js';
-import { createSuiteNavigationStore, type SuiteNavigationStore } from './navigation.js';
+import {
+  createSuiteNavigationStore,
+  createSuiteNoticeStore,
+  type SuiteNavigationStore,
+  type SuiteNoticeStore,
+} from './navigation.js';
 import { SuiteSession } from './session.js';
 import type { SuiteAuthorizeUrlPolicy, SuiteReturnPolicy } from './urls.js';
 
 export interface SuiteRuntimeOptions extends SuiteReturnPolicy {
   readonly transport: SuiteTransport;
-  /** Whether the account this runtime was built for is still signed in. */
-  readonly isCurrentIdentity: () => boolean | Promise<boolean>;
+  readonly isCurrentIdentity: SuiteIdentityCheck;
   /** Build it with `createSuiteOAuthStorage`. */
   readonly storage: OAuthSessionStorage;
   readonly randomUUID: () => string;
@@ -34,37 +37,20 @@ export interface SuiteRuntime extends SuiteReturnPolicy {
   readonly session: SuiteSession;
   readonly connected: ConnectedApps;
   readonly navigation: SuiteNavigationStore;
+  /**
+   * Keeps the last notice of a link or connection for a screen without `store`. A token works once, so
+   * give it either to `notices` or to `store`.
+   */
+  readonly notices: SuiteNoticeStore;
   readonly store: SuiteConnectedAppsStore;
   readonly loginClaims: SuiteLoginClaims;
   readonly navigate: (url: string) => void;
   readonly activate: () => void;
   /**
    * Call it when the account changes. Requests in flight then fail with `unauthenticated`, or with
-   * `profile_erased` when the server answered that.
+   * `profile_erased` when the server answered that. A connect whose sign-in has not opened is dropped.
    */
   readonly deactivate: () => void;
-}
-
-function identityBoundTransport(
-  transport: SuiteTransport,
-  isCurrent: () => Promise<boolean>,
-): SuiteTransport {
-  const assertCurrent = async (): Promise<void> => {
-    if (!(await isCurrent())) throw new SuiteFlowError('unauthenticated');
-  };
-  return {
-    async request(method, path, body): Promise<unknown> {
-      await assertCurrent();
-      try {
-        const answer = await transport.request(method, path, body);
-        await assertCurrent();
-        return answer;
-      } catch (error) {
-        if (!hasErrorCode(error, 'profile_erased')) await assertCurrent();
-        throw error;
-      }
-    },
-  };
 }
 
 function scheduleTimeout(callback: () => void, timeoutMs: number): () => void {
@@ -96,10 +82,8 @@ export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
     });
   let active = true;
   const client = new SuiteClient(
-    identityBoundTransport(
-      options.transport,
-      async () => (await options.isCurrentIdentity()) && active,
-    ),
+    options.transport,
+    async () => (await options.isCurrentIdentity()) && active,
   );
   const session = new SuiteSession({
     client,
@@ -129,6 +113,7 @@ export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
     session,
     connected: new ConnectedApps(client, session),
     navigation,
+    notices: createSuiteNoticeStore(navigation),
     store,
     loginClaims: options.loginClaims ?? createDefaultLoginClaims(platform),
     navigate,
@@ -139,6 +124,7 @@ export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
     deactivate: () => {
       active = false;
       store.deactivate();
+      session.dropPreparing();
     },
   };
 }

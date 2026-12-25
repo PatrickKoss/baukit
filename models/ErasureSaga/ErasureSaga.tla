@@ -9,6 +9,10 @@
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `job' = "failed" /\ op' = "failed" /\ UNCHANGED cancelReq` -> `job' = "cancelled" /\ UNCHANGED <<op, cancelReq>>`
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `/\ attempts < MaxAttempts /\ ~cancelReq` -> `/\ attempts < MaxAttempts`
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `IF attempts >= MaxAttempts \/ cancelReq` -> `IF attempts >= MaxAttempts`
+\* Omits: rust/crates/baukit-erasure/src/postgres/operator.rs::fence_as_operator_in_transaction (adds a fence without product erasure)
+\* Omits: rust/crates/baukit-erasure/src/store.rs::further_subjects (`erase` fences them but starts no operation for them, further_subjects.rs covers them)
+\* Omits: rust/crates/baukit-jobs/src/store.rs::cleanup_terminal_jobs (the operation keeps its state, and a deleted job can no longer be requeued)
+\* Omits: rust/crates/baukit-jobs/src/store/lease.rs::release_on (a deferral up to the cap undoes its claim, one past the cap is a retryable `WorkerDelete`)
 \* Synced: adddb1949b8405d7f976f9fbe760c43fb7aa1831
 (* One subject's erasure: the erase transaction, the identity-deletion job
    with an inline attempt and a worker, a product request path, logins, and an

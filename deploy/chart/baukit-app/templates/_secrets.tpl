@@ -17,7 +17,13 @@
 {{- $values := .root.Values -}}
 {{- $entries := list -}}
 {{- $direct := $values.backing.postgres.shared.directUrlSecretRef -}}
-{{- if eq (include "baukit-app.postgresMode" .root) "dedicated" -}}
+{{- $url := $values.backing.postgres.dedicated.urlSecretRef -}}
+{{- if eq .process "migrate" -}}
+{{- $url = dig "urlSecretRef" (dict "name" "") (include "baukit-app.postgresMigration" .root | fromYaml) -}}
+{{- end -}}
+{{- if and $url.name (or (eq .process "migrate") (eq (include "baukit-app.postgresMode" .root) "dedicated")) -}}
+{{- $entries = append $entries (dict "name" "DATABASE__URL" "secret" $url.name "key" $url.key) -}}
+{{- else if eq (include "baukit-app.postgresMode" .root) "dedicated" -}}
 {{- $cluster := include "baukit-app.postgresClusterName" .root -}}
 {{- $entries = append $entries (dict "name" "DATABASE__URL" "secret" (printf "%s-app" $cluster) "key" "uri") -}}
 {{- else if include "baukit-app.postgresDirect" . -}}

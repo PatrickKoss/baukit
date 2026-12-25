@@ -269,8 +269,9 @@ class HostLockCommandTests(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
         busy = self.take(path, "0.2")
         self.assertEqual(busy.returncode, 1)
-        named = rf"is still locked after 0.2 s, by pid {holder.pid} \(\S*python\S* -c "
-        self.assertRegex(busy.stderr, named)
+        command = f"{sys.executable} -c "[: HOST_LOCK.COMMAND_LENGTH]
+        named = f"is still locked after 0.2 s, by pid {holder.pid} ({command}"
+        self.assertIn(named, busy.stderr)
         holder.kill()
         self.assertEqual(self.take(path, str(RELEASE_TIMEOUT_SECONDS)).returncode, 0)
 

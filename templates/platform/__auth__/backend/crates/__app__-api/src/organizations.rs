@@ -57,7 +57,7 @@ pub fn organization_plan(
     else {
         return Ok(None);
     };
-    let client = hub.hub_client()?;
+    let client = hub.hub_client(platform)?;
     let config = HubClientConfig {
         api_url,
         token: hub.service_token.clone(),

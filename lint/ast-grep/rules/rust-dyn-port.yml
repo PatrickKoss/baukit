@@ -18,7 +18,9 @@ ignores:
   - "**/benches/**"
   - "**/examples/**"
   - "**/*_test.rs"
+  - "**/*_tests.rs"
   - "**/tests.rs"
+  - "**/tests_*.rs"
 utils:
   port-object:
     any:

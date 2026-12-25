@@ -12,6 +12,7 @@ import re
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -21,13 +22,14 @@ from pathlib import Path
 from typing import IO, NamedTuple
 
 from fixture_ports import FixturePorts, fixture_ports
-from playwright_stack import container_user, stack_image_yaml
-from process_runner import run_process, start_process
+from playwright_stack import DOCKER_RETRY, container_user, stack_image_yaml
+from process_runner import end_now, run_process, start_process, stop_signals_held, wait_for_end
 from stop_signals import end_on_stop_signals, run_to_its_end
 
 READY_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
 WEB_PORT = 5173
+FREE_PORTS = Path(__file__).resolve().parents[1] / "deploy" / "platform" / "free_ports.py"
 STACK_CPUS = 2
 REDIS_SHARED_DBS = 15
 SAFE_DB_NAME = re.compile(r"^[a-z][a-z0-9_]+$")
@@ -49,6 +51,7 @@ class SharedAllocation(NamedTuple):
 
 class StackEnvironment(NamedTuple):
     backend: dict[str, str]
+    migrate_database_url: str
     web: dict[str, str]
     playwright: dict[str, str]
 
@@ -90,7 +93,7 @@ def wait_ready(port: int, path: str, process: subprocess.Popen) -> None:
     deadline = time.monotonic() + READY_TIMEOUT_SECONDS
     last_error = "readiness returned a non-200 status"
     while time.monotonic() < deadline:
-        if process.poll() is not None:
+        if wait_for_end(process, time.monotonic()) is not None:
             raise RuntimeError(f"{process.args[0]} exited with {process.returncode}")
         try:
             if get_status(port, path) == HTTPStatus.OK:
@@ -103,11 +106,8 @@ def wait_ready(port: int, path: str, process: subprocess.Popen) -> None:
 
 def stop(process: subprocess.Popen) -> None:
     process.terminate()
-    try:
-        process.wait(timeout=STOP_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+    if wait_for_end(process, time.monotonic() + STOP_TIMEOUT_SECONDS) is None:
+        end_now(process)
 
 
 def env_prefix(fixture: Path) -> str:
@@ -130,6 +130,15 @@ def erasure_state(fixture: Path) -> str:
     return "completed" if deletes_identities(fixture) else "pending"
 
 
+def app_role(fixture: Path) -> str:
+    """The database login of every process of the fixture except `migrate`."""
+    return f"{fixture.name.replace('-', '_')}_app"
+
+
+def compose_database_url(fixture: Path, login: str) -> str:
+    return f"postgres://{login}:app@postgres:5432/{fixture.name.replace('-', '_')}"
+
+
 def backend_environment(fixture: Path, ports: FixturePorts) -> dict[str, str]:
     prefix = env_prefix(fixture)
     environment = os.environ.copy()
@@ -137,9 +146,7 @@ def backend_environment(fixture: Path, ports: FixturePorts) -> dict[str, str]:
         {
             f"{prefix}__HTTP__PORT": str(ports.api),
             f"{prefix}__OPS__PORT": str(ports.ops),
-            f"{prefix}__DATABASE__URL": (
-                f"postgres://app:app@postgres:5432/{fixture.name.replace('-', '_')}"
-            ),
+            f"{prefix}__DATABASE__URL": compose_database_url(fixture, app_role(fixture)),
             f"{prefix}__RATE_LIMIT__REDIS_URL": "redis://redis:6379/",
         }
     )
@@ -161,7 +168,7 @@ def shared_backend_environment(
     environment = backend_environment(fixture, ports)
     environment.update(
         {
-            f"{prefix}__DATABASE__URL": allocation.db_url,
+            f"{prefix}__DATABASE__URL": replace_url_login(allocation.db_url, app_role(fixture)),
             f"{prefix}__RATE_LIMIT__REDIS_URL": allocation.redis_url,
             f"{prefix}__AUTH__ISSUER": issuer,
             f"{prefix}__AUTH__JWKS_URI": jwks_uri,
@@ -223,6 +230,29 @@ def validate_database_name(name: str) -> str:
 def replace_url_path(url: str, path: str) -> str:
     parts = urllib.parse.urlsplit(url)
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+
+
+def replace_url_login(url: str, role: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    address = parts.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit(parts._replace(netloc=f"{role}:app@{address}"))
+
+
+def create_app_role(postgres_url: str, role: str) -> None:
+    """Roles belong to the server, so another run may create the same one at this moment."""
+    safe_name = validate_database_name(role)
+    run_process(
+        [
+            "psql",
+            postgres_url,
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            f"DO $$ BEGIN CREATE ROLE \"{safe_name}\" LOGIN PASSWORD 'app'; "
+            "EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$",
+        ],
+        check=True,
+    )
 
 
 def create_ephemeral_database(postgres_url: str, db_name: str) -> str:
@@ -393,9 +423,10 @@ def delete_ephemeral_realm(services: SharedServices, realm_name: str) -> None:
 
 
 def free_loopback_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+    result = run_process(
+        [sys.executable, str(FREE_PORTS), "1"], capture_output=True, text=True, check=True
+    )
+    return int(result.stdout)
 
 
 def run_inside(
@@ -406,6 +437,11 @@ def run_inside(
     web_port: int = WEB_PORT,
 ) -> None:
     environment = backend_environment(fixture, ports) if stack_env is None else stack_env.backend
+    migrate_url = (
+        compose_database_url(fixture, "app")
+        if stack_env is None
+        else stack_env.migrate_database_url
+    )
     web = fixture / "web"
     web_server_env = os.environ.copy() if stack_env is None else stack_env.web
     pw_env = {
@@ -422,26 +458,28 @@ def run_inside(
             run_process(
                 [str(binaries / "migrate")],
                 cwd=fixture,
-                env=environment,
+                env={**environment, f"{env_prefix(fixture)}__DATABASE__URL": migrate_url},
                 check=True,
             )
-            api = start_process(
-                [str(binaries / "api")],
-                cwd=fixture,
-                env=environment,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-            )
-            started.append(api)
+            with stop_signals_held():
+                api = start_process(
+                    [str(binaries / "api")],
+                    cwd=fixture,
+                    env=environment,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                )
+                started.append(api)
             wait_ready(ports.ops, "/readyz", api)
-            web_server = start_process(
-                web_server_command(web, web_port),
-                cwd=web,
-                env=web_server_env,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-            )
-            started.append(web_server)
+            with stop_signals_held():
+                web_server = start_process(
+                    web_server_command(web, web_port),
+                    cwd=web,
+                    env=web_server_env,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                )
+                started.append(web_server)
             wait_ready(web_port, "/", web_server)
             run_process(
                 [
@@ -504,6 +542,7 @@ def run_shared(
     redis_lease: RedisDbLease | None = None
     try:
         redis_lease = acquire_redis_db_lease(services.redis_url)
+        create_app_role(services.postgres_url, app_role(fixture))
         db_url = create_ephemeral_database(services.postgres_url, db_name)
         created_db = db_name
         redis_db_url = replace_url_path(services.redis_url, f"/{redis_lease.db_index}")
@@ -515,6 +554,7 @@ def run_shared(
         allocation = SharedAllocation(db_url=db_url, redis_url=redis_db_url, realm_name=realm_name)
         stack_env = StackEnvironment(
             backend=shared_backend_environment(fixture, ports, services, allocation),
+            migrate_database_url=db_url,
             web=shared_web_environment(fixture, ports, services, realm_name),
             playwright={
                 "E2E_KEYCLOAK_URL": services.keycloak_url,
@@ -589,7 +629,10 @@ def teardown_stack(info_path: Path) -> None:
 
 
 def run_stack_exec(compose: list[str], fixture: Path, binaries: Path, ports: FixturePorts) -> None:
-    run_process([*compose, "up", "--detach", "--wait", "postgres", "keycloak", "redis"], check=True)
+    run_process(
+        [*DOCKER_RETRY, *compose, "up", "--detach", "--wait", "postgres", "keycloak", "redis"],
+        check=True,
+    )
     run_process(
         [
             *compose,

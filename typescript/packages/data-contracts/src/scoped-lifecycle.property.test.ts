@@ -31,8 +31,12 @@ class LifecycleTrace {
     this.erased.add(subject);
   }
 
-  public deliver(op: 'select' | 'clear' | 'expire', active: string | undefined): void {
-    this.emit('Deliver', { op }, { active: active ?? 'none' });
+  public selected(subject: string, active: string | undefined): void {
+    this.emit('Deliver', { op: 'select', subject }, { active: active ?? 'none' });
+  }
+
+  public signedOut(op: 'clear' | 'expire', active: string | undefined): void {
+    this.emit('Deliver', { op, subject: 'none' }, { active: active ?? 'none' });
   }
 
   public respond(subject: string): void {
@@ -60,6 +64,9 @@ interface Real {
   openHandles: number;
   maxOpenHandles: number;
   readonly erased: string[];
+  /** Subjects with data on the device. */
+  readonly stored: Set<string>;
+  readonly leftBehind: string[];
   readonly allowedErasures: Set<string>;
   lastRequested: string | undefined;
   failures: boolean[];
@@ -75,6 +82,8 @@ function setup(scheduler: fc.Scheduler, failures: boolean[], trace: LifecycleTra
     openHandles: 0,
     maxOpenHandles: 0,
     erased: [],
+    stored: new Set(),
+    leftBehind: [],
     allowedErasures: new Set(),
     lastRequested: undefined,
     failures,
@@ -89,8 +98,9 @@ function setup(scheduler: fc.Scheduler, failures: boolean[], trace: LifecycleTra
       namespace: 'property',
       registry: new InMemoryScopedPersistenceRegistryStore(),
       digest,
-      open: async ({ storeName }) => {
+      open: async ({ subject, storeName }) => {
         await step('open');
+        real.stored.add(subject);
         pool.open(storeName);
         real.openHandles += 1;
         real.maxOpenHandles = Math.max(real.maxOpenHandles, real.openHandles);
@@ -104,6 +114,7 @@ function setup(scheduler: fc.Scheduler, failures: boolean[], trace: LifecycleTra
       erase: async ({ subject }) => {
         await step('erase');
         real.erased.push(subject);
+        real.stored.delete(subject);
       },
       resetUserScopedState: () => undefined,
     }),
@@ -137,7 +148,7 @@ class Select implements fc.AsyncCommand<Model, Real> {
     real.lastRequested = this.subject;
     real.trace.command(this.subject);
     track(real, real.lifecycle.selectSubject(this.subject), (partition) => {
-      real.trace.deliver('select', partition?.subject);
+      real.trace.selected(this.subject, partition?.subject);
     });
     return Promise.resolve();
   }
@@ -149,7 +160,7 @@ class Clear implements fc.AsyncCommand<Model, Real> {
   public run(_model: Model, real: Real): Promise<void> {
     real.lastRequested = undefined;
     track(real, real.lifecycle.clear(), () => {
-      real.trace.deliver('clear', undefined);
+      real.trace.signedOut('clear', real.lifecycle.current()?.subject);
     });
     return Promise.resolve();
   }
@@ -183,7 +194,10 @@ class ProfileErased implements fc.AsyncCommand<Model, Real> {
     const [operation, started] = transition(real, () =>
       real.lifecycle.handleProfileErased(this.subject),
     );
-    track(real, operation, () => {
+    const checked = operation.then(() => {
+      if (real.stored.has(this.subject)) real.leftBehind.push(this.subject);
+    });
+    track(real, checked, () => {
       if (started) real.trace.respond(this.subject);
     });
     return Promise.resolve();
@@ -200,7 +214,7 @@ class SessionExpired implements fc.AsyncCommand<Model, Real> {
       real.lifecycle.handleSessionExpired(this.subject),
     );
     track(real, operation, () => {
-      if (started) real.trace.deliver('expire', undefined);
+      if (started) real.trace.signedOut('expire', real.lifecycle.current()?.subject);
     });
     return Promise.resolve();
   }
@@ -239,6 +253,7 @@ describe('C-02 ScopedPersistenceLifecycle under interleavings', () => {
 
           expect(real.maxOpenHandles).toBeLessThanOrEqual(1);
           for (const erased of real.erased) expect(real.allowedErasures).toContain(erased);
+          expect(real.leftBehind).toEqual([]);
           const current = real.lifecycle.current();
           if (current !== undefined) expect(current.subject).toBe(real.lastRequested);
           trace.finish();

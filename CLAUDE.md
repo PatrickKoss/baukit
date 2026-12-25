@@ -53,6 +53,8 @@ and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
 `--step` neither reads nor stores the result cache. To rerun a failed step locally, use
 `--only NAME[,NAME...]`: it runs the named steps and the steps they list as `after` through the
 gate, with its locks, timings and cache, so the pass counts for the next full or affected run.
+The gate exits with status 2 before the first step when `node` or `corepack` is not the version in `mise.toml`, so
+start it with `mise exec -- sh scripts/ci-gate.sh`; `--step` and `--plan` skip that check.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
 without running it. Timings (`timings.txt`, `timings.json`), lane logs and host pressure samples
@@ -239,6 +241,9 @@ Edit it there, not here.
 - Run the repo gate before you call a task done. Rust tests run with `-- --include-ignored`, so the
   Docker-gated tests run too. A red gate is never "unrelated" until you have read the failure.
 - `baukit check` must pass. Every rule it enforces is listed below.
+- You may waive a `baukit check` finding when you can show that it is false. Write the reason into the waiver
+  and name the waiver in your final message. A lower level, an excluded path or a higher limit needs a yes
+  from a person.
 
 ### The baukit checkout
 

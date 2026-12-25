@@ -4,7 +4,7 @@
 //! fixtures with stop, restart, pause and resume faults, a Toxiproxy fixture for latency
 //! and connection faults, compact test tracing, Prometheus contract checks, in-process or network
 //! operations-endpoint checks, OpenAPI drift and response assertions, resource-limit
-//! conformance checks, tombstone purge-horizon conformance, replay-safe mutation conformance,
+//! conformance checks, lease-table conformance, tombstone purge-horizon conformance, replay-safe mutation conformance,
 //! and a mock OIDC/JWKS issuer with JWT fixtures.
 //!
 //! # Telemetry tests
@@ -49,6 +49,8 @@ mod container_labels;
 mod container_start;
 mod credential_probe;
 mod cross_tenant;
+#[cfg(feature = "sqlx-postgres")]
+mod cuttable_link;
 #[cfg(feature = "data-subject")]
 mod data_subject;
 #[cfg(feature = "data-subject")]
@@ -83,6 +85,7 @@ mod permission_table;
 mod postgres;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres_database;
+pub mod protocol;
 mod pull_conformance;
 mod purge_horizon;
 mod redis;
@@ -115,6 +118,7 @@ pub use auth_negative::{
     AuthNegativeCase, AuthNegativeError, AuthNegativeReport, InvalidCredential,
     assert_auth_negative_suite, check_auth_negative_suite,
 };
+pub use baukit_core::fake::{FirstSeen, IdTaken, postgres_timestamp};
 pub use baukit_openapi::{
     SchemaError as OpenApiDriftError, assert_camel_case_names as assert_openapi_camel_case,
     assert_no_drift as assert_openapi_no_drift, check_camel_case_names as check_openapi_camel_case,
@@ -142,6 +146,8 @@ pub use cross_tenant::{
     CrossTenantCase, CrossTenantError, CrossTenantReport, assert_cross_tenant_denied,
     check_cross_tenant_denied,
 };
+#[cfg(feature = "sqlx-postgres")]
+pub use cuttable_link::CuttableLink;
 #[cfg(feature = "data-subject")]
 pub use data_subject::{
     DataSubjectFault, DataSubjectOutcome, DataSubjectScript, DataSubjectScriptError,
@@ -252,8 +258,8 @@ pub use pull_conformance::{
     PullConformancePage, PulledRow, assert_pull_conformance, check_pull_conformance,
 };
 pub use purge_horizon::{
-    PullPause, PurgeHorizonAdapter, PurgeHorizonConformanceError, PurgeHorizonPull,
-    assert_purge_horizon_conformance, check_purge_horizon_conformance,
+    PullPause, PurgeHorizonAdapter, PurgeHorizonConformanceError, PurgeHorizonPage,
+    PurgeHorizonPull, assert_purge_horizon_conformance, check_purge_horizon_conformance,
 };
 pub use redis::{
     REDIS_IMAGE_TAG, RedisSentinelTestContainer, RedisTestContainer, RedisTestError,

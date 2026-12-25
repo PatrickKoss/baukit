@@ -10,6 +10,7 @@ import {
   type FocusTarget,
   type HostRef,
 } from './dom-boundary.js';
+import { keepFocusInside, type KeptFocus } from './keep-focus-inside.js';
 import { hasDocument } from './platform.js';
 
 const FOCUSABLE_SELECTOR = [
@@ -144,7 +145,10 @@ function isConnected(target: FocusTarget | null | undefined): target is FocusTar
   return target != null && 'isConnected' in target && target.isConnected === true;
 }
 
-/** Contains web Tab order inside an overlay and restores focus when needed on close. */
+/**
+ * Contains web Tab order inside an overlay, brings focus back when it falls to the document body,
+ * and restores focus when needed on close.
+ */
 export function useFocusTrap({
   active,
   containerRef,
@@ -158,6 +162,7 @@ export function useFocusTrap({
   const returnFocusRef = useRef(returnFocus);
   const openerRef = useRef<FocusTarget | null | undefined>(undefined);
   const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const keptFocusRef = useRef<KeptFocus | undefined>(undefined);
 
   useEffect(() => {
     onEscapeRef.current = onEscape;
@@ -183,21 +188,30 @@ export function useFocusTrap({
     }
 
     const previouslyFocused = openerRef.current;
+    keptFocusRef.current?.release();
     focusOverlayEntry(asFocusContainer(containerRef), asFocusTarget(initialFocusRef));
+    const keptFocus = keepFocusInside(containerRef);
+    keptFocusRef.current = keptFocus;
+
+    const restore = () => {
+      if (!hasDocument() || hasOutsideFocus(container)) return;
+      const restoreOpener = restoreFocusRef.current?.() ?? true;
+      const target =
+        restoreOpener && isConnected(previouslyFocused)
+          ? previouslyFocused
+          : returnFocusRef.current?.();
+      if (isConnected(target)) target.focus({ preventScroll: true });
+    };
 
     return () => {
+      keptFocus.pause();
       // useInert releases outside siblings in a sibling effect cleanup. Restore on
       // the next task so the browser does not reject focus on a still-inert trigger.
       restoreTimerRef.current = setTimeout(() => {
         restoreTimerRef.current = undefined;
         openerRef.current = undefined;
-        if (!hasDocument() || hasOutsideFocus(container)) return;
-        const restoreOpener = restoreFocusRef.current?.() ?? true;
-        const target =
-          restoreOpener && isConnected(previouslyFocused)
-            ? previouslyFocused
-            : returnFocusRef.current?.();
-        if (isConnected(target)) target.focus({ preventScroll: true });
+        restore();
+        if (hasDocument()) keptFocus.release();
       }, 0);
     };
   }, [active, containerRef, initialFocusRef]);

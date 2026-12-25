@@ -158,6 +158,7 @@ pub struct McpServices<T, R = NoResources, P = NoPrompts> {
     pub(crate) instructions: Option<String>,
     pub(crate) success_text_prefix: Option<String>,
     pub(crate) initial_scopes: Option<BTreeSet<String>>,
+    pub(crate) tool_labels: Option<crate::ToolLabels>,
     pub(crate) resources: Option<R>,
     pub(crate) prompts: Option<P>,
 }
@@ -170,6 +171,7 @@ impl<T> McpServices<T> {
             instructions: None,
             success_text_prefix: None,
             initial_scopes: None,
+            tool_labels: None,
             resources: None,
             prompts: None,
         }
@@ -181,6 +183,27 @@ impl<T, R, P> McpServices<T, R, P> {
     #[must_use]
     pub fn with_server_info(mut self, server_info: crate::Implementation) -> Self {
         self.server_info = server_info;
+        self
+    }
+
+    /// Names tools and their arguments for people. `tools/list` and [`service_schema`] carry them
+    /// in the tool's `_meta`, under [`TOOL_LABELS_META_KEY`](crate::TOOL_LABELS_META_KEY). A tool
+    /// without a label has no `_meta`. A second call replaces the first.
+    ///
+    /// [`router`](crate::router) and [`service_schema`] refuse the labels with
+    /// [`McpConfigError::ToolLabel`] when:
+    ///
+    /// - a tool or an argument does not exist or has two labels
+    /// - a text is missing in one language or given in another
+    /// - a text is empty, too long, or starts or ends with a space
+    /// - a text has a line break, or a control, bidi or invisible character
+    /// - two arguments of a tool have the same label in one language
+    ///
+    /// They refuse an empty list of languages, or one with a malformed or repeated tag, with
+    /// [`McpConfigError::Invalid`].
+    #[must_use]
+    pub fn with_tool_labels(mut self, labels: crate::ToolLabels) -> Self {
+        self.tool_labels = Some(labels);
         self
     }
 
@@ -225,6 +248,7 @@ impl<T, R, P> McpServices<T, R, P> {
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
             initial_scopes: self.initial_scopes,
+            tool_labels: self.tool_labels,
             resources: Some(resources),
             prompts: self.prompts,
         }
@@ -238,6 +262,7 @@ impl<T, R, P> McpServices<T, R, P> {
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
             initial_scopes: self.initial_scopes,
+            tool_labels: self.tool_labels,
             resources: self.resources,
             prompts: Some(prompts),
         }
@@ -251,6 +276,7 @@ impl<T, R, P> McpServices<T, R, P> {
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
             initial_scopes: self.initial_scopes,
+            tool_labels: self.tool_labels,
             resources: self.resources,
             prompts: self.prompts,
         }
@@ -405,6 +431,8 @@ pub fn prompt_schema(prompts: &[ScopedPrompt]) -> Result<Value, McpConfigError> 
 
 /// Exports all product definitions, including empty optional registries.
 ///
+/// It cannot know the labels of [`McpServices::with_tool_labels`]. [`service_schema`] exports them.
+///
 /// # Errors
 ///
 /// [`McpConfigError::Invalid`] under the rules of [`crate::tool_schema`], [`resource_schema`]
@@ -415,23 +443,35 @@ pub fn capability_schema(
     templates: &[ScopedResourceTemplate],
     prompts: &[ScopedPrompt],
 ) -> Result<Value, McpConfigError> {
+    labelled_schema(tools, None, resources, templates, prompts)
+}
+
+fn labelled_schema(
+    tools: &[ScopedTool],
+    labels: Option<&crate::ToolLabels>,
+    resources: &[ScopedResource],
+    templates: &[ScopedResourceTemplate],
+    prompts: &[ScopedPrompt],
+) -> Result<Value, McpConfigError> {
     Ok(
-        json!({"tools": crate::tool_schema(tools)?, "resources": resource_schema(resources, templates)?, "prompts": prompt_schema(prompts)?}),
+        json!({"tools": crate::server::labelled_tool_schema(tools, labels)?, "resources": resource_schema(resources, templates)?, "prompts": prompt_schema(prompts)?}),
     )
 }
 
-/// Exports the definitions registered by a product's composed services.
+/// Exports the definitions registered by a product's composed services, with the tool labels.
 ///
 /// # Errors
 ///
-/// [`McpConfigError::Invalid`] under the rules of [`capability_schema`].
+/// [`McpConfigError::Invalid`] under the rules of [`capability_schema`], and the errors of
+/// [`McpServices::with_tool_labels`].
 pub fn service_schema<T: ToolService, R: ResourceService, P: PromptService>(
     services: &McpServices<T, R, P>,
 ) -> Result<Value, McpConfigError> {
     let resources = &services.resources;
     let prompts = &services.prompts;
-    capability_schema(
+    labelled_schema(
         &services.tools.tools(),
+        services.tool_labels.as_ref(),
         &resources.as_ref().map_or_else(Vec::new, |s| s.list()),
         &resources.as_ref().map_or_else(Vec::new, |s| s.templates()),
         &prompts.as_ref().map_or_else(Vec::new, |s| s.list()),

@@ -85,6 +85,35 @@ class DiskErrorTests(unittest.TestCase):
         destructive = [call for call in command.calls if "prune" in call or "rm" in call]
         self.assertEqual(destructive, [])
 
+    def test_the_search_for_large_directories_ends_after_its_time(self):
+        neighbour = self.root.parent / "neighbour/target"
+        neighbour.mkdir(parents=True)
+        seconds = [0]
+
+        def slow_command(arguments):
+            if arguments[0] != "du":
+                return None
+            seconds[0] += disk.TARGET_SEARCH_SECONDS / 2
+            return f"{GB}\t{arguments[-1]}"
+
+        lines = disk.largest_targets(
+            [self.root, self.root.parent],
+            disk.Probe(slow_command, clock=lambda: seconds[0]),
+        )
+        self.assertEqual(len(lines), 3)
+        self.assertNotIn(str(neighbour), "\n".join(lines))
+        self.assertIn(f"ended after {disk.TARGET_SEARCH_SECONDS} s", lines[-1])
+
+    def test_a_large_neighbour_directory_does_not_hold_the_message_back(self):
+        clock = iter(range(0, 10 * disk.TARGET_SEARCH_SECONDS, disk.TARGET_SEARCH_SECONDS // 3))
+        for number in range(50):
+            (self.root.parent / f"neighbour-{number}/target").mkdir(parents=True)
+        lines = disk.largest_targets(
+            [self.root.parent], disk.Probe(fake_command(), clock=lambda: next(clock))
+        )
+        self.assertEqual(len(lines), 1)
+        self.assertIn("there may be larger ones", lines[0])
+
     def test_a_separate_docker_filesystem_is_checked(self):
         docker = Path(self.directory.name) / "docker"
         docker.mkdir()
@@ -123,7 +152,12 @@ class DiskErrorTests(unittest.TestCase):
 class GateRunTests(unittest.TestCase):
     def test_the_gate_refuses_to_start_below_the_floor(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / "repo"
+            programs = root / "bin"
+            programs.mkdir(parents=True)
+            docker = programs / "docker"
+            docker.write_text("#!/bin/sh\nexit 1\n")
+            docker.chmod(0o755)
             script = root / "steps.sh"
             script.write_text(
                 "if [ \"$1\" = --list-steps ]; then echo 'unit fast - always -'; exit 0; fi\n"
@@ -148,7 +182,7 @@ class GateRunTests(unittest.TestCase):
                 check=False,
                 cwd=root,
                 env={
-                    "PATH": "/usr/bin:/bin",
+                    "PATH": f"{programs}:/usr/bin:/bin",
                     "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
                     "BAUKIT_GATE_CORES": "2",
                 },

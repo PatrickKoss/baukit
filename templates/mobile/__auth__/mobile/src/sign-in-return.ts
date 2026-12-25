@@ -1,51 +1,30 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-{% if context.pwa and not context.web %}import { Platform } from 'react-native';
-{% endif %}import {
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+{% if context.pwa and not context.web %}import { useNavigationContainerRef, usePathname, useRouter, useSegments } from 'expo-router';
+{% else %}import {
   useGlobalSearchParams,
   useNavigationContainerRef,
   usePathname,
   useRouter,
   useSegments,
 } from 'expo-router';
-
+{% endif %}
+import { keepRoute } from './kept-route';
 import {
+  claimShownLink,
   consumeOpenedLink,
   dropLinkOfEndedSession,
   endOpenedLink,
   getOpenedLink,
+  showOpenedLink,
   subscribeOpenedLink,
   type OpenedLink,
 } from './opened-link';
-{% if context.pwa and not context.web %}import { PRODUCT_NAME } from './product';
-{% endif %}import { parseAppRoute, type AppRoute } from './routes';
-
+import { parseAppRoute, type AppRoute } from './routes';
+{% if context.pwa and not context.web %}import { openedPage, pathOf, takeSignInReturn, useReturnTo } from './web-sign-in-return';
+{% endif %}
 const START_ROUTE = '/';
 const SIGN_IN_GROUP = '(auth)';
-{% if context.pwa and not context.web %}const RETURN_ROUTE_KEY = `${PRODUCT_NAME}.return-route`;
 
-/** Keeps `returnTo` across the page load that ends a sign-in in the browser. */
-export function rememberSignInReturn(returnTo: unknown): void {
-  if (Platform.OS !== 'web') return;
-  const route = parseAppRoute(returnTo);
-  try {
-    if (route === null) window.sessionStorage.removeItem(RETURN_ROUTE_KEY);
-    else window.sessionStorage.setItem(RETURN_ROUTE_KEY, route);
-  } catch {
-    return;
-  }
-}
-
-function takeSignInReturn(): AppRoute | null {
-  if (Platform.OS !== 'web') return null;
-  try {
-    const route = window.sessionStorage.getItem(RETURN_ROUTE_KEY);
-    window.sessionStorage.removeItem(RETURN_ROUTE_KEY);
-    return parseAppRoute(route);
-  } catch {
-    return null;
-  }
-}
-{% endif %}
 /**
  * `guarded`: the route guard may have left the opened route, because the session is not there yet.
  * `signedOut`: there is no session, and an opened link waits for the next sign-in.
@@ -75,6 +54,17 @@ function isNewerLink(link: OpenedLink | null, linkBeforeReturnTo: OpenedLink | n
   return link !== null && !link.missed && link !== linkBeforeReturnTo;
 }
 
+/** The route that the next sign-in opens. */
+function waitingRoute(
+  requested: AppRoute | null,
+  linkBeforeReturnTo: OpenedLink | null,
+): AppRoute | null {
+  const link = getOpenedLink();
+  const linkRoute = link?.route ?? null;
+  const route = isNewerLink(link, linkBeforeReturnTo) ? linkRoute : (requested ?? linkRoute);
+  return route === START_ROUTE ? null : route;
+}
+
 function startRoute(
   phase: Phase,
   link: OpenedLink | null,
@@ -84,32 +74,44 @@ function startRoute(
   if (phase === 'over') return null;
   if (phase === 'guarded' || phase === 'signedOut') {
     if (link !== null) return link.route === current ? null : link.href;
-    if (phase === 'signedOut' || opened === START_ROUTE || opened === current) return null;
-    return parseAppRoute(opened);
+{% if context.pwa and not context.web %}    if (phase === 'signedOut' || pathOf(opened) === START_ROUTE || pathOf(opened) === current)
+      return null;
+{% else %}    if (phase === 'signedOut' || opened === START_ROUTE || opened === current) return null;
+{% endif %}    return parseAppRoute(opened);
   }
   return link?.missed === true && current === START_ROUTE ? link.href : null;
 }
 
-function hasNavigator(container: ReturnType<typeof useNavigationContainerRef>): boolean {
+/** The key of the route that the navigator of the root layout is on, or `null` until it is there. */
+function openRouteKey(container: ReturnType<typeof useNavigationContainerRef>): string | null {
   const root = container.current?.getRootState();
-  return root?.routes[root.index]?.state?.stale === false;
+  const navigator = root?.routes[root.index]?.state;
+  if (navigator?.stale !== false) return null;
+  return navigator.routes[navigator.index]?.key ?? null;
 }
 
 /**
- * Tells an effect whether the navigator of the root layout is there. Until it has rendered, Expo
- * Router still opens the link that started the app by itself, `usePathname` does not show it on
- * Android, and a navigation would replace it. The effect has to ask, because the navigator can go
- * in the commit that runs the effect.
+ * Tells an effect whether the navigation has settled: the navigator of the root layout is there,
+ * and `usePathname` shows the route it is on. Until the navigator has rendered, Expo Router still
+ * opens the link that started the app by itself, `usePathname` does not show it on Android, and a
+ * navigation would replace it. When a route guard changes, the navigator is on the next route
+ * before `usePathname` says so. The `state` event ends that time. The effect has to ask, because
+ * the navigator can go in the commit that runs the effect.
  */
-function useNavigatorCheck(): () => boolean {
+function useSettledNavigation(): () => boolean {
   const container = useNavigationContainerRef();
-  const subscribe = useCallback(
-    (listener: () => void) => container.addListener('state', listener),
+  const [announced, setAnnounced] = useState<string | null>(null);
+  useEffect(
+    () =>
+      container.addListener('state', () => {
+        setAnnounced(openRouteKey(container));
+      }),
     [container],
   );
-  const isMounted = useCallback(() => hasNavigator(container), [container]);
-  const hasRendered = useSyncExternalStore(subscribe, isMounted, () => false);
-  return useCallback(() => hasRendered && isMounted(), [hasRendered, isMounted]);
+  return useCallback(
+    () => announced !== null && openRouteKey(container) === announced,
+    [announced, container],
+  );
 }
 
 /**
@@ -120,7 +122,7 @@ function useNavigationDropsLink(
   signedIn: boolean,
   pathname: string,
   link: OpenedLink | null,
-  navigatorIsMounted: () => boolean,
+  navigationIsSettled: () => boolean,
 ): void {
   const onSignInScreen = useSegments()[0] === SIGN_IN_GROUP;
   const before = useRef({ pathname, link });
@@ -129,22 +131,24 @@ function useNavigationDropsLink(
     const isOlder = link === current.link && pathname !== current.pathname;
     before.current = { pathname, link };
     if (signedIn || onSignInScreen || pathname === START_ROUTE) return;
-    if (link === null || !navigatorIsMounted()) return;
-    if (link.route === pathname) consumeOpenedLink();
+    if (link === null || !navigationIsSettled()) return;
+    if (link.route === pathname) showOpenedLink();
     else if (isOlder || link.missed) endOpenedLink();
-  }, [link, navigatorIsMounted, onSignInScreen, pathname, signedIn]);
+  }, [link, navigationIsSettled, onSignInScreen, pathname, signedIn]);
 }
 
 /**
- * Drops the opened link when the session ends. Call it above every screen that can hide the
+ * Drops the opened link when the session of `account` ends, also when another account follows
+ * directly. `undefined` says that nobody is signed in. Call it above every screen that can hide the
  * navigation, such as an onboarding, because `useSignInReturn` sees no session end behind one.
  */
-export function useLinkForOneAccount(signedIn: boolean): void {
-  const hadSession = useRef(false);
+export function useLinkForOneAccount(account: string | undefined): void {
+  const lastAccount = useRef<string>(undefined);
   useEffect(() => {
-    if (hadSession.current && !signedIn) endOpenedLink();
-    hadSession.current = signedIn;
-  }, [signedIn]);
+    if (lastAccount.current !== undefined && lastAccount.current !== account) endOpenedLink();
+    if (account !== undefined) claimShownLink();
+    lastAccount.current = account;
+  }, [account]);
 }
 
 /**
@@ -154,25 +158,30 @@ export function useLinkForOneAccount(signedIn: boolean): void {
  */
 export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const router = useRouter();
-  const { returnTo } = useGlobalSearchParams();
-  const pathname = usePathname();
-  const navigatorIsMounted = useNavigatorCheck();
+{% if not context.pwa or context.web %}  const { returnTo } = useGlobalSearchParams();
+{% endif %}  const pathname = usePathname();
+  const navigationIsSettled = useSettledNavigation();
   const link = useSyncExternalStore(subscribeOpenedLink, getOpenedLink, getOpenedLink);
-  useNavigationDropsLink(signedIn, pathname, link, navigatorIsMounted);
+  useNavigationDropsLink(signedIn, pathname, link, navigationIsSettled);
   const pending = useRef<AppRoute | null>(null);
   const linkBeforeReturnTo = useRef<OpenedLink | null>(null);
-  const opened = useRef(link === null ? pathname : START_ROUTE);
+  {% if context.pwa and not context.web %}const readReturnTo = useReturnTo();
+  const [page] = useState(() => openedPage(pathname));
+  const opened = useRef(link === null ? page : START_ROUTE);
+{% else %}const opened = useRef(link === null ? pathname : START_ROUTE);
+{% endif %}
   const restoredOn = useRef<string | null>(null);
   const phase = useRef<Phase>('new');
   useEffect(() => {
     if (!signedIn) {
-      const requested = parseAppRoute(returnTo);
+      const requested = parseAppRoute({% if context.pwa and not context.web %}readReturnTo(){% else %}returnTo{% endif %});
       if (requested !== pending.current) linkBeforeReturnTo.current = getOpenedLink();
       pending.current = requested;
       phase.current = phaseWithoutSession(phase.current, authReady);
+      if (authReady) keepRoute(waitingRoute(requested, linkBeforeReturnTo.current));
       return;
     }
-    if (!navigatorIsMounted()) return;
+    if (!navigationIsSettled()) return;
     phase.current = phaseWithSession(phase.current, pathname, restoredOn.current);
     const started = startRoute(phase.current, link, opened.current, pathname);
     const requested = isNewerLink(link, linkBeforeReturnTo.current) ? null : pending.current;
@@ -188,5 +197,5 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
       restoredOn.current = pathname;
     }
     if (route !== null) router.replace(route);
-  }, [authReady, link, navigatorIsMounted, pathname, returnTo, router, signedIn]);
+  }, [authReady, link, navigationIsSettled, pathname, {% if context.pwa and not context.web %}readReturnTo{% else %}returnTo{% endif %}, router, signedIn]);
 }

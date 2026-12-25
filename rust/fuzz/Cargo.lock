@@ -667,6 +667,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "metrics",
+ "sqlx",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -770,6 +771,7 @@ dependencies = [
 name = "baukit-trace"
 version = "0.51.4"
 dependencies = [
+ "baukit-core",
  "metrics",
  "thiserror",
  "tracing",

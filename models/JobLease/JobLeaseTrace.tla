@@ -1,10 +1,11 @@
 ---------------------------- MODULE JobLeaseTrace ----------------------------
 (* Trace spec for JobLease. Each trace line names a store event; the matching
    model action must fire with the logged worker and attempt, and the logged
-   state fields must hold afterwards. Fields the line omits stay free. Lease
+   state fields must hold afterwards. A refused write may omit them. Lease
    expiry, a slot abandoning its attempt after a store error, and a claim that
-   outlives its timeout or then takes no row have no emission point, so they
-   are the silent actions between lines.
+   outlives its timeout or then takes no row have no emission point. A lease
+   check changes no row, and the product commits its own results. These are the
+   silent actions between lines.
    See README.md for the event table. *)
 EXTENDS JobLease
 
@@ -16,9 +17,10 @@ Row == Owned \cup {"cancel_requested"}
 
 TraceSchema ==
     [Claim |-> [args |-> {"attempt", "worker"}, state |-> Owned \cup {"lease_live"}],
-     Complete |-> [args |-> Lease, state |-> Owned],
-     Fail |-> [args |-> Lease \cup {"retry"}, state |-> Owned],
-     Cancel |-> [args |-> Lease, state |-> Owned],
+     Complete |-> [args |-> Lease, state |-> {}, optional |-> Owned],
+     Fail |-> [args |-> Lease \cup {"retry"}, state |-> {}, optional |-> Owned],
+     Cancel |-> [args |-> Lease, state |-> {}, optional |-> Owned],
+     Extend |-> [args |-> Lease, state |-> {}, optional |-> Owned],
      RequestCancel |-> [args |-> {}, state |-> Row],
      Sweep |-> [args |-> {}, state |-> Owned],
      Enqueue |-> [args |-> {}, state |-> {"attempt", "status"}]]
@@ -40,6 +42,11 @@ StateMatches(e) ==
     /\ Logged(e.state, "cancel_requested", cancelReq')
     /\ Logged(e.state, "lease_live", leaseLive')
 
+\* A write that hit the row logs what it stored.
+LeaseWriteMatches(e) ==
+    /\ e.args.owned => HasKeys(e.state, Owned)
+    /\ StateMatches(e)
+
 IsClaim ==
     /\ IsEvent("Claim")
     /\ \E s \in Slots :
@@ -55,7 +62,7 @@ IsComplete ==
         /\ HoldsLease(s, logline)
         /\ CompleteOwns(s) = logline.args.owned
         /\ Complete(s)
-    /\ StateMatches(logline)
+    /\ LeaseWriteMatches(logline)
 
 IsFail ==
     /\ IsEvent("Fail")
@@ -63,7 +70,7 @@ IsFail ==
         /\ HoldsLease(s, logline)
         /\ FailOwns(s, logline.args.retry) = logline.args.owned
         /\ Fail(s, logline.args.retry)
-    /\ StateMatches(logline)
+    /\ LeaseWriteMatches(logline)
 
 IsCancel ==
     /\ IsEvent("Cancel")
@@ -71,7 +78,15 @@ IsCancel ==
         /\ HoldsLease(s, logline)
         /\ Owns(s) = logline.args.owned
         /\ Cancel(s)
-    /\ StateMatches(logline)
+    /\ LeaseWriteMatches(logline)
+
+IsExtend ==
+    /\ IsEvent("Extend")
+    /\ \E s \in Slots :
+        /\ HoldsLease(s, logline)
+        /\ Owns(s) = logline.args.owned
+        /\ Extend(s)
+    /\ LeaseWriteMatches(logline)
 
 IsRequestCancel ==
     /\ IsEvent("RequestCancel")
@@ -94,11 +109,13 @@ IsSweep ==
 TraceNext ==
     \/ Silent(Expire)
     \/ \E s \in Slots :
-        Silent(Abandon(s)) \/ Silent(StopWaiting(s)) \/ Silent(LateClaimEmpty(s))
+        \/ Silent(Check(s)) \/ Silent(CommitResult(s)) \/ Silent(CheckWithoutLock(s))
+        \/ Silent(Abandon(s)) \/ Silent(StopWaiting(s)) \/ Silent(LateClaimEmpty(s))
     \/ IsClaim
     \/ IsComplete
     \/ IsFail
     \/ IsCancel
+    \/ IsExtend
     \/ IsRequestCancel
     \/ IsSweep
     \/ IsEnqueue

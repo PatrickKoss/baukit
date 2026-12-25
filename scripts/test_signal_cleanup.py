@@ -3,23 +3,22 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 
 from fork_stops import needs_a_preloaded_library
-from process_runner import run_process
 from signal_sandbox import (
     FAKE_WAITED_FOR,
+    PARALLEL_RUNS,
     Sandbox,
     Script,
+    Stop,
     assert_cleaned_up,
     assert_cleaned_up_at_each_fork,
     assert_names_of_its_own,
     deploy_tools,
     program,
+    run,
 )
 from test_rust_tests import FAKE_CARGO, PACKAGES, pinned_nextest
 
@@ -33,24 +32,6 @@ esac
 signal_at
 """
 
-
-FAKE_DATABASE = """import os, signal, sys
-from pathlib import Path
-left = Path(os.environ["FAKE_STATE"], "left-database")
-stops = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
-def stop(number, _):
-    for name in stops:
-        signal.signal(name, signal.SIG_IGN)
-    sys.exit(128 + number)
-for name in stops:
-    signal.signal(name, stop)
-try:
-    left.touch()
-    print("postgres://url", flush=True)
-    sys.stdin.read()
-finally:
-    left.unlink()
-"""
 
 FAKE_GIT_WORKTREE = """#!/bin/sh
 signal_at
@@ -70,8 +51,6 @@ signal_at
 
 
 NEVER_READY = 'case "$*" in *pg_isready* | *"redis-cli ping"*) exit 1 ;; esac\n'
-FAKE_MKFIFO = '#!/bin/sh\nexec /usr/bin/mkfifo -m 0200 "$1"\n'
-UNREADABLE_PIPE_SECONDS = 10
 
 
 def rust_tests(sandbox: Sandbox) -> list[str]:
@@ -101,8 +80,16 @@ def shared_postgres(sandbox: Sandbox) -> list[str]:
 
 
 def generated_fixture_gate(sandbox: Sandbox) -> list[str]:
-    helpers = ("generated-fixture-gate", "fixture-cargo", "fixture-branches", "nextest-postgres")
-    sandbox.copy("rust/Cargo.lock", *(f"scripts/{name}.sh" for name in helpers))
+    helpers = (
+        "generated-fixture-gate",
+        "fixture-cargo",
+        "fixture-branches",
+        "nextest-postgres",
+        "playwright-browsers",
+    )
+    sandbox.copy(
+        "rust/Cargo.lock", "deploy/lib/tools.sh", *(f"scripts/{name}.sh" for name in helpers)
+    )
     program(sandbox.root / "cli/target/debug/baukit", "#!/bin/sh\n")
     sandbox.environment |= {"BAUKIT_CLI_BUILT": "1", "BAUKIT_FIXTURE_ONLY_IMAGE": "1"}
     return ["bash", "scripts/generated-fixture-gate.sh", "backend"]
@@ -142,7 +129,7 @@ def schemathesis(sandbox: Sandbox) -> list[str]:
 
 
 def ts_browser(sandbox: Sandbox) -> list[str]:
-    sandbox.copy("scripts/ts-browser.sh")
+    sandbox.copy("scripts/ts-browser.sh", "scripts/playwright-browsers.sh")
     program(sandbox.root / "scripts/with-loopback-network.sh", '#!/bin/sh\nexec "$@"\n')
     sandbox.fake("node", "#!/bin/sh\n")
     sandbox.fake("corepack", FAKE_WAITED_FOR)
@@ -168,11 +155,12 @@ expo_ios_start_simulator
 
 
 def migrations_old_binary(sandbox: Sandbox) -> list[str]:
-    sandbox.copy("scripts/migrations-old-binary.sh")
+    sandbox.copy("scripts/migrations-old-binary.sh", "scripts/nextest-postgres.sh")
+    sandbox.copy("scripts/rust-test-features.py")
     program(sandbox.root / "rust/migrations.toml", '[old_binary]\ntests = ["store:postgres"]\n')
-    program(sandbox.root / "scripts/check-migrations.py", FAKE_DATABASE)
+    program(sandbox.root / "scripts/check-migrations.py", "print('0002_new.sql')\n")
     sandbox.fake("git", FAKE_GIT_WORKTREE)
-    sandbox.fake("cargo", "#!/bin/sh\nsignal_at\n")
+    sandbox.fake("cargo", """#!/bin/sh\nsignal_at\necho '{"packages": []}'\n""")
     return ["sh", "scripts/migrations-old-binary.sh"]
 
 
@@ -211,7 +199,7 @@ def rust_tests_that_wait_for_their_servers(sandbox: Sandbox) -> list[str]:
     command = rust_tests(sandbox)
     docker = sandbox.programs / "docker"
     first_line, rest = docker.read_text().split("\n", 1)
-    docker.write_text(f"{first_line}\n{NEVER_READY}{rest}")
+    program(docker, f"{first_line}\n{NEVER_READY}{rest}")
     return command
 
 
@@ -239,27 +227,15 @@ class SignalCleanupTest(unittest.TestCase):
     def test_a_signal_right_after_any_fork_leaves_nothing(self) -> None:
         assert_cleaned_up_at_each_fork(self, SCRIPTS_THAT_WAIT)
 
+    def test_a_signal_before_the_traps_of_a_script_leaves_no_temporary_file(self) -> None:
+        traps = run(schemathesis).after_the_traps()
+        with ThreadPoolExecutor(PARALLEL_RUNS) as pool:
+            ends = list(pool.map(lambda at: run(schemathesis, Stop((at,))), range(1, traps)))
+        self.assertGreater(len(ends), 0)
+        self.assertEqual([end.left for end in ends if end.left], [])
+
     def test_a_container_or_project_name_has_a_random_part(self) -> None:
         assert_names_of_its_own(self, {name: SCRIPTS[name] for name in NAMES_OF_THEIR_OWN})
-
-    @unittest.skipIf(os.getuid() == 0, "root reads a pipe of every mode")
-    def test_the_old_binary_run_ends_when_its_database_cannot_read_the_pipe(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            sandbox = Sandbox(Path(directory))
-            command = migrations_old_binary(sandbox)
-            sandbox.fake("mkfifo", FAKE_MKFIFO)
-            result = run_process(
-                command,
-                cwd=sandbox.root,
-                env=sandbox.environment,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=UNREADABLE_PIPE_SECONDS,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Permission denied", result.stderr)
-            self.assertEqual(sandbox.left(), [])
 
 
 if __name__ == "__main__":

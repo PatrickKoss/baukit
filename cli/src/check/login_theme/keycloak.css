@@ -1,0 +1,10 @@
+/* The color rules of css/styles.css in the theme keycloak.v2 of Keycloak 26.8.2 (Apache License 2.0,
+   https://github.com/keycloak/keycloak). The dark gray stands for its background picture. */
+
+.login-pf body {
+  background: #151515;
+}
+
+#kc-header-wrapper {
+  color: var(--pf-v5-global--Color--light-100) !important;
+}

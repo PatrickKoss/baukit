@@ -7,6 +7,6 @@
     "outDir": "dist",
     "composite": true
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["dist", "src/**/*.test.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["dist", "src/**/*.test.ts", "src/**/*.test.tsx"]
 }

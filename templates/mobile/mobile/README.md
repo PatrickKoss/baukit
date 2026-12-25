@@ -23,9 +23,9 @@ cp .env.example .env
 npx expo start{% if context.metro_port %} --port {{ context.metro_port }}{% endif %}
 ```
 
-`EXPO_PUBLIC_API_URL` points at the backend's public listener and defaults to `http://localhost:{{ context.api_host_port }}`. A physical device cannot reach your computer through its own `localhost`; use the computer's LAN address instead.
+`EXPO_PUBLIC_API_URL` points at the backend's public listener and defaults to `http://localhost:{{ context.api_host_port }}`. A physical device cannot reach your computer through its own `localhost`; use the computer's LAN address instead. A production build of the native app needs the variable.{% if context.pwa and not context.web %} A web export without it calls the origin that serves it, so set it when the API has a host of its own.{% endif %}
 
-The app lists the backend template's `/items` resource through `@baukit/api-runtime`. `src/record-store.ts` creates the `RecordStore` that `src/app-preferences.ts` uses for language, appearance, and analytics consent, on the shared `@baukit/data-contracts-expo-sqlite` adapter. A product adds its own stores there. `@baukit/ui-tokens` supplies the cross-platform token source used by `src/theme.ts`. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the settings persist explicit grant, denial, and withdrawal through `@baukit/preferences-core` without sending data to a provider. `src/analytics.ts` keeps the pseudonymous analytics IDs in AsyncStorage through `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`, which does not load the PostHog SDK. Consent stays in the preference store, so it is not in that key list.
+The app lists the backend template's `/items` resource through `@baukit/api-runtime`. `src/record-store.ts` creates the `RecordStore` that `src/app-preferences.ts` uses for language, appearance, and analytics consent, on the shared `@baukit/data-contracts-expo-sqlite` adapter.{% if context.pwa and not context.web %} The web build takes `src/record-store.web.ts` instead, which stores the record in IndexedDB through `@baukit/data-contracts-dexie`. A native store of your own needs such a `.web.ts` file too, because Expo SecureStore does nothing in a browser and Expo SQLite refuses long file names there.{% endif %} If a sync writes that record, pass the `refreshRevision` of its status to `AppShell` as `syncRevision`, and synced values show without a restart. A product adds its own stores there. `@baukit/ui-tokens` supplies the cross-platform token source used by `src/theme.ts`. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the settings persist explicit grant, denial, and withdrawal through `@baukit/preferences-core` without sending data to a provider. `src/analytics.ts` keeps the pseudonymous analytics IDs in AsyncStorage through `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`, which does not load the PostHog SDK. Consent stays in the preference store, so it is not in that key list.
 
 `src/localization/i18n.ts` composes `@baukit/localization-core`, i18next, react-i18next, and Expo Localization. It normalizes the identity-scoped preference from `src/app-preferences.ts`, checks the full ordered device-locale list, and registers every bundled catalog through literal imports. The app waits for preference hydration and localization before rendering product UI.
 
@@ -40,21 +40,23 @@ app/
     _layout.tsx        tab navigator
     index.tsx          today's items screen
     settings.tsx       app settings
+  +not-found.tsx       page for an unknown address, leads to the start page
 src/
   app-shell.tsx        shared startup and analytics consent state
-  app-preferences.ts  typed preferences over the SQLite record store
+  app-preference-state.ts  reads, saves and applies the preferences of the current person
+  app-preferences.ts  typed preferences over the record store
   domain/             pure product rules, such as the item name limit without sign-in
 ```
 
 `src/domain/` holds rules that need no UI, platform, storage or network. The `mobileApp` lint config rejects imports of React, React Native, Expo, Dexie, `@baukit/api-runtime` and HTTP clients there, type-only imports included, and the globals `fetch`, `window`, `document`, `localStorage` and `sessionStorage`. Screens and adapters call into the domain with plain data.
 
-To add a screen, create its route file under `app/`. Add primary destinations to `(tabs)/_layout.tsx`; add detail and modal screens to the root `Stack` in `app/_layout.tsx`. For the Back button of any screen that can open from a deep link, call `useGoBack(parent)` from `@baukit/navigation/expo-router` with that screen's semantic parent. It goes back when there is history and replaces the direct load otherwise. A button whose label names its destination, such as "Back to items", calls `useGoUp(destination)` instead, which always arrives there: it pops to the destination when it is below in the stack and replaces the current screen otherwise.
+To add a screen, create its route file under `app/`. Add primary destinations to `(tabs)/_layout.tsx`; add detail and modal screens to the root `Stack` in `app/_layout.tsx`. A page with a record in its path, such as `items/[id].tsx`, starts anew for another record, because every navigator of the template has `screenLayout={pageOfOneRecord}`. Set it on each `Stack` that you add. For the Back button of any screen that can open from a deep link, call `useGoBack(parent)` from `@baukit/navigation/expo-router` with that screen's semantic parent. It goes back when there is history and replaces the direct load otherwise. A button whose label names its destination, such as "Back to items", calls `useGoUp(destination)` instead, which always arrives there: it pops to the destination when it is below in the stack and replaces the current screen otherwise.
 
 ## Settings
 
 `src/settings/settings-screen.tsx` lists the groups of the settings. Their order and names follow `@baukit/preferences-core/settings`, and `src/settings/settings-screen.test.tsx` fails when a shared group is missing, renamed or out of order. Put groups of your own between notifications and connections. Set a line of `APP` in that test to `true` when the app gets notifications, connections or sync, and it asks for the group.
 
-`ACCENT_PRESETS` in `src/settings/accent-presets.ts` lists the colors a person can pick, the product's own first. `src/settings/device-appearance.ts` keeps the last used mode and colors on the device, without account data, so the first paint and the sign-in screen match the app. The `EXPO_PUBLIC_*_URL` variables in `.env.example` set the legal pages. The settings hide a page without an address.
+`ACCENT_PRESETS` in `src/settings/accent-presets.ts` lists the colors a person can pick, the product's own first. `src/settings/device-appearance.ts` keeps the last used mode and colors on the device, without account data, so the first paint and the sign-in screen match the app. `AppThemeProvider` in `src/theme.ts` passes the mode to `Appearance.setColorScheme`, so native dialogs have the look of the app too. It gives the buttons of the Android navigation bar that look with `expo-navigation-bar`, because React Native sets them only when the activity starts. While the app has a look of its own, `useColorScheme()` returns that look and not the one of the device. The `EXPO_PUBLIC_*_URL` variables in `.env.example` set the legal pages. The settings hide a page without an address.
 
 ## Accessibility reference
 
@@ -141,13 +143,13 @@ corepack pnpm run csp
 
 The worker build copies `@baukit/pwa-web/worker` into `dist/baukit-pwa-worker.js` after export.
 The check compares the deployed copy with the package artifact. Deploy `dist/` and configure
-the host to serve `index.html` for app routes. Expo SQLite on web needs the hosting headers
-`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`.
+the host to serve `index.html` for app routes. The web build stores its data in IndexedDB and
+localStorage, so it needs no `Cross-Origin-Opener-Policy` or `Cross-Origin-Embedder-Policy` header.
 
 Add a product-owned manifest, icons, `sw.js` and registration code under `public/` before
 exporting. The worker loads the Baukit helpers with `importScripts('/baukit-pwa-worker.js')`.
 Products own the cache policy and offline behavior. `baukit doctor` checks the worker wiring,
-and the strict runner exports the site before building and checking the worker. Register `globalThis.BaukitPwa.createFetchListener({...})` as the worker's `fetch` listener. It answers GET requests and leaves every other method to the browser, so a CSP report keeps its content type. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
+and the strict runner exports the site before building and checking the worker. If you commit the worker, the runner and the workflow fail when `build:sw` changes it. Register `globalThis.BaukitPwa.createFetchListener({...})` as the worker's `fetch` listener. It answers navigations, static files and the paths in `storedPaths`, and leaves every other request to the browser, so a CSP report keeps its content type. It stores no page under its own address, because the address can hold a sign-in or invitation code. Set `navigationFallback` and `navigationTimeoutFallback` to the start page, which then opens without network and on a slow one, and store that page in the `install` handler. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
 
 After `expo export --platform web`, `pnpm csp` writes `dist/csp.txt` with `@baukit/csp` with a hash for every inline script and fails on one it cannot match. `style-src` keeps `'unsafe-inline'` because react-native-web injects `<style>` elements at runtime; scripts never get it. Whatever serves the export sends that policy as its `Content-Security-Policy` header. The Helm chart's `web` component serves only the baukit web image built from `web/Dockerfile` and takes no outside policy, so serving an Expo web export in the cluster is not supported until a mobile PWA image exists.
 {% else %}The generated manifest keeps `capabilities.pwa = false`. A product without a web app can serve a PWA

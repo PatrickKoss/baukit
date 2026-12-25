@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createApiFetch, unverifiedTokenAccount } from './index.js';
+import {
+  createApiFetch,
+  unverifiedSignInSessionFromJwt,
+  unverifiedTokenAccount,
+  withoutTokenCredential,
+} from './index.js';
 
 const SIGNATURE = 'abcdefghijklmnopqrstuvwxyz';
 const CLAIMS = { iss: 'https://issuer.example.test', sub: 'account-a', iat: 100 };
@@ -12,7 +17,8 @@ const ACCOUNT = {
 };
 
 function jwt(claims: object, signature = SIGNATURE): string {
-  return `header.${btoa(JSON.stringify(claims)).replace(/=+$/u, '')}.${signature}`;
+  const bytes = new TextEncoder().encode(JSON.stringify(claims));
+  return `header.${btoa(String.fromCharCode(...bytes)).replace(/=+$/u, '')}.${signature}`;
 }
 
 describe('unverifiedTokenAccount', () => {
@@ -47,6 +53,7 @@ describe('the refused account in the 401 hooks', () => {
       environment: 'test',
       tokenProvider: () => Promise.resolve(token),
       onProfileErased,
+      sessionSubject: () => 'profile-a',
       fetch: () =>
         Promise.resolve(
           Response.json(
@@ -77,5 +84,34 @@ describe('the refused account in the 401 hooks', () => {
 
     expect(hook).toHaveBeenCalledOnce();
     expect(hook.mock.calls[0]?.[0]).not.toHaveProperty('refusedAccount');
+  });
+});
+
+describe('withoutTokenCredential', () => {
+  const token = jwt({
+    ...CLAIMS,
+    exp: 160,
+    sid: `sess_${SIGNATURE}`,
+    o: { id: 'org_1', slg: 'm\u00fcnchen' },
+    email: 'person@example.test',
+  });
+
+  it('names the same account and organization', () => {
+    const saved = withoutTokenCredential(token) ?? '';
+    expect(unverifiedTokenAccount(saved)).toEqual({ ...ACCOUNT, sessionId: ACCOUNT.tokenId });
+    const session = unverifiedSignInSessionFromJwt(saved);
+    expect(session?.organization).toMatchObject({ id: 'org_1', slug: 'm\u00fcnchen' });
+    expect(session).toEqual(unverifiedSignInSessionFromJwt(token));
+  });
+
+  it('keeps neither the signature nor other claims', () => {
+    const [header, payload, signature] = (withoutTokenCredential(token) ?? '').split('.');
+    expect(atob(header ?? '')).toBe('{"alg":"none"}');
+    expect(atob(payload ?? '')).not.toContain('person@example.test');
+    expect(signature).toBe(ACCOUNT.tokenId);
+  });
+
+  it('knows nothing about an opaque token', () => {
+    expect(withoutTokenCredential('opaque')).toBeUndefined();
   });
 });

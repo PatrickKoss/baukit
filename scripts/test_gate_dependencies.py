@@ -1,12 +1,14 @@
 """Every file a Rust build reads is a cache input of each step that builds it.
 
 The gate cache trusts [quality.affected] in scripts/ci-gate.toml. This test finds build inputs
-mechanically (include_str!/include_bytes!/include_dir! targets and Cargo path dependencies),
+mechanically (include_str!/include_bytes!/include_dir! targets, the directories that cli/build.rs
+embeds, and Cargo path dependencies),
 maps each package to the steps that run its manifest, and fails when an input would not
 invalidate one of those steps.
 """
 
 import re
+import tempfile
 import tomllib
 import unittest
 from collections.abc import Iterable
@@ -15,7 +17,20 @@ from pathlib import Path, PurePosixPath
 from process_runner import run_process
 from test_gate_template import REPOSITORY, load_module
 
-INCLUDE = re.compile(r"include_(?:str|bytes|dir)!\s*\(\s*\"([^\"]+)\"")
+# The other alternatives consume comments and literals, so an include inside one is no match.
+RUST_TOKEN = re.compile(
+    r"""
+    include_(?:str|bytes|dir)!\s*\(\s*"(?P<include>[^"]+)"
+    | //[^\n]*
+    | /\*.*?\*/
+    | (?<!\w)[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)
+    | "(?:\\.|[^"\\])*"
+    | '(?:\\(?:u\{[^}]*\}|x[0-9a-fA-F]{2}|.)|[^'\\])'
+    """,
+    re.S | re.X,
+)
+EMBEDDED_TABLE = re.compile(r"^const EMBEDDED_DIRS\b.*?^\];", re.M | re.S)
+EMBEDDED_ENTRY = re.compile(r'\(\s*"\w+",\s*"([^"]+)",?\s*\)')
 MANIFEST_FLAG = re.compile(r"--manifest-path\s+(\S*Cargo\.toml)")
 STEP_FUNCTION = re.compile(r"^step_(\w+)\(\)\s*\{\n(.*?)^\}", re.M | re.S)
 ONE_LINE_STEP = re.compile(r"^step_(\w+)\(\)\s*\{(.*)\}\s*$", re.M)
@@ -58,13 +73,29 @@ LIBRARY_ONLY_STEPS = {
     "examples-test",  # Builds examples/minimal-api against the libraries only.
 }
 
+# Steps that run only CLI commands which read none of the files the CLI embeds.
+CLI_WITHOUT_EMBEDS_STEPS = {"model-traces"}
+
 TRACE_TESTS = re.compile(r'^trace_tests="([^"]*)"', re.MULTILINE)
+TYPESCRIPT_TRACE_CALL = re.compile(
+    r"BAUKIT_TRACE_DIR=\$traces corepack pnpm\b.*?--filter @baukit/(\S+) exec((?:.*\\\n)*.*)"
+)
 
 
 def trace_test_pairs(script: str) -> list[tuple[str, str]]:
     listed = TRACE_TESTS.search(script)
     pairs = (pair.partition(":") for pair in (listed.group(1).split() if listed else []))
     return [(crate, target) for crate, _, target in pairs]
+
+
+def typescript_trace_tests(script: str) -> set[str]:
+    """The Vitest files that model-traces runs with BAUKIT_TRACE_DIR set."""
+    calls = TYPESCRIPT_TRACE_CALL.findall(step_bodies(script)["model-traces"])
+    return {
+        f"typescript/packages/{package}/{path}"
+        for package, arguments in calls
+        for path in re.findall(r"src/\S+", arguments)
+    }
 
 
 def trace_test_packages(script: str) -> set[str]:
@@ -84,21 +115,22 @@ def trace_filter_matches(crate: Path, target: str) -> bool:
     parts = [part for part in selected.split("::") if part]
     if not parts:
         return False
-    sources = list((crate / "src").rglob("*.rs")) if name == "lib" else [crate / f"tests/{name}.rs"]
+    modules = crate / "tests"
+    if name == "lib":
+        sources = list((crate / "src").rglob("*.rs"))
+    elif (modules / name / "main.rs").is_file():
+        modules = modules / name
+        sources = [modules / "main.rs"]
+    else:
+        sources = [modules / f"{name}.rs"]
     for index, part in enumerate(parts):
         declared = re.compile(rf"\b(?:fn|mod) {re.escape(part)}\b")
         if not any(source.is_file() and declared.search(source.read_text()) for source in sources):
             return False
         if index + 1 < len(parts) and name != "lib":
-            sources = [crate / f"tests/{part}.rs", crate / f"tests/{part}/mod.rs"]
+            sources = [modules / f"{part}.rs", modules / part / "mod.rs"]
     return True
 
-
-# Inputs that are not tracked repository files, with the reason they need no map entry.
-UNTRACKED_INCLUDES = {
-    # A string inside a generated test crate that the test writes to a temp dir.
-    ("cli/tests/dockerfile.rs", "/generated/output.txt"),
-}
 
 # Inputs read outside the include macros.
 EXTRA_INPUTS = {
@@ -114,7 +146,7 @@ def tracked() -> list[str]:
 
 
 def built_in_place(path: str) -> bool:
-    # templates/ are rendered into products first; the CLI include_dir!s them whole.
+    # templates/ are rendered into products first; the CLI embeds them whole.
     return not path.startswith("templates/")
 
 
@@ -220,17 +252,28 @@ def manifest_builders(script: str) -> dict[str, set[str]]:
     return builders
 
 
+def included_paths(source: str) -> list[str]:
+    """The literals that the include macros of a Rust file name, without those in its strings."""
+    return [token["include"] for token in RUST_TOKEN.finditer(source) if token["include"]]
+
+
 def include_targets(packages: Packages, source: str) -> Iterable[str]:
     text = (REPOSITORY / source).read_text()
     package = packages.owner(source)
-    for literal in INCLUDE.findall(text):
-        if (source, literal) in UNTRACKED_INCLUDES or "{" in literal:
+    for literal in included_paths(text):
+        if "{" in literal:
             continue
         if literal.startswith("$CARGO_MANIFEST_DIR/"):
             target = PurePosixPath(package) / literal.removeprefix("$CARGO_MANIFEST_DIR/")
         else:
             target = PurePosixPath(source).parent / literal
         yield normalize(target)
+
+
+def embedded_directories(build_script: str) -> list[str]:
+    """The directories that a build script embeds through its EMBEDDED_DIRS table."""
+    table = EMBEDDED_TABLE.search(build_script)
+    return EMBEDDED_ENTRY.findall(table[0]) if table else []
 
 
 def generator_source(generator: dict) -> str:
@@ -243,6 +286,61 @@ def generator_source(generator: dict) -> str:
     if command[0] == "python3":
         return command[1]
     raise AssertionError(f"unknown vector generator command {command}")
+
+
+class IncludedPathsTests(unittest.TestCase):
+    def test_every_include_macro_counts(self):
+        source = """
+        const A: &str = include_str!("a.sql");
+        const B: &[u8] = include_bytes!(
+            "b.bin"
+        );
+        static C: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/c");
+        fn quote<'a>(text: &'a str) -> bool { text.contains('"') || text.contains('\\'') }
+        const D: &str = include_str!("d.sql"); // it's "half open
+        const E: (&str, &str) = ("\\"", include_str!("e.sql"));
+        """
+        self.assertEqual(
+            included_paths(source), ["a.sql", "b.bin", "$CARGO_MANIFEST_DIR/c", "d.sql", "e.sql"]
+        )
+
+    def test_an_include_inside_a_literal_or_comment_does_not_count(self):
+        source = """
+        const RAW: &str = r#"fn f() { query(include_str!("raw.sql")) }"#;
+        const DEEP: &[u8] = br##"r#"x"# include_str!("deep.sql")"##;
+        const PLAIN: &str = "include_str!(\\"plain.sql\\")";
+        // include_str!("line.sql")
+        /* include_str!("block.sql") */
+        const REAL: &str = include_str!("real.sql");
+        """
+        self.assertEqual(included_paths(source), ["real.sql"])
+
+
+class TraceFilterTests(unittest.TestCase):
+    def test_a_filter_matches_modules_of_a_test_file_and_of_a_test_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crate = Path(directory)
+            sources = {
+                "tests/single.rs": "mod trace;",
+                "tests/trace.rs": "fn single_case() {}",
+                "tests/folder/main.rs": "mod trace;",
+                "tests/folder/trace.rs": "fn folder_case() {}",
+            }
+            for path, source in sources.items():
+                (crate / path).parent.mkdir(parents=True, exist_ok=True)
+                (crate / path).write_text(source)
+            for target, matches in (
+                ("single/trace", True),
+                ("single/trace::single_case", True),
+                ("single/trace::folder_case", False),
+                ("folder/trace", True),
+                ("folder/trace::folder_case", True),
+                ("folder/trace::single_case", False),
+                ("folder/renamed", False),
+                ("missing/trace", False),
+            ):
+                with self.subTest(target=target):
+                    self.assertEqual(trace_filter_matches(crate, target), matches)
 
 
 class BuildInputTests(unittest.TestCase):
@@ -340,10 +438,22 @@ class BuildInputTests(unittest.TestCase):
             for target in include_targets(self.packages, source):
                 for path in self.packages.files_of(target) or [target]:
                     inputs[path] = inputs.get(path, True) and is_test_only(package, source)
+        build_script = REPOSITORY / package / "build.rs"
+        if build_script.is_file():
+            for directory in embedded_directories(build_script.read_text()):
+                inputs.update({path: False for path in self.packages.files_of(directory)})
         for pattern in EXTRA_INPUTS.get(package, []):
             regex = self.glob(pattern)
             inputs.update({path: False for path in self.packages.files if regex.fullmatch(path)})
         return inputs
+
+    def test_embedded_directories_hold_tracked_files(self):
+        directories = embedded_directories((REPOSITORY / "cli/build.rs").read_text())
+        self.assertIn("templates/common", directories)
+        self.assertIn("deploy/platform/lint/ci-policies/bundle", directories)
+        for directory in directories:
+            with self.subTest(directory=directory):
+                self.assertTrue(self.packages.files_of(directory))
 
     def test_include_targets_exist(self):
         sources = (path for path in self.packages.files if path.endswith(".rs"))
@@ -363,6 +473,19 @@ class BuildInputTests(unittest.TestCase):
                     trace_filter_matches(directory, target), "the filter names no test or module"
                 )
 
+    def test_every_typescript_test_that_writes_traces_runs_in_model_traces(self):
+        script = (REPOSITORY / "scripts/ci-gate.sh").read_text()
+        writers = {
+            path
+            for path in self.packages.files
+            if path.startswith("typescript/packages/")
+            and path.endswith(".test.ts")
+            and not path.startswith("typescript/packages/trace-validation/")
+            and "traceSinkFromEnv(" in (REPOSITORY / path).read_text()
+        }
+        self.assertTrue(writers)
+        self.assertEqual(typescript_trace_tests(script), writers)
+
     def test_every_build_input_invalidates_its_builders(self):
         gaps = []
         for package, steps in sorted(self.package_builders().items()):
@@ -370,6 +493,8 @@ class BuildInputTests(unittest.TestCase):
                 continue
             for path, tests_only in sorted(self.package_inputs(package).items()):
                 needed = self.own_builders(package) if tests_only else steps
+                if package == "cli" and not path.startswith("cli/"):
+                    needed = needed - CLI_WITHOUT_EMBEDS_STEPS
                 missing = needed - self.steps_seeing(path)
                 if missing:
                     gaps.append(f"{path} (read by {package}) misses {sorted(missing)}")

@@ -344,10 +344,7 @@ async fn api_token_grants_filter_tools_and_policies_can_only_narrow() -> Result<
 #[tokio::test]
 async fn api_tokens_are_rechecked_for_revocation_and_expiry_on_every_request()
 -> Result<(), Box<dyn Error>> {
-    use baukit_auth::{
-        ApiTokenRecord, ApiTokenService, ApiTokenStore, ApiTokenVerifier, NewApiToken,
-        hash_api_token,
-    };
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier, NewApiToken};
 
     let issuer = MockOidcServer::start().await?;
     let config = config(&issuer);
@@ -382,18 +379,7 @@ async fn api_tokens_are_rechecked_for_revocation_and_expiry_on_every_request()
                 .revoke(issued.token.owner_id, issued.token.id)
                 .await?;
         } else {
-            store
-                .create(ApiTokenRecord {
-                    id: issued.token.id,
-                    owner_id: issued.token.owner_id,
-                    name: issued.token.name.clone(),
-                    secret_hash: hash_api_token(&issued.secret),
-                    display_prefix: issued.token.display_prefix.clone(),
-                    grants: issued.token.grants.clone(),
-                    created_at: issued.token.created_at,
-                    expires_at: Some(jiff::Timestamp::now()),
-                })
-                .await?;
+            store.expire_at(issued.token.id, jiff::Timestamp::now());
         }
         for request in [list(), call()] {
             let (status, headers, body) = send(&app, Some(&issued.secret), request).await?;
@@ -936,6 +922,7 @@ mod ids;
 mod initial_scopes;
 mod metadata;
 mod policy;
+mod tool_labels;
 mod user_quota;
 
 #[cfg(feature = "suite")]

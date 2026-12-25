@@ -17,10 +17,11 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
+from database_roles import is_migration_login
 
 DEFAULT_POOL = 10
 DEFAULT_WORKER_CONCURRENCY = 4
@@ -29,6 +30,7 @@ MIGRATION = 1
 MAINTENANCE = 1
 POOL = "__DATABASE__MAX_CONNECTIONS"
 METHOD = "__DATABASE__CREDENTIALS__METHOD"
+LOGIN_FILE = "__DATABASE__CREDENTIALS__USERNAME"
 CONCURRENCY = "__WORKER__CONCURRENCY"
 CERTIFICATE = "client_certificate"
 POOLER_PEER = "cnpg.io/poolerName"
@@ -46,6 +48,7 @@ class Process:
     surge: int
     direct: int
     certificate: bool
+    migration_login: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,8 @@ class Limits:
     database: int
     password_logins: dict[str, int]
     certificate_logins: dict[str, int]
+    migration_password_logins: dict[str, int]
+    migration_certificate_logins: dict[str, int]
     pooled: int
 
 
@@ -74,6 +79,7 @@ class Demand:
     migration: int
     maintenance: int
     certificate: int
+    migration_login: bool
 
     @property
     def total(self) -> int:
@@ -81,7 +87,7 @@ class Demand:
 
     @property
     def password(self) -> int:
-        return self.total - self.certificate
+        return self.total - self.certificate - (self.migration if self.migration_login else 0)
 
 
 def of_kind(docs: list[dict], kind: str) -> list[dict]:
@@ -147,10 +153,29 @@ def direct_process(docs: list[dict], deployment: dict, direct: int) -> Process:
     return Process(replicas, extra, direct, setting(deployment, METHOD) == CERTIFICATE)
 
 
+def login_secret(workload: dict) -> str | None:
+    """The Secret behind the login files; None when the URL carries the login."""
+    for volume in workload["spec"]["template"]["spec"].get("volumes", []):
+        for source in volume.get("projected", {}).get("sources", []):
+            secret = source.get("secret", {})
+            if any(item["path"].endswith(LOGIN_FILE) for item in secret.get("items", [])):
+                return secret["name"]
+    return None
+
+
 def direct_job(docs: list[dict], process: str, job: dict | None, direct: int) -> Process | None:
     if job is None or uses_pooler(docs, process):
         return None
     return Process(1, 0, direct, setting(job, METHOD) == CERTIFICATE)
+
+
+def migration_job(docs: list[dict], others: list[dict | None]) -> Process | None:
+    job = for_process(docs, "Job", "migrate")
+    process = direct_job(docs, "migrate", job, MIGRATION)
+    if job is None or process is None:
+        return None
+    shared = login_secret(job) in {login_secret(other) for other in others if other}
+    return replace(process, migration_login=not shared)
 
 
 def release(docs: list[dict], api_listens: bool) -> Release:
@@ -171,7 +196,7 @@ def release(docs: list[dict], api_listens: bool) -> Release:
     return Release(
         api=direct_process(docs, api, LISTENER if api_listens else 0),
         worker=worker_process,
-        migration=direct_job(docs, "migrate", for_process(docs, "Job", "migrate"), MIGRATION),
+        migration=migration_job(docs, [api, worker]),
         maintenance=direct_job(
             docs, "maintenance", cron_job and cron_job["spec"]["jobTemplate"], MAINTENANCE
         ),
@@ -201,7 +226,11 @@ def demand(old: Release, new: Release, pooled: int) -> Demand:
         )
     migration = new.migration
     maintenance = new.maintenance or old.maintenance
-    certificate += sum(job.direct for job in (migration, maintenance) if job and job.certificate)
+    certificate += sum(
+        job.direct
+        for job in (migration, maintenance)
+        if job and job.certificate and not job.migration_login
+    )
     return Demand(
         pooled=pooled,
         api=sums[0],
@@ -209,6 +238,7 @@ def demand(old: Release, new: Release, pooled: int) -> Demand:
         migration=migration.direct if migration else 0,
         maintenance=maintenance.direct if maintenance else 0,
         certificate=certificate,
+        migration_login=migration is not None and migration.migration_login,
     )
 
 
@@ -217,18 +247,49 @@ def limits(database_docs: list[dict], pooler_docs: list[dict]) -> Limits:
     if len(databases) != 1:
         raise BudgetError(f"expected one Database, found {len(databases)}")
     [pooler] = of_kind(pooler_docs, "Pooler")
-    logins = [r["spec"] for r in of_kind(database_docs, "DatabaseRole") if r["spec"].get("login")]
+    logins = [r for r in of_kind(database_docs, "DatabaseRole") if r["spec"].get("login")]
     instances = int(pooler["spec"].get("instances", 1))
+
+    def admitted(certificate: bool, migration: bool) -> dict[str, int]:
+        return {
+            r["spec"]["name"]: int(r["spec"]["connectionLimit"])
+            for r in logins
+            if bool(r["spec"].get("disablePassword")) == certificate
+            and is_migration_login(r) == migration
+        }
+
     return Limits(
         database=int(databases[0]["spec"]["connectionLimit"]),
-        password_logins={
-            r["name"]: int(r["connectionLimit"]) for r in logins if not r.get("disablePassword")
-        },
-        certificate_logins={
-            r["name"]: int(r["connectionLimit"]) for r in logins if r.get("disablePassword")
-        },
+        password_logins=admitted(certificate=False, migration=False),
+        certificate_logins=admitted(certificate=True, migration=False),
+        migration_password_logins=admitted(certificate=False, migration=True),
+        migration_certificate_logins=admitted(certificate=True, migration=True),
         pooled=instances * int(pooler["spec"]["pgbouncer"]["parameters"]["max_db_connections"]),
     )
+
+
+def over(logins: dict[str, int], need: int) -> list[str]:
+    return [
+        f"login {name} admits {admitted} connections, {need} can use it"
+        for name, admitted in logins.items()
+        if need > admitted
+    ]
+
+
+def migration_findings(job: Process | None, limit: Limits) -> list[str]:
+    if job is None:
+        return []
+    own = limit.migration_password_logins, limit.migration_certificate_logins
+    if not job.migration_login:
+        if any(own):
+            return [
+                "the migration Job logs in like the other processes, which cannot change tables"
+            ]
+        return []
+    logins = own[job.certificate]
+    if not logins:
+        return ["the migration Job has a login of its own, but the database has no such login"]
+    return over(logins, job.direct)
 
 
 def findings(old: Release, new: Release, limit: Limits) -> list[str]:
@@ -241,16 +302,11 @@ def findings(old: Release, new: Release, limit: Limits) -> list[str]:
             f" listeners, {need.migration} from the migration Job, {need.maintenance} from the"
             " maintenance job"
         )
-    for name, admitted in limit.password_logins.items():
-        if need.password > admitted:
-            found.append(f"login {name} admits {admitted} connections, {need.password} can use it")
+    found += over(limit.password_logins, need.password)
     if need.certificate and not limit.certificate_logins:
         found.append("a process uses a client certificate, but the database has no such login")
-    for name, admitted in limit.certificate_logins.items():
-        if need.certificate > admitted:
-            found.append(
-                f"login {name} admits {admitted} connections, {need.certificate} can use it"
-            )
+    found += over(limit.certificate_logins, need.certificate)
+    found += migration_findings(new.migration, limit)
     if new.worker is not None and new.worker_concurrency >= new.worker_pool:
         found.append(
             f"worker.concurrency {new.worker_concurrency} leaves the runner no connection of a"

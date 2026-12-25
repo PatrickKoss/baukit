@@ -37,7 +37,7 @@ fn rendered(manifest: &Manifest, path: &str) -> Result<String> {
 fn renders_the_contract_image_without_extra_inputs() -> Result<()> {
     let manifest = manifest(true, "")?;
     let dockerfile = rendered(&manifest, WEB_DOCKERFILE)?;
-    assert!(dockerfile.contains("ARG NODE_IMAGE=node:26.14.0-alpine@sha256:"));
+    assert!(dockerfile.contains("ARG NODE_IMAGE=node:26.15.1-alpine@sha256:"));
     assert!(dockerfile.contains("ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.11-alpine@sha256:"));
     assert!(dockerfile.contains("RUN npm install --global corepack@0.37.0\n"));
     assert!(dockerfile.contains(

@@ -89,11 +89,8 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust cargo:kani-verifier
-      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - env:
           BAUKIT_PROOF_MUTANTS_SHARD: ${{ matrix.shard }}
           BAUKIT_PROOF_MUTANTS_USE_WORKSPACE_TARGET: "1"
@@ -330,6 +327,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read # checkout
+      actions: read # downloads the results of earlier nights
     strategy:
       fail-fast: false
       matrix:
@@ -359,20 +357,27 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-
       - run: corepack pnpm --dir typescript install --frozen-lockfile
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: typescript/packages/*/reports/stryker-incremental.json
-          key: stryker-incremental-main-shard-${{ matrix.shard }}-${{ github.run_id }}
-          restore-keys: stryker-incremental-main-shard-${{ matrix.shard }}-
+      - name: Restore the results of earlier nights
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHARD: ${{ matrix.shard }}/4
+        run: python3 scripts/mutants.py ts-restore --shard "$SHARD"
       - env:
           BAUKIT_TS_MUTANTS_SHARD: ${{ matrix.shard }}/4
           BAUKIT_TS_MUTANTS_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_mutants == true) && '1' || '0' }}
         run: scripts/ci-gate.sh --step ts-mutants-full
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Keep the results for the next night
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && github.ref == 'refs/heads/main' && hashFiles('typescript/packages/*/reports/stryker-incremental.json') != ''
         with:
-          path: typescript/packages/*/reports/stryker-incremental.json
-          key: stryker-incremental-main-shard-${{ matrix.shard }}-${{ github.run_id }}
+          name: stryker-incremental-${{ matrix.shard }}
+          path: |
+            typescript/packages/*/reports/stryker-incremental.json
+            .ci-gate/mutants/timing.json
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 30
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && matrix.shard == 1 && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
         with:
@@ -468,11 +473,8 @@ jobs:
           install_args: node aqua:ast-grep/ast-grep aqua:astral-sh/ruff
       - name: Install Corepack
         run: sh templates/common/scripts/install-corepack.sh
-      # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
+      - name: Install the pinned Java
+        run: bash scripts/ci-java.sh
       - run: scripts/ci-gate.sh --step skill-tasks
   ui-explore:
     name: Random clicks through the generated web apps

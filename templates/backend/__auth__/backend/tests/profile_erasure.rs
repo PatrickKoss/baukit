@@ -10,9 +10,9 @@ use baukit_data_subject::consent::{
     PolicyVersion, PostgresConsentStore, Purpose,
 };
 use baukit_erasure::{
-    ErasureAudit, ErasureError, ErasureOutcome, ErasureService, ErasureState, ErasureStore,
-    IDENTITY_DELETE_JOB_TYPE, IdentityDeletionError, IdentityDeletionHandler, IdentityRetention,
-    MemoryErasureStore, MemoryUnitOfWork, PostgresErasureStore, ProductErasure,
+    ErasureAudit, ErasureError, ErasureOutcome, ErasurePreflight, ErasureService, ErasureState,
+    ErasureStore, IDENTITY_DELETE_JOB_TYPE, IdentityDeletionError, IdentityDeletionHandler,
+    IdentityRetention, MemoryErasureStore, MemoryUnitOfWork, PostgresErasureStore, ProductErasure,
     test_support::started_memory_store,
 };
 use baukit_jobs::{
@@ -163,8 +163,10 @@ where
         .await?;
     assert_eq!(replay, erased);
     assert_eq!(deleter.calls(), [ERASED]);
-    let conflict = service.erase(KEPT, None, ERASE_KEY, &world.product).await;
-    assert!(matches!(conflict, Err(ErasureError::Conflict)));
+    assert_eq!(
+        service.preflight(KEPT, None, ERASE_KEY).await?,
+        ErasurePreflight::Proceed
+    );
     assert_eq!(world.rows(KEPT).await?, SEEDED);
 
     let failing = FailsAfterDeleting(world.product.clone());

@@ -132,7 +132,7 @@ jobs:
           CARGO_TARGET_DIR: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
         run: |
           docs_rule=$(python3 -c 'import tomllib; print("docs" if tomllib.load(open("baukit.toml", "rb")).get("quality", {}).get("docs_policy") == "enforce" else "")')
-          cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size portable-paths suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks architecture test-programs ${docs_rule:+"$docs_rule"} --root .
+          cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size portable-paths suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs protocols overflow login-theme data-inventory maintenance compliance runbooks architecture test-programs ${docs_rule:+"$docs_rule"} --root .
       - name: Check the TLA+ models and their golden traces
         env:
           CARGO_TARGET_DIR: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
@@ -187,7 +187,7 @@ jobs:
           restore-keys: mutants-timing-main-
 {% endif %}{% if context.backend or context.web or context.mobile %}      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh scripts/install-corepack.sh
 {% endif %}{% if context.web %}      - name: Find pnpm store
@@ -338,7 +338,7 @@ jobs:
           shared-key: backend-workspace
 {% if context.web or context.mobile %}      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh scripts/install-corepack.sh
 {% endif %}      # Regenerate in place and diff, so a failure prints the specification
@@ -403,7 +403,7 @@ jobs:
           key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile
@@ -430,7 +430,7 @@ jobs:
           key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile
@@ -473,7 +473,7 @@ jobs:
           key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh ../scripts/install-corepack.sh
       - name: Find pnpm store
@@ -534,7 +534,7 @@ jobs:
           key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile
@@ -550,7 +550,7 @@ jobs:
           # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
           EXPO_OFFLINE=1 corepack pnpm exec expo install --check
           corepack pnpm exec expo export --platform web --max-workers 4
-          corepack pnpm run build:sw
+          sh scripts/build-tracked-worker.sh corepack pnpm run build:sw
           corepack pnpm run build:sw:check
 {% endif %}
   mobile-coverage:
@@ -570,7 +570,7 @@ jobs:
           key: {% raw %}${{ secrets.PRODUCT_SETUP_KEY }}{% endraw %}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26.10.0
+          node-version: 26.15.1
       - name: Install Corepack
         run: sh ../scripts/install-corepack.sh
       - run: corepack pnpm install --frozen-lockfile

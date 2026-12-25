@@ -21,7 +21,6 @@ import type { ApiRuntimeOptions, FetchImplementation, UnauthorizedContext } from
 import { cloneRequest, createRequest, createUuid, isApiRequest } from './request.js';
 import {
   isAbortError,
-  networkError,
   nextRetryDelayMs,
   normalizeRetryOptions,
   retryAfterDelayMs,
@@ -33,7 +32,14 @@ import {
 } from './retry.js';
 import { attemptSignal } from './timeout.js';
 import { refusedAccount } from './token-account.js';
-import { askForRecovery, notifyObserver } from './unauthorized.js';
+import {
+  askForRecovery,
+  notifyObserver,
+  RenewalError,
+  requestToken,
+  unsentError,
+  UnsentError,
+} from './unauthorized.js';
 
 const UNAUTHORIZED_STATUS = 401;
 const SERVICE_UNAVAILABLE_STATUS = 503;
@@ -129,10 +135,10 @@ async function prepareRequest(
     const request = createRequest(input, init, context.baseUrl, context.requestConstructor);
     return await decorateRequest(context, request);
   } catch (cause) {
-    if (cause instanceof NetworkError || isAccountChangedError(cause)) {
+    if (cause instanceof UnsentError || isAccountChangedError(cause)) {
       throw cause;
     }
-    throw networkError(cause, context.requestId, init?.signal ?? null);
+    throw unsentError(cause, context.requestId, init?.signal ?? null);
   }
 }
 
@@ -275,9 +281,12 @@ async function handleUnauthorized(
   const recovery = await askForRecovery(
     options.onUnauthorized,
     unauthorizedContext(context, state, failure, state.replaySource !== undefined),
+    requestId,
+    () => account.hasEnded(state.request.headers.get('authorization'), options.tokenProvider),
   );
   throwIfAborted(state.request.signal, requestId);
   account.requireSame(error);
+  if (recovery instanceof RenewalError) throw recovery;
   if (recovery !== 'retry-once' || state.replaySource === undefined) {
     throw error;
   }
@@ -290,7 +299,10 @@ function withToken(context: FetchContext, token: string): FetchContext {
   return { ...context, options: { ...context.options, tokenProvider } };
 }
 
-/** Reports an erased profile, unless the 401 can be about another profile than the current one. */
+/**
+ * Reports an erased profile. A 401 that can be about another one than the current goes to its own hook,
+ * also after an abort, because the app often cancels the requests of an account that signs out.
+ */
 async function failErased(
   context: FetchContext,
   state: AttemptState,
@@ -301,10 +313,13 @@ async function failErased(
     state.request.headers.get('authorization'),
     options.tokenProvider,
   );
-  throwIfAborted(state.request.signal, context.requestId);
   if (isCurrent) {
-    await runEndingHook(context, state, failure, options.onProfileErased);
+    throwIfAborted(state.request.signal, context.requestId);
+    await runAccountHook(context, state, failure, options.onProfileErased);
+  } else if (account.subject !== undefined || refusedAccount(state.request) !== undefined) {
+    await runAccountHook(context, state, failure, options.onOtherProfileErased);
   }
+  throwIfAborted(state.request.signal, context.requestId);
   throw failure.error;
 }
 
@@ -318,12 +333,12 @@ async function failExhausted(
   context.account.requireSame(failure.error);
   if (match === 'other') throw accountChangedError(failure.error);
   if (match === 'same') {
-    await runEndingHook(context, state, failure, context.options.onUnauthorizedExhausted);
+    await runAccountHook(context, state, failure, context.options.onUnauthorizedExhausted);
   }
   throw failure.error;
 }
 
-async function runEndingHook(
+async function runAccountHook(
   context: FetchContext,
   state: AttemptState,
   failure: UnauthorizedResponse,
@@ -366,19 +381,21 @@ async function replayWithFreshCredentials(
   failure: UnauthorizedResponse,
 ): Promise<void> {
   const { error } = failure;
+  const authorization = state.request.headers.get('authorization');
   state.unauthorizedReplayUsed = true;
   try {
-    const authorization = state.request.headers.get('authorization');
     state.request = await decorateRequest(context, replaySource.clone(), { authorization, error });
   } catch (cause) {
     throwIfAborted(state.request.signal, context.requestId);
-    if (cause instanceof NetworkError || isAccountChangedError(cause)) {
-      throw cause;
+    if (cause === error) return failExhausted(context, state, failure);
+    if (isAccountChangedError(cause)) throw cause;
+    if (!(cause instanceof RenewalError)) {
+      throw unsentError(cause, context.requestId, state.request.signal);
     }
-    if (cause === error) {
-      return failExhausted(context, state, failure);
-    }
-    throw error;
+    const hasEnded = await context.account.hasEnded(authorization, context.options.tokenProvider);
+    throwIfAborted(state.request.signal, context.requestId);
+    context.account.requireSame(error);
+    throw hasEnded ? error : cause;
   }
   state.replaySource = cloneRequest(state.request);
   if (state.replaySource === undefined) {
@@ -397,6 +414,7 @@ async function handleFailure(
     cause instanceof ApiError ||
     cause instanceof HttpError ||
     cause instanceof ApiUnavailableError ||
+    cause instanceof UnsentError ||
     isAccountChangedError(cause)
   ) {
     throw cause;
@@ -436,7 +454,7 @@ async function backOff(
 ): Promise<void> {
   const delayMs = nextRetryDelayMs(state.retries, context.retry, retryAfterMs);
   throwIfCoolingDown(context, state, context.now() + delayMs);
-  await retryDelay(delayMs, context.retry, state.request.signal, context.requestId);
+  await retryDelay(delayMs, context.retry.sleep, state.request.signal, context.requestId);
   state.retries += 1;
 }
 
@@ -451,7 +469,7 @@ async function decorateRequest(
   headers.set(REQUEST_ID_HEADER, requestId);
 
   if (options.tokenProvider !== undefined && isApiRequest(request.url, context.baseUrl)) {
-    const token = await options.tokenProvider();
+    const token = await requestToken(options.tokenProvider, request.signal, requestId);
     throwIfAborted(request.signal, requestId);
     if (refused !== undefined) context.account.requireSameForReplay(token, refused);
     headers.delete('authorization');

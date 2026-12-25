@@ -8,6 +8,9 @@ description = "Kani and proptest checks that the Verus twins match the productio
 
 [workspace]
 
+[profile.release]
+overflow-checks = true
+
 [dependencies]
 baukit-ratelimit = { path = "../../crates/baukit-ratelimit" }
 baukit-sync = { path = "../../crates/baukit-sync", features = ["sqlx-postgres"] }

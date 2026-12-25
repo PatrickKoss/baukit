@@ -37,6 +37,21 @@
       "import": "./dist/erasure.js",
       "default": "./dist/erasure.js"
     },
+    "./authorization-failure": {
+      "types": "./dist/authorization-failure.d.ts",
+      "import": "./dist/authorization-failure.js",
+      "default": "./dist/authorization-failure.js"
+    },
+    "./clerk-refusal": {
+      "types": "./dist/clerk-refusal.d.ts",
+      "import": "./dist/clerk-refusal.js",
+      "default": "./dist/clerk-refusal.js"
+    },
+    "./oidc-error": {
+      "types": "./dist/oidc-error.d.ts",
+      "import": "./dist/oidc-error.js",
+      "default": "./dist/oidc-error.js"
+    },
     "./backoff": {
       "types": "./dist/backoff.d.ts",
       "import": "./dist/backoff.js",
@@ -70,6 +85,7 @@
   "devDependencies": {
     "@baukit/trace-validation": "^0.51.4",
     "@types/node": "26.6.4",
+    "abort-controller": "catalog:",
     "fast-check": "catalog:",
     "typescript": "6.0.3",
     "whatwg-fetch": "3.6.20"

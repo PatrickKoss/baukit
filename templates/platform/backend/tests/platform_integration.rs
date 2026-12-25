@@ -1,7 +1,6 @@
 use std::{
     error::Error,
     net::{Ipv4Addr, SocketAddr},
-    path::PathBuf,
     sync::Arc,
 };
 
@@ -19,6 +18,9 @@ use baukit_config::{
 };
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
 {% if context.auth_enabled %}use baukit_erasure::test_support::started_hash_keys;
+{% else %}use baukit_suite::platform::{
+    EntitlementEventHandler, EventContext, PlatformEventDecoder, PlatformEventHandler,
+};
 {% endif %}use baukit_suite::platform::{EntitlementSource, EntitlementSourceError, PostgresEntitlementCache};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
@@ -30,8 +32,17 @@ use {{ context.app_crate }}_bin::RateLimits;
 use {{ context.app_crate }}_bin::platform::PlatformServices;
 use {{ context.app_crate }}_bin::platform::compose;
 {% if not context.auth_enabled %}use {{ context.app_crate }}_bin::rate_limited;
-{% endif %}{% if context.auth_enabled %}
-use crate::support::erasure::{FixtureErasureApi, erasure_api};
+use {{ context.app_crate }}_postgres::ErasedSubjectFilter;
+use {{ context.app_crate }}_postgres::PostgresPlatformErasures;
+use {{ context.app_crate }}_postgres::ProductPlatformHandler;
+use {{ context.app_crate }}_postgres::lock_and_find_erased;
+use {{ context.app_crate }}_services::LoggingPlatformEvents;
+{% endif %}
+{% if context.auth_enabled %}use crate::support::{
+    database,
+    erasure::{FixtureErasureApi, erasure_api},
+};
+{% else %}use crate::support::database;
 {% endif %}
 const SUBJECT: &str = "suite|person-123";
 const PRODUCT: &str = "{{ context.app_crate }}";
@@ -186,14 +197,7 @@ fn request(body: &str, secret: &str) -> Result<Request<Body>, axum::http::Error>
 #[ignore = "requires Docker PostgreSQL"]
 async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Result<(), Box<dyn Error>>
 {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
+    let (_fixture, pool) = database::start().await?;
     let hub = hub().await?;
     let config = settings(&hub.base);
     config.validate()?;
@@ -299,6 +303,8 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
 
 {% endif %}{% if not context.auth_enabled %}const OTHER_SUBJECT: &str = "suite|person-456";
 const ERASURE_ID: &str = "018f1234-5678-7abc-8def-012345678901";
+const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+const LOCK_POLLS: u32 = 1_000;
 
 fn platform_event(
     event_id: &str,
@@ -360,23 +366,11 @@ async fn cached_rows(pool: &sqlx::PgPool, subject: &str) -> Result<i64, sqlx::Er
 #[ignore = "requires Docker PostgreSQL"]
 async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
 -> Result<(), Box<dyn Error>> {
-    use baukit_suite::platform::{EventContext, PlatformEventDecoder, PlatformEventHandler};
-
     use {{ context.app_crate }}_api::HubErasureCompletions;
     use {{ context.app_crate }}_bin::platform::purge_erasure_fences;
     use {{ context.app_crate }}_bin::platform::report_erasures;
-    use {{ context.app_crate }}_postgres::PostgresPlatformErasures;
-    use {{ context.app_crate }}_postgres::ProductPlatformHandler;
-    use {{ context.app_crate }}_services::LoggingPlatformEvents;
 
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
+    let (_fixture, pool) = database::start().await?;
     let hub = hub().await?;
     let config = settings(&hub.base);
     config.validate()?;
@@ -446,6 +440,159 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
         .await?;
     assert_eq!(purge_erasure_fences(&erasures).await?, 1);
     assert!(!erasures.is_erased(SUBJECT).await?);
+    pool.close().await;
+    Ok(())
+}
+
+/// Waits until `task` ends or waits for a lock, so that the caller can commit what it holds.
+async fn blocked_or_done<T>(
+    pool: &sqlx::PgPool,
+    task: &tokio::task::JoinHandle<T>,
+) -> Result<(), Box<dyn Error>> {
+    for _ in 0..LOCK_POLLS {
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(pool)
+        .await?;
+        if blocked || task.is_finished() {
+            return Ok(());
+        }
+        tokio::time::sleep(LOCK_POLL).await;
+    }
+    Err("the task neither ended nor waited for a lock".into())
+}
+
+fn deliver_beside(
+    services: &PlatformServices,
+    body: &str,
+) -> Result<tokio::task::JoinHandle<StatusCode>, Box<dyn Error>> {
+    let delivery = services.router.clone().oneshot(request(body, SECRET)?);
+    Ok(tokio::spawn(async move {
+        match delivery.await {
+            Ok(response) => response.status(),
+            Err(never) => match never {},
+        }
+    }))
+}
+
+async fn begin_erasure(
+    pool: &sqlx::PgPool,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, Box<dyn Error>> {
+    let event = PlatformEventDecoder::new("identity_hub".into(), None)?.decode(
+        erasure_requested("running-erasure")?.as_bytes(),
+        jiff::Timestamp::now(),
+    )?;
+    let mut erasure = pool.begin().await?;
+    ProductPlatformHandler(LoggingPlatformEvents)
+        .handle(&event, &mut EventContext::with_postgres(&mut erasure))
+        .await?;
+    Ok(erasure)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_entitlement_event_beside_a_running_erasure_leaves_no_row() -> Result<(), Box<dyn Error>>
+{
+    let (_fixture, pool) = database::start().await?;
+    let hub = hub().await?;
+    let services = compose(pool.clone(), &settings(&hub.base))?;
+    let erasure = begin_erasure(&pool).await?;
+    let grant = deliver_beside(&services, &entitlements_changed("grant", SUBJECT, 7)?)?;
+    blocked_or_done(&pool, &grant).await?;
+    erasure.commit().await?;
+    assert_eq!(grant.await?, StatusCode::NO_CONTENT);
+    assert_eq!(cached_rows(&pool, SUBJECT).await?, 0);
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_erasure_beside_a_running_entitlement_event_leaves_no_row() -> Result<(), Box<dyn Error>>
+{
+    let (_fixture, pool) = database::start().await?;
+    let hub = hub().await?;
+    let config = settings(&hub.base);
+    let services = compose(pool.clone(), &config)?;
+    let handler = ErasedSubjectFilter::new(
+        pool.clone(),
+        EntitlementEventHandler::new(
+            PRODUCT.into(),
+            Arc::new(PostgresEntitlementCache::new(pool.clone())),
+            Arc::new(HubTicketSource::new(
+                &config.platform,
+                &config.platform_hub,
+            )?),
+            Arc::new(ProductPlatformHandler(LoggingPlatformEvents)),
+        ),
+    );
+    let grant = PlatformEventDecoder::new("identity_hub".into(), None)?.decode(
+        entitlements_changed("grant", SUBJECT, 7)?.as_bytes(),
+        jiff::Timestamp::now(),
+    )?;
+    let prepared = handler
+        .prepare(&grant)
+        .await?
+        .ok_or("the event was not prepared")?;
+    let mut receipt = pool.begin().await?;
+    prepared
+        .handle(&grant, &mut EventContext::with_postgres(&mut receipt))
+        .await?;
+    let erasure = deliver_beside(&services, &erasure_requested("erasure")?)?;
+    blocked_or_done(&pool, &erasure).await?;
+    receipt.commit().await?;
+    assert_eq!(erasure.await?, StatusCode::NO_CONTENT);
+    assert_eq!(cached_rows(&pool, SUBJECT).await?, 0);
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_read_beside_a_running_erasure_leaves_no_row() -> Result<(), Box<dyn Error>> {
+    let (_fixture, pool) = database::start().await?;
+    let hub = hub().await?;
+    let services = compose(pool.clone(), &settings(&hub.base))?;
+    let erasure = begin_erasure(&pool).await?;
+    let now = jiff::Timestamp::now().as_second();
+    services.entitlements.current(SUBJECT, now).await?;
+    assert_eq!(cached_rows(&pool, SUBJECT).await?, 1);
+    let erasures = PostgresPlatformErasures::new(pool.clone());
+    let check = tokio::spawn({
+        let erasures = erasures.clone();
+        async move { erasures.forget_if_erased(SUBJECT).await }
+    });
+    blocked_or_done(&pool, &check).await?;
+    erasure.commit().await?;
+    assert!(check.await??);
+    assert_eq!(cached_rows(&pool, SUBJECT).await?, 0);
+
+    services.entitlements.current(OTHER_SUBJECT, now).await?;
+    assert!(!erasures.forget_if_erased(OTHER_SUBJECT).await?);
+    assert_eq!(cached_rows(&pool, OTHER_SUBJECT).await?, 1);
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_erasure_waits_for_a_handler_that_locked_its_people() -> Result<(), Box<dyn Error>> {
+    let (_fixture, pool) = database::start().await?;
+    let hub = hub().await?;
+    let services = compose(pool.clone(), &settings(&hub.base))?;
+    let people = [OTHER_SUBJECT, SUBJECT];
+    let mut write = pool.begin().await?;
+    assert!(lock_and_find_erased(&mut write, &people).await?.is_empty());
+    let erasure = deliver_beside(&services, &erasure_requested("erasure")?)?;
+    blocked_or_done(&pool, &erasure).await?;
+    assert!(!erasure.is_finished());
+    write.commit().await?;
+    assert_eq!(erasure.await?, StatusCode::NO_CONTENT);
+
+    let mut late = pool.begin().await?;
+    assert_eq!(lock_and_find_erased(&mut late, &people).await?, [SUBJECT]);
+    late.commit().await?;
     pool.close().await;
     Ok(())
 }

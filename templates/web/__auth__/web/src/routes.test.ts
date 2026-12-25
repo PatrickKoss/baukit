@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest';
 
-import { parseAppRoute } from './routes';
+import { parseSignInReturn } from './routes';
 
-it.each(['/', '/?page=delete-profile', '/?page=settings', '/#items-title'])(
-  'opens the page %s',
+it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
+  'opens the page %s after the sign-in',
   (route) => {
-    expect(parseAppRoute(route)).toBe(route);
+    expect(parseSignInReturn(route)).toBe(route);
   },
 );
 
@@ -18,5 +18,5 @@ it.each([
   '/missing',
   null,
 ])('opens nothing for %s', (value) => {
-  expect(parseAppRoute(value)).toBeNull();
+  expect(parseSignInReturn(value)).toBeNull();
 });

@@ -5,8 +5,9 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+use baukit_egress::{EGRESS_DESTINATION_INFO, EgressOptions};
 use baukit_flags::{
-    EvaluationContext, FEATURE_FLAG_EVALUATIONS_TOTAL, FlagPort, Flags, StaticFlags,
+    EvaluationContext, FEATURE_FLAG_EVALUATIONS_TOTAL, FlagPort, FlagdOfrep, Flags, StaticFlags,
 };
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 
@@ -77,5 +78,29 @@ fn an_evaluation_emits_an_event_and_a_counter() -> Result<(), Box<dyn std::error
     assert_eq!(count, 1);
     assert!(labels.contains(&("key".to_owned(), "new-checkout".to_owned())));
     assert!(labels.contains(&("reason".to_owned(), "STATIC".to_owned())));
+    Ok(())
+}
+
+#[test]
+fn an_adapter_with_its_own_egress_options_names_the_flagd_host()
+-> Result<(), Box<dyn std::error::Error>> {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    metrics::with_local_recorder(&recorder, || {
+        FlagdOfrep::new("http://10.0.0.7:8016".parse()?, EgressOptions::default())
+            .map(drop)
+            .map_err(Box::<dyn std::error::Error>::from)
+    })?;
+
+    let hosts: Vec<String> = snapshotter
+        .snapshot()
+        .into_vec()
+        .iter()
+        .filter(|(key, ..)| key.key().name() == EGRESS_DESTINATION_INFO)
+        .flat_map(|(key, ..)| key.key().labels())
+        .filter(|label| label.key() == "server_address")
+        .map(|label| label.value().to_owned())
+        .collect();
+    assert_eq!(hosts, ["10.0.0.7"]);
     Ok(())
 }

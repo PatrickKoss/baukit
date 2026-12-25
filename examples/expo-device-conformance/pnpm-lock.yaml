@@ -200,6 +200,9 @@ importers:
 
   .:
     dependencies:
+      '@baukit/a11y-core':
+        specifier: file:../../typescript/packages/a11y-core
+        version: file:../../typescript/packages/a11y-core(react-native@0.86.3(@babel/core@7.29.20(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
       '@baukit/async':
         specifier: file:../../typescript/packages/async
         version: file:../../typescript/packages/async(react@19.2.3)
@@ -615,6 +618,16 @@ packages:
   '@babel/types@7.29.20':
     resolution: {integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==}
     engines: {node: '>=6.9.0'}
+
+  '@baukit/a11y-core@file:../../typescript/packages/a11y-core':
+    resolution: {directory: ../../typescript/packages/a11y-core, type: directory}
+    engines: {node: '>=24.0.0'}
+    peerDependencies:
+      react: ^19.2.0
+      react-native: ^0.86.3
+    peerDependenciesMeta:
+      react-native:
+        optional: true
 
   '@baukit/api-runtime@file:../../typescript/packages/api-runtime':
     resolution: {directory: ../../typescript/packages/api-runtime, type: directory}
@@ -3093,6 +3106,12 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
+
+  '@baukit/a11y-core@file:../../typescript/packages/a11y-core(react-native@0.86.3(@babel/core@7.29.20(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)':
+    dependencies:
+      react: 19.2.3
+    optionalDependencies:
+      react-native: 0.86.3(@babel/core@7.29.20(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1)
 
   '@baukit/api-runtime@file:../../typescript/packages/api-runtime(react@19.2.3)':
     dependencies:

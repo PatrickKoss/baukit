@@ -2,8 +2,8 @@
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
 
-maestro_version=2.13.0
-maestro_sha256=ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+maestro_version=2.14.0
+maestro_sha256=8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
 install_dir="${MAESTRO_DIR:-$HOME/.maestro}"
 
 case "${1:-install}" in
@@ -32,7 +32,7 @@ trap clean_up EXIT
 trap 'clean_up_and_exit 129' HUP
 trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
-curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
+curl --fail --silent --show-error --location --retry 3 --retry-all-errors --output "$download_dir/maestro.zip" \
   "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
 actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
 [[ "$actual_sha256" == "$maestro_sha256" ]] || {

@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+- `baukit new` with a web or mobile app writes a `mise.toml` that pins Node 26.15.1 and corepack 0.37.0, and its workflows and web image use the same Node. Before, `mise.toml` pinned neither, the workflows used Node 26.10.0 and the image 26.14.0.
+- A cache folder that git ignores, such as `.ruff_cache`, no longer gets from the templates of the checkout into the program. Before, `baukit new` failed with `is not UTF-8`.
+- `baukit check` reports a migration that lets a login other than the owner change `_sqlx_migrations`, `baukit_audit_entries`, `baukit_audit_heads` or `consent_records`. The audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
+- `[quality] affected_replaces` lists globs of `[quality.affected]` that replace the wider ones instead of adding to them, and `[quality.cache] image_inputs` lists files that a `step_images` of the product reads or that a copied, untracked folder is made from. `baukit new` writes `affected_replaces` for a strict product with a mobile app. `baukit doctor` fails for a glob that `[quality.affected]` lacks.
+- `baukit generate dockerfile`: two checkouts that share a Cargo target cache no longer get each other's program. Cargo compares only file times, and `COPY` keeps them. The build now gives every file that differs from the last build in the cache a new time. The cache id ends in `-cargo-target` instead of `-target`.
+- `data-inventory.toml` takes `[reports.<name>]` for data an app sends that ends in no table, and the store purpose `diagnostics`. `baukit compliance render` writes each report into the iOS privacy manifest, the Play answers and the record of processing. `baukit check data-inventory` fails when an app uses the baukit telemetry client without an entry.
+- `baukit doctor` also compares the local API port in `mobile/src/api-base-url.ts` of a mobile app without sign-in. The address of the API moved there from `mobile/src/api.ts`.
+- `[auth] open_registration = true` in `baukit.toml` opens the registration of a new product with Keycloak: the realm allows it, and the sign-in screens of the web and mobile app offer "Create account". `baukit new` refuses it with Clerk or WorkOS.
+- The tools that `baukit` downloads start again when the connection drops, up to three times. Before, `curl` gave up at once on a dropped connection.
+- `baukit check data-inventory` fails when a synced table has a unique key without its owner. A synced table has the columns `revision`, `deleted_at` and `owner_id` or `user_id`. With both, `owner_id` is the owner. `[data-inventory.global-keys]` in `baukit-check.toml` accepts a table with a reason.
+- `baukit check maintenance` also covers synced tables whose owner column is `user_id`, so a product with such tables can get new findings. The rule now also finds the tables of a `TombstoneTable` list that a macro builds, or that takes the names from a field.
+- The auth template adds `0028_identity_erasure_subject_key_index.sql` and `0029_identity_erasure_subject_keys.sql`, and the backend adds `0031_app_role_grants.sql`, so new platform products get `backend/migrations/0032_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
+- `baukit check protocols` is new. It fails on a table with a lease or a claim, a web lock or a `BroadcastChannel` that has no entry with a model and a test in `models/protocols.toml`. `[protocols] max-without-model` limits the entries without a model and is 0 by default. A lease table can use the shared model `baukit:Lease`.
+- `baukit check overflow` is new. It fails when a Cargo workspace does not set `overflow-checks = true` for release builds.
+- `baukit check login-theme` is new. It works out the text colors of a Keycloak login theme in light and in dark and fails below a contrast of 4.5:1.
+- `baukit check test-programs` fails on a Rust file under `tests/` that no target compiles and on one under `src/` that no `mod` line reaches.
+- `baukit check proofs` requires `Guards:` and `Mutant:` lines in each TLA+ model of a product. It also reads `Actor:`, `Store:`, `Ghost:`, `Hide:`, `States:`, `Scenario:` and `Omits:` lines and fails on one that does not follow the grammar.
+- `baukit check observability` fails when a dashboard or an alert reads `_bucket` of a product histogram without buckets.
+- Breaking: `[patterns] adapter-crates` in `baukit-check.toml` is a table with a reason for each crate, no longer a list. `[docs] max-lines` above 400 needs `max-lines-reason`, and an unknown kind under `[suppressions.max]` is a config error. An entry that no finding needs fails, for example an adapter crate or an allowlist entry for a file without a limit.
+- `protocols`, `overflow` and `login-theme` take a level, excluded paths and waivers with a reason in `baukit-check.toml`. The summary counts them, and one that hides no finding fails. `docs/guide/check-settings.md` lists every setting.
+- The rules `ob-service-span` and `ob-adapter-span` accept a method with `skip_all` whose whole body is `baukit_trace::log_failure(async { .. }).await`.
+- Every pattern rule for Rust that skips test files now skips `tests_*.rs` and `*_tests.rs`.
+- Breaking: a trace line must have every key in the `state` of its event. Name a key that can be missing in `optional`. The operator `HasKeys` in `BaukitTrace.tla` says which lines need it. See `docs/migrations/trace-state-keys.md`.
+- `baukit models coverage DIR` names every model and trace event without a line in the traces that a test run wrote under `DIR`.
+- `baukit models verify` ends with one verdict each for event names, paired traces and golden traces. Before, it could print `model-traces: ok` when the paired traces failed.
+- `baukit models check` and `baukit models trace` accept a verdict of TLC only with the matching exit status. Before, a crash after that line passed.
+- `baukit generate dockerfile` writes the `docker/dockerfile` frontend with its digest, so BuildKit asks no registry for it once it has it.
+
 ## [0.51.4] - 2026-12-23
 
 - `baukit check data-inventory` accepts `ALTER DEFAULT PRIVILEGES` in a migration, as it does `GRANT` and `REVOKE`. A product can now give its API a database login without the rights of the owner.

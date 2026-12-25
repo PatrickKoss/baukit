@@ -1,7 +1,6 @@
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{
     error::Error,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -19,9 +18,14 @@ use std::{
 use baukit_ops::{ExemplarStore, TrafficGate};
 use baukit_runtime::ShutdownToken;
 
-use crate::support::telemetry::{prometheus_handle, service_info};
+use crate::support::{
+    database,
+    telemetry::{prometheus_handle, service_info},
+};
 
 use {{ context.app_crate }}_bin::worker_operations_router;
+use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_ports::ItemRepository as _;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 {% else %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
@@ -31,14 +35,7 @@ use {{ context.app_crate }}_worker::DemoJobHandler;
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for durable worker verification"]
 async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
+    let (fixture, pool) = database::start().await?;
     let service = ItemService::new(
         Arc::new(PostgresItemRepository::new(pool.clone())),
         SystemClock,
@@ -48,8 +45,8 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
         .create("worker-owner", "worker fixture".to_owned())
         .await?;
     let (job_id, status, payload): (uuid::Uuid, String, serde_json::Value) =
-        sqlx::query_as("SELECT id, status, payload FROM job_outbox WHERE idempotency_key = $1")
-            .bind(format!("item-created:{}", item.id))
+        sqlx::query_as("SELECT id, status, payload FROM job_outbox WHERE payload->>'item_id' = $1")
+            .bind(item.id.to_string())
             .fetch_one(&pool)
             .await?;
     assert_eq!(status, "pending");
@@ -106,14 +103,7 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
 async fn retention_job_purges_expired_browser_sessions() -> Result<(), Box<dyn Error>> {
     use {{ context.app_crate }}_worker::WorkerJobHandler;
 
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
+    let (fixture, pool) = database::start().await?;
     let now = jiff::Timestamp::now();
     let three_days = jiff::SignedDuration::from_hours(72);
     insert_data_key(&pool).await?;
@@ -272,18 +262,11 @@ impl Drop for RunningGuard<'_> {
 #[ignore = "requires a reachable Docker daemon; pauses PostgreSQL while a job runs"]
 async fn a_postgres_pause_mid_job_neither_loses_nor_doubles_the_job() -> Result<(), Box<dyn Error>>
 {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     // Pauses the server, so it cannot share one.
-    let fixture = baukit_test::PostgresTestOptions::new()
-        .with_own_container()
-        .with_migrations(migrations)
-        .with_migration_owner(baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %})
-        .start()
-        .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
+    let fixture = database::options()?.with_own_container().start().await?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(Duration::from_secs(1))
-        .connect(owner_url)
+        .connect(database::app_url(&fixture)?)
         .await?;
     let store = PostgresJobStore::new(pool.clone());
     let job_id = store
@@ -359,18 +342,11 @@ async fn a_postgres_pause_mid_job_neither_loses_nor_doubles_the_job() -> Result<
 #[ignore = "requires a reachable Docker daemon; pauses PostgreSQL under a running worker"]
 async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
 -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     // Pauses the server, so it cannot share one.
-    let fixture = baukit_test::PostgresTestOptions::new()
-        .with_own_container()
-        .with_migrations(migrations)
-        .with_migration_owner(baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %})
-        .start()
-        .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
+    let fixture = database::options()?.with_own_container().start().await?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(Duration::from_secs(1))
-        .connect(owner_url)
+        .connect(database::app_url(&fixture)?)
         .await?;
     let runner = demo_runner(&pool)?;
     let health = runner.store_health();
@@ -401,8 +377,8 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
     let finished = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM job_outbox WHERE idempotency_key = $1")
-                    .bind(format!("item-created:{}", item.id))
+                sqlx::query_scalar("SELECT status FROM job_outbox WHERE payload->>'item_id' = $1")
+                    .bind(item.id.to_string())
                     .fetch_optional(&pool)
                     .await?;
             if status.as_deref() == Some("succeeded") && health.is_healthy() {
@@ -415,6 +391,24 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
     shutdown.trigger();
     task.await??;
     finished??;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; run explicitly for durable worker verification"]
+async fn two_owners_with_one_item_id_each_get_their_job() -> Result<(), Box<dyn Error>> {
+    let (_fixture, pool) = database::start().await?;
+    let repository = PostgresItemRepository::new(pool.clone());
+    let id = uuid::Uuid::now_v7();
+    for owner in ["first-owner", "second-owner"] {
+        repository.create(Item::new(id, owner, "same ID")?).await?;
+    }
+    let jobs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM job_outbox WHERE payload->>'item_id' = $1")
+            .bind(id.to_string())
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(jobs, 2);
     Ok(())
 }
 

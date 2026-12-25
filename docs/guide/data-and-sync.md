@@ -45,13 +45,25 @@ for a new syncable table. Every syncable table has five columns:
 | `id` | `UUID NOT NULL` | Client-generated, so a row exists offline first. |
 | `owner_id` | `UUID NOT NULL` | The partition a pull reads. |
 | `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | Input for last-writer-wins, if you use it. |
-| `deleted_at` | `TIMESTAMPTZ` | Tombstone. Null means live. |
+| `deleted_at` | `TIMESTAMPTZ` | Tombstone, set to the server's `now()`. Null means live. |
 | `revision` | `BIGINT NOT NULL` | The value `next_revision` allocated for this row state. |
 
 Key the table `PRIMARY KEY (owner_id, id)` and add `CREATE INDEX <table>_sync_idx ON <table>
 (owner_id, revision)`. Clients choose ids, so a bare `id` key lets one owner overwrite another
-owner's row. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in the
-`WHERE`.
+owner's row, or learn from the conflict that the id exists. `baukit check data-inventory` fails on a
+unique key of a synced table without the owner, unless
+[`data-inventory.global-keys`](check-settings.md#data-inventory) gives a reason. The owner column
+may also be called `user_id`. In a table with both columns, the check takes `owner_id`. A reference
+to another synced table holds the owner too, `FOREIGN KEY (owner_id, parent_id) REFERENCES parent
+(owner_id, id)`, because a key on `parent_id` alone accepts the row of another owner and so shows
+that it exists. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in
+the `WHERE`.
+
+If clients compare `updated_at`, every update, upsert and tombstone must raise it above the row's old
+time, or a client with a pending edit skips the row. `now()` alone does not: the server's clock can go
+back. The statements below take `GREATEST(now(), <table>.updated_at + interval '1 millisecond')`.
+PostgreSQL stores microseconds, but a JavaScript `Date` keeps milliseconds, so a smaller step can look
+like the same time to the client.
 
 Never `DELETE` a syncable row. Set `deleted_at` and allocate a new revision. A hard delete drops
 the row from pulls, so clients that hold it keep it forever.
@@ -61,7 +73,8 @@ own match nothing:
 
 ```sql
 UPDATE product_records
-SET deleted_at = now(), updated_at = now(), revision = $1
+SET deleted_at = now(), revision = $1,
+    updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
 WHERE owner_id = $2 AND id = ANY($3) AND deleted_at IS NULL
 ```
 
@@ -79,7 +92,9 @@ Call `next_revision` inside the transaction that writes the row. From the
 let mut transaction = pool.begin().await?;
 let revision = baukit_sync::next_revision(&mut transaction, owner_id).await?;
 sqlx::query(
-    "UPDATE product_records SET revision = $1, updated_at = now() WHERE owner_id = $2 AND id = $3",
+    "UPDATE product_records
+     SET revision = $1, updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
+     WHERE owner_id = $2 AND id = $3",
 )
     .bind(revision)
     .bind(owner_id)
@@ -99,11 +114,11 @@ One push can stamp the same revision on several rows. The pull below handles tha
 
 A client that loses the response to a push sends it again. Give push routes an `Idempotency-Key`
 and store the first result in the same transaction as the effect. `baukit_http::IdempotencyKeyRule`
-parses the header, `baukit_test::check_replay_safe_mutation_conformance` tests the storage path,
-and the [replay-safe mutations contract](../platform/replay-safe-mutations.md) has the protocol.
+parses the header, `baukit_http::PostgresIdempotencyReceipts` stores the result,
+`baukit_test::check_replay_safe_mutation_conformance` tests the storage path, and the [replay-safe mutations contract](../platform/replay-safe-mutations.md) has the protocol.
 `baukit_test::assert_same_key_race` sends one keyed request twice and lets the second commit between the
 lookup and the write of the first.
-The replay table itself is product code.
+A product can keep a replay table of its own that follows the contract.
 
 ### Cap live rows
 
@@ -148,8 +163,6 @@ Owner ids, table names and deleted data stay out of the response. A client that 
 revision-only cursor converts it with `PullCursor::after_revision(n)`. `PullCursor::START` is the
 full rebuild cursor.
 
-`guard_pull_cursor` still exists but returns no window. New code uses `open_pull_window`.
-
 Test the pull against your own SQL with `baukit_test::check_pull_conformance`. It seeds several
 rows per revision and checks that paging returns each row once.
 
@@ -161,10 +174,17 @@ revision, gets `resync_required`, and the client rebuilds from zero.
 
 Describe each syncable table as a `baukit_sync::purge::TombstoneTable`. The selector binds the
 cutoff as `$1` and the batch limit as `$2`, returns `id`, `owner_id` and `revision`, and locks with
-`FOR UPDATE SKIP LOCKED`. The delete binds the selected ids as `$1` and their owners as `$2`. List
-children before parents. The
-[purging section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and
-child example as a doctest.
+`FOR UPDATE SKIP LOCKED`. If the table calls its owner `user_id`, select `user_id AS owner_id`. The
+delete binds the selected ids as `$1` and their owners as `$2`. List children before parents. The
+selector compares the cutoff with a time the server set, never with one the client sent. If users
+see the time of the client, keep it in a [second
+column](../migrations/sync-pull-window.md#purge-by-the-time-of-the-server). The [purging
+section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and child
+example as a doctest.
+
+A selector keeps a row while any other synced row still points to it, also when the server has no
+foreign key for that reference. Otherwise the purge removes the target, and a device that starts from
+zero gets a row whose target never comes. Add one `NOT EXISTS` for each table that refers to the row.
 
 The generated `SYNCED_TABLES` in `backend/crates/<app>-postgres/src/lib.rs` lists them, and the daily
 [maintenance run](jobs.md#one-run-for-every-purge) purges tombstones older than 90 days with
@@ -177,7 +197,10 @@ the job's slot, not the wall clock, so a retried attempt purges the same rows. T
 how to enqueue the next slot.
 
 `baukit_test::check_purge_horizon_conformance` checks horizon growth, batch bounds, a purge racing
-an open pull, owner isolation and erasure against your adapter.
+an open pull, owner isolation and erasure against your adapter. It also runs a full resync page by
+page: the pass must finish below the horizon, and it must restart when a purge runs between two of
+its pages. Two pushed deletions, from clocks 90 days behind and 90 days ahead, must stay for the
+whole retention and then go.
 
 ### Erasing an owner who can come back
 
@@ -203,7 +226,10 @@ boundary. The wrong account must not read another account's local data before sy
 - `ScopedPersistenceLifecycle` closes the old store before it opens another, resets user-scoped
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
   `handleProfileErased` handle the terminal cases. `handleAccountErased` erases the partition of an
-  account when no profile is confirmed, such as after a restart.
+  account when no profile is confirmed, such as after a restart. It resolves `waits-for-close` when that
+  partition is still selected. That report is only in memory. If the app ends before the partition
+  closes, the data of the deleted person stays on the device until `purgeSignedOutPartitions` removes it,
+  after the unused time you pass there. Without a `countUnsentChanges` hook the purge removes nothing.
 - `listSignedOutPartitions`, `deleteSignedOutPartition` and `purgeSignedOutPartitions` on the lifecycle
   clean up after signed-out accounts. They never drop unsent changes without an explicit confirmation.
 - `recheckServerSubjectBeforeSyncAdoption` runs right before an outbox push.
@@ -271,6 +297,18 @@ cursor that regresses or does not move. Then apply the rows with
 `commitCursorAfterLocalTransaction`, which stores the cursor only after the local transaction
 resolves. A failed local apply then cannot skip remote changes.
 
+Rows come by revision, not parents first. A parent that somebody changed later has a higher revision
+than its child, so the child comes earlier, maybe a page earlier. One page therefore can hold a row
+whose target is missing. A local foreign key between synced tables, or a check of your own that the
+target exists, fails on that page. The page rolls back, every retry gets the same rows, and the
+device stops syncing. So:
+
+- Declare no local foreign keys between synced tables, or open the database with
+  `new ExpoSqliteConnection(database, { foreignKeys: false })`. The default enforces them. Without
+  enforcement `ON DELETE` does nothing, so the app deletes the children itself.
+- Store a row whose target is missing, and show it as incomplete until the target comes. Do not
+  drop it: the cursor moves past it, and the server does not send it again.
+
 On a 409 `resync_required`, clear server-backed rows and write the zero cursor in one local
 transaction, keep pending writes and rejection records, and pull from zero. Store each page's
 `horizonRevision` with its cursor, send it with the next pull, and clear it on reset. The
@@ -292,6 +330,11 @@ PostgreSQL fails over, the pull calls `SyncTrace::pull_failed` before the transa
 a trace build logs SyncPull `Abort`. A product that adds tables to the pull calls it on each query's
 error.
 
+### Settle a refused edit
+
+A client settles a refused (`superseded`) edit only together with the server's row, in one local
+transaction, also when it already has the revision of that row.
+
 ### Show status
 
 `SyncStatusStore` is the observable sync status. Call `setSyncing`, `setIdle`, `setFailure` and
@@ -300,6 +343,28 @@ outranks a transport failure, and unsent work outranks a bare error. `deriveInit
 maps a snapshot to `unknown`, `syncing`, `offline-cached`, `sync-error-cached` or `settled`, so a
 cold start does not flash an empty screen. Persist both timestamps and restore them with
 `status.hydrate`.
+
+### Show synced preferences
+
+A preference that a sync writes to the local store shows only after the controller reads the store
+again. Call `refresh()` on the `@baukit/preferences-core` controller when `refreshRevision` of the
+status snapshot changes. An update that starts before or during that read wins for its keys, and
+nothing is published when no value differs. Compare the revision with `!==`, because `reset()` sets
+it to 0. It also rises after a failed run, which may have applied some changes before it failed.
+
+The mobile template does this in `AppShell`. Pass it the revision:
+
+```tsx
+const syncRevision = useSyncExternalStore(
+  (listener) => syncStatus.subscribe(listener),
+  () => syncStatus.getSnapshot().refreshRevision,
+);
+
+<AppShell syncRevision={syncRevision} telemetry={telemetry}>
+```
+
+It then applies the synced language, appearance and analytics consent without a restart. The sync has
+to write to the `RecordStore` that the app opens in `src/app-shell.tsx`.
 
 ### Order timestamps
 
@@ -323,9 +388,10 @@ helper, and `tests/adapter_vs_fake.rs` holds it equal to the reference schema.
 On the client side, `createSyncConformanceTests` from `@baukit/sync-client/conformance` returns
 plain async cases for any test runner. Your adapter supplies two isolated clients, a fake server, and the wire and
 local-storage callbacks. The cases cover replay, rollback, cursor paging, stale pulls over pending
-writes, a page pulled before an accepted push, a push whose answer was lost, dependency order and
-two-client convergence with a tombstone. Set the optional
-`fullResync` field once you purge tombstones, and extra cases cover the horizon and the reset.
+writes, a page pulled before an accepted push, a push whose answer was lost, refused edits of a pulled
+row, dependency order and two-client convergence with a tombstone. Set the optional
+`fullResync` field once you purge tombstones, and extra cases cover the horizon, the reset and a resync with an
+unresolved refused edit.
 The [conformance section](../../typescript/packages/sync-client/README.md#conformance-harness)
 lists every callback. `traceSyncConformance` wraps the adapter, so that every case writes a trace for the
 TLA+ model [ClientSync](../../models/ClientSync/README.md).

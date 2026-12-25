@@ -14,7 +14,7 @@ pub enum StoreError {
     #[error("PostgreSQL job store operation failed: {0}")]
     Database(#[source] sqlx::Error),
     /// An owned store operation panicked or was aborted by the runtime.
-    #[error("job store task failed: {0}")]
+    #[error("job store task {}", baukit_runtime::join_failure(.0))]
     Task(#[source] tokio::task::JoinError),
     /// Stored data does not satisfy Baukit's model.
     #[error("invalid job outbox data: {0}")]
@@ -115,6 +115,10 @@ pub fn database_error_without_values(error: &sqlx::Error) -> String {
 }
 
 /// An error returned by product job handling.
+///
+/// Its message goes to `last_error`. Use a code such as `provider_unavailable`: the runner logs a
+/// message in lower-case snake case of at most 48 characters as `error_code`, and `unclassified` for
+/// every other text, which can hold personal data.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct JobError {
@@ -165,7 +169,7 @@ impl JobError {
     /// Use this when a dependency refuses work for a known period, such as an
     /// open circuit breaker. Once a job has used `WorkerConfig::max_deferrals`
     /// free deferrals, a further deferral consumes an attempt like
-    /// [`Self::retryable_after`].
+    /// [`Self::retryable_after`]. So does a delay that ends past the last [`jiff::Timestamp`].
     pub fn deferred(message: impl Into<String>, delay: Duration) -> Self {
         Self {
             message: message.into(),
@@ -224,8 +228,9 @@ pub enum RunnerError {
     /// A durable store operation failed.
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// A spawned attempt panicked or was externally aborted.
-    #[error("worker attempt task failed: {0}")]
+    /// A claim task or the runner's own code in an attempt task panicked, or a task was aborted.
+    /// A panic of the [`crate::JobHandler`] is a failed attempt instead.
+    #[error("worker task {}", baukit_runtime::join_failure(.0))]
     Task(#[from] tokio::task::JoinError),
     /// The configured worker settings are invalid.
     #[error("invalid worker configuration: {0}")]

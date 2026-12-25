@@ -1,5 +1,5 @@
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
+use std::{error::Error, sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -11,23 +11,24 @@ use axum::{
 {% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
 {% endif %}use baukit_ops::TrafficGate;
 use baukit_test::{
-    DependencyReadinessCase, OperationFixtures, PostgresMigrationOwner, PostgresTestContainer,
-    PostgresTestOptions, RouteObservabilityCase, TraceCapture,
+    DependencyReadinessCase, OperationFixtures, PostgresTestContainer, RouteObservabilityCase,
+    TraceCapture,
 };
 use serde_json::Value;
 use tower::ServiceExt as _;
 
 {% if context.auth_enabled and context.platform %}use crate::support::organization_hub;
 {% endif %}{% if context.worker %}use crate::support::outbound_job;
-{% endif %}{% if context.auth_enabled %}use crate::support::{erasure, failing, permissions, ports::test_consent};
 {% endif %}use crate::support::{
+    database,
     failing::{FailingItemRepository, FailingPorts},
     openapi_responses::conforming,
     owner_scoping,
     ports::{self, InMemoryPorts},
     telemetry::{CAPTURE_LOCK, prometheus_handle, service_info},
 };
-
+{% if context.auth_enabled %}use crate::support::{erasure, failing, permissions, ports::test_consent};
+{% endif %}
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::map_limit_error;
 use {{ context.app_crate }}_api::openapi_document;
@@ -335,6 +336,11 @@ async fn limit_errors_keep_measurements_in_http_responses() -> Result<(), Box<dy
 #[tokio::test]
 async fn in_memory_items_are_owner_scoped() -> Result<(), Box<dyn Error>> {
     owner_scoping::assert_items_are_owner_scoped(&InMemoryItemRepository::new()).await
+}
+
+#[tokio::test]
+async fn in_memory_foreign_ids_act_like_unused_ones() -> Result<(), Box<dyn Error>> {
+    owner_scoping::assert_a_foreign_id_acts_like_an_unused_one(&InMemoryItemRepository::new()).await
 }
 {% if context.auth_enabled %}
 #[tokio::test]
@@ -650,22 +656,19 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
 }
 
 async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     // Stops and restarts the server, so it cannot share one.
-    Ok(PostgresTestOptions::new()
+    Ok(database::options()?
         .with_own_container()
         .with_stable_host_port()
-        .with_migrations(migrations)
-        .with_migration_owner(PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %})
         .start()
         .await?)
 }
 
-async fn owner_pool(postgres: &PostgresTestContainer) -> Result<sqlx::PgPool, Box<dyn Error>> {
+async fn app_pool(postgres: &PostgresTestContainer) -> Result<sqlx::PgPool, Box<dyn Error>> {
     Ok(sqlx::postgres::PgPoolOptions::new()
         .min_connections(0)
         .acquire_timeout(Duration::from_secs(1))
-        .connect(postgres.owner_connection_url().ok_or("missing owner URL")?)
+        .connect(database::app_url(postgres)?)
         .await?)
 }
 
@@ -675,7 +678,7 @@ async fn readiness_names_the_item_repository_through_a_postgres_outage()
 -> Result<(), Box<dyn Error>> {
     let postgres = start_postgres().await?;
     let items = ItemService::new(
-        Arc::new(PostgresItemRepository::new(owner_pool(&postgres).await?)),
+        Arc::new(PostgresItemRepository::new(app_pool(&postgres).await?)),
         SystemClock,
         OsSecretRng,
     );
@@ -722,7 +725,7 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     let prometheus = prometheus_handle()?;
     let capture = TraceCapture::install();
     let postgres = start_postgres().await?;
-    let pool = owner_pool(&postgres).await?;
+    let pool = app_pool(&postgres).await?;
 {% if context.auth_enabled %}    let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
     let token = issuer.mint(&issuer.claims("traced-user", AUDIENCE, Duration::from_secs(60))?)?;

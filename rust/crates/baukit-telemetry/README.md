@@ -28,10 +28,11 @@ telemetry.shutdown()?;
 
 | Item | What it is |
 |---|---|
-| `TelemetryBuilder` | `new(identity)`, then optional `filter`, `log_format`, `otlp_endpoint`, `sampling_ratio` and `sdk_disabled`, then `init()`. |
+| `TelemetryBuilder` | `new(identity)`, then optional `filter`, `log_format`, `otlp_endpoint`, `sampling_ratio`, `sdk_disabled` and `histogram_buckets`, then `init()`. |
 | `Telemetry` | `prometheus_handle()` for the `/metrics` text, `is_otel_sdk_disabled()` and `shutdown()`. |
 | `TelemetryError` | Why `init` or `shutdown` failed, such as `AlreadyInitialized` or `MissingOtlpEndpoint`. |
 | `record_credential_lifetime` | Reports from when until when a loaded certificate or token is valid. `BaukitCredentialExpiring` fires when less than 25% of that is left, or less than 5% of a lifetime under a day. |
+| `PANICS_TOTAL` | Name of the counter the panic hook raises, labeled `file` and `line`. |
 | `HTTP_DURATION_BUCKETS`, `DB_POOL_ACQUIRE_DURATION_BUCKETS`, `WORKER_DURATION_BUCKETS` | Histogram buckets, see below. |
 | `ServiceIdentity`, `ProcessKind`, `DeploymentEnvironment`, `LogFormat` | Re-exported from `baukit-core`. |
 | `tracing`, `metrics`, `opentelemetry`, `OpenTelemetrySpanExt`, `PrometheusHandle` | Re-exported upstream crates and types. |
@@ -51,6 +52,39 @@ keeps them. A directive that names `baukit::protocol` itself, such as `baukit::p
 
 `tracing`, `metrics`, and `opentelemetry` are re-exported, so products emit ordinary spans and
 metrics with no Baukit wrapper in between. There is nothing to learn beyond the upstream crates.
+
+## Library log caps
+
+Some libraries write tool arguments, hosts or addresses to their logs. The filter appends a cap for
+each of them when `RUST_LOG`, `filter` or a raised log level would let more through:
+
+| Target | Cap | What it logs below the cap |
+|---|---|---|
+| `rmcp` | `info` | tool arguments |
+| `hyper_util` | `info` | the address of each connection, the host of each pooled one |
+| `reqwest` | `info` | the host of each new connection |
+| `rustls` | `info` | the server name of each handshake |
+| `tonic` | `info` | connection errors, which can name the host |
+| `rustls_platform_verifier` | `off` | at `error`, the host whose certificate does not match |
+
+A directive that names the target itself wins, so `RUST_LOG=debug,hyper_util=trace` shows everything
+from `hyper_util`. A directive for a module, such as `hyper_util::client=debug`, applies to that module.
+A failed certificate check still reaches the caller as an error.
+
+`testing::TraceCapture::install_with_rust_log("debug")`, behind the `test-support` feature, captures
+spans and logs behind the same filter, so a test can prove what `RUST_LOG=debug` shows.
+
+## Panics
+
+`init` installs a panic hook. Each panic, also one that a server or a worker catches, writes one
+error line with the target `baukit::panic`, the message `panicked` and the fields `code.filepath`
+and `code.lineno`, and raises `panics_total{file,line}`. `BaukitPanic` fires on that counter.
+Neither has the text of the panic, because it can hold user data. A log filter that drops the line
+sends it to standard error instead.
+
+A hook that the process installed before `init` runs after this one. The hook of the standard
+library prints the text of the panic, so it runs only with `DeploymentEnvironment::Local`. With
+`RUST_BACKTRACE` set, a deployed process prints no backtrace for the same reason.
 
 ## Initialization is process-global and one-way
 
@@ -89,7 +123,23 @@ The crate owns the recorder, so it owns bucket configuration. `HTTP_DURATION_BUC
 `DB_POOL_ACQUIRE_DURATION_BUCKETS`, and `WORKER_DURATION_BUCKETS` are exported for the crates that
 record those metrics. `baukit-http` and `baukit-ops` record through the `metrics` facade and never
 install a recorder of their own, which is what lets one process have one recorder with consistent
-buckets.
+buckets. The `mcp_*_duration_seconds` histograms use `HTTP_DURATION_BUCKETS`.
+
+A product registers its own histograms with `histogram_buckets`, once per metric and in every process
+that records it:
+
+```rust
+use baukit_telemetry::{ServiceIdentity, TelemetryBuilder};
+
+fn builder(identity: ServiceIdentity) -> TelemetryBuilder {
+    TelemetryBuilder::new(identity)
+        .histogram_buckets("shop_checkout_duration_seconds", &[0.1, 0.5, 1.0, 2.5, 10.0])
+}
+```
+
+A histogram without buckets is exposed as a summary with `quantile` labels, so it has no `_bucket` series
+for `histogram_quantile` or an alert. `init` returns `TelemetryError::InvalidHistogramBuckets` for bounds
+that are empty, unordered or infinite, and for a metric that already has buckets.
 
 ## Disabling the OpenTelemetry SDK
 

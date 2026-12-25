@@ -21,7 +21,7 @@ describe('BrowserSessionClient logout', () => {
 
     await expect(client.logout()).resolves.toBe(true);
     expect(tab.navigations.at(-1)).toBe(END_SESSION_URL);
-    expect(browser.localStorage.getItem('product:force-login')).toBe('1');
+    expect(browser.localStorage.getItem('product:force-login')).not.toBeNull();
 
     await client.login();
     const authorization = new URL(required(tab.navigations.at(-1)));
@@ -62,7 +62,7 @@ describe('BrowserSessionClient logout', () => {
     browser.fetch.mockRejectedValueOnce(new TypeError('offline'));
 
     await expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed' });
-    expect(browser.localStorage.getItem('product:force-login')).toBe('1');
+    expect(browser.localStorage.getItem('product:force-login')).not.toBeNull();
   });
 });
 

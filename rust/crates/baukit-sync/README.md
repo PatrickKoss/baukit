@@ -131,7 +131,9 @@ that row:
 let mut transaction = pool.begin().await?;
 let revision = baukit_sync::next_revision(&mut transaction, owner_id).await?;
 sqlx::query(
-    "UPDATE product_records SET revision = $1, updated_at = now() WHERE owner_id = $2 AND id = $3",
+    "UPDATE product_records
+     SET revision = $1, updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
+     WHERE owner_id = $2 AND id = $3",
 )
     .bind(revision)
     .bind(owner_id)
@@ -169,10 +171,10 @@ Every syncable table carries the same five columns:
 
 | Column | Purpose |
 |---|---|
-| `id` | Client-generated UUID primary key, so a row can be written offline before the server sees it. |
+| `id` | Client-generated UUID, unique per owner, so a row can be written offline before the server sees it. |
 | `owner_id` | The partition a pull is scoped to. |
 | `updated_at` | Last-writer-wins input, if the product resolves conflicts that way. |
-| `deleted_at` | Tombstone. A deletion must stay pullable, so rows are marked, never removed. |
+| `deleted_at` | Tombstone, set to the server's `now()`. A deletion must stay pullable, so rows are marked, never removed. |
 | `revision` | The value `next_revision` allocated for the write that produced this row state. |
 
 Each such table also needs `CREATE INDEX <table>_sync_idx ON <table> (owner_id, revision)`, which
@@ -185,18 +187,22 @@ forever.
 ### Keep the owner in the key
 
 A client generates `id`, so two owners can send the same one, by accident or on purpose. Key the
-table by `PRIMARY KEY (owner_id, id)`. A table that keeps a global `id` key must still put the owner
-in the `WHERE` of every write. Never upsert with a bare `ON CONFLICT (id)` on a global id: the
-second owner's push overwrites the first owner's row. Put the owner in the conflict target and in
+table by `PRIMARY KEY (owner_id, id)`. With a global `id` key, a push of an ID that another account
+uses either overwrites that account's row or fails, and the failure tells the caller that the ID
+exists. `baukit check data-inventory` refuses such a key. Put the owner in the conflict target and in
 the update's `WHERE`:
 
 ```sql
 INSERT INTO product_records (owner_id, id, deleted_at, revision)
-VALUES ($1, $2, $3, $4)
+VALUES ($1, $2, CASE WHEN $3 THEN now() END, $4)
 ON CONFLICT (owner_id, id) DO UPDATE
-SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision, updated_at = now()
+SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision,
+    updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
 WHERE product_records.owner_id = EXCLUDED.owner_id;
 ```
+
+`$3` is a boolean: whether the push deletes the row. The [purge](#purging) goes by `deleted_at`, so never
+store the time that the client sent there.
 
 The reference migration's comment still shows `id UUID PRIMARY KEY`. It stays unchanged because
 products have applied it and SQLx checksums applied migrations; follow this section instead.
@@ -239,7 +245,11 @@ transaction delete the rows, allocate one more revision with `next_revision`, an
 The product supplies one `TombstoneTable` per syncable table. The selector binds the cutoff as `$1`
 and the batch limit as `$2`, returns `id`, `owner_id`, and `revision`, and locks its rows with
 `FOR UPDATE SKIP LOCKED`. The delete binds the selected ids as `$1` and their owners as `$2`, in the same order, and must
-delete exactly those `(owner_id, id)` pairs. A child table joins its parent
+delete exactly those `(owner_id, id)` pairs. The time it compares with the cutoff must come from the
+server. With a time from the client, a deletion from a device that was offline longer than the
+retention is purged at once, and a deletion from a clock that runs ahead stays. A product that shows
+the client's time to users keeps it in a
+[second column](../../../docs/migrations/sync-pull-window.md#purge-by-the-time-of-the-server). A child table joins its parent
 for `owner_id`, and a parent selector skips rows that still have children:
 
 ```rust
@@ -269,6 +279,18 @@ const LISTS: TombstoneTable = TombstoneTable::new(
 
 const PURGE_ORDER: [TombstoneTable; 2] = [LIST_ITEMS, LISTS];
 ```
+
+The same goes for every other synced row that points to the one you purge, also without a foreign key
+on the server. If a synced table `reminders` has a `list_id`, the selector of `lists` needs a second
+condition:
+
+```sql
+AND NOT EXISTS (SELECT 1 FROM reminders reminder
+                WHERE reminder.owner_id = list.owner_id AND reminder.list_id = list.id)
+```
+
+Without it the purge removes the list and leaves the reminder. A device that starts from zero then gets
+a reminder whose list never comes.
 
 `purge_tombstones(pool, &PURGE_ORDER, cutoff, limit)` drains the tables in slice order. Each batch
 is one transaction that deletes at most `limit` rows and raises each affected owner's horizon to
@@ -326,6 +348,11 @@ takes `FOR KEY SHARE` on the owner's counter row, which does not block `next_rev
 purge for that owner from committing until the pull ends. Without that lock a purge can commit
 between the horizon check and the row reads, and the pull silently drops a deletion.
 
+The lock does block `current_revision_for_update` and every other `FOR UPDATE` on that row, so a push of
+the same owner that uses one waits for the pull to commit. Read everything and commit before you answer
+the client, or a slow device holds up the owner's other devices. Never await such a push while the window
+is open. Each would wait for the other, and PostgreSQL sees no deadlock.
+
 The window also carries `hi`, the owner's committed counter when the pull started. Every table query
 filters `revision <= hi` and pages with a `(revision, id)` cursor. Both matter:
 
@@ -339,8 +366,7 @@ filters `revision <= hi` and pages with a `(revision, id)` cursor. Both matter:
 `merge_pull_page` handles the last case. It ends the page at the lowest last row among tables that
 filled their limit, drops rows above it, and sets `more`. Once no table fills its limit it returns
 `window.drained_cursor()`. Return `window.pass_horizon(&page.next)` as `horizonRevision` next to
-the cursor, and read it back from the next request. `guard_pull_cursor` still
-works but returns no window; new code should not use it. `PullCursor::after_revision(n)` converts a
+the cursor, and read it back from the next request. `PullCursor::after_revision(n)` converts a
 stored revision-only cursor.
 
 ```rust

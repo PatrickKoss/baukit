@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Fixed
+
+- `subscribeSessionExpired()` tells the end of a session before the next session is published. Before, `NativeOidcClient` for `profile_erased` and `ClerkNativeClient` for every reason waited for the storage first, and a sign-in in that time came before the old end. The listener now runs before the saved session is deleted, also when the deletion fails.
+- `OidcError` is the class that `@baukit/auth-web` exports too. In the web build of a mobile app, `safeAuthErrorMessage`, `isTerminalRefreshError`, `scheduleTokenRenewal` and `ServerProfileSession` now know the errors of the browser client. Before, they treated each one as an unknown failure.
+- Clerk: a person who was signed in starts without network. Before, `initialize()` rejected when Clerk gave no token, and never returned when the SDK did not load. Now it waits at most 5 seconds and returns the saved session. The provider loads the SDK again until Clerk answers.
+- Clerk: a session that Clerk ended, for example a revoked one, now ends in the app too. The saved session holds no token and is erased by a sign-out, another account, a deletion and an expiry.
+- A start with an expired OIDC or WorkOS session waits at most 5 seconds for the refresh and then returns the stored session.
+
+### Added
+
+- `subscribeAccountState(client, listener)` and the type `AccountState` give the session and the reason of its end as one state, which never holds both. A client needs `session`, `subscribe` and `subscribeSessionExpired`.
+- `@baukit/auth-native/server-profile` with `ServerProfileConfirmation`, `ServerProfileSession` and `forgetConfirmation`. It opens the last confirmed profile while the server cannot answer.
+- `new ClerkNativeClient({ storage, storageKey })` keeps the session for a start without network, and `loadFailed(cause)` reports a failed load of the SDK. Without the argument the client saves nothing.
+- `NativeOidcClient.signIn({ entry: 'register' })` opens the provider's registration form with `prompt=create`. `AuthorizationRequest.prompt` is `'login' | 'create'`, and the Expo browser flow sends it as given.
+  It does not ask first whether the browser is signed in at the provider, see the README.
+- `OidcError.reason` says why the provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `code` stays `authorization_failed`. A custom `BrowserFlowPort` passes it as `reason` of its `error` result.
+- Breaking: a custom `BrowserFlowPort` that switches over `AuthorizationRequest.prompt` must handle `'create'`.
+
+### Changed
+
+- Breaking: `clearSession({ reason: 'profile_erased', erased })` requires `erased`. Without it a listener cannot tell whose data to delete, because the client has no session any more when it runs. In `onProfileErased` pass `{ profileId: context.subject, account: context.refusedAccount }`. After an account deletion in the app pass `{ profileId }`. A call without types that leaves it out still ends the session.
+- The message of `invalid_token_response` is `The sign-in service returned an invalid token response.`, the same as in `@baukit/auth-web`. `OidcErrorCode` has the codes of both packages.
+- The `Provider` of `createClerkExpoClient` renders the app beside `ClerkProvider`, not below it. Hooks of `@clerk/expo` have no context in the app.
+- Tests that mock `@clerk/expo` need `getClerkInstance`, and `status`, `on` and `off` on the value of `useClerk`.
+- The package uses `@baukit/api-runtime` at run time, no longer for its types only.
+
 ## 0.51.4
 
 ### Fixed

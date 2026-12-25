@@ -10,11 +10,13 @@ use super::{
     ResealBatch, RingKeys, RowWriteError, SealedRows,
 };
 use crate::{
-    CredentialSecrets, CredentialVault, CredentialVaultError, EncryptedField, SealedCredentials,
+    CredentialSecrets, CredentialVault, CredentialVaultError, CredentialVersion, EncryptedField,
+    Replacement, SealedCredentials, StoredCredentials, VersionedCredentialVault,
 };
 
 const FOREIGN_KEY: &str = "baukit_credentials_data_key";
 const STORE_SQL: &str = "INSERT INTO baukit_credentials AS stored (scope_id, owner_id, record_id, ring, key_version, field_names, ciphertexts, nonces) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (scope_id) DO UPDATE SET record_id = EXCLUDED.record_id, ring = EXCLUDED.ring, key_version = EXCLUDED.key_version, field_names = EXCLUDED.field_names, ciphertexts = EXCLUDED.ciphertexts, nonces = EXCLUDED.nonces WHERE stored.owner_id = EXCLUDED.owner_id";
+const REPLACE_SQL: &str = "UPDATE baukit_credentials SET record_id = $4, key_version = $5, field_names = $6, ciphertexts = $7, nonces = $8 WHERE owner_id = $1 AND scope_id = $2 AND record_id = $3 AND ring = $9";
 const LOAD_SQL: &str = "SELECT scope_id, record_id, key_version, field_names, ciphertexts, nonces FROM baukit_credentials WHERE owner_id = $1 AND scope_id = $2 AND ring = $3";
 const DELETE_SQL: &str =
     "DELETE FROM baukit_credentials WHERE owner_id = $1 AND scope_id = $2 AND ring = $3";
@@ -38,10 +40,11 @@ const RESEAL_SQL: &str = "UPDATE baukit_credentials SET record_id = $4, key_vers
 ///
 /// An erasure deletes the credentials with [`erase_owner_credentials`]. [`CredentialVault::store`]
 /// runs on the pool and does not know whether the owner is still there, so a token refresh that
-/// ends after the erasure stores a working credential of the erased person. Two things stop it:
+/// ends after the erasure stores a working credential of the erased person. Three things stop it:
 ///
 /// - The product adds a foreign key from `owner_id` to its owner table with `ON DELETE CASCADE`,
 ///   as the header of the migration says. A late store then fails.
+/// - A refresh stores with [`VersionedCredentialVault::replace_version`], which never creates a row.
 /// - A write that knows its transaction uses [`Self::store_in`] in one that checks the erasure
 ///   fence first. `docs/guide/privacy.md` in the baukit repository shows a refresh job.
 pub struct PostgresCredentialVault<K = PostgresKeyRingStore> {
@@ -183,6 +186,32 @@ impl<K: KeyRingStore + 'static> PostgresCredentialVault<K> {
             .map_err(|error| RowWriteError::from_database(error, FOREIGN_KEY))
     }
 
+    async fn write_version(
+        &self,
+        owner_id: Uuid,
+        version: CredentialVersion,
+        sealed: &SealedCredentials,
+    ) -> Result<Replacement, RowWriteError> {
+        let (names, ciphertexts, nonces) = arrays(&sealed.fields);
+        let written = sqlx::query(REPLACE_SQL)
+            .bind(owner_id)
+            .bind(sealed.scope_id)
+            .bind(version.stored())
+            .bind(sealed.record_id)
+            .bind(sealed.key_version)
+            .bind(names)
+            .bind(ciphertexts)
+            .bind(nonces)
+            .bind(self.keys.ring().as_str())
+            .execute(&self.pool)
+            .await
+            .map_err(|error| RowWriteError::from_database(error, FOREIGN_KEY))?;
+        Ok(match written.rows_affected() {
+            0 => Replacement::Stale,
+            _ => Replacement::Replaced(CredentialVersion::from_stored(Some(sealed.record_id))),
+        })
+    }
+
     async fn read(
         &self,
         owner_id: Uuid,
@@ -223,16 +252,8 @@ impl<K: KeyRingStore + 'static> CredentialVault for PostgresCredentialVault<K> {
         owner_id: Uuid,
         scope_id: Uuid,
     ) -> Result<CredentialSecrets, CredentialVaultError> {
-        let (sealed, keys) = self
-            .keys
-            .open_row(
-                || self.read(owner_id, scope_id),
-                |sealed| sealed.key_version,
-            )
-            .await
-            .map_err(storage)?
-            .ok_or(CredentialVaultError::NotFound)?;
-        keys.cipher().open_record_for(owner_id, &sealed)
+        let stored = self.load_version(owner_id, scope_id).await?;
+        Ok(stored.secrets)
     }
 
     async fn delete(&self, owner_id: Uuid, scope_id: Uuid) -> Result<(), CredentialVaultError> {
@@ -244,6 +265,46 @@ impl<K: KeyRingStore + 'static> CredentialVault for PostgresCredentialVault<K> {
             .await
             .map_err(|error| storage(error.into()))?;
         owned(deleted.rows_affected())
+    }
+}
+
+impl<K: KeyRingStore + 'static> VersionedCredentialVault for PostgresCredentialVault<K> {
+    async fn load_version(
+        &self,
+        owner_id: Uuid,
+        scope_id: Uuid,
+    ) -> Result<StoredCredentials, CredentialVaultError> {
+        let (sealed, keys) = self
+            .keys
+            .open_row(
+                || self.read(owner_id, scope_id),
+                |sealed| sealed.key_version,
+            )
+            .await
+            .map_err(storage)?
+            .ok_or(CredentialVaultError::NotFound)?;
+        Ok(StoredCredentials {
+            version: CredentialVersion::from_stored(Some(sealed.record_id)),
+            secrets: keys.cipher().open_record_for(owner_id, &sealed)?,
+        })
+    }
+
+    async fn replace_version(
+        &self,
+        owner_id: Uuid,
+        scope_id: Uuid,
+        version: CredentialVersion,
+        secrets: &CredentialSecrets,
+    ) -> Result<Replacement, CredentialVaultError> {
+        self.keys
+            .store_row(async |keys| {
+                match keys.cipher().seal_record_for(owner_id, scope_id, secrets) {
+                    Ok(sealed) => self.write_version(owner_id, version, &sealed).await.map(Ok),
+                    Err(error) => Ok(Err(error)),
+                }
+            })
+            .await
+            .map_err(storage)?
     }
 }
 

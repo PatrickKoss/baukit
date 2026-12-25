@@ -168,6 +168,9 @@ class AndroidAdbRelayTests(unittest.TestCase):
     def test_the_relay_ends_with_a_killed_emulator_and_frees_the_port(self):
         process = self.start()
         client = self.connect()
+        packet = HEADER.pack(b"CNXN", 0x01000000, 4096, 0, 0, 9)
+        client.sendall(packet)
+        self.assertEqual(receive(client, len(packet)), packet)
         process.send_signal(signal.SIGKILL)
         process.wait()
         self.assertEqual(client.recv(1), b"")

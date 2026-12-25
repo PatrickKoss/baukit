@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `last_error` of a data subject job is a code, such as `execution_unavailable` in place of `data subject execution unavailable`, and the job runner logs it.
+
+### Fixed
+
+- Cancelling the job of an export or an erasure fails its operation with `data_subject_operation_failed`. Before, the operation stayed `pending` for ever, a request with the same idempotency key got it back, no purge removed it, and the job kept the subjects of the request. The fix is the new migration `0005_data_subject_cancelled_job.sql` (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`), which products copy into their own migrations. It also fails operations that are stuck already.
+- A worker no longer waits for a data subject operation when it ends the expired last attempt of its job. While that attempt still worked, every claim waited for it, up to the time limit of a database answer, so jobs of all types stood still. When the clocks of the two workers differed, PostgreSQL could also end one of them with a deadlock error. The claim now ends the job and its operation at once, and the attempt writes no result. During a rolling update it leaves a job alone while a worker of an earlier release holds the operation, and a later claim ends it. The fix is the new migration `0004_data_subject_expired_attempt.sql` (`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`), which products copy into their own migrations.
+- Ending a data subject job while an attempt still works on it can no longer deadlock. The attempt locked its operation first and its job last, and a failure or a cancellation locked them the other way round. When the last attempt completed just as the worker gave up on it at the job timeout, PostgreSQL ended one of the two. When it ended the failure, the operation stayed `pending` until a claim found the expired lease. The attempt now completes its job before it writes to the operation, and the failure or cancellation no longer waits for the work of the attempt.
+- A data subject job whose `operationId` is not a UUID can end as failed. Before, its failure update returned an error, and once its lease had expired so did every later claim. The same migration contains this fix.
+- `InMemoryConsentStore` records `recorded_at` to the microsecond, as `PostgresConsentStore` does. `tests/adapter_vs_fake.rs` holds both stores equal on generated command streams.
+- An export or an erasure no longer fails an attempt because the worker's clock is behind the clock of PostgreSQL. The operation starts at the database's time and ended at the worker's time, and a receipt that ends before it starts cannot be signed. The attempt rolled back and ran again, and with clocks more than a few seconds apart the operation used up its attempts and failed. Such an operation now ends at the time it started.
+- An export or an erasure may take longer than one lease of its job. Before, the renewal of the lease waited for the operation, so the job lost its lease, rolled back and ran again until its attempts were used up.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

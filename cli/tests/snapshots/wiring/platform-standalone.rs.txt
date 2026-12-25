@@ -146,7 +146,7 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
-    tasks: TaskSupervisor,
+    mut tasks: TaskSupervisor,
     shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
@@ -158,8 +158,12 @@ async fn serve(
         let traffic_gate = traffic_gate.clone();
         move || traffic_gate.stop_accepting()
     });
-    let erasure_reports =
-        spawn_erasure_reports(backend.api.pool.clone(), &config.product, shutdown.clone())?;
+    spawn_erasure_reports(
+        &mut tasks,
+        backend.api.pool.clone(),
+        &config.product,
+        &shutdown,
+    )?;
     let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
@@ -190,9 +194,6 @@ async fn serve(
     }
     let _signal_result = signal_task.await;
     shutdown.run_during_drain(tasks.join()).await??;
-    if let Some(erasure_reports) = erasure_reports {
-        shutdown.run_during_drain(erasure_reports).await??;
-    }
     if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }

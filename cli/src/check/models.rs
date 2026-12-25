@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::fmt;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use serde::Deserialize;
 
-use super::{CheckContext, Finding, Rule, relative, walk};
+use super::{CheckContext, Finding, Rule, exceptions::Section, relative, walk};
 use crate::doctor_layout::module_directory;
 
 mod actions;
@@ -22,6 +24,52 @@ const TS_PACKAGE: &str = "@baukit/trace-validation";
 const TS_EMIT: &str = ".emit(";
 const TS_TRACE_RUN: &str = "new TraceRun(";
 const TS_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
+
+/// A model or an event without a line in the traces of a test run. `baukit models coverage` runs it.
+pub const TRACE_COVERAGE: &str = "trace-coverage";
+
+/// `[models]` in `baukit-check.toml`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ModelsSection {}
+
+impl Section for ModelsSection {
+    const CHECK: &'static str = MODELS_DIR;
+    const RULES: &'static [&'static str] = &[TRACE_COVERAGE];
+    type Target = ModelTarget;
+}
+
+/// A whole model, or one event of its trace spec.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelTarget {
+    pub model: String,
+    pub event: Option<String>,
+}
+
+impl ModelTarget {
+    pub fn model(name: &str) -> Self {
+        Self {
+            model: name.to_owned(),
+            event: None,
+        }
+    }
+
+    pub fn event(model: &str, event: String) -> Self {
+        Self {
+            model: model.to_owned(),
+            event: Some(event),
+        }
+    }
+}
+
+impl fmt::Display for ModelTarget {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.event {
+            Some(event) => write!(formatter, "`{}: {event}`", self.model),
+            None => write!(formatter, "model `{}`", self.model),
+        }
+    }
+}
 
 /// Every model with a `models/<Name>/<Name>Trace.tla` has code that emits its events and a
 /// test that writes its traces, the trace spec and the code agree on the event names, and every
@@ -286,12 +334,12 @@ impl CargoLayout {
             let Ok(table) = text.parse::<toml::Table>() else {
                 continue;
             };
-            let crate_dir = normalize(crate_dir);
+            let crate_dir = walk::normalize(crate_dir);
             if let Some(name) = package_name(&table) {
                 packages.insert(name.to_owned(), crate_dir.clone());
             }
             for path in test_target_paths(&table) {
-                let target = normalize(&crate_dir.join(path));
+                let target = walk::normalize(&crate_dir.join(path));
                 if let Some(modules) = module_directory(&target) {
                     layout.test_targets.insert(modules, crate_dir.clone());
                 }
@@ -312,7 +360,7 @@ impl CargoLayout {
 
     /// The crate whose `[[test]]` target is `path`, or whose target's module directory holds it.
     fn test_owner(&self, path: &Path) -> Option<&PathBuf> {
-        normalize(path)
+        walk::normalize(path)
             .ancestors()
             .find_map(|dir| self.test_targets.get(dir))
     }
@@ -441,30 +489,13 @@ fn is_identifier(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// `path` without `.` and with each `..` folded into its parent, without touching the disk.
-fn normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() {
-                    normalized.push(component);
-                }
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
-}
-
 /// The nearest directory above `path`, inside `root`, that holds `manifest`.
 fn unit_dir(root: &Path, path: &Path, manifest: &str) -> Option<PathBuf> {
     path.ancestors()
         .skip(1)
         .take_while(|dir| dir.starts_with(root))
         .find(|dir| dir.join(manifest).is_file())
-        .map(normalize)
+        .map(walk::normalize)
 }
 
 fn check_model(
@@ -607,9 +638,7 @@ fn spec_events(spec: &str) -> Vec<(usize, String)> {
 mod tests {
     use std::path::Path;
 
-    use std::path::PathBuf;
-
-    use super::{constructor_calls, is_test_file, normalize, spec_events};
+    use super::{constructor_calls, is_test_file, spec_events};
 
     #[test]
     fn test_files_sit_under_tests_or_hold_a_test_fn() {
@@ -633,14 +662,6 @@ mod tests {
         assert_eq!(
             spec_events(spec),
             vec![(2, "Claim".to_owned()), (4, "Sweep".to_owned())]
-        );
-    }
-
-    #[test]
-    fn normalize_folds_parent_dirs_without_the_disk() {
-        assert_eq!(
-            normalize(Path::new("./backend/crates/app/../../tests/a.rs")),
-            PathBuf::from("backend/tests/a.rs")
         );
     }
 

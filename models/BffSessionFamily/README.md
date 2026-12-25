@@ -95,12 +95,16 @@ family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp
 | `BffSessionFamily_failed_commit_current.cfg` | violation of `HonestNeverLoggedOut`: a commit that fails and is retried without a reservation (`Design = "unreserved"`) |
 | `BffSessionFamily_failed_commit_fixed.cfg` | pass: every invariant with `CommitFails`, `ResponseLoss` and `GraceCanLapse` on |
 | `BffSessionFamily_one_look_current.cfg` | violation of `HonestNeverLoggedOut`: a request that was held up treats its cookie as one that just arrived (`Design = "one_look"`) |
-| `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut`. `VIEW Relevant` drops values that no action reads any more, which keeps it at a few seconds |
+| `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut`. |
 | `BffSessionFamily_outages_fixed.cfg` | pass: `HonestNeverLoggedOut` and `LiveOwnerKeepsHead` with two outages of any length and `AnswerTicks = 1`. Three outages in one challenge fail. With 2 ticks one outage passes and two fail, and with 3 ticks one fails |
 | `BffSessionFamily_dead_owner_fixed.cfg` | pass: `DeadOwnerIsReplaced` with `ProcessDies` and an outage. Two rows and `Window = 3` keep it at half a minute |
 | `residual/LostResponse.cfg` | violation of `HonestNeverLoggedOut`, not run in CI (see below) |
 
 Tabs t1 to t3, up to 5 rows, or 4 with a failed commit or a crash. `check.sh` runs every `<Name>_*_fixed.cfg` as a config that must pass.
+The larger configs use `VIEW Relevant`. It leaves out the cookie that an ended request brought and a new token that is
+stored or given up. No action, invariant or action property reads them, so states that differ only there behave the
+same.
+
 `BffSessionFamily.cfg` and `BffSessionFamily_current.cfg` assume the browser receives every response it waits for and
 retries within the grace window.
 
@@ -316,8 +320,8 @@ usable, and a logout with an old cookie that deleted a session whose new cookie 
 as a reuse. `second_sign_in_then_purge.ndjson` is
 the first schedule with today's code, followed by a purge. `stale_logout_revokes_live_family.ndjson` is driver seed 5 of
 `bff_session_end`, where somebody with a copied old cookie logs out and the family is revoked.
-`stale_logout_keeps_live_family_rejected_at_8.ndjson` is the same seed in 0.46.0, where the logout ended nothing
-and the next cookie still refreshed.
+`stale_logout_keeps_live_family_rejected_at_7.ndjson` is the same seed in 0.46.0, where the logout ended nothing
+and logged neither `gone` nor `revoked`.
 `logout_after_lost_response_ends_family.ndjson` is seed 3, a logout 30 s after a lost response.
 `purge_of_live_family_rejected_at_4.ndjson` is a purge that deletes a family in use.
 `service_failed_commit_keeps_session.ndjson`, `service_failed_recovery_commit_keeps_session.ndjson` and
@@ -328,3 +332,14 @@ stores its row after the logout.
 `service_second_look_gives_way.ndjson` and `service_second_look_at_recovered_head_gives_way.ndjson` are second-look
 seeds 1 and 2. In `service_second_look_revokes_rejected_at_11.ndjson` the waiting tab revokes the family instead, as
 the code did before `GiveWay`.
+`logout_from_refreshing_tab_rejected_at_7.ndjson` is edited by hand too: a logout with a replaced cookie names the tab
+of a refresh that still retries its commit. A request never takes the tab of another one that runs.
+
+What the trace spec accepts on purpose about a `Logout`:
+
+- Any idle tab. The service cannot see browser tabs, so `tab` is a slot of the pool, and idle slots are alike.
+- The old or the new cookie after a `CommitStore` without `delivered`. The service does not know whether the
+  response arrived. The cookie of the `Logout` is the first line that shows it.
+- `gone` or `revoked` for an unused head past its grace. Which one is right depends on `LOST_RESPONSE_CAP`, which the
+  model leaves open (`inCap`). The service could log only its own decision, so the line would confirm itself.
+  `logout_past_the_lost_response_cap_revokes_the_family` in `refresh_tests.rs` covers the limit with a `FakeClock`.

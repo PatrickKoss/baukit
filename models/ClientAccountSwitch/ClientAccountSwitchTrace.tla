@@ -14,7 +14,7 @@ EXTENDS ClientAccountSwitch
 VARIABLES l
 
 TraceSchema ==
-    [Deliver |-> [args |-> {"op"}, state |-> {"active"}],
+    [Deliver |-> [args |-> {"op", "subject"}, state |-> {"active"}],
      Respond |-> [args |-> {"subject"}, state |-> {}],
      EraseLocalDelete |-> [args |-> {"subject"}, state |-> {}],
      SignedIn |-> [args |-> {"subject"}, state |-> {}],
@@ -42,10 +42,22 @@ ASSUME TraceSchemaValid
 
 Next1(e) == l \in 1..Len(TraceLog) /\ logline.event = e
 
+\* A select publishes the partition of the subject it names, or nothing when it
+\* failed or a later operation replaced it. The others name no subject and
+\* publish nothing.
+DeliverFitsOperation ==
+    LET subject == logline.args.subject
+        published == logline.state.active
+    IN  IF logline.args.op = "select"
+        THEN subject \in Subjects /\ published \in {None, subject}
+        ELSE /\ logline.args.op \in {"clear", "expire"}
+             /\ subject = None /\ published = None
+
 \* selectSubject, clear or handleSessionExpired settled; active is the
 \* subject of the partition it published, or "none".
 IsDeliver ==
     /\ IsEvent("Deliver")
+    /\ DeliverFitsOperation
     /\ Deliver
     /\ Logged(logline.state, "active", active')
 
@@ -53,6 +65,7 @@ IsDeliver ==
 \* shows, such as clear() with nobody signed in, changes nothing.
 IsDeliverSignedOut ==
     /\ IsEvent("Deliver")
+    /\ DeliverFitsOperation
     /\ token = None /\ active = None /\ ~pending
     /\ Logged(logline.state, "active", None)
     /\ UNCHANGED vars

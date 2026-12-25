@@ -2487,17 +2487,17 @@ ids = [
   "CVE-2026-97053",
 ]
 
-[images."zookeeper:3.9.7@sha256:7654645af057c76db8facc77c5d6fc0749f0f566bdd5c41efe6e3b824d1248c0"]
+[images."zookeeper:3.9.7@sha256:0601c90128c8031369f926c6c8e65700434ab2b1bb25718f86636202ca23c5d6"]
 expires = 2027-01-16
-reason = "zookeeper:3.9.7: no fixed upstream release exists as of 2026-11-24. 3.9.7 is the newest upstream release, and its 2026-11-20 rebuild (sha256:23f7fe549a6be53e39f9bf90cfa82542b4c7df8e8a19374ce4f3625cd11fa86b) still ships these. CVE-2026-77422 and CVE-2026-77423 are ReDoS in the grep and less builtins of lib/jline-3.30.14-jdk8.jar, which only the interactive zkCli shell uses, not the server PostHog runs. Follow-up RF29. CVE-2026-136270 is the glibc flaw that passes an unsanitized OUTPUT_CHARSET environment variable to setuid (AT_SECURE) programs (GLIBC-SA-2026-0033), a local privilege escalation that needs an attacker who already controls a process's environment in the container and a setuid program to run; Ubuntu 22.04 libc6, libc-bin and locales 2.35-0ubuntu3.15, fixed in 2.35-0ubuntu3.19; as of 2026-12-09 no upstream image ships it (the tag's 2026-11-30 rebuild, sha256:3b6f2194309c5db3314a1c3a27ac6698b3e1145679983782a9402510b8789086, ships 2.35-0ubuntu3.18). The container sets allowPrivilegeEscalation: false, so the kernel ignores setuid bits."
+reason = "zookeeper:3.9.7: no fixed upstream release exists as of 2026-12-24. 3.9.7 is the newest upstream release, and its newest rebuild, from 2026-12-16, is the pinned digest and still ships these. CVE-2026-77422 and CVE-2026-77423 are ReDoS in the grep and less builtins of lib/jline-3.30.14-jdk8.jar, which only the interactive zkCli shell uses, not the server PostHog runs. CVE-2026-93451, CVE-2026-93452 and CVE-2026-108106 are in lib/snappy-java-1.1.10.5.jar, fixed in 1.1.10.9. The server uses it only for snapshots when snapshot.compression.method is snappy. The default is no compression, and the platform does not set the option. Follow-up RF29."
 ids = [
   "CVE-2026-10050",
   "CVE-2026-108106",
-  "CVE-2026-136270",
   "CVE-2026-2332",
   "CVE-2026-77422",
   "CVE-2026-77423",
   "CVE-2026-93451",
+  "CVE-2026-93452",
 ]
 
 [images."postgres:14.25-alpine3.24@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20"]

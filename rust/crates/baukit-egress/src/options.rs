@@ -2,9 +2,9 @@ use std::{fmt, str::FromStr, sync::Arc, time::Duration};
 
 use axum::http::HeaderName;
 use baukit_resilience::BreakerPolicy;
-use reqwest::Certificate;
+use reqwest::{Certificate, Url};
 
-use crate::{AddressPolicy, HostAllowlist};
+use crate::{AddressPolicy, HostAllowlist, host_allowlist::bare_host};
 
 const DEFAULT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -42,6 +42,7 @@ pub struct EgressOptions {
     circuit_breaker: Option<BreakerPolicy>,
     max_in_flight: usize,
     host_allowlist: Option<HostAllowlist>,
+    named_hosts: Vec<String>,
 }
 
 /// A rejected [`EgressOptions`] value.
@@ -119,6 +120,7 @@ impl Default for EgressOptions {
             circuit_breaker: Some(BreakerPolicy::default()),
             max_in_flight: DEFAULT_MAX_IN_FLIGHT,
             host_allowlist: None,
+            named_hosts: Vec::new(),
         }
     }
 }
@@ -144,6 +146,11 @@ impl EgressOptions {
     /// To restrict every client of a deployment, set
     /// [`ALLOWED_HOSTS_ENV`](crate::ALLOWED_HOSTS_ENV) instead. A URL must be on
     /// both lists when both are set. Every DNS answer still has to pass the address policy.
+    ///
+    /// The entries also name hosts in telemetry. Spans and the
+    /// [`EGRESS_DESTINATION_INFO`](crate::EGRESS_DESTINATION_INFO) gauge show an exact
+    /// entry as the host and a wildcard entry as the wildcard. List fixed hosts from code
+    /// or operator config, never a host that a user typed.
     #[must_use]
     pub fn with_host_allowlist(mut self, allowlist: HostAllowlist) -> Self {
         self.host_allowlist = Some(allowlist);
@@ -154,6 +161,25 @@ impl EgressOptions {
     #[must_use]
     pub const fn host_allowlist(&self) -> Option<&HostAllowlist> {
         self.host_allowlist.as_ref()
+    }
+
+    /// Names the host of `url` in telemetry and changes nothing about what the client may reach.
+    ///
+    /// For a URL from operator config on a client whose policy is wider than one endpoint.
+    /// Spans and the [`EGRESS_DESTINATION_INFO`](crate::EGRESS_DESTINATION_INFO) gauge then
+    /// show the host, which may be an IP address. Each call adds one host. Never pass a URL
+    /// that a user typed or that a user can store. A client whose policy is a tenant's
+    /// [`AllowedEndpoint`](crate::AllowedEndpoint) names no host.
+    #[must_use]
+    pub fn with_named_host(mut self, url: &Url) -> Self {
+        self.named_hosts.extend(bare_host(url));
+        self
+    }
+
+    /// Returns the hosts added with [`Self::with_named_host`], IPv6 without brackets.
+    #[must_use]
+    pub fn named_hosts(&self) -> &[String] {
+        &self.named_hosts
     }
 
     /// Sets which resolved addresses may be reached.

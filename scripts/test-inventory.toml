@@ -99,21 +99,28 @@ evidence = [
 
 [[run]]
 step = "ts-check"
-files = ["typescript/packages/navigation/src/**/*.test.ts", "typescript/packages/navigation/src/web.test.tsx"]
+files = [
+  "typescript/packages/navigation/src/**/*.test.ts",
+  "typescript/packages/navigation/src/web.test.tsx",
+  "typescript/packages/navigation/src/expo-page-of-one-record.test.tsx",
+]
 evidence = [
   "run test:workspace",
   { file = "typescript/package.json", text = "vitest run" },
   { file = "typescript/vitest.config.ts", text = "include: ['src/**/*.test.ts']" },
-  { file = "typescript/vitest.config.ts", text = "include: ['src/web.test.tsx']" },
+  { file = "typescript/vitest.config.ts", text = "include: NAVIGATION_DOM_TESTS" },
 ]
 
 [[run]]
 step = "ts-check"
-files = ["typescript/packages/navigation/src/native.test.tsx"]
+files = [
+  "typescript/packages/navigation/src/native.test.tsx",
+  "typescript/packages/navigation/src/native-bar-labels.test.tsx",
+]
 evidence = [
   "run test:workspace",
   { file = "typescript/package.json", text = "jest --ci --config jest.config.cjs" },
-  { nearest = "jest.config.cjs", text = "testMatch: ['<rootDir>/src/{name}']" },
+  { nearest = "jest.config.cjs", text = "'<rootDir>/src/{name}'" },
 ]
 
 [[run]]
@@ -163,6 +170,11 @@ evidence = [
 step = "ts-check"
 files = ["typescript/scripts/*.test.mjs"]
 evidence = ["run test:source-maps", { file = "typescript/package.json", text = "node --test scripts/{name}" }]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/packages/*/scripts/*.test.mjs"]
+evidence = ["run test:workspace", { nearest = "package.json", text = "node --test scripts/{name}" }]
 
 [[run]]
 step = "ts-browser"
@@ -221,6 +233,11 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:lib/{stem}" }]
 step = "model-traces"
 files = ["rust/crates/baukit-suite/tests/support/link_trace.rs"]
 evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/protocol::{stem}" }]
+
+[[run]]
+step = "model-traces"
+files = ["rust/crates/baukit-integrations/tests/token_renewal/trace.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:token_renewal/{stem}" }]
 
 # The cli test runs the script tests of a generated product through the step that products run.
 [[run]]
@@ -344,6 +361,15 @@ files = ["typescript/packages/auth-node/scripts/keycloak-conformance.mjs"]
 evidence = [
   "scripts/keycloak-browser.sh",
   { file = "scripts/keycloak-browser.sh", text = 'node "$auth_node/scripts/{name}"' },
+]
+
+[[run]]
+step = "keycloak-browser"
+files = ["typescript/packages/auth-node/scripts/keycloak-second-tab.mjs"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "scripts/keycloak-browser.sh", text = "bash scripts/keycloak-second-tab.sh" },
+  { file = "scripts/keycloak-second-tab.sh", text = "node typescript/packages/auth-node/scripts/{name}" },
 ]
 
 [[not_run]]

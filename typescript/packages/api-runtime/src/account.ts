@@ -59,7 +59,7 @@ export class RequestAccount {
     authorization: string | null,
     tokenProvider: TokenProvider | undefined,
   ): Promise<boolean> {
-    if (this.#currentSubject === undefined) return true;
+    if (this.#currentSubject === undefined) return false;
     if (!this.isUnchanged()) return false;
     const token = await currentToken(tokenProvider);
     if (this.#hasNewSubject()) return false;
@@ -90,6 +90,20 @@ export class RequestAccount {
     if (match !== 'same' || typeof token !== 'string') return { match };
     const isRenewed = authorization !== null && namesSameAccount(authorization, bearer(token));
     return isRenewed ? { match, renewedToken: token } : { match };
+  }
+
+  /**
+   * Whether the session of a refused request is gone, because nobody or another account is signed in. A
+   * token that cannot be read says nothing.
+   */
+  async hasEnded(
+    authorization: string | null,
+    tokenProvider: TokenProvider | undefined,
+  ): Promise<boolean> {
+    const token = await currentToken(tokenProvider);
+    if (token === undefined) return false;
+    if (token === null) return authorization !== null;
+    return this.#currentSubject !== undefined && this.#match(authorization, token) === 'other';
   }
 
   /**

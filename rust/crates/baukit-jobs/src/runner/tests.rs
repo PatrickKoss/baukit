@@ -18,9 +18,11 @@ use crate::{
 };
 
 mod clock;
+mod failure_log;
 mod future_size;
 mod late_claim;
 mod lifecycle;
+mod panic;
 mod recurring;
 mod reliability;
 mod stop_worker;
@@ -373,6 +375,7 @@ fn attempt_context<H: JobHandler>(
     Arc::new(AttemptContext {
         clock: SystemClock,
         store,
+        job_types: handler.job_types(),
         handler,
         config,
         drain: CancellationToken::new(),
@@ -404,6 +407,8 @@ struct FakeStore {
     sampled_job_types: Mutex<Vec<Vec<String>>>,
     block_claim: AtomicBool,
     hang_claims: AtomicBool,
+    panic_on_claim: AtomicBool,
+    panic_on_complete: AtomicBool,
     claim_started: Notify,
     claim_release: Notify,
     enqueued: Mutex<Vec<NewJob>>,
@@ -442,6 +447,8 @@ impl FakeStore {
             sampled_job_types: Mutex::new(Vec::new()),
             block_claim: AtomicBool::new(false),
             hang_claims: AtomicBool::new(false),
+            panic_on_claim: AtomicBool::new(false),
+            panic_on_complete: AtomicBool::new(false),
             claim_started: Notify::new(),
             claim_release: Notify::new(),
             enqueued: Mutex::new(Vec::new()),
@@ -521,6 +528,7 @@ impl JobStore for FakeStore {
     ) -> impl Future<Output = Result<Option<ClaimedJob>, StoreError>> + Send {
         Box::pin(async move {
             self.take_failure()?;
+            assert!(!self.panic_on_claim.load(Ordering::SeqCst));
             lock(&self.max_per_key_seen).push(max_per_key);
             if self.hang_claims.load(Ordering::SeqCst) {
                 std::future::pending::<()>().await;
@@ -565,6 +573,7 @@ impl JobStore for FakeStore {
         _now: jiff::Timestamp,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         Box::pin(async move {
+            assert!(!self.panic_on_complete.swap(false, Ordering::SeqCst));
             self.completed.fetch_add(1, Ordering::SeqCst);
             self.transition.notify_one();
             Ok(true)
