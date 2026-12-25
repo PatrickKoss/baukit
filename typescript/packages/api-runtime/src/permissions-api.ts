@@ -5,9 +5,9 @@ import {
   isRecord,
   isString,
   isStringArray,
-  parseJson,
 } from '@baukit/type-guards';
 
+import { isMissingOr, isTime, parsedAnswer } from './answer.js';
 import { isApiError, type ApiRequestInit, type FetchImplementation } from './index.js';
 
 /** What a permission allows. `send`, `spend` and `fetch` reach outside the account. */
@@ -97,14 +97,6 @@ function isPermissionList(
   );
 }
 
-function isTime(value: unknown): value is string {
-  return isString(value) && !Number.isNaN(Date.parse(value));
-}
-
-function isMissingOr(guard: (value: unknown) => boolean, value: unknown): boolean {
-  return value === undefined || guard(value);
-}
-
 function isCredential(value: unknown): value is Credential & Record<string, unknown> {
   return (
     isRecord(value) &&
@@ -138,14 +130,8 @@ function isListOf<T>(guard: (value: unknown) => value is T) {
   return (value: unknown): value is readonly T[] => Array.isArray(value) && value.every(guard);
 }
 
-async function parsed<T>(
-  answer: Promise<Response>,
-  guard: (value: unknown) => value is T,
-): Promise<T> {
-  const text = await (await answer).text();
-  const value = parseJson(text, guard);
-  if (value === undefined) throw new TypeError('The API returned an invalid permissions response.');
-  return value;
+function parsed<T>(answer: Promise<Response>, guard: (value: unknown) => value is T): Promise<T> {
+  return parsedAnswer(answer, guard, 'permissions');
 }
 
 /** The server accepted a change, but its answer is cut off or invalid. Holds no part of the answer. */
