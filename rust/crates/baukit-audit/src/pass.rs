@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 
 use crate::{
-    AuditError, AuditLog, ChainVerification, RetentionPolicy, TenantId, VerificationSummary,
-    port::RETENTION_BATCH,
+    AuditError, AuditLog, ChainVerification, RetentionCursor, RetentionPolicy, TenantId,
+    VerificationSummary, port::RETENTION_BATCH,
 };
 
 const ONE: u32 = 1;
@@ -35,8 +35,8 @@ enum Phase {
 
 /// One verify-then-retain pass in steps a caller can stop between.
 ///
-/// A step verifies one tenant or applies retention to one batch of one tenant. Every chain is
-/// verified before the first row goes. A tenant whose chain could not be read keeps its rows, and
+/// A step verifies all chains of one tenant or does one batch of retention for one tenant. Every chain is
+/// verified before the first row goes. A tenant with a chain that could not be read keeps its rows, and
 /// the pass ends with the error after the other tenants are done.
 #[derive(Debug, Default)]
 pub struct Pass {
@@ -44,6 +44,7 @@ pub struct Pass {
     after: Option<TenantId>,
     summary: VerificationSummary,
     unread: BTreeSet<TenantId>,
+    from: RetentionCursor,
     failed: Option<AuditError>,
 }
 
@@ -100,21 +101,20 @@ impl Pass {
         policy: &RetentionPolicy,
         now: Timestamp,
     ) -> u64 {
-        match log
-            .retain_batch(&tenant, policy, now, RETENTION_BATCH)
+        let (deleted, next) = match log
+            .retain_batch(&tenant, policy, now, self.from, RETENTION_BATCH)
             .await
         {
-            Ok(outcome) => {
-                if !outcome.more {
-                    self.after = Some(tenant);
-                }
-                outcome.deleted
-            }
+            Ok(batch) => (batch.outcome.deleted, batch.next),
             Err(error) => {
                 self.failed.get_or_insert(error);
-                self.after = Some(tenant);
-                0
+                (0, None)
             }
+        };
+        if next.is_none() {
+            self.after = Some(tenant);
         }
+        self.from = next.unwrap_or_default();
+        deleted
     }
 }

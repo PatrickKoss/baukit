@@ -62,6 +62,13 @@ def pins(root: Path, release_file: str) -> dict[str, str]:
     return dict(line.split("=", 1) for line in listing.splitlines())
 
 
+def image_builds(stderr: str) -> tuple[list[str], list[str]]:
+    """The calls that only ask the registry for images, and the builds."""
+    calls = [line for line in stderr.splitlines() if " buildx build " in line]
+    asks = [call for call in calls if " --call=outline " in call]
+    return asks, [call for call in calls if call not in asks]
+
+
 class ReleaseDryRunTest(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
@@ -123,9 +130,9 @@ class ReleaseDryRunTest(unittest.TestCase):
         release = self.script("release.sh")
         self.assertEqual(release.returncode, 0, release.stderr)
         lines = release.stderr.splitlines()
-        builds = [line for line in lines if " buildx build " in line]
+        asks, builds = image_builds(release.stderr)
         names = pins(self.root, TESTING)
-        self.assertEqual(len(builds), len(names), builds)
+        self.assertEqual((len(asks), len(builds)), (len(names), len(names)), asks + builds)
         for name in names:
             with self.subTest(image=name):
                 tag = f"-{name}:{source} "
@@ -160,13 +167,15 @@ class ReleaseDryRunTest(unittest.TestCase):
         checker.write_text('echo "refused $*" >&2\nexit 1\n', encoding="utf-8")
         self.commit("a release check that refuses")
 
-    def script_with_stubbed_tools(self, name: str) -> subprocess.CompletedProcess[str]:
+    def script_with_stubbed_tools(
+        self, name: str, docker: str = ""
+    ) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as temporary:
             commands = Path(temporary)
             for command in ("cargo", "cosign", "trivy"):
                 self.stub(commands, command, "exit 0")
             digest = "sha256:" + "a" * 64
-            self.stub(commands, "docker", f'[ "$2" != imagetools ] || echo {digest}')
+            self.stub(commands, "docker", f'[ "$2" != imagetools ] || echo {digest}\n{docker}')
             return subprocess.run(
                 ["bash", str(self.root / "scripts" / name)],
                 cwd=self.root,
@@ -177,6 +186,8 @@ class ReleaseDryRunTest(unittest.TestCase):
                     "COSIGN_PASSWORD": "",
                     "REGISTRY_TOKEN": "",
                     "LAB_REGISTRY_TOKEN": "",
+                    "DOCKER_RETRY_DELAY_SECONDS": "0",
+                    "CALLS": str(self.root.parent / f"{self.root.name}-calls"),
                 },
                 capture_output=True,
                 text=True,
@@ -195,8 +206,30 @@ class ReleaseDryRunTest(unittest.TestCase):
                 self.assertEqual(git(self.root, "rev-parse", "HEAD"), before)
                 self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
+    def test_a_release_asks_a_failing_registry_again_and_a_missing_image_ends_it(self) -> None:
+        self.refuse_in_the_release_check()
+        calls = self.root.parent / f"{self.root.name}-calls"
+        self.addCleanup(calls.unlink, missing_ok=True)
+        images = len(pins(self.root, TESTING))
+        for failure, asked, built in (
+            ("read: connection reset by peer", images + 1, images),
+            ("docker.io/library/rust:0: not found", 1, 0),
+        ):
+            with self.subTest(failure):
+                calls.write_text("", encoding="utf-8")
+                result = self.script_with_stubbed_tools(
+                    "release.sh",
+                    'echo "docker $*" >>"$CALLS"\n'
+                    'case "$*" in *" --call=outline "*) ;; *) exit 0 ;; esac\n'
+                    '[ "$(grep -c call=outline "$CALLS")" -gt 1 ] && exit 0\n'
+                    f'echo "{failure}" >&2\nexit 1',
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                asks, builds = image_builds(calls.read_text(encoding="utf-8"))
+                self.assertEqual((len(asks), len(builds)), (asked, built), result.stderr)
+
     def assert_provenance(self, stderr: str) -> None:
-        builds = len([line for line in stderr.splitlines() if " buildx build " in line])
+        builds = len(image_builds(stderr)[1])
         lines = [line for line in stderr.splitlines() if "--type slsaprovenance1" in line]
         attests = [line for line in lines if line.startswith("+ cosign attest ")]
         verifies = [line for line in lines if line.startswith("+ cosign verify-attestation ")]

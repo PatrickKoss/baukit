@@ -87,7 +87,7 @@ class ShardTest(Checkout):
         self.assertEqual(code, 1)
         self.assertLessEqual(self.deadline - time.monotonic(), mutants.STRYKER_SHARD_LIMIT_SECONDS)
         self.assertIn("1 of 2 packages are finished", output)
-        self.assertIn("NOT FINISHED slow: 2 results saved", output)
+        self.assertIn("NOT FINISHED slow: 0 mutants tested, 2 results saved", output)
         self.assertNotIn("NOT FINISHED done", output)
         summary = self.summary.read_text()
         self.assertIn("Not every mutant was tested", summary)
@@ -121,6 +121,56 @@ class ShardTest(Checkout):
         ):
             self.assertEqual(mutants.run_turbo_mutate(["done"], []), 0)
         self.assertFalse(self.summary.exists())
+
+
+class SavedResultsTest(Checkout):
+    """A fake Stryker keeps the results it finds and is cut off after one mutant of its own."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.test = self.saved("slow").parents[1] / "src/index.test.ts"
+        self.test.write_text("old test")
+        report = results("Survived", "Survived", "Killed")
+        static, covered, killed = report["files"]["src/index.ts"]["mutants"]
+        static |= {"static": True, "duration": 7}
+        covered["duration"] = 7
+        killed |= {"static": True, "duration": 7}
+        report["testFiles"] = {"src/index.test.ts": {"source": "old test", "tests": []}}
+        self.write(self.saved("slow"), report)
+
+    def run_stryker(self) -> list[int]:
+        with (
+            mock.patch.object(mutants, "install_stryker"),
+            mock.patch.object(mutants, "running_process"),
+            mock.patch.object(mutants, "wait_until", self.cut_off),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            mutants.run_turbo_mutate(["slow"], [])
+        return self.kept
+
+    def cut_off(self, *_: object) -> None:
+        report = json.loads(self.saved("slow").read_text())
+        listed = report["files"]["src/index.ts"]["mutants"]
+        self.kept = [mutant["location"]["start"]["line"] for mutant in listed]
+        listed.append({"status": "Killed", "duration": 3})
+        self.write(self.saved("slow"), report)
+
+    def test_a_new_test_file_makes_static_survivors_run_again(self) -> None:
+        self.test.with_name("new.test.ts").write_text("new test")
+        self.assertEqual(self.run_stryker(), [2, 3])
+
+    def test_a_changed_test_makes_static_survivors_run_again(self) -> None:
+        self.test.write_text("new test")
+        self.assertEqual(self.run_stryker(), [2, 3])
+
+    def test_static_survivors_keep_their_result_while_the_tests_are_the_same(self) -> None:
+        self.test.with_name("page.browser.test.ts").write_text("not a unit test")
+        self.assertEqual(self.run_stryker(), [1, 2, 3])
+
+    def test_a_run_that_was_cut_off_counts_only_the_mutants_it_tested(self) -> None:
+        self.run_stryker()
+        self.assertEqual(stryker_results.tested_mutants(self.root, "slow"), 1)
+        self.assertEqual(stryker_results.saved_results(self.root, "slow"), 4)
 
 
 class SplitTest(unittest.TestCase):

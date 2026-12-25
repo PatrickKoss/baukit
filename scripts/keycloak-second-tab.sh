@@ -27,9 +27,9 @@ trap 'cleanup 130' INT
 trap 'cleanup 143' TERM
 
 docker network create "$name" >/dev/null
-docker run --detach --name "$name-mailbox" --network "$name" --network-alias mailbox \
+bash scripts/docker-retry.sh docker run --detach --name "$name-mailbox" --network "$name" --network-alias mailbox \
     --memory 128m --publish 127.0.0.1::8025 "$mailbox_image" >/dev/null
-docker run --detach --name "$name-keycloak" --network "$name" --cpus 2 --memory 1g \
+bash scripts/docker-retry.sh docker run --detach --name "$name-keycloak" --network "$name" --cpus 2 --memory 1g \
     --publish 127.0.0.1::8080 \
     --volume "$repo_root/templates/backend/__auth__/keycloak/themes:/opt/keycloak/themes:ro" \
     --env KC_BOOTSTRAP_ADMIN_USERNAME=admin --env KC_BOOTSTRAP_ADMIN_PASSWORD=admin \

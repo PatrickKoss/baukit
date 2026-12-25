@@ -527,6 +527,7 @@ pub fn validate(
         failures,
     );
     admission::validate_admission(&quality.admission, failures);
+    admission::validate_quiet_steps(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     allow_empty::validate_allow_empty(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     tiers::validate_tiers(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     step_costs::validate_step_costs(quality, gate.map_or(&known, |gate| &gate.steps), failures);

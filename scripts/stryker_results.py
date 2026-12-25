@@ -84,6 +84,49 @@ def saved_results(root: Path, package: str) -> int:
     return sum(len(entry["mutants"]) for entry in files.values())
 
 
+def unit_tests(package: Path) -> dict[str, str]:
+    return {
+        path.relative_to(package).as_posix(): path.read_text(encoding="utf-8")
+        for path in package.glob("src/**/*.test.ts*")
+        if ".browser.test." not in path.name
+    }
+
+
+def prepare_saved_results(root: Path, package: str) -> int:
+    """Forget the survivors whose tests may have changed, and which run tested the others.
+
+    Stryker knows no covering tests for a static mutant, one in code that runs at import, so it
+    keeps `Survived` although a new test catches it. A mutant without a duration was not tested by
+    the run that saved it last. Returns how many survivors the next run tests again.
+    """
+    path = root / incremental_file(package)
+    if not path.is_file():
+        return 0
+    report = json.loads(path.read_text(encoding="utf-8"))
+    tested = {name: entry.get("source") for name, entry in report.get("testFiles", {}).items()}
+    changed = tested != unit_tests(root / PACKAGES / package)
+    forgotten = 0
+    for entry in report.get("files", {}).values():
+        kept = [
+            {key: value for key, value in mutant.items() if key != "duration"}
+            for mutant in entry["mutants"]
+            if not (changed and mutant.get("static") and mutant["status"] == "Survived")
+        ]
+        forgotten += len(entry["mutants"]) - len(kept)
+        entry["mutants"] = kept
+    path.write_text(json.dumps(report), encoding="utf-8")
+    return forgotten
+
+
+def tested_mutants(root: Path, package: str) -> int:
+    """How many saved results are from the run since `prepare_saved_results`."""
+    path = root / incremental_file(package)
+    if not path.is_file():
+        return 0
+    files = json.loads(path.read_text(encoding="utf-8")).get("files", {})
+    return sum("duration" in mutant for entry in files.values() for mutant in entry["mutants"])
+
+
 def one_line(text: str) -> str:
     flat = " ".join(text.split()).replace("`", "'")
     return flat if len(flat) <= SUMMARY_LINE_LENGTH else f"{flat[:SUMMARY_LINE_LENGTH]}..."
