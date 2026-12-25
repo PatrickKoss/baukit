@@ -343,6 +343,15 @@ crates and packages your product uses.
     - It uses TLC register 2, or calls `Logged` before `TraceCursorInit`.
     - A script of yours reads the tuple `<<"trace schema error", n, problem>>`, which is the string
       `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
+40. Web apps with a backend and sign-in: add the page for connected assistants and API tokens at
+    `/settings/permissions`.
+    - Copy `web/src/permissions/`, `web/e2e/qa-permissions.ts` and `web/e2e/tests/permissions.spec.ts`.
+    - Merge the changes in `web/src/App.tsx`, `web/src/app-hooks.ts` (`useLocationSearch` also returns the path),
+      `web/src/routes.ts` and its test, `web/src/settings/settings-page.tsx` and its test, `web/e2e/qa.config.ts`,
+      `web/e2e/navigation-back.json`, and the specs `qa-api-failure`, `qa-keyboard` and `qa-back`.
+    - Give each permission in `backend/permissions.json` a text in `web/src/permissions/permission-labels.ts`, in each
+      language. A test compares the two files.
+    - The settings page has a new section. Record its screenshots again with `web/scripts/screenshots.sh --update`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
