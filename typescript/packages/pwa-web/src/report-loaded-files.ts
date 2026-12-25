@@ -38,7 +38,10 @@ export function reportLoadedFiles(): () => void {
     }
     observer = new PerformanceObserver((list) => {
       const loaded = new Set(list.getEntries().map(({ name }) => name));
-      const added = [...loaded].filter((name) => !reported.has(name) && isReportable(name));
+      const added = [...loaded].filter(
+        (name) =>
+          !reported.has(name) && name !== registration.active?.scriptURL && isReportable(name),
+      );
       for (let start = 0; start < added.length; start += MAX_ADDRESSES_PER_MESSAGE) {
         send(added.slice(start, start + MAX_ADDRESSES_PER_MESSAGE));
       }

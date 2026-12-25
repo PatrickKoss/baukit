@@ -74,7 +74,10 @@ function page({ isControlled = false } = {}) {
   const messages: unknown[] = [];
   const observers = new Set<(names: readonly string[]) => void>();
   const observe = vi.fn();
-  const active = { postMessage: (message: unknown) => void messages.push(message) };
+  const active = {
+    scriptURL: appFile('/sw.js'),
+    postMessage: (message: unknown) => void messages.push(message),
+  };
   let register: (registration: { active: typeof active }) => void = () => undefined;
   const ready = new Promise<{ active: typeof active }>((resolve) => {
     register = resolve;
@@ -172,6 +175,12 @@ describe('the reports of a page', () => {
         longest,
       ),
     ).toEqual(expect.objectContaining({ addresses: [longest] }));
+  });
+
+  it('leave out the script of the worker, which WebKit names as a loaded file', async () => {
+    expect(await messageOf(appFile('/sw.js'), appFile('/a.js'))).toEqual(
+      expect.objectContaining({ addresses: [appFile('/a.js')] }),
+    );
   });
 
   it('split a long list into messages that the worker accepts', async () => {

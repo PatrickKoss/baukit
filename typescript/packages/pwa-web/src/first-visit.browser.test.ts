@@ -18,7 +18,7 @@ const SHELL = `<!doctype html><title>loading</title>
 const APP = `
   BaukitPwa.reportLoadedFiles();
   void navigator.serviceWorker.register('/sw.js');
-  await fetch('/runtime-config.json');
+  await (await fetch('/runtime-config.json')).json();
   if (location.pathname === '${SECOND_PAGE}') {
     await Promise.allSettled([
       fetch('/api/v1/notes'),
