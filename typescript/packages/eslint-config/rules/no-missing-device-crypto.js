@@ -1,4 +1,4 @@
-import { findVariable, propertyName } from './ast.js';
+import { findVariable, isNullish, propertyName, unwrap } from './ast.js';
 
 const GLOBAL_OBJECTS = new Set(['global', 'globalThis', 'self', 'window']);
 /** What `uuid` exports that needs no random bytes. */
@@ -23,9 +23,44 @@ function globalReads({ scopeManager }, name) {
     .filter(({ parent }) => parent.type !== 'TSTypeQuery');
 }
 
-const needsRandom = ({ type, imported, importKind }) =>
-  importKind !== 'type' &&
-  !(type === 'ImportSpecifier' && DETERMINISTIC.has(imported.name ?? imported.value));
+const isRandomSource = ({ type, kind, computed, key, value }) =>
+  type === 'Property' &&
+  kind === 'init' &&
+  !computed &&
+  ['random', 'rng'].includes(key.name ?? key.value) &&
+  !isNullish(unwrap(value));
+
+/** Whether the options name random bytes that no later spread can replace. */
+function passesRandom(options) {
+  if (options?.type !== 'ObjectExpression') return false;
+  const { properties } = options;
+  const lastSpread = properties.findLastIndex(({ type }) => type === 'SpreadElement');
+  return properties.slice(lastSpread + 1).some(isRandomSource);
+}
+
+const isCallWithRandom = (node) =>
+  node.parent.type === 'CallExpression' &&
+  node.parent.callee === node &&
+  passesRandom(unwrap(node.parent.arguments[0]));
+
+/** `uuid` reads the global only when a call brings no random bytes, and never throws at import. */
+function bringsOwnRandom(sourceCode, specifier) {
+  const uses = sourceCode
+    .getDeclaredVariables(specifier)
+    .flatMap(({ references }) => references)
+    .map(({ identifier }) => identifier)
+    .filter(({ parent }) => parent.type !== 'TSTypeQuery');
+  return uses.length > 0 && uses.every(isCallWithRandom);
+}
+
+function needsRandom(sourceCode, specifier) {
+  const { type, imported, importKind } = specifier;
+  if (importKind === 'type') return false;
+  if (type !== 'ImportSpecifier') return true;
+  return (
+    !DETERMINISTIC.has(imported.name ?? imported.value) && !bringsOwnRandom(sourceCode, specifier)
+  );
+}
 
 export default {
   meta: {
@@ -37,7 +72,7 @@ export default {
     messages: {
       crypto:
         'React Native has no global `crypto`, so this throws on a device and passes in Jest. Use `expo-crypto`, or test for it and fall back.',
-      uuid: '`uuid` needs the global `crypto`, which React Native lacks, so it throws on a device and passes in Jest. Use `randomUUID` from `expo-crypto`.',
+      uuid: '`uuid` needs the global `crypto`, which React Native lacks, so it throws on a device and passes in Jest. Use `randomUUID` from `expo-crypto`, or pass `random` bytes from `expo-crypto` in every call.',
     },
     schema: [],
   },
@@ -51,7 +86,9 @@ export default {
     return {
       ImportDeclaration(node) {
         if (node.source.value !== 'uuid' || node.importKind === 'type') return;
-        if (node.specifiers.some(needsRandom)) context.report({ node, messageId: 'uuid' });
+        if (node.specifiers.some((specifier) => needsRandom(sourceCode, specifier))) {
+          context.report({ node, messageId: 'uuid' });
+        }
       },
       BinaryExpression({ operator, left }) {
         if (operator === 'in' && left.value === 'crypto') isTested = true;
