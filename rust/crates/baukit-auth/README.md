@@ -348,6 +348,9 @@ service. A route that the document leaves out and the table does not name answer
 also to a session. Add the layer to the outermost router after the last route, and keep CORS outside
 it, because a preflight request has no rule. A rule may name a route that is not in the document.
 
+`Permission::on_by_default` marks a read that is harmless for every user. `baukit-mcp` asks a new AI
+assistant for these permissions first. `AccessTable::new` refuses the mark on any other action.
+
 The table knows nothing about rows, so every query still names the owner. A handler reads the caller
 with `Extension<Caller>` and asks `caller.may(NOTES_READ)` where the answer depends on the request.
 `Caller::with_user_permissions` limits a caller to the role of its user. Put the result into the

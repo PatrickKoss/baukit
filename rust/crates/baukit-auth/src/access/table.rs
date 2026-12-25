@@ -4,7 +4,7 @@ use axum::http::Method;
 use thiserror::Error;
 use utoipa::openapi::OpenApi;
 
-use super::Permission;
+use super::{Action, Permission};
 
 /// Who may use a route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +33,16 @@ pub enum AccessTableError {
         /// The path of the rule.
         path: &'static str,
         /// The text that is no permission.
+        permission: &'static str,
+    },
+    /// A permission that does more than read is marked as on by default.
+    #[error("{method} {path} needs {permission}, and only a read permission may be on by default")]
+    OnByDefault {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+        /// The permission with the mark.
         permission: &'static str,
     },
     /// A [`Access::Granted`] rule lists no permission, which would let every agent in.
@@ -126,17 +136,23 @@ fn check_permissions(
             path,
         });
     }
-    match permissions
-        .iter()
-        .find(|permission| permission.action().is_none())
-    {
-        None => Ok(()),
-        Some(permission) => Err(AccessTableError::InvalidPermission {
-            method: method.clone(),
-            path,
-            permission: permission.as_str(),
-        }),
+    for permission in *permissions {
+        let action = permission
+            .action()
+            .ok_or_else(|| AccessTableError::InvalidPermission {
+                method: method.clone(),
+                path,
+                permission: permission.as_str(),
+            })?;
+        if permission.is_on_by_default() && action != Action::Read {
+            return Err(AccessTableError::OnByDefault {
+                method: method.clone(),
+                path,
+                permission: permission.as_str(),
+            });
+        }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -189,6 +205,10 @@ mod tests {
     #[test]
     fn a_rule_that_cannot_hold_stops_the_start() {
         const BROKEN: &[Permission] = &[NOTES_READ, Permission::new("notes:nuke")];
+        const EAGER: &[Permission] = &[
+            NOTES_READ.on_by_default(),
+            Permission::new("pages:fetch").on_by_default(),
+        ];
         let document = document(&json!({}));
         assert_eq!(
             error(
@@ -199,6 +219,17 @@ mod tests {
                 method: Method::GET,
                 path: "/v1/notes",
                 permission: "notes:nuke",
+            }
+        );
+        assert_eq!(
+            error(
+                &[(Method::GET, "/v1/notes", Access::Granted(EAGER))],
+                &document
+            ),
+            AccessTableError::OnByDefault {
+                method: Method::GET,
+                path: "/v1/notes",
+                permission: "pages:fetch",
             }
         );
         assert_eq!(

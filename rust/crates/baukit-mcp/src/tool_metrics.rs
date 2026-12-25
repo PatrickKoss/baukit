@@ -96,8 +96,7 @@ mod tests {
             description: "test tool".into(),
             input_schema: json!({"type": "object"}),
             output_schema: None,
-            required_scopes: Vec::new(),
-            read_only: true,
+            permissions: &[],
             annotations: Default::default(),
         }
     }

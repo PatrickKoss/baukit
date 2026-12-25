@@ -4,13 +4,15 @@ use tracing_subscriber::layer::SubscriberExt as _;
 
 use super::*;
 
+const PRIVATE_READ: Permission = Permission::new("private:read");
+
 struct OverlappingCatalog(support::Catalog);
 
 impl baukit_mcp::ResourceService for OverlappingCatalog {
     fn list(&self) -> Vec<baukit_mcp::ScopedResource> {
         vec![baukit_mcp::ScopedResource {
             resource: baukit_mcp::Resource::new("product://items/42", "special"),
-            required_scopes: vec!["private:read".into()],
+            permissions: &[PRIVATE_READ],
         }]
     }
     fn templates(&self) -> Vec<baukit_mcp::ScopedResourceTemplate> {
@@ -149,7 +151,7 @@ impl ToolService for AnnotatedTools {
         let read = IdentityTool.tools().remove(0);
         let mut write = read.clone();
         write.name = "create".into();
-        write.read_only = false;
+        write.permissions = &[ACCOUNT_WRITE];
         let mut replay = write.clone();
         replay.name = "duplicate".into();
         replay.annotations = ToolAnnotations::with_title("Duplicate item")
@@ -183,7 +185,7 @@ async fn tool_listing_preserves_per_tool_annotations_and_defaults() -> Result<()
     let token = issuer.mint(
         &issuer
             .claims("alice", &config.resource_url, Duration::from_secs(300))?
-            .claim("scope", "identity:read account:read"),
+            .claim("scope", "identity:read account:read account:write"),
     )?;
     let app = router(
         config.clone(),
@@ -206,7 +208,7 @@ async fn tool_listing_preserves_per_tool_annotations_and_defaults() -> Result<()
     assert_eq!(
         tools[1]["annotations"],
         json!({
-            "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false
+            "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false
         })
     );
     assert_eq!(

@@ -1,9 +1,12 @@
 use baukit_mcp::{
-    CapabilityError, Principal, Prompt, PromptArgument, PromptMessage, PromptResult, PromptService,
-    Role, ScopedPrompt,
+    CapabilityError, Permission, Principal, Prompt, PromptArgument, PromptMessage, PromptResult,
+    PromptService, Role, ScopedPrompt,
 };
 use serde_json::Value;
 use std::sync::Mutex;
+
+const LEARNING_READ: Permission = Permission::new("learning:read").on_by_default();
+const PRIVATE_READ: Permission = Permission::new("private:read");
 
 #[derive(Default)]
 pub struct Recommendations(pub Mutex<Vec<(String, Value)>>);
@@ -21,11 +24,11 @@ impl PromptService for Recommendations {
                             .with_required(true),
                     ]),
                 ),
-                required_scopes: vec!["learning:read".into()],
+                permissions: &[LEARNING_READ],
             },
             ScopedPrompt {
                 prompt: Prompt::new("private-steps", Some("Private recommendation"), None),
-                required_scopes: vec!["learning:read".into(), "private:read".into()],
+                permissions: &[LEARNING_READ, PRIVATE_READ],
             },
             ScopedPrompt {
                 prompt: Prompt::new(
@@ -33,7 +36,7 @@ impl PromptService for Recommendations {
                     Some("Recommend practice without arguments"),
                     None,
                 ),
-                required_scopes: vec!["learning:read".into()],
+                permissions: &[LEARNING_READ],
             },
         ]
     }

@@ -3,8 +3,8 @@
 use std::{future::Future, sync::Arc};
 
 use baukit_mcp::{
-    JwtOnlyPolicy, McpServices, Principal, ScopedTool, ToolError, ToolLabel, ToolLabels,
-    ToolService,
+    JwtOnlyPolicy, McpServices, Permission, Principal, ScopedTool, ToolError, ToolLabel,
+    ToolLabels, ToolService,
 };
 use serde_json::{Value, json};
 
@@ -27,7 +27,8 @@ pub fn services<S: ItemReadService>(items: Arc<S>) -> McpServices<ItemTools<S>> 
         .with_tool_labels(tool_labels())
 }
 
-pub const READ_SCOPE: &str = "items:read";
+/// A new AI assistant asks for this permission first.
+pub const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
 const MAX_ITEMS: usize = 20;
 
 pub trait ItemReadService: Send + Sync + 'static {
@@ -87,8 +88,7 @@ pub fn tool_definitions() -> Vec<ScopedTool> {
         output_schema: Some(
             json!({"type":"object","oneOf":[{"type":"object","properties":{"items":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string"}},"required":["id","name"],"additionalProperties":false}}},"required":["items"],"additionalProperties":false},{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"],"additionalProperties":false}]}),
         ),
-        required_scopes: vec![READ_SCOPE.to_owned()],
-        read_only: true,
+        permissions: &[ITEMS_READ],
         annotations: Default::default(),
     }]
 }
