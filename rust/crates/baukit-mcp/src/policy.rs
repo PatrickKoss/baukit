@@ -1,6 +1,7 @@
 use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 
 pub use baukit_auth::Principal as VerifiedPrincipal;
+use baukit_auth::{access::Caller, client_grant::GrantRequired};
 
 /// Identity and grants after a product's authentication policy has run.
 /// Effective scopes start as the verified API token's grants or OIDC scopes.
@@ -9,6 +10,7 @@ pub struct Principal {
     identity: VerifiedPrincipal,
     subject: String,
     scopes: BTreeSet<String>,
+    caller: Option<Caller>,
 }
 
 impl From<VerifiedPrincipal> for Principal {
@@ -20,6 +22,7 @@ impl From<VerifiedPrincipal> for Principal {
                 .unwrap_or_else(|| identity.scopes())
                 .clone(),
             identity,
+            caller: None,
         }
     }
 }
@@ -46,6 +49,21 @@ impl Principal {
             .filter(|scope| self.scopes.contains(scope))
             .collect();
         self
+    }
+
+    /// Keeps `caller` and restricts the effective scopes to what it may use.
+    /// [`ClientGrantPolicy`](crate::ClientGrantPolicy) calls it.
+    #[must_use]
+    pub fn with_caller(mut self, caller: Caller) -> Self {
+        self.scopes.retain(|scope| caller.may_use(scope));
+        self.caller = Some(caller);
+        self
+    }
+
+    /// The caller with its stored grant, for the check inside a write transaction and for activity
+    /// entries. `None` when the policy read no grant.
+    pub const fn caller(&self) -> Option<&Caller> {
+        self.caller.as_ref()
     }
 
     pub fn subject(&self) -> &str {
@@ -77,6 +95,9 @@ pub enum PolicyDenial {
     Inactive,
     #[error("required scopes are missing")]
     InsufficientScope(Vec<String>),
+    /// The answer is `403 grant_required` without a challenge, because a new sign-in does not help.
+    #[error("the user has to connect this client again")]
+    GrantRequired(GrantRequired),
     #[error("authentication policy unavailable")]
     Unavailable,
     #[error("product quota exhausted")]

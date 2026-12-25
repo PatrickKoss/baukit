@@ -1,7 +1,10 @@
 use baukit_core::clock::{Clock as _, SystemClock};
 use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc};
 
-use baukit_auth::access::{Action, Permission};
+use baukit_auth::{
+    access::{Action, Permission},
+    client_grant::GRANT_REQUIRED_CODE,
+};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -18,6 +21,7 @@ use crate::capabilities::{
     ScopedPrompt, ScopedResource, ScopedResourceTemplate, template_matches, validate_permissions,
     validate_prompts, validate_resources,
 };
+use crate::client_grant::{denial_content, grant_required};
 use crate::tool_metrics::{self, ToolOutcome};
 use crate::{
     CancellationToken, McpConfig, McpConfigError, McpServices, Principal, PromptService,
@@ -565,6 +569,9 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
         let span = tracing::info_span!("mcp tool", tool = definition.name.as_str());
         if !permitted(principal, definition.permissions) {
             span.in_scope(|| tool_metrics::record(definition, ToolOutcome::Denied, None));
+            if let Some(denial) = grant_required(principal, &scopes(definition.permissions)) {
+                return Ok(ToolError::from(denial).into_result().into());
+            }
             return Err(ErrorData::invalid_request("insufficient_scope", None));
         }
         self.run_tool(principal, definition, request, &context)
@@ -639,9 +646,15 @@ pub(crate) fn permitted_scopes(principal: &Principal, scopes: &[&str]) -> bool {
         .all(|scope| principal.scopes().contains(*scope))
 }
 
-fn require_scopes(principal: &Principal, scopes: &[&str]) -> Result<(), ErrorData> {
+fn require_scopes(principal: &Principal, scopes: &[&'static str]) -> Result<(), ErrorData> {
     if permitted_scopes(principal, scopes) {
         return Ok(());
+    }
+    if let Some(denial) = grant_required(principal, scopes) {
+        return Err(ErrorData::invalid_request(
+            GRANT_REQUIRED_CODE,
+            Some(denial_content(&denial, "code")),
+        ));
     }
     Err(ErrorData::invalid_request("insufficient_scope", None))
 }

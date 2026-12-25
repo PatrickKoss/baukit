@@ -2,6 +2,7 @@
 
 mod cancellation;
 mod capabilities;
+mod client_grant;
 mod config;
 mod introspection;
 mod policy;
@@ -21,6 +22,7 @@ pub use capabilities::{
     Role, ScopedPrompt, ScopedResource, ScopedResourceTemplate, capability_schema, prompt_schema,
     resource_schema, service_schema,
 };
+pub use client_grant::ClientGrantPolicy;
 pub use rmcp::model::{Implementation, ToolAnnotations};
 pub use tokio_util::sync::CancellationToken;
 
