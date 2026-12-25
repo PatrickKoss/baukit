@@ -46,14 +46,30 @@ mod tests {
         })
     }
 
+    fn new_year(year: i16, seconds: i64) -> Timestamp {
+        let start = Offset::UTC
+            .to_timestamp(Date::new(year, 1, 1).expect("new year").at(0, 0, 0, 0))
+            .expect("instant");
+        start + SignedDuration::from_secs(seconds)
+    }
+
     /// Instants around New Year, where a year is off by one first.
     fn around_new_year() -> impl Strategy<Value = Timestamp> {
-        (2001_i16..2090, -90_000_i64..90_000).prop_map(|(year, seconds)| {
-            let start = Offset::UTC
-                .to_timestamp(Date::new(year, 1, 1).expect("new year").at(0, 0, 0, 0))
-                .expect("instant");
-            start + SignedDuration::from_secs(seconds)
-        })
+        (2001_i16..2090, -90_000_i64..90_000).prop_map(|(year, seconds)| new_year(year, seconds))
+    }
+
+    /// Mostly a sale and a check around New Year, with about ten years between them.
+    fn sale_and_check() -> impl Strategy<Value = (Timestamp, Timestamp)> {
+        let ten_years = (
+            2001_i16..2070,
+            -90_000_i64..90_000,
+            9_i16..=12,
+            -90_000_i64..90_000,
+        )
+            .prop_map(|(year, sold, later, now)| {
+                (new_year(year, sold), new_year(year + later, now))
+            });
+        prop_oneof![1 => (any_instant(), any_instant()), 3 => ten_years]
     }
 
     fn any_instant() -> impl Strategy<Value = Timestamp> {
@@ -69,8 +85,7 @@ mod tests {
         /// Mutant: crates/baukit-audit/src/expiry.rs: `checked_sub(LATEST_LOCAL_TIME)` -> `checked_sub(SignedDuration::ZERO)`
         #[test]
         fn a_billing_entry_stays_ten_years_after_the_end_of_its_year(
-            sold in any_instant(),
-            now in any_instant(),
+            (sold, now) in sale_and_check(),
             days in 1_i64..4000,
         ) {
             let policy = DataClass::ALL
