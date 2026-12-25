@@ -438,6 +438,7 @@ migrations = 30
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
 "scripts/trace-e2e.sh" = ["fixtures", "platform-e2e", "trace-e2e"]
 "scripts/fixture_ports.py" = ["fixtures", "platform-e2e", "trace-e2e"]
+"scripts/trace_e2e_run.py" = ["trace-e2e"]
 "scripts/trace_e2e_suite.py" = ["trace-e2e"]
 "scripts/trace_e2e_projects.py" = ["fixtures", "trace-e2e"]
 "scripts/idp_delay_proxy.py" = ["trace-e2e"]

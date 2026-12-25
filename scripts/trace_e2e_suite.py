@@ -38,6 +38,7 @@ HOST_PORTS = (5432, 6379, 8080, 8081, 8098, 9090, 18081)
 # Above the offsets generated-fixture-gate.sh gives its flavors. Offsets of one range never meet:
 # HOST_PORTS holds no two ports that differ by a multiple of 100 below 10000.
 PORT_OFFSETS = range(1500, 11500, 100)
+RUN = (sys.executable, str(ROOT / "scripts" / "trace_e2e_run.py"))
 # trace-e2e.sh removes its containers after a signal.
 STOP_GRACE_SECONDS = 120
 # Plus the number of the signal, as in a shell. Without one: the suite was stopped before the run.
@@ -119,8 +120,8 @@ Runner = Callable[[list[str], Path, dict[str, str]], int]
 class ScriptRuns:
     """Runs trace-e2e.sh for the lanes. A stop ends every run and starts no other.
 
-    Each run has its own session, so a Ctrl-C reaches it only through `stop`. It gets SIGTERM too
-    when this process is killed.
+    Each run has its own session, so a Ctrl-C reaches it only through `stop`. trace_e2e_run.py sends
+    it SIGTERM when this process is killed.
     """
 
     def __init__(self) -> None:
@@ -136,7 +137,7 @@ class ScriptRuns:
                     output.write("not run, the suite was stopped\n")
                     return SIGNAL_EXIT
                 process = start_process(
-                    ["setpriv", "--pdeathsig", "TERM", "--", *command],
+                    ["setpriv", "--pdeathsig", "USR1", "--", *RUN, *command],
                     stdout=output,
                     stderr=output,
                     env=env,
