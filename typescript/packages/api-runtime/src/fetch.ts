@@ -7,7 +7,7 @@ import {
   type RefusedRequest,
   type RefusedSession,
 } from './account.js';
-import { OriginCooldown } from './cooldown.js';
+import type { OriginCooldown } from './cooldown.js';
 import {
   ApiError,
   ApiUnavailableError,
@@ -16,8 +16,21 @@ import {
   NetworkError,
   normalizeResponseError,
 } from './errors.js';
-import { REQUEST_ID_HEADER, UNAVAILABLE_SCOPE_HEADER } from './headers.js';
-import type { ApiRuntimeOptions, FetchImplementation, UnauthorizedContext } from './index.js';
+import { REQUEST_ID_HEADER } from './headers.js';
+import {
+  asksToPassNetworkHold,
+  holdForRetryAfter,
+  isPassingNetworkHold,
+  originOf,
+  resolveCooldown,
+  throwIfCoolingDown,
+} from './hold.js';
+import type {
+  ApiRequestInit,
+  ApiRuntimeOptions,
+  FetchImplementation,
+  UnauthorizedContext,
+} from './index.js';
 import { cloneRequest, createRequest, createUuid, isApiRequest } from './request.js';
 import {
   isAbortError,
@@ -42,7 +55,6 @@ import {
 } from './unauthorized.js';
 
 const UNAUTHORIZED_STATUS = 401;
-const SERVICE_UNAVAILABLE_STATUS = 503;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const RETRY = Symbol('retry');
 type AttemptOutcome = Response | typeof RETRY;
@@ -71,6 +83,8 @@ interface AttemptState {
   retries: number;
   unauthorizedReplayUsed: boolean;
   timedOut: boolean;
+  readonly passNetworkHold: boolean;
+  passingNetworkHold: boolean;
 }
 
 export function fetchSettings(options: ApiRuntimeOptions, baseUrl: string): FetchSettings {
@@ -88,19 +102,10 @@ export function fetchSettings(options: ApiRuntimeOptions, baseUrl: string): Fetc
   };
 }
 
-function resolveCooldown(
-  cooldown: ApiRuntimeOptions['cooldown'],
-  now: () => number,
-): OriginCooldown | null {
-  if (cooldown === false) return null;
-  if (cooldown instanceof OriginCooldown) return cooldown;
-  return new OriginCooldown(cooldown ?? {}, now);
-}
-
 export async function runFetch(
   settings: FetchSettings,
   input: RequestInfo | URL,
-  init: RequestInit | undefined,
+  init: ApiRequestInit | undefined,
 ): Promise<Response> {
   const context: FetchContext = {
     ...settings,
@@ -115,10 +120,13 @@ export async function runFetch(
     retries: 0,
     unauthorizedReplayUsed: false,
     timedOut: false,
+    passNetworkHold: asksToPassNetworkHold(input, init),
+    passingNetworkHold: false,
   };
   for (;;) {
     throwIfAborted(state.request.signal, context.requestId);
     throwIfCoolingDown(context, state);
+    state.passingNetworkHold = isPassingNetworkHold(context, state);
     const outcome = await runAttempt(context, state);
     if (outcome !== RETRY) {
       return outcome;
@@ -162,29 +170,6 @@ function normalizeRequestTimeout(timeoutMs: number | false | undefined): number 
   return value;
 }
 
-function originOf(state: AttemptState): string {
-  return new URL(state.request.url).origin;
-}
-
-function routeOf(state: AttemptState): string {
-  return `${state.request.method} ${new URL(state.request.url).pathname}`;
-}
-
-function isServiceWide(response: Response): boolean {
-  return (
-    response.status === SERVICE_UNAVAILABLE_STATUS && response.headers.has(UNAVAILABLE_SCOPE_HEADER)
-  );
-}
-
-/** Rejects when the origin or the route is held, or only when the hold lasts past `until`. */
-function throwIfCoolingDown(context: FetchContext, state: AttemptState, until = 0): void {
-  const origin = originOf(state);
-  const retryAt = context.cooldown?.blockedUntil(origin, routeOf(state)) ?? null;
-  if (retryAt === null || retryAt <= until) return;
-  const scope = context.cooldown?.blockedUntil(origin) === retryAt ? 'origin' : 'route';
-  throw new ApiUnavailableError(context.requestId, retryAt, scope);
-}
-
 async function sendAttempt(context: FetchContext, state: AttemptState): Promise<Response> {
   const attempt = state.useOriginalRequest ? state.request : state.replaySource?.clone();
   if (attempt === undefined) {
@@ -197,6 +182,7 @@ async function sendAttempt(context: FetchContext, state: AttemptState): Promise<
   try {
     const response = await context.transport(attempt, { signal: scope.signal });
     throwIfAborted(state.request.signal, context.requestId);
+    if (state.passingNetworkHold) context.cooldown?.reconnected(originOf(state));
     context.cooldown?.recordResponse(originOf(state));
     return response;
   } catch (cause) {
@@ -214,8 +200,7 @@ async function handleResponse(
 ): Promise<AttemptOutcome> {
   const retryAfterMs = retryAfterDelayMs(response, context.now());
   if (retryAfterMs !== null) {
-    const route = isServiceWide(response) ? undefined : routeOf(state);
-    context.cooldown?.coolDown(originOf(state), retryAfterMs, route);
+    holdForRetryAfter(context, state, response, retryAfterMs);
   }
   if (
     state.replaySource !== undefined &&
@@ -420,7 +405,7 @@ async function handleFailure(
     throw cause;
   }
   const aborted = state.request.signal.aborted || (!state.timedOut && isAbortError(cause));
-  if (!aborted) {
+  if (!aborted && !state.passingNetworkHold) {
     context.cooldown?.recordNetworkFailure(originOf(state));
   }
   if (

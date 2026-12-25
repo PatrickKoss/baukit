@@ -84,6 +84,41 @@ expect(
 ).toEqual([]);
 ```
 
+## Derive the colors of an Android switch
+
+The knob of the native Android switch is wider than its track, so it lies on the track and on the card behind it. A knob
+that you compare only with the track can disappear on the card. `deriveSwitchColors` takes the card and the colors you
+want, and returns a track and a knob for each state:
+
+```tsx
+import { deriveSwitchColors } from '@baukit/ui-tokens';
+
+const { on, off } = deriveSwitchColors({
+  card: '#ffffff',
+  on: '#1a237e',
+  off: '#8e8e93',
+  knob: '#ffffff',
+});
+
+<Switch
+  value={value}
+  trackColor={{ true: on.track, false: off.track }}
+  thumbColor={value ? on.knob : off.knob}
+/>;
+```
+
+In both states knob and card, knob and track, and track and card reach 3:1. A color that fits comes back unchanged. Any
+other is mixed with as little black or white as needed, so the hue stays. A white knob on a white card always comes back
+darker.
+
+For some tracks no knob reaches 3:1 on both backgrounds. On a white card these are tracks with a luminance between 0.067
+and 0.10, on a card of luminance 0.01 those between 0.30 and 0.49. Such a track comes back darker or lighter, whichever
+is nearer, so render the returned track and not your own color.
+
+The function throws a `RangeError` when the card allows no switch at all. That is so for a card with a luminance between
+0.067 and 0.10 or between 0.30 and 0.40. Call it once per mode, and test it with the cards and accent colors of the
+product.
+
 ## Check a semantic contrast matrix
 
 `DEFAULT_SEMANTIC_CONTRAST_REQUIREMENTS` defines these role paths:

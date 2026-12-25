@@ -32,6 +32,11 @@ export interface OidcClientConfig {
   readonly scopes?: readonly string[];
   /** Adds `offline_access` to the requested scopes. Defaults to false. */
   readonly offlineAccess?: boolean;
+  /**
+   * The language the app shows, for example `() => i18n.resolvedLanguage`, sent as `ui_locales`. Read at
+   * every sign-in. A value that is no language tag and an error of the function send nothing.
+   */
+  readonly locale?: () => string | undefined;
   /** Overrides the deterministic, issuer/client-specific storage prefix. */
   readonly storageKeyPrefix?: string;
 }
@@ -74,6 +79,7 @@ interface NormalizedConfig {
   readonly audience?: string;
   readonly resource?: string;
   readonly scopes: readonly string[];
+  readonly locale?: () => string | undefined;
   readonly storageKeyPrefix: string;
 }
 
@@ -358,6 +364,7 @@ function normalizeConfig(config: OidcClientConfig): NormalizedConfig {
       ? {}
       : { resource: requiredText(config.resource, 'OIDC resource') }),
     scopes: normalizeScopes(config.scopes, config.offlineAccess),
+    ...(config.locale === undefined ? {} : { locale: config.locale }),
     storageKeyPrefix,
   };
 }

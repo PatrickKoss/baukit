@@ -121,7 +121,7 @@ The [localization contract](../platform/localization-contract.md) holds the rule
 
 `@baukit/preferences-core` defines typed preferences, how each one updates and in which order side effects run. Products provide the definitions, a storage adapter and the effects.
 
-`appearancePreferenceDefinitions` defines the color mode and two accent colors, and `createLastUsedAppearance` keeps the last used ones on the device for the first paint. `deriveAccentRoles` from `@baukit/ui-tokens` turns a picked color into a background, its text color, and readable colors for text and controls. Test your presets with `checkAccentPresets`, and one derived set of colors with `checkAccentRoles`. Both return every pair below its contrast limit.
+`appearancePreferenceDefinitions` defines the color mode and two accent colors, and `createLastUsedAppearance` keeps the last used ones on the device for the first paint. `deriveAccentRoles` from `@baukit/ui-tokens` turns a picked color into a background, its text color, and readable colors for text and controls. Test your presets with `checkAccentPresets`, and one derived set of colors with `checkAccentRoles`. Both return every pair below its contrast limit. `deriveSwitchColors` does the same work for the native Android switch, whose knob lies on the track and on the card. Render the track it returns, because it moves a track on which no knob is readable.
 
 `@baukit/preferences-core/settings` holds the groups of a settings page, their order and their names. The tests of both templates pass the rendered groups to `checkSettingsGroups`. [Settings and appearance](../migrations/settings-contract.md) lists the groups.
 

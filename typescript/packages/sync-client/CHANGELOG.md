@@ -11,6 +11,10 @@
 - **Breaking:** `SyncStatusSnapshot.refusedRows` counts refused rows apart from a failed sync, with `needsUpdate` and `waiting` for the two groups, `SyncStatusSink` has `setRefusedRows`, and the conformance adapter needs `refusedRows`.
 - `@baukit/sync-client/messages` has a text for rows that need a newer app and one for rows that wait for other data, in English, German and Spanish. `refusedRowTexts` picks the one to show. The entry needs `@baukit/localization-core`.
 
+### Fixed
+
+- A retry after a failed first pull no longer sets `initialPullStatus` back to `pulling`. `deriveInitialSyncState` stays at `offline-cached` or `sync-error-cached` until a run succeeds. Before, a start page shown for `syncing` covered the app again on every retry. `resumeAfterAuth` sets `initialPullStatus` to `uninitialized` while no run has succeeded, so the first pull after a new sign-in shows the start page as before.
+
 ## 0.52.0
 
 ### Added
