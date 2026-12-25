@@ -87,8 +87,10 @@ impl Credential {
 ///
 /// A revoke or a change of the credential waits until the transaction ends. One that came first makes
 /// this call fail, and then the caller must roll back. So a write never commits after its revoke.
-/// Call it last, right before the commit. Then the user's revoke waits for as short a time as
-/// possible, and the transaction takes its locks in the order of an account erasure.
+///
+/// Call it after the product's own statements and before the transaction records an audit entry, then
+/// commit. A revoke locks the grant first and the audit chain second, so a transaction that records
+/// first can deadlock with it. The user's revoke waits until the transaction ends, so keep it short.
 ///
 /// A session and the service itself have no such credential and pass. For a request, use
 /// [`Caller::recheck`]. For a job that an agent started, store the [`Via`] of the caller in the
@@ -141,7 +143,8 @@ impl Caller {
     /// Checks inside a write transaction that this caller still may use `needed`, and keeps it that
     /// way until the transaction ends.
     ///
-    /// [`recheck_credential`] describes the locks. A session passes. A caller that
+    /// Call it before the transaction records an audit entry. [`recheck_credential`] describes the
+    /// locks. A session passes. A caller that
     /// [`from_principal`](Self::from_principal) made from the scopes of a token is refused, because it
     /// has no stored grant that a user could revoke.
     ///

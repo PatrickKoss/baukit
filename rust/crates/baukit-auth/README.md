@@ -544,8 +544,10 @@ async fn delete_note(
 # }
 ```
 
-- Call it last, right before the commit. A revoke waits until the transaction ends, so keep that time
-  short, and never call another service while you hold the row.
+- Call it after the product's own statements and before the transaction records an audit entry, then
+  commit. A revoke locks the grant first and the audit chain second, so the other order can deadlock.
+- A revoke waits until the transaction ends, so keep that time short, and never call another service
+  while you hold the row.
 - It covers API tokens too, for their revoke and their expiry. A session passes without a query.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
   `permission_denied`, or 503 when the row cannot be read.
