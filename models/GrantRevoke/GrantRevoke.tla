@@ -2,11 +2,12 @@
 \* M-19: the grant of one OAuth client, its requests, their writes and jobs, and a revoke.
 \* Guards: rust/crates/baukit-auth/src/client_grant/check.rs
 \* Guards: rust/crates/baukit-auth/src/client_grant/recheck.rs
+\* Guards: rust/crates/baukit-auth/src/client_grant/recheck/postgres.rs
 \* Mutant: models/GrantRevoke/GrantRevoke.tla: `Design = "fixed" -> Holds(grant[r])` -> `Design = "fixed" -> Holds(cur)`
 \* Mutant: models/GrantRevoke/GrantRevoke.tla: `status[g] = "active" /\ allow[g]` -> `status[g] = "active"`
 \* Mutant: models/GrantRevoke/GrantRevoke.tla: `status[g] = "active" /\ allow[g]` -> `allow[g]`
 \* Mutant: models/GrantRevoke/GrantRevoke.tla: `/\ cur' = cur + 1` -> `/\ cur' = cur`
-\* Synced: b50de3d013aafdb1c6d546698366ccf1dd101567
+\* Synced: 6a12f63db512a9fc99be3a7de126f5049e2e7149
 (* A request reads the grant at the door and writes later. The write reads the
    row of that grant again in its transaction and holds it with FOR SHARE until
    the commit, so the row lock orders it with every change of the row. That is
