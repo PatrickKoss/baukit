@@ -31,8 +31,7 @@ fn tool(name: &str, properties: &Value) -> ScopedTool {
         description: name.into(),
         input_schema: json!({"type": "object", "properties": properties}),
         output_schema: None,
-        required_scopes: vec!["items:read".into()],
-        read_only: true,
+        permissions: &[ITEMS_READ],
         annotations: ToolAnnotations::default(),
     }
 }

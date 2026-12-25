@@ -1,5 +1,6 @@
 use std::{future::Future, sync::Arc};
 
+use baukit_auth::access::Permission;
 use baukit_suite::{domain::SuiteLink, services::SuiteLinksRead};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -9,6 +10,7 @@ use crate::{CancellationToken, McpServices, Principal, ScopedTool, ToolError, To
 
 const NAME: &str = "list_suite_links";
 const PAGE_SIZE: usize = 100;
+const LINKS_READ: Permission = Permission::new("links:read").on_by_default();
 
 /// Resolves a verified identity to an admitted product account, including erasure checks.
 pub trait SuiteOwnerResolver: Send + Sync + 'static {
@@ -86,8 +88,7 @@ pub fn suite_links_definition() -> ScopedTool {
                  "required":["code","message"],"additionalProperties":false}
             ]
         })),
-        required_scopes: vec!["links:read".into()],
-        read_only: true,
+        permissions: &[LINKS_READ],
         annotations: Default::default(),
     }
 }

@@ -460,7 +460,11 @@ stops the start, and any other route without a rule answers 403.
 
 With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clients`. Without the list
 every token counts as an agent's. Clerk and WorkOS session tokens carry a `sid` claim and need no
-list. The [permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
+list.
+
+In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls every route of the
+table without the right it needs. It names each handler that sits outside the layer. The
+[permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
 the table, the layer order and the rules for each provider.
 
 ## Accept personal access tokens
