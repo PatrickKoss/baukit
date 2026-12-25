@@ -6,7 +6,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, header},
 };
-use baukit_auth::{AuthState, OidcConfig, OidcVerifier, client_auth::ClientAuth};
+use baukit_auth::{AuthState, client_auth::ClientAuth};
 use baukit_config::{Environment, HttpConfig, LiveSecret, Secret};
 use baukit_data_subject::consent::{ConsentService, PostgresConsentStore};
 use baukit_erasure::{
@@ -18,21 +18,28 @@ use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
 use baukit_test::{
     FakeIdentityAccountDeleter, IdentityErasureAdapter, IdentityErasureRequest,
-    IdentityErasureResponse, IdentityErasureRoutes, IdentityErasureSnapshot, MockOidcServer,
+    IdentityErasureResponse, IdentityErasureRoutes, IdentityErasureSnapshot, InMemoryApiTokenStore,
+    InMemoryClientGrantStore, MockOidcServer,
 };
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use crate::support::database;
+use crate::support::{
+    database,
+    ports::test_credentials,
+    sessions::{self, AUDIENCE},
+};
 
 use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
+use {{ context.app_crate }}_api::access::access_table;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::AuthConfig;
 use {{ context.app_crate }}_bin::ConsentConfig;
 use {{ context.app_crate }}_bin::identity_erasure;
+use {{ context.app_crate }}_bin::profile_erasure;
 use {{ context.app_crate }}_ports::RepositoryError;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
@@ -40,8 +47,6 @@ use {{ context.app_crate }}_postgres::PostgresUserRepository;
 use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::ServiceError;
 use {{ context.app_crate }}_services::UserService;
-
-const AUDIENCE: &str = "{{ context.app_name }}-backend";
 
 /// Postgres repositories with a fake identity deleter.
 enum DeletingPorts {}
@@ -55,6 +60,8 @@ impl ApiPorts for DeletingPorts {
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
     type Consent = PostgresConsentStore;
+    type ApiTokens = InMemoryApiTokenStore;
+    type ClientGrants = InMemoryClientGrantStore;
 }
 
 /// Postgres repositories in identity retain mode.
@@ -69,6 +76,8 @@ impl ApiPorts for RetainingPorts {
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
     type Consent = PostgresConsentStore;
+    type ApiTokens = InMemoryApiTokenStore;
+    type ClientGrants = InMemoryClientGrantStore;
 }
 type TestError = Box<dyn Error + Send + Sync>;
 
@@ -109,7 +118,8 @@ impl EndpointAdapter {
     ) -> Result<IdentityErasureResponse, TestError> {
         let mut claims = self
             .issuer
-            .claims(subject, AUDIENCE, Duration::from_secs(60))?;
+            .claims(subject, AUDIENCE, Duration::from_secs(60))?
+            .claim("azp", sessions::OWN_CLIENT);
         if let Some(time) = authenticated_at {
             claims = claims.claim("auth_time", time.as_second());
         }
@@ -152,8 +162,9 @@ impl IdentityErasureAdapter for EndpointAdapter {
                 self.store.clone(),
             )));
             users.resolve_subject(subject, None).await?;
-            let verifier =
-                OidcVerifier::discover(OidcConfig::new(self.issuer.issuer(), AUDIENCE)?).await?;
+            let verifier = sessions::verifier(&self.issuer)
+                .await
+                .map_err(|error| error.to_string())?;
             let service = ErasureService::new(
                 self.store.clone(),
                 IdentityRetention::Delete {
@@ -179,13 +190,15 @@ impl IdentityErasureAdapter for EndpointAdapter {
                     auth: AuthState::new(verifier.into()),
                     erasure: ErasureApi {
                         service,
-                        product: Arc::new(PostgresProfileErasure::default()),
+                        product: Arc::new(profile_erasure(self.pool.clone())?),
                     },
                     consent: ConsentService::new(
                         PostgresConsentStore::new(self.pool.clone()),
                         ConsentConfig::default().policy()?,
                     ),
+                    credentials: test_credentials().map_err(|error| error.to_string())?,
                 },
+                access_table()?,
                 &HttpConfig::default(),
                 baukit_config::Environment::Local,
             )?;
@@ -312,11 +325,8 @@ async fn endpoint_identity_erasure_conforms() -> Result<(), TestError> {
     let response = adapter.send("erasure-subject", "GET", "/me", None).await?;
     assert_eq!(response.status, 401);
     assert_eq!(response.body["error"]["code"], "profile_erased");
-    let token = adapter.issuer.mint(&adapter.issuer.claims(
-        "erasure-subject",
-        AUDIENCE,
-        Duration::from_secs(60),
-    )?)?;
+    let token =
+        sessions::token(&adapter.issuer, "erasure-subject").map_err(|error| error.to_string())?;
     let response = adapter
         .app
         .as_ref()
@@ -444,7 +454,9 @@ async fn retaining_adapter()
     let (fixture, pool) = database::start().await?;
     let store = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
     let issuer = MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let verifier = sessions::verifier(&issuer)
+        .await
+        .map_err(|error| error.to_string())?;
     let service =
         ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let app = router(
@@ -461,13 +473,15 @@ async fn retaining_adapter()
             auth: AuthState::new(verifier.into()),
             erasure: ErasureApi {
                 service,
-                product: Arc::new(PostgresProfileErasure::default()),
+                product: Arc::new(profile_erasure(pool.clone())?),
             },
             consent: ConsentService::new(
                 PostgresConsentStore::new(pool.clone()),
                 ConsentConfig::default().policy()?,
             ),
+            credentials: test_credentials().map_err(|error| error.to_string())?,
         },
+        access_table()?,
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;

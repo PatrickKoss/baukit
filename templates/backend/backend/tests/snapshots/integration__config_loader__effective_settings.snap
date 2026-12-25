@@ -85,6 +85,7 @@ product.auth.browser_session.ip_rate_per_minute = 30
 product.auth.browser_session.ip_rate_burst = 10
 product.auth.browser_session.session_rate_per_minute = 12
 product.auth.browser_session.session_rate_burst = 4
+product.auth.manage_url = None
 product.consent = ConsentConfig
 product.consent.policy_version = "1"
 product.consent.purposes[0] = "necessary"

@@ -41,6 +41,7 @@ use {{ context.app_crate }}_services::LoggingPlatformEvents;
 {% if context.auth_enabled %}use crate::support::{
     database,
     erasure::{FixtureErasureApi, erasure_api},
+    ports::test_credentials,
 };
 {% else %}use crate::support::database;
 {% endif %}
@@ -269,7 +270,7 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
     use {{ context.app_crate }}_bin::platform::product_erasure;
 
     let mut tx = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
-    {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
+    {{ context.app_crate }}_bin::profile_erasure(pool.clone())?
         .erase(&mut tx, SUBJECT)
         .await?;
     tx.into_transaction().rollback().await?;
@@ -277,7 +278,7 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
 
     let mut hub = ProductConfig::default();
     hub.platform_hub.identity_domain = Some("suite".into());
-    let product = product_erasure(&hub);
+    let product = product_erasure(pool.clone(), &hub)?;
     let login = SUBJECT.strip_prefix("suite|").ok_or("no suite subject")?;
     erasures
         .service
@@ -879,6 +880,11 @@ async fn platform_routes_sit_inside_the_rate_limiter() -> Result<(), Box<dyn Err
         Router::new(),
         [services.router],
         baukit_auth::AuthState::new(verifier),
+        baukit_auth::client_grant::GrantCheck::new(
+            test_credentials()?.grants,
+            Arc::new({{ context.app_crate }}_bin::InMemoryUserRepository::new()),
+            baukit_auth::client_grant::ManageUrl::new("https://app.example/settings/permissions")?,
+        ),
         &{{ context.app_crate }}_api::access::access_table()?,
         Some(&limits),
     )?;
