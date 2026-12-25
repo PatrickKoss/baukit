@@ -353,6 +353,7 @@ async fn exchange<
             "audit_unavailable",
             "The sign-in could not be recorded. Retry later.",
         )
+        .with_retry_after(retry_after_seconds(STORE_RETRY_AFTER))
         .into_response();
     }
     state.issued_response(issued)

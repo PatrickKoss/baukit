@@ -27,6 +27,7 @@ use crate::{
 
 const MAX_BEARER_TOKEN_BYTES: usize = 16 * 1024;
 const IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 5;
+const RATE_LIMIT_UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 1;
 const INVALID_BEARER_BUCKET: &str = "invalid-bearer";
 const API_TOKEN_BUCKET: &str = "token";
 const OAUTH_BUCKET: &str = "oauth";
@@ -294,12 +295,10 @@ async fn verify<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>
         Ok(principal) => Ok(principal),
         Err(cause) if cause.is_unavailable() => {
             state.failures.record(&cause);
-            let mut response = error(StatusCode::SERVICE_UNAVAILABLE, "identity_unavailable");
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                HeaderValue::from(IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS),
-            );
-            Err(Box::new(response))
+            Err(Box::new(unavailable(
+                "identity_unavailable",
+                IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS,
+            )))
         }
         Err(cause) if cause.is_misconfigured() => {
             state.failures.record(&cause);
@@ -406,9 +405,9 @@ async fn consume<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
     quota: Quota,
 ) -> Result<(), Box<Response>> {
     let Ok(decision) = state.store.check_and_consume(key, quota).await else {
-        return Err(Box::new(error(
-            StatusCode::SERVICE_UNAVAILABLE,
+        return Err(Box::new(unavailable(
             "rate_limit_unavailable",
+            RATE_LIMIT_UNAVAILABLE_RETRY_AFTER_SECONDS,
         )));
     };
     let outcome = MetricLabel::fixed(if decision.allowed {
@@ -543,17 +542,10 @@ fn policy_denial<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
             Json(crate::client_grant::denial_content(&denial, "error")),
         )
             .into_response(),
-        PolicyDenial::Unavailable => {
-            let mut response = error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "authentication_policy_unavailable",
-            );
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                HeaderValue::from(IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS),
-            );
-            response
-        }
+        PolicyDenial::Unavailable => unavailable(
+            "authentication_policy_unavailable",
+            IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS,
+        ),
         PolicyDenial::RateLimited(retry_after) => {
             let mut response = error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
             if let Ok(value) = HeaderValue::from_str(&retry_after.as_secs().max(1).to_string()) {
@@ -592,6 +584,14 @@ fn challenge<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
             "invalid_challenge_configuration",
         ),
     }
+}
+
+fn unavailable(code: &str, retry_after_seconds: u64) -> Response {
+    let mut response = error(StatusCode::SERVICE_UNAVAILABLE, code);
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(retry_after_seconds));
+    response
 }
 
 fn error(status: StatusCode, code: &str) -> Response {

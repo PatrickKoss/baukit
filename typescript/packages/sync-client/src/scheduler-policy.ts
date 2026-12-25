@@ -43,8 +43,8 @@ export function fullJitterDelayMs(
 }
 
 /**
- * The default retry delay: the time until `retryAt` for a rate limit, full jitter for a retryable
- * transport error, and `null` for anything else, which a later attempt cannot fix.
+ * The default retry delay: the time until `retryAt` for a rate limit, at most 60 s, full jitter for a
+ * retryable transport error, and `null` for anything else, which a later attempt cannot fix.
  */
 export function defaultSyncRetryDelayMs(
   error: unknown,
@@ -55,7 +55,7 @@ export function defaultSyncRetryDelayMs(
   if (error instanceof SyncRateLimitError) {
     const retryAt = Date.parse(error.retryAt);
     if (!Number.isNaN(retryAt)) {
-      return Math.max(0, retryAt - now());
+      return Math.min(DEFAULT_MAX_DELAY_MS, Math.max(0, retryAt - now()));
     }
   }
   if (!(error instanceof SyncTransportError) || !error.retryable) {
