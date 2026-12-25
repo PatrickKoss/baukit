@@ -7057,7 +7057,7 @@ From backend/openapi.json.
 | ErasureSaga | baukit | API → PostgreSQL, API → Keycloak | TLC in baukit's gate |
 | JobLease | baukit | API → PostgreSQL | TLC in baukit's gate |
 
-=== 2310 docs/canary-manual-promotion.md
+=== 2656 docs/canary-manual-promotion.md
 # Promote a canary by hand
 
 Use this procedure when a release must go live although its canary analysis cannot
@@ -7092,7 +7092,15 @@ flux -n <namespace> get helmreleases
 
 Confirm the failing check is the false signal you expect, and that the new image is the one you
 mean to ship. If the HelmRelease has `spec.driftDetection.mode: enabled`, Flux reverts a hand
-patch of the Canary; suspend that HelmRelease for the promotion and resume it afterwards.
+patch of the Canary. Suspend that HelmRelease for the promotion and resume it afterwards:
+
+```bash
+kubectl -n <namespace> patch helmrelease <release> --field-manager=manual-promotion --type merge -p '{"spec":{"suspend":true}}'
+flux -n <namespace> resume helmrelease <release>
+```
+
+Don't use `flux suspend`. The platform's kustomize-controller removes what the `flux` command or a
+plain `kubectl` wrote when it applies the commit again.
 
 ## Fix
 
