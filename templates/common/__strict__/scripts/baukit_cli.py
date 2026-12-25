@@ -5,18 +5,32 @@
 Gates of several products share TARGET_DIR. The script locks that descriptor and leaves it locked,
 so the caller, which shares it, keeps the lock until it closes the descriptor to start the binary.
 Until then no other gate can replace the binary.
+
+The build uses no compiler wrapper, whatever the caller has. One wrapper leaves files in TARGET_DIR
+that a build with another wrapper or none cannot overwrite. An empty variable also turns a wrapper
+from the cargo configuration of the user off.
 """
 
 from __future__ import annotations
 
 import fcntl
 import json
+import os
 import subprocess
 import sys
 
 from process_runner import run_process
 
 LOCK_DESCRIPTOR = 9
+NO_WRAPPER = dict.fromkeys(
+    (
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_BUILD_RUSTC_WRAPPER",
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+    ),
+    "",
+)
 
 
 def lock(lock_file: str) -> None:
@@ -36,7 +50,9 @@ def build(checkout: str, target_dir: str) -> str:
     command = ["cargo", "build", "--quiet", "--locked", "--bin", "baukit"]
     command += ["--manifest-path", f"{checkout}/cli/Cargo.toml", "--target-dir", target_dir]
     command += ["--message-format", "json-render-diagnostics"]
-    result = run_process(command, stdout=subprocess.PIPE, text=True)
+    result = run_process(
+        command, stdout=subprocess.PIPE, text=True, env={**os.environ, **NO_WRAPPER}
+    )
     if result.returncode:
         raise SystemExit(result.returncode)
     messages = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]

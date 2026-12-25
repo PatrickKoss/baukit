@@ -41,6 +41,7 @@ fn fresh_product_passes_and_an_edited_script_fails_even_after_update() -> Result
         ".github/workflows/ci.yml",
         "docs/quality-gate.md",
         "docs/gate-remote-hosts.md",
+        "docs/gate-shared-host.md",
         "web/scripts/build-sw.mjs",
     ] {
         ensure!(

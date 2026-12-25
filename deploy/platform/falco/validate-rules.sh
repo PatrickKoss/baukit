@@ -156,6 +156,9 @@ for line in sys.stdin:
 ' ka.user.name ka.target.namespace ka.target.subresource
 }
 
+docker image inspect "$image" >/dev/null 2>&1 ||
+  bash "$repo_root/scripts/docker-retry.sh" docker pull --quiet "$image" >/dev/null
+
 if (($# == 0)); then
   validate_syscall "$falco_dir"/rules/*.yaml "$falco_dir"/../components/falco-shared-kernel/*.rules.yaml
   validate_k8saudit "$falco_dir"/k8saudit-rules/*.yaml
