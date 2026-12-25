@@ -13,7 +13,7 @@
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `mine' = Without(memory, erased)` -> `mine' = memory`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `IF StoresAtCall THEN` -> `IF FALSE THEN`
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::purgeSignedOutPartitions (deletes by time without use, not by a refused token)
-\* Synced: adbce35c60ad6caa9d0e3a5e29ecbed77c163875
+\* Synced: c86a439c496dbbdd853d9a353747b10d490397a4
 (* One account on one device. It signs in several times, the server erases its
    profile and a later sign-in gets a new one. The registry keeps, per local
    partition, the token that confirmed its profile, and a refused token that
