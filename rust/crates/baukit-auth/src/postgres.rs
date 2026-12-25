@@ -223,6 +223,11 @@ impl ApiTokenStore for PostgresApiTokenStore {
 /// Call it inside the product's erasure transaction when the owner row is kept
 /// or no foreign key exists.
 ///
+/// Lock in the order of a write that calls [`Caller::recheck`](crate::access::Caller::recheck), or the
+/// two can deadlock: first the owner row with `FOR UPDATE`, then the product's own rows, then the grants
+/// and tokens, and the audit entries last. A cascade from the owner row does not keep that order, so
+/// delete the product's rows before the owner.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.

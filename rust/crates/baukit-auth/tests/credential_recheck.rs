@@ -11,8 +11,9 @@ use baukit_auth::{
     access::{Caller, Permission},
     client_grant::{
         ClientGrantChange, ClientGrantService, PostgresClientGrantStore, RecheckError,
-        recheck_credential,
+        erase_owner_client_grants, recheck_credential,
     },
+    erase_owner_api_tokens,
 };
 use baukit_core::clock::Clock;
 use baukit_test::PostgresTestContainer;
@@ -287,6 +288,70 @@ async fn a_revoke_waits_for_a_write_that_already_checked() -> Result<(), TestErr
     Ok(())
 }
 
+async fn delete_notes(connection: &mut PgConnection, owner_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM notes WHERE owner_id = $1")
+        .bind(owner_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+async fn erase(pool: &PgPool, owner_id: Uuid) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM owners WHERE id = $1 FOR UPDATE")
+        .bind(owner_id)
+        .execute(&mut *transaction)
+        .await?;
+    delete_notes(&mut transaction, owner_id).await?;
+    erase_owner_client_grants(&mut *transaction, owner_id).await?;
+    erase_owner_api_tokens(&mut *transaction, owner_id).await?;
+    sqlx::query("DELETE FROM owners WHERE id = $1")
+        .bind(owner_id)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_erasure_and_a_write_that_checks_its_credential_both_finish() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    for (has_token, inserts) in [(false, true), (false, false), (true, true), (true, false)] {
+        let owner_id = owner(&pool).await?;
+        let caller = if has_token {
+            token_caller(&pool, owner_id).await?.0
+        } else {
+            writer(&pool, owner_id).await?
+        };
+        write(&pool, &caller, owner_id, instant()).await?;
+
+        let mut transaction = pool.begin().await?;
+        if inserts {
+            insert_note(&mut transaction, owner_id).await?;
+        } else {
+            delete_notes(&mut transaction, owner_id).await?;
+        }
+        let erasing = {
+            let pool = pool.clone();
+            tokio::spawn(async move { erase(&pool, owner_id).await })
+        };
+        wait_for_blocked_update(&pool).await?;
+        caller
+            .recheck(
+                &mut transaction,
+                owner_id,
+                &[NOTES_WRITE],
+                &FixedClock(instant()),
+            )
+            .await?;
+        transaction.commit().await?;
+        tokio::time::timeout(PATIENCE, erasing).await???;
+        assert_eq!(note_count(&pool, owner_id).await?, 0);
+        assert!(write(&pool, &caller, owner_id, instant()).await.is_err());
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn an_api_token_is_checked_again_and_never_waits_for_another_request() -> Result<(), TestError>
@@ -357,6 +422,13 @@ async fn only_the_credential_of_the_same_account_and_right_passes() -> Result<()
         .recheck(&mut connection, alice, &[NOTES_DELETE], &clock)
         .await;
     assert_eq!(missing(refused), ["notes:delete"]);
+    let introspected = client.clone().with_token_permissions(["notes:read"]);
+    assert!(matches!(
+        introspected
+            .recheck(&mut connection, alice, &[NOTES_WRITE], &clock)
+            .await,
+        Err(RecheckError::PermissionDenied)
+    ));
 
     let session = Caller::from_principal(&Principal::new("alice").with_session());
     session

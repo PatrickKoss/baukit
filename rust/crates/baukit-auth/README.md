@@ -549,6 +549,13 @@ async fn delete_note(
 - A revoke waits until the transaction ends, so keep that time short, and never call another service
   while you hold the row.
 - It covers API tokens too, for their revoke and their expiry. A session passes without a query.
+- An account erasure takes its locks in the order of the writes, or the two can deadlock:
+  1. the owner row, with `SELECT ... FOR UPDATE`
+  2. the product's own rows
+  3. `erase_owner_client_grants` and `erase_owner_api_tokens`
+  4. the audit entries and the owner row itself
+
+  A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
   `permission_denied`, or 503 when the row cannot be read.
 - A job stores `Caller::via` in its payload and calls `recheck_credential` in the transaction that does

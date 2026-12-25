@@ -244,9 +244,10 @@ has the code.
 
 A job can run hours after an AI assistant or an API token asked for it. Store `Caller::via` in the
 payload, and call `baukit_auth::client_grant::recheck_credential` in the transaction that writes the
-result, after the product's own statements and before an audit entry. It reads the grant or the token again and holds its row. When it fails
-with anything but `RecheckError::Database`, roll back and end the job as cancelled, not as failed with
-retries. For a mail or a call to another service, make the check in the transaction that claims the send.
+result, after the product's own statements and before an audit entry. It reads the grant or the token
+again and holds its row. When it fails with anything but `RecheckError::Database`, roll back and end the
+job as cancelled, not as failed with retries. For a mail or a call to another service, make the check in
+the transaction that claims the send.
 
 ## Run the worker process
 

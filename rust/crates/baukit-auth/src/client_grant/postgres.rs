@@ -222,6 +222,11 @@ impl ClientGrantStore for PostgresClientGrantStore {
 /// An owner foreign key with `ON DELETE CASCADE` does the same. Call this inside the product's erasure
 /// transaction when the owner row stays.
 ///
+/// Lock in the order of a write that calls [`Caller::recheck`](crate::access::Caller::recheck), or the
+/// two can deadlock: first the owner row with `FOR UPDATE`, then the product's own rows, then the grants
+/// and tokens, and the audit entries last. A cascade from the owner row does not keep that order, so
+/// delete the product's rows before the owner.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
