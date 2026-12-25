@@ -1,9 +1,12 @@
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{AuditError, Code, ConfidentialRead, ConsentChange, LoginMethod, Outcome, RoleChange};
+use crate::{
+    AuditError, BillingChange, BillingReference, Code, ConfidentialRead, ConsentChange,
+    GrantChange, LoginMethod, Outcome, RoleChange,
+};
 
 /// An action to record, named by account ids. The adapter swaps each account id for its
 /// pseudonym before anything reaches the chain.
@@ -24,6 +27,7 @@ pub enum AuditAction<'a> {
     ApiTokenCreated {
         account: &'a str,
         token_id: Uuid,
+        permissions: &'a BTreeSet<Code>,
     },
     ApiTokenRevoked {
         account: &'a str,
@@ -51,15 +55,44 @@ pub enum AuditAction<'a> {
         actor: Option<&'a str>,
         key: &'a Code,
     },
-    /// `account` granted or withdrew consent for `purpose` under `policy_version`.
-    ConsentChanged {
-        account: &'a str,
-        purpose: &'a Code,
-        policy_version: &'a Code,
-        change: ConsentChange,
-    },
+    /// An account granted or withdrew consent.
+    ConsentChanged(ChangedConsent<'a>),
+    /// A purchase of an account or a later change to it.
+    BillingChanged(ChangedBilling<'a>),
     /// A read of a [`crate::Confidential`] value.
     ConfidentialRead(ConfidentialRead<'a>),
+    /// A change of what an OAuth client may do for an account.
+    ClientGrantChanged(ChangedClientGrant<'a>),
+}
+
+/// The decision that [`AuditAction::ConsentChanged`] records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ChangedConsent<'a> {
+    pub account: &'a str,
+    pub purpose: &'a Code,
+    pub policy_version: &'a Code,
+    pub change: ConsentChange,
+    /// When the account gave the consent that it withdraws now.
+    pub given_at: Option<Timestamp>,
+}
+
+/// The sale that [`AuditAction::BillingChanged`] records. The app that sells writes it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ChangedBilling<'a> {
+    pub account: &'a str,
+    pub change: BillingChange,
+    /// The invoice or purchase.
+    pub reference: &'a BillingReference,
+}
+
+/// The client grant that [`AuditAction::ClientGrantChanged`] records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ChangedClientGrant<'a> {
+    pub account: &'a str,
+    pub grant_id: Uuid,
+    pub change: GrantChange,
+    /// What the client may do after the change. Empty after a revoke.
+    pub permissions: &'a BTreeSet<Code>,
 }
 
 impl AuditAction<'_> {
@@ -74,8 +107,10 @@ impl AuditAction<'_> {
             Self::DataExported { .. } | Self::OwnDataExported { .. } => "data_exported",
             Self::SubjectErased { .. } => "subject_erased",
             Self::ConfigChanged { .. } => "config_changed",
-            Self::ConsentChanged { .. } => "consent_changed",
+            Self::BillingChanged(_) => "billing_changed",
+            Self::ConsentChanged(_) => "consent_changed",
             Self::ConfidentialRead(_) => "confidential_read",
+            Self::ClientGrantChanged(_) => "client_grant_changed",
         }
     }
 }
@@ -112,7 +147,7 @@ impl AuditEvents for NoAuditEvents {
 #[cfg(feature = "postgres")]
 mod transactional {
     use jiff::Timestamp;
-    use sqlx::PgConnection;
+    use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
     use super::{AuditAction, AuditEvents, NoAuditEvents};
     use crate::AuditError;
@@ -120,6 +155,17 @@ mod transactional {
     /// [`AuditEvents`] for services that already hold a PostgreSQL transaction: the entry
     /// commits or rolls back with the change it records.
     pub trait TransactionalAuditEvents: AuditEvents {
+        /// Begins the transaction of a change that [`Self::record_in`] records afterwards. A store that
+        /// opens its own transaction calls it before its first statement, so an implementation can take
+        /// a lock that must come before the rows of the change. The default only begins.
+        fn begin(
+            &self,
+            pool: &PgPool,
+        ) -> impl Future<Output = Result<Transaction<'static, Postgres>, AuditError>> + Send
+        {
+            async { Ok(pool.begin().await?) }
+        }
+
         fn record_in(
             &self,
             connection: &mut PgConnection,

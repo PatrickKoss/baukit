@@ -21,6 +21,8 @@ mod format;
 mod issued;
 mod verifier;
 
+#[cfg(feature = "sqlx-postgres")]
+pub(crate) use audit::permission_codes;
 pub use audit::{ApiTokenAuditAccount, OwnerIdIsSubject};
 use audit::{TokenAudit, TokenChange};
 pub use format::{ApiTokenFormat, ApiTokenFormatError, hash_api_token};
@@ -584,7 +586,7 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
             .await
             .map_err(map_store_error)?;
         self.audit
-            .record(TokenChange::Created, owner_id, token.id, now)
+            .record(TokenChange::Created(&token.grants), owner_id, token.id, now)
             .await?;
         Ok(IssuedApiToken {
             token,

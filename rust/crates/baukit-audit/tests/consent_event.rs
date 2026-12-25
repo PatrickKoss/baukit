@@ -25,6 +25,7 @@ fn consent_changed_follows_the_documented_encoding() -> Result<(), Box<dyn std::
         purpose: Code::new("analytics")?,
         policy_version: Code::new("2026-11")?,
         change: ConsentChange::Withdrawn,
+        given_at: Some("2026-11-20T08:30:00.25Z".parse()?),
     };
     let mut expected = Vec::new();
     lp(&mut expected, "baukit-audit/payload/v1")?;
@@ -37,8 +38,9 @@ fn consent_changed_follows_the_documented_encoding() -> Result<(), Box<dyn std::
     present(&mut expected, "purpose", "analytics")?;
     present(&mut expected, "policy_version", "2026-11")?;
     present(&mut expected, "change", "withdrawn")?;
+    present(&mut expected, "given_at", "2026-11-20T08:30:00.25Z")?;
     assert_eq!(payload_bytes(&event)?, expected);
-    assert_eq!(event.data_class(), DataClass::Privacy);
+    assert_eq!(event.data_class(), DataClass::Consent);
     assert_eq!(event.subject(), Some(SubjectRef::from_uuid(subject)));
     Ok(())
 }

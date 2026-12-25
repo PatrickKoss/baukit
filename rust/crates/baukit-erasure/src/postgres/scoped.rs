@@ -83,6 +83,25 @@ impl<C: Clock> PostgresErasureStore<C> {
         Ok(())
     }
 
+    /// Locks `subject` on `connection` and answers whether this session passes the fence.
+    #[cfg(feature = "activity")]
+    pub(crate) async fn lock_and_admit(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+        authenticated_at: Option<Timestamp>,
+    ) -> Result<bool, ErasureError> {
+        self.lock_for_request(connection, subject).await?;
+        Ok(!self.fenced(connection, subject, authenticated_at).await?)
+    }
+
+    #[cfg(feature = "activity")]
+    pub(crate) async fn begin_unguarded(
+        &self,
+    ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+        self.pool.begin().await
+    }
+
     /// [`Self::begin_guarded_write`] that answers `None` while another transaction holds the
     /// subject lock.
     pub(crate) async fn try_begin_guarded_write(

@@ -191,8 +191,8 @@ anchor_prev_hash = { category = "operational", personal = false }
 
 [tables.baukit_audit_entries]
 purpose = "audit"
-retention = "security and administration entries 400 days, privacy entries 3 years; the daily maintenance run redacts expired payloads and deletes rows below the tenant's anchor"
-legal_basis = "Art. 6(1)(f) GDPR"
+retention = "security, privacy and administration entries 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their calendar year; the daily maintenance run redacts expired payloads and deletes rows below the anchor of each chain"
+legal_basis = "Art. 6(1)(f) GDPR, for billing entries Art. 6(1)(c) GDPR"
 erasure = { exempt = "entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies" }
 export = { exempt = "pseudonymous security records; the entries hold no data the user provided" }
 

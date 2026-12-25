@@ -32,4 +32,6 @@ mod operator_requeue;
 mod postgres;
 mod postgres_inline_timeout;
 mod postgres_protocol_events;
+#[cfg(feature = "activity")]
+mod security_feed;
 mod write_scopes;
