@@ -1,6 +1,8 @@
 import * as AuthSession from 'expo-auth-session';
+import { getLinkingURL } from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
+import { Platform } from 'react-native';
 import { authorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
 
 import {
@@ -16,6 +18,7 @@ import type {
   NativeOidcConfig,
   NativeOidcEnvironment,
   SecureStoragePort,
+  StartedAuthorization,
 } from './index.js';
 
 /**
@@ -70,7 +73,10 @@ export function createExpoBrowserFlow(options: ExpoBrowserFlowOptions = {}): Bro
   };
 }
 
-/** Creates thin Expo implementations of the native client's storage and browser ports. */
+/**
+ * Creates thin Expo implementations of the native client's storage and browser ports. Only Android
+ * gives the provider's answer to a new process, so only there the client can finish the sign-in in one.
+ */
 export function createExpoOidcEnvironment(
   options: ExpoOidcEnvironmentOptions = {},
 ): NativeOidcEnvironment {
@@ -80,6 +86,7 @@ export function createExpoOidcEnvironment(
     fetch: fetchImplementation,
     storage,
     browser: createExpoBrowserFlow(options),
+    ...(Platform.OS === 'android' ? { startLink: getLinkingURL } : {}),
     now: options.now ?? (() => Date.now()),
   };
 }
@@ -122,10 +129,26 @@ async function authorizeWithAuthSession(
     },
     ...(state === undefined ? {} : { state }),
   });
-  const result = await authRequest.promptAsync(
-    { authorizationEndpoint: request.authorizationEndpoint },
-    IN_APP_TASK,
-  );
+  const discovery = { authorizationEndpoint: request.authorizationEndpoint };
+  if (request.beforeOpen !== undefined) {
+    await request.beforeOpen(await startedAuthorization(authRequest, discovery));
+  }
+  const result = await authRequest.promptAsync(discovery, IN_APP_TASK);
+  return authorizationResult(result, authRequest);
+}
+
+async function startedAuthorization(
+  authRequest: AuthSession.AuthRequest,
+  discovery: AuthSession.AuthDiscoveryDocument,
+): Promise<StartedAuthorization> {
+  await authRequest.makeAuthUrlAsync(discovery);
+  return { state: authRequest.state, codeVerifier: authRequest.codeVerifier ?? '' };
+}
+
+function authorizationResult(
+  result: AuthSession.AuthSessionResult,
+  { state, codeVerifier = '' }: AuthSession.AuthRequest,
+): AuthorizationResult {
   if (result.type === 'cancel' || result.type === 'dismiss') {
     return { type: result.type };
   }
@@ -133,8 +156,7 @@ async function authorizeWithAuthSession(
     const { state: answered, error, error_description: description } = result.params;
     return {
       type: 'error',
-      reason:
-        answered === authRequest.state ? authorizationFailureReason(error, description) : 'other',
+      reason: answered === state ? authorizationFailureReason(error, description) : 'other',
     };
   }
   if (result.type !== 'success') {
@@ -144,8 +166,8 @@ async function authorizeWithAuthSession(
     type: 'success',
     code: result.params['code'] ?? '',
     state: result.params['state'] ?? '',
-    expectedState: authRequest.state,
-    codeVerifier: authRequest.codeVerifier ?? '',
+    expectedState: state,
+    codeVerifier,
   };
 }
 

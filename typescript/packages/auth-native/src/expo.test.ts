@@ -21,20 +21,33 @@ function showsNewPage({ createTask = true }: OpenOptions = {}): boolean {
   return !createTask || !leftover.page;
 }
 
+const pages = { opened: 0 };
+const device = vi.hoisted(() => ({ OS: 'android', link: null as string | null }));
+
+vi.mock('react-native', () => ({ Platform: device }));
+vi.mock('expo-linking', () => ({ getLinkingURL: () => device.link }));
+
 vi.mock('expo-auth-session', () => ({
   AuthRequest: class {
     public readonly state: string;
-    public readonly codeVerifier = 'pkce-verifier';
+    public codeVerifier: string | undefined;
 
     public constructor(config: AuthRequestConfig) {
       authRequestConfigs.push(config);
       this.state = config.state ?? DEFAULT_STATE;
     }
 
-    public promptAsync(_discovery: unknown, options?: OpenOptions) {
-      if (!showsNewPage(options)) return Promise.resolve({ type: 'error', params: {} });
-      return Promise.resolve(
-        promptResults.shift() ?? { type: 'success', params: { code: 'code', state: this.state } },
+    public makeAuthUrlAsync() {
+      this.codeVerifier = 'pkce-verifier';
+      return Promise.resolve('https://identity.example.test/authorize');
+    }
+
+    public async promptAsync(_discovery: unknown, options?: OpenOptions) {
+      await this.makeAuthUrlAsync();
+      pages.opened += 1;
+      if (!showsNewPage(options)) return { type: 'error', params: {} };
+      return (
+        promptResults.shift() ?? { type: 'success', params: { code: 'code', state: this.state } }
       );
     }
   },
@@ -108,7 +121,42 @@ describe('createExpoOidcEnvironment', () => {
   });
 });
 
+describe('the link that started the app', () => {
+  afterEach(() => {
+    device.OS = 'android';
+    device.link = null;
+  });
+
+  it('comes from Android, also when it arrives after the environment exists', () => {
+    const { startLink } = createExpoOidcEnvironment();
+    expect(startLink?.()).toBeNull();
+    device.link = 'product://oauth?code=code';
+    expect(startLink?.()).toBe('product://oauth?code=code');
+  });
+
+  it.each(['ios', 'web'])('is not used on %s, where no answer reaches a new process', (os) => {
+    device.OS = os;
+    expect(createExpoOidcEnvironment().startLink).toBeUndefined();
+  });
+});
+
 describe('createExpoBrowserFlow', () => {
+  it('hands out the state and the verifier before it opens the page', async () => {
+    const openedBefore = pages.opened;
+    const seen: unknown[] = [];
+
+    const result = await createExpoBrowserFlow().authorize({
+      ...request,
+      beforeOpen: async (started) => {
+        await Promise.resolve();
+        seen.push(started, pages.opened - openedBefore);
+      },
+    });
+
+    expect(seen).toEqual([{ state: DEFAULT_STATE, codeVerifier: 'pkce-verifier' }, 0]);
+    expect(result).toMatchObject({ expectedState: DEFAULT_STATE, codeVerifier: 'pkce-verifier' });
+  });
+
   it('opens a new page after Android ended the app during a sign-in', async () => {
     leftover.page = true;
     const browser = createExpoBrowserFlow();

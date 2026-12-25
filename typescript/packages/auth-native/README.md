@@ -56,9 +56,19 @@ const unsubscribe = subscribeAccountState(auth, setAccount);
 
 Use `safeAuthErrorMessage(error)` at UI boundaries. Errors contain only allowlisted library codes/messages and optional HTTP status numbers. Provider bodies, authorization codes, tokens, and adapter exception messages are never copied into errors or logs.
 
-The default Expo entry point uses `expo-auth-session`, `expo-secure-store`, and `expo-web-browser`, which are peer dependencies. For deterministic tests or another native stack, construct `NativeOidcClient` with your own `SecureStoragePort`, `BrowserFlowPort`, `fetch`, and clock.
+The default Expo entry point uses `expo-auth-session`, `expo-linking`, `expo-secure-store`, `expo-web-browser` and `react-native`, which are peer dependencies. For deterministic tests or another native stack, construct `NativeOidcClient` with your own `SecureStoragePort`, `BrowserFlowPort`, `fetch`, and clock.
 
-On Android the sign-in page opens in the task of the app. When Android ends the app during a sign-in, the next `signIn()` opens a new page. A user who returns to the app through its launcher icon closes the page and starts the sign-in again. Through the recent apps the page stays open. A `BrowserFlowPort` of your own that calls `openAuthSessionAsync` or `promptAsync` needs `createTask: false` for this.
+On Android the sign-in page opens in the task of the app, and Android can end the app while the page is open. The provider's answer then starts a new process. Its `initialize()` finishes the sign-in: it reads the answer from the link that started the app and redeems the code. For that, `signIn()` puts the state and the PKCE verifier into the secure store before the page opens, under `<storageKeyPrefix>.pending-sign-in`.
+
+- The entry counts for ten minutes. The client deletes it when the page answers, when the person cancels, when the page cannot open, and with every end of a session.
+- The new process deletes the entry before it sends the code, so an answer works once. When it cannot delete the entry, it sends nothing.
+- A link with another state is no answer. The client ignores it and keeps the entry, so another app that opens the scheme can neither sign in its own account nor stop the sign-in.
+- When an account is signed in at the start, the client deletes the entry and keeps the account.
+- `initialize()` rejects with an `OidcError` when the provider refuses, the answer is too late or the exchange fails. The next call resolves without a session. Show the error on the sign-in screen.
+
+iOS gives the answer only to the process that opened the page, so nothing is stored there. A user who returns to the app through its launcher icon closes the page and starts the sign-in again. Through the recent apps the page stays open. The client does not finish a sign-in whose answer reaches a new process that was already running, for example one that a push message started.
+
+A `BrowserFlowPort` of your own that calls `openAuthSessionAsync` or `promptAsync` needs `createTask: false` for this. To finish an interrupted sign-in it must also await `request.beforeOpen({ state, codeVerifier })` before the page opens, and the environment needs `startLink`, which returns the last link that opened the app.
 
 `signIn({ entry: 'register' })` opens the registration form at once, also when the browser of the sign-in page still has
 a session at the provider. If Keycloak then asks that person to confirm an e-mail address, the link in the mail ends at an
@@ -170,7 +180,7 @@ import {
 const confirmation = new ServerProfileConfirmation(secureStorage, 'my-app.confirmed-profile');
 const profile = new ServerProfileSession({
   subject,
-  read: currentUser,
+  read: (request) => currentUser(request), // hands `request` to fetch as options
   confirmation,
   subjectMismatch: () => new Error('The profile belongs to another account.'),
   onChange: ({ profileId, profile, error }) => render(profileId, profile, error),
@@ -185,7 +195,7 @@ forgetConfirmation(confirmation);
 - `profileId` without `profile` comes from the device. It opens at once on a network failure, 429 or 5xx, and after 5 seconds without an answer. The session keeps asking.
 - Its fields are unknown, not empty. Do not read a missing field as "no" and do not write it over cached data.
 - A 401 or 403 erases the entry and reports the error without a `profileId`, also when it comes late. Close the local data then.
-- `ask(onConfirmed)` calls back before it reports the profile that the server confirmed. Call it again for each new token. The open profile stays open meanwhile.
+- `ask(onConfirmed)` calls back before it reports the profile that the server confirmed. Call it again for each new token. The open profile stays open meanwhile. For a press on "Try again" call `ask(onConfirmed, { passNetworkHold: true })`. Its first read then goes out although network failures hold the API, and the reads by timer still wait.
 
 ## Boundaries
 

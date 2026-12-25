@@ -3,12 +3,18 @@ import { announce } from '@baukit/a11y-core/web';
 import { useAsyncAction } from '@baukit/async/react';
 import type { ProductProfileErasureResult } from '@baukit/data-contracts';
 import { ApiError } from '@baukit/api-runtime';
-import type { ProfileErasureOperation } from '@baukit/api-runtime/erasure';
+import type {
+  ProfileErasureOperation,
+  ProfileErasurePollingOptions,
+} from '@baukit/api-runtime/erasure';
 
 import { deleteProfileCopy, type ErasureCopy } from './delete-profile-copy';
 import { currentLocale } from './localization/language';
 
-type PollStatus = (operationId: string, signal: AbortSignal) => Promise<ProfileErasureOperation>;
+type PollStatus = (
+  operationId: string,
+  options: ProfileErasurePollingOptions,
+) => Promise<ProfileErasureOperation>;
 
 interface DeleteProfileScreenProps {
   readonly erase: () => Promise<ProductProfileErasureResult>;
@@ -68,15 +74,18 @@ function pendingOperationId(state: State): string | null {
 function useOperationStatus(poll: PollStatus | undefined, pendingId: string | null) {
   const [operation, setOperation] = useState<ProfileErasureOperation>();
   const [statusError, setStatusError] = useState<StatusError>(null);
-  const [pollRound, setPollRound] = useState(0);
-  const [finishedRound, setFinishedRound] = useState<number | null>(null);
+  const [pollRound, setPollRound] = useState({ passNetworkHold: false });
+  const [finishedRound, setFinishedRound] = useState<typeof pollRound>();
 
   useEffect(() => {
     if (poll === undefined || pendingId === null) return;
     const controller = new AbortController();
     async function checkStatus(readStatus: PollStatus, operationId: string): Promise<void> {
       try {
-        const next = await readStatus(operationId, controller.signal);
+        const next = await readStatus(operationId, {
+          ...pollRound,
+          signal: controller.signal,
+        });
         if (!controller.signal.aborted) setOperation(next);
       } catch (cause) {
         if (!controller.signal.aborted) {
@@ -107,7 +116,7 @@ function useOperationStatus(poll: PollStatus | undefined, pendingId: string | nu
       (operation === undefined || operation.status === 'pending'),
     checkAgain: (): void => {
       setStatusError(null);
-      setPollRound((round) => round + 1);
+      setPollRound({ passNetworkHold: true });
     },
   };
 }

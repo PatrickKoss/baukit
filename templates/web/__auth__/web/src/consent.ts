@@ -24,7 +24,7 @@ export const accountConsent = new AccountConsent({
 
 export interface Consent extends AccountConsentSnapshot {
   readonly choose: (next: ConsentState) => void;
-  /** Reads the account's choice from the server again. Missing while there is no confirmed account. */
+  /** Asks the server again, for a press. Missing while there is no confirmed account. */
   readonly refresh: (() => void) | undefined;
 }
 
@@ -62,7 +62,7 @@ export function useConsent(
     refresh: unreachable
       ? undefined
       : () => {
-          void accountConsent.refresh();
+          void accountConsent.refresh({ passNetworkHold: true });
         },
   };
 }
