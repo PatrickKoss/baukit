@@ -15,3 +15,12 @@
 export function hasDocument(): boolean {
   return typeof document !== 'undefined';
 }
+
+/**
+ * True on Android and iOS. React Native sets `navigator.product` at startup.
+ * Unlike a missing document, it is also false while a server renders a web page.
+ */
+export function isReactNative(): boolean {
+  const host: { readonly navigator?: { readonly product?: unknown } } = globalThis;
+  return host.navigator?.product === 'ReactNative';
+}

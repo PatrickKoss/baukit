@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import { activeFocusTarget, asFocusTarget } from './dom-boundary.js';
-import { hasDocument } from './platform.js';
+import { hasDocument, isReactNative } from './platform.js';
 
 export interface RovingMenuOption {
   readonly disabled?: boolean | undefined;
@@ -21,6 +21,7 @@ export interface RovingMenuKeyEvent {
 export interface RovingMenuItemProps {
   readonly onKeyDown: (event: RovingMenuKeyEvent) => void;
   readonly ref: (node: object | null) => void;
+  /** The web has one tab stop. On Android and iOS every enabled item has 0, since `-1` is not clickable. */
   readonly tabIndex: 0 | -1;
 }
 
@@ -167,7 +168,7 @@ export function useRovingMenu({ active, options }: RovingMenuOptions): RovingMen
         onItemKeyDown(event, index);
       },
       ref: itemRef(index),
-      tabIndex: index === activeIndex ? 0 : -1,
+      tabIndex: index === activeIndex || (isReactNative() && isEnabled(options[index])) ? 0 : -1,
     }),
   };
 }

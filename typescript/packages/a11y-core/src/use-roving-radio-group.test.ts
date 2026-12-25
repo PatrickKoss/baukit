@@ -75,6 +75,21 @@ describe('useRovingRadioGroup', () => {
     expect(view.result.current.radioProps(2).tabIndex).toBe(-1);
   });
 
+  it('keeps every option reachable on Android and iOS', () => {
+    const view = renderHook(() =>
+      useRovingRadioGroup({ onChange: vi.fn(), options: OPTIONS, value: 'medium' }),
+    );
+
+    vi.stubGlobal('navigator', { product: 'ReactNative' });
+    try {
+      expect([0, 1, 2].map((index) => view.result.current.radioProps(index).tabIndex)).toEqual([
+        0, 0, 0,
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('falls back to the first option when the value is not in the list', () => {
     const view = renderHook(() =>
       useRovingRadioGroup({ onChange: vi.fn(), options: OPTIONS, value: 'absent' }),

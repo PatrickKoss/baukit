@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { View } from 'react-native';
 
 import { asFocusTarget } from './dom-boundary.js';
+import { isReactNative } from './platform.js';
 
 export interface RovingKeyEvent {
   nativeEvent: { key: string };
@@ -17,6 +18,7 @@ export interface RovingRadioGroupOptions<T> {
 export interface RovingRadioProps {
   onKeyDown: (event: RovingKeyEvent) => void;
   ref: (node: View | null) => void;
+  /** The web has one tab stop. On Android and iOS every option has 0, since `-1` is not clickable. */
   tabIndex: 0 | -1;
 }
 
@@ -73,7 +75,7 @@ export function useRovingRadioGroup<T>({
       ref: (node: View | null) => {
         optionRefs.current[index] = node;
       },
-      tabIndex: index === selectedIndex ? 0 : -1,
+      tabIndex: index === selectedIndex || isReactNative() ? 0 : -1,
     }),
   };
 }
