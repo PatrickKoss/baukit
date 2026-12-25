@@ -1,4 +1,4 @@
-use std::{error::Error, time::Duration};
+use std::time::Duration;
 
 use axum::{
     Extension, Json, Router,
@@ -322,21 +322,18 @@ where
     Router::new().route("/me/activity", get(list_activity::<L, N, O>))
 }
 
-fn store_unavailable(error: &(dyn Error + 'static)) -> Response {
-    tracing::error!(error, "activity feed unavailable");
-    ApiError::unavailable(STORE_RETRY_AFTER).into_response()
-}
-
-fn refusal(error: &ReadError) -> Response {
+fn refusal(error: ReadError) -> Response {
     match error {
         ReadError::UnknownAccount => AuthRejection::PermissionDenied.into_response(),
-        ReadError::Activity(ActivityError::Page(error)) => ApiError::from(*error).into_response(),
+        ReadError::Activity(ActivityError::Page(error)) => ApiError::from(error).into_response(),
         ReadError::Activity(ActivityError::InvalidInput(problem)) => {
-            ApiError::validation_field("query", *problem).into_response()
+            ApiError::validation_field("query", problem).into_response()
         }
         ReadError::Account(_)
         | ReadError::Activity(ActivityError::Corrupt(_) | ActivityError::Store(_)) => {
-            store_unavailable(error)
+            ApiError::unavailable(STORE_RETRY_AFTER)
+                .with_cause(error)
+                .into_response()
         }
     }
 }
@@ -377,6 +374,6 @@ where
     };
     match service.read(&principal, &filter, &page).await {
         Ok(page) => (NO_STORE, Json(ActivityPageDto::from(page))).into_response(),
-        Err(error) => refusal(&error),
+        Err(error) => refusal(error),
     }
 }

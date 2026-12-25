@@ -141,18 +141,7 @@ impl IntoResponse for AuthRejection {
             }
             Self::InvalidToken => invalid_token_response(INVALID_TOKEN_CHALLENGE),
             Self::ExpiredToken => invalid_token_response(EXPIRED_TOKEN_CHALLENGE),
-            Self::Unavailable => baukit_http::ApiError::new(
-                axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                "unavailable",
-                "Identity verification is temporarily unavailable",
-            )
-            .with_retry_after(UNAVAILABLE_RETRY_AFTER_SECONDS)
-            .service_wide()
-            .with_header(
-                header::CACHE_CONTROL,
-                header::HeaderValue::from_static("no-store"),
-            )
-            .into_response(),
+            Self::Unavailable => identity_unavailable().into_response(),
             Self::Misconfigured => baukit_http::ApiError::new(
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 "internal",
@@ -166,6 +155,22 @@ impl IntoResponse for AuthRejection {
             Self::PermissionDenied => baukit_http::ApiError::permission_denied().into_response(),
         }
     }
+}
+
+/// The answer of [`AuthRejection::Unavailable`], for a caller that knows the cause.
+#[track_caller]
+pub(crate) fn identity_unavailable() -> baukit_http::ApiError {
+    baukit_http::ApiError::new(
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+        "Identity verification is temporarily unavailable",
+    )
+    .with_retry_after(UNAVAILABLE_RETRY_AFTER_SECONDS)
+    .service_wide()
+    .with_header(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    )
 }
 
 const EXPIRED_TOKEN_CHALLENGE: &str =

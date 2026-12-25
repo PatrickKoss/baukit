@@ -284,3 +284,14 @@ async fn a_failed_purge_logs_the_cause_below_its_error() -> Result<(), Box<dyn E
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_failed_purge_logs_no_value_of_a_row() {
+    let value = "a private note";
+    let failing = Purges::new().with("tokens", move |_| async move {
+        Err::<PurgeBatch, _>(baukit_test::rejected_value_error(value))
+    });
+    let capture = TraceCapture::install();
+    maintenance(failing).run(&SystemClock, || false).await;
+    baukit_test::assert_failure_logged_once(&capture, value);
+}
