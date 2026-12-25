@@ -2,7 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { announce, focusAccessibilityElement } from '@baukit/a11y-core';
 import type { ProductProfileErasureResult } from '@baukit/data-contracts';
 import { ApiError } from '@baukit/api-runtime';
-import type { ProfileErasureOperation } from '@baukit/api-runtime/erasure';
+import type {
+  ProfileErasureOperation,
+  ProfileErasurePollingOptions,
+} from '@baukit/api-runtime/erasure';
 
 jest.mock('@baukit/a11y-core', () => ({
   announce: jest.fn(),
@@ -33,7 +36,7 @@ const pending: ProductProfileErasureResult = {
 
 function renderScreen(
   erase: () => Promise<ProductProfileErasureResult>,
-  poll?: (id: string, signal: AbortSignal) => Promise<ProfileErasureOperation>,
+  poll?: (id: string, options: ProfileErasurePollingOptions) => Promise<ProfileErasureOperation>,
   available = true,
 ) {
   return render(
@@ -185,7 +188,10 @@ describe('DeleteProfileScreen', () => {
       expect(
         await screen.findByText(status === 'completed' ? copy.erased : copy.failed),
       ).toBeOnTheScreen();
-      expect(poll).toHaveBeenCalledWith('erase-1', expect.any(AbortSignal));
+      expect(poll).toHaveBeenCalledWith('erase-1', {
+        passNetworkHold: false,
+        signal: expect.any(AbortSignal) as unknown,
+      });
       expect(erase).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole('button', { name: copy.retry })).toBeNull();
     },
@@ -194,12 +200,12 @@ describe('DeleteProfileScreen', () => {
   it('shows status errors and aborts a new poll on unmount', async () => {
     let signal: AbortSignal | undefined;
     const poll = jest
-      .fn<Promise<ProfileErasureOperation>, [string, AbortSignal]>()
+      .fn<Promise<ProfileErasureOperation>, [string, ProfileErasurePollingOptions]>()
       .mockRejectedValueOnce(new Error('offline'))
-      .mockImplementationOnce((_id, nextSignal) => {
-        signal = nextSignal;
+      .mockImplementationOnce((_id, options) => {
+        signal = options.signal;
         return new Promise((_resolve, reject) => {
-          nextSignal.addEventListener('abort', () => {
+          options.signal?.addEventListener('abort', () => {
             reject(new Error('aborted'));
           });
         });
@@ -218,7 +224,7 @@ describe('DeleteProfileScreen', () => {
 
   it('starts a bounded round automatically and offers another round when still pending', async () => {
     const poll = jest
-      .fn<Promise<ProfileErasureOperation>, [string, AbortSignal]>()
+      .fn<Promise<ProfileErasureOperation>, [string, ProfileErasurePollingOptions]>()
       .mockResolvedValueOnce(receipt)
       .mockResolvedValueOnce(completed);
     await renderScreen(() => Promise.resolve(pending), poll);
@@ -233,15 +239,15 @@ describe('DeleteProfileScreen', () => {
     });
     await fireEvent.press(button);
     expect(await screen.findByText(copy.erased)).toBeOnTheScreen();
-    expect(poll).toHaveBeenCalledTimes(2);
+    expect(poll.mock.calls.map(([, options]) => options.passNetworkHold)).toEqual([false, true]);
   });
 
   it('aborts automatic polling on unmount', async () => {
     let signal: AbortSignal | undefined;
-    const poll = jest.fn((_id: string, nextSignal: AbortSignal) => {
-      signal = nextSignal;
+    const poll = jest.fn((_id: string, options: ProfileErasurePollingOptions) => {
+      signal = options.signal;
       return new Promise<ProfileErasureOperation>((_resolve, reject) => {
-        nextSignal.addEventListener('abort', () => {
+        options.signal?.addEventListener('abort', () => {
           reject(new Error('aborted'));
         });
       });

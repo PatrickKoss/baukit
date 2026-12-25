@@ -1,7 +1,10 @@
 import { useCallback, useRef, type ReactElement } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import type { ProfileErasureClient } from '@baukit/api-runtime/erasure';
+import type {
+  ProfileErasureClient,
+  ProfileErasurePollingOptions,
+} from '@baukit/api-runtime/erasure';
 
 import { useAppPreferences } from '../src/app-shell';
 import { useAuth } from '../src/auth';
@@ -17,9 +20,9 @@ export default function DeleteProfileRoute(): ReactElement {
   const localData = useAuthenticatedLocalData();
   const { resetPreferenceIdentity } = useAppPreferences();
   const client = useRef<ProfileErasureClient | null>(null);
-  const poll = useCallback((operationId: string, signal: AbortSignal) => {
+  const poll = useCallback((operationId: string, options: ProfileErasurePollingOptions) => {
     if (client.current === null) return Promise.reject(new Error('No deletion request to check.'));
-    return client.current.poll(operationId, { signal });
+    return client.current.poll(operationId, options);
   }, []);
   return (
     <>

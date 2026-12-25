@@ -1,5 +1,5 @@
 {% raw %}import type { ReactElement } from 'react';
-import { queryOptions, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
 import { NavigationShell } from './navigation-shell';
@@ -10,13 +10,12 @@ import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
 import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
+import { usePressedLoad } from './pressed-load';
 import { settingsCopy } from './settings/copy';
 import { isSettingsAddress, SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
 import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
-
-const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems() });
 
 export function App(): ReactElement {
   useAriaHiddenInert();
@@ -24,7 +23,8 @@ export function App(): ReactElement {
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
   const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
-  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
+  const { queryFn, press } = usePressedLoad(listItems);
+  const items = useQuery({ queryKey: ['items'], queryFn, enabled: !settingsOpen });
   useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
   const copy = useCatalog();
@@ -73,7 +73,7 @@ export function App(): ReactElement {
         <section className="panel" aria-labelledby="items-title">
           <h2 id="items-title">{copy.home.itemsTitle}</h2>
           {items.isPending ? <p className="muted">{copy.home.loadingItems}</p> : null}
-          <ItemsFailure error={items.error} onRetry={items.refetch} />
+          <ItemsFailure error={items.error} onRetry={() => press(items.refetch)} />
           {items.data?.length === 0 ? <p className="muted">{copy.home.emptyItems}</p> : null}
           <ItemList items={items.data} />
         </section>
