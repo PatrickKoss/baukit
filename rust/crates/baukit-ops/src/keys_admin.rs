@@ -145,10 +145,9 @@ where
         Ok(Some(RotationRequest::Accepted)) => answer(StatusCode::ACCEPTED, "accepted"),
         Ok(Some(RotationRequest::AlreadyRunning)) => answer(StatusCode::OK, "already_running"),
         Ok(None) => unknown_ring(),
-        Err(store_error) => {
-            baukit_telemetry::tracing::error!(error = %store_error, %ring, "key rotation request failed");
-            ApiError::unavailable(STORE_RETRY_AFTER).into_response()
-        }
+        Err(store_error) => ApiError::unavailable(STORE_RETRY_AFTER)
+            .with_cause(store_error)
+            .into_response(),
     }
 }
 
@@ -165,7 +164,7 @@ mod tests {
     use std::sync::Mutex;
 
     use axum::body::{Body, to_bytes};
-    use axum::http::Request;
+    use axum::http::{Request, header::RETRY_AFTER};
     use baukit_audit::{AuditAction, AuditError};
     use baukit_config::{ConfigLoader, Environment, PollOutcome, Secret};
     use tower::ServiceExt as _;
@@ -271,6 +270,15 @@ mod tests {
         authorization: Option<&str>,
         body: &str,
     ) -> (StatusCode, serde_json::Value) {
+        let (status, _, body) = send_for_headers(router, authorization, body).await;
+        (status, body)
+    }
+
+    async fn send_for_headers(
+        router: &Router,
+        authorization: Option<&str>,
+        body: &str,
+    ) -> (StatusCode, HeaderMap, serde_json::Value) {
         let mut request =
             Request::post(ROTATE_KEYS_PATH).header("content-type", "application/json");
         if let Some(authorization) = authorization {
@@ -282,10 +290,12 @@ mod tests {
             .await
             .expect("response");
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), BODY_LIMIT)
             .await
             .expect("body");
-        (status, serde_json::from_slice(&bytes).expect("json"))
+        let body = serde_json::from_slice(&bytes).expect("json");
+        (status, headers, body)
     }
 
     async fn rotate_as_operator(rings: &OneRing, body: &str) -> (StatusCode, serde_json::Value) {
@@ -405,8 +415,10 @@ mod tests {
             ..Entries::default()
         };
         let token = format!("Bearer {TOKEN}");
-        let (status, body) = send(&audited(&rings, &audit), Some(&token), SESSIONS).await;
+        let (status, headers, body) =
+            send_for_headers(&audited(&rings, &audit), Some(&token), SESSIONS).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(headers[RETRY_AFTER], "5");
         assert_eq!(body["error"]["code"], "audit_unavailable");
         assert_eq!(rings.requests(), 0);
     }

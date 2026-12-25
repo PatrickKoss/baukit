@@ -130,10 +130,9 @@ async fn requeue_failed<R: FailedJobRequeue>(
     {
         Ok(requeued) => (StatusCode::OK, Json(RequeueResponse { requeued })).into_response(),
         Err(StoreError::InvalidInput(message)) => ApiError::bad_request(message).into_response(),
-        Err(store_error) => {
-            baukit_telemetry::tracing::error!(error = %store_error, "failed-job requeue failed");
-            ApiError::unavailable(STORE_RETRY_AFTER).into_response()
-        }
+        Err(store_error) => ApiError::unavailable(STORE_RETRY_AFTER)
+            .with_cause(store_error)
+            .into_response(),
     }
 }
 

@@ -288,6 +288,42 @@ crates and packages your product uses.
     - Give `refresh`, `ask` and `fetch` the option `{ passNetworkHold: true }` when a person presses a button, and never
       in an automatic retry.
     - Web: copy `web/src/pressed-load.ts` and use `usePressedLoad` on the pages that load data.
+33. Web and mobile apps that sync: the scheduler of `@baukit/sync-client` waits at most 60 s for
+    `SyncRateLimitError.retryAt`. If you pass a `retry.delayMs` of your own that was copied from the README, limit it
+    the same way: `Math.min(60_000, Math.max(0, Date.parse(error.retryAt) - Date.now()))`. Without the limit, a wrong
+    date or a device clock that was set back stops a triggered sync for that long.
+    - If your web app deletes an IndexedDB database because its version differs, remove that code. The database can hold
+      unsent changes. See [the guide](../guide/data-and-sync.md#never-delete-a-store-because-of-its-version).
+    - `503 audit_unavailable` and the `503 rate_limit_unavailable` of `/mcp` have `Retry-After`. A test that compares
+      all headers of these answers needs the new one.
+34. Products with an activity feed (step 14): `baukit-data-subject` has the route `GET /me/activity`, behind the new
+    default feature `activity`. Nothing changes until you mount it. The crate README has a full example.
+    - Build `ActivityService::new(PostgresActivityLog::new(pool), labels, accounts)`. `labels` is
+      `PostgresCredentialLabels::new(pool)`, or a tuple of it and your own `ActivityLabels` for the names of your
+      objects. `accounts` is an `Arc` of the `GrantOwner` that `GrantCheck` uses.
+    - Merge `activity_routes` inside the authentication and rate limit layers, and `ActivityOpenApi` into the OpenAPI
+      document. The route has no limiter of its own.
+    - Add `(Method::GET, "/me/activity", Access::SessionOnly)` to the access table. Do not offer the route as an MCP
+      tool.
+    - Call `forget_in` for the account in your `ProductErasure`.
+    - A crate that sets `default-features = false` for `baukit-data-subject` adds `activity` to its features.
+35. Backend products: a 503 now writes one log line with its cause. Change log searches, alerts and tests that look for
+    `failed-job requeue failed`, `key rotation request failed`, `operator change not audited; nothing changed`,
+    `Suite store unavailable`, or `Suite request failed` of an unavailable answer. They need the text
+    `request answered as unavailable`.
+    - In your own handlers use `ApiError::unavailable(delay).with_cause(error)` instead of dropping the error or logging
+      it yourself. The line has the error chain, the SQLSTATE, the table and the constraint, and no row values.
+    - `ApiTokenStoreError::Internal` holds the adapter's error instead of a `String`, and the enum has no `PartialEq` and
+      no `Eq`. Compare with `matches!`, and pass an error, a `String` or a `&str` to `ApiTokenStoreError::internal`.
+36. Products that sell for credits through the hub: `CreditsError` has the new variants `CoolingDown { retry_after }`,
+    `AlreadySettled { charged }` and `AlreadyReleased`.
+    - Handle `CoolingDown` where you handle `Unavailable`. Nothing was sent to the hub.
+    - `Credits::reserve` with the key of a finished hold answers `AlreadySettled` when the user paid and
+      `AlreadyReleased` when not. The code `credits_reservation_finished` is gone. It is `credits_reservation_settled` or
+      `credits_reservation_released` now.
+37. Products with traces: `baukit models trace` and `baukit models verify` check a folder `models/<Name>/traces` that has
+    no trace spec of its own against the spec that baukit ships. They skipped such a folder before, so they can fail
+    now. When baukit ships no spec with that name either, add the `<Name>Trace.tla` or remove the folder.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -1536,7 +1572,8 @@ After the bump, run the steps that release branches often miss before you start 
     `web/scripts/playwright-image.sh`, and run `corepack pnpm install`. The script refuses an image whose version differs
     from the installed package. Chromium moves from 160 to 161 and WebKit to a newer build of 27.2, so compare your
     screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
-    your own to the same version.
+    your own to the same version. If the suite stops at `--list` with "needs an import attribute", a workspace
+    package that your specs load imports a JSON file. Write that import with `with { type: 'json' }`.
 86. Mobile apps: a Maestro run now names the flows of `mobile/.maestro` that it leaves out, and stops when a generated one
     is among them. Before, a tag filter such as `--include-tags=android` or a fixed list could skip
     `navigation-back.yaml` or `screens.yaml`, and the gate stayed green.

@@ -1,7 +1,10 @@
 use std::{fmt, future::Future};
 
 use baukit_audit::{AuditEvents, NoAuditEvents};
-use baukit_core::clock::{Clock, SystemClock};
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    error_text::database_cause,
+};
 
 use super::{
     ApiToken, ApiTokenAuditAccount, ApiTokenError, ApiTokenService, ApiTokenStore,
@@ -62,13 +65,14 @@ where
             Ok((subject, token)) => Ok(Principal::from_api_token(subject, token)),
             Err(ApiTokenError::Expired) => Err(VerificationError::Expired),
             Err(ApiTokenError::Storage(error)) => {
-                let kind = match error {
+                let kind = match &error {
                     ApiTokenStoreError::Internal(_) => "internal",
                     ApiTokenStoreError::PolicyRejected(_) => "policy_rejected",
                 };
                 if self.store_failures.allows(kind) {
                     tracing::error!(
                         store_error_kind = kind,
+                        cause = database_cause(&error),
                         "API token store verification failed"
                     );
                 }

@@ -257,7 +257,7 @@ async fn internal_store_detail_is_absent_from_public_error_text() {
     assert!(matches!(
         &error,
         ApiTokenError::Storage(ApiTokenStoreError::Internal(detail))
-            if detail == private_detail
+            if detail.to_string() == private_detail
     ));
 
     let response = baukit_http::ApiError::internal(error).into_response();

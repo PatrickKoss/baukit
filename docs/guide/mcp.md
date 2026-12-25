@@ -273,7 +273,7 @@ subject the `AuthenticationPolicy` resolves, so all of a user's tokens and clien
 `user_requests_per_minute`, or `requests_per_minute` when that is unset. Store keys are
 `mcp:<bucket>:<sha256 hex>`, so no issuer, subject or client id lands in Redis. Over either quota
 the server answers 429 `rate_limited` with `Retry-After`. If the store is down it answers 503
-`rate_limit_unavailable`. Rejected bearer tokens count against one shared bucket per resource, so a
+`rate_limit_unavailable`, also with `Retry-After`. Rejected bearer tokens count against one shared bucket per resource, so a
 flood of bad tokens turns into 429 as well.
 
 The bundled OIDC realm pre-registers its clients. It enables no anonymous dynamic registration and

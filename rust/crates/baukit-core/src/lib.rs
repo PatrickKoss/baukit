@@ -9,6 +9,8 @@
 //! The `clock` module holds the [`clock::Clock`] port for wall and monotonic
 //! time. The `rng` module holds the [`rng::Rng`] port for jitter and
 //! scheduling and the [`rng::SecretRng`] port for tokens and secrets.
+//! The `error_text` module describes an error for a log without the values of a
+//! database row.
 //! The `export` module encodes CSV with spreadsheet formula neutralization.
 //! The optional `pagination` feature adds keyset pagination types that domain
 //! crates can use without an HTTP framework. The optional `media-grants`
@@ -23,6 +25,7 @@
 #[cfg(feature = "capture")]
 pub mod capture;
 pub mod clock;
+pub mod error_text;
 pub mod export;
 pub mod fake;
 pub mod limits;

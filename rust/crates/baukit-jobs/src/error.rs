@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use baukit_core::savepoint::TRANSACTION_ENDED;
+pub use baukit_core::error_text::database_error_without_values;
 
 /// A durable job store error.
 #[derive(Debug, thiserror::Error)]
@@ -76,41 +76,6 @@ pub fn is_database_outage(error: &sqlx::Error) -> bool {
                     && OUTAGE_CLASSES.iter().any(|class| code.starts_with(class)))
         }),
         _ => false,
-    }
-}
-
-/// SQLSTATE class of a missing right, table or column. Its messages name objects of the schema.
-const ACCESS_RULE_OR_SYNTAX: &str = "42";
-
-/// Describes a database error for a log without the values of a row.
-///
-/// PostgreSQL repeats a rejected value in some messages, for example `invalid input syntax for type
-/// uuid: "..."`, and sqlx repeats a value it cannot decode. This text has the SQLSTATE and the
-/// constraint instead. Only class 42 keeps its message, because `permission denied for table jobs`
-/// names the table and no value.
-#[must_use]
-pub fn database_error_without_values(error: &sqlx::Error) -> String {
-    match error {
-        sqlx::Error::Database(error) => {
-            let code = error.code().unwrap_or_default();
-            if code.starts_with(ACCESS_RULE_OR_SYNTAX) {
-                return format!("SQLSTATE {code}: {}", error.message());
-            }
-            error.constraint().map_or_else(
-                || format!("SQLSTATE {code}"),
-                |constraint| format!("SQLSTATE {code}, constraint {constraint}"),
-            )
-        }
-        sqlx::Error::Io(_)
-        | sqlx::Error::Tls(_)
-        | sqlx::Error::RowNotFound
-        | sqlx::Error::PoolTimedOut
-        | sqlx::Error::PoolClosed
-        | sqlx::Error::WorkerCrashed => error.to_string(),
-        sqlx::Error::Protocol(text) if text == TRANSACTION_ENDED => {
-            format!("code that was lent a transaction ended it: {TRANSACTION_ENDED}")
-        }
-        _ => "the database client rejected a query or a row".to_owned(),
     }
 }
 

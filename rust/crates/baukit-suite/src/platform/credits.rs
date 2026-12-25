@@ -1,7 +1,7 @@
 use super::{HubClient, HubError, HubRequest};
 use baukit_resilience::{Clock, SystemClock};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
 /// The hub rejects amounts above the largest JSON-safe integer.
@@ -88,10 +88,14 @@ pub enum CreditsError {
     IdempotencyConflict,
     #[error("credits_reservation_expired")]
     ReservationExpired,
-    /// The idempotency key names a reservation that was already settled or
-    /// released, so the action it paid for already ran or was abandoned.
-    #[error("credits_reservation_finished")]
-    AlreadySettled,
+    /// The idempotency key names a reservation that was already settled. The user
+    /// paid `charged` for the action.
+    #[error("credits_reservation_settled")]
+    AlreadySettled { charged: u64 },
+    /// The idempotency key names a reservation that was already released. The user
+    /// paid nothing, and a new attempt needs a new key.
+    #[error("credits_reservation_released")]
+    AlreadyReleased,
     #[error("credits_reservation_not_found")]
     ReservationNotFound,
     #[error("credits_wallet_unknown")]
@@ -104,9 +108,14 @@ pub enum CreditsError {
     SubjectNotFound,
     #[error("account_inactive")]
     AccountInactive,
-    /// `platform_credits_unavailable`, rate limiting or a transport failure. Retry later.
+    /// `platform_credits_unavailable`, rate limiting or a transport failure. The hub
+    /// may have done the work. Retry later.
     #[error("credits_unavailable")]
     Unavailable,
+    /// The client sends nothing to the hub for `retry_after`, so the hub did not do
+    /// this work. See [`HubError::CoolingDown`].
+    #[error("credits_unavailable")]
+    CoolingDown { retry_after: Duration },
     #[error(transparent)]
     Hub(HubError),
 }
@@ -118,7 +127,8 @@ impl From<HubError> for CreditsError {
         } = &error
         else {
             return match error {
-                HubError::Unavailable | HubError::CoolingDown { .. } => Self::Unavailable,
+                HubError::Unavailable => Self::Unavailable,
+                HubError::CoolingDown { retry_after } => Self::CoolingDown { retry_after },
                 other => Self::Hub(other),
             };
         };
@@ -142,7 +152,8 @@ impl From<HubError> for CreditsError {
 pub trait Credits: Send + Sync + 'static {
     /// A zero amount returns `CreditHold::Free` without a ledger call. Repeating
     /// a key with the same amount returns the first reservation while it is
-    /// pending, and `AlreadySettled` once it was settled or released.
+    /// pending, `AlreadySettled` with the charge once it was settled, and
+    /// `AlreadyReleased` once it was released.
     fn reserve(
         &self,
         suite_subject: &str,
@@ -385,9 +396,16 @@ fn checked_reservation(
     match reservation.status {
         ReservationStatus::Pending if reservation.charged.is_none() => Ok(reservation),
         ReservationStatus::Pending => Err(invalid_response()),
-        ReservationStatus::Settled | ReservationStatus::Released => {
-            Err(CreditsError::AlreadySettled)
+        ReservationStatus::Settled => Err(reservation
+            .charged
+            .filter(|charged| *charged <= amount)
+            .map_or_else(invalid_response, |charged| CreditsError::AlreadySettled {
+                charged,
+            })),
+        ReservationStatus::Released if reservation.charged.is_some_and(|charged| charged > 0) => {
+            Err(invalid_response())
         }
+        ReservationStatus::Released => Err(CreditsError::AlreadyReleased),
         ReservationStatus::Expired => Err(CreditsError::ReservationExpired),
     }
 }
