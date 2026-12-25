@@ -102,7 +102,13 @@ from mutants_progress import InUse, recorded_process
 from process_runner import run_process, running_process, wait_for_end
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
 from step_count import environment_without_counts, note
-from stryker_results import job_summary, restore, saved_results
+from stryker_results import (
+    job_summary,
+    prepare_saved_results,
+    restore,
+    saved_results,
+    tested_mutants,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = Path("scripts", "ci-gate.toml")
@@ -508,7 +514,7 @@ class BudgetedRun:
         ]
         self.pending = [item for item in self.pending if item.key not in settled] + again
         self.uncompiled += batch.uncompiled
-        if self.settled > self.uncompiled:
+        if self.settled > self.uncompiled or batch.tested:
             self.kept.forget_empty_runs()
         if self.seconds:
             mean = sum(self.seconds) / len(self.seconds)
@@ -535,7 +541,7 @@ class BudgetedRun:
         if self.failed:
             return 1
         waiting = [item.name for item in self.pending if item.missed_by_package]
-        if self.settled == self.uncompiled and len(self.pending) > len(waiting):
+        if not self.tested and self.settled == self.uncompiled and len(self.pending) > len(waiting):
             broken = f"; {self.uncompiled} mutants did not compile" if self.uncompiled else ""
             return self.end_empty_run(
                 f"no mutant got a verdict in {seconds:.0f} s{broken}", "first_run"
@@ -1626,6 +1632,9 @@ def run_turbo_mutate(
     packages: list[str], stryker_args: list[str], deadline: float | None = None
 ) -> int | None:
     install_stryker()
+    for package in packages:
+        if again := prepare_saved_results(ROOT, package):
+            print(f"ts mutants: {package} tests {again} survivors at module level again")
     filters = [f"--filter=./packages/{package}" for package in packages]
     command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
     try:
@@ -1685,7 +1694,7 @@ def ts_results(candidate: Candidate, number: int, status: int | None, seconds: f
     package = candidate.group
     report = stryker_report(package)
     if status != 0:
-        return Batch(status)
+        return Batch(status, tested=tested_mutants(ROOT, package))
     if not report.is_file():
         return Batch(status, finished={candidate.key})
     kept = ROOT / STATE / f"budget-ts-{number}.json"
@@ -1853,7 +1862,10 @@ def ts_full(arguments: argparse.Namespace) -> int:
     reason = f"was cut off after {elapsed / 60:.0f} minutes" if status is None else "failed"
     print(f"{title} {reason}. {len(reports)} of {len(packages)} packages are finished")
     for package, saved in untested.items():
-        print(f"NOT FINISHED {package}: {saved} results saved, the next run tests the rest")
+        print(
+            f"NOT FINISHED {package}: {tested_mutants(ROOT, package)} mutants tested, "
+            f"{saved} results saved, the next run tests the rest"
+        )
     return 1
 
 
