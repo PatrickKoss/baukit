@@ -146,7 +146,10 @@ proptest! {
                             _ if first.amount != amount => Err(invalid_response()),
                             ReservationStatus::Pending => Ok(first),
                             ReservationStatus::Expired => Err(CreditsError::ReservationExpired),
-                            _ => Err(CreditsError::AlreadySettled),
+                            ReservationStatus::Released => Err(CreditsError::AlreadyReleased),
+                            ReservationStatus::Settled => Err(CreditsError::AlreadySettled {
+                                charged: first.charged.unwrap_or_default(),
+                            }),
                         };
                         prop_assert_eq!(answer, expected);
                     }
@@ -199,15 +202,54 @@ fn a_replayed_key_after_settle_is_refused() {
         checked_reservation(first, 4).map(|r| r.status),
         Ok(ReservationStatus::Pending)
     );
-    ledger.finish(1, ReservationStatus::Settled, Some(4));
+    ledger.finish(1, ReservationStatus::Settled, Some(3));
     assert_eq!(
         checked_reservation(ledger.reserve(1, 4), 4),
-        Err(CreditsError::AlreadySettled)
+        Err(CreditsError::AlreadySettled { charged: 3 })
     );
     assert_eq!(
         checked_reservation(ledger.reserve(1, 5), 5),
         Err(invalid_response()),
         "another amount is not this request's reservation"
+    );
+}
+
+#[test]
+fn a_replayed_key_after_release_says_that_nothing_was_charged() {
+    for charged in [None, Some(0)] {
+        let mut ledger = Ledger::default();
+        ledger.reserve(1, 4);
+        ledger.finish(1, ReservationStatus::Released, charged);
+        assert_eq!(
+            checked_reservation(ledger.reserve(1, 4), 4),
+            Err(CreditsError::AlreadyReleased)
+        );
+    }
+}
+
+#[test]
+fn a_replayed_key_with_an_impossible_charge_is_rejected() {
+    for (status, charged) in [
+        (ReservationStatus::Settled, None),
+        (ReservationStatus::Settled, Some(5)),
+        (ReservationStatus::Released, Some(1)),
+    ] {
+        let mut ledger = Ledger::default();
+        ledger.reserve(1, 4);
+        ledger.finish(1, status, charged);
+        assert_eq!(
+            checked_reservation(ledger.reserve(1, 4), 4),
+            Err(invalid_response())
+        );
+    }
+}
+
+#[test]
+fn a_cooldown_keeps_its_delay() {
+    let retry_after = std::time::Duration::from_secs(17);
+    assert_eq!(
+        CreditsError::from(HubError::CoolingDown { retry_after }),
+        CreditsError::CoolingDown { retry_after }
     );
 }
 

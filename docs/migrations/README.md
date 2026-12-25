@@ -307,6 +307,42 @@ crates and packages your product uses.
       tool.
     - Call `forget_in` for the account in your `ProductErasure`.
     - A crate that sets `default-features = false` for `baukit-data-subject` adds `activity` to its features.
+35. Backend products: a 503 now writes one log line with its cause. Change log searches, alerts and tests that look for
+    `failed-job requeue failed`, `key rotation request failed`, `operator change not audited; nothing changed`,
+    `Suite store unavailable`, or `Suite request failed` of an unavailable answer. They need the text
+    `request answered as unavailable`.
+    - In your own handlers use `ApiError::unavailable(delay).with_cause(error)` instead of dropping the error or logging
+      it yourself. The line has the error chain, the SQLSTATE, the table and the constraint, and no row values.
+    - `ApiTokenStoreError::Internal` holds the adapter's error instead of a `String`, and the enum has no `PartialEq` and
+      no `Eq`. Compare with `matches!`, and pass an error, a `String` or a `&str` to `ApiTokenStoreError::internal`.
+36. Products that sell for credits through the hub: `CreditsError` has the new variants `CoolingDown { retry_after }`,
+    `AlreadySettled { charged }` and `AlreadyReleased`.
+    - Handle `CoolingDown` where you handle `Unavailable`. Nothing was sent to the hub.
+    - `Credits::reserve` with the key of a finished hold answers `AlreadySettled` when the user paid and
+      `AlreadyReleased` when not. The code `credits_reservation_finished` is gone. It is `credits_reservation_settled` or
+      `credits_reservation_released` now.
+37. Products with traces: `baukit models trace` and `baukit models verify` check a folder `models/<Name>/traces` that has
+    no trace spec of its own against the spec that baukit ships. They skipped such a folder before, so they can fail
+    now. When baukit ships no spec with that name either, add the `<Name>Trace.tla` or remove the folder.
+38. Mobile apps with a backend and sign-in: add the page for connected assistants and API tokens at
+    `/settings/permissions`.
+    - Copy `mobile/app/settings/permissions.tsx`, `mobile/src/permissions/` and `mobile/src/test/permissions-api.ts`.
+      Merge the changes in `mobile/app/_layout.tsx`, `mobile/src/routes.ts`, `mobile/src/action-button.tsx`,
+      `mobile/src/localization/i18n.ts`, `mobile/src/settings/` and `mobile/.maestro/`.
+    - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It is a native module, so build and release a new app. An
+      over-the-air update does not bring it.
+    - Give each permission in `backend/permissions.json` a text in `mobile/src/permissions/permission-labels.ts`, in each
+      language. A test compares the two files.
+    - Add the route `settings/permissions` to each of your tests that renders the root layout.
+    - Without a web app, the backend's `manageUrl` needs an https address on your domain that opens the app. The section
+      "Permissions page" in `mobile/README.md` says how.
+39. Products with traces: a rejected trace line now ends with the reason, for example `rejected at line 2: hi is 7 in the
+    trace, the model expects 1`. A spec that compares through `Logged` or `HasKeys` gets it without a change. Look at a
+    spec in these cases:
+    - It defines an operator with the name `LoggedIn` or `Chosen`. The shared library has both names now.
+    - It uses TLC register 2, or calls `Logged` before `TraceCursorInit`.
+    - A script of yours reads the tuple `<<"trace schema error", n, problem>>`, which is the string
+      `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -1555,7 +1591,8 @@ After the bump, run the steps that release branches often miss before you start 
     `web/scripts/playwright-image.sh`, and run `corepack pnpm install`. The script refuses an image whose version differs
     from the installed package. Chromium moves from 160 to 161 and WebKit to a newer build of 27.2, so compare your
     screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
-    your own to the same version.
+    your own to the same version. If the suite stops at `--list` with "needs an import attribute", a workspace
+    package that your specs load imports a JSON file. Write that import with `with { type: 'json' }`.
 86. Mobile apps: a Maestro run now names the flows of `mobile/.maestro` that it leaves out, and stops when a generated one
     is among them. Before, a tag filter such as `--include-tags=android` or a fixed list could skip
     `navigation-back.yaml` or `screens.yaml`, and the gate stayed green.

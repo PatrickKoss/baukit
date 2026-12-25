@@ -93,10 +93,11 @@ AllRowsNamed == unread = {}
 \* resync is the guard's answer: the pull stays idle and starts over.
 IsBegin ==
     /\ IsEvent("Begin")
+    /\ LoggedIn(logline.args, "isolation", {"RC", "RR"})
     /\ iso' = logline.args.isolation
     /\ Begin
-    /\ (pc' = "idle") = logline.args.resync
-    /\ logline.args.resync \/ HasKeys(logline.state, {"hi"})
+    /\ Logged(logline.args, "resync", pc' = "idle")
+    /\ ~logline.args.resync => HasKeys(logline.state, {"hi"})
     /\ Logged(logline.state, "hi", hi')
     /\ UNCHANGED <<lim, unread>>
 

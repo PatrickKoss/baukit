@@ -10,7 +10,8 @@ const LINKABLE_ROUTES = [
   '/workspace/privacy',
   '/profile',
   '/settings',
-  '/delete-profile',
+{% if context.backend %}  '/settings/permissions',
+{% endif %}  '/delete-profile',
 ] as const satisfies readonly AppRoute[];
 
 /**

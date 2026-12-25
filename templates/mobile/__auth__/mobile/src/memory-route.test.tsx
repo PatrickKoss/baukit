@@ -196,7 +196,8 @@ const app = {
   '(tabs)/profile': showing('Profile screen'),
   '(tabs)/items/[id]': showing('Item screen'),
   '(tabs)/invite/[token]': Invitation,
-  'public-invite/[token]': Invitation,
+{% if context.backend %}  'settings/permissions': () => null,
+{% endif %}  'public-invite/[token]': Invitation,
 };
 
 async function step(update: () => void): Promise<void> {

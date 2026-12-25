@@ -761,8 +761,9 @@ built into the CLI, so a product needs no copies. A `models` directory with its 
 
 ## `baukit models trace`
 
-Without `--collect` it checks the golden traces in `models/<Name>/traces`. A product's traces of a Baukit
-protocol, such as JobLease, are checked against the specs in the CLI.
+Without `--collect` it checks the golden traces in `models/<Name>/traces` against the spec in `models/<Name>`. When
+that folder holds no spec and `<Name>` is a Baukit protocol, such as JobLease, it takes the spec in the CLI. A trace
+folder without either spec fails the command. `--collect` and `baukit models verify` follow the same rule.
 
 
 `baukit models trace --collect DIR` merges the TLA+ trace files that every process wrote under `DIR`,
@@ -772,6 +773,16 @@ expected verdict, 1 when any is rejected, and prints every rejected file with it
 that line's event, and 2 when `DIR` is missing or a line lacks a merge field. The
 [models README](../../models/README.md#collecting-traces-from-several-processes) gives the merge order
 and the tie rule, and [jobs](jobs.md#check-a-multi-process-run-against-the-model) shows a compose run.
+
+When a step of the model fits the rejected line except for a logged value, the verdict names the key and both values:
+
+```text
+FAIL  SyncPull/traces/pull.ndjson: expected accepted, got rejected at line 2: hi is 7 in the trace, the model expects 1
+```
+
+The text comes from the operators `Logged`, `LoggedIn` and `HasKeys` in `BaukitTrace.tla`. It lists up to five
+differences when the model could take several steps. A verdict without it means that no action of that event could
+start, or that the trace spec compares the value without these operators.
 
 ## `baukit models verify`
 
