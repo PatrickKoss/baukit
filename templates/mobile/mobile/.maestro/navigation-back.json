@@ -51,5 +51,11 @@
       { "press": "Delete profile", "screen": "/delete-profile" }
     ],
     "back": ["/profile", "/"]
+  }{% endif %}{% if context.backend and context.auth_enabled %},
+  {
+    "name": "from the permissions",
+    "start": "/settings",
+    "steps": [{ "open": "/settings/permissions", "screen": "/settings/permissions" }],
+    "back": ["/settings"]
   }{% endif %}
 ]

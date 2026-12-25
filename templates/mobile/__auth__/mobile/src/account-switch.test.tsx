@@ -77,7 +77,8 @@ const app = {
   '(tabs)/workspace/privacy': Address,
   '(tabs)/settings': Address,
   '(tabs)/profile': Address,
-};
+{% if context.backend %}  'settings/permissions': () => null,
+{% endif %}};
 
 function expectAddress(address: string): void {
   expect(screen.getByTestId('address')).toHaveTextContent(address);

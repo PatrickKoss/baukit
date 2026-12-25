@@ -113,7 +113,8 @@ const app = {
   '(tabs)/profile': showing('Profile screen'),
   '(tabs)/settings': showing('Settings screen'),
   '(tabs)/workspace/privacy': showing('Privacy screen'),
-};
+{% if context.backend %}  'settings/permissions': () => null,
+{% endif %}};
 
 /** Opens the activity, also anew in the same process. Android then reports a used link again. */
 async function openActivity(answerMs = AT_ONCE_MS, link: string | null = PRIVACY_LINK) {
