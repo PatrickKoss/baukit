@@ -3,7 +3,10 @@ use std::collections::BTreeSet;
 use baukit_audit::Via;
 
 use super::Permission;
-use crate::{Principal, client_grant::ClientGrant};
+use crate::{
+    Principal,
+    client_grant::{ClientGrant, GrantRequired, ManageUrl},
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Rights {
@@ -34,6 +37,7 @@ pub struct Caller {
     user: Rights,
     grant: Rights,
     token: Rights,
+    manage_url: Option<ManageUrl>,
 }
 
 impl Caller {
@@ -57,6 +61,7 @@ impl Caller {
                 user: Rights::All,
                 grant: Rights::All,
                 token: Rights::All,
+                manage_url: None,
             };
         }
         Self::agent(None, principal.scopes())
@@ -68,6 +73,7 @@ impl Caller {
             user: Rights::All,
             grant: Rights::Only(grant.permissions.clone()),
             token: Rights::Only(principal.scopes().clone()),
+            manage_url: None,
         }
     }
 
@@ -77,7 +83,13 @@ impl Caller {
             user: Rights::All,
             grant: Rights::Only(permissions.clone()),
             token: Rights::Only(permissions.clone()),
+            manage_url: None,
         }
+    }
+
+    pub(crate) fn with_manage_url(mut self, manage_url: ManageUrl) -> Self {
+        self.manage_url = Some(manage_url);
+        self
     }
 
     /// Limits the caller to what the product lets this user do, for example by role.
@@ -97,7 +109,39 @@ impl Caller {
     /// Returns whether the user, the grant and the token all allow `permission`.
     #[must_use]
     pub fn may(&self, permission: Permission) -> bool {
-        permitted(&self.user, &self.grant, &self.token, permission.as_str())
+        self.may_use(permission.as_str())
+    }
+
+    /// Like [`may`](Self::may), for the text of a permission, such as an OAuth scope.
+    #[must_use]
+    pub fn may_use(&self, permission: &str) -> bool {
+        permitted(&self.user, &self.grant, &self.token, permission)
+    }
+
+    /// Returns the denial for `needed` when the stored grant of an OAuth client lacks one of them.
+    ///
+    /// It returns `None` for every other caller, and when the user may not use a permission either,
+    /// because the settings page does not help then. A permission that only the token lacks gives
+    /// `None` too: there the client asks for a wider token.
+    #[must_use]
+    pub fn grant_required(&self, needed: &[Permission]) -> Option<GrantRequired> {
+        if !matches!(self.via, Some(Via::OauthClient(_)))
+            || !needed.iter().all(|needed| self.user.hold(needed.as_str()))
+        {
+            return None;
+        }
+        let missing: Vec<_> = needed
+            .iter()
+            .map(|needed| needed.as_str())
+            .filter(|needed| !self.grant.hold(needed))
+            .map(str::to_owned)
+            .collect();
+        (!missing.is_empty()).then(|| GrantRequired::new(missing, self.manage_url.clone()))
+    }
+
+    #[cfg(feature = "sqlx-postgres")]
+    pub(crate) const fn manage_url(&self) -> Option<&ManageUrl> {
+        self.manage_url.as_ref()
     }
 
     /// Returns whether this is the user's own session.
@@ -216,6 +260,7 @@ mod tests {
                 user: user.clone(),
                 grant: grant.clone(),
                 token: token.clone(),
+                manage_url: None,
             };
             let result = allowed(&caller);
             let (user, grant, token) = (as_set(&user), as_set(&grant), as_set(&token));
@@ -252,6 +297,42 @@ mod tests {
         let limited = session.with_user_permissions(["notes:read"]);
         assert!(limited.is_session());
         assert_eq!(allowed(&limited), BTreeSet::from(["notes:read".to_owned()]));
+    }
+
+    #[test]
+    fn only_a_permission_that_the_stored_grant_lacks_needs_a_grant() {
+        let of = |permissions: &[&str]| -> BTreeSet<String> {
+            permissions.iter().copied().map(str::to_owned).collect()
+        };
+        let missing = |caller: &Caller, needed: &[Permission]| {
+            caller
+                .grant_required(needed)
+                .map(|denial| denial.missing().to_vec())
+        };
+        let read = Permission::new("notes:read");
+        let write = Permission::new("notes:write");
+        let delete = Permission::new("notes:delete");
+        let client = Caller::from_client_grant(
+            &Principal::new("alice").with_scopes(["notes:read", "notes:delete"]),
+            &client_grant(of(&["notes:read", "notes:write"])),
+        );
+        assert_eq!(missing(&client, &[read]), None);
+        assert_eq!(missing(&client, &[write]), None);
+        assert!(!client.may(write));
+        assert_eq!(
+            missing(&client, &[read, write, delete]),
+            Some(vec!["notes:delete".to_owned()])
+        );
+        let reader = client.with_user_permissions(["notes:read"]);
+        assert_eq!(missing(&reader, &[delete]), None);
+
+        let token = Principal::from_api_token("alice", api_token(of(&["notes:read"])));
+        let scoped = Principal::new("alice").with_scopes(["notes:read"]);
+        for principal in [token, scoped] {
+            let caller = Caller::from_principal(&principal);
+            assert!(!caller.may(delete));
+            assert_eq!(missing(&caller, &[delete]), None);
+        }
     }
 
     #[test]

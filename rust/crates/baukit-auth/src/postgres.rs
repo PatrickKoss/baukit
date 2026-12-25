@@ -33,7 +33,9 @@ const OWNER_LOCK_NAMESPACE: &str = "baukit_auth.api_tokens:";
 ///
 /// Grants are written in the same `INSERT` as the digest, so a token and its
 /// grants commit together or not at all. `touch_last_used` only moves
-/// `last_used_at` forward, so concurrent requests keep the latest use.
+/// `last_used_at` forward, so concurrent requests keep the latest use. It skips
+/// a row that another transaction holds, so a request never waits for the write
+/// of another request with the same token.
 #[derive(Clone, Debug)]
 pub struct PostgresApiTokenStore {
     pool: PgPool,
@@ -124,8 +126,12 @@ impl PostgresApiTokenStore {
 
     async fn touch(&self, token_id: Uuid, used_at: Timestamp) -> Result<(), ApiTokenStoreError> {
         sqlx::query(
-            "UPDATE api_tokens SET last_used_at = $2
-             WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)",
+            "WITH free AS MATERIALIZED (
+                 SELECT id FROM api_tokens
+                 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)
+                 FOR NO KEY UPDATE SKIP LOCKED
+             )
+             UPDATE api_tokens SET last_used_at = $2 WHERE id IN (SELECT id FROM free)",
         )
         .bind(token_id)
         .bind(used_at.to_sqlx())

@@ -1,0 +1,387 @@
+use std::{
+    error::Error,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use axum::{http::StatusCode, response::IntoResponse as _};
+use baukit_audit::Via;
+use baukit_auth::{
+    ApiTokenService, NewApiToken, PostgresApiTokenStore, Principal,
+    access::{Caller, Permission},
+    client_grant::{
+        ClientGrantChange, ClientGrantService, PostgresClientGrantStore, RecheckError,
+        recheck_credential,
+    },
+};
+use baukit_core::clock::Clock;
+use baukit_test::PostgresTestContainer;
+use jiff::{SignedDuration, Timestamp};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::merged::migrations;
+
+pub type TestError = Box<dyn Error + Send + Sync>;
+
+pub const NOTES_READ: Permission = Permission::new("notes:read");
+pub const NOTES_WRITE: Permission = Permission::new("notes:write");
+const NOTES_DELETE: Permission = Permission::new("notes:delete");
+const PATIENCE: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Copy)]
+struct FixedClock(Timestamp);
+
+impl Clock for FixedClock {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
+
+    fn instant(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+pub fn instant() -> Timestamp {
+    jiff::tz::TimeZone::UTC
+        .to_timestamp(jiff::civil::datetime(2026, 9, 27, 12, 0, 0, 0))
+        .expect("valid test instant")
+}
+
+pub fn assistant() -> Principal {
+    Principal::new("alice")
+        .with_client("https://id.example", "assistant")
+        .with_scopes(["notes:read", "notes:write"])
+}
+
+pub fn client_id_of(caller: &Caller) -> Uuid {
+    match caller.via() {
+        Some(Via::OauthClient(id)) => id,
+        other => panic!("expected an OAuth client, got {other:?}"),
+    }
+}
+
+pub async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
+    let migrations = migrations()?;
+    let fixture = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = PgPool::connect(fixture.connection_url()).await?;
+    sqlx::raw_sql(
+        "CREATE TABLE owners (id UUID PRIMARY KEY);
+         CREATE TABLE notes (
+             id UUID PRIMARY KEY,
+             owner_id UUID NOT NULL REFERENCES owners (id) ON DELETE CASCADE
+         );
+         ALTER TABLE client_grants ADD CONSTRAINT client_grants_owner_fk
+             FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_owner_fk
+             FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;",
+    )
+    .execute(&pool)
+    .await?;
+    Ok((fixture, pool))
+}
+
+pub async fn owner(pool: &PgPool) -> Result<Uuid, TestError> {
+    let owner_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO owners (id) VALUES ($1)")
+        .bind(owner_id)
+        .execute(pool)
+        .await?;
+    Ok(owner_id)
+}
+
+pub async fn insert_note(connection: &mut PgConnection, owner_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO notes (id, owner_id) VALUES ($1, $2)")
+        .bind(Uuid::now_v7())
+        .bind(owner_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+pub async fn note_count(pool: &PgPool, owner_id: Uuid) -> Result<i64, TestError> {
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM notes WHERE owner_id = $1")
+            .bind(owner_id)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+fn grants(pool: &PgPool) -> ClientGrantService<PostgresClientGrantStore, FixedClock> {
+    ClientGrantService::new(
+        Arc::new(PostgresClientGrantStore::new(pool.clone())),
+        &[NOTES_READ],
+    )
+    .expect("read permissions")
+    .with_clock(FixedClock(instant()))
+}
+
+fn tokens(pool: &PgPool) -> ApiTokenService<PostgresApiTokenStore> {
+    ApiTokenService::new(Arc::new(PostgresApiTokenStore::new(pool.clone())))
+}
+
+fn change(permissions: &[Permission]) -> ClientGrantChange {
+    ClientGrantChange {
+        label: None,
+        permissions: permissions
+            .iter()
+            .map(|permission| permission.as_str().to_owned())
+            .collect(),
+        expires_at: instant() + SignedDuration::from_hours(24),
+    }
+}
+
+async fn writer(pool: &PgPool, owner_id: Uuid) -> Result<Caller, TestError> {
+    let grants = grants(pool);
+    let id = client_id_of(&grants.caller(owner_id, &assistant()).await?);
+    grants
+        .change(owner_id, id, change(&[NOTES_READ, NOTES_WRITE]))
+        .await?;
+    Ok(grants.caller(owner_id, &assistant()).await?)
+}
+
+async fn token_caller(pool: &PgPool, owner_id: Uuid) -> Result<(Caller, Uuid, String), TestError> {
+    let expires_at = instant() + SignedDuration::from_hours(24);
+    let issued = tokens(pool)
+        .issue_at(
+            owner_id,
+            NewApiToken::new("CLI", ["notes:write"], expires_at),
+            instant(),
+        )
+        .await?;
+    let principal = Principal::from_api_token("alice", issued.token.clone());
+    let caller = Caller::from_principal(&principal);
+    Ok((caller, issued.token.id, issued.secret))
+}
+
+async fn write(
+    pool: &PgPool,
+    caller: &Caller,
+    owner_id: Uuid,
+    now: Timestamp,
+) -> Result<(), RecheckError> {
+    let mut transaction = pool.begin().await?;
+    insert_note(&mut transaction, owner_id).await?;
+    caller
+        .recheck(&mut transaction, owner_id, &[NOTES_WRITE], &FixedClock(now))
+        .await?;
+    Ok(transaction.commit().await?)
+}
+
+fn missing(refused: Result<(), RecheckError>) -> Vec<String> {
+    match refused {
+        Err(RecheckError::GrantRequired(denial)) => denial.missing().to_vec(),
+        other => panic!("expected a missing grant, got {other:?}"),
+    }
+}
+
+async fn wait_for_blocked_update(pool: &PgPool) -> Result<(), TestError> {
+    for _ in 0..2_000 {
+        let is_blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+             WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)",
+        )
+        .fetch_one(pool)
+        .await?;
+        if is_blocked {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    Err("the change did not wait for the write".into())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_revoke_between_check_and_write_gives_no_write() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let owner_id = owner(&pool).await?;
+    let caller = writer(&pool, owner_id).await?;
+    write(&pool, &caller, owner_id, instant()).await?;
+    assert_eq!(note_count(&pool, owner_id).await?, 1);
+
+    let grants = grants(&pool);
+    let id = client_id_of(&caller);
+    grants.revoke(owner_id, id).await?;
+    let refused = write(&pool, &caller, owner_id, instant()).await;
+    assert_eq!(missing(refused), Vec::<String>::new());
+
+    let renewed = grants.reconnect(owner_id, id).await?;
+    grants
+        .change(owner_id, renewed.id, change(&[NOTES_WRITE]))
+        .await?;
+    let refused = write(&pool, &caller, owner_id, instant()).await;
+    assert_eq!(missing(refused), Vec::<String>::new());
+    assert_eq!(note_count(&pool, owner_id).await?, 1);
+
+    let reconnected = grants.caller(owner_id, &assistant()).await?;
+    write(&pool, &reconnected, owner_id, instant()).await?;
+    assert_eq!(note_count(&pool, owner_id).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_permission_or_the_time_that_runs_out_before_the_write_gives_no_write()
+-> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let owner_id = owner(&pool).await?;
+    let caller = writer(&pool, owner_id).await?;
+    let expiry = instant() + SignedDuration::from_hours(24);
+    let refused = write(&pool, &caller, owner_id, expiry).await;
+    assert_eq!(missing(refused), Vec::<String>::new());
+
+    grants(&pool)
+        .change(owner_id, client_id_of(&caller), change(&[NOTES_READ]))
+        .await?;
+    let refused = write(&pool, &caller, owner_id, instant()).await;
+    assert_eq!(missing(refused), ["notes:write"]);
+    assert_eq!(note_count(&pool, owner_id).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_revoke_waits_for_a_write_that_already_checked() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let owner_id = owner(&pool).await?;
+    let caller = writer(&pool, owner_id).await?;
+    let (token, token_id, _) = token_caller(&pool, owner_id).await?;
+
+    for (caller, needs_token) in [(caller, false), (token, true)] {
+        let mut transaction = pool.begin().await?;
+        insert_note(&mut transaction, owner_id).await?;
+        caller
+            .recheck(
+                &mut transaction,
+                owner_id,
+                &[NOTES_WRITE],
+                &FixedClock(instant()),
+            )
+            .await?;
+        let revoking = {
+            let (pool, grant) = (pool.clone(), caller.via());
+            tokio::spawn(async move {
+                match grant {
+                    Some(Via::OauthClient(id)) => grants(&pool).revoke(owner_id, id).await.is_ok(),
+                    _ => tokens(&pool)
+                        .revoke_at(owner_id, token_id, instant())
+                        .await
+                        .is_ok(),
+                }
+            })
+        };
+        wait_for_blocked_update(&pool).await?;
+        assert!(!revoking.is_finished());
+        transaction.commit().await?;
+        assert!(tokio::time::timeout(PATIENCE, revoking).await??);
+        let refused = write(&pool, &caller, owner_id, instant()).await;
+        assert_eq!(
+            matches!(refused, Err(RecheckError::InactiveToken)),
+            needs_token
+        );
+        assert!(refused.is_err());
+    }
+    assert_eq!(note_count(&pool, owner_id).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_api_token_is_checked_again_and_never_waits_for_another_request() -> Result<(), TestError>
+{
+    let (_container, pool) = fixture().await?;
+    let owner_id = owner(&pool).await?;
+    let (caller, token_id, secret) = token_caller(&pool, owner_id).await?;
+    let expiry = instant() + SignedDuration::from_hours(24);
+    assert!(matches!(
+        write(&pool, &caller, owner_id, expiry).await,
+        Err(RecheckError::InactiveToken)
+    ));
+
+    let mut transaction = pool.begin().await?;
+    insert_note(&mut transaction, owner_id).await?;
+    caller
+        .recheck(
+            &mut transaction,
+            owner_id,
+            &[NOTES_WRITE],
+            &FixedClock(instant()),
+        )
+        .await?;
+    let tokens = tokens(&pool);
+    tokio::time::timeout(PATIENCE, tokens.verify_at(&secret, instant())).await??;
+    transaction.commit().await?;
+    tokens.verify_at(&secret, instant()).await?;
+    let listed = tokens.list_for_owner(owner_id).await?;
+    assert_eq!(listed[0].last_used_at, Some(instant()));
+
+    tokens.revoke_at(owner_id, token_id, instant()).await?;
+    assert!(matches!(
+        write(&pool, &caller, owner_id, instant()).await,
+        Err(RecheckError::InactiveToken)
+    ));
+    assert_eq!(note_count(&pool, owner_id).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn only_the_credential_of_the_same_account_and_right_passes() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let (alice, bob) = (owner(&pool).await?, owner(&pool).await?);
+    let client = writer(&pool, alice).await?;
+    let (token, _, _) = token_caller(&pool, alice).await?;
+    let clock = FixedClock(instant());
+    let mut connection = pool.acquire().await?;
+
+    for caller in [&client, &token] {
+        caller
+            .recheck(&mut connection, alice, &[NOTES_WRITE], &clock)
+            .await?;
+        assert!(
+            caller
+                .recheck(&mut connection, bob, &[NOTES_WRITE], &clock)
+                .await
+                .is_err()
+        );
+        let via = caller.via().ok_or("a stored credential")?;
+        assert!(
+            recheck_credential(&mut connection, alice, via, &[NOTES_DELETE], &clock)
+                .await
+                .is_err()
+        );
+    }
+    let refused = client
+        .recheck(&mut connection, alice, &[NOTES_DELETE], &clock)
+        .await;
+    assert_eq!(missing(refused), ["notes:delete"]);
+
+    let session = Caller::from_principal(&Principal::new("alice").with_session());
+    session
+        .recheck(&mut connection, alice, &[NOTES_DELETE], &clock)
+        .await?;
+    let no_grant = Caller::from_principal(&assistant());
+    assert!(matches!(
+        no_grant
+            .recheck(&mut connection, alice, &[NOTES_WRITE], &clock)
+            .await,
+        Err(RecheckError::PermissionDenied)
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_failed_check_answers_like_the_door() {
+    for (error, status) in [
+        (RecheckError::InactiveToken, StatusCode::UNAUTHORIZED),
+        (RecheckError::PermissionDenied, StatusCode::FORBIDDEN),
+        (
+            RecheckError::Database(sqlx::Error::PoolClosed),
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+    ] {
+        assert_eq!(error.into_response().status(), status);
+    }
+}
