@@ -93,6 +93,7 @@ columns. See the [PostgreSQL 18 release notes](https://www.postgresql.org/docs/1
 | Styling | Tailwind CSS | 4 | |
 | Web persistence | `@baukit/data-contracts-dexie` / Dexie | 4.4.6 | only when offline is enabled; Chromium and WebKit conformance-tested |
 | Native scoped persistence digest | `expo-crypto` | 57.0.4 | Expo adapter injected into the identity-scoping contract |
+| Shared and picked file copies on phones | `expo-file-system` / `expo-sharing` | 57.0.7 / 57.0.27 | Optional peers of `@baukit/data-contracts/shared-files-expo` |
 | Native accessibility lint | `eslint-plugin-react-native-a11y` + `@eslint/compat` | 3.5.1 + 2.1.1 | Generated mobile template lint baseline on ESLint 10; the plugin declares an ESLint 8 peer, so the template allows ESLint 10 through `peerDependencyRules` |
 | Web accessibility checks | axe-core | 4.13.0 | Serious/critical jsdom scan seam; contrast remains a real-browser check |
 | Web e2e | Playwright | 1.66.1 | Chromium 161.0.8219.4 (revision 1260) and WebKit 27.2 (revision 2413) |

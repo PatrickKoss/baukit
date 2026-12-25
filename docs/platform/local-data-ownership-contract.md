@@ -39,6 +39,9 @@ Every product must choose and document one policy per data class:
 
 Logout always performs the close and in-memory reset regardless of retention. Retention never permits a different profile to mount the partition.
 
+Copies of files that a phone app shared or picked are account data too. They go on a logout under every
+policy, when another account opens and with an erasure. `@baukit/data-contracts/shared-files-expo` does this.
+
 ## 4. Product-profile erasure
 
 The identity-scoped persistence lifecycle supports explicit erasure of the active

@@ -84,7 +84,7 @@ Domain metrics are product-owned, use the product name as prefix (for example `f
 |---|---|---|
 | `mcp_requests_total` | counter | `status` |
 | `mcp_request_duration_seconds` | histogram | none |
-| `mcp_authentication_policy_decisions_total` | counter | `outcome` (`allowed`, `inactive`, `insufficient_scope`, `unavailable`, `limited`) |
+| `mcp_authentication_policy_decisions_total` | counter | `outcome` (`allowed`, `inactive`, `insufficient_scope`, `grant_required`, `unavailable`, `limited`) |
 | `mcp_authentication_policy_duration_seconds` | histogram | none |
 | `mcp_introspection_cache_requests_total` | counter | `outcome` (`hit`, `miss`) |
 | `mcp_tool_calls_total` | counter | `tool`, `outcome` (`success`, `error`, `denied`, `unknown_tool`) |

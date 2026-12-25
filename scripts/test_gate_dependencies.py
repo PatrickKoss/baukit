@@ -523,7 +523,6 @@ class BuildInputTests(unittest.TestCase):
         self.assertIn("deploy/observability/lint/check-metric-names.py", self.package_inputs("cli"))
         self.assertIn("model-traces", self.own_builders("rust/crates/baukit-erasure"))
         self.assertNotIn("model-traces", self.own_builders("rust/crates/baukit-audit"))
-        self.assertNotIn("model-traces", self.own_builders("rust/crates/baukit-auth"))
 
 
 if __name__ == "__main__":

@@ -245,7 +245,8 @@ baukit_test::assert_access_table(&router, &table, &document).await;
 
 The error names each handler that sits outside the `enforce_access` layer. That handler has then run,
 so use a test database. The check needs no token and no fixtures. Pass the router without its rate
-limiter, because the many requests would get 429. A rule whose method the router lacks passes, because
+limiter, because the many requests would get 429, and without its `check_client_grant` layer, because
+the callers of the check have no stored grant. A rule whose method the router lacks passes, because
 the layer answers 403 there as well.
 
 ### Pull conformance

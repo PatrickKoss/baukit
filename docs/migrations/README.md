@@ -178,6 +178,29 @@ crates and packages your product uses.
       profile.
     - Tests and styles that select `[aria-current]` in the web navigation: the button of the closed section with the
       open page and the button of the profile menu now match too. Select `[aria-current="page"]` for the page itself.
+21. Use the shared parts for sign-in tests and for files that an app shares or picks.
+    - Web apps with browser tests against Keycloak: in `web/e2e/stack/`, delete `stored-tokens.ts` and
+      `stored-tokens.test.ts`. Take `session.ts`, `session.spec.ts`, `sign-in.spec.ts`, `signed-in.ts`,
+      `signed-in.spec.ts` and `sync.spec.ts` from a fresh render.
+    - Your own browser tests: replace `expectNoToken(await persistedBrowserState(page), tokens)` with
+      `await expectNoStoredToken(page, tokens)`, and `recordIssuedTokens(context)` with
+      `recordIssuedTokens(context, apiUrl)`. Both come from `@baukit/auth-node/session-testing`.
+    - Mobile apps that share or pick files: replace your own helper with `createExpoSharedFiles` from
+      `@baukit/data-contracts/shared-files-expo`, and connect the calls that its
+      [README](../../typescript/packages/data-contracts/README.md) names. Name the exports that earlier versions left in
+      the cache folder with `isOldExport`. Call `removeAll()` where the app signs out, not whenever it has no account.
+22. Products that store the grants of OAuth clients (step 13): check them on each request, and again before each write.
+    [Connected OAuth clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the code.
+    - Implement `GrantOwner`, which finds the ID of the owner row for a principal. Add the layer `check_client_grant` in
+      front of `enforce_access`, and wrap the authentication policy of `/mcp` in `ClientGrantPolicy`.
+    - `ManageUrl` is the absolute address of the settings page where a person changes the grant. Read it from the
+      configuration, so a wrong one stops the start.
+    - Call `Caller::recheck` in every write transaction, after your own statements and before an audit entry. Store
+      `Caller::via` with a job and call `recheck_credential` in the transaction in which the job writes. API tokens need
+      this too, because a user can revoke them.
+    - An account erasure locks the owner row with `FOR UPDATE` first, then deletes your own rows, then the grants and API
+      tokens, and writes audit entries last. In another order an erasure and a write can end in a deadlock.
+    - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
 
 ## Upgrading 0.51.4 to 0.52.0
 

@@ -104,6 +104,27 @@ await signInWithKeycloak(page, user, stack);
 
 Every admin call takes `{ fetch, timeoutMs }`; the timeout defaults to `DEFAULT_KEYCLOAK_REQUEST_TIMEOUT_MS` (30 seconds). A failure throws an `Error` that names the step and HTTP status and never includes a response body or the admin password. Created users and added origins stay in the realm, so point the helpers only at a development realm.
 
+## Browser session test helpers
+
+`@baukit/auth-node/session-testing` checks what a browser stores after a sign-in. It needs no Playwright dependency; `page` and `context` are Playwright's `Page` and `BrowserContext`.
+
+```ts
+import {
+  expectNoStoredToken,
+  recordIssuedTokens,
+  savedSession,
+} from '@baukit/auth-node/session-testing';
+
+const issuedTokens = recordIssuedTokens(context, 'http://localhost:8080');
+// sign in through the page
+await expectNoStoredToken(page, await issuedTokens());
+const state = savedSession(await context.storageState(), 'notes:oidc:account');
+```
+
+- `expectNoStoredToken(page, issued?)` reads `localStorage`, `sessionStorage` and IndexedDB of the page's origin, with keys, nested values and bytes. It fails when one of them holds a JWT or an issued token. The error names the places, such as `indexedDB > app > records > session`, and never a token or a stored value. It does not look into `CacheStorage` or cookies.
+- `recordIssuedTokens(context, apiUrl)` records the access tokens of `/auth/session/exchange` and `/auth/session/refresh`. Call it before the sign-in.
+- `savedSession(state, accountHintKey)` keeps the cookies and the account hint, which `BrowserSessionClient` stores under `<storageKeyPrefix>:account`. It throws when no origin has the hint. Start one test from each result. A page load replaces the session cookie, and the API ends the session when an old cookie comes back.
+
 ## Cache contract
 
 The JSON cache holds named profiles under one namespace. `defaultTokenCachePath(namespace)` resolves to `$XDG_CONFIG_HOME/<namespace>/tokens.json`, or `~/.config/<namespace>/tokens.json` when `XDG_CONFIG_HOME` is unset.

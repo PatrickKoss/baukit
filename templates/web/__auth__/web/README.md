@@ -71,6 +71,8 @@ The image tag and `@playwright/test` must have the same version, and the script 
 
 `e2e/stack` signs a real user in through the composed Keycloak and reads their subject back from the running API. The helpers come from `@baukit/auth-node/keycloak-testing`, a dev dependency, and `e2e/stack/keycloak.ts` holds only this product's defaults. `createKeycloakTestUser` uses the Keycloak admin API to create a verified user with a random password and returns its subject. `signInWithKeycloak` waits for the Keycloak page, fills `#username` and `#password`, and submits. `revokeKeycloakUserSessions` ends a user's sessions for expiry tests.
 
+After every sign-in, also the one in global setup, `signInNewUser` in `e2e/stack/session.ts` checks with `expectNoStoredToken` from `@baukit/auth-node/session-testing` that Web Storage and IndexedDB hold no token. The error names the places and never shows a token.
+
 The API has to run with the test origin in its CORS allow-list, and its rate limiter needs the composed Redis. From the product root:
 
 ```sh
@@ -104,6 +106,8 @@ test('a reload keeps the user', async ({ page, user }) => {
   await expect(signedIn(page, user)).toBeVisible();
 });
 ```
+
+`savedSessionTest` from the same file is for a test that opens its first page itself, for example a deep link. The sign-in runs in a browser of its own, and `page` starts blank with only the cookies and the account hint.
 
 Every test has its own account, so it starts without data and may sign out or delete the account. The sign-in adds about 0.3 seconds to a test. Don't save the browser state of one test and start others from it. Each page load replaces the session cookie, and the API ends the session when an old cookie comes back. A product with many tests can share an account on its own, for example with one user per worker who signs in for each test.
 

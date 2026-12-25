@@ -13,10 +13,15 @@ All notable changes to `baukit-auth` are documented here.
 - `client_grant::ClientGrantService` stores a grant for each OAuth client that an account connected. It reads the grant on every request, so a revoke refuses the next one. `PostgresClientGrantStore` needs the new migration `0007_baukit_auth_client_grants.sql`.
 - `Principal::with_client` names the issuer and the OAuth client of a principal that a trusted adapter creates.
 - `Caller::via` returns `Via::OauthClient` for a caller that `ClientGrantService::caller` read.
+- `client_grant::GrantCheck` and the layer `check_client_grant` apply the stored grant of an OAuth client before `enforce_access`. A permission that the grant lacks answers 403 `grant_required` with the address of the settings page.
+- `Caller::recheck` and `client_grant::recheck_credential` read the grant or the API token again inside a write transaction, so a request or a job that waited cannot write after the revoke.
+- `Caller::with_token_permissions` limits a caller to the permissions of its token.
 
 ### Changed
 
 - **Breaking:** `NewApiToken::new` takes the permissions and the expiry. A token needs 1 to 64 permissions of the form `<resource>:<action>` and expires within 365 days (`MAX_API_TOKEN_LIFETIME`). `expires_at` of `NewApiToken` and `ApiTokenRecord` is a `Timestamp`.
+- **Breaking:** a second call of `Caller::with_user_permissions` can only narrow the first limit. Before, it replaced it.
+- Recording the last use of an API token skips a row that a transaction holds, so it no longer waits for one.
 
 ### Removed
 
