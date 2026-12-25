@@ -195,6 +195,10 @@ function isNamedOrigin(url: URL, origins: readonly string[]): boolean {
   return origins.some((origin) => new URL(origin).origin === url.origin);
 }
 
+function isApiPath(url: URL, options: CacheStrategyOptions): boolean {
+  return matchesAnyPathPrefix(url.pathname, options.apiPathPrefixes ?? DEFAULT_API_PATH_PREFIXES);
+}
+
 /** Decides for a GET request to the app or to a named origin that no rule keeps from the cache. */
 function decideCacheable(
   request: CacheStrategyRequest,
@@ -202,10 +206,7 @@ function decideCacheable(
   sameOrigin: boolean,
   options: CacheStrategyOptions,
 ): CacheStrategyDecision {
-  const isApi = matchesAnyPathPrefix(
-    url.pathname,
-    options.apiPathPrefixes ?? DEFAULT_API_PATH_PREFIXES,
-  );
+  const isApi = isApiPath(url, options);
   const isPage = request.mode === 'navigate';
   const fallbacks = isPage && sameOrigin && !isApi ? navigationFallbacks(options) : {};
 
@@ -245,6 +246,37 @@ export function decideCacheStrategyDecision(
     return NETWORK_ONLY;
   }
   return decideCacheable(request, url, sameOrigin, options);
+}
+
+function parseAddress(address: string): URL | undefined {
+  try {
+    return new URL(address);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Decides for a file that a page names by its address alone. It allows only a static file of the app
+ * outside `apiPathPrefixes` and an entry of `storedPaths`, and no address with a query, a fragment
+ * or a user name. `undefined` means that the worker must not fetch it.
+ */
+export function decideReportedFile(
+  address: string,
+  options: CacheStrategyOptions,
+): CacheStrategyDecision | undefined {
+  const url = parseAddress(address);
+  if (url?.origin !== new URL(options.appOrigin).origin) {
+    return undefined;
+  }
+  if (url.href !== `${url.origin}${url.pathname}`) {
+    return undefined;
+  }
+  const request = { url: url.href };
+  const decision = decideCacheStrategyDecision(request, options);
+  const isBuildFile = !isApiPath(url, options) && isStaticAsset(request, url.pathname, options);
+  const isAllowed = decision.entry === 'named' || isBuildFile;
+  return isAllowed && storesAnswers(decision.strategy) ? decision : undefined;
 }
 
 export function decideCacheStrategy(
