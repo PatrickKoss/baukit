@@ -8,10 +8,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("backend/openapi.json"));
     baukit_openapi::write_schema(&openapi_document(), &path)?;
-{% if context.auth_enabled %}    let permissions = serde_json::to_string_pretty(&{{ context.app_crate }}_bin::permission_list()?)?;
+{% if context.auth_enabled %}    let permissions = {{ context.app_crate }}_bin::permission_list()?;
     std::fs::write(
         path.with_file_name("permissions.json"),
-        format!("{permissions}\n"),
+        format!("{permissions:#}\n"),
     )?;
 {% endif %}    writeln!(std::io::stdout().lock(), "wrote {}", path.display())?;
     Ok(())
