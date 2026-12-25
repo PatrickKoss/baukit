@@ -160,6 +160,24 @@ crates and packages your product uses.
     - Remove a `languages` text of your own, also from `localizationTexts` of the realm.
 19. Mobile apps: pass `{ useNewConnection: true }` as the second argument of `openDatabaseAsync`. The
     [README](../../typescript/packages/data-contracts-expo-sqlite/README.md) says why.
+20. Web and mobile apps: take the fixes for deleted profiles, the keyboard and storage that does not open.
+    - With sign-in: a deleted profile leaves no key of its deletion request on the device. Copy `src/erasure-request.ts`
+      and `src/delete-profile.ts`, and call `forgetErasureRequest` as the last step of the local erase in
+      `src/local-data.ts`. `createDeleteProfileClient` takes the profile ID on web, so change
+      `src/delete-profile-route.tsx`. On mobile it takes `{ subject, profileId }`, so change `app/delete-profile.tsx`.
+    - With sign-in: to find other leftovers, copy `web/src/account-erasure.test.tsx` and
+      `mobile/src/device-after-erasure.test.tsx`, and add your own stores. List a key in `DEVICE_KEYS` only when it
+      belongs to the device. Otherwise delete it with the account.
+    - Mobile: copy `src/failure-report.ts`, `src/spoken-hint.tsx`, `src/settings/choice-group.tsx` and
+      `src/preferences-not-opened.test.tsx`, and merge `src/app-shell.tsx` and `app/(tabs)/workspace/items.tsx`. With
+      sign-in, also copy `src/local-data-failure.ts` and merge the hint in `app/(tabs)/index.tsx`.
+    - Mobile with a web build and no separate web app: also copy `src/settings/choice-group.web.test.tsx`, and add the
+      dev dependencies `jest-environment-jsdom` and `@types/react-dom`.
+    - Tests that put a sign-in token together: use `fakeAccessToken` from `@baukit/api-runtime/testing`. A token without
+      `iss` and `iat` names no account, so a test with it does not reach the code that deletes the data of an erased
+      profile.
+    - Tests and styles that select `[aria-current]` in the web navigation: the button of the closed section with the
+      open page and the button of the profile menu now match too. Select `[aria-current="page"]` for the page itself.
 
 ## Upgrading 0.51.4 to 0.52.0
 
