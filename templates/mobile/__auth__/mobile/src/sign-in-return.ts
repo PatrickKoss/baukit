@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-{% if context.pwa and not context.web %}import { useNavigationContainerRef, usePathname, useRouter, useSegments } from 'expo-router';
+{% if context.pwa and not context.web %}import { useNavigationContainerRef, usePathname, useSegments } from 'expo-router';
 {% else %}import {
   useGlobalSearchParams,
   useNavigationContainerRef,
   usePathname,
-  useRouter,
   useSegments,
 } from 'expo-router';
-{% endif %}
+{% endif %}import { useOpenLink } from '@baukit/navigation/expo-router';
+
 import { keepRoute } from './kept-route';
 import {
   claimShownLink,
@@ -157,7 +157,7 @@ export function useLinkForOneAccount(account: string | undefined): void {
  * its start, it opens the route of that start, which the route guard left meanwhile.
  */
 export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
-  const router = useRouter();
+  const openLink = useOpenLink();
 {% if not context.pwa or context.web %}  const { returnTo } = useGlobalSearchParams();
 {% endif %}  const pathname = usePathname();
   const navigationIsSettled = useSettledNavigation();
@@ -196,6 +196,6 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
       phase.current = 'restored';
       restoredOn.current = pathname;
     }
-    if (route !== null) router.replace(route);
-  }, [authReady, link, navigationIsSettled, pathname, {% if context.pwa and not context.web %}readReturnTo{% else %}returnTo{% endif %}, router, signedIn]);
+    if (route !== null) openLink(route);
+  }, [authReady, link, navigationIsSettled, openLink, pathname, {% if context.pwa and not context.web %}readReturnTo{% else %}returnTo{% endif %}, signedIn]);
 }

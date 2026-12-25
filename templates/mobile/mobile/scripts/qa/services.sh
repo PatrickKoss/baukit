@@ -108,6 +108,7 @@ start_default_services() {
   export {{ context.app_env }}__OPS__PORT="$ops_port"
 {% if context.auth_oidc %}export {{ context.app_env }}__AUTH__ISSUER="http://localhost:${keycloak_port}/realms/{{ context.app_name }}"
   export {{ context.app_env }}__AUTH__AUDIENCE="{{ context.app_name }}-backend"
+  export {{ context.app_env }}__AUTH__IDENTITY_ADMIN_BASE_URL="http://localhost:${keycloak_port}"
 {% elif context.auth_enabled %}export {{ context.app_env }}__AUTH__ISSUER="http://localhost:${keycloak_port}/realms/{{ context.app_name }}"
   export {{ context.app_env }}__AUTH__JWKS_URI="http://localhost:${keycloak_port}/realms/{{ context.app_name }}/protocol/openid-connect/certs"
   export {{ context.app_env }}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET="${ {{- context.app_env }}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET:-qa-placeholder-not-a-provider-key}"

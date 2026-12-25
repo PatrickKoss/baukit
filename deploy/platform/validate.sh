@@ -22,22 +22,20 @@ fi
 baukit_use_tools "$repo_root" kustomize kubeconform helm flux kyverno
 
 schema_dir="$cache_dir/crd-schemas"
-# The default kubernetes-json-schema location has no standalone CustomResourceDefinition
-# schema, so generate.py builds one from this pinned _definitions.json.
+# generate.py builds the schemas of the built-in kinds from this pinned _definitions.json.
 kubernetes_schema_commit=2bfaff3898a7a4fa4e4760da3d2656211c9b4c71
 kubernetes_definitions_sha256=ce5535db873c37e5e16a1e8e4b4fa0a17bf3cdd3847394e135aeaff3bfcfc9a3
 kubernetes_definitions="$cache_dir/kubernetes-definitions-$kubernetes_schema_commit.json"
 kubernetes_definitions_url=${BAUKIT_KUBERNETES_DEFINITIONS_URL:-https://raw.githubusercontent.com/yannh/kubernetes-json-schema/$kubernetes_schema_commit/master/_definitions.json}
-schema_template="$schema_dir/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json"
+crd_schema_template="$schema_dir/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json"
+builtin_schema_template="$schema_dir/{{ .ResourceKind }}{{ .KindSuffix }}.json"
 
-# Core kinds come from the default kubernetes-json-schema location, cached offline.
-# Every custom resource kind needs a schema generated from its CRD, so a kind
-# without one is an error. The generated schemas come first, because kubeconform caches no 404.
+# Every kind needs a schema from generate.py, so a kind without one is an error and nothing is
+# downloaded here.
 run_kubeconform() {
   kubeconform -strict -summary \
-    -cache "$cache_dir/kubeconform-schemas" \
-    -schema-location "$schema_template" \
-    -schema-location default \
+    -schema-location "$crd_schema_template" \
+    -schema-location "$builtin_schema_template" \
     "$@"
 }
 
@@ -121,7 +119,6 @@ if [[ ${1:-} == --kubeconform ]]; then
     printf 'ERROR: no generated CRD schemas in %s; run %s first\n' "$schema_dir" "$0" >&2
     exit 2
   fi
-  mkdir -p "$cache_dir/kubeconform-schemas"
   run_kubeconform "$@"
   exit
 fi
@@ -182,7 +179,7 @@ case "$max_jobs" in
   ''|*[!0-9]*|0) max_jobs=4 ;;
 esac
 
-mkdir -p "$cache_dir/repository-cache" "$cache_dir/kubeconform-schemas"
+mkdir -p "$cache_dir/repository-cache"
 export HELM_REPOSITORY_CONFIG="$cache_dir/repositories.yaml"
 export HELM_REPOSITORY_CACHE="$cache_dir/repository-cache"
 
@@ -760,7 +757,7 @@ ensure_kubernetes_definitions || exit 1
 # The Flux install carries its own CRDs, which the flux_manifest schemas already cover.
 mapfile -d '' rendered_files < <(find "$rendered_dir" -type f -name '*.yaml' ! -name 'install-*' -print0 | sort -z)
 
-printf '==> CRD schemas\n'
+printf '==> schemas\n'
 if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/schemas/generate.py" --output "$schema_dir" \
   --kubernetes-definitions "$kubernetes_definitions" \
   "$flux_manifest" "${rendered_files[@]}"; then

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 - `baukit new` with a web or mobile app writes a `mise.toml` that pins Node 26.15.1 and corepack 0.37.0, and its workflows and web image use the same Node. Before, `mise.toml` pinned neither, the workflows used Node 26.10.0 and the image 26.14.0.
 - A cache folder that git ignores, such as `.ruff_cache`, no longer gets from the templates of the checkout into the program. Before, `baukit new` failed with `is not UTF-8`.
 - `baukit check` reports a migration that lets a login other than the owner change `_sqlx_migrations`, `baukit_audit_entries`, `baukit_audit_heads` or `consent_records`. The audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.

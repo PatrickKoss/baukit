@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Added
 
 - `tests/adapter_vs_fake.rs` holds `InMemoryApiTokenStore` equal to `PostgresApiTokenStore` with an active token limit on generated command streams.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Added
 
 - `McpServices::with_tool_labels` names tools and their arguments for people, in every language of the product. `tools/list` and `service_schema` carry the names in `_meta["baukit/labels"]`. A tool without a label is sent as before.

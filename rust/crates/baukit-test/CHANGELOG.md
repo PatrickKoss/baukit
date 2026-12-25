@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Added
 
 - `check_entitlement_cache_conformance` also checks answers that nobody can order and rows that get the same content again. A cache that compares the content of a row instead of its version fails it.

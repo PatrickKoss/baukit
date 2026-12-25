@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Fixed
 
 - `useSessionPersistence` deletes the data of an account that a `profile_erased` event named without a
@@ -23,6 +25,16 @@
 - `ErasedProfileReports` and the option `otherErasures` of `useSessionPersistence`. Reported profiles lose their local data while the open partition and the session stay. Connect it to `onOtherProfileErased` of `@baukit/api-runtime`.
 - `useSessionPersistence` takes the optional `client`, a sign-in client with `subscribeSessionExpired`. A `profile_erased` event with `erased` then deletes the data of that profile at once, also when the next session arrives before React renders the end.
 - The transaction contract suite in `@baukit/data-contracts/vitest` has seven new cases: writes that run at once, a context used after its transaction ended, calls from outside the callback, and calls on the store after a failed transaction.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.52.0
+  - @baukit/async@0.52.0
 
 ## 0.51.4
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Added
 
 - `authorize` takes a `signal` that drops the attempt before the sign-in opens. The outcome is `cancelled` with `dropped: true`.
@@ -14,6 +16,15 @@
 
 - A start that fails deletes its record and closes its popup. Before, both stayed. The caller gets the original error, also when the record cannot be deleted.
 - An attempt that cleans up its record no longer deletes the record that a newer attempt saves at that moment.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.52.0
 
 ## 0.51.4
 

@@ -38,6 +38,11 @@ test('each row starts the app again, walks its steps and goes back until the app
   ]);
 });
 
+test('the flow carries the tags of both platforms', () => {
+  const [header] = backFlow([ROW]).split('\n---\n');
+  assert.match(header, /\ntags:\n {2}- android\n {2}- ios$/);
+});
+
 test('a row with a button of the app walks its steps a second time and presses it', () => {
   const flow = backFlow([{ ...ROW, button: { press: 'All items', screen: '/' } }]);
   assert.equal(flow.split('- stopApp').length, 3);

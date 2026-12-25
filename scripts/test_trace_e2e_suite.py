@@ -203,6 +203,19 @@ class StoppedSuiteTest(unittest.TestCase):
         self.stopped_by(signal.SIGKILL, group=False)
         self.assert_every_run_ended()
 
+    def test_a_run_gets_one_stop_signal_for_every_thread_of_a_killed_suite(self) -> None:
+        count = (
+            'trap "echo stop >>$1" TERM; echo ready >>"$1"; for _ in {1..20}; do sleep 0.1; done'
+        )
+        with start_process(
+            [*suite.RUN, "bash", "-c", count, "run", str(self.log)], start_new_session=True
+        ) as process:
+            self.wait_until(lambda: self.lines("ready"))
+            for _ in range(4):
+                process.send_signal(signal.SIGUSR1)
+                time.sleep(0.15)
+        self.assertEqual((process.returncode, self.lines("stop")), (0, ["stop"]))
+
 
 if __name__ == "__main__":
     unittest.main()

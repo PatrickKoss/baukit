@@ -191,9 +191,9 @@ The script discovers every first-level directory containing
 `kustomization.yaml`, renders it, validates known Kubernetes resources, and
 renders each Flux HelmRelease from its pinned chart, then runs the Flux
 convention policies in `lint/ci-policies/` and prints a pass/fail table per
-policy. Charts, the Gateway API CRDs and downloaded core
-Kubernetes schemas are cached in `deploy/platform/.helm-cache/`; a warm cache
-makes validation offline friendly. `make ci` runs the same validation.
+policy. The schemas of core Kubernetes kinds come from one file, pinned by commit
+and sha256. That file, the charts and the Gateway API CRDs are cached in
+`deploy/platform/.helm-cache/`; a warm cache makes validation offline friendly. `make ci` runs the same validation.
 
 ## Adding a base
 

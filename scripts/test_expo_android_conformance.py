@@ -37,6 +37,9 @@ echo device-phase >> "$EVENTS"
 """
 
 
+RUNNER_LIVES = 'kill -0 "$TEST_RUNNER_PID" || exit 1'
+
+
 def end_if_running(pid: int) -> None:
     if process_running(pid):
         os.kill(pid, signal.SIGKILL)
@@ -386,7 +389,9 @@ esac
     )
     WITH_KVM = "expo_android_can_use_kvm() { true; }\n"
     WITHOUT_KVM = "expo_android_can_use_kvm() { false; }\n"
-    CONTAINER_RUNS = 'until compgen -G "$EVENTS.containers/*" >/dev/null; do sleep 0.02; done\n'
+    CONTAINER_RUNS = (
+        f'until compgen -G "$EVENTS.containers/*" >/dev/null; do {RUNNER_LIVES}; sleep 0.02; done\n'
+    )
     KILLED_WITH_CLIENT = CONTAINER_RUNS + 'kill -KILL "$emulator_pid" $$\n'
 
     def setUp(self) -> None:
@@ -594,7 +599,7 @@ esac
 
     def stop_before_kept(self, pid: str, started: str, before: str = "", after: str = "") -> int:
         """Stops the run once `started` holds, right before it keeps the pid of that job."""
-        waits = f"trap - DEBUG; until {started}; do sleep 0.02; done"
+        waits = f"trap - DEBUG; until {started}; do {RUNNER_LIVES}; sleep 0.02; done"
         stop = f'{waits}; jobs -p | tail -n 1 > "$EVENTS.job"; kill $$'
         at_the_gap = f"set -T\ntrap '[[ $BASH_COMMAND != {pid}=* ]] || {{ {stop}; }}' DEBUG\n"
         stopped = self.boot("OK", before + at_the_gap, after, trap="expo_android_cleanup")

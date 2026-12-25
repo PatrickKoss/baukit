@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Changed
 
 - Test with Playwright 1.66.1.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
 
 ## 0.51.4
 

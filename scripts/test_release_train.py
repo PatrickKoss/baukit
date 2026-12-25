@@ -825,6 +825,8 @@ class AggregateReleaseNotesTest(unittest.TestCase):
                 ["init", "--quiet"],
                 ["add", "."],
                 [*identity, "commit", "--quiet", "-m", "release"],
+                ["tag", "v0.7.0"],
+                [*identity, "commit", "--quiet", "--allow-empty", "-m", "a later change"],
                 ["tag", "v0.7.1"],
             ):
                 run_process([git, *arguments], cwd=root, check=True)
@@ -837,3 +839,5 @@ class AggregateReleaseNotesTest(unittest.TestCase):
             ).stdout
         self.assertIn("## Deployment\n\n### baukit-app\n\n- Chart fix.\n", notes)
         self.assertIn("### platform\n\n- Breaking: platform change.\n", notes)
+        self.assertIn("https://github.com/PatrickKoss/baukit/compare/v0.7.0...v0.7.1\n", notes)
+        self.assertNotIn("a later change", notes)

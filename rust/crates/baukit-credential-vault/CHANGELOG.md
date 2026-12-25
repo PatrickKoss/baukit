@@ -4,6 +4,8 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Added
 
 - `VersionedCredentialVault` with `load_version` and `replace_version`, which stores only while the row is the one that was read. `PostgresCredentialVault` implements it without a migration.

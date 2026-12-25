@@ -1182,11 +1182,12 @@ After the bump, run the steps that release branches often miss before you start 
     - When every replica runs the new version, delete the rows that are left:
       `DELETE FROM platform_entitlement_cache WHERE sha256(convert_to(subject, 'UTF8')) IN (SELECT subject_digest FROM platform_erasures);`
 80. Backends and web apps: run `baukit generate dockerfile`. The Dockerfiles now pin the `docker/dockerfile` frontend by
-    digest, so BuildKit asks no registry for it once it has it. Copy the new `scripts/docker-retry.sh` together with
+    digest. Once BuildKit has it, a build goes on when the registry doesn't answer. Copy the new
+    `scripts/docker-retry.sh` together with
     `scripts/backend-image-smoke.sh`, `scripts/backend-image-smoke.test.py` and `web/scripts/image-smoke.sh`, which
     need it. They ask the registry for the images before each build and try again after a network error.
     - A Dockerfile of your own: add the digest to its `# syntax=` line and to its base images. With a tag alone,
-      BuildKit asks the registry on every build.
+      a build needs an answer from the registry every time.
 81. Products that mount the data subject server: add `0005_data_subject_cancelled_job.sql` of `baukit-data-subject`
     (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`) to your migrations, after the file of step 74. Until it has run, an export
     or erasure whose job was cancelled stays `pending` for ever. The migration also fails the operations that are stuck
@@ -1239,6 +1240,35 @@ After the bump, run the steps that release branches often miss before you start 
     from the installed package. Chromium moves from 160 to 161 and WebKit to a newer build of 27.2, so compare your
     screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
     your own to the same version.
+86. Mobile apps: a Maestro run now names the flows of `mobile/.maestro` that it leaves out, and stops when a generated one
+    is among them. Before, a tag filter such as `--include-tags=android` or a fixed list could skip
+    `navigation-back.yaml` or `screens.yaml`, and the gate stayed green.
+    - From `mobile/scripts/qa/`, copy `run-maestro.sh`, `maestro-tags.py`, `maestro-waits.py`, `local.sh.example` and the
+      new `maestro-left-out.py`. From `mobile/scripts/`, copy `back-flow.mjs`, `screens-flow.mjs` and their tests.
+    - Run `pnpm run back-flow` and `pnpm run screens` in `mobile/`, and commit both flows. They now have the tags
+      `android` and `ios`.
+    - Check `mobile/scripts/qa/local.sh`. A tag filter in `qa_maestro_args` or in a Maestro config file must admit
+      these tags. A list in `qa_maestro_flows` or `qa_maestro_shards` must name both flows, for each number of devices
+      and each platform you run. Then run the flows once, because a flow that never ran may fail.
+    - If another gate step runs such a flow, name it: `qa_maestro_left_out=(.maestro/navigation-back.yaml)`.
+    - To run a single flow by hand through `run-maestro.sh`, set `BAUKIT_QA_MAESTRO_PARTIAL=1`.
+87. Mobile apps with sign-in: on Android, Back from a page below a section, such as `/workspace/privacy`, closed the app
+    when the app itself had opened the page from a link. That happens after a sign-in, after the app restores a stored
+    session, and when Android names the link late. Back now shows the start page of the section first.
+    - Copy `mobile/src/sign-in-return.ts` and the new `mobile/src/link-back.test.tsx`. If you changed the first file,
+      replace `router.replace(route)` in `useSignInReturn` with `openLink(route)`, where `openLink` is `useOpenLink()`
+      from `@baukit/navigation/expo-router`. Do the same where your own code opens a link.
+    - The layout of each section needs `unstable_settings = { initialRouteName }`. A section without it has no start
+      page below a linked page.
+    - A copy of this fix with `withAnchor` can go. It adds `initial=false` to the address of the page, and Back passes
+      the first tab when the tabs mount after the link. Worse, with a loading page inside `(tabs)/_layout.tsx` the tabs
+      can store their own first state over the one of the section. The linked page is on the screen, but Back goes to
+      the first tab. `useOpenLink()` puts the pages of the section into that first state.
+    - Check how your root layout declares `(auth)` and `(tabs)`. In the template `Stack.Protected` hides `(tabs)` while
+      nobody is signed in, so the router ignores the `/` that `+native-intent.ts` returns for the sign-in callback. A
+      layout that always declares both opens the first tab at the callback, and that tab or the sign-in page can stay
+      below the linked page. There, return `null` for the callback when `initial` is false. Keep `/` when `initial` is
+      true, because then the callback starts the app.
 
 ## Upgrading to 0.51.4
 

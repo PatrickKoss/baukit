@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Convert every CustomResourceDefinition in the given manifests into kubeconform JSON schemas.
+"""Write kubeconform JSON schemas for the CRDs in the given manifests and for the built-in kinds.
 
 The output directory holds one `{kind}_{version}.json` per served CRD version, matching the
-kubeconform schema location template `{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json`.
+kubeconform schema location template `{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json`. Each
+built-in kind of the Kubernetes definitions gets a file for the template
+`{{ .ResourceKind }}{{ .KindSuffix }}.json`, such as `deployment-apps-v1.json`.
 Objects that declare properties get `additionalProperties: false`, so `kubeconform -strict`
 rejects misspelled fields the same way the API server prunes them.
 """
@@ -42,6 +44,7 @@ COMBINATORS = ("allOf", "anyOf", "oneOf")
 SCHEMA_MAPS = ("properties", "patternProperties")
 CRD_DEFINITION = "io.k8s.apiextensions-apiserver.pkg.apis.apiextensions.v1.CustomResourceDefinition"
 CRD_SCHEMA_FILE = "customresourcedefinition_v1.json"
+KINDS_KEY = "x-kubernetes-group-version-kind"
 LOCAL_REF_PREFIX = "#/definitions/"
 ROOT_PROPERTIES = {
     "apiVersion": {"type": "string"},
@@ -148,24 +151,59 @@ def referenced_definitions(node: object) -> Iterable[str]:
             yield from referenced_definitions(item)
 
 
-def crd_schema(kubernetes_definitions: dict) -> dict:
-    """Bundle the CustomResourceDefinition schema with the definitions it references, closed."""
-    definitions = kubernetes_definitions.get("definitions", {})
-    needed = {CRD_DEFINITION}
-    pending = [CRD_DEFINITION]
+def accept_null_as_unset(schema: object) -> object:
+    """Allow null in optional fields, which the API server reads as a field that is not set."""
+    if not isinstance(schema, dict) or "properties" not in schema:
+        return schema
+    required = schema.get("required", [])
+    properties = {
+        name: child if name in required else {"anyOf": [child, {"type": "null"}]}
+        for name, child in schema["properties"].items()
+    }
+    return {**schema, "properties": properties}
+
+
+def bundled_schema(definitions: dict, name: str) -> dict:
+    """Bundle a definition with the definitions it references, all closed."""
+    needed = {name}
+    pending = [name]
     while pending:
-        name = pending.pop()
-        if name not in definitions:
-            raise GenerationError(f"Kubernetes definitions lack {name}")
-        for reference in referenced_definitions(definitions[name]):
+        current = pending.pop()
+        if current not in definitions:
+            raise GenerationError(f"Kubernetes definitions lack {current}")
+        for reference in referenced_definitions(definitions[current]):
             if reference not in needed:
                 needed.add(reference)
                 pending.append(reference)
-    root = convert(definitions[CRD_DEFINITION])
+    bundle = {key: accept_null_as_unset(convert(definitions[key])) for key in sorted(needed)}
+    root = bundle[name]
     if not isinstance(root, dict):
-        raise GenerationError(f"{CRD_DEFINITION} is not an object schema")
-    root["definitions"] = {name: convert(definitions[name]) for name in sorted(needed)}
-    return root
+        raise GenerationError(f"{name} is not an object schema")
+    return {**root, "definitions": bundle}
+
+
+def crd_schema(kubernetes_definitions: dict) -> dict:
+    return bundled_schema(kubernetes_definitions.get("definitions", {}), CRD_DEFINITION)
+
+
+def builtin_schemas(kubernetes_definitions: dict) -> dict[str, dict]:
+    """Return a schema for each definition that is exactly one kind, keyed by file name."""
+    definitions = kubernetes_definitions.get("definitions", {})
+    schemas = {}
+    for name in sorted(definitions):
+        kinds = definitions[name].get(KINDS_KEY, [])
+        if len(kinds) != 1:
+            continue
+        group, version, kind = (kinds[0][key] for key in ("group", "version", "kind"))
+        suffix = f"{group.split('.')[0]}-{version}" if group else version
+        file_name = f"{kind}-{suffix}.json".lower()
+        if file_name in schemas:
+            raise GenerationError(f"{file_name}: {name} collides with another definition")
+        schema = bundled_schema(definitions, name)
+        api_version = {"type": "string", "enum": [f"{group}/{version}" if group else version]}
+        schema["properties"] = {**schema["properties"], "apiVersion": api_version}
+        schemas[file_name] = schema
+    return schemas
 
 
 def collect_schemas(crds: list[tuple[str, dict]]) -> dict[str, dict]:
@@ -203,7 +241,9 @@ def generate(output: Path, kubernetes_definitions: Path, inputs: list[Path]) -> 
     if stamp_file.is_file() and stamp_file.read_text().strip() == stamp:
         return len([path for path in output.glob("*.json")])
     schemas = collect_schemas(load_crds(inputs))
-    schemas[CRD_SCHEMA_FILE] = crd_schema(json.loads(kubernetes_definitions.read_text()))
+    definitions = json.loads(kubernetes_definitions.read_text())
+    schemas[CRD_SCHEMA_FILE] = crd_schema(definitions)
+    schemas.update(builtin_schemas(definitions))
     write_schemas(output, schemas, stamp)
     return len(schemas)
 
@@ -215,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         "--kubernetes-definitions",
         type=Path,
         required=True,
-        help="kubernetes-json-schema _definitions.json, the source of the CRD schema",
+        help="kubernetes-json-schema _definitions.json, the source of the built-in kinds",
     )
     parser.add_argument("inputs", type=Path, nargs="+")
     args = parser.parse_args(argv)
@@ -224,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     except (GenerationError, OSError, ValueError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
-    print(f"CRD schemas: {count} in {args.output}")
+    print(f"schemas: {count} in {args.output}")
     return 0
 
 

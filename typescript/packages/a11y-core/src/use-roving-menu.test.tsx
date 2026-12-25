@@ -268,6 +268,21 @@ describe('useRovingMenu state', () => {
     ]);
   });
 
+  it('keeps every enabled item reachable on Android and iOS', () => {
+    const view = renderHook(() =>
+      useRovingMenu({ active: true, options: [ENABLED, DISABLED, { selected: true }] }),
+    );
+
+    vi.stubGlobal('navigator', { product: 'ReactNative' });
+    try {
+      expect([0, 1, 2].map((index) => view.result.current.itemProps(index).tabIndex)).toEqual([
+        0, -1, 0,
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('skips a selected item that is disabled', () => {
     const view = renderHook(() =>
       useRovingMenu({

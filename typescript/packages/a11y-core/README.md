@@ -198,6 +198,9 @@ stop starts on the first selected enabled item, otherwise the first enabled item
 each time the menu opens. `itemProps(index)` returns the `tabIndex`, `ref`, and `onKeyDown` for one
 item; `activeIndex` names the item holding the tab stop.
 
+The single tab stop is for the web. On Android and iOS every enabled item has `tabIndex: 0`, because React
+Native on Android turns `-1` into a view that is not clickable, which a switch or a keyboard cannot press.
+
 - With no enabled item, `activeIndex` is null, every item has `tabIndex: -1`, arrow keys do
   nothing, and `initialFocusRef.current` is null. `useOverlayA11y` then focuses the first focusable
   element in the container, so put the close control before the items.
@@ -313,7 +316,7 @@ its `change` events. During server rendering and the hydration render they repor
 
 `useRovingRadioGroup` gives a radio group a single tab stop and arrow-key movement between its
 options, wrapping at both ends and honoring Home and End. `radioProps(index)` returns the
-`tabIndex`, `ref`, and `onKeyDown` for one option.
+`tabIndex`, `ref`, and `onKeyDown` for one option. On Android and iOS every option has `tabIndex: 0`.
 
 `useEnterToNext` makes Enter walk a web form field by field and submit from the last one.
 Multiline fields keep their newline behavior and are skipped along the way. On native it returns

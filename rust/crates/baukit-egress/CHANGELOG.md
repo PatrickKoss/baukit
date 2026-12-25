@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Added
 
 - `EgressOptions::with_named_host(&url)` lets telemetry name the host of a URL from your configuration. It does not widen what the client may reach. `named_hosts()` returns the names.

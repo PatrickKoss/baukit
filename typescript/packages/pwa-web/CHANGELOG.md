@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Changed
 
 - Breaking: the worker answers fewer requests. Requests to other origins, API reads, other reads and
@@ -23,6 +25,10 @@
 - The worker no longer stores a page under its address, which can hold a sign-in or invitation code, and no
   longer serves such an old entry. It never stores answers with `no-store` or `private`, redirected answers and
   answers whose headers it cannot read. Give the caches new names to delete what earlier workers stored.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
 
 ## 0.51.4
 

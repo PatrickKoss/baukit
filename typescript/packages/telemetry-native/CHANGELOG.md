@@ -2,10 +2,21 @@
 
 ## [Unreleased]
 
+## 0.52.0
+
 - `installNativeErrorHandlers` reports promises that nobody caught in release builds on phones. Before, they were lost. In the web build of an Expo app it reports uncaught errors and rejected promises too. Apps change nothing. Remove your own call of `HermesInternal.enablePromiseRejectionTracker`, because the last call wins.
 - In a release build a fatal error ends the app after its report was sent, or after two seconds. Before, the app ended at once and some reports never left the phone. Apps change nothing. A test that calls the global handler with `isFatal` true outside `__DEV__` must wait for the previous handler.
 - `installNativeErrorHandlers` accepts a client of your own whose `captureError` throws or rejects. React Native's handler still runs, so the app shows the error or ends as before.
 - Error reports go out without cookies. Before, the network layer added the ones it had stored for the server of the endpoint. The relay ignored them.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/telemetry-web@0.52.0
 
 ## 0.51.4
 

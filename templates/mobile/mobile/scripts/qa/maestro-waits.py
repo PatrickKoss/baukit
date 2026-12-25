@@ -8,6 +8,7 @@ import os
 import re
 import sys
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -137,19 +138,24 @@ def flow_files(argument: Path) -> list[Path]:
     )
 
 
-def longest_wait(arguments: list[Path]) -> Wait:
+def flow_tree(arguments: list[Path]) -> Iterator[tuple[Path, FlowScan]]:
     pending = deque(flow for argument in arguments for flow in flow_files(argument))
     seen: set[Path] = set()
-    longest = NO_WAIT
     while pending:
         flow = pending.popleft()
         if flow.resolve() in seen:
             continue
         seen.add(flow.resolve())
         result = scan(flow)
+        yield flow.resolve(), result
+        pending.extend(result.references)
+
+
+def longest_wait(arguments: list[Path]) -> Wait:
+    longest = NO_WAIT
+    for _, result in flow_tree(arguments):
         if result.longest.milliseconds > longest.milliseconds:
             longest = result.longest
-        pending.extend(result.references)
     return longest
 
 

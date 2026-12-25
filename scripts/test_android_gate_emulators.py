@@ -8,7 +8,7 @@ from pathlib import Path
 
 import test_android_broker as broker
 import test_android_qa as qa
-from process_runner import run_process, start_process
+from process_runner import end_now, run_process, start_process
 from test_gate_template import TEMPLATES
 
 MOBILE = TEMPLATES.parent / "mobile"
@@ -115,9 +115,16 @@ class GateTestCase(unittest.TestCase):
                     **environment,
                 },
             )
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
+        self.addCleanup(self.stop, process)
         return process
+
+    def stop(self, process):
+        """A gate that is killed leaves steps behind, which write into the folder of the test."""
+        process.terminate()
+        try:
+            process.wait(GATE_SECONDS)
+        finally:
+            end_now(process)
 
     def finish(self, project, step):
         (self.root / project / step).touch()

@@ -2,8 +2,19 @@
 
 ## [Unreleased]
 
+## 0.52.0
+
 - `installWebErrorHandlers` and the error boundaries accept a client of your own whose `captureError` throws or rejects. Before, that new error was reported again and again. The client from `createTelemetryClient` never throws.
 - Error reports go out with `credentials: 'omit'`. Before, a browser added the cookies of the page when the endpoint had the same origin. The relay ignored them.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.52.0
 
 ## 0.51.4
 

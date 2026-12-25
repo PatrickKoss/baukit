@@ -30,6 +30,11 @@ test('the flow opens signed-out screens before it signs in', () => {
   assert.ok(flow.indexOf('SCREEN: /new-screen\n') > signIn);
 });
 
+test('the flow carries the tags of both platforms', () => {
+  const [header] = screensFlow(staticScreens(TYPES)).split('\n---\n');
+  assert.match(header, /\ntags:\n {2}- android\n {2}- ios$/);
+});
+
 test('types without routes are an error', () => {
   assert.throws(() => staticScreens('export {};'), /hrefInputParams/);
 });

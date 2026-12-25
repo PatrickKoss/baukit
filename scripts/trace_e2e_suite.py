@@ -38,6 +38,9 @@ HOST_PORTS = (5432, 6379, 8080, 8081, 8098, 9090, 18081)
 # Above the offsets generated-fixture-gate.sh gives its flavors. Offsets of one range never meet:
 # HOST_PORTS holds no two ports that differ by a multiple of 100 below 10000.
 PORT_OFFSETS = range(1500, 11500, 100)
+STOPPED_ONCE = "--stopped-once"
+RUN = (sys.executable, str(Path(__file__).resolve()), STOPPED_ONCE)
+POLL_SECONDS = 0.1
 # trace-e2e.sh removes its containers after a signal.
 STOP_GRACE_SECONDS = 120
 # Plus the number of the signal, as in a shell. Without one: the suite was stopped before the run.
@@ -119,8 +122,8 @@ Runner = Callable[[list[str], Path, dict[str, str]], int]
 class ScriptRuns:
     """Runs trace-e2e.sh for the lanes. A stop ends every run and starts no other.
 
-    Each run has its own session, so a Ctrl-C reaches it only through `stop`. It gets SIGTERM too
-    when this process is killed.
+    Each run has its own session, so a Ctrl-C reaches it only through `stop`. `run_stopped_once`
+    sends it SIGTERM when this process is killed.
     """
 
     def __init__(self) -> None:
@@ -136,7 +139,7 @@ class ScriptRuns:
                     output.write("not run, the suite was stopped\n")
                     return SIGNAL_EXIT
                 process = start_process(
-                    ["setpriv", "--pdeathsig", "TERM", "--", *command],
+                    ["setpriv", "--pdeathsig", "USR1", "--", *RUN, *command],
                     stdout=output,
                     stderr=output,
                     env=env,
@@ -165,6 +168,35 @@ class ScriptRuns:
             self.signal = number
             for process in self._processes:
                 signal_group(process, signal.SIGTERM)
+
+
+def run_stopped_once(command: list[str]) -> int:
+    """Runs the command and sends this process group one SIGTERM when the suite dies.
+
+    Linux sends the parent-death signal of `setpriv --pdeathsig` once for every thread of the suite
+    that ends. Bash drops its EXIT trap when a second SIGTERM follows the first, and the containers
+    of the run would stay. So the suite sets SIGUSR1 as that signal.
+    """
+    parent_died = False
+
+    def note_death(_number: int, _frame: object) -> None:
+        nonlocal parent_died
+        parent_died = True
+
+    signal.signal(signal.SIGUSR1, note_death)
+    # The command gets the SIGTERM of the group too, and this process returns its status.
+    signal.signal(signal.SIGTERM, lambda _number, _frame: None)
+    process = start_process(command)
+    stopped = False
+    while True:
+        try:
+            status = process.wait(timeout=POLL_SECONDS)
+        except subprocess.TimeoutExpired:
+            if parent_died and not stopped:
+                stopped = True
+                os.killpg(0, signal.SIGTERM)
+        else:
+            return status if status >= 0 else SIGNAL_EXIT - status
 
 
 def signal_group(process: subprocess.Popen, number: int) -> None:
@@ -331,4 +363,6 @@ def run_lanes(lanes: list[Lane], work: Path, out: Path, run: Runner | None) -> i
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == [STOPPED_ONCE]:
+        sys.exit(run_stopped_once(sys.argv[2:]))
     sys.exit(main())

@@ -59,7 +59,7 @@ The gate lane for the cluster test is [ADR 0014](0014-one-quality-gate.md).
 
 - The `platform-validate` step runs `deploy/platform/validate.sh`. It renders
   every base and overlay, checks them with kubeconform against schemas built
-  from each CRD, and runs the convention checks in
+  from each CRD and the pinned Kubernetes definitions, and runs the convention checks in
   `deploy/platform/lint/check_conventions.py` with the active rules in
   `deploy/platform/lint/conventions.toml`, among them `psa-labels`,
   `default-deny-network-policy`, `image-digest`, `priority-class` and

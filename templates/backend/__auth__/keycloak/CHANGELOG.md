@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 - The message under an empty field on the sign-in page is red like Keycloak's own errors, also in a theme with its own `styles=`. `accessibility.js` now builds it with Keycloak's PatternFly classes. Copy the script.
 - After a wrong password, `accessibility.js` marks the error for screen readers as soon as the page is parsed. Before, it waited for Keycloak's module scripts, so on a slow connection a screen reader could read the error twice and the focus left the field in which a person already typed. The focus now stays there.
 - The README names the CSS that a theme with its own focus ring outside the fields needs, so that the "Show" button does not cover the ring.

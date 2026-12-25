@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Breaking
 
 - `purge::guard_pull_cursor` is gone. Call `pull::open_pull_window`, which was already in 0.51. `docs/migrations/sync-pull-window.md` shows both calls.

@@ -341,6 +341,39 @@ it('uses roving tab stops for Arrow, Home and End', async () => {
   await fireEvent(screen.getByRole('link', { name: 'Account' }), 'keyDown', key('Home'));
   expect(screen.getByRole('link', { name: 'Home' })).toHaveProp('tabIndex', 0);
 });
+it.each([320, 1024])(
+  'keeps every entry pressable for a switch or a keyboard on a phone at width %s',
+  async (width) => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { product: 'ReactNative' },
+    });
+    try {
+      await render(
+        <AppNavigation
+          {...labels}
+          items={items}
+          profile={profile}
+          width={width}
+          pathname="/"
+          theme={theme}
+          onNavigate={jest.fn()}
+        />,
+      );
+      for (const entry of [
+        screen.getByRole('link', { name: 'Home' }),
+        screen.getByRole(width === 320 ? 'link' : 'button', { name: 'Progress' }),
+        screen.getByRole('link', { name: 'Account' }),
+      ]) {
+        expect(entry).toHaveProp('tabIndex', 0);
+      }
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(globalThis, 'navigator');
+      else Object.defineProperty(globalThis, 'navigator', original);
+    }
+  },
+);
 it('opens a profile menu, runs an entry and closes', async () => {
   jest.replaceProperty(Platform, 'OS', 'android');
   const action = jest.fn();

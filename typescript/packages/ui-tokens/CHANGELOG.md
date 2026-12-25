@@ -2,10 +2,21 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Changed
 
 - `deriveAccentRoles` computes the luminance of each background once per call. The derived colors are the
   same.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.52.0
 
 ## 0.51.4
 

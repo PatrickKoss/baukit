@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.52.0] - 2026-12-25
+
 ### Fixed
 
 - When the server says that an account is erased after that account signed out or the next one signed in, its local data is deleted. Before, it stayed on the device. The current session and its data stay. Copy the new `web/src/erased-profiles.ts` and `web/src/account-erasure.test.tsx`. Take `onOtherProfileErased` from `web/src/authenticated-api.ts` with its test and pass it in `web/src/api.ts`, and pass `otherErasures` to `useSessionPersistence` in `web/src/local-data.ts`. Follow step 66 of the upgrade guide.

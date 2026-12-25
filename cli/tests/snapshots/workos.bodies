@@ -2116,27 +2116,27 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.51.4"
-baukit-config = "0.51.4"
-baukit-egress = "0.51.4"
-baukit-flags = "0.51.4"
-baukit-http = "0.51.4"
-baukit-openapi = "0.51.4"
-baukit-ops = "0.51.4"
-baukit-ratelimit = "0.51.4"
-baukit-runtime = "0.51.4"
-baukit-sim = "0.51.4"
-baukit-sync = "0.51.4"
-baukit-telemetry = "0.51.4"
-baukit-test = "0.51.4"
-baukit-trace = "0.51.4"
-baukit-audit = "0.51.4"
-baukit-auth = "0.51.4"
-baukit-credential-vault = "0.51.4"
-baukit-data-subject = "0.51.4"
-baukit-erasure = "0.51.4"
-baukit-jobs = "0.51.4"
-baukit-mcp = "0.51.4"
+baukit-core = "0.52.0"
+baukit-config = "0.52.0"
+baukit-egress = "0.52.0"
+baukit-flags = "0.52.0"
+baukit-http = "0.52.0"
+baukit-openapi = "0.52.0"
+baukit-ops = "0.52.0"
+baukit-ratelimit = "0.52.0"
+baukit-runtime = "0.52.0"
+baukit-sim = "0.52.0"
+baukit-sync = "0.52.0"
+baukit-telemetry = "0.52.0"
+baukit-test = "0.52.0"
+baukit-trace = "0.52.0"
+baukit-audit = "0.52.0"
+baukit-auth = "0.52.0"
+baukit-credential-vault = "0.52.0"
+baukit-data-subject = "0.52.0"
+baukit-erasure = "0.52.0"
+baukit-jobs = "0.52.0"
+baukit-mcp = "0.52.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2268,13 +2268,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.51.4"
+LABEL dev.baukit.version="0.52.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.51.4"
+LABEL dev.baukit.version="0.52.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2283,7 +2283,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.51.4"
+LABEL dev.baukit.version="0.52.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -6215,7 +6215,7 @@ runbooks = "docs/runbooks"
 
 === 966 baukit.toml
 schema_version = 1
-template_version = "0.51.4"
+template_version = "0.52.0"
 
 [app]
 name = "snapshot-app"
@@ -6247,7 +6247,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.51.4"
+version = "0.52.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -6329,7 +6329,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.51.4
+    tag: v0.52.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -6997,12 +6997,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -7378,7 +7378,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.51.4 --depth 1 \
+git clone --branch v0.52.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -7964,9 +7964,12 @@ appId: ${APP_ID}
 # Paths `pnpm run screens` leaves out of screens.yaml, one per line. List routes that only
 # redirect or finish a callback, such as an OAuth redirect, so no screen ever shows their marker.
 
-=== 777 mobile/.maestro/screens.yaml
+=== 803 mobile/.maestro/screens.yaml
 # @generated by `pnpm run screens` from the files in app/.
 appId: ${APP_ID}
+tags:
+  - android
+  - ios
 ---
 - launchApp:
     clearState: true
@@ -8933,25 +8936,25 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.51.4",
-    "@baukit/analytics-core": "0.51.4",
-    "@baukit/api-runtime": "0.51.4",
-    "@baukit/data-contracts": "0.51.4",
-    "@baukit/navigation": "0.51.4",
-    "@baukit/ui-tokens": "0.51.4",
-    "@baukit/data-contracts-expo-sqlite": "0.51.4",
-    "@baukit/localization-core": "0.51.4",
-    "@baukit/preferences-core": "0.51.4",
-    "@baukit/analytics-posthog-native": "0.51.4",
-    "@baukit/purchases-core": "0.51.4",
-    "@baukit/purchases-revenuecat": "0.51.4",
-    "@baukit/auth-native": "0.51.4",
-    "@baukit/telemetry-native": "0.51.4",
-    "@baukit/async": "0.51.4",
-    "@baukit/type-guards": "0.51.4",
-    "@baukit/flags-core": "0.51.4",
-    "@baukit/integrations-client": "0.51.4",
-    "@baukit/suite-client": "0.51.4",
+    "@baukit/a11y-core": "0.52.0",
+    "@baukit/analytics-core": "0.52.0",
+    "@baukit/api-runtime": "0.52.0",
+    "@baukit/data-contracts": "0.52.0",
+    "@baukit/navigation": "0.52.0",
+    "@baukit/ui-tokens": "0.52.0",
+    "@baukit/data-contracts-expo-sqlite": "0.52.0",
+    "@baukit/localization-core": "0.52.0",
+    "@baukit/preferences-core": "0.52.0",
+    "@baukit/analytics-posthog-native": "0.52.0",
+    "@baukit/purchases-core": "0.52.0",
+    "@baukit/purchases-revenuecat": "0.52.0",
+    "@baukit/auth-native": "0.52.0",
+    "@baukit/telemetry-native": "0.52.0",
+    "@baukit/async": "0.52.0",
+    "@baukit/type-guards": "0.52.0",
+    "@baukit/flags-core": "0.52.0",
+    "@baukit/integrations-client": "0.52.0",
+    "@baukit/suite-client": "0.52.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-auth-session": "57.0.17",
@@ -8979,8 +8982,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.51.4",
-    "@baukit/eslint-config": "0.51.4",
+    "@baukit/csp": "0.52.0",
+    "@baukit/eslint-config": "0.52.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -9258,7 +9261,7 @@ set -euo pipefail
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED"
 exec "$@"
 
-=== 2602 mobile/scripts/back-flow.mjs
+=== 2628 mobile/scripts/back-flow.mjs
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -9322,6 +9325,9 @@ export function backFlow(rows) {
   const indent = (text) => text.replace(/^(?=.)/gm, '      ');
   return `# @generated by \`pnpm run back-flow\` from navigation-back.json.
 appId: \${APP_ID}
+tags:
+  - android
+  - ios
 ---
 - launchApp:
     clearState: true
@@ -9347,7 +9353,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 3522 mobile/scripts/back-flow.test.mjs
+=== 3702 mobile/scripts/back-flow.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -9386,6 +9392,11 @@ test('each row starts the app again, walks its steps and goes back until the app
     'notVisible:',
     'id: screen<.*>',
   ]);
+});
+
+test('the flow carries the tags of both platforms', () => {
+  const [header] = backFlow([ROW]).split('\n---\n');
+  assert.match(header, /\ntags:\n {2}- android\n {2}- ios$/);
 });
 
 test('a row with a button of the app walks its steps a second time and presses it', () => {
@@ -10686,6 +10697,105 @@ case "$action" in
     ;;
 esac
 
+=== 3306 mobile/scripts/qa/maestro-left-out.py
+"""Name the flows in `.maestro` that a run leaves out, and stop the run when one is generated.
+
+Usage: maestro-left-out.py [--partial] FLOW... -- [ALLOWED_FLOW...]
+
+Paths are relative to `mobile/`, the working directory. A flow that a running flow opens with
+`runFlow` is not left out. ALLOWED_FLOW is an entry of `qa_maestro_left_out` in local.sh. With
+`--partial` the run goes on whatever it leaves out.
+"""
+
+import importlib
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+waits = importlib.import_module("maestro-waits")
+
+STOPPED = 1
+USAGE_ERROR = 2
+SEPARATOR = "--"
+PARTIAL = "--partial"
+FLOWS = Path(".maestro")
+SETTING = "qa_maestro_left_out"
+GENERATED = "@generated"
+
+
+def is_generated(flow: Path) -> bool:
+    for line in waits.read_lines(flow):
+        if not line.startswith("#"):
+            return False
+        if GENERATED in line:
+            return True
+    return False
+
+
+def top_level_flows() -> dict[Path, Path]:
+    return {
+        path.resolve(): path
+        for path in sorted(FLOWS.glob("*"))
+        if path.suffix in waits.FLOW_SUFFIXES and path.stem != waits.CONFIG_STEM and path.is_file()
+    }
+
+
+def names(flows: list[Path]) -> str:
+    return ", ".join(map(str, flows))
+
+
+def check(running: list[str], allowed: list[str], partial: bool) -> int:
+    flows = top_level_flows()
+    unknown = [entry for entry in allowed if Path(entry).resolve() not in flows]
+    if unknown:
+        print(
+            f"qa: {SETTING} names {', '.join(unknown)}, but mobile/{FLOWS} has no such flow."
+            f" Write entries like {FLOWS}/smoke.yaml",
+            file=sys.stderr,
+        )
+        return USAGE_ERROR
+    ran = {flow for flow, _ in waits.flow_tree([Path(flow) for flow in running])}
+    left_out = {resolved: flow for resolved, flow in flows.items() if resolved not in ran}
+    if not left_out:
+        return 0
+    print(f"qa: this run leaves out {names(list(left_out.values()))}", file=sys.stderr)
+    expected = {Path(entry).resolve() for entry in allowed}
+    missed = [
+        flow
+        for resolved, flow in left_out.items()
+        if resolved not in expected and is_generated(flow)
+    ]
+    if partial or not missed:
+        return 0
+    print(
+        f"qa: stopped, because nothing would run the generated {names(missed)}."
+        " If its header has no tags, run the command in its first line."
+        " Then let the tag filter in qa_maestro_args or in the Maestro config file admit it,"
+        " or add it to qa_maestro_flows or qa_maestro_shards."
+        f" If another step runs it, name it in {SETTING} in mobile/scripts/qa/local.sh."
+        " To try a single flow by hand, set BAUKIT_QA_MAESTRO_PARTIAL=1",
+        file=sys.stderr,
+    )
+    return STOPPED
+
+
+def main(arguments: list[str]) -> int:
+    partial = arguments[:1] == [PARTIAL]
+    paths = arguments[1:] if partial else arguments
+    if SEPARATOR not in paths:
+        print(f"usage: {sys.argv[0]} [{PARTIAL}] FLOW... -- [ALLOWED_FLOW...]", file=sys.stderr)
+        return USAGE_ERROR
+    split = paths.index(SEPARATOR)
+    try:
+        return check(paths[:split], paths[split + 1 :], partial)
+    except waits.FlowError as error:
+        print(f"qa: {error}", file=sys.stderr)
+        return USAGE_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
 === 3769 mobile/scripts/qa/maestro-lint.py
 """Reject Maestro steps that hide a failure or break with the layout.
 
@@ -10923,7 +11033,7 @@ test('a QA flag in any env file Expo loads is refused', () =>
     },
   ));
 
-=== 2616 mobile/scripts/screens-flow.mjs
+=== 2642 mobile/scripts/screens-flow.mjs
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -10977,6 +11087,9 @@ export function screensFlow(screens) {
       .join('');
   return `# @generated by \`pnpm run screens\` from the files in app/.
 appId: \${APP_ID}
+tags:
+  - android
+  - ios
 ---
 - launchApp:
     clearState: true
@@ -11002,7 +11115,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 2099 mobile/scripts/screens-flow.test.mjs
+=== 2297 mobile/scripts/screens-flow.test.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -11033,6 +11146,11 @@ test('the flow opens signed-out screens before it signs in', () => {
   const signIn = flow.indexOf('shared/sign-in.yaml');
   assert.ok(flow.indexOf('SCREEN: /sign-in\n') < signIn);
   assert.ok(flow.indexOf('SCREEN: /new-screen\n') > signIn);
+});
+
+test('the flow carries the tags of both platforms', () => {
+  const [header] = screensFlow(staticScreens(TYPES)).split('\n---\n');
+  assert.match(header, /\ntags:\n {2}- android\n {2}- ios$/);
 });
 
 test('types without routes are an error', () => {
@@ -16366,7 +16484,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.51.4
+version=v0.52.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -17982,7 +18100,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.51.4"
+LABEL dev.baukit.version="0.52.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -20390,30 +20508,30 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.51.4",
-    "@baukit/analytics-core": "0.51.4",
-    "@baukit/api-runtime": "0.51.4",
-    "@baukit/data-contracts": "0.51.4",
-    "@baukit/navigation": "0.51.4",
-    "@baukit/ui-tokens": "0.51.4",
-    "@baukit/preferences-core": "0.51.4",
-    "@baukit/auth-web": "0.51.4",
-    "@baukit/telemetry-web": "0.51.4",
-    "@baukit/type-guards": "0.51.4",
-    "@baukit/flags-core": "0.51.4",
-    "@baukit/async": "0.51.4",
-    "@baukit/integrations-client": "0.51.4",
-    "@baukit/localization-core": "0.51.4",
-    "@baukit/suite-client": "0.51.4",
+    "@baukit/a11y-core": "0.52.0",
+    "@baukit/analytics-core": "0.52.0",
+    "@baukit/api-runtime": "0.52.0",
+    "@baukit/data-contracts": "0.52.0",
+    "@baukit/navigation": "0.52.0",
+    "@baukit/ui-tokens": "0.52.0",
+    "@baukit/preferences-core": "0.52.0",
+    "@baukit/auth-web": "0.52.0",
+    "@baukit/telemetry-web": "0.52.0",
+    "@baukit/type-guards": "0.52.0",
+    "@baukit/flags-core": "0.52.0",
+    "@baukit/async": "0.52.0",
+    "@baukit/integrations-client": "0.52.0",
+    "@baukit/localization-core": "0.52.0",
+    "@baukit/suite-client": "0.52.0",
     "@workos-inc/authkit-js": "0.20.4",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.51.4",
-    "@baukit/eslint-config": "0.51.4",
-    "@baukit/auth-node": "0.51.4",
+    "@baukit/csp": "0.52.0",
+    "@baukit/eslint-config": "0.52.0",
+    "@baukit/auth-node": "0.52.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.1",

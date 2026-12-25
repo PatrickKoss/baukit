@@ -4,6 +4,8 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Added
 
 - `baukit_core::fake` holds two helpers for in-memory fakes that must match a PostgreSQL adapter: `FirstSeen`, a map that refuses a taken id instead of overwriting it, and `postgres_timestamp`, which cuts a timestamp to the microseconds a `timestamptz` column keeps.
