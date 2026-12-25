@@ -4,6 +4,7 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 
 ### Added
 
@@ -13,6 +14,11 @@ All notable changes to `baukit-http` are documented here.
 
 - `ApiError::new` with the status 503 writes the log line `request answered as unavailable`, like `ApiError::unavailable`. The line has the field `code`.
 - The log line of `ApiError::internal` has the field `code` and shows the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+=======
+### Added
+
+- `erased(handler)` returns an `ErasedHandler<S>`, a route handler without the type of the function behind it. The compiler then checks axum's wrapping once per state type and not once per handler, which can shorten the build of a backend with many handlers that are generic over their ports. Extractors, answers and cancellation do not change. Each request pays for one more allocation and one more dynamic call.
+>>>>>>> task/v053-erased-handlers
 
 ## [0.52.0] - 2026-12-25
 
