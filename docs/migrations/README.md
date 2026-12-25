@@ -36,6 +36,18 @@ crates and packages your product uses.
 6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
    client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
    counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list.
+7. Mobile apps with sign-in: keep notices out of the status bar and translate sign-in failures.
+   - Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx`, `notice-inset.test.tsx` and `auth-feedback.ts` from the
+     render, and merge `mobile/src/auth.ts`.
+   - In `mobile/app/_layout.tsx` wrap `<Stack>` in `<BelowNotice shown={profileError !== undefined}>`. In
+     `mobile/app/(tabs)/_layout.tsx` add `showsNotice`, wrap `<Tabs>` in `<BelowNotice shown={showsNotice}>` and set
+     `paddingTop` of the scene to `showsNotice ? 0 : insets.top`.
+   - Add `signInFailed`, `signInUnreachable` and `sessionNotRenewed` to both languages in
+     `mobile/src/settings/copy.ts`. Replace each `{auth.error}` with `{t(auth.error)}` from the namespace `settings`.
+     The compiler does not report a place you miss, and the page then shows the key. Find them with
+     `grep -rn "auth\.error" mobile/app mobile/src`.
+   - Tests that render one of the two layouts need insets. Take the mocks from `authenticated-layout.test.tsx`,
+     `account-erasure.test.tsx` and `tab-layout.test.tsx`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
