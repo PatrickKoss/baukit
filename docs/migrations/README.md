@@ -218,6 +218,9 @@ crates and packages your product uses.
     - Copy `backend/tests/composed/access.rs` and `backend/tests/support/sessions.rs`, and add your late routes.
     - Run `make openapi`. Commit `backend/openapi.json`, `backend/permissions.json` and the new `openapi.d.ts`.
     - Change tests and clients that expect 405 for a method that a path does not have. They get 403.
+24. Web products: copy `web/e2e/tests/qa.ts` and `web/e2e/tests/qa-popup-contrast.spec.ts` from a fresh render. The axe
+    scan no longer fails on page text below an open menu. If you limited a scan to the open menu for this reason, remove
+    the limit, because it also leaves out everything beside the menu.
 
 ## Upgrading 0.51.4 to 0.52.0
 
