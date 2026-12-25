@@ -200,7 +200,9 @@ it('keeps what it shows when older entries fail, and tries again', async () => {
 });
 
 it('says when the server does not answer, and tries again', async () => {
-  mockFetch.mockImplementation(() => Promise.reject(new NetworkError('server detail', 'req-1', undefined)));
+  mockFetch.mockImplementation(() =>
+    Promise.reject(new NetworkError('server detail', 'req-1', undefined)),
+  );
   await showPage();
   expect(await screen.findByText(/^The server did not answer/u)).toBeOnTheScreen();
   expect(screen.queryByText(/server detail/u)).toBeNull();
