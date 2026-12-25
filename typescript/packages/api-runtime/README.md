@@ -453,6 +453,38 @@ const { consent: state, notice, loading } = consent.getSnapshot();
 `notice` tells the UI why to say something: `policy_changed`, `global_privacy_control` or `not_saved`.
 `loading` is true until the first read of a signed-in account's choice ends. Show a loading text instead of `state` until then, and a retry that calls `refresh()` for `not_saved`.
 
+## API tokens and connected agents
+
+`@baukit/api-runtime/permissions` has no React in it. `createPermissionsClient` calls the routes `/permissions`,
+`/api-tokens` and `/agent-grants` of the backend template, and the functions beside it work on a form.
+
+```ts
+import {
+  createPermissionsClient,
+  groupPermissions,
+  newTokenForm,
+  permissionFailure,
+  withPermission,
+} from '@baukit/api-runtime/permissions';
+
+const client = createPermissionsClient(runtime.fetch);
+const known = await client.permissions({ signal });
+let form = newTokenForm(known); // read permissions that are on by default, 90 days
+form = { ...form, permissions: withPermission(known, form.permissions, 'items:write', true) };
+try {
+  const { token } = await client.createApiToken({ ...form, name: 'Backup' });
+} catch (error) {
+  const failure = permissionFailure(error); // { code: 'token_limit_reached', limit: 20 }, ...
+}
+```
+
+- `token` is the secret, and only this answer holds it. Keep it in the state of the page that shows it. Never put it into storage, a query cache, a URL, a log or an analytics event.
+- `groupPermissions(known, held)` puts a scope that the server no longer lists into the group `unknown`. Show it, so that a person can remove it.
+- `addedRisks(known, before, selected)` names the added scopes that delete, send, spend or fetch.
+- `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing.
+- `credentialState` tells `active`, `expires_soon`, `expired` and `revoked` apart. `expires_soon` starts 7 days before the expiry.
+- After the failure `no_answer` the server may have done the change. Load the list again before another try.
+
 ## Base origin and path
 
 String inputs resolve against `baseUrl`. A path with one leading `/` stays under

@@ -1,0 +1,187 @@
+import {
+  isBoolean,
+  isNonEmptyString,
+  isOneOf,
+  isRecord,
+  isString,
+  isStringArray,
+  parseJson,
+} from '@baukit/type-guards';
+
+import { isApiError, type ApiRequestInit, type FetchImplementation } from './index.js';
+
+/** What a permission allows. `send`, `spend` and `fetch` reach outside the account. */
+export const PERMISSION_ACTIONS = ['read', 'write', 'delete', 'send', 'spend', 'fetch'] as const;
+
+export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
+
+export interface Permission {
+  /** `<resource>:<action>`, such as `items:read`. */
+  readonly scope: string;
+  readonly action: PermissionAction;
+  readonly onByDefault: boolean;
+}
+
+interface Credential {
+  readonly id: string;
+  /** Can hold a scope that the list of permissions no longer has. */
+  readonly permissions: readonly string[];
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly lastUsedAt?: string;
+  readonly revokedAt?: string;
+  readonly active: boolean;
+}
+
+export interface ApiToken extends Credential {
+  readonly name: string;
+  readonly displayPrefix: string;
+}
+
+/** `token` is the secret. No other answer holds it, so show it once and never store it. */
+export interface CreatedApiToken extends ApiToken {
+  readonly token: string;
+}
+
+/** A connected assistant and what it may do. */
+export interface AgentGrant extends Credential {
+  readonly clientId: string;
+  readonly label?: string;
+}
+
+export interface NewApiToken {
+  readonly name: string;
+  readonly permissions: readonly string[];
+  readonly expiresInDays: number;
+}
+
+/** Replaces all three values of a grant. `label: null` removes the label. */
+export interface AgentGrantChange {
+  readonly label: string | null;
+  readonly permissions: readonly string[];
+  readonly expiresAt: string;
+}
+
+export interface PermissionsClient {
+  permissions(init?: ApiRequestInit): Promise<readonly Permission[]>;
+  apiTokens(init?: ApiRequestInit): Promise<readonly ApiToken[]>;
+  createApiToken(token: NewApiToken): Promise<CreatedApiToken>;
+  /** Also resolves when the token was revoked before. */
+  revokeApiToken(id: string): Promise<void>;
+  agentGrants(init?: ApiRequestInit): Promise<readonly AgentGrant[]>;
+  changeAgentGrant(id: string, change: AgentGrantChange): Promise<AgentGrant>;
+  /** Also resolves when the grant was revoked before. */
+  revokeAgentGrant(id: string): Promise<void>;
+  /** Connects a revoked or expired agent again, with the default permissions and a new ID. */
+  reconnectAgentGrant(id: string): Promise<AgentGrant>;
+}
+
+const isAction = isOneOf(PERMISSION_ACTIONS);
+
+function isPermission(value: unknown): value is Permission {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value['scope']) &&
+    isAction(value['action']) &&
+    isBoolean(value['onByDefault'])
+  );
+}
+
+function isPermissionList(
+  value: unknown,
+): value is { readonly permissions: readonly Permission[] } {
+  return (
+    isRecord(value) &&
+    Array.isArray(value['permissions']) &&
+    value['permissions'].every(isPermission)
+  );
+}
+
+function isTime(value: unknown): value is string {
+  return isString(value) && !Number.isNaN(Date.parse(value));
+}
+
+function isMissingOr(guard: (value: unknown) => boolean, value: unknown): boolean {
+  return value === undefined || guard(value);
+}
+
+function isCredential(value: unknown): value is Credential & Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value['id']) &&
+    isStringArray(value['permissions']) &&
+    isTime(value['createdAt']) &&
+    isTime(value['expiresAt']) &&
+    isMissingOr(isTime, value['lastUsedAt']) &&
+    isMissingOr(isTime, value['revokedAt']) &&
+    isBoolean(value['active'])
+  );
+}
+
+function isApiToken(value: unknown): value is ApiToken {
+  return isCredential(value) && isString(value['name']) && isString(value['displayPrefix']);
+}
+
+function isCreatedApiToken(value: unknown): value is CreatedApiToken {
+  return isApiToken(value) && 'token' in value && isNonEmptyString(value.token);
+}
+
+function isAgentGrant(value: unknown): value is AgentGrant {
+  return (
+    isCredential(value) &&
+    isNonEmptyString(value['clientId']) &&
+    isMissingOr(isString, value['label'])
+  );
+}
+
+function isListOf<T>(guard: (value: unknown) => value is T) {
+  return (value: unknown): value is readonly T[] => Array.isArray(value) && value.every(guard);
+}
+
+async function parsed<T>(
+  answer: Promise<Response>,
+  guard: (value: unknown) => value is T,
+): Promise<T> {
+  const text = await (await answer).text();
+  const value = parseJson(text, guard);
+  if (value === undefined) throw new TypeError('The API returned an invalid permissions response.');
+  return value;
+}
+
+function json(method: string, body: unknown): ApiRequestInit {
+  return {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  };
+}
+
+async function revoke(answer: Promise<Response>, notFound: string): Promise<void> {
+  try {
+    await answer;
+  } catch (error) {
+    if (!isApiError(error, notFound)) throw error;
+  }
+}
+
+/**
+ * Reads and changes the API tokens and connected agents of the signed-in account. Pass the `fetch`
+ * of a runtime with `sessionSubject`, so that no request goes out with the token of another account.
+ */
+export function createPermissionsClient(fetch: FetchImplementation): PermissionsClient {
+  const token = (id: string): string => `/api-tokens/${encodeURIComponent(id)}`;
+  const grant = (id: string): string => `/agent-grants/${encodeURIComponent(id)}`;
+  return {
+    permissions: async (init) =>
+      (await parsed(fetch('/permissions', init), isPermissionList)).permissions,
+    apiTokens: (init) => parsed(fetch('/api-tokens', init), isListOf(isApiToken)),
+    createApiToken: (body) => parsed(fetch('/api-tokens', json('POST', body)), isCreatedApiToken),
+    revokeApiToken: (id) => revoke(fetch(token(id), { method: 'DELETE' }), 'api_token_not_found'),
+    agentGrants: (init) => parsed(fetch('/agent-grants', init), isListOf(isAgentGrant)),
+    changeAgentGrant: (id, change) => parsed(fetch(grant(id), json('PATCH', change)), isAgentGrant),
+    revokeAgentGrant: (id) =>
+      revoke(fetch(grant(id), { method: 'DELETE' }), 'agent_grant_not_found'),
+    reconnectAgentGrant: (id) =>
+      parsed(fetch(`${grant(id)}/reconnect`, { method: 'POST' }), isAgentGrant),
+  };
+}
