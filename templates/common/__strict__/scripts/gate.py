@@ -819,7 +819,7 @@ class CoreBudget:
                 usable = pool.available() - self.debt - held
                 self.order.report(ticket, usable >= minimum)
                 if usable >= minimum and self.order.turn(ticket):
-                    if held:
+                    if held or self.debt:
                         want = min(want, usable)
                     break
                 self.condition.wait(POOL_POLL_SECONDS)

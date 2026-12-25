@@ -822,7 +822,7 @@ class StepCostTests(unittest.TestCase):
     def test_pool_debt_holds_back_this_gates_later_steps(self):
         with tempfile.TemporaryDirectory() as directory:
             pool = gate.CorePool(Path(directory), 4)
-            budget = gate.CoreBudget(4, pool, 1024, gate.EmulatorReserve(1))
+            budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(1), pool)
             self.assertEqual(budget.acquire(2, debt=3), 5)
             self.assertEqual(budget.available(), -1)
             granted = []
@@ -835,6 +835,14 @@ class StepCostTests(unittest.TestCase):
             self.assertEqual(granted, [1])
             budget.release(1)
             self.assertEqual(pool.available(), 4)
+
+    def test_a_step_from_the_pool_gets_only_what_the_debt_leaves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = gate.CorePool(Path(directory), 6)
+            budget = gate.CoreBudget(6, None, 1024, gate.EmulatorReserve(1), pool)
+            self.assertEqual(budget.acquire(1, debt=3), 4)
+            self.assertEqual(budget.acquire(4), 2)
+            self.assertEqual(budget.available(), 0)
 
     def test_cost_cores_raise_an_emulator_steps_reserve(self):
         runner = self.runner({"android-e2e": gate.StepCost(cores=4)})
