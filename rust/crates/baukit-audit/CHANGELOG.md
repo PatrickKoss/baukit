@@ -22,6 +22,10 @@ All notable changes to `baukit-audit` are documented here.
 - **Breaking:** `AuditLog::retain_batch` takes a `RetentionCursor` and returns a `RetentionBatch` with the next one. `RetentionOutcome` has only `redacted` and `deleted`.
 - **Breaking:** `DataClass` has `Consent` and `Billing`, and `RetentionPolicy::cutoff` replaces `RetentionPolicy::period`. Privacy entries stay 400 days instead of 3 years. Consent entries stay while the consent is active and 3 years after it ends.
 
+### Fixed
+
+- The crate builds without the features `maintenance` and `test-support` without a warning about an unused import.
+
 ## [0.52.0] - 2026-12-25
 
 ### Changed

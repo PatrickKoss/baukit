@@ -48,6 +48,7 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 | Erasure whose subjects another transaction changed meanwhile | `503`, `Retry-After: 1` | route | `baukit-erasure/src/model.rs` `SUBJECTS_RETRY_AFTER` |
 | Data subject route: database or pool cannot serve | `503`, `Retry-After: 5` | service | `baukit-data-subject/src/server/router.rs` `DATABASE_RETRY_AFTER` |
 | Consent store error | `503`, `Retry-After: 5` | route | `baukit-data-subject/src/consent/http.rs` `STORE_RETRY_AFTER` |
+| Activity feed, account or label store error | `503`, `Retry-After: 5` | route | `baukit-data-subject/src/activity/http.rs` `STORE_RETRY_AFTER` |
 | Browser-session route: database or pool cannot serve | `503`, `Retry-After: 5`; session kept | route | `baukit-auth/src/browser_session/router.rs` `STORE_RETRY_AFTER` |
 | Generated API: database or pool cannot serve | `503`, `Retry-After: 5` | service | `templates/backend/backend/crates/__app__-api/src/lib.rs` `REPOSITORY_RETRY_AFTER` |
 | Generated API: profile export cannot be read | `503`, `Retry-After: 5` | route | `templates/backend/__auth__/backend/crates/__app__-api/src/export.rs` `RETRY_AFTER` |
