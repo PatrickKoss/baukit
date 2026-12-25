@@ -186,9 +186,10 @@ then for each field, in the order of the table below:
 | `consent_changed` | `subject`, `purpose`, `policy_version`, `change`, and `given_at` when the entry has it |
 | `billing_changed` | `subject`, `change`, `reference` |
 
-UUIDs are lowercase hyphenated text. `permissions` is the sorted codes joined with a comma, and empty text
-when there is none. `given_at` is the text in the JSON payload, RFC 3339 in UTC. `actor` is absent for the
-system and the subject UUID otherwise. Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`, `withdrawn`).
+UUIDs are lowercase hyphenated text. `permissions` is the sorted codes joined with a comma, and empty text when there
+is none. `given_at` is the text in the JSON payload, RFC 3339 in UTC. `actor` is absent for the system and the subject
+UUID otherwise. Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`,
+`withdrawn`).
 
 The entry bytes are:
 
@@ -199,10 +200,10 @@ lp(data_class) lp(event_type) u32(event_version)
 payload_digest (32 bytes)
 ```
 
-and `hash = SHA-256(prev_hash || entry bytes)`. The chain key is what the column
-`tenant_id` holds, so an entry that moves into another chain no longer matches its hash. The first entry of a
-chain has a `prev_hash` of 32 zero bytes. `fixtures/audit` holds a chain of each event version with its bytes and hashes,
-computed by a separate reference encoder. `tests/vectors.rs` replays them.
+and `hash = SHA-256(prev_hash || entry bytes)`. The chain key is what the column `tenant_id` holds, so an entry that
+moves into another chain no longer matches its hash. The first entry of a chain has a `prev_hash` of 32 zero bytes.
+`fixtures/audit` holds a chain of each event version with its bytes and hashes, computed by a separate reference
+encoder. `tests/vectors.rs` replays them.
 
 ## Database guards
 
@@ -275,9 +276,9 @@ main chain waits for a consent or a sale.
 
 ## Verification and the recurring job
 
-`ChainVerification::verify_all` walks the three chains of every tenant, each from its anchor to the head it
-read first. It then checks up to 500 entries appended during the walk, so an append is never a break. If retention
-moves the anchor past the walk, the walk starts again from the new anchor. It records:
+`ChainVerification::verify_all` walks the three chains of every tenant, each from its anchor to the head it read
+first. It then checks up to 500 entries appended during the walk, so an append is never a break. If retention moves
+the anchor past the walk, the walk starts again from the new anchor. It records:
 
 | Metric | Type | Labels |
 |---|---|---|
