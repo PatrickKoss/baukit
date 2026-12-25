@@ -94,6 +94,10 @@
   display: flex;
   flex: none;
 }
+.bk-navigation-item .bk-navigation-icon {
+  align-items: center;
+  height: 26px;
+}
 .bk-navigation-label {
   min-width: 0;
   max-width: 100%;

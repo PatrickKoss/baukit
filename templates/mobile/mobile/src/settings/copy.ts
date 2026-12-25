@@ -14,6 +14,9 @@ export const englishSettings = {
   signInStopped: 'Sign-in did not finish. Sign in again.',
   sessionUnavailable:
     'The server cannot be reached. You stay signed in, and the app keeps trying by itself.',
+  signInFailed: 'Signing in did not work. Try again.',
+  signInUnreachable: 'The sign-in service did not answer. Check your connection, then try again.',
+  sessionNotRenewed: 'Your session could not be renewed. Check your connection, or sign in again.',
   signOutFailed: 'Could not sign out. Try again.',
   createAccount: 'Create account',
   signInRefusal: {
@@ -62,6 +65,11 @@ export const germanSettings = {
   signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   sessionUnavailable:
     'Der Server ist nicht erreichbar. Du bleibst angemeldet, und die App versucht es von selbst weiter.',
+  signInFailed: 'Anmelden hat nicht geklappt. Versuche es erneut.',
+  signInUnreachable:
+    'Der Anmeldedienst hat nicht geantwortet. Prüfe deine Verbindung und versuche es erneut.',
+  sessionNotRenewed:
+    'Deine Sitzung wurde nicht verlängert. Prüfe deine Verbindung oder melde dich erneut an.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   createAccount: 'Konto erstellen',
   signInRefusal: {

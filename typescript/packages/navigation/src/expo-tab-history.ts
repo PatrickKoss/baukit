@@ -5,6 +5,9 @@ import type { ComponentProps } from 'react';
 type RouterOverride = NonNullable<ComponentProps<typeof Tabs>['UNSTABLE_router']>;
 type GetStateForAction = NonNullable<ReturnType<RouterOverride>['getStateForAction']>;
 type TabState = Parameters<GetStateForAction>[0];
+type GetRehydratedState = NonNullable<ReturnType<RouterOverride>['getRehydratedState']>;
+type StoredState = Parameters<GetRehydratedState>[0];
+type StoredRoute = StoredState['routes'][number];
 type Params = TabState['history'][number]['params'];
 
 type NavigatorState = ReturnType<typeof store.navigationRef.getRootState>;
@@ -75,10 +78,13 @@ function openScreens(state: NestedState): readonly Shown[] {
   return [{ key: open.key, name: open.name, params: open.params }, ...openScreens(open.state)];
 }
 
+const nestedParams = (params: Params): Params =>
+  params !== undefined && 'params' in params && isParams(params.params) ? params.params : undefined;
+
 /** The nested screens that `params` name, as in `{ screen: 'index', params: {} }`. */
 function namedScreens(params: Params): readonly Shown[] {
   if (params === undefined || !('screen' in params) || typeof params.screen !== 'string') return [];
-  const nested = 'params' in params && isParams(params.params) ? params.params : undefined;
+  const nested = nestedParams(params);
   return [{ name: params.screen, params: nested }, ...namedScreens(nested)];
 }
 
@@ -187,11 +193,62 @@ function beforeBack(state: TabState): TabState | undefined {
   return undefined;
 }
 
+const screenOf = (params: Params): string | undefined => namedScreens(params)[0]?.name;
+
+/** Whether `params` name the path of a link, which Expo Router puts beside its innermost screen. */
+function namesPath(params: Params): boolean {
+  if (screenOf(params) === undefined) return false;
+  return (params !== undefined && 'path' in params) || namesPath(nestedParams(params));
+}
+
+/** A link that waits for tabs, with the state in which the app had started, if there is one. */
+interface WaitingLink {
+  readonly start: NestedState;
+}
+
+/**
+ * Finds `page` in the parameters of a route and of the screens that they name. Navigators that open
+ * together with the tabs have no routes yet, so only the parameters lead to the page.
+ */
+function waitingIn(params: Params, state: NestedState, page: StoredRoute): WaitingLink | undefined {
+  const screen = screenOf(params);
+  if (screen === undefined) return undefined;
+  const inner = nestedParams(params);
+  if (screen === page.name && isSame(inner, page.params)) {
+    return state !== undefined || namesPath(params) ? { start: state } : undefined;
+  }
+  const next = state?.routes.find(({ name }) => name === screen);
+  return waitingIn(inner, next?.state, page);
+}
+
+function findWaiting(routes: StoredState['routes'], page: StoredRoute): WaitingLink | undefined {
+  for (const route of routes) {
+    const found =
+      waitingIn(route.params, route.state, page) ?? findWaiting(route.state?.routes ?? [], page);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The link that opens `opened`, when it arrived before the tabs were there. It then waits in the
+ * parameters of a route. Expo Router keeps the state of the start beside them, or they name the path
+ * of the link. `router.replace` does neither.
+ */
+function waitingLink(opened: StoredState): WaitingLink | undefined {
+  const [page] = opened.routes;
+  if (opened.stale === false || page === undefined || opened.routes.length > 1) return undefined;
+  if (!store.navigationRef.isReady()) return undefined;
+  const link = findWaiting(store.navigationRef.getState().routes, page);
+  return link?.start === opened ? undefined : link;
+}
+
 /**
  * Makes `router.replace` between tabs replace the open screen in the tab history. Expo Router drops
  * another entry instead, so Back then opens the wrong screen or leaves the app. Back skips an entry
- * that shows the open screen. Pass it to `Tabs` as `UNSTABLE_router`, together with
- * `backBehavior="fullHistory"`.
+ * that shows the open screen. A link that arrives before the tabs are there, such as behind a loading
+ * page, opens above the start screen, so Back does not leave the app. Pass it to `Tabs` as
+ * `UNSTABLE_router`, together with `backBehavior="fullHistory"`.
  */
 export const fullTabHistory: RouterOverride = (original) => ({
   getStateForAction(state, action, options) {
@@ -207,5 +264,25 @@ export const fullTabHistory: RouterOverride = (original) => ({
     const adds = action.type !== 'REPLACE' && state.history.at(-1)?.key !== opened.key;
     const history = adds ? addLast(state.history, opened) : changeLast(state.history, opened);
     return { ...changed, history };
+  },
+  getRehydratedState(opened, options) {
+    const linked = original.getRehydratedState(opened, options);
+    const link = linked.routes[linked.index];
+    const waiting = waitingLink(opened);
+    const started = waiting?.start;
+    if (waiting === undefined || link === undefined || started?.stale === false) return linked;
+    const start =
+      started === undefined
+        ? original.getInitialState(options)
+        : original.getRehydratedState(
+            { index: started.index ?? 0, routes: started.routes },
+            options,
+          );
+    if (start.index === linked.index) return linked;
+    return {
+      ...linked,
+      routes: start.routes.map((route) => (route.name === link.name ? link : route)),
+      history: [...start.history, ...linked.history],
+    };
   },
 });

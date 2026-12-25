@@ -167,6 +167,7 @@ jest.mock('./theme', () => {
   return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 jest.mock('./profile-failure', () => ({ ProfileFailure: () => null }));
+jest.mock('./below-notice', () => ({ BelowNotice: ({ children }: PropsWithChildren) => children }));
 jest.mock('./sign-in-return', () => ({
   useLinkForOneAccount: jest.fn(),
   useSignInReturn: jest.fn(),

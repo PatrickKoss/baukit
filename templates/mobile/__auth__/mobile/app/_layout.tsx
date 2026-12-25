@@ -8,6 +8,7 @@ import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
 import { authClient, AuthProvider, useAuth } from '../src/auth';
+import { BelowNotice } from '../src/below-notice';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { useAccountGuard } from '../src/next-account';
@@ -96,14 +97,16 @@ function AppNavigator({
       {profileError === undefined ? null : (
         <ProfileFailure error={profileError} onRetry={onRetryProfile} />
       )}
-      <Stack screenOptions={screenOptions} screenLayout={pageOfOneAccount}>
-        <Stack.Protected guard={!signedIn}>
-          <Stack.Screen name="(auth)" options={groupOptions} />
-        </Stack.Protected>
-        <Stack.Protected guard={signedIn}>
-          <Stack.Screen name="(tabs)" options={groupOptions} />
-        </Stack.Protected>
-      </Stack>
+      <BelowNotice shown={profileError !== undefined}>
+        <Stack screenOptions={screenOptions} screenLayout={pageOfOneAccount}>
+          <Stack.Protected guard={!signedIn}>
+            <Stack.Screen name="(auth)" options={groupOptions} />
+          </Stack.Protected>
+          <Stack.Protected guard={signedIn}>
+            <Stack.Screen name="(tabs)" options={groupOptions} />
+          </Stack.Protected>
+        </Stack>
+      </BelowNotice>
     </AuthenticatedLocalDataProvider>
   );
 }
