@@ -7,7 +7,7 @@
 \* Mutant: models/GrantRevoke/GrantRevoke.tla: `status[g] = "active" /\ allow[g]` -> `status[g] = "active"`
 \* Mutant: models/GrantRevoke/GrantRevoke.tla: `status[g] = "active" /\ allow[g]` -> `allow[g]`
 \* Mutant: models/GrantRevoke/GrantRevoke.tla: `/\ cur' = cur + 1` -> `/\ cur' = cur`
-\* Synced: c9b6efeb8ab553818fc44d0470ca45f65b2352d2
+\* Synced: 73403f91110eebc0120a028cb8fbf73bd20bd72e
 (* A request reads the grant at the door and writes later. The write reads the
    row of that grant again in its transaction and holds it with FOR SHARE until
    the commit, so the row lock orders it with every change of the row. That is
