@@ -815,6 +815,10 @@ After the bump, run the steps that release branches often miss before you start 
       such as a restore drill, has to create `<product>_app` before it migrates, and only the owner can read
       `_sqlx_migrations` now. A seed that calls the migrator has to stop doing that, because it uses the login of the
       processes. The migrate Job runs before it.
+    - Your tests that read every table need a pool of the owner. That is `baukit_test::assert_subject_erased`, and a
+      conformance probe that looks for the rows of another tenant. With the login of the processes they fail with
+      `42501` on `_sqlx_migrations`. Copy `owner_pool` from the template's `backend/tests/support/database.rs` and
+      pass that pool only to the scan. The code under test keeps the restricted login.
     - `CREATE TEMP TABLE` still works for `<product>_app`. PostgreSQL gives `TEMPORARY` on a database to `PUBLIC`, and
       neither the migration nor compose, the test databases, a dedicated cluster or `components/tenant-database` take
       it away. If you revoked it yourself, grant it. This must return `t`:
