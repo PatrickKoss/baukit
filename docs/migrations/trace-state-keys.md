@@ -38,6 +38,10 @@ operator `HasKeys` is new in `BaukitTrace.tla`:
 
 A line that breaks this condition is rejected, not invalid.
 
+`Begin` of baukit's `SyncPull` spec has such a condition: every pull that is not a resync needs `hi`. A product
+that builds its `TraceRecord` itself adds `.state("hi", window.hi)`. Without it the first `Begin` is rejected, and
+the message names no missing key.
+
 ## Update the golden traces
 
 `models/<Name>/traces/*.ndjson` need every required key too. Write the value the model has after that line. Run
