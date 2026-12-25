@@ -980,6 +980,80 @@ class SecondRunTests(RemoteGateCase):
         self.assertFalse(old_program.exists())
 
 
+class TemporaryDirectoryTests(RemoteGateCase):
+    UNIX_SOCKET_PATH_BYTES = 108
+    CHROMIUM_SOCKET = ".org.chromium.Chromium.XXXXXX/SingletonSocket"
+
+    def setUp(self):
+        super().setUp()
+        self.builder = self.root / "hosts/builder"
+        self.kept = self.builder / ".cache/baukit/gate-remote"
+        self.write(
+            "rust-tests.sh",
+            'echo "$TMPDIR" >> "$HOME/folders"\n'
+            'ls -A "$TMPDIR" >> "$HOME/found"\n'
+            'mkdir "$TMPDIR/build"\n'
+            'echo built > "$TMPDIR/build/object"\n'
+            '[ ! -f "$HOME/lock-files" ] || chmod 555 "$TMPDIR/build"\n' + TESTS,
+        )
+        self.commit()
+
+    def unlock(self):
+        for folder in self.kept.glob("**/build"):
+            folder.chmod(0o755)
+
+    def folder(self):
+        return Path((self.builder / "folders").read_text().splitlines()[-1])
+
+    def test_a_step_gets_a_folder_beside_the_checkout_that_is_empty_afterwards(self):
+        self.passing_run()
+        folder = self.folder()
+        self.assertEqual(folder.parent, self.kept)
+        self.assertEqual(list(folder.iterdir()), [])
+        socket = f"/home/a-long-user-name/{folder.relative_to(self.builder)}/{self.CHROMIUM_SOCKET}"
+        self.assertLess(len(socket), self.UNIX_SOCKET_PATH_BYTES)
+
+    def test_a_failed_step_leaves_nothing(self):
+        (self.builder / "fail").touch()
+        self.failing_run()
+        self.assertEqual(list(self.folder().iterdir()), [])
+
+    def test_files_of_a_run_that_died_are_gone_before_the_next_step(self):
+        left = self.kept / "tmp/from-a-run-that-died"
+        left.mkdir(parents=True)
+        self.passing_run()
+        self.assertEqual((self.builder / "found").read_text(), "")
+        self.assertFalse(left.exists())
+
+    def test_files_the_gate_may_not_delete_are_named_and_out_of_the_way(self):
+        self.addCleanup(self.unlock)
+        (self.builder / "lock-files").touch()
+        self.passing_run()
+        self.passing_run("--no-cache")
+        self.assertEqual((self.builder / "found").read_text(), "")
+        self.assertEqual(list(self.folder().iterdir()), [])
+        left = list(self.kept.glob(".removed-*"))
+        self.assertEqual(len(left), 2)
+        log = (self.repository / "logs/web.log").read_text()
+        for folder in left:
+            self.assertIn(f"delete {folder} on this host by hand", log)
+        self.unlock()
+        (self.builder / "lock-files").unlink()
+        self.passing_run("--no-cache")
+        self.assertEqual(list(self.kept.glob(".removed-*")), [])
+
+    def test_the_folder_of_the_host_file_wins_and_keeps_its_files(self):
+        own = self.builder / "own"
+        own.mkdir()
+        (own / "kept").touch()
+        (self.root / "gate-hosts.toml").write_text(
+            f'[[host]]\nssh = "builder"\nenvironment = {{ TMPDIR = "{own}" }}\n'
+        )
+        self.passing_run()
+        self.assertEqual(self.folder(), own)
+        self.assertTrue((own / "kept").exists())
+
+
 class RemoteCacheTests(RemoteGateCase):
     """Per-product warm target caches and shared host tool caches."""
 

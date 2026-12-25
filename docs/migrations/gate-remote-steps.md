@@ -138,6 +138,22 @@ runs does not erase compiled artifacts:
   `floor_gb`, the host removes unused checkouts older than a day, then other products' `caches/` folders,
   then `shared-caches/` largest first, while keeping the active repository's checkout and caches.
 
+### Temporary files on disk
+
+Each step on a host now gets `TMPDIR=<directory>/tmp`, on the disk of the kept checkouts. Before, a step wrote
+to `/tmp`, which is in memory on many hosts and counts against `memory-gib`, so a build could be killed for
+its temporary files. The host empties the folder before the first `prepare` step and after the step.
+
+1. Copy `scripts/gate_remote_host.py`, `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`.
+2. If `environment` in `gate-hosts.toml` sets `TMPDIR` only to get off `/tmp`, remove it. A `TMPDIR` there
+   still wins, and the gate never empties that folder.
+3. If you set `directory`, keep it short. A Unix socket path ends at 107 bytes, and tests create sockets in
+   `TMPDIR`.
+4. Search your own steps for a fixed `/tmp`. Java ignores `TMPDIR` too. Its option is `-Djava.io.tmpdir`.
+
+To check, run a step on a host and look at `<directory>/tmp` there. It is empty after the step. A line
+`delete ... on this host by hand` in the lane log names files that a container left as another user.
+
 ### Workstation parity setup
 
 Run this setup once on each workstation so builds stay fast and remote passes match your desktop's result
