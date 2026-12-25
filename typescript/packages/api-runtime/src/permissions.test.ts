@@ -213,6 +213,8 @@ describe('a failure', () => {
       new HttpError(new Response(null, { status: 503 }), ''),
       { code: 'unavailable', retryAt: undefined },
     ],
+    [new HttpError(new Response(null, { status: 502 }), ''), { code: 'no_answer' }],
+    [new HttpError(new Response(null, { status: 504 }), ''), { code: 'no_answer' }],
     [new ApiUnavailableError('request-1', NOW), { code: 'unavailable', retryAt: NOW }],
     [new NetworkError('No answer.', 'request-1', undefined), { code: 'no_answer' }],
     [accountChangedError(), { code: 'account_changed' }],
