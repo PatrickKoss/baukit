@@ -7,8 +7,10 @@ const DETERMINISTIC = new Set([
   'NIL',
   'parse',
   'stringify',
+  'v1ToV6',
   'v3',
   'v5',
+  'v6ToV1',
   'validate',
   'version',
 ]);

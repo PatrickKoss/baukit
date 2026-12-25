@@ -7,6 +7,7 @@ testRule('no-missing-device-crypto', rule, {
     "import { randomUUID } from 'expo-crypto'; randomUUID();",
     "import crypto from 'expo-crypto'; crypto.randomUUID();",
     "import { v5, validate as isUuid } from 'uuid'; v5('a', v5.URL); isUuid('a');",
+    "import { v1ToV6, v6ToV1 } from 'uuid'; v6ToV1(v1ToV6(id)); ids.map(v1ToV6);",
     "import type { UUIDTypes } from 'uuid'; let id: UUIDTypes;",
     "import { v7 } from 'uuid'; const id = () => v7({ random: getRandomBytes(16) });",
     "import { v4 as uuid } from 'uuid'; uuid({ rng: () => getRandomBytes(16) }); uuid({ random });",
