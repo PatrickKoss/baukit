@@ -53,6 +53,27 @@ KUBERNETES_DEFINITIONS = {
         "crd.Spec": {"properties": {"group": {"type": "string"}}},
         "meta.ObjectMeta": {"properties": {"name": {"type": "string"}}},
         "unused.Thing": {"properties": {"x": {"type": "string"}}},
+        "apps.Gadget": {
+            "properties": {
+                "apiVersion": {"type": "string"},
+                "kind": {"type": "string", "enum": ["Gadget"]},
+                "metadata": {"$ref": "#/definitions/meta.ObjectMeta"},
+                "replicas": {"type": "integer"},
+            },
+            "required": ["replicas"],
+            generate.KINDS_KEY: [{"group": "apps.example.io", "version": "v1", "kind": "Gadget"}],
+        },
+        "core.Gizmo": {
+            "properties": {"apiVersion": {"type": "string"}, "kind": {"type": "string"}},
+            generate.KINDS_KEY: [{"group": "", "version": "v1", "kind": "Gizmo"}],
+        },
+        "meta.DeleteOptions": {
+            "properties": {"apiVersion": {"type": "string"}},
+            generate.KINDS_KEY: [
+                {"group": "", "version": "v1", "kind": "DeleteOptions"},
+                {"group": "apps.example.io", "version": "v1", "kind": "DeleteOptions"},
+            ],
+        },
     }
 }
 
@@ -169,6 +190,29 @@ class SchemaCollectionTest(unittest.TestCase):
         with self.assertRaisesRegex(generate.GenerationError, "lack crd.Spec"):
             generate.crd_schema(definitions)
 
+    def test_each_builtin_kind_gets_a_schema_named_after_its_group(self) -> None:
+        schemas = generate.builtin_schemas(KUBERNETES_DEFINITIONS)
+        self.assertEqual(sorted(schemas), ["gadget-apps-v1.json", "gizmo-v1.json"])
+        self.assertEqual(
+            schemas["gadget-apps-v1.json"]["properties"]["apiVersion"]["enum"],
+            ["apps.example.io/v1"],
+        )
+        self.assertEqual(schemas["gizmo-v1.json"]["properties"]["apiVersion"]["enum"], ["v1"])
+
+    def test_builtin_kinds_accept_null_only_in_optional_fields(self) -> None:
+        gadget = generate.builtin_schemas(KUBERNETES_DEFINITIONS)["gadget-apps-v1.json"]
+        self.assertEqual(
+            gadget["properties"]["metadata"],
+            {"anyOf": [{"$ref": "#/definitions/meta.ObjectMeta"}, {"type": "null"}]},
+        )
+        self.assertEqual(gadget["properties"]["replicas"], {"type": "integer"})
+
+    def test_two_builtin_kinds_with_one_file_name_fail(self) -> None:
+        definitions = json.loads(json.dumps(KUBERNETES_DEFINITIONS))
+        definitions["definitions"]["other.Gadget"] = definitions["definitions"]["apps.Gadget"]
+        with self.assertRaisesRegex(generate.GenerationError, "gadget-apps-v1.json"):
+            generate.builtin_schemas(definitions)
+
 
 class GenerateTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -183,12 +227,18 @@ class GenerateTest(unittest.TestCase):
     def snapshot(self, output: Path) -> dict[str, bytes]:
         return {path.name: path.read_bytes() for path in sorted(output.iterdir())}
 
-    def test_writes_one_schema_per_crd_version_and_the_crd_schema(self) -> None:
+    def test_writes_a_schema_for_each_crd_version_and_builtin_kind(self) -> None:
         output = self.root / "out"
-        self.assertEqual(generate.generate(output, self.definitions, [self.manifest]), 2)
+        self.assertEqual(generate.generate(output, self.definitions, [self.manifest]), 4)
         self.assertEqual(
             sorted(self.snapshot(output)),
-            [generate.STAMP_NAME, "customresourcedefinition_v1.json", "widget_v1.json"],
+            [
+                generate.STAMP_NAME,
+                "customresourcedefinition_v1.json",
+                "gadget-apps-v1.json",
+                "gizmo-v1.json",
+                "widget_v1.json",
+            ],
         )
         widget = json.loads((output / "widget_v1.json").read_text())
         self.assertEqual(widget["properties"]["spec"]["additionalProperties"], False)
