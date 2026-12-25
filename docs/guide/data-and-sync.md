@@ -238,6 +238,38 @@ Storage adapters implement `TransactionalStorageStore`. Baukit ships
 A custom adapter proves itself with the suites from `@baukit/data-contracts/vitest`, such as
 `describeTransactionalStorageContract` and `describeScopedPersistenceContract`.
 
+### Never delete a store because of its version
+
+A browser database whose version differs from the one your code declares is a normal state. An older tab is still
+open, an update is half done, or the service worker served the previous build. The database can hold changes that
+the server has never seen, and deleting it loses them. An open tab doesn't notice the delete either. Its next call
+creates an empty database and goes on.
+
+`openDexieStore` and Dexie already handle the difference:
+
+| State | What happens |
+|---|---|
+| The database is older than the code | Dexie runs the missing upgrade steps and keeps the rows. |
+| The database is newer than the code | Dexie opens it as it is. The old code sees the tables it knows. |
+| An older tab has the database open during an upgrade | Dexie closes the connection of that tab, so the upgrade can run. The next call of the tab opens the database again. |
+| Another connection doesn't close | Dexie logs a warning and the open waits until it does. |
+| The open fails | `openDexieStore` closes the database and rejects. The rows stay. |
+
+So do this instead:
+
+- To change the schema of your own Dexie database, add a `version(n + 1)` with an `upgrade` step that converts the
+  rows. Never edit a version that shipped. Keep the tables and fields that the previous build reads, because an
+  older tab may still write to them.
+- When the new code can't work with an older tab, ask the person to reload that tab.
+- When the open fails, show the error with a button to try again. Don't start with an empty store in silence.
+- When the local copy must be fetched again, run a [full resync](#apply-a-pull-page). It replaces the rows of the
+  server and keeps the unsent changes.
+
+Only `ScopedPersistenceLifecycle` deletes a store, after sign-out or erasure. For a signed-out account it counts the
+unsent changes first.
+
+### Edit a single document
+
 For a single server document edited in place, rather than a synced collection, use
 `createRevisionedWriteQueue` from `@baukit/data-contracts/revisioned-writes`. It sends one write at
 a time against an expected revision and keeps unknown outcomes apart from newer edits.

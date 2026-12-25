@@ -4,6 +4,8 @@
 //! feature adds HTTP routes, a PostgreSQL store, and durable erasure and export execution.
 #![deny(missing_docs)]
 
+#[cfg(feature = "activity")]
+pub mod activity;
 pub mod codes;
 pub mod consent;
 #[cfg(any(feature = "consent", feature = "server"))]

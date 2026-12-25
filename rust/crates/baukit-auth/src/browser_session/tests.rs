@@ -1259,6 +1259,9 @@ async fn exchange_records_one_login_per_issued_session() -> TestResult {
     Ok(())
 }
 
+#[path = "login_audit_tests.rs"]
+mod login_audit;
+
 #[path = "memory_store_tests.rs"]
 mod memory_store;
 use memory_store::MemoryStore;

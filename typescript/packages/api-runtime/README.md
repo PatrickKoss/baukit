@@ -258,7 +258,8 @@ at 14:05". Do not set the option for a call that a timer or a loop makes, or the
 wrapper or an `openapi-fetch` middleware builds a new `Request`, hand the option on in the `init`, because a new
 `Request` does not carry it.
 
-Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Retry-After` dates.
+Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Retry-After` dates. After the
+device clock was set back, the next call cuts each hold to its limit from the new time.
 
 Each runtime keeps its own cooldown. To share one between runtimes that call the same API, for
 example an app runtime and a separate erasure runtime with different auth handling, create one

@@ -17,6 +17,11 @@
 
 - **Breaking:** `ScopedTool::read_only` and `McpServices::with_initial_scopes`.
 
+### Fixed
+
+- The `503 rate_limit_unavailable` of `/mcp` has `Retry-After: 1`, like the other rate limits. The header was missing.
+- The `Retry-After` of a `429` from `/mcp` is rounded up to whole seconds. It was rounded down, so a client that waited exactly that long could be refused again.
+
 ## [0.52.0] - 2026-12-25
 
 ### Added
