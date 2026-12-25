@@ -1,6 +1,8 @@
 //! Tamper-evident, per-tenant hash-chained audit log on PostgreSQL. The README documents the
 //! canonical encoding, the database guards and retention.
 
+#[cfg(feature = "activity")]
+mod activity;
 mod canonical;
 mod chain;
 mod confidential;
@@ -26,6 +28,16 @@ mod retention;
 #[cfg(feature = "maintenance")]
 mod verify;
 
+#[cfg(all(feature = "activity", feature = "test-support"))]
+pub use activity::MemoryActivityLog;
+#[cfg(feature = "activity")]
+pub use activity::{
+    ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityEntry, ActivityError,
+    ActivityFilter, ActivityLog, FeedOwner, MAX_ACTIVITY_ACTIONS, MAX_ACTIVITY_PERIOD, NewActivity,
+    RecordedActor, activity_purges,
+};
+#[cfg(all(feature = "activity", feature = "postgres"))]
+pub use activity::{PostgresActivityLog, TransactionalActivityLog};
 pub use canonical::{
     EntryHeader, GENESIS, Hash, chain_hash, entry_bytes, payload_bytes, payload_digest,
 };
@@ -61,3 +73,9 @@ pub use verify::{
 
 /// The schema migration: tables, the append-only triggers and the subject pseudonyms.
 pub const POSTGRES_MIGRATION_SQL: &str = include_str!("../migrations/0001_baukit_audit.sql");
+
+/// Reference migration to copy after [`POSTGRES_MIGRATION_SQL`]: the feeds and entries of the
+/// `activity` feature.
+#[cfg(feature = "activity")]
+pub const POSTGRES_ACTIVITY_MIGRATION_SQL: &str =
+    include_str!("../migrations/0002_baukit_activity.sql");
