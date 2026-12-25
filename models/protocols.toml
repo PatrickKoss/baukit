@@ -60,3 +60,9 @@ name = "idempotency-receipts"
 table = "baukit_idempotency_receipts"
 model = "IdempotencyLifecycle"
 test = "rust/crates/baukit-http/tests/idempotency_store.rs#a_purge_leaves_the_receipt_that_a_retry_reads"
+
+[[protocol]]
+name = "client-grant-recheck"
+table = "client_grants"
+model = "GrantRevoke"
+test = "rust/crates/baukit-auth/tests/grant_revoke_trace.rs#grant_revoke_trace_matches_the_model"
