@@ -72,6 +72,9 @@ it('erases the server profile partition while authorizing deletion with the auth
   await waitFor(() => {
     expect(mockErasePartition).toHaveBeenCalledWith('server-profile-id');
   });
-  expect(createDeleteProfileClient).toHaveBeenCalledWith('subject');
+  expect(createDeleteProfileClient).toHaveBeenCalledWith({
+    subject: 'subject',
+    profileId: 'server-profile-id',
+  });
   expect(deleteProfile).toHaveBeenCalledWith(expect.objectContaining({ subject: 'subject' }));
 });

@@ -25,6 +25,7 @@ import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
+import { forgetErasureRequest } from './erasure-request';
 import { reportLocalDataFailure } from './local-data-failure';
 import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
 import { openAppPreferenceStore } from './record-store';
@@ -53,6 +54,7 @@ async function erasePartition({ subject, storeName }: OpenScopedPersistenceConte
   ]);
   const failure = results.find((result) => result.status === 'rejected');
   if (failure !== undefined) throw failure.reason;
+  await forgetErasureRequest(subject);
 }
 
 const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({
