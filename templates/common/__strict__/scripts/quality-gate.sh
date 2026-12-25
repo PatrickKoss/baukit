@@ -300,7 +300,7 @@ android-e2e mobile android-boot selected -
   echo "ts-duplicates lint-audit {{ "web-install" if context.web else "mobile-install" }} always -"
   echo "lint-audit lint-audit {{ "web-install,mobile-install" if context.web and context.mobile else ("web-install" if context.web else "mobile-install") }}${lint_audit_after:+,$lint_audit_after} always -"
 {% endif %}  if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
-    echo "full-stack-e2e stack - selected -"
+    echo "full-stack-e2e stack {{ "web-install" if context.web else "-" }} selected -"
   fi
 {% if context.backend %}  if [ -n "$(kani_crates)" ]; then
     echo "kani kani - always -"
@@ -333,6 +333,7 @@ step_scripts_tests() {
     scripts/gate_remote.test.py \
     scripts/gate_timing.test.py \
     scripts/gate_counts.test.py \
+    scripts/stack_ports.test.py \
     scripts/step_count.test.py \
     scripts/test-inventory.test.py
 {% if context.backend %}  set -- "$@" scripts/mutants.test.py \
@@ -499,7 +500,11 @@ step_full_stack_e2e() {
     echo "quality gate: full_stack_e2e requires scripts/full-stack-e2e.sh" >&2
     exit 2
   }
+  use_playwright_report full-stack-e2e
   counted sh scripts/full-stack-e2e.sh
+  if [ -f "$playwright_report" ] && [ ! -s "$counts_file" ]; then
+    count playwright "$playwright_report"
+  fi
 }
 {% if context.backend %}
 step_rust_fmt() {

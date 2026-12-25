@@ -158,7 +158,7 @@ Two environment variables let several gates run on one machine at the same time.
 
 `BAUKIT_GATE_LOCK_DIR` names a directory with one `<resource>.lock` file per host resource. A step that needs resources queues a ticket in `$BAUKIT_GATE_LOCK_DIR/queue` that names each one and whether it wants it exclusively, shared or as a creator. It then takes all its `flock` files in one non-blocking pass, `android` first, `docker-network` next and any other resource after those by name, and releases them when the step ends. It never holds one lock while it waits for another. It starts the pass only when no earlier live ticket conflicts with it, and two tickets conflict when they name one resource and do not both want it shared or both as creators. A later step therefore cannot overtake an earlier one, which bounds every wait by the holders ahead. A step that needs two locks cannot starve behind single-lock steps that keep arriving, and an exclusive, shared or creator step cannot starve behind a stream of steps from another mode, because `flock` alone grants in no particular order. Shared and creator holders take `<resource>.lock` shared, take `<resource>.shared.lock` or `<resource>.creator.lock` shared for their own mode, and then try the other mode's file exclusively and release it at once. That try fails while any holder of the other mode runs, so the two modes never overlap, and holders of one mode never refuse each other for longer than one poll. Exclusive holders take `<resource>.lock` exclusively. The kernel drops a dead gate's ticket and locks. Waiters poll every 50 ms.
 
-Chromium reports `ERR_NETWORK_CHANGED` when `docker network create` or `docker network rm` runs on the host. Starting and stopping containers does not trigger it. A browser inside a container, such as a Playwright `run-server` container that a host client drives, does not see these changes. The `docker-network` resource covers this. `android-e2e` takes it as a creator because `services.sh` starts the QA backend with `docker compose up`, and compose creates a project network, and the browsers it drives run inside the emulators, not on the host network. `android-boot`, `android-e2e` and `android-debug` take `android`, which covers boot, install and Maestro on every emulator of the host. Steps that run through `scripts/with-loopback-network.sh`, which wraps `playwright` and `webkit-repeats`, take no lock because the namespace isolates them from host network changes. A product step that drives a browser on the host network and does not use that wrapper declares `docker-network` under `[quality.shared_resources]`, so such steps run together and wait for creators and exclusive holders. A step that creates or removes Docker networks, such as compose with its own network or Testcontainers `with_network`, and drives no browser on the host network declares it under `[quality.creator_resources]`, so creators run together and wait for shared and exclusive holders. A step that does both declares it under `[quality.resources]`. A step named in more than one of the three tables for one resource takes it exclusively.
+Chromium reports `ERR_NETWORK_CHANGED` when `docker network create` or `docker network rm` runs on the host. Starting and stopping containers does not trigger it. A browser inside a container, such as a Playwright `run-server` container that a host client drives, does not see these changes. The `docker-network` resource covers this. `android-e2e` takes it as a creator because `services.sh` starts the QA backend with `docker compose up`, and compose creates a project network, and the browsers it drives run inside the emulators, not on the host network. `android-boot`, `android-e2e` and `android-debug` take `android`, which covers boot, install and Maestro on every emulator of the host. Steps that run through `scripts/with-loopback-network.sh`, which wraps `playwright` and `webkit-repeats`, take no lock because the namespace isolates them from host network changes. A product step that drives a browser on the host network and does not use that wrapper declares `docker-network` under `[quality.shared_resources]`, so such steps run together and wait for creators and exclusive holders. A step that creates or removes Docker networks, such as compose with its own network or Testcontainers `with_network`, and drives no browser on the host network declares it under `[quality.creator_resources]`, so creators run together and wait for shared and exclusive holders. A step that does both declares it under `[quality.resources]`. `full-stack-e2e` takes it exclusively by default, because a stack script usually does both. A step named in more than one of the three tables for one resource takes it exclusively.
 
 
 ```toml
@@ -343,6 +343,25 @@ webkit_config = "e2e/playwright.stack.config.ts"
 
 The path is relative to `web/`. The config must have the projects `webkit-desktop` and `mobile-safari`, match the specs in `quality.critical_paths`, and start the stack itself in `globalSetup` or `webServer`. The step then runs on the host network, because the loopback-only namespace hides the stack. If the config creates Docker networks, add `webkit-repeats` to `docker-network` in `[quality.resources]`.
 {% endif %}
+## Full-stack step
+
+`quality.full_stack_e2e = true` adds the `full-stack-e2e` step, which runs your `scripts/full-stack-e2e.sh`. {% if context.web %}It starts after `web-install`, so the script finds `web/node_modules`. {% endif %}The script starts the stack, runs the tests and removes the stack again, also after a failure.
+
+The step counts the tests of a Playwright run by itself. `PLAYWRIGHT_JSON_OUTPUT_FILE` names the report it reads, so start Playwright with the `json` reporter, for example `--reporter=line,json`. The file holds only the last run. A script with several Playwright runs, or with tests of another kind, appends its own line, and the step then leaves the report alone:
+
+```sh
+echo "checked $flow_count stack flows" >>"$BAUKIT_GATE_COUNTS"
+```
+
+Two stacks can run on one host, so fixed ports collide. Let Docker choose the port of a container with `ports: ["127.0.0.1::8080"]` in the compose file, and ask for it once the container runs. `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` choose the stack:
+
+```sh
+api_port=$(python3 scripts/stack_ports.py container api 8080)
+web_port=$(python3 scripts/stack_ports.py host)
+```
+
+`stack_ports.py host [COUNT]` prints free ports from 25000 to 27999 and is only for processes that run on the host. A free port on the host says nothing about a container. A rootless Docker daemon binds in a network namespace of its own, where outgoing connections already use ports from 11000 to 19999.
+
 ## Browser matrix
 
 Tag a Playwright test with its purpose:

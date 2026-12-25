@@ -120,6 +120,9 @@ class ResourceTests(unittest.TestCase):
             locks.resources_for({"android-e2e", "mobile"}, resources),
             [locks.Need("android"), creator("docker-network")],
         )
+        self.assertEqual(
+            locks.resources_for({"full-stack-e2e", "stack"}, resources), excl("docker-network")
+        )
         self.assertEqual(locks.resources_for({"playwright", "web"}, resources), [])
         self.assertEqual(locks.resources_for({"web-unit", "web"}, resources), [])
 

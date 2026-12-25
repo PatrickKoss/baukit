@@ -145,6 +145,8 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/gate_sched.test.py",
     "scripts/gate_timing.py",
     "scripts/gate_timing.test.py",
+    "scripts/stack_ports.py",
+    "scripts/stack_ports.test.py",
     "scripts/test-inventory.py",
     "scripts/test-inventory.test.py",
     "scripts/test-inventory.toml",

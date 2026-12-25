@@ -85,7 +85,10 @@ MODE_KEYS = {
     "creator_resources": Mode.CREATOR,
 }
 DEFAULT_RESOURCES = {
-    Mode.EXCLUSIVE: {"android": ("android-boot", "android-e2e", "android-debug")},
+    Mode.EXCLUSIVE: {
+        "android": ("android-boot", "android-e2e", "android-debug"),
+        "docker-network": ("full-stack-e2e",),
+    },
     Mode.CREATOR: {"docker-network": ("android-e2e",)},
 }
 GROUP_FILE = {Mode.SHARED: "shared", Mode.CREATOR: "creator"}

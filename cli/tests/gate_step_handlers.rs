@@ -119,6 +119,23 @@ fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() ->
 }
 
 #[test]
+fn the_full_stack_step_starts_after_the_packages_of_the_web_app() -> anyhow::Result<()> {
+    for (component, after) in [(Component::Web, "web-install"), (Component::Backend, "-")] {
+        let parent = tempfile::tempdir()?;
+        let root = generate_new(&strict_options(parent.path(), &[component], None))?;
+        let manifest = std::fs::read_to_string(root.join("baukit.toml"))?;
+        std::fs::write(
+            root.join("baukit.toml"),
+            manifest.replace("full_stack_e2e = false", "full_stack_e2e = true"),
+        )?;
+        let listing = String::from_utf8(gate(&root, &["--list-steps"])?.stdout)?;
+        let row = format!("full-stack-e2e stack {after} selected -");
+        assert!(listing.lines().any(|line| line == row), "{listing}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_products_own_mobile_install_runs_under_the_native_build_lock() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = generate_new(&strict_options(parent.path(), &[Component::Mobile], None))?;
