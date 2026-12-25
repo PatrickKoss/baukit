@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `putMany`, `deleteMany` and `list({ prefix })` on the record store. A batch uses one statement for many records.
+
 ### Changed
 
 - **Breaking:** The table `baukit_refused_rows` holds refused rows, and `attempt` undoes one row through a savepoint. New: `SqliteRefusedRowStore`, `sqliteRowTransaction` and `sqliteRowRefusal`.

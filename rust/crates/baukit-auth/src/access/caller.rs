@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use baukit_audit::Via;
 
 use super::Permission;
-use crate::Principal;
+use crate::{Principal, client_grant::ClientGrant};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Rights {
@@ -42,6 +42,10 @@ impl Caller {
     /// A session keeps every right of the user. An API token has its stored permissions. Any other
     /// principal is an agent with the OAuth scopes of its token, so one without scopes may do
     /// nothing.
+    ///
+    /// It reads no stored grant. Use
+    /// [`ClientGrantService::caller`](crate::client_grant::ClientGrantService::caller) where OAuth
+    /// clients connect, so that the user can limit and revoke each of them.
     #[must_use]
     pub fn from_principal(principal: &Principal) -> Self {
         if let Some(token) = principal.api_token() {
@@ -56,6 +60,15 @@ impl Caller {
             };
         }
         Self::agent(None, principal.scopes())
+    }
+
+    pub(crate) fn from_client_grant(principal: &Principal, grant: &ClientGrant) -> Self {
+        Self {
+            via: Some(Via::OauthClient(grant.id)),
+            user: Rights::All,
+            grant: Rights::Only(grant.permissions.clone()),
+            token: Rights::Only(principal.scopes().clone()),
+        }
     }
 
     fn agent(via: Option<Via>, permissions: &BTreeSet<String>) -> Self {
@@ -95,7 +108,9 @@ impl Caller {
 
     /// Returns the credential for an audit or activity entry.
     ///
-    /// An OAuth client and an unrecognized caller return `None`, because no stored grant names them.
+    /// An OAuth client has one when
+    /// [`ClientGrantService::caller`](crate::client_grant::ClientGrantService::caller) read its grant.
+    /// Without a stored grant this returns `None`.
     #[must_use]
     pub const fn via(&self) -> Option<Via> {
         self.via
@@ -162,15 +177,33 @@ mod tests {
         }
     }
 
+    fn client_grant(permissions: BTreeSet<String>) -> ClientGrant {
+        ClientGrant {
+            id: Uuid::from_u128(9),
+            owner_id: Uuid::from_u128(8),
+            issuer: "https://id.example".to_owned(),
+            client_id: "assistant".to_owned(),
+            label: None,
+            permissions,
+            created_at: Timestamp::UNIX_EPOCH,
+            expires_at: Timestamp::MAX,
+            last_used_at: None,
+            revoked_at: None,
+        }
+    }
+
     proptest! {
         /// P-53: a caller may do exactly what the user, the grant and the token all allow, so never
-        /// more than any of the three, and a principal that no verifier marked as a session gets
-        /// the rights of an agent.
+        /// more than any of the three. An OAuth client with a stored grant is no session, and a
+        /// principal that no verifier marked as one gets the rights of an agent.
         /// Guards: baukit_auth::access::caller::permitted
         /// Guards: baukit_auth::access::caller::Caller::from_principal
+        /// Guards: baukit_auth::access::caller::Caller::from_client_grant
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `user.hold(permission) && grant` -> `user.hold(permission) || grant`
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `&& token.hold(permission)` -> `|| token.hold(permission)`
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `if principal.is_session()` -> `if !principal.is_session()`
+        /// Mutant: crates/baukit-auth/src/access/caller.rs: `Rights::Only(grant.permissions.clone())` -> `Rights::All`
+        /// Mutant: crates/baukit-auth/src/access/caller.rs: `Rights::Only(principal.scopes().clone())` -> `Rights::All`
         #[test]
         fn a_caller_has_the_intersection_and_an_unknown_one_is_an_agent(
             user in rights(),
@@ -190,6 +223,14 @@ mod tests {
             let expected: BTreeSet<_> = both.intersection(&token).cloned().collect();
             prop_assert_eq!(&result, &expected);
             prop_assert!([&user, &grant, &token].iter().all(|wider| result.is_subset(wider)));
+
+            let client = Caller::from_client_grant(
+                &Principal::new("alice").with_scopes(token),
+                &client_grant(grant),
+            );
+            prop_assert!(!client.is_session());
+            prop_assert_eq!(client.via(), Some(Via::OauthClient(Uuid::from_u128(9))));
+            prop_assert_eq!(allowed(&client.with_user_permissions(user.clone())), result);
 
             let unknown = Principal::new("alice").with_scopes(scopes.clone());
             let agent = Caller::from_principal(&unknown);

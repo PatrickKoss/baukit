@@ -73,10 +73,18 @@ crates and packages your product uses.
      the database opens. Own Expo connection: call `SqliteRefusedRowStore.initialize()`.
    - Clear the refused rows in the transaction that resets the cursor. At the start of a sync run call
      `hasExpiredRefusedRows` and start a full resync when it is true.
-   - After a run call `setRefusedRows(await countRefusedRows(store))` and show the text from
-     `@baukit/sync-client/messages`.
+   - `applyRow` can get the same row more than once. It must change nothing outside the context it gets.
+   - After a run call `setRefusedRows(await countRefusedRows(store))` and show the texts that `refusedRowTexts` from
+     `@baukit/sync-client/messages` returns.
    - Implement `refusedRows` in your conformance adapter.
    - The sync no longer needs `foreignKeys: false`. Declare no deferred foreign keys between synced tables.
+   - Own `RecordStore` adapters: implement `putMany`, `deleteMany` and `list({ prefix })`, and accept pages of up to
+     1,000 records. `encodeRecordCursor` and `decodeRecordCursor` handle the cursor. `describeRecordStoreContract` and
+     `describeTransactionalStorageContract` check all of it.
+   - Optional: an app whose rows fit in memory can swap them in one transaction after `resync_required`, so the list is
+     not empty meanwhile. See [first load and full
+     resync](../../typescript/packages/data-contracts/README.md#first-load-and-full-resync). Set `fullResync.swap` in the
+     conformance adapter to check it.
 9. Web products: remove a `BAUKIT_PLAYWRIGHT_CPUS` that you set only because WebKit was slow. The script now gives two
    CPUs per worker.
 10. Products whose gate sends steps to other hosts: follow "Temporary files on disk" in
@@ -97,6 +105,25 @@ crates and packages your product uses.
     - Export `backend/mcp-tools.json` again and review the changed hints.
 12. Products with an `AccessTable`: add a test with `baukit_test::assert_access_table(&router, &table, &document)`. Pass
     the router without its rate limiter, and use a test database.
+13. Products that let OAuth clients connect, such as AI assistants, can store what each client may do, so that a user
+    sees, changes and revokes it. The section [connected OAuth
+    clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the code.
+    - Copy `0007_baukit_auth_client_grants.sql` into your migrations and add the foreign key to your owner table with
+      `ON DELETE CASCADE`. The header of the file has the SQL.
+    - Name the claim that holds the client ID in `PrincipalClaimMapping`. A token without an issuer or a client ID is
+      refused.
+    - Pass the `read` permissions that a new client gets. Leave health, finance and journal data out.
+    - Allow the routes that list, change, revoke and reconnect only for a session, and test that a second user is denied.
+    - Add the grants to the data export and to the data inventory. Never delete a grant that has no `replaced_at`.
+14. Products that want an activity feed for the owner of an account can enable the feature `activity` of
+    `baukit-audit`. [The activity feed](../../rust/crates/baukit-audit/README.md#the-activity-feed) has the code.
+    - Copy `0002_baukit_activity.sql` under your next free number. The default rights of `0031_app_role_grants.sql` cover
+      the new tables when the same owner login runs the migration. If you grant rights by table, take them from the README.
+    - Write an enum of your actions that implements `ActivityAction`. Return `true` from `merges_repeats` only for edits.
+    - Call `record_in` in the transaction of the change, after the change and behind the erasure fence. Record a batch as
+      one entry with a count.
+    - Call `forget_in` in the account erasure, and add `activity_purges(PostgresActivityLog::new(pool))` to the
+      maintenance run.
 
 ## Upgrading 0.51.4 to 0.52.0
 

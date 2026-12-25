@@ -2,10 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- The conformance suite has three cases for a full resync that swaps all rows in one transaction, with unsent changes, a failure before the commit and refused rows. They run when `fullResync` has the new optional `swap`.
+
 ### Changed
 
-- **Breaking:** `SyncStatusSnapshot.refusedRows` counts refused rows apart from a failed sync, `SyncStatusSink` has `setRefusedRows`, and the conformance adapter needs `refusedRows`.
-- `@baukit/sync-client/messages` has the text to show in English, German and Spanish. It needs `@baukit/localization-core`.
+- **Breaking:** `SyncStatusSnapshot.refusedRows` counts refused rows apart from a failed sync, with `needsUpdate` and `waiting` for the two groups, `SyncStatusSink` has `setRefusedRows`, and the conformance adapter needs `refusedRows`.
+- `@baukit/sync-client/messages` has a text for rows that need a newer app and one for rows that wait for other data, in English, German and Spanish. `refusedRowTexts` picks the one to show. The entry needs `@baukit/localization-core`.
 
 ### Fixed
 

@@ -373,6 +373,80 @@ A token with an `act` claim comes from somebody who acts for the user, for examp
 is never a session. The list of first-party clients is empty by default, so name your web app, your
 mobile app and the client of the browser session. Never name a client that an AI assistant uses.
 
+## Connected OAuth clients
+
+An OAuth token says what a client asked for, and a user cannot take that back before the token
+expires. `baukit_auth::client_grant` stores one grant for each client of an account, for example an
+AI assistant. `ClientGrantService::caller` reads the row on every request and keeps no copy in memory,
+so a revoke refuses the next request.
+
+```rust
+use std::sync::Arc;
+
+use baukit_auth::{
+    Principal,
+    access::Permission,
+    client_grant::{ClientGrantError, ClientGrantService, ClientGrantStore},
+};
+use uuid::Uuid;
+
+const DEFAULTS: &[Permission] = &[Permission::new("notes:read")];
+
+# async fn example(
+#     store: Arc<impl ClientGrantStore>,
+#     owner_id: Uuid,
+#     principal: &Principal,
+# ) -> Result<(), Box<dyn std::error::Error>> {
+let grants = ClientGrantService::new(store, DEFAULTS)?;
+
+match grants.caller(owner_id, principal).await {
+    Ok(caller) => assert!(!caller.may(Permission::new("notes:write"))),
+    Err(ClientGrantError::Revoked | ClientGrantError::Expired) => {}
+    Err(error) => return Err(error.into()),
+}
+# Ok(())
+# }
+```
+
+- The first request of a client stores a grant for 90 days. It has the default permissions of the
+  product that the token also carries. A default must be a `read` permission, or
+  `ClientGrantService::new` fails. Leave health, finance and journal data out of the defaults.
+- A client may do what the user may do, the grant allows and the token carries, all three. A wider
+  token does not widen the grant.
+- `change` sets the label, the permissions and an expiry of at most 365 days. `revoke` ends the grant.
+  Call these and `reconnect` only for the user's own session.
+- A revoked or expired grant keeps the client out, also when it signs in again. `reconnect` gives it a
+  new grant with a new id and the default permissions. The old id never works again.
+- A token without an issuer or a client id is refused. Name the claim that holds the client with
+  `PrincipalClaimMapping`.
+- When the store fails, `caller` returns `ClientGrantError::Storage`. Refuse the request.
+
+A session and an API token pass through without a stored grant.
+
+`PostgresClientGrantStore` needs the `sqlx-postgres` feature and the table `client_grants`. Copy
+`POSTGRES_CLIENT_GRANTS_MIGRATION_SQL` (`migrations/0007_baukit_auth_client_grants.sql`) into the
+product's own migrations and add the owner key:
+
+```sql
+ALTER TABLE client_grants
+    ADD CONSTRAINT client_grants_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
+```
+
+`erase_owner_client_grants` deletes the grants of one account when the owner row stays. Never purge a
+revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
+the default permissions again.
+
+A write that must not commit after a revoke checks the grant again in its own transaction and holds
+the row. A request that only records its last use does not wait for that lock:
+
+```sql
+SELECT 1 FROM client_grants
+WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL AND revoked_at IS NULL AND expires_at > $3
+FOR SHARE;
+```
+
 ## Personal access tokens
 
 Interactive OIDC login does not work for a CLI, a cron job, or an MCP server calling the same API.
@@ -675,8 +749,8 @@ credential now stop at the authentication middleware, before an inner anonymous 
 The crate verifies credentials and checks the [permissions](#permissions) of a caller against the
 table of the product. Roles and ownership checks belong to the product, which is the only place that
 knows what its resources are. The only storage it ships is the
-optional PostgreSQL token store, and it runs no migrations. `baukit-test` ships an
-`InMemoryApiTokenStore` and a `MockOidcServer` so services can test the whole path without a live
+optional PostgreSQL stores for tokens, client grants and browser sessions, and it runs no migrations.
+`baukit-test` ships an `InMemoryApiTokenStore`, an `InMemoryClientGrantStore` and a `MockOidcServer` so services can test the whole path without a live
 provider.
 
 ## Browser sessions

@@ -477,6 +477,19 @@ table without the right it needs. It names each handler that sits outside the la
 [permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
 the table, the layer order and the rules for each provider.
 
+## Let users limit and revoke AI assistants
+
+`ClientGrantService` keeps one grant for each OAuth client that an account connected. A new client
+gets the read permissions that the product names as defaults, for 90 days. The user can change,
+revoke and reconnect it, and the service reads the row on every request.
+
+No template generates the table or the routes. Copy
+`rust/crates/baukit-auth/migrations/0007_baukit_auth_client_grants.sql`, add the foreign key to the
+owner table, and allow the routes that list and change grants for sessions only. Every such route
+needs a test that a second principal is denied. The
+[README section](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the rules and
+the SQL.
+
 ## Accept personal access tokens
 
 A cron job or a script cannot run an interactive login. `ApiTokenService` issues personal access

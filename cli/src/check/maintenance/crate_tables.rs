@@ -20,7 +20,7 @@ pub(super) struct CrateTable {
     pub(super) calls: &'static [PurgeCall],
 }
 
-pub(super) const CRATE_TABLES: [CrateTable; 12] = [
+pub(super) const CRATE_TABLES: [CrateTable; 13] = [
     CrateTable {
         table: "baukit_auth_browser_sessions",
         columns: &[
@@ -187,6 +187,28 @@ pub(super) const CRATE_TABLES: [CrateTable; 12] = [
         calls: &[
             PurgeCall::Function("baukit_data_subject", "purges"),
             PurgeCall::Method("baukit_data_subject", "purge_expired"),
+        ],
+    },
+    CrateTable {
+        table: "baukit_activity_entries",
+        columns: &[
+            "feed",
+            "id",
+            "occurred_at",
+            "action",
+            "outcome",
+            "actor_kind",
+            "actor_feed",
+            "via",
+            "via_id",
+            "target_kind",
+            "target_id",
+            "item_count",
+        ],
+        purge: "baukit_audit::activity_purges",
+        calls: &[
+            PurgeCall::Function("baukit_audit", "activity_purges"),
+            PurgeCall::Method("ActivityLog", "delete_expired"),
         ],
     },
     CrateTable {

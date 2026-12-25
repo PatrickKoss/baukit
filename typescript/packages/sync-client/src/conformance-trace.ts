@@ -70,6 +70,7 @@ class ScenarioTrace<TClient> {
   private readonly rows = new Set<string>();
   private readonly edits = new Map<string, TracedEdit>();
   private readonly names: ReadonlyMap<TClient, string>;
+  private ended = false;
 
   public constructor(
     private readonly sink: SyncConformanceTraceSink,
@@ -84,6 +85,11 @@ class ScenarioTrace<TClient> {
 
   public finish(): void {
     this.sink.finish();
+  }
+
+  /** Leaves out all later lines. */
+  public end(): void {
+    this.ended = true;
   }
 
   public async edited(client: TClient, change: SyncConformanceChange): Promise<void> {
@@ -179,6 +185,7 @@ class ScenarioTrace<TClient> {
   }
 
   private line({ client, row }: TracedEdit, event: string, args: Fields, state: Fields = {}): void {
+    if (this.ended) return;
     this.sink.emit({
       model: MODEL,
       node: client,
@@ -216,14 +223,23 @@ class ScenarioTraces<TClient, TServer> {
     event: 'ApplyPage' | 'Reset',
     run: () => Promise<void> | void,
   ): Promise<void> {
-    const trace = this.of(client);
+    await this.committed(client, run);
+    await this.of(client).everyRow(client, event);
+  }
+
+  /** The model has no step for a swap, so the trace of the scenario ends at a swap that commits. */
+  public async swap(client: TClient, run: () => Promise<void> | void): Promise<void> {
+    await this.committed(client, run);
+    this.of(client).end();
+  }
+
+  private async committed(client: TClient, run: () => Promise<void> | void): Promise<void> {
     try {
       await run();
     } catch (error) {
-      await trace.everyRow(client, 'Rollback');
+      await this.of(client).everyRow(client, 'Rollback');
       throw error;
     }
-    await trace.everyRow(client, event);
   }
 
   public close(scenario: SyncConformanceScenario<TClient, TServer>): void {
@@ -283,10 +299,11 @@ function traceServer<TClient, TServer, TPushRequest, TPushResponse, TPullRespons
   };
 }
 
-function traceResync<TClient, TServer, TCursor>(
-  resync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+function traceResync<TClient, TServer, TCursor, TRemoteChange>(
+  resync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor, TRemoteChange>,
   traces: ScenarioTraces<TClient, TServer>,
-): SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor> {
+): SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor, TRemoteChange> {
+  const swap = resync.swap?.bind(resync);
   return {
     zeroCursor: resync.zeroCursor,
     decodeStaleCursor: (error) => resync.decodeStaleCursor(error),
@@ -296,6 +313,12 @@ function traceResync<TClient, TServer, TCursor>(
     rejectNextZeroCursor: (target, horizon) => resync.rejectNextZeroCursor(target, horizon),
     reset: (client, stale, options) =>
       traces.transaction(client, 'Reset', () => resync.reset(client, stale, options)),
+    ...(swap === undefined
+      ? {}
+      : {
+          swap: (client, changes, cursor, options) =>
+            traces.swap(client, () => swap(client, changes, cursor, options)),
+        }),
     purgeTombstones: async (target, rows) => {
       const horizon = await resync.purgeTombstones(target, rows);
       traces.of(target).purged(rows);

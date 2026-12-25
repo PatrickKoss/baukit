@@ -7,6 +7,7 @@ import { differentialCases } from './differential-cases';
 import { identityCases } from './identity-cases';
 import { keyValueCases } from './key-value-cases';
 import { queueCases } from './queue-cases';
+import { recordBatchCases } from './record-batch-cases';
 import { recordCases } from './record-cases';
 import { refusedRowCases } from './refused-row-cases';
 import { storageCases } from './storage-cases';
@@ -21,6 +22,7 @@ const DATABASE_NAME = 'baukit-contract.db';
 const cases: readonly Case[] = [
   ...keyValueCases,
   ...recordCases,
+  ...recordBatchCases,
   ...transactionCases,
   ...queueCases,
   ...connectionCases,
