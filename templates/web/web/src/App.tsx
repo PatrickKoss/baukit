@@ -1,5 +1,5 @@
 {% raw %}import type { ReactElement } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
 import { NavigationShell } from './navigation-shell';
@@ -24,7 +24,9 @@ export function App(): ReactElement {
   const searchParams = new URLSearchParams(search);
   const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
   const { queryFn, press } = usePressedLoad(listItems);
-  const items = useQuery({ queryKey: ['items'], queryFn, enabled: !settingsOpen });
+  const items = useQuery(
+    queryOptions({ queryKey: ['items'], queryFn, enabled: !settingsOpen }),
+  );
   useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
   const copy = useCatalog();

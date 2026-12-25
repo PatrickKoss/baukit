@@ -270,7 +270,9 @@ it('asks past the network hold for a press, not when the app comes back', async 
   await act(() => {
     result.current.refresh?.();
   });
-  await settle();
+  await act(async () => {
+    await (await loadAccountConsent()).follow({ status: 'account', id: ALICE });
+  });
   expect(result.current).toMatchObject({ consent: 'granted', notice: undefined });
 });
 

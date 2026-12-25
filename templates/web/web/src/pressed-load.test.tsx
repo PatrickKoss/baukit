@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { PropsWithChildren } from 'react';
 import { ApiUnavailableError, type ApiRequestInit } from '@baukit/api-runtime';
-import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClientProvider, queryOptions, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
 
@@ -25,7 +25,7 @@ it('sends a request for a press while the API is held, and for nothing else', as
   const { result } = renderHook(
     () => {
       const { queryFn, press } = usePressedLoad(loadWhileHeld);
-      return { items: useQuery({ queryKey: ['items'], queryFn }), press };
+      return { items: useQuery(queryOptions({ queryKey: ['items'], queryFn })), press };
     },
     { wrapper },
   );
@@ -40,6 +40,8 @@ it('sends a request for a press while the API is held, and for nothing else', as
   });
   await act(() => client.invalidateQueries());
 
-  expect(result.current.items.isError).toBe(true);
+  await waitFor(() => {
+    expect(result.current.items.isError).toBe(true);
+  });
   expect(sent).toHaveLength(1);
 });

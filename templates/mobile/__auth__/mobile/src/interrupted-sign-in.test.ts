@@ -29,11 +29,24 @@ jest.mock('expo-auth-session', () => ({
     }
   },
 }));
+jest.mock('@baukit/auth-native/expo', () => {
+  const actual = jest.requireActual<typeof import('@baukit/auth-native/expo')>(
+    '@baukit/auth-native/expo',
+  );
+  return {
+    ...actual,
+    createExpoOidcClient: (...[config, options]: Parameters<typeof actual.createExpoOidcClient>) =>
+      actual.createExpoOidcClient(config, {
+        ...options,
+        fetch: (url, init) => Promise.resolve(mockAnswer(url, init)),
+      }),
+  };
+});
 
 const CALLBACK = `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}`;
 const tokenRequests: string[] = [];
 
-function answer(url: string, init?: RequestInit): Response {
+function mockAnswer(url: string, init?: RequestInit): Response {
   if (url.includes('/.well-known/')) {
     const issuer = url.replace('/.well-known/openid-configuration', '');
     return Response.json({
@@ -44,17 +57,16 @@ function answer(url: string, init?: RequestInit): Response {
     });
   }
   if (url.endsWith('/userinfo')) return Response.json({ sub: 'ada' });
-  tokenRequests.push(String(init?.body));
+  tokenRequests.push(init?.body instanceof URLSearchParams ? init.body.toString() : '');
   return Response.json({ access_token: 'token-of-ada', expires_in: 300 });
 }
 
 /** Starts the app with only the secure store left of an earlier process. */
 function startProcess(): SignInClient {
-  const native = jest.requireActual<typeof import('react-native')>('react-native');
-  jest.replaceProperty(native.Platform, 'OS', 'android');
   let client: SignInClient | undefined;
   jest.isolateModules(() => {
-    jest.doMock('react-native', () => native);
+    const { Platform } = jest.requireActual<typeof import('react-native')>('react-native');
+    jest.replaceProperty(Platform, 'OS', 'android');
     client = jest.requireActual<typeof import('./auth')>('./auth').authClient;
   });
   if (client === undefined) throw new Error('The app has no sign-in client.');
@@ -70,9 +82,6 @@ beforeEach(() => {
   mockStored.clear();
   mockLink = null;
   tokenRequests.length = 0;
-  jest
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation((input, init) => Promise.resolve(answer(input as string, init)));
 });
 
 afterEach(() => {

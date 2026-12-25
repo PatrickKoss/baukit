@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
 import { AccessibleDialogExample } from './accessible-dialog';
@@ -108,11 +108,13 @@ function ConsentText({
 
 function useItems(subject: string | undefined, shown: boolean) {
   const { queryFn, press } = usePressedLoad(listItems);
-  const items = useQuery({
-    queryKey: ['items', subject],
-    queryFn,
-    enabled: shown && subject !== undefined,
-  });
+  const items = useQuery(
+    queryOptions({
+      queryKey: ['items', subject],
+      queryFn,
+      enabled: shown && subject !== undefined,
+    }),
+  );
   return { items, retryItems: () => press(items.refetch) };
 }
 
