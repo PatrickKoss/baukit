@@ -2,9 +2,9 @@
 
 `BAUKIT_GATE_LOCK_DIR` holds one `<resource>.lock` file per host resource. A step locks it
 exclusively, shared with other shared holders, or as a creator with other creators.
-`BAUKIT_GATE_CORE_POOL` holds `slot-<n>.lock` files, one per core. Both rely on flock, so
-the kernel frees them when a gate dies. File descriptors stay non-inheritable, so no child
-of a step keeps a lock alive.
+`BAUKIT_GATE_CORE_POOL` holds `slot-<n>.lock` files, one per core of the gate with the most cores.
+Both rely on flock, so the kernel frees them when a gate dies. File descriptors stay
+non-inheritable, so no child of a step keeps a lock alive.
 
 Counted resources admit `capacity` holders machine-wide: `BAUKIT_HEAVY_SLOT_DIR` holds
 `<resource>.slot-<n>.lock` files, and a heavy step leases one slot of each counted resource it
@@ -59,6 +59,7 @@ EMULATOR_HOST_WAIT_ENV = "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS"
 EMULATOR_HOST_WAIT_SECONDS = 7200.0
 EMULATOR_WAIT_NOTICE_SECONDS = 300.0
 QA_STATE_DIR_ENV = "BAUKIT_QA_STATE_DIR"
+CORE_SLOT = re.compile(r"slot-(\d+)\.lock")
 SLOT_NAME = re.compile(r"(.+)\.slot-\d+\.lock")
 DEFAULT_CAPACITY = {"docker-heavy": 2, "emulator-browser": 2}
 DEFAULT_COUNTED = {
@@ -326,7 +327,12 @@ def describe_waits(waits: list) -> str:
 
 
 class CorePool:
-    """Slot files that concurrent gates take with non-blocking flock."""
+    """Slot files that concurrent gates take with non-blocking flock.
+
+    The pool has as many slots as the gate with the most cores brought. A gate holds at most `size`
+    of them, whichever are free. It takes the highest first, because a gate from before 0.53.0 only
+    uses the lowest ones, up to its own size.
+    """
 
     def __init__(self, directory: Path, size: int):
         self.directory = directory
@@ -334,6 +340,8 @@ class CorePool:
         self.held: list[int] = []
         self.guard = threading.Lock()
         self.registration = self.register()
+        for number in range(size):
+            os.close(open_locked(self.slot(number)))
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str], size: int) -> CorePool | None:
@@ -370,9 +378,20 @@ class CorePool:
     def slot(self, number: int) -> Path:
         return self.directory / f"slot-{number}.lock"
 
+    def slots(self) -> list[int]:
+        """Return the numbers of every slot in the pool, the highest first."""
+        matches = (CORE_SLOT.fullmatch(path.name) for path in self.directory.iterdir())
+        return sorted((int(match.group(1)) for match in matches if match), reverse=True)
+
+    def fair_share(self) -> int:
+        """Return the cores this gate gets when all live gates split the pool."""
+        return min(self.size, max(1, len(self.slots()) // self.live_gates()))
+
     def try_take(self, want: int) -> list[int]:
+        """Take up to `want` free slots, and no more than this gate may still hold."""
+        want = min(want, self.size - len(self.held))
         taken: list[int] = []
-        for number in range(self.size):
+        for number in self.slots():
             if len(taken) == want:
                 break
             descriptor = open_locked(self.slot(number))
@@ -386,12 +405,12 @@ class CorePool:
 
     def acquire(self, want: int, minimum: int) -> int:
         while True:
-            taken = self.try_take(want)
-            if len(taken) >= minimum:
-                with self.guard:
+            with self.guard:
+                taken = self.try_take(want)
+                if len(taken) >= minimum:
                     self.held.extend(taken)
-                return len(taken)
-            self.close(taken)
+                    return len(taken)
+                self.close(taken)
             time.sleep(POOL_POLL_SECONDS)
 
     def release(self, cores: int) -> None:
@@ -400,8 +419,9 @@ class CorePool:
         self.close(released)
 
     def available(self) -> int:
-        probe = self.try_take(self.size)
-        self.close(probe)
+        with self.guard:
+            probe = self.try_take(self.size)
+            self.close(probe)
         return len(probe)
 
     @staticmethod

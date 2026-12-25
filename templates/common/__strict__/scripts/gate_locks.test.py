@@ -556,6 +556,45 @@ class CorePoolTests(unittest.TestCase):
             pool.release(1)
             self.assertEqual(pool.available(), 3)
 
+    def test_a_gate_with_fewer_cores_takes_any_free_slots(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as held:
+            large = locks.CorePool(Path(directory), 8)
+            for number in range(4):
+                slot = held.enter_context(large.slot(number).open("w"))
+                fcntl.flock(slot, fcntl.LOCK_EX)
+            small = locks.CorePool(Path(directory), 4)
+            self.assertEqual(small.available(), 4)
+            self.assertEqual(small.acquire(4, 4), 4)
+            self.assertEqual(large.available(), 0)
+
+    def test_a_gate_never_holds_more_than_its_own_cores(self):
+        with tempfile.TemporaryDirectory() as directory:
+            large = locks.CorePool(Path(directory), 8)
+            small = locks.CorePool(Path(directory), 3)
+            self.assertEqual(small.acquire(2, 1), 2)
+            self.assertEqual(small.available(), 1)
+            self.assertEqual(small.acquire(8, 1), 1)
+            self.assertEqual(small.available(), 0)
+            self.assertEqual(large.available(), 5)
+
+    def test_a_gate_leaves_the_lowest_slots_to_gates_that_use_only_those(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as opened:
+            locks.CorePool(Path(directory), 8)
+            pool = locks.CorePool(Path(directory), 4)
+            self.assertEqual(pool.acquire(4, 4), 4)
+            for number in range(4):
+                slot = opened.enter_context(pool.slot(number).open("w"))
+                fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_a_gate_with_fewer_cores_gets_its_share_of_the_whole_pool(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pools = [locks.CorePool(Path(directory), size) for size in (12, 4)]
+            large, small = (
+                gate.CoreBudget(pool.size, None, 1024, gate.EmulatorReserve(1), pool)
+                for pool in pools
+            )
+            self.assertEqual((large.share(1), small.share(1)), (6, 4))
+
     def test_a_step_waits_for_its_minimum(self):
         with tempfile.TemporaryDirectory() as directory:
             pool = locks.CorePool(Path(directory), 4)
