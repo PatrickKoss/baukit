@@ -2,7 +2,7 @@
 
 use std::{fmt, time::Duration};
 
-use sqlx::{AssertSqlSafe, PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, QueryBuilder};
 
 const REPAIR_LOCK: i64 = i64::from_be_bytes(*b"baukitix");
 const REPAIR_LOCK_POLL: Duration = Duration::from_millis(250);
@@ -109,6 +109,8 @@ impl From<sqlx::Error> for IndexRepairError {
 }
 
 struct InvalidIndex {
+    /// Quoted by PostgreSQL with `format('%I.%I', ...)`, because a utility statement takes no bound values:
+    /// <https://www.postgresql.org/docs/current/functions-string.html#FUNCTIONS-STRING-FORMAT>.
     name: String,
     leftover: bool,
     building: bool,
@@ -120,13 +122,14 @@ impl InvalidIndex {
     }
 
     async fn repair(&self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-        let name = &self.name;
-        let statement = if self.leftover {
-            format!("DROP INDEX CONCURRENTLY IF EXISTS {name}")
+        let command = if self.leftover {
+            "DROP INDEX CONCURRENTLY IF EXISTS "
         } else {
-            format!("REINDEX INDEX CONCURRENTLY {name}")
+            "REINDEX INDEX CONCURRENTLY "
         };
-        sqlx::raw_sql(AssertSqlSafe(statement))
+        QueryBuilder::new(command)
+            .push(&self.name)
+            .build()
             .execute(connection)
             .await
             .map(drop)
