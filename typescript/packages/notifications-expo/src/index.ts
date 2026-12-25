@@ -1,6 +1,5 @@
 import {
   createOwnedNotificationScheduler,
-  decodeOwnedNotificationMarker,
   encodeOwnedNotificationMarker,
   NotificationPlanError,
   OWNED_NOTIFICATION_DATA_KEY,
@@ -9,11 +8,18 @@ import {
   type OwnedNotificationScheduler,
   type OwnedNotificationScheduleRequest,
   type OwnedNotificationSchedulerOptions,
-  type PendingNotification,
 } from '@baukit/notifications-core';
 import type * as ExpoNotifications from 'expo-notifications';
 import type { NotificationContentInput, SchedulableTriggerInputTypes } from 'expo-notifications';
 
+import { pendingNotification, type ExpoScheduledNotification } from './scheduled-notification.js';
+
+export type { ExpoScheduledNotification } from './scheduled-notification.js';
+export {
+  removeExpoNotifications,
+  type ExpoNotificationRemovalApi,
+  type ExpoNotificationSelection,
+} from './removal.js';
 export {
   NOTIFICATION_ROUTE_DATA_KEY,
   openNotificationTaps,
@@ -29,12 +35,6 @@ export interface ExpoNotificationPermission {
   readonly granted: boolean;
   readonly status: string;
   readonly ios?: { readonly status: number };
-}
-
-/** The parts of Expo's scheduled request that identify it. Native code sends `null` data. */
-export interface ExpoScheduledNotification {
-  readonly identifier: string;
-  readonly content: { readonly data?: Readonly<Record<string, unknown>> | null };
 }
 
 export interface ExpoDateNotification<DateType extends string> {
@@ -102,13 +102,6 @@ export function createExpoOwnedNotificationScheduler<DateType extends string>(
       }
       return scheduler.replaceOwned(owner, desired, replaceOptions);
     },
-  };
-}
-
-function pendingNotification(request: ExpoScheduledNotification): PendingNotification {
-  return {
-    identifier: request.identifier,
-    marker: decodeOwnedNotificationMarker(request.content.data?.[OWNED_NOTIFICATION_DATA_KEY]),
   };
 }
 

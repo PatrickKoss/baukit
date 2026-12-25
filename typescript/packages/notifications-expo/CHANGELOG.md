@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- Add `removeExpoNotifications`. It cancels planned notifications and dismisses shown ones, selected
+  by namespace or by a function of the app.
+
 ## 0.52.0
 
 ### Minor Changes
