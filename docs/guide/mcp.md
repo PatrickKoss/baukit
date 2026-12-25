@@ -312,7 +312,7 @@ let mcp = baukit_mcp::router(config.product.mcp.clone(), verifier, services, sto
 
 This snippet is not compiled by any test. `tokens` is the product's `ApiTokenService`. MCP uses a
 PAT's grants as its effective scopes, so issue grants that match the registered tool, resource and
-prompt scopes. A PAT without grants sees no scoped tools. `baukit_auth::Principal::scopes()` stays
+prompt scopes. A PAT sees no tool whose scope it lacks. `baukit_auth::Principal::scopes()` stays
 empty for API-token identities.
 
 `ApiTokenVerifier` uses the token owner's UUID as the subject and has no issuer or client ID. If the
