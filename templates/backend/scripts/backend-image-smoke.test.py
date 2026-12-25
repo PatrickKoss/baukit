@@ -241,7 +241,8 @@ class BackendImageSmokeTest(unittest.TestCase):
         self.write("backend/image-smoke.env", "APP__CACHE_URL=redis://127.0.0.1:6379/\n")
         for failure, status, pulls in ((RESET, 0, 2), (MISSING, 1, 1)):
             with self.subTest(failure):
-                self.command("calls", "")
+                for record in ("calls", "started", "removed"):
+                    self.command(record, "")
                 self.command("pull-failures", f"{failure}\n")
                 self.assertEqual(self.smoke().returncode, status)
                 self.assertEqual(self.recorded("calls").count("pull --quiet redis:8\n"), pulls)
