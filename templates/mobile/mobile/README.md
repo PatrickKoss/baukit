@@ -159,6 +159,8 @@ exporting. The worker loads the Baukit helpers with `importScripts('/baukit-pwa-
 Products own the cache policy and offline behavior. `baukit doctor` checks the worker wiring,
 and the strict runner exports the site before building and checking the worker. If you commit the worker, the runner and the workflow fail when `build:sw` changes it. Register `globalThis.BaukitPwa.createFetchListener({...})` as the worker's `fetch` listener. It answers navigations, static files and the paths in `storedPaths`, and leaves every other request to the browser, so a CSP report keeps its content type. It stores no page under its own address, because the address can hold a sign-in or invitation code. Set `navigationFallback` and `navigationTimeoutFallback` to the start page, which then opens without network and on a slow one, and store that page in the `install` handler. It reads the request headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache. If a listener of your own calls it, pass the event on unchanged.
 
+Register `globalThis.BaukitPwa.createLoadedFilesListener({...})` as the worker's `message` listener, with the same options and with `newRequest: (address) => new Request(address)` and `claimPages: () => self.clients.claim()`. `app/_layout.tsx` calls `reportLoadedFiles()`, which tells the worker what the page loaded and does nothing until you register one. Without the listener, the files of a slow first visit can be missing offline.
+
 After `expo export --platform web`, `pnpm csp` writes `dist/csp.txt` with `@baukit/csp` with a hash for every inline script and fails on one it cannot match. `style-src` keeps `'unsafe-inline'` because react-native-web injects `<style>` elements at runtime; scripts never get it. Whatever serves the export sends that policy as its `Content-Security-Policy` header. The Helm chart's `web` component serves only the baukit web image built from `web/Dockerfile` and takes no outside policy, so serving an Expo web export in the cluster is not supported until a mobile PWA image exists.
 {% else %}The generated manifest keeps `capabilities.pwa = false`. A product without a web app can serve a PWA
 from the Expo web export. Set `capabilities.pwa = true` in the product-root `baukit.toml`, add
@@ -166,7 +168,9 @@ from the Expo web export. Set `capabilities.pwa = true` in the product-root `bau
 `scripts/build-sw.mjs` so it copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`.
 Expo copies `public/` into the web export, so a product-owned `public/sw.js` loads it with
 `importScripts('/baukit-pwa-worker.js')` and registers
-`globalThis.BaukitPwa.createFetchListener({...})` as its `fetch` listener. `baukit doctor` checks the
+`globalThis.BaukitPwa.createFetchListener({...})` as its `fetch` listener. For the files of a slow
+first visit, register `createLoadedFilesListener({...})` as its `message` listener and call
+`reportLoadedFiles()` from `@baukit/pwa-web` in `app/_layout.tsx`. `baukit doctor` checks the
 scripts, the dependency, and the copy source, and the strict runner calls `build:sw:check`. A product that also has a web app
 keeps the worker in `web/` instead.
 {% endif %}
