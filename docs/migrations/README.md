@@ -360,6 +360,13 @@ crates and packages your product uses.
     - Call `removeAll()` before the sign-out deletes the session, and plan every reminder inside
       `startRefresh().plan(...)`.
     - With a new storage key the first start removes all reminders once. Refresh them after the account opens.
+42. Optional, for a large backend whose API handlers are generic over the ports: wrap them where you register them,
+    `get(erased(list::<P>)).post(erased(create::<P>))` with `use baukit_http::erased;`. With a route macro of your own,
+    change the macro.
+    - Time `cargo test --no-run` after a changed function in the API crate, before and after. Keep the change if it
+      helps. A backend with few routes gains nothing.
+    - Answers and the OpenAPI document stay the same. The guide [names the
+      cost](../guide/backend.md#hide-the-type-of-each-handler).
 
 ## Upgrading 0.51.4 to 0.52.0
 
