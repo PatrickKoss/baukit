@@ -218,7 +218,8 @@
         ],
         "tags": [
           "organizations"
-        ]
+        ],
+        "x-access": "sessionOnly"
       }
     }
   },

@@ -7,7 +7,7 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
-{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, OidcConfig, OidcVerifier, ProviderVerifier};
+{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 {% endif %}{% if context.platform %}use baukit_config::{BaukitConfig, LiveSecret, RateLimitScopeConfig, Secret};
 {% else %}use baukit_config::{BaukitConfig, RateLimitScopeConfig};
 {% endif %}use baukit_ratelimit::{InMemoryRateLimitStore, SharedRateLimitStore};
@@ -17,6 +17,7 @@ use tower::ServiceExt as _;
 use crate::support::openapi_responses::conforming;
 use crate::support::ports::InMemoryPorts;
 {% if context.auth_enabled %}use crate::support::ports::test_consent;
+use crate::support::sessions::{self, AUDIENCE};
 {% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
@@ -30,7 +31,6 @@ use {{ context.app_crate }}_bin::compose_api;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
 {% endif %}
 {% if context.auth_enabled %}const WEB_ORIGIN: &str = "http://localhost:5173";
-pub const AUDIENCE: &str = "{{ context.app_name }}-backend";
 
 /// Erasure wiring the composed tests pass in, with a fake identity deleter.
 pub type TestErasureApi =
@@ -109,9 +109,7 @@ pub async fn compose(
     erasure: Option<TestErasureApi>,
 ) -> Result<Composed, Box<dyn Error>> {
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = Arc::new(ProviderVerifier::from(
-        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
-    ));
+    let verifier = Arc::new(sessions::verifier(&issuer).await?);
     compose_with(quota, erasure, issuer, verifier).await
 }
 
@@ -123,9 +121,7 @@ pub async fn compose_with<V: IdentityVerifier>(
     issuer: baukit_test::MockOidcServer,
     verifier: Arc<V>,
 ) -> Result<Composed, Box<dyn Error>> {
-    let state_verifier = Arc::new(ProviderVerifier::from(
-        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
-    ));
+    let state_verifier = Arc::new(ProviderVerifier::from(sessions::verifier(&issuer).await?));
     let mut config = config(quota);
     config.product.auth.issuer = issuer.issuer().to_owned();
     AUDIENCE.clone_into(&mut config.product.auth.audience);

@@ -5366,7 +5366,7 @@ fn doctor_reports_each_missing_remote_mcp_connection() -> anyhow::Result<()> {
         ),
         (
             "backend/crates/remote-bin/src/compose.rs",
-            "api.merge(rate_limited(mcp, limits.as_ref()))",
+            "late.push(mcp);",
             "router mount and auth layer",
         ),
         (
@@ -5815,7 +5815,7 @@ fn assert_each_missing_mcp_wiring_is_reported(root: &Path) -> anyhow::Result<()>
         ),
         (
             "backend/crates/redemut-shaped-bin/src/application.rs",
-            "api.merge(rate_limited(mcp, limits.as_ref()))",
+            "late.push(mcp);",
             "router merge",
         ),
         (
@@ -5868,12 +5868,12 @@ fn doctor_accepts_mcp_composition_and_validation_across_backend_crates() -> anyh
     let root = generate_new(&local)?;
     let entry = root.join("backend/crates/graph-mcp-bin/src/compose.rs");
     let source = fs::read_to_string(&entry)?;
-    assert!(source.contains("api.merge(rate_limited(mcp, limits.as_ref()))"));
+    assert!(source.contains("late.push(mcp);"));
     fs::write(
         &entry,
         source.replace(
-            "api.merge(rate_limited(mcp, limits.as_ref()))",
-            "graph_mcp_api::router_with_routes(api, mcp)",
+            "late.push(mcp);",
+            "let api = graph_mcp_api::router_with_routes(api, mcp);",
         ),
     )?;
     let api = root.join("backend/crates/graph-mcp-api/src/lib.rs");
@@ -5976,11 +5976,8 @@ fn doctor_requires_conditional_mcp_router_results_to_be_merged() -> anyhow::Resu
         fs::write(&entry, &wired)?;
         doctor(&root)?;
         for missing in [
-            wired.replace("api.merge(rate_limited(mcp, limits.as_ref()))", "api"),
-            wired.replace(
-                "api.merge(rate_limited(mcp, limits.as_ref()))",
-                "api.merge(other)",
-            ),
+            wired.replace("late.push(mcp);", ""),
+            wired.replace("late.push(mcp);", "late.push(other);"),
             wired.replace(&expression, &discarded),
             wired.replace(&expression, &discarded.replace("let unused", "let mcp")),
         ] {
@@ -6058,7 +6055,7 @@ fn doctor_follows_a_returned_mcp_router_and_requires_its_result_to_be_merged() -
             "let mcp = baukit_mcp::router(",
             "let mcp_app = returned_mcp_bin::wiring::mcp::router(",
         )
-        .replace("rate_limited(mcp,", "rate_limited(mcp_app,");
+        .replace("late.push(mcp);", "late.push(mcp_app);");
     assert!(api.contains("let mcp_app = returned_mcp_bin::wiring::mcp::router("));
     fs::write(&entry, &api)?;
     let library = bin.join("lib.rs");
@@ -6089,7 +6086,7 @@ pub async fn router(
     fs::write(&wrapper, &compose)?;
     doctor(&root)?;
     for missing in [
-        api.replace("api.merge(rate_limited(mcp_app, limits.as_ref()))", "api"),
+        api.replace("late.push(mcp_app);", ""),
         api.replace(
             "returned_mcp_bin::wiring::mcp::router(",
             "returned_mcp_api::router(",
@@ -6482,7 +6479,12 @@ fn assert_platform_receiver_wiring(
     assert!(docs.contains("never lower it below 30 days"));
     assert_eq!(docs.contains("WorkerJobHandler"), worker);
     let api = fs::read_to_string(root.join(format!("backend/crates/{name}-bin/src/compose.rs")))?;
-    assert!(api.contains(".merge(rate_limited(platform.router, limits.as_ref()))"));
+    let mount = if auth.is_some() {
+        "late.push(platform.router);"
+    } else {
+        ".merge(rate_limited(platform.router, limits.as_ref()))"
+    };
+    assert!(api.contains(mount));
     if auth.is_some() {
         let erasure =
             fs::read_to_string(root.join(format!("backend/crates/{name}-postgres/src/lib.rs")))?;

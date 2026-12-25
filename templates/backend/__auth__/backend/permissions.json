@@ -1,0 +1,20 @@
+{
+  "permissions": [
+    {
+      "action": "delete",
+      "onByDefault": false,
+      "scope": "items:delete"
+    },
+    {
+      "action": "read",
+      "onByDefault": true,
+      "scope": "items:read"
+    },
+    {
+      "action": "write",
+      "onByDefault": false,
+      "scope": "items:write"
+    }
+  ],
+  "version": 1
+}
