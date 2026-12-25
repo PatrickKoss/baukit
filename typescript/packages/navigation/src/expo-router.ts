@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { browserNavigation } from './back-or-replace.js';
 import { ignoresDismissTo, useHiddenTargetReport } from './expo-pop-target.js';
 
+export { useOpenLink } from './expo-open-link.js';
 export { pageOfOneRecord } from './expo-page-of-one-record.js';
 export { pressSection, type SectionTabs } from './expo-section.js';
 export { fullTabHistory } from './expo-tab-history.js';
