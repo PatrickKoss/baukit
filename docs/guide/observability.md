@@ -178,6 +178,12 @@ failed and why. Bare `err` would add an ERROR event per layer, and an alert on E
 count one failure three times. `baukit check` (the `ob-adapter-span` and `ob-service-span` rules)
 rejects bare `err` and `err(level = "error")` on adapter and service methods.
 
+### Test that a log keeps personal data out
+
+Plant a plain name such as `Quillon Abernathy` in the request, and fail the test when the name is in the log. Don't
+plant an e-mail address. `baukit-telemetry` replaces every address in a log line or span with `[REDACTED]`, so the
+test would pass although the code logs the field.
+
 ### Expected refusals
 
 An answer such as "no free slot" or "not entitled" is a normal result of a product rule, and at WARN

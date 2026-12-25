@@ -151,6 +151,15 @@ crates and packages your product uses.
       of the first visit](../../typescript/packages/pwa-web/README.md#files-of-the-first-visit).
     - Run `build:sw`. Keep storing the page of `navigationFallback` in the `install` handler.
     - Remove a copy of the snippet that the README had before.
+18. Products that sign in with Keycloak: the German pages now say "du".
+    - Copy `keycloak/themes/baukit-accessible/login/messages/` to every place where you keep the theme.
+    - Copy `keycloak-theme-product.mjs`, `keycloak-theme-realm.mjs`, `keycloak-theme.browser.mjs`,
+      `test-keycloak-theme-patches.sh` and `tests/keycloak_theme_product.test.mjs` in `scripts/`.
+    - If your product says "Sie", put the formal texts into the `messages_de.properties` of your child theme. Otherwise
+      its pages mix both forms.
+    - Remove a `languages` text of your own, also from `localizationTexts` of the realm.
+19. Mobile apps: pass `{ useNewConnection: true }` as the second argument of `openDatabaseAsync`. The
+    [README](../../typescript/packages/data-contracts-expo-sqlite/README.md) says why.
 
 ## Upgrading 0.51.4 to 0.52.0
 

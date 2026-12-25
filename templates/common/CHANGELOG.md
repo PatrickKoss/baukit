@@ -18,6 +18,8 @@
 {% endif %}{% if context.quality_strict and context.web %}- `docs/quality-gate.md` says that `navigator.onLine` is `false` in the Playwright image, and how a test sets it.
 {% endif %}{% if context.auth_oidc and (context.web or context.mobile) %}- The sign-in page of Keycloak opens in the language of the app, when the realm allows it. {% if context.web %}`web/src/auth.ts`{% if context.mobile %}, {% endif %}{% endif %}{% if context.mobile %}`mobile/src/auth.ts`{% endif %} and the files in `src/sign-in/` pass `locale`. Follow step 16 of the upgrade guide.
 {% endif %}{% if context.pwa %}- The app tells its service worker which files the first page loaded, so a page that opened before the worker had control also opens offline. {% if context.web %}`web/src/main.tsx`{% else %}`mobile/app/_layout.tsx`{% endif %} calls `reportLoadedFiles()`. Your worker needs the matching listener, see step 17 of the upgrade guide.
+{% endif %}{% if context.auth_oidc %}- The German sign-in pages of Keycloak say "du", like the apps, and the language menu has a name in German and English. The browser suite fails on a formal German text and on a text key that Keycloak does not know. Copy `keycloak/themes/baukit-accessible/login/messages/` and the scripts named in step 18 of the upgrade guide.
+{% endif %}{% if context.mobile %}- The app opens each SQLite database on a connection of its own. Before, two open handles of one file shared their transaction. Copy {% if context.auth_enabled %}`mobile/src/partition-storage.ts` and {% endif %}`mobile/src/record-store.ts`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
