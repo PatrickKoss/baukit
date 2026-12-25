@@ -64,7 +64,7 @@ echo
 echo "## Commits"
 echo
 if [[ -n "$previous_tag" ]]; then
-  git log --pretty="- %s (\`%h\`)" "$previous_tag..$current_tag"
+  echo "All commits since $previous_tag: https://github.com/PatrickKoss/baukit/compare/$previous_tag...$current_tag"
 else
-  git log --pretty="- %s (\`%h\`)" "$current_tag"
+  echo "All commits: https://github.com/PatrickKoss/baukit/commits/$current_tag"
 fi
