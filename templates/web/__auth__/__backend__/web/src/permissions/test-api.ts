@@ -11,10 +11,13 @@ const HTTP_NO_CONTENT = 204;
 interface FakeAnswer {
   readonly status: number;
   readonly body?: unknown;
+  /** Instead of `body`, when the answer depends on the query. */
+  readonly bodyFor?: (query: URLSearchParams) => unknown;
 }
 
 export interface FakeRequest {
   readonly call: string;
+  readonly query: URLSearchParams;
   readonly body: unknown;
 }
 
@@ -115,13 +118,18 @@ export class FakeApi {
 
   async #answer(...[input, init]: Parameters<FetchImplementation>): Promise<Response> {
     const request = new Request(input, init);
-    const call = `${request.method} ${new URL(request.url).pathname}`;
+    const { pathname, searchParams } = new URL(request.url);
+    const call = `${request.method} ${pathname}`;
     const text = await request.text();
-    this.requests.push({ call, body: text === '' ? undefined : JSON.parse(text) });
+    this.requests.push({
+      call,
+      query: searchParams,
+      body: text === '' ? undefined : JSON.parse(text),
+    });
     const answer = this.#answers.get(call);
     await this.#held.get(call);
     if (answer === undefined) throw new TypeError(`${call} has no answer.`);
-    const { status, body } = answer;
+    const { status, body = answer.bodyFor?.(searchParams) } = answer;
     return body === undefined ? new Response(null, { status }) : Response.json(body, { status });
   }
 }

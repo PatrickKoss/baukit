@@ -15,7 +15,7 @@ import { DELETE_PROFILE_HREF, DELETE_PROFILE_PAGE } from './account-deletion-lin
 import { DeleteProfileRoute } from './delete-profile-route';
 import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
-{% if context.backend %}import { PermissionsPage } from './permissions/permissions-page';
+{% if context.backend %}import { accountPage } from './permissions/account-pages';
 {% endif %}import { usePressedLoad } from './pressed-load';
 import { profileMenu } from './profile-menu';
 import { settingsCopy } from './settings/copy';
@@ -128,22 +128,22 @@ export function App(): ReactElement {
   const analyticsSetting = useConsent(session.authenticated, user?.id, session.sessionUnavailable);
   const { consent, notice, loading, choose, refresh } = analyticsSetting;
   const searchParams = new URLSearchParams(search);
-{% if context.backend %}  const permissionsOpen = path === '/settings/permissions';
-  const settingsOpen = !permissionsOpen && searchParams.get('page') === SETTINGS_PAGE;
-  const loadsItems = !settingsOpen && !permissionsOpen;
+{% if context.backend %}  const openPage = accountPage(path, session);
+  const settingsOpen = openPage === undefined && searchParams.get('page') === SETTINGS_PAGE;
+  const loadsItems = !settingsOpen && openPage === undefined;
   const { items, retryItems } = useItems(partition?.subject, loadsItems);
 {% else %}  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
   const { items, retryItems } = useItems(partition?.subject, !settingsOpen);
 {% endif %}  useItemsViewedEvent(items.data, consent);
 
-{% if context.backend %}  if (permissionsOpen) {
+{% if context.backend %}  if (openPage !== undefined) {
     return (
       <main className="shell">
         <AccountNavigation session={session} onLocationChange={refreshSearch} />
         <SignInError error={session.authError} />
         <SignInRefusalNotice session={session} />
         <SessionUnavailable session={session} />
-        <PermissionsPage session={session} />
+        {openPage}
       </main>
     );
   }

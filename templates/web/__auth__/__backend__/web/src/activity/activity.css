@@ -1,0 +1,54 @@
+.activity-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: calc(var(--bk-space-medium) * 1px);
+  margin-bottom: 16px;
+}
+
+.activity-field {
+  display: grid;
+  align-content: start;
+  gap: calc(var(--bk-space-small) * 1px);
+  margin-bottom: 16px;
+}
+
+.activity-choices .activity-field {
+  margin-bottom: 0;
+}
+
+.activity-field input,
+.activity-field select {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--app-color-field-border);
+  border-radius: calc(var(--bk-radius-small) * 1px);
+  color: var(--bk-color-text-primary);
+  background: var(--bk-color-background-primary);
+  font: inherit;
+}
+
+.activity-day {
+  margin-bottom: 24px;
+}
+
+.activity-day h3 {
+  margin: 0;
+}
+
+.activity-entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-entries li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--app-color-border);
+}
+
+.activity-entries p {
+  margin: 0;
+  line-height: var(--bk-typography-line-height-body);
+  overflow-wrap: anywhere;
+}
