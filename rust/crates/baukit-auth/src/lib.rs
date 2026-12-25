@@ -75,6 +75,7 @@
 
 #![deny(missing_docs)]
 
+pub mod access;
 mod api_token;
 mod authorized_party;
 mod axum_integration;

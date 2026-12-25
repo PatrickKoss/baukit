@@ -1,0 +1,228 @@
+use std::{collections::BTreeMap, sync::Arc};
+
+use axum::http::Method;
+use thiserror::Error;
+use utoipa::openapi::OpenApi;
+
+use super::Permission;
+
+/// Who may use a route.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Access {
+    /// Anyone, also without a credential: health checks, public pages, signed webhooks.
+    Public,
+    /// Only the user's own session. No API token and no agent, whatever it was granted.
+    SessionOnly,
+    /// A session, or an agent that holds every one of these permissions.
+    Granted(&'static [Permission]),
+}
+
+/// The rule of one route: its method, its full path as the router matches it, and who may use it.
+pub type Route = (Method, &'static str, Access);
+
+/// An access table that must not serve requests.
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum AccessTableError {
+    /// A permission is not `<resource>:<action>`.
+    #[error(
+        "{method} {path} needs {permission:?}, which is not <resource>:<read|write|delete|send|spend|fetch>"
+    )]
+    InvalidPermission {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+        /// The text that is no permission.
+        permission: &'static str,
+    },
+    /// A [`Access::Granted`] rule lists no permission, which would let every agent in.
+    #[error("{method} {path} is granted without a permission")]
+    NoPermission {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+    },
+    /// Two rules name the same route.
+    #[error("{method} {path} has two access rules")]
+    DuplicateRoute {
+        /// The method of the rules.
+        method: Method,
+        /// The path of the rules.
+        path: &'static str,
+    },
+    /// Operations of the OpenAPI document have no rule, each as `METHOD /path`.
+    #[error("operations without an access rule: {}", .0.join(", "))]
+    Undeclared(Vec<String>),
+}
+
+/// The access rules of every route, checked once at start.
+#[derive(Clone, Debug)]
+pub struct AccessTable(Arc<BTreeMap<&'static str, Vec<(Method, Access)>>>);
+
+impl AccessTable {
+    /// Checks the rules and compares them with the OpenAPI document of the service.
+    ///
+    /// A rule may name a route that the document leaves out, such as a health check or a webhook.
+    /// `GET` also covers `HEAD`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`AccessTableError`] in the rules, or [`AccessTableError::Undeclared`] with
+    /// every operation of the document that has no rule.
+    pub fn new(routes: &[Route], document: &OpenApi) -> Result<Self, AccessTableError> {
+        let mut rules = BTreeMap::<_, Vec<_>>::new();
+        for (method, path, access) in routes {
+            check_permissions(method, path, access)?;
+            let methods = rules.entry(*path).or_default();
+            if methods.iter().any(|(declared, _)| declared == method) {
+                return Err(AccessTableError::DuplicateRoute {
+                    method: method.clone(),
+                    path,
+                });
+            }
+            methods.push((method.clone(), *access));
+        }
+        let table = Self(Arc::new(rules));
+        let undeclared: Vec<_> = baukit_openapi::operations(document)
+            .into_iter()
+            .filter(|(method, path)| table.rule(method, path).is_none())
+            .map(|(method, path)| format!("{method} {path}"))
+            .collect();
+        if undeclared.is_empty() {
+            Ok(table)
+        } else {
+            Err(AccessTableError::Undeclared(undeclared))
+        }
+    }
+
+    pub(super) fn rule(&self, method: &Method, path: &str) -> Option<Access> {
+        let methods = self.0.get(path)?;
+        let declared = |wanted: &Method| {
+            methods
+                .iter()
+                .find(|(method, _)| method == wanted)
+                .map(|(_, access)| *access)
+        };
+        declared(method).or_else(|| {
+            (method == Method::HEAD)
+                .then(|| declared(&Method::GET))
+                .flatten()
+        })
+    }
+}
+
+fn check_permissions(
+    method: &Method,
+    path: &'static str,
+    access: &Access,
+) -> Result<(), AccessTableError> {
+    let Access::Granted(permissions) = access else {
+        return Ok(());
+    };
+    if permissions.is_empty() {
+        return Err(AccessTableError::NoPermission {
+            method: method.clone(),
+            path,
+        });
+    }
+    match permissions
+        .iter()
+        .find(|permission| permission.action().is_none())
+    {
+        None => Ok(()),
+        Some(permission) => Err(AccessTableError::InvalidPermission {
+            method: method.clone(),
+            path,
+            permission: permission.as_str(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const NOTES_READ: Permission = Permission::new("notes:read");
+    const READ: Access = Access::Granted(&[NOTES_READ]);
+
+    fn document(paths: &serde_json::Value) -> OpenApi {
+        serde_json::from_value(json!({
+            "openapi": "3.1.0",
+            "info": {"title": "Fixture", "version": "1"},
+            "paths": paths,
+        }))
+        .expect("document")
+    }
+
+    fn error(routes: &[Route], document: &OpenApi) -> AccessTableError {
+        AccessTable::new(routes, document).expect_err("table must be refused")
+    }
+
+    #[test]
+    fn an_operation_without_a_rule_stops_the_start() {
+        let operation = json!({"responses": {}});
+        let document = document(&json!({
+            "/v1/notes": {"get": operation, "post": operation},
+            "/v1/notes/{id}": {"get": operation},
+        }));
+        let refused = error(&[(Method::GET, "/v1/notes", READ)], &document);
+        assert_eq!(
+            refused.to_string(),
+            "operations without an access rule: POST /v1/notes, GET /v1/notes/{id}"
+        );
+
+        AccessTable::new(
+            &[
+                (Method::GET, "/v1/notes", READ),
+                (Method::POST, "/v1/notes", Access::SessionOnly),
+                (Method::GET, "/v1/notes/{id}", READ),
+                (Method::GET, "/healthz", Access::Public),
+            ],
+            &document,
+        )
+        .expect("every operation has a rule");
+    }
+
+    #[test]
+    fn a_rule_that_cannot_hold_stops_the_start() {
+        const BROKEN: &[Permission] = &[NOTES_READ, Permission::new("notes:nuke")];
+        let document = document(&json!({}));
+        assert_eq!(
+            error(
+                &[(Method::GET, "/v1/notes", Access::Granted(BROKEN))],
+                &document
+            ),
+            AccessTableError::InvalidPermission {
+                method: Method::GET,
+                path: "/v1/notes",
+                permission: "notes:nuke",
+            }
+        );
+        assert_eq!(
+            error(
+                &[(Method::GET, "/v1/notes", Access::Granted(&[]))],
+                &document
+            ),
+            AccessTableError::NoPermission {
+                method: Method::GET,
+                path: "/v1/notes",
+            }
+        );
+        assert_eq!(
+            error(
+                &[
+                    (Method::GET, "/v1/notes", READ),
+                    (Method::GET, "/v1/notes", Access::Public),
+                ],
+                &document,
+            ),
+            AccessTableError::DuplicateRoute {
+                method: Method::GET,
+                path: "/v1/notes",
+            }
+        );
+    }
+}
