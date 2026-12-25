@@ -4,7 +4,7 @@
 \* Mutant: models/CreditSpend/CreditSpend.tla: `(heard /\ after = "settled")` -> `heard`
 \* Mutant: models/CreditSpend/CreditSpend.tla: `(heard /\ after = "settled")` -> `heard` with CreditSpend_run_first_fixed
 \* Mutant: models/CreditSpend/CreditSpend.tla: `RunFirst /\ ~ran` -> `RunFirst` with CreditSpend_run_first_fixed
-\* Synced: 137528825912265d7f7d27b931a7bdbc9a9701d1
+\* Synced: 6cc5c5104c658102f2235b07ad50a71863328fad
 (* An attempt holds credits under a key, enqueues the job, and gives the hold
    back when the job was not created. Order says whether the hold on the job
    row is settled before the job runs, or whether the job may run while the
