@@ -10,6 +10,6 @@ timeout_multiplier = 2.0
 # goes to the build too, so the tests run on what the build compiled instead of compiling again.
 additional_cargo_args = ["--workspace"]
 # A mutant fails at its first failing test, and the `mutants` profile of .config/nextest.toml runs the
-# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers of
-# the tests that the stop cut short.
+# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers and
+# databases of the tests that the stop cut short.
 additional_cargo_test_args = ["--run-ignored=all", "--max-fail=1:immediate", "--profile=mutants"]

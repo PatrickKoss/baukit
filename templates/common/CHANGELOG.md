@@ -28,6 +28,7 @@
 {% endif %}{% if context.auth_oidc %}- The German sign-in pages of Keycloak say "du", like the apps, and the language menu has a name in German and English. The browser suite fails on a formal German text and on a text key that Keycloak does not know. Copy `keycloak/themes/baukit-accessible/login/messages/` and the scripts named in step 18 of the upgrade guide.
 {% endif %}{% if context.mobile %}- The app opens each SQLite database on a connection of its own. Before, two open handles of one file shared their transaction. Copy {% if context.auth_enabled %}`mobile/src/partition-storage.ts` and {% endif %}`mobile/src/record-store.ts`.
 {% endif %}{% if context.web and context.auth_enabled and (context.auth_oidc or context.backend) %}- The browser tests against Keycloak check after every sign-in, also in global setup, that the browser stores no token. The check comes from `@baukit/auth-node/session-testing`, and `web/e2e/stack/stored-tokens.ts` is gone. `savedSessionTest` in `web/e2e/stack/signed-in.ts` starts a test with only the cookies and the account hint of a new user. Follow step 21 of the upgrade guide.
+{% endif %}{% if context.quality_strict and context.backend %}- A mutation run drops the test databases that a stopped test left on the shared PostgreSQL server, before and after each test run. Before, they piled up until the run ended, and the server grew with every caught mutant. Copy `scripts/shared_postgres.py`, `scripts/mutants_cargo.py`, `scripts/mutants.py` and `scripts/mutants.test.py`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 

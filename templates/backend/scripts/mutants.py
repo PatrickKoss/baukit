@@ -81,7 +81,8 @@ empty line, and removes its server when its stdin closes. The tests get those va
 A mutant stops its test run at the first failing test (`--max-fail=1:immediate` in
 backend/.cargo/mutants.toml), so cargo-mutants calls cargo through scripts/mutants_cargo.py, which
 removes the containers and networks the stopped tests left before and after each test run. It finds
-them by the `dev.baukit.test.manifest-dir` label that baukit-test puts on its containers.
+them by the `dev.baukit.test.manifest-dir` label that baukit-test puts on its containers. It also
+drops the databases they left on the shared PostgreSQL server.
 
 A failing test catches a mutant only when it passes without the mutant. After each cargo-mutants
 call the tests that failed run on the unmutated code, against the servers the mutants used, for at
@@ -144,6 +145,7 @@ from mutants_build import (
 from mutants_cargo import (
     CARGO_VARIABLE,
     OUTCOMES_VARIABLE,
+    POSTGRES_VARIABLE,
     STARTED_VARIABLE,
     TREE_VARIABLE,
     saved_outcomes,
@@ -562,7 +564,7 @@ class SharedServers:
                     "mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr
                 )
                 return None
-            variables[URL_VARIABLE] = address
+            variables |= {URL_VARIABLE: address, POSTGRES_VARIABLE: address}
         for fixture in self.fixtures:
             found = fixture.environment(deadline)
             if found is None:

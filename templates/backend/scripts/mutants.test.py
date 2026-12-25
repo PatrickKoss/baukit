@@ -764,9 +764,15 @@ elif arguments[:2] == ["network", "inspect"]:
     print(json.dumps([dict(n, Containers=users(n["Name"])) for n in found]))
 elif arguments[:2] == ["network", "rm"]:
     state["networks"] = [n for n in state["networks"] if n["Id"] != arguments[-1]]
+elif arguments[0] == "ps":
+    for container in state["containers"]:
+        print(json.dumps({"ID": container["Id"], "Ports": container.get("Ports", "")}))
+elif arguments[0] == "exec":
+    with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
+        log.write("sql " + " ".join(sys.stdin.read().split()) + "\\n")
 json.dump(state, open(path, "w"))
 """
-SERVER_URL = "postgres://server"
+SERVER_URL = "postgres://postgres:postgres@127.0.0.1:55432/postgres"
 FAKE_GATE = f"""#!/bin/sh
 [ "$*" = --test-postgres ] || exit 2
 trap 'echo removed >> "$FAKE_SERVER"' EXIT
@@ -1870,6 +1876,27 @@ class DiffStepTest(unittest.TestCase):
         state = json.loads((self.base / "docker.json").read_text())
         self.assertEqual([c["Id"] for c in state["containers"]], ["other-checkout"])
         self.assertEqual([n["Id"] for n in state["networks"]], ["dev-net"])
+
+    def test_each_test_run_drops_the_databases_left_on_the_server_of_the_run(self) -> None:
+        def server(identity: str, port: int) -> dict:
+            ports = f"127.0.0.1:{port}->5432/tcp"
+            return {"Id": identity, "Labels": {}, "Networks": [], "Ports": ports}
+
+        servers = [server("other-run", 55433), server("own", 55432), server("longer-port", 15543)]
+        self.docker({"containers": servers, "networks": []})
+        missed = planned("route", summary="MissedMutant", changed=True)
+        self.plan(missed, cargo_tests=True)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        clients = [
+            " ".join(line.split()[:4]) if line.startswith("docker") else line
+            for line in self.docker_calls()
+            if line.startswith(("cargo", "docker exec"))
+        ]
+        drop = "docker exec --interactive own"
+        self.assertEqual(clients, ["cargo nextest run --no-run", drop, "cargo nextest run", drop])
+        for statement in (line for line in self.docker_calls() if line.startswith("sql")):
+            self.assertIn("starts_with(datname, 'baukit_test_') AND NOT EXISTS", statement)
 
     def test_the_fixtures_of_baukit_toml_are_shared_by_the_test_runs(self) -> None:
         (self.root / "fixture.sh").write_text(
