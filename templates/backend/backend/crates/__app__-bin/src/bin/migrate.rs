@@ -39,7 +39,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let pool = baukit_ops::connect_for_migrations(&database, config.startup.budget).await?;
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let migrator = sqlx::migrate::Migrator::new(migrations.clone()).await?;
-    migrator.run(&pool).await?;
+    let applied = migrator.run(&pool).await;
+    let repaired = baukit_ops::repair_invalid_indexes(&pool).await;
+    if let (Err(_), Err(error)) = (&applied, &repaired) {
+        writeln!(io::stderr().lock(), "{error}")?;
+    }
+    applied?;
+    let repair = repaired?;
+    if !repair.is_empty() {
+        writeln!(io::stdout().lock(), "{repair}")?;
+    }
     #[cfg(feature = "trace-validation")]
     baukit_trace::database::create_events_table(&pool).await?;
     pool.close().await;
