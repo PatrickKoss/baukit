@@ -1,0 +1,240 @@
+#![cfg(test)]
+//! The `client_grant_changed` entries that `PostgresClientGrantStore` writes with each change.
+use std::{collections::BTreeSet, error::Error, sync::Arc};
+
+use baukit_audit::{
+    AuditAction, AuditError, AuditEvent, AuditEvents, AuditLog as _, GrantChange,
+    PostgresAuditEvents, PostgresAuditLog, TenantId, TransactionalAuditEvents,
+};
+use baukit_auth::{
+    ApiTokenAuditAccount, ApiTokenStoreError, Principal,
+    access::Permission,
+    client_grant::{
+        ClientGrantChange, ClientGrantError, ClientGrantService, PostgresClientGrantStore,
+    },
+};
+use baukit_test::PostgresTestContainer;
+use jiff::{SignedDuration, Timestamp};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::merged::migrations;
+
+type TestError = Box<dyn Error + Send + Sync>;
+
+const DEFAULTS: &[Permission] = &[Permission::new("notes:read")];
+const PAGE: u32 = 100;
+const CONCURRENT_CONTACTS: usize = 6;
+
+#[derive(Clone, Copy, Debug)]
+struct SubjectOfOwner;
+
+impl ApiTokenAuditAccount for SubjectOfOwner {
+    async fn subject_of(&self, owner_id: Uuid) -> Result<String, ApiTokenStoreError> {
+        Ok(format!("subject-{owner_id}"))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Broken {
+    Fails,
+    EndsTheTransaction,
+}
+
+impl AuditEvents for Broken {
+    async fn record(&self, _action: AuditAction<'_>, _at: Timestamp) -> Result<(), AuditError> {
+        Err(AuditError::InvalidInput("refused"))
+    }
+}
+
+impl TransactionalAuditEvents for Broken {
+    async fn record_in(
+        &self,
+        connection: &mut PgConnection,
+        _action: AuditAction<'_>,
+        _at: Timestamp,
+    ) -> Result<(), AuditError> {
+        match self {
+            Self::Fails => Err(AuditError::InvalidInput("refused")),
+            Self::EndsTheTransaction => {
+                sqlx::raw_sql("ROLLBACK").execute(connection).await?;
+                Ok(())
+            }
+        }
+    }
+}
+
+async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
+    let migrations = migrations()?;
+    std::fs::write(
+        migrations.path().join("0100_baukit_audit.sql"),
+        baukit_audit::POSTGRES_MIGRATION_SQL,
+    )?;
+    let container = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = PgPool::connect(container.connection_url()).await?;
+    Ok((container, pool))
+}
+
+fn tenant() -> Result<TenantId, AuditError> {
+    TenantId::new("notes")
+}
+
+fn audited(
+    pool: &PgPool,
+) -> Result<
+    ClientGrantService<PostgresClientGrantStore<PostgresAuditEvents, SubjectOfOwner>>,
+    TestError,
+> {
+    let store = PostgresClientGrantStore::new(pool.clone())
+        .with_audit_events(PostgresAuditEvents::new(pool.clone(), tenant()?))
+        .with_audit_account(SubjectOfOwner);
+    Ok(ClientGrantService::new(Arc::new(store), DEFAULTS)?)
+}
+
+fn assistant() -> Principal {
+    Principal::new("alice")
+        .with_client("https://id.example", "assistant")
+        .with_scopes(["notes:read", "notes:write"])
+}
+
+fn wider() -> ClientGrantChange {
+    ClientGrantChange {
+        label: Some("Work laptop".to_owned()),
+        permissions: BTreeSet::from(["notes:write".to_owned(), "notes:read".to_owned()]),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
+    }
+}
+
+type Recorded = (Uuid, GrantChange, Vec<String>);
+
+async fn recorded(pool: &PgPool) -> Result<Vec<Recorded>, TestError> {
+    let entries = PostgresAuditLog::new(pool.clone())
+        .entries(&tenant()?, 0, PAGE)
+        .await?;
+    entries
+        .iter()
+        .map(|entry| match entry.event() {
+            Some(AuditEvent::ClientGrantChanged {
+                grant_id,
+                change,
+                permissions,
+                ..
+            }) => Ok((
+                grant_id,
+                change,
+                permissions
+                    .iter()
+                    .map(|code| code.as_str().to_owned())
+                    .collect(),
+            )),
+            other => Err(format!("unexpected entry {other:?}").into()),
+        })
+        .collect()
+}
+
+async fn stored_grants(pool: &PgPool) -> Result<i64, TestError> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM client_grants")
+        .fetch_one(pool)
+        .await?)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn each_change_of_a_grant_gives_one_entry() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let grants = audited(&pool)?;
+    let owner_id = Uuid::now_v7();
+
+    for _ in 0..2 {
+        grants.caller(owner_id, &assistant()).await?;
+    }
+    let first = grants.list_for_owner(owner_id).await?[0].id;
+    grants.change(owner_id, first, wider()).await?;
+    grants.revoke(owner_id, first).await?;
+    let second = grants.reconnect(owner_id, first).await?.id;
+
+    let stranger = Uuid::now_v7();
+    for refused in [
+        grants.change(stranger, second, wider()).await.map(drop),
+        grants.revoke(stranger, second).await,
+        grants.revoke(owner_id, first).await,
+        grants.reconnect(owner_id, second).await.map(drop),
+    ] {
+        assert!(matches!(refused, Err(ClientGrantError::NotFound)));
+    }
+
+    let read = vec!["notes:read".to_owned()];
+    let both = vec!["notes:read".to_owned(), "notes:write".to_owned()];
+    assert_eq!(
+        recorded(&pool).await?,
+        [
+            (first, GrantChange::Created, read.clone()),
+            (first, GrantChange::Changed, both),
+            (first, GrantChange::Revoked, Vec::new()),
+            (second, GrantChange::Reconnected, read),
+        ]
+    );
+    let accounts: Vec<String> = sqlx::query_scalar("SELECT external_id FROM baukit_audit_subjects")
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(accounts, [format!("subject-{owner_id}")]);
+    let named: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM baukit_audit_entries WHERE payload::text LIKE '%laptop%'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(named, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn concurrent_first_requests_give_one_entry() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let owner_id = Uuid::now_v7();
+    let contacts: Vec<_> = (0..CONCURRENT_CONTACTS)
+        .map(|_| {
+            let grants = audited(&pool)?;
+            Ok(tokio::spawn(async move {
+                grants.caller(owner_id, &assistant()).await
+            }))
+        })
+        .collect::<Result<_, TestError>>()?;
+    for contact in contacts {
+        contact.await??;
+    }
+    assert_eq!(recorded(&pool).await?.len(), 1);
+    assert_eq!(stored_grants(&pool).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_change_without_its_entry_does_not_stay() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let grants = audited(&pool)?;
+    let owner_id = Uuid::now_v7();
+    grants.caller(owner_id, &assistant()).await?;
+    let before = grants.list_for_owner(owner_id).await?;
+    let id = before[0].id;
+
+    for broken in [Broken::Fails, Broken::EndsTheTransaction] {
+        let store = PostgresClientGrantStore::new(pool.clone()).with_audit_events(broken);
+        let unrecorded = ClientGrantService::new(Arc::new(store), DEFAULTS)?;
+        for failed in [
+            unrecorded
+                .caller(Uuid::now_v7(), &assistant())
+                .await
+                .map(drop),
+            unrecorded.change(owner_id, id, wider()).await.map(drop),
+            unrecorded.revoke(owner_id, id).await,
+        ] {
+            assert!(matches!(failed, Err(ClientGrantError::Storage(_))));
+        }
+    }
+
+    assert_eq!(grants.list_for_owner(owner_id).await?, before);
+    assert_eq!(stored_grants(&pool).await?, 1);
+    assert_eq!(recorded(&pool).await?.len(), 1);
+    Ok(())
+}

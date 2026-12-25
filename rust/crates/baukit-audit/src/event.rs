@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -55,7 +55,7 @@ impl SubjectRef {
 
 /// A machine code such as a role, an admin action or a config key: lowercase ASCII letters,
 /// digits and `._:-`, 1 to 64 bytes. Free text cannot carry personal data into the log.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Code(String);
 
@@ -149,6 +149,19 @@ pub enum ConsentChange {
     Withdrawn,
 }
 
+/// What happened to the connection between an account and an OAuth client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantChange {
+    /// The client made its first request.
+    Created,
+    /// The account set the permissions, the label or the expiry.
+    Changed,
+    Revoked,
+    /// The account let a revoked or expired client in again, which gave the grant a new id.
+    Reconnected,
+}
+
 /// The retention class of an entry. [`crate::RetentionPolicy`] maps each to a retention period.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DataClass {
@@ -183,7 +196,7 @@ impl DataClass {
     }
 }
 
-/// A typed audit event, schema version 1. Events carry pseudonymous subject ids, opaque ids and
+/// A typed audit event, schema version [`EVENT_VERSION`]. Events carry pseudonymous subject ids, opaque ids and
 /// codes only: no tokens, secrets, IP addresses, user agents or free text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -203,6 +216,9 @@ pub enum AuditEvent {
         actor: Actor,
         subject: SubjectRef,
         token_id: Uuid,
+        /// What the token may do. `None` only in an entry of version 1, which did not record it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permissions: Option<BTreeSet<Code>>,
     },
     ApiTokenRevoked {
         actor: Actor,
@@ -242,10 +258,19 @@ pub enum AuditEvent {
         record_id: Uuid,
         purpose: Code,
     },
+    /// A change of what an OAuth client may do for an account.
+    ClientGrantChanged {
+        actor: Actor,
+        subject: SubjectRef,
+        grant_id: Uuid,
+        change: GrantChange,
+        /// What the client may do after the change. A revoke leaves nothing.
+        permissions: BTreeSet<Code>,
+    },
 }
 
-/// The schema version of every event type in this release.
-pub const EVENT_VERSION: u32 = 1;
+/// The schema version of every entry this release writes. Entries of version 1 still verify.
+pub const EVENT_VERSION: u32 = 2;
 
 impl AuditEvent {
     #[must_use]
@@ -261,6 +286,7 @@ impl AuditEvent {
             Self::ConfigChanged { .. } => "config_changed",
             Self::ConsentChanged { .. } => "consent_changed",
             Self::ConfidentialRead { .. } => "confidential_read",
+            Self::ClientGrantChanged { .. } => "client_grant_changed",
         }
     }
 
@@ -270,7 +296,8 @@ impl AuditEvent {
             Self::Login { .. }
             | Self::ApiTokenCreated { .. }
             | Self::ApiTokenRevoked { .. }
-            | Self::ConfidentialRead { .. } => DataClass::Security,
+            | Self::ConfidentialRead { .. }
+            | Self::ClientGrantChanged { .. } => DataClass::Security,
             Self::DataExported { .. }
             | Self::SubjectErased { .. }
             | Self::ConsentChanged { .. } => DataClass::Privacy,
@@ -290,7 +317,8 @@ impl AuditEvent {
             | Self::ApiTokenRevoked { subject, .. }
             | Self::DataExported { subject, .. }
             | Self::SubjectErased { subject, .. }
-            | Self::ConsentChanged { subject, .. } => Some(*subject),
+            | Self::ConsentChanged { subject, .. }
+            | Self::ClientGrantChanged { subject, .. } => Some(*subject),
             Self::AdminAction { actor, .. }
             | Self::ConfigChanged { actor, .. }
             | Self::ConfidentialRead { actor, .. } => match actor {

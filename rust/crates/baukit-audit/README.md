@@ -19,12 +19,12 @@ with the change it records.
 
 ## Events
 
-`AuditEvent` is a typed enum, schema version 1 (`EVENT_VERSION`):
+`AuditEvent` is a typed enum, schema version 2 (`EVENT_VERSION`):
 
 | Event | Data class |
 |---|---|
 | `login` | security |
-| `api_token_created`, `api_token_revoked`, `confidential_read` | security |
+| `api_token_created`, `api_token_revoked`, `client_grant_changed`, `confidential_read` | security |
 | `data_exported`, `subject_erased`, `consent_changed` | privacy |
 | `role_changed`, `admin_action`, `config_changed` | administration |
 
@@ -33,6 +33,14 @@ A `Code` accepts only `a-z`, `0-9` and `._:-`, up to 64 bytes, so a name, an ema
 token cannot go into a role, action or config key. There is no field for IP addresses or user
 agents. A new field in an existing event bumps `EVENT_VERSION`. A new event type starts at the
 current version, because no stored entry of that type exists yet.
+
+An entry says in `event_version` which version wrote it, and entries of version 1 still verify. Version 2
+added `permissions` to `api_token_created`. In an entry of version 1 it is `None`, and the payload digest
+leaves it out.
+
+`client_grant_changed` records what an OAuth client may do for an account. Its `change` is `created`,
+`changed`, `revoked` or `reconnected`, and `permissions` holds what the client may do after it. That is
+nothing after a revoke.
 
 ## Pseudonymous subjects and erasure
 
@@ -52,15 +60,17 @@ baukit-auth, baukit-erasure and baukit-data-subject can depend on it without a c
 |---|---|---|
 | `login` | `BrowserSessionState` (baukit-auth) | after the exchange commits the session |
 | `api_token_created`, `api_token_revoked` | `ApiTokenService` (baukit-auth) | after the store write |
-
-Every emitter names the account by its authentication subject, the key erasure forgets. API tokens
-only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditAccount`; the default
-`OwnerIdIsSubject` matches `ApiTokenVerifier`, which uses the owner id as the subject.
+| `client_grant_changed` | `PostgresClientGrantStore` (baukit-auth) | in the transaction of the change |
 | `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
 | `data_exported` | data-subject export worker | in the result transaction, once per subject |
 | `consent_changed` | `PostgresConsentStore` (baukit-data-subject) | in the transaction that appends the consent record |
 | `config_changed` | `audited_log_level_router` (baukit-ops) | before `PUT /ops/log-level` changes the filter; a failed record leaves the filter and answers 503 |
 | `config_changed` | `audited_rotate_keys_router` (baukit-ops) | before `POST /admin/keys/rotate` asks for a rotation, with the key `rotate_keys:<ring>`; a failed record requests nothing and answers 503 |
+
+Every emitter names the account by its authentication subject, the key erasure forgets. API tokens
+only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditAccount`; the default
+`OwnerIdIsSubject` matches `ApiTokenVerifier`, which uses the owner id as the subject. Client grants do
+the same.
 
 Crates that already hold a PostgreSQL transaction call `TransactionalAuditEvents::record_in` (the
 `postgres` feature), so the entry commits or rolls back with the action. `PostgresAuditEvents`
@@ -106,14 +116,17 @@ then for each field, in the order of the table below:
 |---|---|
 | `login` | `subject`, `method`, `outcome` |
 | `role_changed` | `actor`, `subject`, `role`, `change` |
-| `api_token_created`, `api_token_revoked` | `actor`, `subject`, `token_id` |
+| `api_token_created` | `actor`, `subject`, `token_id`, and from version 2 `permissions` |
+| `api_token_revoked` | `actor`, `subject`, `token_id` |
+| `client_grant_changed` | `actor`, `subject`, `grant_id`, `change`, `permissions` |
 | `data_exported`, `subject_erased` | `actor`, `subject`, `request_id` |
 | `admin_action` | `actor`, `action`, `target` |
 | `config_changed` | `actor`, `key` |
 | `confidential_read` | `actor`, `table`, `record_id`, `purpose` |
 | `consent_changed` | `subject`, `purpose`, `policy_version`, `change` |
 
-UUIDs are lowercase hyphenated text. `actor` is absent for the system and the subject UUID otherwise.
+UUIDs are lowercase hyphenated text. `permissions` is the sorted codes joined with a comma, and empty text
+when there is none. `actor` is absent for the system and the subject UUID otherwise.
 Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`, `withdrawn`).
 
 The entry bytes are:
@@ -126,7 +139,7 @@ payload_digest (32 bytes)
 ```
 
 and `hash = SHA-256(prev_hash || entry bytes)`. The first entry of a tenant has a `prev_hash` of 32
-zero bytes. `fixtures/audit/chain-v1.json` holds three chained entries with their bytes and hashes,
+zero bytes. `fixtures/audit` holds a chain of each event version with its bytes and hashes,
 computed by a separate reference encoder. `tests/vectors.rs` replays them.
 
 ## Database guards

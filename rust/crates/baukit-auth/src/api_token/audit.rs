@@ -1,6 +1,6 @@
-use std::future::Future;
+use std::{collections::BTreeSet, future::Future};
 
-use baukit_audit::{AuditAction, AuditEvents};
+use baukit_audit::{AuditAction, AuditError, AuditEvents, Code};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -36,15 +36,24 @@ pub(super) struct TokenAudit<A, K> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum TokenChange {
-    Created,
+pub(super) enum TokenChange<'a> {
+    Created(&'a BTreeSet<String>),
     Revoked,
+}
+
+pub(crate) fn permission_codes(
+    permissions: &BTreeSet<String>,
+) -> Result<BTreeSet<Code>, AuditError> {
+    permissions
+        .iter()
+        .map(|permission| Code::new(permission))
+        .collect()
 }
 
 impl<A: AuditEvents, K: ApiTokenAuditAccount> TokenAudit<A, K> {
     pub(super) async fn record(
         &self,
-        change: TokenChange,
+        change: TokenChange<'_>,
         owner_id: Uuid,
         token_id: Uuid,
         at: Timestamp,
@@ -55,13 +64,22 @@ impl<A: AuditEvents, K: ApiTokenAuditAccount> TokenAudit<A, K> {
             .await
             .map_err(ApiTokenError::Storage)?;
         let account = account.as_str();
+        let permissions = match change {
+            TokenChange::Created(grants) => permission_codes(grants).map_err(failed)?,
+            TokenChange::Revoked => BTreeSet::new(),
+        };
         let action = match change {
-            TokenChange::Created => AuditAction::ApiTokenCreated { account, token_id },
+            TokenChange::Created(_) => AuditAction::ApiTokenCreated {
+                account,
+                token_id,
+                permissions: &permissions,
+            },
             TokenChange::Revoked => AuditAction::ApiTokenRevoked { account, token_id },
         };
-        self.events
-            .record(action, at)
-            .await
-            .map_err(|error| ApiTokenError::Storage(ApiTokenStoreError::internal(error)))
+        self.events.record(action, at).await.map_err(failed)
     }
+}
+
+fn failed(error: AuditError) -> ApiTokenError {
+    ApiTokenError::Storage(ApiTokenStoreError::internal(error))
 }

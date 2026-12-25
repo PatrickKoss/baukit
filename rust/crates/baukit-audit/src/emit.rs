@@ -1,9 +1,12 @@
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{AuditError, Code, ConfidentialRead, ConsentChange, LoginMethod, Outcome, RoleChange};
+use crate::{
+    AuditError, Code, ConfidentialRead, ConsentChange, GrantChange, LoginMethod, Outcome,
+    RoleChange,
+};
 
 /// An action to record, named by account ids. The adapter swaps each account id for its
 /// pseudonym before anything reaches the chain.
@@ -24,6 +27,7 @@ pub enum AuditAction<'a> {
     ApiTokenCreated {
         account: &'a str,
         token_id: Uuid,
+        permissions: &'a BTreeSet<Code>,
     },
     ApiTokenRevoked {
         account: &'a str,
@@ -60,6 +64,18 @@ pub enum AuditAction<'a> {
     },
     /// A read of a [`crate::Confidential`] value.
     ConfidentialRead(ConfidentialRead<'a>),
+    /// A change of what an OAuth client may do for an account.
+    ClientGrantChanged(ChangedClientGrant<'a>),
+}
+
+/// The client grant that [`AuditAction::ClientGrantChanged`] records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ChangedClientGrant<'a> {
+    pub account: &'a str,
+    pub grant_id: Uuid,
+    pub change: GrantChange,
+    /// What the client may do after the change. Empty after a revoke.
+    pub permissions: &'a BTreeSet<Code>,
 }
 
 impl AuditAction<'_> {
@@ -76,6 +92,7 @@ impl AuditAction<'_> {
             Self::ConfigChanged { .. } => "config_changed",
             Self::ConsentChanged { .. } => "consent_changed",
             Self::ConfidentialRead(_) => "confidential_read",
+            Self::ClientGrantChanged(_) => "client_grant_changed",
         }
     }
 }

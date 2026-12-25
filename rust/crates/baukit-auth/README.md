@@ -438,6 +438,17 @@ ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
 revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
 the default permissions again.
 
+`with_audit_events` records a `client_grant_changed` entry for each created, changed, revoked and
+reconnected grant, in the transaction of the change. If the entry cannot be written, the change does not
+stay. The first request of a client then fails too. Entries name the account by its owner id. Set
+`with_audit_account` when that is not the authentication subject, as for API tokens:
+
+```rust,ignore
+let store = PostgresClientGrantStore::new(pool.clone())
+    .with_audit_events(PostgresAuditEvents::new(pool, tenant))
+    .with_audit_account(accounts);
+```
+
 A write that must not commit after a revoke checks the grant again in its own transaction and holds
 the row. A request that only records its last use does not wait for that lock:
 
@@ -446,6 +457,9 @@ SELECT 1 FROM client_grants
 WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL AND revoked_at IS NULL AND expires_at > $3
 FOR SHARE;
 ```
+
+Run this check before the transaction records an audit entry. A revoke locks the grant first and the audit
+chain second, so the other order can deadlock.
 
 ## Personal access tokens
 

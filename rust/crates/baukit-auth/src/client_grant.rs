@@ -43,6 +43,8 @@ use crate::{
 };
 
 #[cfg(feature = "sqlx-postgres")]
+mod audit;
+#[cfg(feature = "sqlx-postgres")]
 mod postgres;
 
 #[cfg(feature = "sqlx-postgres")]

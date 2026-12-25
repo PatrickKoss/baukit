@@ -9,6 +9,7 @@ mod browser_session;
 mod callers;
 mod capture_erasure;
 mod client_auth;
+mod client_grant_audit;
 mod client_grants;
 mod client_grants_vs_fake;
 mod keycloak_client_auth;

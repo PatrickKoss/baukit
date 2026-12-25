@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-    Actor, AuditAction, AuditError, AuditEvent, AuditEvents, ConfidentialRead, SubjectRef,
-    TenantId, TransactionalAuditEvents, append_in_transaction,
+    Actor, AuditAction, AuditError, AuditEvent, AuditEvents, ChangedClientGrant, Code,
+    ConfidentialRead, SubjectRef, TenantId, TransactionalAuditEvents, append_in_transaction,
 };
 
 /// [`AuditEvents`] on the `baukit_audit_*` tables for one tenant. Account ids become
@@ -78,23 +80,17 @@ async fn resolve(
             role: role.clone(),
             change,
         },
-        AuditAction::ApiTokenCreated { account, token_id } => {
+        AuditAction::ApiTokenCreated {
+            account,
+            token_id,
+            permissions,
+        } => {
             let subject = pseudonym_in(connection, tenant, account).await?;
-            let actor = Actor::Subject(subject);
-            AuditEvent::ApiTokenCreated {
-                actor,
-                subject,
-                token_id,
-            }
+            token_created(subject, token_id, permissions)
         }
         AuditAction::ApiTokenRevoked { account, token_id } => {
             let subject = pseudonym_in(connection, tenant, account).await?;
-            let actor = Actor::Subject(subject);
-            AuditEvent::ApiTokenRevoked {
-                actor,
-                subject,
-                token_id,
-            }
+            token_revoked(subject, token_id)
         }
         AuditAction::DataExported {
             account,
@@ -132,6 +128,39 @@ async fn resolve(
             change,
         },
         AuditAction::ConfidentialRead(read) => confidential_read(connection, tenant, read).await?,
+        AuditAction::ClientGrantChanged(grant) => grant_changed(connection, tenant, grant).await?,
+    })
+}
+
+fn token_created(subject: SubjectRef, token_id: Uuid, permissions: &BTreeSet<Code>) -> AuditEvent {
+    AuditEvent::ApiTokenCreated {
+        actor: Actor::Subject(subject),
+        subject,
+        token_id,
+        permissions: Some(permissions.clone()),
+    }
+}
+
+const fn token_revoked(subject: SubjectRef, token_id: Uuid) -> AuditEvent {
+    AuditEvent::ApiTokenRevoked {
+        actor: Actor::Subject(subject),
+        subject,
+        token_id,
+    }
+}
+
+async fn grant_changed(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    grant: ChangedClientGrant<'_>,
+) -> Result<AuditEvent, AuditError> {
+    let subject = pseudonym_in(connection, tenant, grant.account).await?;
+    Ok(AuditEvent::ClientGrantChanged {
+        actor: Actor::Subject(subject),
+        subject,
+        grant_id: grant.grant_id,
+        change: grant.change,
+        permissions: grant.permissions.clone(),
     })
 }
 

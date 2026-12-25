@@ -15,6 +15,7 @@ mod job;
 mod memory;
 #[cfg(feature = "maintenance")]
 mod pass;
+mod payload;
 mod port;
 #[cfg(feature = "postgres")]
 mod postgres;
@@ -45,11 +46,11 @@ pub use chain::{ChainBreak, ChainHead, ChainVerifier, StoredEntry, VerifyError};
 pub use confidential::{Confidential, ConfidentialRead};
 #[cfg(feature = "postgres")]
 pub use emit::TransactionalAuditEvents;
-pub use emit::{AuditAction, AuditEvents, NoAuditEvents};
+pub use emit::{AuditAction, AuditEvents, ChangedClientGrant, NoAuditEvents};
 pub use error::AuditError;
 pub use event::{
-    Actor, AuditEvent, Code, ConsentChange, DataClass, EVENT_VERSION, LoginMethod, Outcome,
-    RoleChange, SubjectRef, TenantId, Via,
+    Actor, AuditEvent, Code, ConsentChange, DataClass, EVENT_VERSION, GrantChange, LoginMethod,
+    Outcome, RoleChange, SubjectRef, TenantId, Via,
 };
 #[cfg(feature = "maintenance")]
 pub use job::{AuditMaintenanceJob, MAINTENANCE_JOB_TYPE};
