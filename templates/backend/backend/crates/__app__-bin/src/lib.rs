@@ -58,6 +58,7 @@ mod consent;
 mod data_keys;
 mod identity;
 mod identity_readiness;
+mod permissions;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router, end_background_work,
 };
@@ -74,8 +75,11 @@ pub use data_keys::{
     register_identity_provider_readiness,
 };
 
-const PRODUCT: &str = "{{ context.app_name }}";
+pub use permissions::permission_list;
 
+const PRODUCT: &str = "{{ context.app_name }}";
+{% if context.auth_oidc and context.mobile %}const MOBILE_CLIENT: &str = "{{ context.mobile_client_id }}";
+{% endif %}
 {% endif %}#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ProductConfig {
@@ -157,6 +161,10 @@ pub struct AuthConfig {
     pub client_id: String,
     pub publishable_key: String,
     pub authorized_parties: Vec<String>,
+    /// OIDC only: the client IDs of this product's own apps, whose tokens are the user's session. A
+    /// token of any other client is an agent and needs a permission for each route. The client of
+    /// an enabled browser session always counts.
+    pub first_party_clients: Vec<String>,
     /// Clerk only: accept tokens without `azp`, which native apps send. A present `azp` must still be allowed.
     pub allow_missing_azp: bool,
     pub jwks_uri: Option<String>,
@@ -180,6 +188,7 @@ impl Default for AuthConfig {
             client_id: String::new(),
             publishable_key: String::new(),
             authorized_parties: {% if context.auth_clerk %}vec![{% for port in context.web_origin_ports %}"http://localhost:{{ port }}".into(){{ ", " if not loop.last }}{% endfor %}]{% else %}Vec::new(){% endif %},
+            first_party_clients: {% if context.auth_oidc and (context.web or context.pwa or context.mobile) %}vec![{% if context.web or context.pwa %}format!("{PRODUCT}-web"){{ ", " if context.mobile }}{% endif %}{% if context.mobile %}MOBILE_CLIENT.into(){% endif %}]{% else %}Vec::new(){% endif %},
             allow_missing_azp: {{ "true" if context.mobile else "false" }},
             jwks_uri: None,
             issuer: {% if context.auth_oidc %}format!("http://localhost:{{ context.keycloak_host_port }}/realms/{PRODUCT}"),{% elif context.auth_workos %}"https://api.workos.com/".into(),{% else %}String::new(),{% endif %}

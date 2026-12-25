@@ -45,6 +45,13 @@ case "$*" in
     ;;
 esac
 case $1 in
+  image) exit 1 ;;
+  pull)
+    [ -s "$FAKE/pull-failures" ] || exit 0
+    head -n 1 "$FAKE/pull-failures" >&2
+    : >"$FAKE/pull-failures"
+    exit 1
+    ;;
   build)
     for context; do :; done
     rm -rf "$FAKE/context"
@@ -228,6 +235,17 @@ class BackendImageSmokeTest(unittest.TestCase):
         result = self.smoke()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("-redis", self.recorded("started"))
+
+    def test_the_redis_image_is_asked_for_again_unless_it_is_missing(self) -> None:
+        self.write("compose.yaml", "services:\n  redis:\n    image: redis:8\n")
+        self.write("backend/image-smoke.env", "APP__CACHE_URL=redis://127.0.0.1:6379/\n")
+        for failure, status, pulls in ((RESET, 0, 2), (MISSING, 1, 1)):
+            with self.subTest(failure):
+                for record in ("calls", "started", "removed"):
+                    self.command(record, "")
+                self.command("pull-failures", f"{failure}\n")
+                self.assertEqual(self.smoke().returncode, status)
+                self.assertEqual(self.recorded("calls").count("pull --quiet redis:8\n"), pulls)
 
     def probe(self, status: int) -> int:
         class Answer(BaseHTTPRequestHandler):

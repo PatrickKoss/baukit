@@ -3,7 +3,8 @@ pub use platform::*;
 {% if context.auth_enabled %}mod organizations;
 pub use organizations::*;
 {% endif %}
-{% endif %}{% if context.auth_enabled %}mod export;
+{% endif %}{% if context.auth_enabled %}pub mod access;
+mod export;
 pub use export::EXPORT_CATEGORIES;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -748,6 +749,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% if context.platform %}    let mut platform = baukit_suite::platform::PlatformOpenApi::openapi();
     layer_error_rules(ErrorResponseRules::new()).apply(&mut platform);
     document.merge(platform);
+{% endif %}{% if context.auth_enabled %}    baukit_auth::access::document_access(access::ROUTES, &mut document);
 {% endif %}    document
 }
 
@@ -780,6 +782,11 @@ fn error_response_rules() -> ErrorResponseRules {
             When::Secured,
             401,
             "A valid bearer credential is required; profile_erased rejects fenced subjects.",
+        )
+        .status(
+            When::Secured,
+            403,
+            "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
         ){% endif %};
     layer_error_rules(rules)
 }

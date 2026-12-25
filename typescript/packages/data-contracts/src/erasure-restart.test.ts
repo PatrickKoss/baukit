@@ -272,11 +272,13 @@ describe('a profile the server erased while it was open', () => {
     },
   );
 
-  it('reports a mark that failed although the deletion worked', async () => {
+  it('reports marks that failed at the call and before the deletion that worked', async () => {
     const { device } = await deviceWithTwoAccounts();
     const app = startApp(device);
     await app.selectSubject('account-a');
-    vi.spyOn(device.registry, 'write').mockRejectedValueOnce(new Error(STORAGE_FAILURE));
+    vi.spyOn(device.registry, 'write')
+      .mockRejectedValueOnce(new Error(STORAGE_FAILURE))
+      .mockRejectedValueOnce(new Error(STORAGE_FAILURE));
 
     await expect(app.handleProfileErased('account-a')).rejects.toThrow(STORAGE_FAILURE);
 

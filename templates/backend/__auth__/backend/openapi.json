@@ -385,6 +385,24 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "413": {
             "content": {
               "application/json": {
@@ -485,12 +503,15 @@
         },
         "security": [
           {
-            "bearerAuth": []
+            "bearerAuth": [
+              "items:read"
+            ]
           }
         ],
         "tags": [
           "items"
-        ]
+        ],
+        "x-access": "granted"
       },
       "post": {
         "operationId": "create_item",
@@ -557,6 +578,24 @@
                   "type": "string"
                 }
               },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
                 "schema": {
@@ -719,12 +758,15 @@
         },
         "security": [
           {
-            "bearerAuth": []
+            "bearerAuth": [
+              "items:write"
+            ]
           }
         ],
         "tags": [
           "items"
-        ]
+        ],
+        "x-access": "granted"
       }
     },
     "/items/{id}": {
@@ -788,6 +830,24 @@
                   "type": "string"
                 }
               },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
                 "schema": {
@@ -914,12 +974,15 @@
         },
         "security": [
           {
-            "bearerAuth": []
+            "bearerAuth": [
+              "items:delete"
+            ]
           }
         ],
         "tags": [
           "items"
-        ]
+        ],
+        "x-access": "granted"
       },
       "get": {
         "operationId": "get_item",
@@ -996,6 +1059,24 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1114,12 +1195,15 @@
         },
         "security": [
           {
-            "bearerAuth": []
+            "bearerAuth": [
+              "items:read"
+            ]
           }
         ],
         "tags": [
           "items"
-        ]
+        ],
+        "x-access": "granted"
       },
       "put": {
         "operationId": "update_item",
@@ -1198,6 +1282,24 @@
                   "type": "string"
                 }
               },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
                 "schema": {
@@ -1360,12 +1462,15 @@
         },
         "security": [
           {
-            "bearerAuth": []
+            "bearerAuth": [
+              "items:write"
+            ]
           }
         ],
         "tags": [
           "items"
-        ]
+        ],
+        "x-access": "granted"
       }
     },
     "/me": {
@@ -1470,6 +1575,24 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "413": {
             "content": {
               "application/json": {
@@ -1575,7 +1698,8 @@
         ],
         "tags": [
           "auth"
-        ]
+        ],
+        "x-access": "sessionOnly"
       },
       "get": {
         "operationId": "current_user",
@@ -1640,6 +1764,24 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "413": {
             "content": {
               "application/json": {
@@ -1745,7 +1887,8 @@
         ],
         "tags": [
           "auth"
-        ]
+        ],
+        "x-access": "sessionOnly"
       }
     },
     "/me/consents": {
@@ -1826,6 +1969,24 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "413": {
             "content": {
               "application/json": {
@@ -1931,7 +2092,8 @@
         ],
         "tags": [
           "consent"
-        ]
+        ],
+        "x-access": "sessionOnly"
       }
     },
     "/me/consents/history": {
@@ -1998,6 +2160,24 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "413": {
             "content": {
               "application/json": {
@@ -2103,7 +2283,8 @@
         ],
         "tags": [
           "consent"
-        ]
+        ],
+        "x-access": "sessionOnly"
       }
     },
     "/me/consents/{purpose}": {
@@ -2198,6 +2379,24 @@
                   "type": "string"
                 }
               },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
                 "schema": {
@@ -2383,7 +2582,8 @@
         ],
         "tags": [
           "consent"
-        ]
+        ],
+        "x-access": "sessionOnly"
       }
     },
     "/me/erasures/{operationId}": {
@@ -2453,6 +2653,24 @@
                   "type": "string"
                 }
               },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
                 "schema": {
@@ -2584,7 +2802,8 @@
         ],
         "tags": [
           "auth"
-        ]
+        ],
+        "x-access": "sessionOnly"
       }
     },
     "/me/export": {
@@ -2643,6 +2862,24 @@
                   "type": "string"
                 }
               },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
                 "schema": {
@@ -2756,7 +2993,8 @@
         ],
         "tags": [
           "auth"
-        ]
+        ],
+        "x-access": "sessionOnly"
       }
     },
     "/sync/items": {
@@ -2870,6 +3108,24 @@
                   "type": "string"
                 }
               },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
                 "schema": {
@@ -2996,12 +3252,15 @@
         },
         "security": [
           {
-            "bearerAuth": []
+            "bearerAuth": [
+              "items:read"
+            ]
           }
         ],
         "tags": [
           "items"
-        ]
+        ],
+        "x-access": "granted"
       }
     }
   },

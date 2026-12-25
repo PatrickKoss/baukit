@@ -35,7 +35,8 @@ crates and packages your product uses.
    create new ones. An old token without an expiry still signs in, and a permission in the old form matches no rule.
 6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
    client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
-   counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list.
+   counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list. A generated backend sets the list
+   in its configuration, see step 23.
 7. Web and mobile apps: show every page in the chosen language. Mobile apps with sign-in also keep notices out of the
    status bar.
    - Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx`, `notice-inset.test.tsx` and `auth-feedback.ts` from the
@@ -104,7 +105,7 @@ crates and packages your product uses.
       good. Before, every tool that writes had this hint, and assistants use it to ask the person first.
     - Export `backend/mcp-tools.json` again and review the changed hints.
 12. Products with an `AccessTable`: add a test with `baukit_test::assert_access_table(&router, &table, &document)`. Pass
-    the router without its rate limiter, and use a test database.
+    the router without its rate limiter, and use a test database. A generated backend has this test, see step 23.
 13. Products that let OAuth clients connect, such as AI assistants, can store what each client may do, so that a user
     sees, changes and revokes it. The section [connected OAuth
     clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the code.
@@ -201,6 +202,80 @@ crates and packages your product uses.
     - An account erasure locks the owner row with `FOR UPDATE` first, then deletes your own rows, then the grants and API
       tokens, and writes audit entries last. In another order an erasure and a write can end in a deadlock.
     - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
+23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
+    OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
+    - Copy `access.rs` from a fresh render into your API crate and write one line per route: `Granted(&[..])` with a
+      permission, `SessionOnly` for the account, consents, the export and everything else that only the person may do,
+      or `Public`. Use `Public` also for a route that checks its caller itself, such as a webhook with a signature.
+    - Copy `permissions.rs` and `rate_limits.rs` into the `-bin` crate, and merge `compose.rs`, `lib.rs` and
+      `src/bin/openapi.rs`. Pass every router that you merge late through `protect_routes`, and add its routes to
+      `late_routes`. A router merged after it has no access check.
+    - With `OidcVerifier`: merge `config.rs`, `lib.rs` and `identity.rs`. Set `auth.first_party_clients`, or
+      `<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array, to the client IDs of your own web and mobile apps in every
+      environment. The client of an enabled browser session counts without an entry. When your app gets 403
+      `permission_denied` on `/me`, compare the claim `azp` of its token with the list.
+    - With an MCP endpoint: use the permission constants of the API crate in the MCP crate.
+    - Copy `backend/tests/composed/access.rs` and `backend/tests/support/sessions.rs`, and add your late routes.
+    - Run `make openapi`. Commit `backend/openapi.json`, `backend/permissions.json` and the new `openapi.d.ts`.
+    - Change tests and clients that expect 405 for a method that a path does not have. They get 403.
+24. Web products: copy `web/e2e/tests/qa.ts` and `web/e2e/tests/qa-popup-contrast.spec.ts` from a fresh render. The axe
+    scan no longer fails on page text below an open menu. If you limited a scan to the open menu for this reason, remove
+    the limit, because it also leaves out everything beside the menu. `qa.ts` now imports
+    `@baukit/type-guards`, so add that dev dependency if `web/package.json` lacks it.
+25. Phone apps with links or notifications: `useOpenLink()` now opens a link in the tabs that are already open when pages
+    such as `settings` lie above them. Those pages close, and the other tabs keep their state.
+    - If your app opens a tapped notification with `router.push(link)` or `router.replace(link)`, call
+      `const openLink = useOpenLink()` from `@baukit/navigation/expo-router` in the component and use `openLink(link)`.
+      From a page above the tabs, `push` and `replace` add a second, empty set of tabs.
+    - Don't switch to `router.dismissTo`. It leaves out the start page of the section, and from a tab it does nothing for
+      another section.
+26. Phone apps with sign-in: a link no longer closes the page while the app deletes the profile.
+    - Copy `mobile/src/link-during-deletion.ts` and `link-during-deletion.test.tsx`.
+    - In `mobile/src/opened-link.ts`, let `rememberLaterLink` return the link or `null`.
+    - In `mobile/app/+native-intent.ts`, let `redirectSystemPath` return `null` while `staysOnDeletion(...)` is true. Its
+      return type is `string | null`.
+    - In `mobile/app/delete-profile.tsx`, call `useLinksAfterDeletion(auth.subject)` and run the body of `erase` through
+      the function it returns.
+    - Links that your app opens in other ways, such as from a notification, are not held. Don't open them while
+      `delete-profile` is the open page.
+27. Phone apps with sign-in: `error instanceof OidcError` also works in Jest with `@babel/runtime` 7.29.14 or older. If
+    you added a `transform` with `engine: 'hermes'` to `mobile/jest.config.cjs` for this reason, remove it, and copy
+    `mobile/src/error-classes.test.ts`.
+28. Copy the scripts that ask a registry again after a reset connection, each with its test. The new gate settings are in
+    `docs/gate-shared-host.md` of the product.
+    - Strict gate: `scripts/quality-gate.sh`, `scripts/gate.py`, `scripts/gate_admission.py`, `scripts/baukit_cli.py`,
+      `docs/quality-gate.md` and the new `docs/gate-shared-host.md`, and link the new document from `docs/README.md`.
+      `baukit check` fails while it is missing.
+    - Backends: `scripts/release.sh`, `scripts/release-dry-run.test.py` and `scripts/backend-image-smoke.sh`. With
+      sign-in also `scripts/test-keycloak-theme-patches.sh`.
+    - Web products: `web/scripts/playwright-image.sh`.
+    - If the result of a gate step depends on the load of the host, give the step a limit under
+      `[quality.admission.quiet_steps]`.
+    - If a gate cannot write to the shared CLI folder, delete `~/.cache/baukit/cli-target/v<version>` once.
+29. Products with `baukit-audit`: consents and sales have chains of their own next to the main chain of a tenant. Entries
+    about consents stay 3 years after the consent ends, entries about sales 10 years after the end of their calendar
+    year, and everything else 400 days, also privacy entries, which stayed 3 years before. No migration is needed.
+    - `tenant_id` holds the tenant, the tenant with `#consent`, or the tenant with `#billing`. Let SQL of your own read
+      all three. A join of `baukit_audit_entries` with `baukit_audit_subjects` on `tenant_id` finds only the main chain.
+    - `TenantId` allows 1 to 120 bytes and refuses names that end with `#consent` or `#billing`.
+    - `DataClass` has the new values `Consent` and `Billing`. Call `RetentionPolicy::cutoff` instead of `period`. No
+      setting changes the period of billing entries.
+    - `AuditAction::ConsentChanged` takes a `ChangedConsent`. Set `given_at` for a withdrawal. Record a sale with
+      `AuditAction::BillingChanged`.
+    - `ApiTokenCreated` needs `permissions`. `EVENT_VERSION` is 2, and old entries still verify.
+    - `AuditLog::entries`, `AuditLog::head` and `ChainVerifier::new` take an `AuditChain`. `ChainBreak::Chain` replaces
+      `ChainBreak::Tenant`.
+    - `retain_batch` takes a `RetentionCursor`. Begin with `RetentionCursor::START` and pass `next` until it is `None`.
+      `apply_retention` has not changed.
+    - In a transaction, write billing entries first, then consent entries, then the others. An erasure calls
+      `withdraw_and_erase_consents` before it records `subject_erased`.
+30. Products that store the grants of OAuth clients (step 13): `PostgresClientGrantStore` records each change of a grant
+    with `with_audit_events`. Add `with_audit_account` if the owner of a grant is not the subject of the sign-in.
+31. Products with an activity feed (step 14): to show sign-ins, tokens and other security events in it, turn on the
+    feature `activity` of `baukit-erasure`, wrap your audit events in `FeedAuditEvents` and run each request in
+    `with_security_feed`. Begin a transaction that calls `record_in` with `TransactionalAuditEvents::begin` or
+    `begin_fenced_write`, also before `Caller::recheck`. After a plain `pool.begin()`, the write and an erasure of the
+    same account can block each other, and PostgreSQL ends one of them with 40P01.
 
 ## Upgrading 0.51.4 to 0.52.0
 

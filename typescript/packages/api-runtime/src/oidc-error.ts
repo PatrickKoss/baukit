@@ -26,8 +26,9 @@ export type OidcErrorCode = keyof typeof SAFE_ERROR_MESSAGES;
 /**
  * An authentication failure whose message is safe to display or log.
  *
- * `instanceof` compares the shape, so it also accepts an error of another installed copy of this
- * package.
+ * `instanceof` also accepts an error with the same shape, such as one of another installed copy of
+ * this package. An instance that is still under construction counts too, because Babel's ES5 classes
+ * check that in the constructor.
  */
 export class OidcError extends Error {
   public readonly code: OidcErrorCode;
@@ -55,10 +56,11 @@ export class OidcError extends Error {
 
   public static override [Symbol.hasInstance](value: unknown): value is OidcError {
     return (
-      isRecord(value) &&
-      value['name'] === 'OidcError' &&
-      typeof value['code'] === 'string' &&
-      typeof value['retryable'] === 'boolean'
+      super[Symbol.hasInstance](value) ||
+      (isRecord(value) &&
+        value['name'] === 'OidcError' &&
+        typeof value['code'] === 'string' &&
+        typeof value['retryable'] === 'boolean')
     );
   }
 }

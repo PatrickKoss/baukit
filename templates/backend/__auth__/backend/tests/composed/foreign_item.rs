@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, error::Error, net::SocketAddr, time::Duration};
+use std::{collections::BTreeMap, error::Error, net::SocketAddr};
 
 use axum::{
     Router,
@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use super::support::{self, AUDIENCE, Quota};
+use super::support::{self, Quota};
 use crate::support::erasure::erasure_fixture;
+use crate::support::sessions;
 
-const LIFETIME: Duration = Duration::from_secs(60);
 const RESPONSE_LIMIT: usize = 64 * 1024;
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -69,10 +69,9 @@ async fn an_item_of_another_account_answers_like_an_unused_id() -> Result<(), Bo
     let fixture = erasure_fixture().await?;
     let composed = support::compose(&Quota::GENEROUS, Some(fixture.erasure.clone())).await?;
     let account = |subject: &str| -> Result<Account<'_>, Box<dyn Error>> {
-        let claims = composed.issuer.claims(subject, AUDIENCE, LIFETIME)?;
         Ok(Account {
             router: &composed.api.router,
-            authorization: format!("Bearer {}", composed.issuer.mint(&claims)?),
+            authorization: format!("Bearer {}", sessions::token(&composed.issuer, subject)?),
         })
     };
     let owner = account("item-owner")?;

@@ -501,7 +501,7 @@ prepare_snapshot() {
       git -c user.name='Baukit e2e' -c user.email='e2e@invalid' commit -q -m 'Baukit e2e snapshot'
   )
   git clone -q --bare "$tree" "$git_root/baukit.git"
-  docker build -q -f "$platform_dir/local-git-http.Dockerfile" -t "$image" "$platform_dir" >/dev/null
+  bash "$repo_root/scripts/docker-retry.sh" docker build -q -f "$platform_dir/local-git-http.Dockerfile" -t "$image" "$platform_dir" >/dev/null
 }
 
 start_snapshot() {
@@ -525,13 +525,13 @@ serve_snapshot() {
 
 build_echo_images() {
   local pids=() rc=0 pid
-  docker build -q -t "$echo_image" "$e2e_dir/echo" >/dev/null &
+  bash "$repo_root/scripts/docker-retry.sh" docker build -q -t "$echo_image" "$e2e_dir/echo" >/dev/null &
   pids+=("$!")
-  docker build -q -t "$echo_faulty_image" --build-arg ECHO_CONF=faulty.conf "$e2e_dir/echo" >/dev/null &
+  bash "$repo_root/scripts/docker-retry.sh" docker build -q -t "$echo_faulty_image" --build-arg ECHO_CONF=faulty.conf "$e2e_dir/echo" >/dev/null &
   pids+=("$!")
-  docker build -q -t "$echo_fading_image" --build-arg ECHO_CONF=fading.conf "$e2e_dir/echo" >/dev/null &
+  bash "$repo_root/scripts/docker-retry.sh" docker build -q -t "$echo_fading_image" --build-arg ECHO_CONF=fading.conf "$e2e_dir/echo" >/dev/null &
   pids+=("$!")
-  docker build -q -t "$web_image" "$e2e_dir/web" >/dev/null &
+  bash "$repo_root/scripts/docker-retry.sh" docker build -q -t "$web_image" "$e2e_dir/web" >/dev/null &
   pids+=("$!")
   for pid in "${pids[@]}"; do
     wait "$pid" || rc=1

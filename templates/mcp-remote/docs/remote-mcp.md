@@ -18,7 +18,8 @@ function to select another policy, as the guide describes.
 
 ## Add a tool
 
-Give each tool the `permissions` a caller needs, as constants such as
+Give each tool the `permissions` a caller needs, as constants in
+`backend/crates/{{ context.app_name }}-api/src/access.rs` such as
 `Permission::new("items:write")`. The name is `<resource>:<action>` with one of
 the actions `read`, `write`, `delete`, `send`, `spend` and `fetch`, and it is also
 the OAuth scope. The actions decide the hints a client reads. A tool that only

@@ -1144,3 +1144,38 @@ async fn issue_and_revoke_record_one_audit_action_each() {
         ]
     );
 }
+
+#[derive(Clone, Default)]
+struct RecordedPermissions(std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>);
+
+impl baukit_audit::AuditEvents for RecordedPermissions {
+    async fn record(
+        &self,
+        action: baukit_audit::AuditAction<'_>,
+        _at: Timestamp,
+    ) -> Result<(), baukit_audit::AuditError> {
+        if let baukit_audit::AuditAction::ApiTokenCreated { permissions, .. } = action {
+            let codes = permissions
+                .iter()
+                .map(|code| code.as_str().to_owned())
+                .collect();
+            self.0.lock().expect("permissions").push(codes);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_new_token_is_recorded_with_what_it_may_do() {
+    let (_store, service) = service();
+    let audit = RecordedPermissions::default();
+    let service = service.with_audit_events(audit.clone());
+    let issued = service
+        .issue_at(Uuid::now_v7(), request("Automation"), instant())
+        .await
+        .expect("issue");
+
+    let granted: Vec<String> = issued.token.grants.into_iter().collect();
+    assert!(!granted.is_empty());
+    assert_eq!(*audit.0.lock().expect("permissions"), [granted]);
+}

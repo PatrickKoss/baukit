@@ -38,11 +38,19 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 | Entitlements past `grace_until` while the hub fails | `503`, `Retry-After` from the open breaker or the remaining cooldown (10 s) | route | `baukit-suite/src/platform/cache.rs` `ENTITLEMENT_FAILURE_COOLDOWN` |
 | Plan entitlements or credits unavailable | `503`, `Retry-After: 5` | route | `baukit-suite/src/platform/plan.rs` `PLAN_RETRY_AFTER_SECONDS` |
 | Suite service unavailable | `503`, `Retry-After: 300` | route | `baukit-suite/src/domain/mod.rs` `SUITE_UNAVAILABLE_RETRY_SECONDS` |
+| Suite route: database or pool cannot serve | `503`, `Retry-After: 5` | service | `baukit-suite/src/adapters/http_support.rs` `STORAGE_RETRY_SECONDS` |
+| Suite route: a statement timed out, or the rate limiter failed | `503`, `Retry-After: 5` | route | the same |
+| Hub event that the inbox or its handler cannot take | `503`, `Retry-After: 5` | route | `baukit-suite/src/platform/receiver.rs` `UNAVAILABLE_RETRY_SECONDS` |
+| MCP authentication policy unavailable | `503`, `Retry-After: 5` | route | `baukit-mcp/src/security.rs` `IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS` |
 | Failed-job requeue store error on the ops port | `503`, `Retry-After: 5` | route | `baukit-ops/src/jobs_admin.rs` `STORE_RETRY_AFTER` |
 | Key rotation request store error on the ops port | `503`, `Retry-After: 5` | route | `baukit-ops/src/keys_admin.rs` `STORE_RETRY_AFTER` |
 | Check for an erased profile before every signed-in route: database or pool cannot serve | `503`, `Retry-After: 5` | service | `baukit-erasure/src/model.rs` `DATABASE_RETRY_AFTER` |
+| Erasure whose subjects another transaction changed meanwhile | `503`, `Retry-After: 1` | route | `baukit-erasure/src/model.rs` `SUBJECTS_RETRY_AFTER` |
+| Data subject route: database or pool cannot serve | `503`, `Retry-After: 5` | service | `baukit-data-subject/src/server/router.rs` `DATABASE_RETRY_AFTER` |
+| Consent store error | `503`, `Retry-After: 5` | route | `baukit-data-subject/src/consent/http.rs` `STORE_RETRY_AFTER` |
 | Browser-session route: database or pool cannot serve | `503`, `Retry-After: 5`; session kept | route | `baukit-auth/src/browser_session/router.rs` `STORE_RETRY_AFTER` |
 | Generated API: database or pool cannot serve | `503`, `Retry-After: 5` | service | `templates/backend/backend/crates/__app__-api/src/lib.rs` `REPOSITORY_RETRY_AFTER` |
+| Generated API: profile export cannot be read | `503`, `Retry-After: 5` | route | `templates/backend/__auth__/backend/crates/__app__-api/src/export.rs` `RETRY_AFTER` |
 
 "Holds" says what a client holds back until `Retry-After` has passed. A `service` answer also sends
 `x-baukit-unavailable-scope: service` (`baukit-http/src/middleware.rs` `X_BAUKIT_UNAVAILABLE_SCOPE`),
@@ -61,12 +69,19 @@ only tighten it for one route. A real rate limit still answers `429` with the li
 
 ## Who honours Retry-After
 
+Two limits apply to a long `Retry-After`. One says how long a single call may wait for its retry, the other
+how long the server's answer keeps later calls away. A caller that would have to wait longer than the first
+limit fails at once. It never asks earlier than the server said.
+
 | Caller | What it does | Bound |
 |---|---|---|
-| `GuardedClient` (Rust, outbound) | Classifies `429` and `5xx` with `Retry-After` as `RetryClass::RetryAfter`. The breaker then holds the circuit open for exactly that delay, without counting a failure. | Clamped to `baukit-egress/src/options.rs` `DEFAULT_MAX_RETRY_AFTER` (300 s) |
+| `GuardedClient` (Rust, outbound) | Classifies `429` and `5xx` with `Retry-After` as `RetryClass::RetryAfter`. The breaker then holds the circuit open for exactly that delay, without counting a failure. | `baukit-egress/src/options.rs` `DEFAULT_MAX_RETRY_AFTER` (300 s); a longer hint counts as 300 s. `EgressOptions::with_max_retry_after` sets another limit, and `open_max` of the breaker (300 s) caps the hold of the circuit. |
 | `WorkerRunner` (Rust, jobs) | `JobError::retryable_after` sets `run_after` to the hint. An open circuit becomes `JobError::deferred` through `egress_job_error`. | `max_attempts`, and `WorkerConfig::max_deferrals` (100) for deferrals |
-| `@baukit/api-runtime` | Retries a `GET` or `HEAD` answered `429` or `503` with `Retry-After` after the delay, and blocks the route in the cooldown until then, or the origin for a service-wide `503`. | `api-runtime/src/retry.ts` `DEFAULT_MAX_RETRY_AFTER_MS` (30 s) for a retry; `api-runtime/src/cooldown.ts` `DEFAULT_MAX_COOLDOWN_MS` (300 s) for the cooldown |
-| `@baukit/sync-client` | The default retry policy waits until `SyncRateLimitError.retryAt`. | `sync-client/src/scheduler-policy.ts` `DEFAULT_SYNC_MAX_RETRIES` (5) |
+| `@baukit/api-runtime` | Retries a `GET` or `HEAD` answered `429` or `503` with `Retry-After` after the delay, and blocks the route in the cooldown until then, or the origin for a service-wide `503`. | `api-runtime/src/retry.ts` `DEFAULT_MAX_RETRY_AFTER_MS` (30 s) for a retry, a longer one is not retried; `api-runtime/src/cooldown.ts` `DEFAULT_MAX_RETRY_AFTER_HOLD_MS` (3600 s) for the hold |
+| `@baukit/sync-client` | The default retry policy waits until `SyncRateLimitError.retryAt`. A `429` without a readable `Retry-After` waits 60 s (`sync-client/src/transport.ts` `DEFAULT_RETRY_AFTER_FALLBACK_MS`). | No limit on the wait; `sync-client/src/scheduler-policy.ts` `DEFAULT_SYNC_MAX_RETRIES` (5) retries |
+| Sign-out in `@baukit/auth-web` | Repeats a `429` or `5xx` after the delay, or after 1 s without one (`auth-web/src/logout-request.ts` `DEFAULT_RETRY_DELAY_MS`). | `auth-web/src/logout-request.ts`: a delay above `MAX_RETRY_DELAY_MS` (5 s) is not waited for; `LOGOUT_ATTEMPTS` (3) and `LOGOUT_TIMEOUT_MS` (45 s) for all attempts together |
+| Profile lookup of the mobile sign-in (`@baukit/auth-native`) | Asks again at `ApiUnavailableError.retryAt` when that is later than its own backoff. | The hold of `@baukit/api-runtime` |
+| Token renewal of `baukit-integrations` | Leaves the connection alone until the provider's delay has passed, or for its own pause when that is longer. | `baukit-integrations/src/token_renewal/service.rs` `LONGEST_RETRY_AFTER` (24 h); a longer hint counts as 24 h |
 | Generated web and mobile apps | An `ApiUnavailableError` with `scope: "origin"` drives the "unavailable, retrying at HH:MM" banner with its `retryAt`. A held route shows its own failure. | `templates/web/web/src/api-availability.ts` |
 
 ## One retry layer per call path
@@ -93,18 +108,25 @@ It retries only when no pod accepted the connection, so it does not add a layer 
 
 ### Backoff
 
-All backoff in Rust and TypeScript is full jitter: `floor(min(max, initial * 2^n) * random)`. Both sides
-replay `fixtures/resilience/backoff-v1.json`.
+Backoff in Rust and TypeScript is full jitter: `floor(min(max, initial * 2^n) * random)`. Both sides
+replay `fixtures/resilience/backoff-v1.json`. The table names the callers that double without jitter.
 
 | Where | Initial | Max | Retries | Constants |
 |---|---|---|---|---|
 | Startup connects | 250 ms | 5 s | until the startup budget | `baukit-resilience/src/startup.rs` `RETRY_INITIAL`, `RETRY_MAX` |
 | Job retries | 1 s | 300 s | `max_attempts` of the job | `baukit-jobs/src/runner.rs` `WorkerConfig::default` `retry_initial`, `retry_max` |
 | Job store errors in the runner loop | `poll_interval` (250 ms) | 30 s | until shutdown | `baukit-jobs/src/runner/backoff.rs` `STORE_RETRY_CAP` |
-| Redis rate-limit reconnect after a degraded start | 500 ms | 30 s | until connected | `baukit-ratelimit/src/redis_store/startup.rs` `RECONNECT_INITIAL`, `RECONNECT_MAX` |
+| Redis rate-limit reconnect after a degraded start | 500 ms | 30 s | until connected | `baukit-ratelimit/src/redis_store/link.rs` `RECONNECT_INITIAL`, `RECONNECT_MAX` |
+| Listener for new jobs | 250 ms | 30 s | until connected | `baukit-jobs/src/store/listener.rs` `RECONNECT_INITIAL`, `RECONNECT_MAX` |
+| Suite deliveries to peer apps | 30 s | 6 h | `max_attempts` of the job | `baukit-suite/src/compose.rs` `RETRY_INITIAL`, `RETRY_MAX` |
+| Token renewal of `baukit-integrations`, no jitter | 30 s | 1 h | until the provider answers or refuses | `baukit-integrations/src/token_renewal/service.rs` `FIRST_PAUSE`, `LAST_PAUSE` |
 | `@baukit/api-runtime` | 100 ms | 2 s | 2 | `api-runtime/src/retry.ts` `DEFAULT_BASE_DELAY_MS`, `DEFAULT_MAX_DELAY_MS`, `DEFAULT_MAX_RETRIES` |
 | `@baukit/sync-client` | 1 s | 60 s | 5 | `sync-client/src/scheduler-policy.ts` `DEFAULT_BASE_DELAY_MS`, `DEFAULT_MAX_DELAY_MS`, `DEFAULT_SYNC_MAX_RETRIES` |
 | `scheduleTokenRenewal` | 1 s | 60 s | until a terminal refresh error | `auth-native/src/token-renewal.ts` `DEFAULT_BASE_DELAY_MS`, `DEFAULT_MAX_DELAY_MS` |
+| Profile lookup and Clerk start on mobile, half fixed and half jitter | 2 s | 30 s | until an answer | `auth-native/src/server-profile.ts` and `auth-native/src/clerk-expo.ts` `HALF_WAIT` |
+| Session start of the generated mobile app | 2 s | 30 s | until an answer | `templates/mobile/__auth__/mobile/src/session-start.ts` `RETRY_BACKOFF` |
+| `poll` of the profile erasure client, no jitter | 500 ms | 5 s | 8 reads | `api-runtime/src/erasure.ts` `INITIAL_DELAY_MS`, `MAX_DELAY_MS`, `MAX_ATTEMPTS` |
+| `@baukit/analytics-core`, no jitter | 100 ms | none | 2 | `analytics-core/src/runtime.ts` `DEFAULT_RETRY_DELAY_MS`, `DEFAULT_MAX_RETRIES` |
 
 The sync scheduler also spreads recovery. Online and foreground triggers wait a random 0 to 5 s
 (`RECOVERY_JITTER_MAX_MS`), and interval ticks land within 10% of the interval
@@ -159,12 +181,14 @@ Keycloak admin, `baukit-mcp/src/introspection.rs` `DEFAULT_TIMEOUT` 2 s, `baukit
 `@baukit/api-runtime` keeps a cooldown per origin and per route instead of a full breaker. Constants in
 `api-runtime/src/cooldown.ts`:
 
-- A `503` with `Retry-After` and `x-baukit-unavailable-scope` blocks the origin for that delay.
+- A `503` with `Retry-After` and `x-baukit-unavailable-scope` blocks the origin for that delay, at most
+  `DEFAULT_MAX_RETRY_AFTER_HOLD_MS` (3600 s).
 - Any other `429` or `503` with `Retry-After` blocks the route that answered, as method and path without
-  the query.
+  the query, with the same limit.
 - `DEFAULT_NETWORK_FAILURE_THRESHOLD` (5) network failures or timeouts in a row block the origin for
   `DEFAULT_NETWORK_FAILURE_COOLDOWN_MS` (30 s) minus up to `DEFAULT_JITTER_PERCENT` (20%).
 - Each further run of failures doubles the block, up to `DEFAULT_MAX_COOLDOWN_MS` (300 s).
+  This limit applies only to network failures.
 - Any HTTP response resets the count.
 
 While an origin or a route is blocked, its calls reject with `ApiUnavailableError` without sending a
@@ -175,7 +199,7 @@ The cooldown lives in one runtime instance, so an app shares one runtime for all
 
 Each attempt has a timeout of `DEFAULT_REQUEST_TIMEOUT_MS` (30 s) in `api-runtime/src/fetch.ts`. Other
 client timeouts: the browser-session refresh POST aborts after `REFRESH_TIMEOUT_MS` (10 s,
-`auth-web/src/browser-session-client.ts`) and the code exchange after `EXCHANGE_TIMEOUT_MS` (20 s, same
+`auth-web/src/session-backend.ts`) and the code exchange after `EXCHANGE_TIMEOUT_MS` (20 s, same
 file), so a hanging backend cannot hold the cross-tab lock, and
 `pwa-web` `networkFirst` serves the cached copy or `navigationTimeoutFallback` after `DEFAULT_NETWORK_TIMEOUT_MS` (4 s,
 `pwa-web/src/fetch-handler.ts`).
@@ -196,6 +220,7 @@ behind a shared client does not block the others.
 | `expo` | Expo push send and receipts | `baukit-push/src/expo.rs` |
 | `keycloak-admin` | identity deletion | `baukit-erasure/src/egress.rs` |
 | `mcp-introspection` | MCP token introspection | `baukit-mcp/src/introspection.rs` |
+| `flagd` | feature flags over OFREP | `baukit-flags/src/ofrep.rs` |
 
 ### Naming a new destination
 
@@ -206,8 +231,7 @@ let payments = GuardedClient::new("payments", EgressOptions::default())?;
 ```
 
 The name is short, lowercase, stable and static. Never put a host, tenant, user or URL in it, because
-each name becomes a metric label value. Two clients for the same provider share the name. The
-`templates/backend/docs/outbound-providers.md` page in every generated product repeats this.
+each name becomes a metric label value. Two clients for the same provider share the name.
 
 ### Mapping an open circuit in a job handler
 
@@ -242,7 +266,7 @@ still ends in `failed`. Deferrals are counted in `worker_job_deferrals_total{job
 |---|---|---|---|---|
 | OIDC JWKS | 300 s | 1 h for known key ids | 30 s across all key ids; an unknown key id forces at most one refresh per cooldown | `baukit-auth/src/config.rs` `DEFAULT_JWKS_FRESH_FOR`, `DEFAULT_JWKS_STALE_GRACE`, `DEFAULT_JWKS_REFRESH_COOLDOWN` |
 | Suite ticket keys | 300 s | 1 h | 5 s | `baukit-suite/src/platform/tickets.rs` `JWKS_TTL`, `JWKS_STALE_FOR`, `REFRESH_COOLDOWN` |
-| Hub tokens | until 30 s before expiry | no | 5 s | `baukit-suite/src/platform/hub.rs` `TOKEN_REFRESH_MARGIN`, `TOKEN_FAILURE_COOLDOWN` |
+| Hub tokens | until 30 s before expiry | no | 5 s | `baukit-suite/src/platform/hub_token.rs` `TOKEN_REFRESH_MARGIN`, `TOKEN_FAILURE_COOLDOWN` |
 | Entitlements | until `valid_until` | until `grace_until` from the snapshot, marked `stale: true` | 10 s | `baukit-suite/src/platform/cache.rs` `ENTITLEMENT_FAILURE_COOLDOWN` |
 
 A stale key set never verifies a key id it does not contain. One refresh runs at a time. Only the

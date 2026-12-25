@@ -6,7 +6,7 @@ use baukit_cli::{
     security_txt::CivilDate,
 };
 
-const MERGE: &str = "let api = api.merge(rate_limited(mcp, limits.as_ref()));";
+const MERGE: &str = "late.push(mcp);";
 const MOUNT: &str = "let mcp = baukit_mcp::router(";
 const WRAPPER: &str = r#"
 use std::sync::Arc;

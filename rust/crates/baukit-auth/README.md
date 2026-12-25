@@ -354,6 +354,11 @@ assistant for these permissions first. `AccessTable::new` refuses the mark on an
 `baukit_test::check_access_table` calls every route of the table without its right and names each
 handler that sits outside the layer. `AccessTable::rules` lists the rules for a check of your own.
 
+`document_access` writes the rules into the OpenAPI document: `x-access` on every operation, and the
+permissions of a granted one as the scopes of its bearer scheme. `permissions_schema` turns
+`AccessTable::permissions` and the permissions of your MCP tools into the content of a committed
+`permissions.json`, so a test shows a new permission or a changed default to the reviewer.
+
 The table knows nothing about rows, so every query still names the owner. A handler reads the caller
 with `Extension<Caller>` and asks `caller.may(NOTES_READ)` where the answer depends on the request.
 `Caller::with_user_permissions` limits a caller to the role of its user. Put the result into the
@@ -437,6 +442,17 @@ ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
 `erase_owner_client_grants` deletes the grants of one account when the owner row stays. Never purge a
 revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
 the default permissions again.
+
+`with_audit_events` records a `client_grant_changed` entry for each created, changed, revoked and
+reconnected grant, in the transaction of the change. If the entry cannot be written, the change does not
+stay. The first request of a client then fails too. Entries name the account by its owner id. Set
+`with_audit_account` when that is not the authentication subject, as for API tokens:
+
+```rust,ignore
+let store = PostgresClientGrantStore::new(pool.clone())
+    .with_audit_events(PostgresAuditEvents::new(pool, tenant))
+    .with_audit_account(accounts);
+```
 
 ### Check the grant on every request
 
@@ -544,6 +560,8 @@ async fn delete_note(
 # }
 ```
 
+- With a security feed, begin the transaction with `TransactionalAuditEvents::begin` or
+  `begin_fenced_write` instead of `pool.begin()`. See the README of `baukit-erasure`.
 - Call it after the product's own statements and before the transaction records an audit entry, then
   commit. A revoke locks the grant first and the audit chain second, so the other order can deadlock.
 - A revoke waits until the transaction ends, so keep that time short, and never call another service
@@ -746,6 +764,13 @@ let _tokens = ApiTokenService::new(Arc::new(store));
 # Ok(())
 # }
 ```
+
+### Record a token in its own transaction
+
+`issue` stores the token first and records it afterwards. To commit both together, insert the prepared token
+with `insert_api_token` as shown below, then call
+`tokens.record_created_in(&mut transaction, subject, &token)` and commit. `subject` is the authentication
+subject of the owner.
 
 ### Insert in a caller-owned transaction
 

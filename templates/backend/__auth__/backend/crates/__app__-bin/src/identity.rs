@@ -14,6 +14,10 @@ pub async fn auth_verifier(
             if !config.authorized_parties.is_empty() {
                 oidc = oidc.with_allowed_clients(config.authorized_parties.clone())?;
             }
+            let first_party = first_party_clients(config);
+            if !first_party.is_empty() {
+                oidc = oidc.with_first_party_clients(first_party)?;
+            }
             if let Some(uri) = &config.jwks_uri {
                 oidc = oidc.with_jwks_uri(uri)?;
             }
@@ -41,6 +45,13 @@ pub async fn auth_verifier(
             Ok(Arc::new(verifier.into()))
         }
     }
+}
+
+fn first_party_clients(config: &AuthConfig) -> Vec<String> {
+    let browser = &config.browser_session;
+    let browser = browser.enabled.then(|| browser.client_id.clone());
+    let listed = config.first_party_clients.iter().cloned();
+    listed.chain(browser).collect()
 }
 {% if context.mcp %}
 pub async fn mcp_verifier(

@@ -42,6 +42,9 @@ trap 'clean_up_and_exit 129' HUP
 trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
+docker image inspect "$image" >/dev/null 2>&1 ||
+  bash "$repo_root/scripts/docker-retry.sh" docker pull --quiet "$image" >/dev/null
+
 status=0
 docker run --rm --network host --user "$(id -u):$(id -g)" -v "$smoke_dir:/smoke:ro" -v "$out_dir:/out" \
   -e K6_CSV_TIME_FORMAT=unix_milli "${env_args[@]}" "$image" \

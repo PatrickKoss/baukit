@@ -147,7 +147,7 @@ defaults.
 - `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 4 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`
-  is set.
+  is set. `docs/gate-shared-host.md` in a strict product describes them and the load limits.
 - `[quality.disk]` sets the free-disk floor the gate checks before it starts.
 
 Product-only steps go in `scripts/quality-gate.local.sh`, which defines `local_steps` and a
@@ -285,6 +285,7 @@ rejects most of those. When a `baukit check` finding is false,
 ## Reference
 
 - `templates/common/__strict__/docs/quality-gate.md`
+- `templates/common/__strict__/docs/gate-shared-host.md`
 - `templates/common/__strict__/scripts/gate.py`
 - [`docs/platform/native-quality-gates.md`](../platform/native-quality-gates.md)
 - [`lint/README.md`](../../lint/README.md)

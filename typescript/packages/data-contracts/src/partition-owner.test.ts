@@ -152,7 +152,7 @@ describe('a failed erasure of an account', () => {
     const { registry, start, left } = await deviceWithTwoAccounts();
     const app = start();
     await app.selectSubject('profile-b', account('b', DAY));
-    const write = vi.spyOn(registry, 'write').mockRejectedValueOnce(new Error('full'));
+    const write = vi.spyOn(registry, 'write').mockRejectedValue(new Error('full'));
 
     const erasure = app.handleAccountErased({ profileId: 'profile-a', account: account('a', DAY) });
     await expect(erasure).rejects.toThrow('full');

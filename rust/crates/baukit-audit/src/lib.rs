@@ -1,4 +1,4 @@
-//! Tamper-evident, per-tenant hash-chained audit log on PostgreSQL. The README documents the
+//! Tamper-evident audit log on PostgreSQL with hash chains per tenant. The README documents the
 //! canonical encoding, the database guards and retention.
 
 #[cfg(feature = "activity")]
@@ -9,12 +9,14 @@ mod confidential;
 mod emit;
 mod error;
 mod event;
+mod expiry;
 #[cfg(feature = "maintenance")]
 mod job;
 #[cfg(feature = "test-support")]
 mod memory;
 #[cfg(feature = "maintenance")]
 mod pass;
+mod payload;
 mod port;
 #[cfg(feature = "postgres")]
 mod postgres;
@@ -25,6 +27,7 @@ mod purge;
 #[cfg(feature = "test-support")]
 mod recording;
 mod retention;
+mod tenant_chain;
 #[cfg(feature = "maintenance")]
 mod verify;
 
@@ -33,8 +36,8 @@ pub use activity::MemoryActivityLog;
 #[cfg(feature = "activity")]
 pub use activity::{
     ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityEntry, ActivityError,
-    ActivityFilter, ActivityLog, FeedOwner, MAX_ACTIVITY_ACTIONS, MAX_ACTIVITY_PERIOD, NewActivity,
-    RecordedActor, activity_purges,
+    ActivityFilter, ActivityLog, AffectedAccount, FeedOwner, MAX_ACTIVITY_ACTIONS,
+    MAX_ACTIVITY_PERIOD, NewActivity, RecordedActor, SecurityActivity, activity_purges,
 };
 #[cfg(all(feature = "activity", feature = "postgres"))]
 pub use activity::{PostgresActivityLog, TransactionalActivityLog};
@@ -45,11 +48,13 @@ pub use chain::{ChainBreak, ChainHead, ChainVerifier, StoredEntry, VerifyError};
 pub use confidential::{Confidential, ConfidentialRead};
 #[cfg(feature = "postgres")]
 pub use emit::TransactionalAuditEvents;
-pub use emit::{AuditAction, AuditEvents, NoAuditEvents};
+pub use emit::{
+    AuditAction, AuditEvents, ChangedBilling, ChangedClientGrant, ChangedConsent, NoAuditEvents,
+};
 pub use error::AuditError;
 pub use event::{
-    Actor, AuditEvent, Code, ConsentChange, DataClass, EVENT_VERSION, LoginMethod, Outcome,
-    RoleChange, SubjectRef, TenantId, Via,
+    Actor, AuditEvent, BillingChange, BillingReference, Code, ConsentChange, DataClass,
+    EVENT_VERSION, GrantChange, LoginMethod, Outcome, RoleChange, SubjectRef, TenantId, Via,
 };
 #[cfg(feature = "maintenance")]
 pub use job::{AuditMaintenanceJob, MAINTENANCE_JOB_TYPE};
@@ -64,7 +69,10 @@ pub use postgres_events::PostgresAuditEvents;
 pub use purge::purges;
 #[cfg(feature = "test-support")]
 pub use recording::{RecordedAction, RecordingAuditEvents};
-pub use retention::{RetentionOutcome, RetentionPolicy};
+pub use retention::{
+    RetentionBatch, RetentionCursor, RetentionOutcome, RetentionPolicy, RetentionWork,
+};
+pub use tenant_chain::AuditChain;
 #[cfg(feature = "maintenance")]
 pub use verify::{
     BROKEN_TENANTS_METRIC, ChainVerification, TenantVerification, VERIFICATIONS_METRIC,

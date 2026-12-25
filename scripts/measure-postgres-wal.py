@@ -27,6 +27,7 @@ import yaml
 from process_runner import run_process
 from stop_signals import end_on_stop_signals, run_to_its_end
 
+DOCKER_RETRY = ("bash", str(Path(__file__).resolve().with_name("docker-retry.sh")))
 BASE = Path(__file__).resolve().parents[1] / "deploy/platform/postgres-cluster"
 WAL_PARAMETERS = ("checkpoint_timeout", "max_wal_size", "wal_compression")
 # The settings CNPG adds to every cluster that change how much WAL is written or kept.
@@ -133,7 +134,8 @@ class Server:
         self.shell(f"{BIN}/pg_ctl -D {DATA} -l {LOG} -w -t {RECOVERY_TIMEOUT_S} start")
 
     def create(self) -> None:
-        run = ["docker", "run", "-d", "--init", "--name", self.name, "--memory", MEMORY]
+        run = [*DOCKER_RETRY, "docker", "run", "-d", "--init", "--name", self.name]
+        run += ["--memory", MEMORY]
         run += ["--label", "baukit.measure-postgres-wal=true", "--network", "none"]
         run += ["--entrypoint", "sleep", self.image, "infinity"]
         run_process(run, check=True, stdout=subprocess.DEVNULL)

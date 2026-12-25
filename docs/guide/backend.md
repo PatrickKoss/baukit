@@ -228,14 +228,15 @@ Follow the items resource. Each step names the template file to copy from.
    `ItemService<R>` holding `Arc<R>` with `R: ItemRepository`.
 6. Handler. Add the handler and DTOs to `notes-api/src/lib.rs` and register the route inside
    `routes`. Take `principal: Principal` for the owner and return `ApiError` for failures.
-   Annotate it with `utoipa::path` and add it to `openapi_document`.
+   Annotate it with `utoipa::path` and add it to `openapi_document`. In a backend with sign-in,
+   [add its rule](auth.md#say-who-may-use-each-route) to `ROUTES` in `notes-api/src/access.rs`.
 7. Wire it. Add an associated type for the port to `ApiPorts` in `notes-api`, set it on
    `ProductPorts` in `notes-bin/src/compose.rs`, add the service to `ApiState`, and build it in
    `Backend::connect` in `notes-bin/src/bin/api.rs`, next to `ItemService::new`.
 8. Regenerate and test:
 
    ```sh
-   make openapi          # rewrites backend/openapi.json
+   make openapi          # rewrites backend/openapi.json and, with sign-in, backend/permissions.json
    make openapi-client   # rewrites the TypeScript declarations
    make test             # includes the Docker-backed tests
    ```

@@ -1,0 +1,10 @@
+{"v":1,"model":"ErasedPartitionOwner","seq":1,"clock":1,"node":"device","event":"SignIn","args":{},"state":{"tokens":1}}
+{"v":1,"model":"ErasedPartitionOwner","seq":2,"clock":2,"node":"device","event":"Renew","args":{"session":1},"state":{"tokens":2}}
+{"v":1,"model":"ErasedPartitionOwner","seq":3,"clock":3,"node":"device","event":"Ask","args":{"token":1},"state":{"live":1}}
+{"v":1,"model":"ErasedPartitionOwner","seq":4,"clock":4,"node":"device","event":"Ask","args":{"token":2},"state":{"live":1}}
+{"v":1,"model":"ErasedPartitionOwner","seq":5,"clock":5,"node":"device","event":"TakeConfirm","args":{"profile":1,"token":1},"state":{"owners":[1],"refused":[0]}}
+{"v":1,"model":"ErasedPartitionOwner","seq":6,"clock":6,"node":"device","event":"TakeConfirmElsewhere","args":{"profile":1,"token":2},"state":{"owners":[2],"refused":[0]}}
+{"v":1,"model":"ErasedPartitionOwner","seq":7,"clock":7,"node":"device","event":"EraseOnServer","args":{},"state":{"live":0}}
+{"v":1,"model":"ErasedPartitionOwner","seq":8,"clock":8,"node":"device","event":"Ask","args":{"token":2},"state":{"live":0}}
+{"v":1,"model":"ErasedPartitionOwner","seq":9,"clock":9,"node":"device","event":"Close","args":{},"state":{"owners":[1],"refused":[0]}}
+{"v":1,"model":"ErasedPartitionOwner","seq":10,"clock":10,"node":"device","event":"TakeRefusal","args":{"token":2},"state":{"owners":[1],"refused":[0]}}
