@@ -680,7 +680,7 @@ validate_without() {
 }
 
 # Needs the cluster: kubectl converts the YAML to JSON with the server's type mapping.
-# Renders the overlay as a JSON List without the Kustomizations named in $without.
+# Renders the overlay as a stream of JSON objects without the Kustomizations named in $without.
 render_overlay() {
   kubectl kustomize "$overlay_dir" |
     kubectl create --dry-run=client --validate=false -o json -f - |
