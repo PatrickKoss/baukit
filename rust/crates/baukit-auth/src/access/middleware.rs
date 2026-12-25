@@ -6,7 +6,7 @@ use axum::{
 };
 
 use super::{Access, AccessTable, Caller};
-use crate::{AuthRejection, Principal};
+use crate::{AuthRejection, Principal, client_grant::GrantRequired};
 
 /// Lets a request through only when the [`AccessTable`] allows its [`Caller`].
 ///
@@ -14,6 +14,11 @@ use crate::{AuthRejection, Principal};
 /// [`establish_principal`](crate::establish_principal) and CORS. The caller comes from the request
 /// extensions when an outer layer put one there, else from the [`Principal`]. The handler finds it in
 /// the extensions.
+///
+/// An OAuth client whose stored grant lacks a permission gets `403 grant_required`, because only the
+/// user can add it. Every other caller without the right gets `403 permission_denied`. Add
+/// [`check_client_grant`](crate::client_grant::check_client_grant) outside this layer to read the
+/// grants.
 ///
 /// A route without a rule answers 403 to everyone, and so does a method that its path does not have.
 /// A route that needs a caller answers 401 without one. An unknown path stays 404.
@@ -28,11 +33,11 @@ pub async fn enforce_access(
         .get::<MatchedPath>()
         .map(MatchedPath::as_str);
     let rule = path.and_then(|path| table.rule(request.method(), path));
-    if let Err(rejection) = decide(rule, caller.as_ref()) {
+    if let Err(refusal) = decide(rule, caller.as_ref()) {
         if rule.is_none() {
             log_missing_rule(request.method(), path);
         }
-        return rejection.into_response();
+        return refusal.into_response();
     }
     if let Some(caller) = caller {
         request.extensions_mut().insert(caller);
@@ -48,7 +53,27 @@ fn caller(request: &Request) -> Option<Caller> {
         .or_else(|| extensions.get::<Principal>().map(Caller::from_principal))
 }
 
-fn decide(rule: Option<Access>, caller: Option<&Caller>) -> Result<(), AuthRejection> {
+enum Refusal {
+    Rejection(AuthRejection),
+    GrantRequired(GrantRequired),
+}
+
+impl From<AuthRejection> for Refusal {
+    fn from(rejection: AuthRejection) -> Self {
+        Self::Rejection(rejection)
+    }
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Rejection(rejection) => rejection.into_response(),
+            Self::GrantRequired(denial) => denial.into_response(),
+        }
+    }
+}
+
+fn decide(rule: Option<Access>, caller: Option<&Caller>) -> Result<(), Refusal> {
     let rule = rule.ok_or(AuthRejection::PermissionDenied)?;
     if rule == Access::Public {
         return Ok(());
@@ -58,13 +83,16 @@ fn decide(rule: Option<Access>, caller: Option<&Caller>) -> Result<(), AuthRejec
         Access::Public => true,
         Access::SessionOnly => caller.is_session(),
         Access::Granted(permissions) => {
+            if let Some(denial) = caller.grant_required(permissions) {
+                return Err(Refusal::GrantRequired(denial));
+            }
             permissions.iter().all(|permission| caller.may(*permission))
         }
     };
     if allowed {
         Ok(())
     } else {
-        Err(AuthRejection::PermissionDenied)
+        Err(AuthRejection::PermissionDenied.into())
     }
 }
 

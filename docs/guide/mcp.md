@@ -229,6 +229,33 @@ not see the other tools, and it gets the 403 that names their scope only when it
 A client may request a scope that `scopes_supported` does not list. The authorization server still has
 to offer it: in Keycloak, add each write scope to the MCP client's optional client scopes.
 
+### Let the user decide per client
+
+`ClientGrantPolicy` wraps the product's `AuthenticationPolicy` and adds the stored grant of the client
+to the decision. A client then has only the scopes that the token carries and the user allows:
+
+```rust
+use baukit_auth::client_grant::{ClientGrantStore, GrantCheck, GrantOwner};
+use baukit_mcp::{AuthenticationPolicy, ClientGrantPolicy};
+
+fn policy(
+    selected: impl AuthenticationPolicy,
+    check: GrantCheck<impl ClientGrantStore, impl GrantOwner>,
+) -> impl AuthenticationPolicy {
+    ClientGrantPolicy::new(selected, check)
+}
+```
+
+- A tool that the grant does not allow answers a tool error with the code `grant_required`. Its text
+  names the permission and the settings page, so the model can tell the user. Resources and prompts
+  answer a JSON-RPC error with the same data.
+- A revoked, expired or unnamed client gets HTTP 403 `{"error":"grant_required"}` with `message` and
+  `manageUrl`. Neither answer has a `WWW-Authenticate` header, because a new sign-in does not help.
+- A scope that only the token lacks still answers 403 `insufficient_scope`.
+
+`Principal::caller` returns the caller for `Caller::recheck`, which a tool calls before its write
+commits. See [connected OAuth clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients).
+
 ### Failures and quotas
 
 Identity failures that are not the client's fault do not ask the client to sign in again. Neither

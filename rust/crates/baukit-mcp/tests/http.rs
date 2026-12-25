@@ -929,6 +929,7 @@ async fn mounting_registers_the_request_families_before_any_request() -> Result<
 
 mod cancellation;
 mod capabilities;
+mod client_grants;
 mod ids;
 mod initial_scopes;
 mod metadata;
