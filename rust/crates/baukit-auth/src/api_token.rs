@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use baukit_audit::{AuditEvents, NoAuditEvents};
 use baukit_core::clock::{Clock, SystemClock};
+use baukit_core::error_text::error_without_values;
 use baukit_core::limits::check_no_nul;
 
 use crate::access::action_of;
@@ -285,22 +286,54 @@ pub enum ApiTokenPolicyRejectionError {
 
 /// Failure returned by a product's [`ApiTokenStore`] adapter.
 ///
-/// `Internal` retains a diagnostic string for internal logs, but its display
+/// `Internal` keeps the error of the adapter as its source, but its display
 /// text is generic. `PolicyRejected` contains only validated public data.
-#[derive(Clone, Debug, Eq, Error, PartialEq)]
+#[derive(Clone)]
 pub enum ApiTokenStoreError {
     /// The adapter could not complete the operation.
-    #[error("API token store failed")]
-    Internal(String),
+    Internal(Arc<dyn std::error::Error + Send + Sync>),
     /// Product policy rejected the operation with safe structured details.
-    #[error("API token store policy rejected the operation")]
     PolicyRejected(ApiTokenPolicyRejection),
 }
 
 impl ApiTokenStoreError {
-    /// Wraps private adapter diagnostics without adding them to display text.
-    pub fn internal(error: impl fmt::Display) -> Self {
-        Self::Internal(error.to_string())
+    /// Keeps the error of an adapter as the source, without adding it to display text.
+    pub fn internal(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self::Internal(Arc::from(error.into()))
+    }
+}
+
+impl fmt::Display for ApiTokenStoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Internal(_) => "API token store failed",
+            Self::PolicyRejected(_) => "API token store policy rejected the operation",
+        })
+    }
+}
+
+/// Shows a database error without the values of a row.
+impl fmt::Debug for ApiTokenStoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Internal(error) => formatter
+                .debug_tuple("Internal")
+                .field(&error_without_values(error.as_ref()))
+                .finish(),
+            Self::PolicyRejected(rejection) => formatter
+                .debug_tuple("PolicyRejected")
+                .field(rejection)
+                .finish(),
+        }
+    }
+}
+
+impl std::error::Error for ApiTokenStoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Internal(error) => Some(error.as_ref()),
+            Self::PolicyRejected(_) => None,
+        }
     }
 }
 

@@ -46,7 +46,7 @@ covers both. Between them the hold can expire, and the hub answers the settle wi
 | Model | Code |
 |---|---|
 | `hold` | the hub's reservations by key, behind `/platform/v1/credits/reservations` |
-| `Reserve` | `HubCredits::reserve`. A hold that is over answers `AlreadySettled` or `ReservationExpired` |
+| `Reserve` | `HubCredits::reserve`. A hold that is over answers `AlreadySettled`, `AlreadyReleased` or `ReservationExpired` |
 | `Settle`, `Release` | `HubCredits::settle` and `HubCredits::release`. The release of an expired hold succeeds with the status `Expired` |
 | `heard = FALSE` | the hub changed the hold and the client got `CreditsError::Unavailable` |
 | `CreateJob`, `RejectJob` | the product's transaction that writes the job row |

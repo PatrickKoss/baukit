@@ -1,5 +1,7 @@
 use std::{fmt, future::Future};
 
+use baukit_core::error_text::database_cause;
+
 use super::{ApiTokenError, ApiTokenService, ApiTokenStore, ApiTokenStoreError};
 use crate::failure_log::LineLimit;
 use crate::{IdentityVerifier, Principal, VerificationError};
@@ -48,13 +50,14 @@ impl<S: ApiTokenStore, F: IdentityVerifier> ApiTokenVerifier<S, F> {
             Ok(token) => Ok(Principal::from_api_token(token.owner_id.to_string(), token)),
             Err(ApiTokenError::Expired) => Err(VerificationError::Expired),
             Err(ApiTokenError::Storage(error)) => {
-                let kind = match error {
+                let kind = match &error {
                     ApiTokenStoreError::Internal(_) => "internal",
                     ApiTokenStoreError::PolicyRejected(_) => "policy_rejected",
                 };
                 if self.store_failures.allows(kind) {
                     tracing::error!(
                         store_error_kind = kind,
+                        cause = database_cause(&error),
                         "API token store verification failed"
                     );
                 }

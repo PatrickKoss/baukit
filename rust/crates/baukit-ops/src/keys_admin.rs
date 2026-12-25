@@ -145,10 +145,9 @@ where
         Ok(Some(RotationRequest::Accepted)) => answer(StatusCode::ACCEPTED, "accepted"),
         Ok(Some(RotationRequest::AlreadyRunning)) => answer(StatusCode::OK, "already_running"),
         Ok(None) => unknown_ring(),
-        Err(store_error) => {
-            baukit_telemetry::tracing::error!(error = %store_error, %ring, "key rotation request failed");
-            ApiError::unavailable(STORE_RETRY_AFTER).into_response()
-        }
+        Err(store_error) => ApiError::unavailable(STORE_RETRY_AFTER)
+            .with_cause(store_error)
+            .into_response(),
     }
 }
 
