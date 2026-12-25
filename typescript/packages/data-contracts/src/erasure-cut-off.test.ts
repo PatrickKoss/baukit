@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { listScopedPersistenceRegistryEntries } from './index.js';
+import { listScopedPersistenceRegistryEntries, ScopedPersistenceLifecycle } from './index.js';
 import { account, DAY, device, NAMESPACE } from './test-support/accounts-on-device.js';
 
 type Disk = ReturnType<typeof device>;
@@ -163,4 +163,23 @@ it('reports the deletion although a running transition did it first', async () =
 
   await expect(report).resolves.toBe('erased');
   expect(await disk.left()).toEqual(['profile-b']);
+});
+
+it('an app without an erase hook records nothing about a profile that is not selected', async () => {
+  const disk = await deviceWithProfiles('a', 'b');
+  const startWithoutHook = () =>
+    new ScopedPersistenceLifecycle({
+      namespace: NAMESPACE,
+      registry: disk.registry,
+      open: () => Promise.resolve({ close: () => Promise.resolve() }),
+      resetUserScopedState: () => undefined,
+    });
+  const app = startWithoutHook();
+  await app.selectSubject('profile-b', account('b', DAY));
+
+  await expect(app.handleProfileErased('profile-a')).rejects.toThrow('erase hook');
+  const next = startWithoutHook();
+  await next.selectSubject('profile-a', token);
+
+  expect(next.state.status).toBe('ready');
 });

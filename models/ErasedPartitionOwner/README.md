@@ -25,8 +25,6 @@ registry until the partition closes or the app starts again.
 
 A second tab confirms only while no report waits. Its other steps are those of the first.
 
-A second tab confirms only while no report waits. Its other steps are those of the first.
-
 `handleProfileErased` names no token, so it is left out. It writes the `erasing` flag at the call, and
 `erasure-cut-off.test.ts` ends the app after that.
 

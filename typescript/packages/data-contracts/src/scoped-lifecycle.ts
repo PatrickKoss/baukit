@@ -164,14 +164,16 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
    */
   public handleProfileErased(subject: string): Promise<void> {
     requiredIdentityPart(subject, 'Erased subject');
-    void ignoreFailure(
-      this.registry.markErased(subject),
-      'the deletion marks the partition again and reports the error',
-    );
+    const erase = this.options.erase;
+    if (erase !== undefined) {
+      void ignoreFailure(
+        this.registry.markErased(subject),
+        'the deletion marks the partition again and reports the error',
+      );
+    }
     if (this.anotherSubjectSelected(subject)) {
       return this.enqueue(() => this.erasures.eraseUnselected(subject));
     }
-    const erase = this.options.erase;
     const revision = ++this.revision;
     let cleanup: ProfileErasureCleanup = 'pending';
     let error = profileErasedError();
