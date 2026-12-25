@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** `SyncStatusSnapshot.refusedRows` counts refused rows apart from a failed sync, `SyncStatusSink` has `setRefusedRows`, and the conformance adapter needs `refusedRows`.
+- `@baukit/sync-client/messages` has the text to show in English, German and Spanish. It needs `@baukit/localization-core`.
+
 ## 0.52.0
 
 ### Added

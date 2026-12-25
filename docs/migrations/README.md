@@ -48,6 +48,20 @@ crates and packages your product uses.
      `grep -rn "auth\.error" mobile/app mobile/src`.
    - Tests that render one of the two layouts need insets. Take the mocks from `authenticated-layout.test.tsx`,
      `account-erasure.test.tsx` and `tab-layout.test.tsx`.
+8. Apps that sync rows: keep a row that the app cannot store, so that it no longer stops the sync. The section on
+   pulling rows in [data-and-sync.md](../guide/data-and-sync.md) has the code.
+   - Replace your loop over the pulled rows with `applyPulledRows`. Call it also for an empty last page and for rows in
+     a push answer. Store the cursor afterwards in the same transaction.
+   - Pass `sqliteRowRefusal` or `dexieRowRefusal` as `refusalOf`. Throw `RowRefusedError` for an unknown type or content
+     that the app cannot parse. Pass `releaseUniqueValues` for tables with unique columns.
+   - Own Dexie schema: add a table with `DEXIE_REFUSED_ROWS_SCHEMA`, raise the version, and call `enableAttempts` before
+     the database opens. Own Expo connection: call `SqliteRefusedRowStore.initialize()`.
+   - Clear the refused rows in the transaction that resets the cursor. At the start of a sync run call
+     `hasExpiredRefusedRows` and start a full resync when it is true.
+   - After a run call `setRefusedRows(await countRefusedRows(store))` and show the text from
+     `@baukit/sync-client/messages`.
+   - Implement `refusedRows` in your conformance adapter.
+   - The sync no longer needs `foreignKeys: false`. Declare no deferred foreign keys between synced tables.
 
 ## Upgrading 0.51.4 to 0.52.0
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** Schema version 2 adds the table for refused rows. An older app cannot open the database afterwards. `DexieRefusedRowStore`, `dexieRowTransaction`, `dexieRowRefusal` and `enableAttempts` are for apps with their own schema.
+
 ## 0.52.0
 
 ### Fixed
