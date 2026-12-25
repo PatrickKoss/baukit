@@ -17,6 +17,7 @@ import {
   normalizeStorageError,
 } from '@baukit/data-contracts';
 import {
+  type Collection,
   Dexie,
   type DexieOptions,
   type Table,
@@ -24,7 +25,9 @@ import {
 } from 'dexie';
 
 import { attemptIn, enableAttempts } from './attempts.js';
+import { prefixUpperBound } from './id-prefix.js';
 import { insideTransaction, outsideZone, type RunOperation, write } from './operations.js';
+import { abortingOnFailure, inOwnTransaction, type RunBatch } from './record-batches.js';
 import {
   DEXIE_REFUSED_ROWS_SCHEMA,
   DexieRefusedRowStore,
@@ -129,35 +132,27 @@ export class DexieKeyValueStore implements KeyValueStore {
   }
 }
 
-const MAX_CODE_UNIT = 0xffff;
-
-/** The smallest string above every string that starts with `prefix`, by UTF-16 code units. */
-function prefixUpperBound(prefix: string): string | undefined {
-  for (let index = prefix.length - 1; index >= 0; index -= 1) {
-    const unit = prefix.charCodeAt(index);
-    if (unit < MAX_CODE_UNIT) {
-      return prefix.slice(0, index) + String.fromCharCode(unit + 1);
-    }
-  }
-  return undefined;
-}
-
 /** Dexie implementation of ID-ordered record storage. */
 export class DexieRecordStore<T extends StoredRecord> implements RecordStore<T> {
   public constructor(
     private readonly table: Table<RecordRow, string>,
     private readonly assertAvailable: () => void,
     private readonly run: RunOperation = outsideZone,
+    private readonly runBatch: RunBatch = inOwnTransaction,
   ) {}
 
   public async put(record: T): Promise<void> {
     this.assertAvailable();
-    if (record.id.length === 0) {
-      throw new TypeError('Record id must not be empty.');
-    }
-    await write(this.run, () =>
-      this.table.put({ id: record.id, payload: serialize(record, 'Record') }).then(() => undefined),
-    );
+    const payload = serializeRecord(record);
+    await write(this.run, () => this.table.put({ id: record.id, payload }).then(() => undefined));
+  }
+
+  public async putMany(records: readonly T[]): Promise<void> {
+    this.assertAvailable();
+    const payloads = new Map(records.map((record) => [record.id, serializeRecord(record)]));
+    if (payloads.size === 0) return;
+    const rows = Array.from(payloads, ([id, payload]) => ({ id, payload }));
+    await this.writeBatch(() => this.table.bulkPut(rows));
   }
 
   public async get(id: string): Promise<T | undefined> {
@@ -171,12 +166,17 @@ export class DexieRecordStore<T extends StoredRecord> implements RecordStore<T> 
     await write(this.run, () => this.table.delete(id));
   }
 
+  public async deleteMany(ids: readonly string[]): Promise<void> {
+    this.assertAvailable();
+    if (ids.length === 0) return;
+    await this.writeBatch(() => this.table.bulkDelete([...new Set(ids)]));
+  }
+
   public async list(options: PageOptions = {}): Promise<Page<T>> {
     this.assertAvailable();
     const limit = pageLimit(options.limit);
-    const afterId = decodeCursor(options.cursor);
-    const collection =
-      afterId === undefined ? this.table.orderBy('id') : this.table.where('id').above(afterId);
+    const prefix = options.prefix ?? '';
+    const collection = this.idsFrom(prefix, decodeCursor(options.cursor, prefix));
     const rows = await this.run(() => collection.limit(limit + 1).toArray());
     const hasNext = rows.length > limit;
     const pageRows = rows.slice(0, limit);
@@ -185,6 +185,23 @@ export class DexieRecordStore<T extends StoredRecord> implements RecordStore<T> 
       items: pageRows.map((row) => parseRecord(row.payload) as T),
       nextCursor: hasNext && last !== undefined ? encodeCursor(last.id) : null,
     };
+  }
+
+  private idsFrom(prefix: string, afterId: string | undefined): Collection<RecordRow, string> {
+    const ids = this.table.where('id');
+    const upper = prefixUpperBound(prefix);
+    if (upper !== undefined) {
+      return ids.between(afterId ?? prefix, upper, afterId === undefined, false);
+    }
+    return afterId === undefined ? ids.aboveOrEqual(prefix) : ids.above(afterId);
+  }
+
+  private async writeBatch(operation: () => PromiseLike<unknown>): Promise<void> {
+    try {
+      await this.runBatch(this.table, operation);
+    } catch (cause) {
+      throw normalizeStorageError(cause);
+    }
   }
 }
 
@@ -235,6 +252,7 @@ class DexieTransaction<T extends StoredRecord> implements ReentrantStorageTransa
       transaction.table<RecordRow, string>('records'),
       assertActive,
       insideTransaction,
+      abortingOnFailure(transaction),
     );
     this.schemaMetadata = new DexieSchemaMetadataStore(
       transaction.table<SchemaRow, string>('schemaMetadata'),
@@ -406,18 +424,33 @@ function encodeCursor(id: string): string {
   return `${CURSOR_PREFIX}${encodeURIComponent(id)}`;
 }
 
-function decodeCursor(cursor: string | null | undefined): string | undefined {
+function decodeCursor(cursor: string | null | undefined, prefix: string): string | undefined {
   if (cursor === undefined || cursor === null) {
     return undefined;
   }
   if (!cursor.startsWith(CURSOR_PREFIX)) {
     throw new TypeError('Invalid record cursor.');
   }
+  const id = decodeId(cursor.slice(CURSOR_PREFIX.length));
+  if (!id.startsWith(prefix)) {
+    throw new TypeError('The record cursor belongs to another prefix.');
+  }
+  return id;
+}
+
+function decodeId(encoded: string): string {
   try {
-    return decodeURIComponent(cursor.slice(CURSOR_PREFIX.length));
+    return decodeURIComponent(encoded);
   } catch (cause) {
     throw new TypeError('Invalid record cursor.', { cause });
   }
+}
+
+function serializeRecord(record: StoredRecord): string {
+  if (record.id.length === 0) {
+    throw new TypeError('Record id must not be empty.');
+  }
+  return serialize(record, 'Record');
 }
 
 function serialize(value: unknown, kind: string): string {

@@ -60,7 +60,9 @@ export async function attemptIn<TResult>(
     result = await work();
   } catch (cause) {
     close(journals, journal);
-    for (const undo of journal.reverse()) await undo();
+    if (transaction.active) {
+      for (const undo of journal.reverse()) await undo();
+    }
     throw cause;
   }
   close(journals, journal);

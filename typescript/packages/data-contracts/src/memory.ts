@@ -55,14 +55,28 @@ function encodeCursor(id: string): string {
   return `${CURSOR_PREFIX}${encodeURIComponent(id)}`;
 }
 
-function decodeCursor(cursor: string): string {
+function decodeCursor(cursor: string, prefix: string): string {
   if (!cursor.startsWith(CURSOR_PREFIX)) {
     throw new TypeError('Invalid record cursor.');
   }
+  const id = decodeId(cursor.slice(CURSOR_PREFIX.length));
+  if (!id.startsWith(prefix)) {
+    throw new TypeError('The record cursor belongs to another prefix.');
+  }
+  return id;
+}
+
+function decodeId(encoded: string): string {
   try {
-    return decodeURIComponent(cursor.slice(CURSOR_PREFIX.length));
+    return decodeURIComponent(encoded);
   } catch (cause) {
     throw new TypeError('Invalid record cursor.', { cause });
+  }
+}
+
+function assertRecordId({ id }: StoredRecord): void {
+  if (id.length === 0) {
+    throw new TypeError('Record id must not be empty.');
   }
 }
 
@@ -192,10 +206,23 @@ export class InMemoryRecordStore<T extends StoredRecord> implements RecordStore<
   public put(record: T): Promise<void> {
     return Promise.resolve().then(() => {
       this.assertAvailable();
-      if (record.id.length === 0) {
-        throw new TypeError('Record id must not be empty.');
-      }
+      assertRecordId(record);
       this.state.values.set(record.id, clone(record));
+    });
+  }
+
+  public putMany(records: readonly T[]): Promise<void> {
+    return Promise.resolve().then(() => {
+      this.assertAvailable();
+      records.forEach(assertRecordId);
+      for (const record of records) this.state.values.set(record.id, clone(record));
+    });
+  }
+
+  public deleteMany(ids: readonly string[]): Promise<void> {
+    return Promise.resolve().then(() => {
+      this.assertAvailable();
+      for (const id of ids) this.state.values.delete(id);
     });
   }
 
@@ -218,11 +245,13 @@ export class InMemoryRecordStore<T extends StoredRecord> implements RecordStore<
     return Promise.resolve().then(() => {
       this.assertAvailable();
       const limit = pageLimit(options);
+      const prefix = options?.prefix ?? '';
       const afterId =
         options?.cursor === undefined || options.cursor === null
           ? undefined
-          : decodeCursor(options.cursor);
+          : decodeCursor(options.cursor, prefix);
       const ordered = [...this.state.values.values()]
+        .filter((record) => record.id.startsWith(prefix))
         .filter((record) => afterId === undefined || compareIds(record.id, afterId) > 0)
         .sort((left, right) => compareIds(left.id, right.id));
       const pageItems = ordered.slice(0, limit);

@@ -13,6 +13,8 @@ import {
 } from '@baukit/data-contracts';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { deleteRecords, idRange, insertRecords } from './record-batches.js';
+
 interface StoredRow {
   readonly id: string;
   readonly payload: string;
@@ -88,10 +90,7 @@ export class RecordStatements<T extends StoredRecord> implements RecordStore<T> 
 
   public async put(record: T): Promise<void> {
     this.scope.assertAvailable();
-    if (record.id.length === 0) {
-      throw new TypeError('Record id must not be empty.');
-    }
-    const payload = serialize(record, 'Record');
+    const payload = serializeRecord(record);
     await write(() =>
       this.scope.run((connection) =>
         connection.runAsync(
@@ -129,16 +128,34 @@ export class RecordStatements<T extends StoredRecord> implements RecordStore<T> 
     );
   }
 
+  public async putMany(records: readonly T[]): Promise<void> {
+    this.scope.assertAvailable();
+    const payloads = new Map(records.map((record) => [record.id, serializeRecord(record)]));
+    if (payloads.size === 0) return;
+    const rows = Array.from(payloads, ([id, payload]) => ({ id, payload }));
+    await write(() =>
+      this.scope.run((connection) => insertRecords(connection, this.namespace, rows)),
+    );
+  }
+
+  public async deleteMany(ids: readonly string[]): Promise<void> {
+    this.scope.assertAvailable();
+    if (ids.length === 0) return;
+    const unique = [...new Set(ids)];
+    await write(() =>
+      this.scope.run((connection) => deleteRecords(connection, this.namespace, unique)),
+    );
+  }
+
   public async list(options: PageOptions = {}): Promise<Page<T>> {
     this.scope.assertAvailable();
     const limit = pageLimit(options.limit);
-    const afterId = decodeCursor(options.cursor);
+    const prefix = options.prefix ?? '';
+    const { condition, params } = idRange(prefix, decodeCursor(options.cursor, prefix));
     const rows = await this.scope.run((connection) =>
       connection.getAllAsync<StoredRow>(
-        'SELECT id, payload FROM baukit_records WHERE namespace = ? AND id > ? ORDER BY id ASC LIMIT ?',
-        this.namespace,
-        afterId,
-        limit + 1,
+        `SELECT id, payload FROM baukit_records WHERE namespace = ? AND ${condition} ORDER BY id ASC LIMIT ?`,
+        [this.namespace, ...params, limit + 1],
       ),
     );
     const hasNext = rows.length > limit;
@@ -280,18 +297,33 @@ function encodeCursor(id: string): string {
   return `${CURSOR_PREFIX}${encodeURIComponent(id)}`;
 }
 
-function decodeCursor(cursor: string | null | undefined): string {
+function decodeCursor(cursor: string | null | undefined, prefix: string): string | undefined {
   if (cursor === undefined || cursor === null) {
-    return '';
+    return undefined;
   }
   if (!cursor.startsWith(CURSOR_PREFIX)) {
     throw new TypeError('Invalid record cursor.');
   }
+  const id = decodeId(cursor.slice(CURSOR_PREFIX.length));
+  if (!id.startsWith(prefix)) {
+    throw new TypeError('The record cursor belongs to another prefix.');
+  }
+  return id;
+}
+
+function decodeId(encoded: string): string {
   try {
-    return decodeURIComponent(cursor.slice(CURSOR_PREFIX.length));
+    return decodeURIComponent(encoded);
   } catch (cause) {
     throw new TypeError('Invalid record cursor.', { cause });
   }
+}
+
+function serializeRecord(record: StoredRecord): string {
+  if (record.id.length === 0) {
+    throw new TypeError('Record id must not be empty.');
+  }
+  return serialize(record, 'Record');
 }
 
 function serialize(value: unknown, kind: string): string {
