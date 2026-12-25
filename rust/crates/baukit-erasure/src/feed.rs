@@ -131,6 +131,10 @@ impl<A: TransactionalAuditEvents, L: TransactionalActivityLog> TransactionalAudi
         }
     }
 
+    /// Inside a scope it takes the subject lock. Begin the transaction with [`Self::begin`] or
+    /// [`crate::begin_fenced_write`], so that it holds the lock before its first row. After a plain
+    /// `pool.begin()` and a change of a row, an erasure can hold the lock and wait for that row while this
+    /// call waits for the lock. PostgreSQL then ends one of the two with 40P01.
     async fn record_in(
         &self,
         connection: &mut PgConnection,

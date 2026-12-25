@@ -12,10 +12,14 @@ All notable changes to `baukit-auth` are documented here.
 - `AccessTable::rules` lists the rules.
 - `client_grant::ClientGrantService` stores a grant for each OAuth client that an account connected. It reads the grant on every request, so a revoke refuses the next one. `PostgresClientGrantStore` needs the new migration `0007_baukit_auth_client_grants.sql`.
 - `Principal::with_client` names the issuer and the OAuth client of a principal that a trusted adapter creates.
+- `PostgresClientGrantStore::with_audit_events` records each change of a client grant in its transaction. `with_audit_account` maps the owner to the account.
+- `ApiTokenService::record_created_in` records the creation of a token in the transaction that inserts it.
 - `Caller::via` returns `Via::OauthClient` for a caller that `ClientGrantService::caller` read.
 
 ### Changed
 
+- **Breaking:** `PostgresClientGrantStore` has type parameters for the audit events and the account. The defaults record nothing.
+- The audit entry of a new API token has its permissions.
 - **Breaking:** `NewApiToken::new` takes the permissions and the expiry. A token needs 1 to 64 permissions of the form `<resource>:<action>` and expires within 365 days (`MAX_API_TOKEN_LIFETIME`). `expires_at` of `NewApiToken` and `ApiTokenRecord` is a `Timestamp`.
 
 ### Removed

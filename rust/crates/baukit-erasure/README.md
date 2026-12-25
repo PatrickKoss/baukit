@@ -304,6 +304,19 @@ no copy, so the feed does not come back. `PostgresClientGrantStore` takes the lo
 refuses the change of an erased account. `record` opens a transaction of its own, so the rule above applies to
 it: end an open fenced write first, or call `record_in` on its connection.
 
+A transaction of your own that calls `record_in` takes the subject lock before it changes a row. Begin it with
+`TransactionalAuditEvents::begin` or `begin_fenced_write`, also after `Caller::recheck`:
+
+```rust,ignore
+let mut transaction = events.begin(&pool).await?;
+shares.insert(&mut transaction, &share).await?;
+events.record_in(&mut transaction, action, now).await?;
+transaction.commit().await?;
+```
+
+After a plain `pool.begin()` the write holds its row and waits for the lock, while an erasure holds the lock and
+waits for the row. PostgreSQL ends one of them with 40P01.
+
 The [privacy guide](../../../docs/guide/privacy.md) lists the baukit writes that check the fence and shows a job that does.
 
 ## Re-onboarding

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- The feature `activity` adds `FeedAuditEvents` and `with_security_feed`. They copy sign-ins, tokens, client grants and reads by support into the activity feed of the account, in the transaction of the audit entry. A copy after an erasure is not written, so the feed does not come back.
+- `FeedAuditEvents` implements `TransactionalAuditEvents::begin`, a new method with a default. It takes the subject lock before the first row of a change. Begin a transaction that calls `record_in` with it or with `begin_fenced_write`. After a plain `pool.begin()` the write and an erasure can deadlock.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking

@@ -23,7 +23,10 @@ use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::postgres_database::{TestDatabase, database};
+use crate::{
+    postgres_database::{TestDatabase, database},
+    write_scopes::someone_waits_for_a_lock,
+};
 
 const TENANT: &str = "feed-tenant";
 const PAGE: u32 = 100;
@@ -255,11 +258,47 @@ async fn an_erasure_waits_for_an_open_copy_and_deletes_it() -> TestResult {
     )
     .await?;
     let finish = async {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        someone_waits_for_a_lock(&fixture.pool).await?;
         transaction.commit().await.map_err(Box::<dyn Error>::from)
     };
     tokio::try_join!(fixture.erase(), finish)?;
     assert_eq!(fixture.feeds().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_product_write_and_an_erasure_of_the_same_row_both_finish() -> TestResult {
+    let fixture = fixture().await?;
+    let grant = PostgresClientGrantStore::new(fixture.pool.clone())
+        .find_or_create(new_grant(fixture.account, "client-a", Timestamp::now()))
+        .await?;
+    let permissions = BTreeSet::new();
+    let action = AuditAction::ApiTokenCreated {
+        account: &fixture.subject,
+        token_id: Uuid::from_u128(1),
+        permissions: &permissions,
+    };
+    let write = with_security_feed(fixture.scope(Via::Session), async {
+        let mut transaction = fixture.events.begin(&fixture.pool).await?;
+        sqlx::query("UPDATE client_grants SET label = 'Laptop' WHERE owner_id = $1 AND id = $2")
+            .bind(fixture.account)
+            .bind(grant.id)
+            .execute(&mut *transaction)
+            .await?;
+        let finish = async {
+            someone_waits_for_a_lock(&fixture.pool).await?;
+            fixture
+                .events
+                .record_in(&mut transaction, action, Timestamp::now())
+                .await?;
+            transaction.commit().await.map_err(Box::<dyn Error>::from)
+        };
+        tokio::try_join!(fixture.erase(), finish)
+    });
+    write.await?;
+    assert_eq!(fixture.feeds().await?, 0);
+    assert_eq!(fixture.chain().await?, ["api_token_created"]);
     Ok(())
 }
 
