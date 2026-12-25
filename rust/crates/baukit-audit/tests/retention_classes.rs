@@ -1,8 +1,8 @@
 //! What the default retention keeps of billing and consent entries.
 //! `adapter_vs_fake.rs` holds the PostgreSQL adapter equal to the log used here.
 use baukit_audit::{
-    Actor, AuditEvent, AuditLog as _, BillingChange, BillingReference, Code, ConsentChange,
-    MemoryAuditLog, RetentionPolicy, SubjectRef, TenantId,
+    Actor, AuditChain, AuditEvent, AuditLog as _, BillingChange, BillingReference, Code,
+    ConsentChange, MemoryAuditLog, RetentionPolicy, SubjectRef, TenantId,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -27,13 +27,17 @@ impl Chain {
         Ok(())
     }
 
-    /// The entries that still have their payload after retention ran at `now`.
-    async fn readable(&self, now: &str) -> Result<Vec<u64>, Box<dyn std::error::Error>> {
+    /// The entries of `chain` that still have their payload after retention ran at `now`.
+    async fn readable(
+        &self,
+        chain: AuditChain,
+        now: &str,
+    ) -> Result<Vec<u64>, Box<dyn std::error::Error>> {
         let now: Timestamp = now.parse()?;
         self.log
             .apply_retention(&self.tenant, &RetentionPolicy::default(), now)
             .await?;
-        let entries = self.log.entries(&self.tenant, 0, u32::MAX).await?;
+        let entries = self.log.entries(&self.tenant, chain, 0, u32::MAX).await?;
         Ok(entries
             .iter()
             .filter(|entry| entry.payload.is_some())
@@ -85,9 +89,27 @@ async fn a_purchase_stays_until_ten_years_after_its_year() -> TestResult {
     chain
         .append(erased(person(1)), "2026-04-01T00:00:00Z")
         .await?;
-    assert_eq!(chain.readable("2036-12-31T23:59:59Z").await?, [1]);
-    assert!(chain.readable("2037-01-01T00:00:00Z").await?.is_empty());
-    assert!(chain.log.entries(&chain.tenant, 0, 10).await?.is_empty());
+    assert_eq!(
+        chain
+            .readable(AuditChain::Billing, "2036-12-31T23:59:59Z")
+            .await?,
+        [1]
+    );
+    assert!(
+        chain
+            .readable(AuditChain::Billing, "2037-01-01T00:00:00Z")
+            .await?
+            .is_empty()
+    );
+    for name in AuditChain::ALL {
+        assert!(
+            chain
+                .log
+                .entries(&chain.tenant, name, 0, 10)
+                .await?
+                .is_empty()
+        );
+    }
     Ok(())
 }
 
@@ -97,8 +119,18 @@ async fn a_sale_on_new_years_eve_counts_for_the_next_year() -> TestResult {
     chain
         .append(sale(person(1))?, "2026-12-31T23:30:00Z")
         .await?;
-    assert_eq!(chain.readable("2037-12-31T23:59:59Z").await?, [1]);
-    assert!(chain.readable("2038-01-01T00:00:00Z").await?.is_empty());
+    assert_eq!(
+        chain
+            .readable(AuditChain::Billing, "2037-12-31T23:59:59Z")
+            .await?,
+        [1]
+    );
+    assert!(
+        chain
+            .readable(AuditChain::Billing, "2038-01-01T00:00:00Z")
+            .await?
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -124,7 +156,12 @@ async fn a_consent_stays_while_active_and_three_years_after_its_withdrawal() -> 
             "2021-06-03T00:00:00Z",
         )
         .await?;
-    assert_eq!(chain.readable("2026-05-31T00:00:00Z").await?, [1]);
+    assert_eq!(
+        chain
+            .readable(AuditChain::Consent, "2026-05-31T00:00:00Z")
+            .await?,
+        [1]
+    );
 
     chain
         .append(
@@ -132,8 +169,18 @@ async fn a_consent_stays_while_active_and_three_years_after_its_withdrawal() -> 
             "2026-06-01T00:00:00Z",
         )
         .await?;
-    assert_eq!(chain.readable("2029-06-01T00:00:00Z").await?, [1, 4]);
-    assert!(chain.readable("2029-06-02T00:00:00Z").await?.is_empty());
+    assert_eq!(
+        chain
+            .readable(AuditChain::Consent, "2029-06-01T00:00:00Z")
+            .await?,
+        [1, 4]
+    );
+    assert!(
+        chain
+            .readable(AuditChain::Consent, "2029-06-02T00:00:00Z")
+            .await?
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -155,7 +202,31 @@ async fn an_erasure_ends_a_consent_without_a_withdrawal() -> TestResult {
     chain
         .append(erased(person(1)), "2026-06-01T00:00:00Z")
         .await?;
-    assert_eq!(chain.readable("2029-06-01T00:00:00Z").await?, [1, 2]);
-    assert_eq!(chain.readable("2029-06-02T00:00:00Z").await?, [2]);
+    assert_eq!(
+        chain
+            .readable(AuditChain::Consent, "2028-01-01T00:00:00Z")
+            .await?,
+        [1, 2]
+    );
+    assert!(
+        chain
+            .log
+            .entries(&chain.tenant, AuditChain::Main, 0, 10)
+            .await?
+            .is_empty(),
+        "the erasure itself left the main chain after 400 days"
+    );
+    assert_eq!(
+        chain
+            .readable(AuditChain::Consent, "2029-06-01T00:00:00Z")
+            .await?,
+        [1, 2]
+    );
+    assert_eq!(
+        chain
+            .readable(AuditChain::Consent, "2029-06-02T00:00:00Z")
+            .await?,
+        [2]
+    );
     Ok(())
 }

@@ -329,7 +329,8 @@ other devices. The web and mobile templates wire it in `src/consent.ts`.
 
 `baukit-audit` records sign-ins, role changes, API token creation and revocation, exports,
 erasures, admin actions, config changes and reads of `confidential-prototype` data (see
-[Compliance](compliance.md#prototype-data-and-tisax)) in a hash chain per tenant. Call
+[Compliance](compliance.md#prototype-data-and-tisax)) in hash chains per tenant, one for consents, one for
+sales and one for the rest. Call
 `baukit_audit::append_in_transaction` inside the transaction that makes the change, so the entry
 and the change commit together. Entries carry a pseudonymous subject UUID from
 `AuditLog::pseudonym`, never the account id, an email address, a token, an IP address or a user
@@ -342,10 +343,12 @@ that deletes the profile.
 Retention runs per data class. Security, privacy and administration entries stay 400 days by default. A
 consent entry stays while the consent is active and 3 years after it ends. A billing entry stays 10 years
 after the end of its calendar year. An erasure keeps both and deletes their link to the account. Have a tax
-adviser confirm the periods before you sell. Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
-what remains still verifies. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every
-chain first and applies retention second. A break raises `BaukitAuditChainBroken`, or
-fails the maintenance CronJob of a product without a worker. Follow the
+adviser confirm the periods before you sell. Expired payloads are redacted, and the expired start of each
+chain is deleted behind an anchor, so what remains still verifies. Consents and sales have chains of their
+own, so they do not keep the entries of old sign-ins. The daily
+[maintenance run](jobs.md#one-run-for-every-purge) verifies every chain first and applies retention second.
+A break raises `BaukitAuditChainBroken`, or fails the maintenance CronJob of a product without a worker.
+Follow the
 [audit chain runbook](../runbooks/app/audit-chain-broken.md).
 
 `data-inventory.toml` in a product with sign-in classifies the three audit tables.

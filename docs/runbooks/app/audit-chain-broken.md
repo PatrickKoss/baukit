@@ -2,8 +2,8 @@
 
 ## Meaning
 
-The daily maintenance run walked every tenant's audit chain and at least one did not link
-up: `audit_chain_broken_tenants` is above zero. An entry was edited, removed or reordered after it
+The daily maintenance run walked the three audit chains of every tenant and at least one did not link
+up: `audit_chain_broken_tenants`, the number of tenants with a broken chain, is above zero. An entry was edited, removed or reordered after it
 was written, or a head no longer matches the last entry. The database triggers stop the
 application role from doing this, so a break means someone with owner rights, a restore, or a
 manual fix changed `baukit_audit_entries` or `baukit_audit_heads`.
@@ -32,10 +32,11 @@ CREATE TABLE audit_incident_heads AS SELECT * FROM baukit_audit_heads;
 A product without a worker has no metric. Its maintenance Job fails instead, with the same log line in the
 output of the `purge` pod, and it fails every day until the chain verifies.
 
-The log line `audit chain broken` of the worker or the `purge` pod names the first entry that fails and why (`expected
-seq`, `prev_hash`, `hash`, `payload`, `head`). The tenant id is logged at `debug` only. To find the
-tenant, rerun verification with `debug` logging, or check each tenant's sequence
-for gaps:
+The log line `audit chain broken` of the worker or the `purge` pod names the chain (`main`, `consent` or
+`billing`), the first entry that fails and why (`expected seq`, `prev_hash`, `hash`, `payload`, `head`). The tenant id is logged at `debug` only. To find the
+tenant, rerun verification with `debug` logging, or check the sequence of each
+chain for gaps. `tenant_id` holds the tenant for the main chain, and the tenant followed by `#consent` or
+`#billing` for the other two:
 
 ```sql
 SELECT tenant_id, seq, lag(seq) OVER (PARTITION BY tenant_id ORDER BY seq) AS previous

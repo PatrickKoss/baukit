@@ -2,7 +2,7 @@ use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::{
-    AuditError, AuditEvent, DataClass, SubjectRef, TenantId,
+    AuditChain, AuditError, AuditEvent, DataClass, SubjectRef, TenantId,
     canonical::{EntryHeader, Hash, chain_hash, payload_digest},
 };
 
@@ -11,6 +11,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredEntry {
     pub tenant: TenantId,
+    pub chain: AuditChain,
     pub seq: u64,
     pub occurred_at: Timestamp,
     pub data_class: DataClass,
@@ -36,6 +37,7 @@ impl StoredEntry {
     pub fn header(&self) -> EntryHeader<'_> {
         EntryHeader {
             tenant: &self.tenant,
+            chain: self.chain,
             seq: self.seq,
             occurred_at: self.occurred_at,
             data_class: self.data_class,
@@ -47,7 +49,7 @@ impl StoredEntry {
     }
 }
 
-/// A tenant's chain state: the last entry, and the anchor retention left behind. Entries below
+/// The state of one chain: the last entry, and the anchor retention left behind. Entries below
 /// `anchor_seq` are gone; the entry at `anchor_seq` links to `anchor_prev_hash`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChainHead {
@@ -68,8 +70,8 @@ pub enum ChainBreak {
     Hash { seq: u64 },
     #[error("entry {seq}: payload does not match its digest")]
     Payload { seq: u64 },
-    #[error("entry {seq}: belongs to another tenant")]
-    Tenant { seq: u64 },
+    #[error("entry {seq}: belongs to another chain")]
+    Chain { seq: u64 },
     #[error("head at {head_seq} does not match the last entry {last_seq}")]
     Head { head_seq: u64, last_seq: u64 },
 }
@@ -87,15 +89,16 @@ impl ChainBreak {
             | Self::PrevHash { .. }
             | Self::Hash { .. }
             | Self::Payload { .. }
-            | Self::Tenant { .. } => None,
+            | Self::Chain { .. } => None,
         }
     }
 }
 
-/// Walks one tenant's entries in `seq` order from the anchor.
+/// Walks the entries of one chain in `seq` order from the anchor.
 #[derive(Debug)]
 pub struct ChainVerifier<'a> {
     tenant: &'a TenantId,
+    chain: AuditChain,
     next_seq: u64,
     prev_hash: Hash,
     checked: u64,
@@ -103,9 +106,10 @@ pub struct ChainVerifier<'a> {
 
 impl<'a> ChainVerifier<'a> {
     #[must_use]
-    pub const fn new(tenant: &'a TenantId, head: &ChainHead) -> Self {
+    pub const fn new(tenant: &'a TenantId, chain: AuditChain, head: &ChainHead) -> Self {
         Self {
             tenant,
+            chain,
             next_seq: head.anchor_seq,
             prev_hash: head.anchor_prev_hash,
             checked: 0,
@@ -114,9 +118,10 @@ impl<'a> ChainVerifier<'a> {
 
     #[cfg(feature = "maintenance")]
     /// Starts behind `head` instead of at its anchor.
-    pub(crate) const fn after(tenant: &'a TenantId, head: &ChainHead) -> Self {
+    pub(crate) const fn after(tenant: &'a TenantId, chain: AuditChain, head: &ChainHead) -> Self {
         Self {
             tenant,
+            chain,
             next_seq: head.seq.saturating_add(1),
             prev_hash: head.hash,
             checked: 0,
@@ -135,8 +140,8 @@ impl<'a> ChainVerifier<'a> {
     /// [`VerifyError::Audit`] when it cannot be encoded.
     pub fn check(&mut self, entry: &StoredEntry) -> Result<(), VerifyError> {
         let seq = entry.seq;
-        if &entry.tenant != self.tenant {
-            return Err(ChainBreak::Tenant { seq }.into());
+        if &entry.tenant != self.tenant || entry.chain != self.chain {
+            return Err(ChainBreak::Chain { seq }.into());
         }
         if seq != self.next_seq {
             return Err(ChainBreak::Gap {

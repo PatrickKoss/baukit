@@ -1,12 +1,14 @@
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
-use crate::{AuditError, AuditEvent, DataClass, SubjectRef, TenantId, payload::payload_fields};
+use crate::{
+    AuditChain, AuditError, AuditEvent, DataClass, SubjectRef, TenantId, payload::payload_fields,
+};
 
 /// A SHA-256 digest.
 pub type Hash = [u8; 32];
 
-/// The `prev_hash` of a tenant's first entry.
+/// The `prev_hash` of the first entry of a chain.
 pub const GENESIS: Hash = [0; 32];
 
 const ENTRY_DOMAIN: &[u8] = b"baukit-audit/entry/v1";
@@ -18,6 +20,7 @@ const PRESENT: u8 = 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryHeader<'a> {
     pub tenant: &'a TenantId,
+    pub chain: AuditChain,
     pub seq: u64,
     pub occurred_at: Timestamp,
     pub data_class: DataClass,
@@ -73,7 +76,7 @@ pub fn payload_digest(event: &AuditEvent) -> Result<Hash, AuditError> {
 pub fn entry_bytes(header: &EntryHeader<'_>) -> Result<Vec<u8>, AuditError> {
     let mut out = Vec::new();
     put_bytes(&mut out, ENTRY_DOMAIN)?;
-    put_bytes(&mut out, header.tenant.as_str().as_bytes())?;
+    put_bytes(&mut out, header.chain.key(header.tenant).as_bytes())?;
     out.extend_from_slice(&header.seq.to_be_bytes());
     out.extend_from_slice(&micros(header.occurred_at).to_be_bytes());
     put_bytes(&mut out, header.data_class.as_str().as_bytes())?;

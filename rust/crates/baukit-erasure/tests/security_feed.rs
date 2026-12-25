@@ -2,8 +2,8 @@
 use std::{collections::BTreeSet, error::Error, sync::Arc};
 
 use baukit_audit::{
-    ActivityFilter, ActivityLog as _, AuditAction, AuditEvents as _, AuditLog as _, Code,
-    Confidential, ConfidentialRead, FeedOwner, PostgresActivityLog, PostgresAuditEvents,
+    ActivityFilter, ActivityLog as _, AuditAction, AuditChain, AuditEvents as _, AuditLog as _,
+    Code, Confidential, ConfidentialRead, FeedOwner, PostgresActivityLog, PostgresAuditEvents,
     PostgresAuditLog, RecordedActor, TenantId, TransactionalAuditEvents as _, Via,
 };
 use baukit_auth::{
@@ -124,7 +124,7 @@ impl Fixture {
 
     async fn chain(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let entries = PostgresAuditLog::new(self.pool.clone())
-            .entries(&TenantId::new(TENANT)?, 0, PAGE)
+            .entries(&TenantId::new(TENANT)?, AuditChain::Main, 0, PAGE)
             .await?;
         Ok(entries.into_iter().map(|entry| entry.event_type).collect())
     }

@@ -1,4 +1,4 @@
-//! Tamper-evident, per-tenant hash-chained audit log on PostgreSQL. The README documents the
+//! Tamper-evident audit log on PostgreSQL with hash chains per tenant. The README documents the
 //! canonical encoding, the database guards and retention.
 
 #[cfg(feature = "activity")]
@@ -27,6 +27,7 @@ mod purge;
 #[cfg(feature = "test-support")]
 mod recording;
 mod retention;
+mod tenant_chain;
 #[cfg(feature = "maintenance")]
 mod verify;
 
@@ -68,7 +69,10 @@ pub use postgres_events::PostgresAuditEvents;
 pub use purge::purges;
 #[cfg(feature = "test-support")]
 pub use recording::{RecordedAction, RecordingAuditEvents};
-pub use retention::{RetentionOutcome, RetentionPolicy};
+pub use retention::{
+    RetentionBatch, RetentionCursor, RetentionOutcome, RetentionPolicy, RetentionWork,
+};
+pub use tenant_chain::AuditChain;
 #[cfg(feature = "maintenance")]
 pub use verify::{
     BROKEN_TENANTS_METRIC, ChainVerification, TenantVerification, VERIFICATIONS_METRIC,

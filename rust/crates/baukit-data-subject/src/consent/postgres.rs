@@ -268,6 +268,27 @@ fn permitted_subjects<K: Clone + Ord>(
         .collect()
 }
 
+/// Reads the purpose, the policy version and the time of each consent of `account` that is active.
+pub(super) async fn active_consents(
+    connection: &mut PgConnection,
+    account: &str,
+) -> Result<Vec<(String, String, Timestamp)>, ConsentError> {
+    let rows: Vec<(String, String, SqlxTimestamp)> = sqlx::query_as(
+        "SELECT purpose, policy_version, recorded_at FROM ( \
+           SELECT DISTINCT ON (purpose) purpose, policy_version, recorded_at, decision \
+           FROM consent_records WHERE account = $1 ORDER BY purpose, id DESC) AS latest \
+         WHERE decision = 'granted' ORDER BY purpose",
+    )
+    .bind(account)
+    .fetch_all(connection)
+    .await
+    .map_err(store_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|(purpose, policy_version, given_at)| (purpose, policy_version, given_at.to_jiff()))
+        .collect())
+}
+
 /// Deletes every consent record of `account`. The audit chain keeps the pseudonymous `consent_changed`
 /// entries.
 ///

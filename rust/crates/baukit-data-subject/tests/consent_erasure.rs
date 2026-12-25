@@ -2,16 +2,17 @@
 use std::error::Error;
 
 use baukit_audit::{
-    AuditAction, AuditEvent, AuditEvents as _, AuditLog as _, BillingChange, BillingReference,
-    ChangedBilling, ConsentChange as AuditConsentChange, PostgresAuditEvents, PostgresAuditLog,
-    RetentionPolicy, TenantId, TransactionalAuditEvents as _,
+    AuditAction, AuditChain, AuditEvent, AuditEvents as _, AuditLog as _, BillingChange,
+    BillingReference, ChainVerification, ChangedBilling, ConsentChange as AuditConsentChange,
+    PostgresAuditEvents, PostgresAuditLog, RetentionPolicy, TenantId, TenantVerification,
+    TransactionalAuditEvents as _,
 };
 use baukit_data_subject::consent::{
     CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _,
-    PolicyVersion, PostgresConsentStore, Purpose, withdraw_and_erase_consents,
+    PolicyVersion, PostgresConsentStore, Purpose, erase_consents, withdraw_and_erase_consents,
 };
 use jiff::Timestamp;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 type TestError = Box<dyn Error + Send + Sync>;
@@ -71,7 +72,10 @@ impl Fixture {
     }
 
     async fn decisions(&self) -> Result<Vec<Decision>, TestError> {
-        let entries = self.log.entries(&self.tenant, 0, PAGE).await?;
+        let entries = self
+            .log
+            .entries(&self.tenant, AuditChain::Consent, 0, PAGE)
+            .await?;
         Ok(entries
             .iter()
             .filter_map(|entry| match entry.event()? {
@@ -87,7 +91,10 @@ impl Fixture {
     }
 
     async fn sales(&self) -> Result<usize, TestError> {
-        let entries = self.log.entries(&self.tenant, 0, PAGE).await?;
+        let entries = self
+            .log
+            .entries(&self.tenant, AuditChain::Billing, 0, PAGE)
+            .await?;
         Ok(entries
             .iter()
             .filter(|entry| matches!(entry.event(), Some(AuditEvent::BillingChanged { .. })))
@@ -98,14 +105,36 @@ impl Fixture {
         let mut transaction = self.pool.begin().await?;
         let deleted =
             withdraw_and_erase_consents(&mut transaction, &self.audit, account, at).await?;
+        self.record_erasure(&mut transaction, account, at).await?;
+        transaction.commit().await?;
+        Ok(deleted)
+    }
+
+    async fn erase_without_withdrawal(
+        &self,
+        account: &str,
+        at: Timestamp,
+    ) -> Result<(), TestError> {
+        let mut transaction = self.pool.begin().await?;
+        erase_consents(&mut transaction, account).await?;
+        self.record_erasure(&mut transaction, account, at).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn record_erasure(
+        &self,
+        connection: &mut PgConnection,
+        account: &str,
+        at: Timestamp,
+    ) -> Result<(), TestError> {
         let erasure = AuditAction::SubjectErased {
             account,
             request_id: Uuid::now_v7(),
             by_subject: true,
         };
-        self.audit.record_in(&mut transaction, erasure, at).await?;
-        transaction.commit().await?;
-        Ok(deleted)
+        self.audit.record_in(connection, erasure, at).await?;
+        Ok(())
     }
 
     async fn retain(&self, now: Timestamp) -> Result<(), TestError> {
@@ -213,5 +242,37 @@ async fn a_rolled_back_erasure_keeps_the_consent() -> Result<(), TestError> {
     transaction.rollback().await?;
     assert_eq!(fixture.consents.history("alice").await?.len(), 1);
     assert_eq!(fixture.decisions().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn erasures_and_consent_changes_at_the_same_time_do_not_block_each_other()
+-> Result<(), TestError> {
+    const ROUNDS: u64 = 25;
+    const ENTRIES_PER_ROUND: u64 = 8;
+
+    let fixture = fixture().await?;
+    let now: Timestamp = "2026-06-01T08:00:00Z".parse()?;
+    for round in 0..ROUNDS {
+        let [alice, bob, carol] = ["alice", "bob", "carol"].map(|name| format!("{name}-{round}"));
+        for account in [&alice, &bob] {
+            fixture
+                .decide(account, "analytics", ConsentDecision::Granted, now)
+                .await?;
+        }
+        tokio::try_join!(
+            fixture.erase(&alice, now),
+            fixture.erase_without_withdrawal(&bob, now),
+            fixture.decide(&carol, "analytics", ConsentDecision::Granted, now),
+        )?;
+    }
+    let verified = ChainVerification::new(fixture.log.clone())
+        .verify_tenant(&fixture.tenant)
+        .await?;
+    assert_eq!(
+        verified,
+        TenantVerification::Intact(ROUNDS * ENTRIES_PER_ROUND)
+    );
     Ok(())
 }

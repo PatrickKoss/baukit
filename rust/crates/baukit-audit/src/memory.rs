@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     num::NonZeroU32,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -8,17 +8,26 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    AuditError, AuditEvent, AuditLog, ChainHead, ConsentChange, DataClass, EVENT_VERSION,
-    RetentionOutcome, RetentionPolicy, StoredEntry, SubjectRef, TenantId,
+    AuditChain, AuditError, AuditEvent, AuditLog, ChainHead, ConsentChange, DataClass,
+    EVENT_VERSION, RetentionBatch, RetentionCursor, RetentionPolicy, RetentionWork, StoredEntry,
+    SubjectRef, TenantId,
     canonical::{EntryHeader, GENESIS, chain_hash, payload_digest},
     expiry::may_go,
+    retention::count,
 };
 
 const CONSENT_CHANGED: &str = "consent_changed";
 const SUBJECT_ERASED: &str = "subject_erased";
+const EMPTY: ChainHead = ChainHead {
+    seq: 0,
+    hash: GENESIS,
+    anchor_seq: 1,
+    anchor_prev_hash: GENESIS,
+};
 
 /// [`AuditLog`] held in memory with the chain, pseudonym and retention rules of
 /// [`crate::PostgresAuditLog`], behind the `test-support` feature.
+/// It holds no entries of version 1.
 ///
 /// `tests/adapter_vs_fake.rs` holds it equal to the PostgreSQL adapter on generated command
 /// streams. Three differences stay out of those streams:
@@ -30,7 +39,7 @@ const SUBJECT_ERASED: &str = "subject_erased";
 /// - An external id outside 1 to 256 bytes gets a pseudonym here. PostgreSQL's `CHECK`
 ///   rejects it, so the streams use short ids.
 ///
-/// Every call runs under one lock, so appends to one tenant serialize as they do on the
+/// Every call runs under one lock, so appends to one chain serialize as they do on the
 /// PostgreSQL head row. Clones share one log.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryAuditLog {
@@ -64,19 +73,45 @@ impl MemoryAuditLog {
         let occurred_at = Timestamp::from_microsecond(occurred_at.as_microsecond())
             .map_err(|_| AuditError::InvalidInput("timestamp out of range"))?;
         let mut state = self.state();
-        let head = state
-            .heads
-            .entry(tenant.as_str().to_owned())
-            .or_insert(ChainHead {
-                seq: 0,
-                hash: GENESIS,
-                anchor_seq: 1,
-                anchor_prev_hash: GENESIS,
-            });
+        if let AuditEvent::SubjectErased { subject, .. } = event
+            && state.has_consents(tenant, *subject)
+        {
+            state.append_to(tenant, AuditChain::Consent, event, occurred_at)?;
+        }
+        let chain = AuditChain::of(event.data_class());
+        state.append_to(tenant, chain, event, occurred_at)
+    }
+}
+
+impl State {
+    fn has_consents(&self, tenant: &TenantId, subject: SubjectRef) -> bool {
+        self.chain(&AuditChain::Consent.key(tenant))
+            .any(|entry| entry.event_type == CONSENT_CHANGED && entry.subject == Some(subject))
+    }
+
+    fn chain(&self, key: &str) -> impl Iterator<Item = &StoredEntry> {
+        self.entries
+            .range((key.to_owned(), 0)..=(key.to_owned(), u64::MAX))
+            .map(|(_, entry)| entry)
+    }
+
+    fn append_to(
+        &mut self,
+        tenant: &TenantId,
+        chain: AuditChain,
+        event: &AuditEvent,
+        occurred_at: Timestamp,
+    ) -> Result<StoredEntry, AuditError> {
+        self.heads
+            .entry(AuditChain::Main.key(tenant))
+            .or_insert(EMPTY);
+        let key = chain.key(tenant);
+        let head = self.heads.entry(key.clone()).or_insert(EMPTY);
         let seq = head.seq.saturating_add(1);
         let prev_hash = head.hash;
         let header = EntryHeader {
             tenant,
+            chain,
             seq,
             occurred_at,
             data_class: event.data_class(),
@@ -90,6 +125,7 @@ impl MemoryAuditLog {
             .map_err(|_| AuditError::InvalidInput("event is not JSON"))?;
         let entry = StoredEntry {
             tenant: tenant.clone(),
+            chain,
             seq,
             occurred_at,
             data_class: header.data_class,
@@ -103,77 +139,61 @@ impl MemoryAuditLog {
         };
         head.seq = seq;
         head.hash = hash;
-        state
-            .entries
-            .insert((tenant.as_str().to_owned(), seq), entry.clone());
+        self.entries.insert((key, seq), entry.clone());
         Ok(entry)
     }
 
-    fn retain_now(
-        &self,
-        tenant: &TenantId,
-        policy: &RetentionPolicy,
-        now: Timestamp,
-        limit: NonZeroU32,
-    ) -> RetentionOutcome {
-        let mut state = self.state();
-        let State { heads, entries, .. } = &mut *state;
-        let Some(head) = heads.get_mut(tenant.as_str()) else {
-            return RetentionOutcome::default();
-        };
-        let rows = usize::try_from(limit.get()).unwrap_or(usize::MAX);
-        let chain = chain_of(entries, tenant);
-        let redact: BTreeSet<u64> = chain
+    fn redact(&mut self, key: &str, after_seq: u64, rows: usize, now: &Now<'_>) -> Vec<u64> {
+        let chain: Vec<StoredEntry> = self.chain(key).cloned().collect();
+        let redacted: Vec<u64> = chain
             .iter()
-            .filter(|entry| entry.payload.is_some() && has_expired(entry, &chain, policy, now))
+            .filter(|entry| entry.seq > after_seq && entry.payload.is_some())
+            .filter(|entry| has_expired(entry, &chain, now))
             .take(rows)
             .map(|entry| entry.seq)
             .collect();
-        for entry in entries
-            .values_mut()
-            .filter(|entry| entry.tenant == *tenant && redact.contains(&entry.seq))
-        {
-            entry.payload = None;
+        for seq in &redacted {
+            if let Some(entry) = self.entries.get_mut(&(key.to_owned(), *seq)) {
+                entry.payload = None;
+            }
         }
-        let redacted = u64::try_from(redact.len()).unwrap_or(u64::MAX);
-        let chain = chain_of(entries, tenant);
+        redacted
+    }
+
+    fn delete_expired_start(&mut self, key: &str, rows: usize, now: &Now<'_>) -> u64 {
+        let chain: Vec<StoredEntry> = self.chain(key).cloned().collect();
+        let Some(head) = self.heads.get_mut(key) else {
+            return 0;
+        };
         let first_kept = chain
             .iter()
             .enumerate()
-            .find(|(position, entry)| *position == rows || !has_expired(entry, &chain, policy, now))
+            .find(|(position, entry)| *position == rows || !has_expired(entry, &chain, now))
             .map(|(_, entry)| (entry.seq, entry.prev_hash));
         let (anchor_seq, anchor_prev_hash) =
             first_kept.unwrap_or((head.seq.saturating_add(1), head.hash));
         if anchor_seq <= head.anchor_seq {
-            return RetentionOutcome::of_batch(redacted, 0, head.anchor_seq, limit);
+            return 0;
         }
         head.anchor_seq = anchor_seq;
         head.anchor_prev_hash = anchor_prev_hash;
-        let before = entries.len();
-        entries.retain(|_, entry| entry.tenant != *tenant || entry.seq >= anchor_seq);
-        let deleted = u64::try_from(before.saturating_sub(entries.len())).unwrap_or(u64::MAX);
-        RetentionOutcome::of_batch(redacted, deleted, anchor_seq, limit)
+        let before = self.entries.len();
+        self.entries
+            .retain(|(chain, seq), _| chain != key || *seq >= anchor_seq);
+        count(before.saturating_sub(self.entries.len()))
     }
 }
 
-fn chain_of(entries: &BTreeMap<(String, u64), StoredEntry>, tenant: &TenantId) -> Vec<StoredEntry> {
-    entries
-        .values()
-        .filter(|entry| entry.tenant == *tenant)
-        .cloned()
-        .collect()
-}
-
-fn has_expired(
-    entry: &StoredEntry,
-    chain: &[StoredEntry],
-    policy: &RetentionPolicy,
+struct Now<'a> {
+    policy: &'a RetentionPolicy,
     now: Timestamp,
-) -> bool {
+}
+
+fn has_expired(entry: &StoredEntry, chain: &[StoredEntry], Now { policy, now }: &Now<'_>) -> bool {
     if entry.event_type != CONSENT_CHANGED {
-        return may_go(policy, entry.data_class, Some(entry.occurred_at), now);
+        return may_go(policy, entry.data_class, Some(entry.occurred_at), *now);
     }
-    entry.payload.is_none() || may_go(policy, DataClass::Consent, consent_end(entry, chain), now)
+    entry.payload.is_none() || may_go(policy, DataClass::Consent, consent_end(entry, chain), *now)
 }
 
 /// A consent ends with the next decision of the account about the same purpose, or with its erasure.
@@ -214,22 +234,26 @@ impl AuditLog for MemoryAuditLog {
     async fn entries(
         &self,
         tenant: &TenantId,
+        chain: AuditChain,
         after_seq: u64,
         limit: u32,
     ) -> Result<Vec<StoredEntry>, AuditError> {
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
         Ok(self
             .state()
-            .entries
-            .values()
-            .filter(|entry| entry.tenant == *tenant && entry.seq > after_seq)
+            .chain(&chain.key(tenant))
+            .filter(|entry| entry.seq > after_seq)
             .take(limit)
             .cloned()
             .collect())
     }
 
-    async fn head(&self, tenant: &TenantId) -> Result<Option<ChainHead>, AuditError> {
-        Ok(self.state().heads.get(tenant.as_str()).cloned())
+    async fn head(
+        &self,
+        tenant: &TenantId,
+        chain: AuditChain,
+    ) -> Result<Option<ChainHead>, AuditError> {
+        Ok(self.state().heads.get(&chain.key(tenant)).cloned())
     }
 
     async fn tenants(
@@ -241,6 +265,7 @@ impl AuditLog for MemoryAuditLog {
         self.state()
             .heads
             .keys()
+            .filter(|key| !AuditChain::is_side_key(key))
             .filter(|tenant| after.is_none_or(|after| tenant.as_str() > after.as_str()))
             .take(limit)
             .map(|tenant| TenantId::new(tenant))
@@ -276,8 +301,20 @@ impl AuditLog for MemoryAuditLog {
         tenant: &TenantId,
         policy: &RetentionPolicy,
         now: Timestamp,
+        from: RetentionCursor,
         limit: NonZeroU32,
-    ) -> Result<RetentionOutcome, AuditError> {
-        Ok(self.retain_now(tenant, policy, now, limit))
+    ) -> Result<RetentionBatch, AuditError> {
+        let key = from.chain.key(tenant);
+        let rows = usize::try_from(limit.get()).unwrap_or(usize::MAX);
+        let now = Now { policy, now };
+        let mut state = self.state();
+        Ok(match from.work {
+            RetentionWork::Redact { after_seq } => {
+                from.after_redacting(&state.redact(&key, after_seq, rows, &now), limit)
+            }
+            RetentionWork::Delete => {
+                from.after_deleting(state.delete_expired_start(&key, rows, &now), limit)
+            }
+        })
     }
 }

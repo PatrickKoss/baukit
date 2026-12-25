@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::{AuditError, DataClass, expiry::billing_cutoff};
+use crate::{AuditChain, AuditError, DataClass, expiry::billing_cutoff};
 
 const DAY_SECONDS: i64 = 24 * 60 * 60;
 const DEFAULT_DAYS: i64 = 400;
@@ -87,25 +87,90 @@ impl RetentionPolicy {
 pub struct RetentionOutcome {
     pub redacted: u64,
     pub deleted: u64,
-    pub anchor_seq: u64,
-    /// Whether another batch may find more expired rows.
-    pub more: bool,
+}
+
+/// The place where the next batch of [`crate::AuditLog::retain_batch`] goes on. A pass begins at
+/// [`Self::START`] and leads through every chain of the tenant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetentionCursor {
+    pub chain: AuditChain,
+    pub work: RetentionWork,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetentionWork {
+    /// Redact expired payloads of the entries after `after_seq`.
+    Redact { after_seq: u64 },
+    /// Delete rows from the expired start of the chain.
+    Delete,
+}
+
+/// What one batch changed, and where the next one goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetentionBatch {
+    pub outcome: RetentionOutcome,
+    /// `None` when every chain of the tenant is done.
+    pub next: Option<RetentionCursor>,
+}
+
+impl RetentionCursor {
+    pub const START: Self = Self::start_of(AuditChain::Main);
+
+    const fn start_of(chain: AuditChain) -> Self {
+        Self {
+            chain,
+            work: RetentionWork::Redact { after_seq: 0 },
+        }
+    }
+}
+
+impl Default for RetentionCursor {
+    fn default() -> Self {
+        Self::START
+    }
 }
 
 #[cfg(any(feature = "postgres", feature = "test-support"))]
-impl RetentionOutcome {
-    pub(crate) fn of_batch(
-        redacted: u64,
-        deleted: u64,
-        anchor_seq: u64,
-        limit: NonZeroU32,
-    ) -> Self {
-        let limit = u64::from(limit.get());
-        Self {
-            redacted,
-            deleted,
-            anchor_seq,
-            more: redacted >= limit || deleted >= limit,
+impl RetentionCursor {
+    /// `redacted` holds the `seq` of each redacted entry in ascending order.
+    pub(crate) fn after_redacting(self, redacted: &[u64], limit: NonZeroU32) -> RetentionBatch {
+        let rows = count(redacted.len());
+        let work = match redacted.last() {
+            Some(last) if rows >= u64::from(limit.get()) => {
+                RetentionWork::Redact { after_seq: *last }
+            }
+            _ => RetentionWork::Delete,
+        };
+        RetentionBatch {
+            outcome: RetentionOutcome {
+                redacted: rows,
+                deleted: 0,
+            },
+            next: Some(Self { work, ..self }),
         }
     }
+
+    pub(crate) fn after_deleting(self, deleted: u64, limit: NonZeroU32) -> RetentionBatch {
+        let next = if deleted >= u64::from(limit.get()) {
+            Some(self)
+        } else {
+            AuditChain::ALL
+                .into_iter()
+                .skip_while(|chain| *chain != self.chain)
+                .nth(1)
+                .map(Self::start_of)
+        };
+        RetentionBatch {
+            outcome: RetentionOutcome {
+                redacted: 0,
+                deleted,
+            },
+            next,
+        }
+    }
+}
+
+#[cfg(any(feature = "postgres", feature = "test-support"))]
+pub(crate) fn count(rows: usize) -> u64 {
+    u64::try_from(rows).unwrap_or(u64::MAX)
 }

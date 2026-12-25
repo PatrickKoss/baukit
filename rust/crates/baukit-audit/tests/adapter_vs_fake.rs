@@ -4,9 +4,9 @@
 use std::{collections::HashMap, error::Error, num::NonZeroU32, path::PathBuf};
 
 use baukit_audit::{
-    Actor, AuditError, AuditEvent, AuditLog, BillingChange, BillingReference, Code, ConsentChange,
-    DataClass, LoginMethod, MemoryAuditLog, Outcome, PostgresAuditLog, RetentionPolicy, SubjectRef,
-    TenantId,
+    Actor, AuditChain, AuditError, AuditEvent, AuditLog, BillingChange, BillingReference, Code,
+    ConsentChange, DataClass, LoginMethod, MemoryAuditLog, Outcome, PostgresAuditLog,
+    RetentionCursor, RetentionPolicy, RetentionWork, SubjectRef, TenantId,
 };
 use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
 use jiff::{SignedDuration, Timestamp};
@@ -40,10 +40,11 @@ enum Command {
     },
     Entries {
         tenant: usize,
+        chain: AuditChain,
         after: u64,
         limit: u32,
     },
-    Head(usize),
+    Head(usize, AuditChain),
     Tenants {
         after: Option<usize>,
         limit: u32,
@@ -59,8 +60,29 @@ enum Command {
     Retain {
         tenant: usize,
         days: [i64; SETTABLE.len()],
-        limit: Option<NonZeroU32>,
+        batch: Option<(RetentionCursor, NonZeroU32)>,
     },
+}
+
+fn chain(rng: &mut DifferentialRng) -> AuditChain {
+    let index = rng.index(AuditChain::ALL.len());
+    AuditChain::ALL
+        .into_iter()
+        .nth(index)
+        .unwrap_or(AuditChain::Main)
+}
+
+fn batch(rng: &mut DifferentialRng) -> Option<(RetentionCursor, NonZeroU32)> {
+    let limit = NonZeroU32::new(u32::try_from(rng.below(4)).unwrap_or(0))?;
+    let work = if rng.chance(1, 2) {
+        RetentionWork::Delete
+    } else {
+        RetentionWork::Redact {
+            after_seq: rng.below(3),
+        }
+    };
+    let chain = chain(rng);
+    Some((RetentionCursor { chain, work }, limit))
 }
 
 fn generate(rng: &mut DifferentialRng) -> Command {
@@ -81,10 +103,11 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         },
         4 => Command::Entries {
             tenant,
+            chain: chain(rng),
             after: rng.below(5),
             limit: limit(rng),
         },
-        5 => Command::Head(tenant),
+        5 => Command::Head(tenant, chain(rng)),
         6 => Command::Tenants {
             after: rng.chance(1, 2).then(|| rng.index(TENANTS.len())),
             limit: limit(rng),
@@ -100,7 +123,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         _ => Command::Retain {
             tenant,
             days: SETTABLE.map(|_| i64::try_from(rng.below(4)).unwrap_or(0) + 1),
-            limit: NonZeroU32::new(limit(rng)),
+            batch: batch(rng),
         },
     }
 }
@@ -238,10 +261,17 @@ impl<L: AuditLog> Driver<L> {
             ),
             Command::Entries {
                 tenant,
+                chain,
                 after,
                 limit,
-            } => shown(self.log.entries(&self.tenant(tenant)?, after, limit).await),
-            Command::Head(tenant) => shown(self.log.head(&self.tenant(tenant)?).await),
+            } => shown(
+                self.log
+                    .entries(&self.tenant(tenant)?, chain, after, limit)
+                    .await,
+            ),
+            Command::Head(tenant, chain) => {
+                shown(self.log.head(&self.tenant(tenant)?, chain).await)
+            }
             Command::Tenants { after, limit } => {
                 let after = match after {
                     Some(index) => self.tenant(index)?,
@@ -277,22 +307,28 @@ impl<L: AuditLog> Driver<L> {
             Command::Retain {
                 tenant,
                 days,
-                limit,
-            } => {
-                let mut policy = RetentionPolicy::default();
-                for (class, days) in SETTABLE.into_iter().zip(days) {
-                    policy = policy.with_days(class, days)?;
-                }
-                let tenant = self.tenant(tenant)?;
-                shown(match limit {
-                    Some(limit) => {
-                        self.log
-                            .retain_batch(&tenant, &policy, self.now, limit)
-                            .await
-                    }
-                    None => self.log.apply_retention(&tenant, &policy, self.now).await,
-                })
-            }
+                batch,
+            } => self.retain(&self.tenant(tenant)?, days, batch).await?,
+        })
+    }
+
+    async fn retain(
+        &self,
+        tenant: &TenantId,
+        days: [i64; SETTABLE.len()],
+        batch: Option<(RetentionCursor, NonZeroU32)>,
+    ) -> Result<Observed, AuditError> {
+        let mut policy = RetentionPolicy::default();
+        for (class, days) in SETTABLE.into_iter().zip(days) {
+            policy = policy.with_days(class, days)?;
+        }
+        Ok(match batch {
+            Some((from, limit)) => shown(
+                self.log
+                    .retain_batch(tenant, &policy, self.now, from, limit)
+                    .await,
+            ),
+            None => shown(self.log.apply_retention(tenant, &policy, self.now).await),
         })
     }
 }

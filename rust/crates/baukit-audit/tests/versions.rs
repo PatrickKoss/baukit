@@ -2,9 +2,9 @@
 use std::collections::BTreeSet;
 
 use baukit_audit::{
-    Actor, AuditEvent, AuditLog as _, ChainHead, ChainVerifier, Code, DataClass, EVENT_VERSION,
-    EntryHeader, GENESIS, GrantChange, Hash, MemoryAuditLog, StoredEntry, SubjectRef, TenantId,
-    chain_hash, payload_bytes, payload_digest,
+    Actor, AuditChain, AuditEvent, AuditLog as _, ChainHead, ChainVerifier, Code, DataClass,
+    EVENT_VERSION, EntryHeader, GENESIS, GrantChange, Hash, MemoryAuditLog, StoredEntry,
+    SubjectRef, TenantId, chain_hash, payload_bytes, payload_digest,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -62,6 +62,7 @@ fn first_entry(
     let event: AuditEvent = serde_json::from_value(payload.clone())?;
     let header = EntryHeader {
         tenant,
+        chain: AuditChain::of(data_class),
         seq: 1,
         occurred_at: Timestamp::from_second(1_800_000_000)?,
         data_class,
@@ -73,6 +74,7 @@ fn first_entry(
     let hash = chain_hash(&GENESIS, &header)?;
     Ok(StoredEntry {
         tenant: tenant.clone(),
+        chain: AuditChain::of(data_class),
         seq: 1,
         occurred_at: header.occurred_at,
         data_class,
@@ -96,7 +98,7 @@ fn head(hash: Hash) -> ChainHead {
 }
 
 fn verdict(tenant: &TenantId, entry: &StoredEntry) -> Result<(), String> {
-    ChainVerifier::new(tenant, &head(entry.hash))
+    ChainVerifier::new(tenant, entry.chain, &head(entry.hash))
         .check(entry)
         .map_err(|error| error.to_string())
 }

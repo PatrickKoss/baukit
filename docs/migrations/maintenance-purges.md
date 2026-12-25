@@ -66,7 +66,7 @@ Three purges use more than the table they are named after:
 
 - `data_subject_operations` also locks and deletes the jobs of the operation, so the role needs SELECT, DELETE
   and UPDATE on one column of `job_outbox`.
-- `baukit_audit_entries` clears old payloads and moves the start of the chain. The role needs `UPDATE (payload)`
+- `baukit_audit_entries` clears old payloads and moves the start of each chain. The role needs `UPDATE (payload)`
   on `baukit_audit_entries`, and SELECT and `UPDATE (anchor_seq, anchor_prev_hash)` on `baukit_audit_heads`.
 - The tombstones of synced tables need SELECT and UPDATE on one column of `sync_revisions`, and SELECT, INSERT
   and UPDATE on `sync_purge_horizons`.

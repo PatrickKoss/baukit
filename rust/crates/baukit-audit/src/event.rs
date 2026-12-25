@@ -4,25 +4,32 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::AuditError;
+use crate::{AuditChain, AuditError};
 
-const MAX_TENANT_LEN: usize = 128;
+/// The column takes 128, and the key of a chain adds up to 8.
+const MAX_TENANT_LEN: usize = 120;
 const MAX_CODE_LEN: usize = 64;
 const MAX_BILLING_REFERENCE_LEN: usize = 128;
 /// The version whose entries store `consent_changed` in the privacy class.
 const CONSENT_AS_PRIVACY_VERSION: u32 = 1;
 
-/// The tenant that owns a chain. Every read and append is scoped to one.
+/// The tenant that owns the entries. Every read and append is scoped to one.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TenantId(String);
 
 impl TenantId {
     /// # Errors
     ///
-    /// [`AuditError::InvalidInput`] when `value` is empty or longer than 128 bytes.
+    /// [`AuditError::InvalidInput`] when `value` is empty, longer than 120 bytes, or ends like the key of an
+    /// [`AuditChain`] (`#consent`, `#billing`).
     pub fn new(value: &str) -> Result<Self, AuditError> {
         if value.is_empty() || value.len() > MAX_TENANT_LEN {
-            return Err(AuditError::InvalidInput("tenant id must be 1 to 128 bytes"));
+            return Err(AuditError::InvalidInput("tenant id must be 1 to 120 bytes"));
+        }
+        if AuditChain::is_side_key(value) {
+            return Err(AuditError::InvalidInput(
+                "tenant id must not end with #consent or #billing",
+            ));
         }
         Ok(Self(value.to_owned()))
     }

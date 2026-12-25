@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, error::Error, sync::Arc};
 
 use baukit_audit::{
-    AuditAction, AuditError, AuditEvent, AuditEvents, AuditLog as _, GrantChange,
+    AuditAction, AuditChain, AuditError, AuditEvent, AuditEvents, AuditLog as _, GrantChange,
     PostgresAuditEvents, PostgresAuditLog, TenantId, TransactionalAuditEvents,
 };
 use baukit_auth::{
@@ -109,7 +109,7 @@ type Recorded = (Uuid, GrantChange, Vec<String>);
 
 async fn recorded(pool: &PgPool) -> Result<Vec<Recorded>, TestError> {
     let entries = PostgresAuditLog::new(pool.clone())
-        .entries(&tenant()?, 0, PAGE)
+        .entries(&tenant()?, AuditChain::Main, 0, PAGE)
         .await?;
     entries
         .iter()

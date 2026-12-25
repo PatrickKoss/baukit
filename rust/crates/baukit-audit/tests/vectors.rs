@@ -2,13 +2,19 @@
 use std::{error::Error, fs, path::PathBuf};
 
 use baukit_audit::{
-    AuditEvent, ChainHead, ChainVerifier, GENESIS, Hash, StoredEntry, TenantId, chain_hash,
-    entry_bytes, payload_bytes, payload_digest,
+    AuditChain, AuditEvent, ChainHead, ChainVerifier, GENESIS, Hash, StoredEntry, TenantId,
+    chain_hash, entry_bytes, payload_bytes, payload_digest,
 };
 use jiff::Timestamp;
 use serde_json::Value;
 
-const VERSIONS: [u32; 2] = [1, 2];
+/// The version of each fixture file and the chains it holds.
+const CHAINS: [(u32, AuditChain); 4] = [
+    (1, AuditChain::Main),
+    (2, AuditChain::Main),
+    (2, AuditChain::Consent),
+    (2, AuditChain::Billing),
+];
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -45,13 +51,31 @@ fn load(version: u32) -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
 }
 
-fn stored(tenant: &TenantId, version: u32, vector: &Value) -> Result<StoredEntry, Box<dyn Error>> {
+/// The vectors of one chain. The file of version 1 has the main chain only and does not name it.
+fn vectors(fixture: &Value, chain: AuditChain) -> Result<Vec<&Value>, Box<dyn Error>> {
+    let entries = field(fixture, "entries")?.as_array().ok_or("entries")?;
+    Ok(entries
+        .iter()
+        .filter(|vector| {
+            vector
+                .get("chain")
+                .map_or(chain == AuditChain::Main, |name| name == chain.as_str())
+        })
+        .collect())
+}
+
+fn stored(
+    tenant: &TenantId,
+    (version, chain): (u32, AuditChain),
+    vector: &Value,
+) -> Result<StoredEntry, Box<dyn Error>> {
     let event: AuditEvent = serde_json::from_value(field(vector, "event")?.clone())?;
     let micros = field(vector, "occurred_at_micros")?
         .as_i64()
         .ok_or("micros")?;
     Ok(StoredEntry {
         tenant: tenant.clone(),
+        chain,
         seq: field(vector, "seq")?.as_u64().ok_or("seq")?,
         occurred_at: Timestamp::from_microsecond(micros)?,
         data_class: event.data_class(),
@@ -67,11 +91,11 @@ fn stored(tenant: &TenantId, version: u32, vector: &Value) -> Result<StoredEntry
 
 #[test]
 fn encoding_matches_the_reference_vectors() -> Result<(), Box<dyn Error>> {
-    for version in VERSIONS {
+    for (version, chain) in CHAINS {
         let fixture = load(version)?;
         let tenant = TenantId::new(text(&fixture, "tenant")?)?;
-        let entries = field(&fixture, "entries")?.as_array().ok_or("entries")?;
-        assert!(!entries.is_empty());
+        let entries = vectors(&fixture, chain)?;
+        assert!(!entries.is_empty(), "{version} {chain:?}");
         let mut prev = GENESIS;
         for vector in entries {
             let event: AuditEvent = serde_json::from_value(field(vector, "event")?.clone())?;
@@ -80,7 +104,7 @@ fn encoding_matches_the_reference_vectors() -> Result<(), Box<dyn Error>> {
                 hex(&payload_digest(&event)?),
                 text(vector, "payload_digest")?
             );
-            let entry = stored(&tenant, version, vector)?;
+            let entry = stored(&tenant, (version, chain), vector)?;
             assert_eq!(
                 hex(&entry_bytes(&entry.header())?),
                 text(vector, "entry_bytes")?
@@ -95,17 +119,18 @@ fn encoding_matches_the_reference_vectors() -> Result<(), Box<dyn Error>> {
 }
 
 fn chain() -> Result<(TenantId, Vec<StoredEntry>, ChainHead), Box<dyn Error>> {
-    chain_of(1)
+    chain_of(1, AuditChain::Main)
 }
 
-fn chain_of(version: u32) -> Result<(TenantId, Vec<StoredEntry>, ChainHead), Box<dyn Error>> {
+fn chain_of(
+    version: u32,
+    chain: AuditChain,
+) -> Result<(TenantId, Vec<StoredEntry>, ChainHead), Box<dyn Error>> {
     let fixture = load(version)?;
     let tenant = TenantId::new(text(&fixture, "tenant")?)?;
-    let entries = field(&fixture, "entries")?
-        .as_array()
-        .ok_or("entries")?
-        .iter()
-        .map(|vector| stored(&tenant, version, vector))
+    let entries = vectors(&fixture, chain)?
+        .into_iter()
+        .map(|vector| stored(&tenant, (version, chain), vector))
         .collect::<Result<Vec<_>, _>>()?;
     let last = entries.last().ok_or("empty")?;
     let head = ChainHead {
@@ -122,7 +147,7 @@ fn verify(
     entries: &[StoredEntry],
     head: &ChainHead,
 ) -> Result<u64, Box<dyn Error>> {
-    let mut verifier = ChainVerifier::new(tenant, head);
+    let mut verifier = ChainVerifier::new(tenant, entries.first().ok_or("empty")?.chain, head);
     for entry in entries {
         verifier.check(entry)?;
     }
@@ -131,8 +156,8 @@ fn verify(
 
 #[test]
 fn intact_chain_verifies() -> Result<(), Box<dyn Error>> {
-    for version in VERSIONS {
-        let (tenant, entries, head) = chain_of(version)?;
+    for (version, chain) in CHAINS {
+        let (tenant, entries, head) = chain_of(version, chain)?;
         assert_eq!(verify(&tenant, &entries, &head)?, head.seq);
     }
     Ok(())
@@ -222,7 +247,7 @@ fn entry_of_another_tenant_is_rejected() -> Result<(), Box<dyn Error>> {
     let error = verify(&tenant, &entries, &head)
         .err()
         .ok_or("expected a break")?;
-    assert_eq!(error.to_string(), "entry 1: belongs to another tenant");
+    assert_eq!(error.to_string(), "entry 1: belongs to another chain");
     Ok(())
 }
 

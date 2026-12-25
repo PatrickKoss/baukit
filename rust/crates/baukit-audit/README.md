@@ -1,6 +1,6 @@
 # baukit-audit
 
-A tamper-evident audit log on PostgreSQL. Each tenant has its own hash chain: every entry stores the
+A tamper-evident audit log on PostgreSQL. Each tenant has hash chains of its own: every entry stores the
 hash of the entry before it, so an edited, removed or reordered row no longer links up and the daily
 verification reports it.
 
@@ -64,6 +64,41 @@ audit_events.record_in(&mut transaction, sale, now).await?;
 
 Record it behind the erasure fence. After an erasure `record_in` would give the account a new pseudonym. A
 refund that arrives after the erasure goes in with `append_in_transaction` and a new random `SubjectRef`.
+
+## Three chains per tenant
+
+A chain only shrinks from its start, so an entry that stays for years holds back every entry after it. The
+entries that stay long have chains of their own:
+
+| `AuditChain` | Entries | `tenant_id` in the tables |
+|---|---|---|
+| `Main` | security, privacy and administration | the tenant |
+| `Consent` | consent, and a copy of `subject_erased` for an account that has consent entries | the tenant and `#consent` |
+| `Billing` | billing | the tenant and `#billing` |
+
+`append` picks the chain from the data class. Verification, retention, `tenants` and the maintenance job take
+the tenant and cover all three. `entries` and `head` read one chain, so they ask for it. A tenant has one
+pseudonym per account for all chains.
+
+An SQL query of your own on these tables that compares `tenant_id` with the tenant sees the main chain only.
+Read `tenant_id IN ($1, $1 || '#consent', $1 || '#billing')` for all of them.
+
+A `TenantId` has at most 120 bytes and does not end with `#consent` or `#billing`.
+
+A consent entry of version 1 lies in the main chain. It stays there and still holds back the entries after it
+until it goes.
+
+An erasure of an account with consent entries appends to the consent chain and to the main chain, in one
+transaction. The entry in the main chain goes after 400 days, and the consent chain still knows when the
+consents ended.
+
+### Lock order
+
+A transaction that writes to more than one chain does so in the order billing, consent, main. Each append locks
+the head of its chain until the transaction ends, so two transactions with different orders can block each
+other. PostgreSQL then ends one with 40P01. Rows of the product come before the first append, and the subject
+lock of an erasure comes before those: subject lock, rows such as client grants, then the heads.
+`withdraw_and_erase_consents` followed by `subject_erased` keeps the order. Record a sale before both.
 
 ## Pseudonymous subjects and erasure
 
@@ -152,20 +187,21 @@ then for each field, in the order of the table below:
 | `billing_changed` | `subject`, `change`, `reference` |
 
 UUIDs are lowercase hyphenated text. `permissions` is the sorted codes joined with a comma, and empty text
-when there is none. `given_at` is the text in the JSON payload, RFC 3339 in UTC. `actor` is absent for the system and the subject UUID otherwise.
-Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`, `withdrawn`).
+when there is none. `given_at` is the text in the JSON payload, RFC 3339 in UTC. `actor` is absent for the
+system and the subject UUID otherwise. Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`, `withdrawn`).
 
 The entry bytes are:
 
 ```text
-lp("baukit-audit/entry/v1") lp(tenant_id) u64(seq) i64(occurred_at, microseconds since 1970)
+lp("baukit-audit/entry/v1") lp(chain key) u64(seq) i64(occurred_at, microseconds since 1970)
 lp(data_class) lp(event_type) u32(event_version)
 0x00, or 0x01 followed by the 16 subject UUID bytes
 payload_digest (32 bytes)
 ```
 
-and `hash = SHA-256(prev_hash || entry bytes)`. The first entry of a tenant has a `prev_hash` of 32
-zero bytes. `fixtures/audit` holds a chain of each event version with its bytes and hashes,
+and `hash = SHA-256(prev_hash || entry bytes)`. The chain key is what the column
+`tenant_id` holds, so an entry that moves into another chain no longer matches its hash. The first entry of a
+chain has a `prev_hash` of 32 zero bytes. `fixtures/audit` holds a chain of each event version with its bytes and hashes,
 computed by a separate reference encoder. `tests/vectors.rs` replays them.
 
 ## Database guards
@@ -179,14 +215,18 @@ The triggers raise SQLSTATE `42501` for:
 
 - any `UPDATE` of an entry, except setting a present payload to `NULL` with every other column
   unchanged (retention redaction; the digest stays, so the chain still verifies);
-- any `DELETE` of an entry at or above the tenant's anchor, and any `TRUNCATE`;
+- any `DELETE` of an entry at or above the anchor of its chain, and any `TRUNCATE`;
 - moving a head backwards, changing a hash without a new entry, or deleting a head.
 
-Appends lock the tenant's head row with `SELECT ... FOR UPDATE`, so parallel appends for one tenant
+Appends lock the head row of the chain with `SELECT ... FOR UPDATE`, so parallel appends to one chain
 queue up and the `(tenant_id, seq)` primary key never sees a fork.
 
 The triggers stop the application role. A database owner can drop them. The chain is what detects
 that kind of change afterwards.
+
+It does not detect everything. An owner who deletes all entries of a chain together with its head leaves no
+break. That holds for each of the three chains, so all sales or all consents of a tenant can go this way while
+its main chain still verifies. Keep backups that this person cannot change.
 
 So do not let the API and the worker log in as the owner of the tables. Their login needs these rights:
 
@@ -215,31 +255,37 @@ zones.
 A consent ends with the next `consent_changed` of the same account and purpose, or with the erasure of the
 account. Until then its entry stays, however old it is. A withdrawal counts from its own time.
 
-`AuditLog::retain_batch` does two things, each in its own transaction and
-for at most `limit` rows:
+Retention works on one chain after the other, main, consent, billing. In each chain it does two things:
 
 1. It redacts the payload of expired entries. The row and its digest stay. Appends go on meanwhile.
-2. It moves the tenant's anchor towards the first entry that has not expired, records the
+2. It moves the anchor of the chain towards the first entry that has not expired, records the
    `prev_hash` of the entry at the new anchor as `anchor_prev_hash`, and deletes every row below it.
-   Appends of the tenant wait for this transaction.
+   Appends to the chain wait for this transaction.
 
-`AuditLog::apply_retention` repeats this until nothing expired is left.
+`AuditLog::retain_batch` does one step for at most `limit` rows in a transaction of its own. It takes a
+`RetentionCursor` and returns the one for the next batch, or `None` when all chains are done. A redaction goes
+on after the last entry it redacted, so no batch looks at the active consents before it again.
+`AuditLog::apply_retention` runs all batches from `RetentionCursor::START`.
 
 The verifier starts at the anchor with `anchor_prev_hash`, so the rest of the chain still verifies.
-An entry that stays longer holds back deletion of the rows after it, but those rows lose their
-payload on time. What stays of them is the time, the type and the pseudonym. So one active consent or one
-sale keeps the rows of its tenant after it, and each verification reads them.
+An entry that stays longer holds back deletion of the rows after it in its chain, but those rows lose their
+payload on time. What stays of them is the time, the type and the pseudonym. In the consent chain an active
+consent does that to the consents after it, and each verification reads them. No login or other entry of the
+main chain waits for a consent or a sale.
 
 ## Verification and the recurring job
 
-`ChainVerification::verify_all` walks every tenant from its anchor to the head it read first. It
-then checks up to 500 entries appended during the walk, so an append is never a break. If retention
+`ChainVerification::verify_all` walks the three chains of every tenant, each from its anchor to the head it
+read first. It then checks up to 500 entries appended during the walk, so an append is never a break. If retention
 moves the anchor past the walk, the walk starts again from the new anchor. It records:
 
 | Metric | Type | Labels |
 |---|---|---|
 | `audit_chain_verifications_total` | counter | `outcome`: `intact`, `broken`, `error` |
 | `audit_chain_broken_tenants` | gauge | none |
+
+Both count tenants. A tenant with a break in any chain counts once as `broken`, and the log line names the
+chain.
 
 It returns an error when it could not read a chain. It verifies the others first, and the gauge does
 not fall to zero in that case.
