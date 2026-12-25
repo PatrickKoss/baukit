@@ -8,6 +8,21 @@ crates and packages your product uses.
 1. Web and mobile apps with sign-in: replace the last sentence of your copy of `docs/local-data-retention.md` with the
    one from a fresh render. A report that a profile is erased while its data is open now survives the end of the app,
    and the next start deletes the data. No code change is needed.
+2. Backends: the migrate binary rebuilds indexes that an interrupted `CREATE INDEX CONCURRENTLY` left invalid. Before,
+   the next run skipped the build and recorded the migration as applied.
+   - Copy the part from `let applied = migrator.run(&pool).await;` to `applied?;` from
+     `backend/crates/<app>-bin/src/bin/migrate.rs` of the render. It calls `baukit_ops::repair_invalid_indexes` also
+     after a failed migration, because a later migration may need the index.
+   - Look at each database before the upgrade: `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;`. The
+     first migrate run rebuilds the indexes it lists in the app's schema. That takes as long as building them new and
+     doesn't block writes.
+   - If migrate stops with "indexes that PostgreSQL does not use are still invalid", it names each index and the
+     reason. For a unique index over duplicate rows, remove the duplicates and run migrate again. After a lock timeout,
+     run it again once the long transaction has ended. For "permission denied", give the table to the role that owns
+     the database.
+   - An invalid index of a partitioned table is not repaired. Attach the missing partition indexes yourself.
+   - Step 59 of the upgrade to 0.52.0 and the hint of migration 0029 say to drop and rebuild an invalid index by hand.
+     With this version, running migrate again is enough.
 
 ## Upgrading 0.51.4 to 0.52.0
 

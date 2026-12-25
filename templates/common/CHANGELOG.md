@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- The `migrate` binary repairs invalid indexes after the migrations. Before, a `CREATE INDEX CONCURRENTLY IF NOT EXISTS` that a timeout or a cancel had stopped was recorded as applied on the next run, and PostgreSQL never used the index. Copy `backend/crates/<app>-bin/src/bin/migrate.rs`.
+{% endif %}
 ## [0.52.0] - 2026-12-25
 
 {% if context.backend %}- `docs/canary-manual-promotion.md` names a command that keeps a HelmRelease suspended. Flux undoes `flux suspend` when it applies the commit again. Copy the page.
