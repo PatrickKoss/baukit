@@ -3,6 +3,12 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.52.0 to 0.53.0
+
+1. Web and mobile apps with sign-in: replace the last sentence of your copy of `docs/local-data-retention.md` with the
+   one from a fresh render. A report that a profile is erased while its data is open now survives the end of the app,
+   and the next start deletes the data. No code change is needed.
+
 ## Upgrading 0.51.4 to 0.52.0
 
 Start with the pins: bump them, install the 0.52.0 CLI and skills, and [copy the template-owned
