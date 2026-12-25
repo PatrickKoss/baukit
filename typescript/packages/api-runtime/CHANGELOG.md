@@ -10,6 +10,10 @@
 - The type `ApiRequestInit`, the second parameter of `FetchImplementation`. A `fetch` of your own that takes a `RequestInit` still fits. Hand its `init` on, or the option gets lost.
 - `@baukit/api-runtime/ui-locales` with `uiLocales(locale)`, which both sign-in packages use to send the language of the app.
 
+### Fixed
+
+- `new OidcError(...)` works in code that Babel compiles to ES5 classes, as Jest does with `jest-expo`. With `@babel/runtime` 7.29.14 or older it threw `TypeError: Cannot call a class as a function`, so `instanceof OidcError` was false for the caught error. Remove a `transform` with `engine: 'hermes'` from your Jest configuration if you added it for this.
+
 ## 0.52.0
 
 ### Changed

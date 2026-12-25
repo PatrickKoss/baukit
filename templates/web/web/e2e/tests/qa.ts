@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { isRecord } from '@baukit/type-guards';
 
 import { ACCENT_SURFACES, type Scheme } from '../../src/settings/accent-presets';
 import { qaConfig, type QaApiStub } from '../qa.config';
@@ -76,6 +77,14 @@ export const WCAG_AA_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22
 
 type AxeFindings = Awaited<ReturnType<AxeBuilder['analyze']>>['violations'];
 
+interface AxeScan {
+  readonly incomplete: AxeFindings;
+  readonly violations: AxeFindings;
+  readonly unmeasured: AxeFindings;
+}
+
+const CONTRAST_RULE = 'color-contrast';
+
 /** Ends with the look that Playwright gives a new page. */
 const LOOKS = ['dark', 'light'] as const satisfies readonly Scheme[];
 
@@ -113,6 +122,58 @@ async function withoutInertContent<T>(page: Page, action: () => Promise<T>): Pro
   }
 }
 
+const POPUPS = [
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="tooltip"]',
+  'dialog[open]',
+  '[popover]:popover-open',
+].join(', ');
+
+/**
+ * Runs `action` while axe ignores the open popups with a plain background, so it can measure the
+ * page text below them. They only turn transparent, because hiding them would move the focus and
+ * could close them.
+ */
+async function withoutOpaquePopups<T>(page: Page, action: () => Promise<T>): Promise<T> {
+  const animations = await page.evaluateHandle((popups) => {
+    const isOpaque = (element: Element): boolean =>
+      !/^rgba|\//u.test(getComputedStyle(element).backgroundColor);
+    const isFaded = (element: Element | null): boolean =>
+      element !== null &&
+      (getComputedStyle(element).opacity !== '1' || isFaded(element.parentElement));
+    const floatingBox = (element: Element | null): Element | null =>
+      element === null || ['absolute', 'fixed'].includes(getComputedStyle(element).position)
+        ? element
+        : floatingBox(element.parentElement);
+    const outermostOpaque = (popup: Element, box: Element): Element | undefined => {
+      const path: Element[] = [];
+      for (let each: Element | null = popup; each !== null; each = each.parentElement) {
+        path.unshift(each);
+        if (each === box) break;
+      }
+      return path.find(isOpaque);
+    };
+    const covers = [...document.querySelectorAll(popups)].flatMap((popup) => {
+      const box = floatingBox(popup);
+      const cover = box === null ? undefined : outermostOpaque(popup, box);
+      return cover === undefined || isFaded(cover) ? [] : [cover];
+    });
+    return [...new Set(covers)].map((cover) =>
+      cover.animate({ opacity: [0, 0] }, { duration: 1, fill: 'both' }),
+    );
+  }, POPUPS);
+  try {
+    return await action();
+  } finally {
+    await animations.evaluate((running) => {
+      for (const animation of running) animation.cancel();
+    });
+  }
+}
+
 /**
  * Scans the page in dark and in light. Any WCAG A or AA violation fails, whatever
  * impact axe assigns it, and so does text whose contrast axe cannot measure. The full
@@ -139,10 +200,47 @@ function describeFindings(findings: AxeFindings): unknown[] {
   }));
 }
 
-async function scan(page: Page, testInfo: TestInfo, screen: string): Promise<void> {
-  const { incomplete, violations } = await withoutInertContent(page, () =>
-    new AxeBuilder({ page }).withTags([...WCAG_AA_TAGS]).analyze(),
+/** Leaves out the content of a transparent popup, which axe passes as hidden without a ratio. */
+function measuredTargets(passes: AxeFindings): Set<string> {
+  return new Set(
+    passes
+      .flatMap(({ nodes }) => nodes)
+      .filter(({ any }) => any.some(({ data }) => isRecord(data) && 'contrastRatio' in data))
+      .map(({ target }) => JSON.stringify(target)),
   );
+}
+
+/**
+ * Finds the text whose contrast axe cannot measure. Text that an open popup covers, fully or in
+ * part, counts as measured only when it passes with the popup out of the way.
+ */
+async function unmeasuredText(page: Page, incomplete: AxeFindings): Promise<AxeFindings> {
+  const unmeasured = incomplete.filter(({ id }) => id === CONTRAST_RULE);
+  if (unmeasured.length === 0) return [];
+  const { passes } = await withoutOpaquePopups(page, () =>
+    new AxeBuilder({ page }).withRules([CONTRAST_RULE]).analyze(),
+  );
+  const measured = measuredTargets(passes);
+  return unmeasured
+    .map((finding) => ({
+      ...finding,
+      nodes: finding.nodes.filter(({ target }) => !measured.has(JSON.stringify(target))),
+    }))
+    .filter(({ nodes }) => nodes.length > 0);
+}
+
+/** Scans the page as it is now, without a change of look. */
+export async function scanWithAxe(page: Page): Promise<AxeScan> {
+  return withoutInertContent(page, async () => {
+    const { incomplete, violations } = await new AxeBuilder({ page })
+      .withTags([...WCAG_AA_TAGS])
+      .analyze();
+    return { incomplete, violations, unmeasured: await unmeasuredText(page, incomplete) };
+  });
+}
+
+async function scan(page: Page, testInfo: TestInfo, screen: string): Promise<void> {
+  const { incomplete, unmeasured, violations } = await scanWithAxe(page);
   await testInfo.attach(`axe-${screen}`, {
     body: Buffer.from(JSON.stringify({ incomplete, violations }, null, 2)),
     contentType: 'application/json',
@@ -150,7 +248,6 @@ async function scan(page: Page, testInfo: TestInfo, screen: string): Promise<voi
   expect
     .soft(describeFindings(violations), `${screen} has WCAG A or AA axe violations`)
     .toEqual([]);
-  const unmeasured = incomplete.filter(({ id }) => id === 'color-contrast');
   expect
     .soft(describeFindings(unmeasured), `${screen} has text whose contrast axe cannot measure`)
     .toEqual([]);

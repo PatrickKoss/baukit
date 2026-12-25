@@ -218,6 +218,29 @@ crates and packages your product uses.
     - Copy `backend/tests/composed/access.rs` and `backend/tests/support/sessions.rs`, and add your late routes.
     - Run `make openapi`. Commit `backend/openapi.json`, `backend/permissions.json` and the new `openapi.d.ts`.
     - Change tests and clients that expect 405 for a method that a path does not have. They get 403.
+24. Web products: copy `web/e2e/tests/qa.ts` and `web/e2e/tests/qa-popup-contrast.spec.ts` from a fresh render. The axe
+    scan no longer fails on page text below an open menu. If you limited a scan to the open menu for this reason, remove
+    the limit, because it also leaves out everything beside the menu. `qa.ts` now imports
+    `@baukit/type-guards`, so add that dev dependency if `web/package.json` lacks it.
+25. Phone apps with links or notifications: `useOpenLink()` now opens a link in the tabs that are already open when pages
+    such as `settings` lie above them. Those pages close, and the other tabs keep their state.
+    - If your app opens a tapped notification with `router.push(link)` or `router.replace(link)`, call
+      `const openLink = useOpenLink()` from `@baukit/navigation/expo-router` in the component and use `openLink(link)`.
+      From a page above the tabs, `push` and `replace` add a second, empty set of tabs.
+    - Don't switch to `router.dismissTo`. It leaves out the start page of the section, and from a tab it does nothing for
+      another section.
+26. Phone apps with sign-in: a link no longer closes the page while the app deletes the profile.
+    - Copy `mobile/src/link-during-deletion.ts` and `link-during-deletion.test.tsx`.
+    - In `mobile/src/opened-link.ts`, let `rememberLaterLink` return the link or `null`.
+    - In `mobile/app/+native-intent.ts`, let `redirectSystemPath` return `null` while `staysOnDeletion(...)` is true. Its
+      return type is `string | null`.
+    - In `mobile/app/delete-profile.tsx`, call `useLinksAfterDeletion(auth.subject)` and run the body of `erase` through
+      the function it returns.
+    - Links that your app opens in other ways, such as from a notification, are not held. Don't open them while
+      `delete-profile` is the open page.
+27. Phone apps with sign-in: `error instanceof OidcError` also works in Jest with `@babel/runtime` 7.29.14 or older. If
+    you added a `transform` with `engine: 'hermes'` to `mobile/jest.config.cjs` for this reason, remove it, and copy
+    `mobile/src/error-classes.test.ts`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
