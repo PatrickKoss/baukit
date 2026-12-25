@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import process from 'node:process';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+import { START_WAIT_MS } from '../dist/provider-deadline.js';
 import {
   DEVICE_TOKEN_KEY,
   memoryStorage,
@@ -12,7 +14,7 @@ import {
   until,
 } from './clerk-sdk-app.mjs';
 
-const START_LIMIT_MS = 6_000;
+const START_LIMIT_MS = START_WAIT_MS + 1_000;
 const RECOVERY_LIMIT_MS = 40_000;
 
 async function signedInBefore(storage) {
@@ -22,11 +24,18 @@ async function signedInBefore(storage) {
   await until(() => savedSessionKey(storage) !== undefined, 1_000);
 }
 
+/**
+ * Races the start against a timer of the same process. Node fires timers in the order in which they
+ * are due, so a slow machine delays both and never lets the limit win over a start that keeps to it.
+ */
 async function startWithout(network, storage) {
-  const startedAt = performance.now();
   const app = await startApp({ network, storage });
-  const session = await app.client.initialize();
-  assert.ok(performance.now() - startedAt < START_LIMIT_MS);
+  const session = await Promise.race([
+    app.client.initialize(),
+    delay(START_LIMIT_MS).then(() =>
+      assert.fail(`The start still waits for the network after ${START_LIMIT_MS} ms.`),
+    ),
+  ]);
   return { ...app, session };
 }
 
