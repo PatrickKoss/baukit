@@ -36,7 +36,8 @@ kept one, an older row does not.
 
 - `NoLostEdit`: an edit leaves the outbox only when the server applied it, the device recorded the refusal,
   or a later edit replaced it.
-- `PendingShown`: the device never shows something older than an edit it still has to send.
+- `PendingShown`: the device shows an edit it still has to send, or something newer. Another row with the
+  same time is not newer.
 - `AcceptedStays`: an edit that the server accepted does not disappear from the screen.
 - `Converged`: with nothing to send and nothing to pull, the device shows the server's row, or it
   kept that row because the app refused it.
@@ -60,6 +61,7 @@ kept one, an older row does not.
 | `ClientSync_refused_row_stops_page_current.cfg` | violation of `PullMovesOn`: a row that the app refuses fails the page, so the device never gets past it |
 | `ClientSync_cursor_before_refused_row_current.cfg` | violation of `Converged`: the cursor moves on and the refused row is stored nowhere |
 | `ClientSync_refused_row_overwrites_current.cfg` | violation of `PendingShown`: a kept row that is tried again replaces a newer edit |
+| `ClientSync_equal_page_replaces_edit_current.cfg` | violation of `PendingShown`: a page with a row of the same time replaces the edit before the server answered it |
 | `ClientSync_reset_leaves_refused_row_current.cfg` | violation of `NoGhost`: a full resync leaves the kept row, and the server has deleted that row since |
 
 ## A device that skips every pulled row while an edit is pending
@@ -75,6 +77,9 @@ the answer to a push was lost" passes for both and fails when neither does it.
 
 ## Limits
 
+- A device may move a waiting edit to a later time when a page brings a row with the same time, so that the
+  server takes the edit. The conformance case for equal times passes for it. The model has no step that changes
+  the time of a waiting edit, so the trace of that case is rejected at its `ApplyPage`.
 - The server's tombstone is purged only when the device has no edit to send and no open request. A device
   that keeps an edit for longer than the tombstone retention can bring a deleted row back: the server no
   longer knows the newer deletion and takes the edit as a new row.
@@ -121,3 +126,4 @@ the name, and each has a counterpart of the same schedule without it:
 | `late_refusal_replaces_newer_edit_rejected_at_8.ndjson` | `late_refusal_keeps_newer_edit.ndjson` |
 | `refused_answer_is_dropped_rejected_at_8.ndjson` | `refused_answer_is_kept.ndjson` |
 | `reset_leaves_refused_row_rejected_at_8.ndjson` | `reset_clears_refused_row.ndjson` |
+| `equal_page_replaces_edit_rejected_at_10.ndjson` | `equal_page_keeps_edit.ndjson` |

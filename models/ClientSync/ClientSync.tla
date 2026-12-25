@@ -26,7 +26,8 @@ ASSUME Design \in {"fixed", "settle_by_row", "unguarded_page",
                    "unguarded_refusal", "skip_pending", "refusal_without_row",
                    "newer_revision_only", "refusal_blocks_reset",
                    "refused_row_stops_page", "cursor_before_refused_row",
-                   "refused_row_overwrites", "reset_leaves_refused_row"}
+                   "refused_row_overwrites", "reset_leaves_refused_row",
+                   "equal_page_replaces_edit"}
 
 VARIABLES
     server,     \* the row at the server
@@ -178,6 +179,8 @@ ApplyPage(skip, refuse) ==
     LET candidate == Candidate(page)
         overwrites == \/ Design = "unguarded_page" /\ outbox = {}
                       \/ Design = "refused_row_overwrites" /\ kept # NothingKept
+                      \/ /\ Design = "equal_page_replaces_edit"
+                         /\ candidate.row.time = local.time
     IN
     /\ page # NoPage
     /\ refuse => Design # "refused_row_stops_page"
@@ -255,8 +258,9 @@ Spec == Init /\ [][Next]_vars
 \* recorded the refusal, or when a later edit replaced it.
 NoLostEdit == made \subseteq Ids(outbox) \cup applied \cup refused \cup replaced
 
-\* The device never shows something older than an edit it still has to send.
-PendingShown == \A e \in outbox : local.time >= e.time
+\* The device shows an edit it still has to send, or something newer. Another
+\* row with the same time is not newer.
+PendingShown == \A e \in outbox : local = RowOf(e) \/ local.time > e.time
 
 \* An edit that the server accepted does not disappear from the screen.
 AcceptedStays == local.time >= floor
