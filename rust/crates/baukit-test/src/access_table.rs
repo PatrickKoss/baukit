@@ -6,13 +6,14 @@ use axum::{
     http::{Method, Request, StatusCode},
 };
 use baukit_auth::{
-    Principal,
+    ApiToken, Principal,
     access::{Access, AccessTable},
-    client_grant::GRANT_REQUIRED_CODE,
 };
+use jiff::Timestamp;
 use serde_json::Value;
 use tower::ServiceExt as _;
 use utoipa::openapi::OpenApi;
+use uuid::Uuid;
 
 use crate::security_probe::path_parameters;
 
@@ -73,15 +74,13 @@ impl std::error::Error for AccessTableViolations {}
 /// Calls every route of `table` without the right it needs and expects a refusal.
 ///
 /// Pass the router the product serves, with [`enforce_access`](baukit_auth::access::enforce_access)
-/// and the authentication layer, and without its rate limiter and its
-/// [`check_client_grant`](baukit_auth::client_grant::check_client_grant) layer, because the callers
-/// of this check have no stored grant. The check covers the rules of routes
+/// and the authentication layer, and without its rate limiter. The check covers the rules of routes
 /// that `document` leaves out, too.
 ///
 /// - Without a credential each route answers 401, unless it is public.
-/// - A route with permissions answers 403 `permission_denied` to an agent that has every permission of
+/// - A route with permissions answers 403 `permission_denied` to an API token that has every permission of
 ///   the table except one, once for each permission the route needs.
-/// - A route for sessions answers the same to an agent with every permission of the table.
+/// - A route for sessions answers the same to an API token with every permission of the table.
 ///
 /// A handler that sits outside the layer answers something else, and the error names it. It has then
 /// run, so use a test database. No request has a body, and each path parameter is a nil UUID.
@@ -174,7 +173,18 @@ struct Agent {
 
 impl Agent {
     fn principal(&self) -> Principal {
-        Principal::new(SUBJECT).with_scopes(self.permissions.iter().copied())
+        let token = ApiToken {
+            id: Uuid::nil(),
+            owner_id: Uuid::nil(),
+            name: SUBJECT.to_owned(),
+            display_prefix: String::new(),
+            grants: self.permissions.iter().copied().map(Into::into).collect(),
+            created_at: Timestamp::UNIX_EPOCH,
+            expires_at: None,
+            last_used_at: None,
+            revoked_at: None,
+        };
+        Principal::from_api_token(SUBJECT, token)
     }
 }
 
@@ -194,13 +204,13 @@ fn refused_agents(access: Access, every_permission: &BTreeSet<&'static str>) -> 
     match access {
         Access::Public => Vec::new(),
         Access::SessionOnly => vec![Agent {
-            name: "an agent with every permission".to_owned(),
+            name: "an API token with every permission".to_owned(),
             permissions: every_permission.iter().copied().collect(),
         }],
         Access::Granted(needed) => needed
             .iter()
             .map(|missing| Agent {
-                name: format!("an agent without {missing}"),
+                name: format!("an API token without {missing}"),
                 permissions: every_permission
                     .iter()
                     .copied()
@@ -247,9 +257,6 @@ impl fmt::Display for Answer {
             }
             StatusCode::TOO_MANY_REQUESTS => {
                 formatter.write_str(" (pass the router without its rate limiter)")
-            }
-            StatusCode::FORBIDDEN if self.code.as_deref() == Some(GRANT_REQUIRED_CODE) => {
-                formatter.write_str(" (pass the router without its client grant check)")
             }
             _ => Ok(()),
         }

@@ -6,7 +6,8 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
-- `check_access_table` and `assert_access_table` call every route of an `AccessTable` without the right it needs, and name each handler outside the `enforce_access` layer. When the client grant check answers instead, the message says so.
+- `check_access_table` and `assert_access_table` call every route of an `AccessTable` without the right it needs, and name each handler outside the `enforce_access` layer. The callers are API tokens, so the router keeps its client grant check.
+- `MockOidcServer::issue_client_session` issues a session of a named OAuth client. Its access tokens carry `azp` and `client_id`, also after a refresh.
 - `InMemoryClientGrantStore` implements `ClientGrantStore`. It matches the PostgreSQL store on generated command streams.
 - `InMemoryApiTokenStore` lists at most 200 tokens and active ones first, like `PostgresApiTokenStore`.
 

@@ -229,9 +229,9 @@ assert_permission_table(&document, &SecurityTarget::router(router), &fixtures, &
 `baukit_auth::access`. It calls every route of the table, also one that the document leaves out:
 
 - without a credential, and expects 401 unless the route is public.
-- for a route with permissions, as an agent that has all permissions of the table except one, once
+- for a route with permissions, as an API token that has all permissions of the table except one, once
   for each permission the route needs, and expects 403.
-- for a route for sessions, as an agent with every permission, and expects 403.
+- for a route for sessions, as an API token with every permission, and expects 403.
 
 ```rust,no_run
 # async fn product_test(
@@ -245,9 +245,8 @@ baukit_test::assert_access_table(&router, &table, &document).await;
 
 The error names each handler that sits outside the `enforce_access` layer. That handler has then run,
 so use a test database. The check needs no token and no fixtures. Pass the router without its rate
-limiter, because the many requests would get 429, and without its `check_client_grant` layer, because
-the callers of the check have no stored grant. A rule whose method the router lacks passes, because
-the layer answers 403 there as well.
+limiter, because the many requests would get 429. A rule whose method the router lacks passes,
+because the layer answers 403 there as well.
 
 ### Pull conformance
 
