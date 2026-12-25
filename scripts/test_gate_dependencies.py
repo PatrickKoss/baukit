@@ -48,6 +48,7 @@ INDIRECT_BUILDERS = {
         "fixture-3",
         "affected-fixture",
         "native-android",
+        "apk-bundle",
         "keycloak-browser",
     },
     # `python3 scripts/proof_kani.py --verus-equivalence` in step_verus_equivalence,
@@ -58,6 +59,7 @@ INDIRECT_BUILDERS = {
 # Steps selected by fewer paths than their builds read. The release tier runs each of them and the
 # result cache never answers for one, so a missing path delays its run and never hides a failure.
 NARROW_STEPS = {
+    "apk-bundle",  # Builds one app twice for minutes; its globs name what decides the bundle.
     "trace-e2e",  # Builds whole products for minutes; its globs name the traced code.
 }
 

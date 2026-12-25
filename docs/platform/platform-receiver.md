@@ -510,6 +510,10 @@ response for another wallet, subject, reservation or amount as
 | 404 `platform_subject_not_found` | `SubjectNotFound` |
 | 403 `account_inactive` | `AccountInactive` |
 | 503 `platform_credits_unavailable`, other 5xx, 408, 429, transport | `Unavailable` |
+| No request sent: open breaker, busy client or token cooldown | `CoolingDown { retry_after }` |
+| Repeated `reserve`, hold is `settled` | `AlreadySettled { charged }` |
+| Repeated `reserve`, hold is `released` | `AlreadyReleased` |
+| Repeated `reserve`, hold is `expired` | `ReservationExpired` |
 | Anything else | `Hub(HubError)` |
 
 #### Settle first or run first
@@ -546,6 +550,10 @@ depends on the call that failed, so use two error codes in the product's API.
 - **A reserve without an answer is not a final failure.** Store the key before the call and repeat it. If the user has
   already got an error, repeat it in the background and release the hold that comes back. Otherwise the credits stay
   held until the hub's sweep expires the hold.
+- **`CoolingDown`** means that the client sent nothing for this call, because earlier ones failed. Repeat it after
+  `retry_after` with the same key. An earlier call with that key may still have reached the hub.
+- **`AlreadySettled { charged }` from `reserve`** means that the user paid `charged` credits for this key. Deliver the result of the
+  first run and do not reserve again. **`AlreadyReleased`** means that the user paid nothing. The next press needs a new key.
 - **A refused reserve is final for its key.** After `Insufficient`, a new press needs a new key. Do not store the refusal as the
   answer to later presses, because the user may have bought credits since.
 - **`ReservationExpired` from `settle`** ends the repeats. If the job has not run, drop it, and the next press starts again. If it

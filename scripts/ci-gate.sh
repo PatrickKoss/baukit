@@ -60,7 +60,7 @@ cli-check cli - selected -
 baukit-check cli - always -
 template-duplicates cli ts-install,fixture-cli selected -
 ts-install ts - always -
-fixture-ts-packages ts ts-install selected fixtures,native-android
+fixture-ts-packages ts ts-install selected fixtures,native-android,apk-bundle
 ts-unused ts ts-install selected -
 ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
@@ -73,6 +73,7 @@ fixture-3 fixtures-3 fixture-ts-packages,fixture-cli selected fixtures
 affected-fixture fixtures-2 fixture-cli selected fixtures
 native-android android fixture-ts-packages selected -
 expo-device android ts-check selected -
+apk-bundle apk-bundle fixture-ts-packages selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
@@ -701,6 +702,11 @@ step_native_android() {
   typescript_built fixture-ts-packages
   make native-android-gate
   count uncounted "compiles and boots the generated app"
+}
+step_apk_bundle() {
+  typescript_built fixture-ts-packages
+  BAUKIT_QA_GRADLE_WORKERS=$workers BAUKIT_QA_NATIVE_JOBS=$workers make apk-bundle-gate
+  count uncounted "builds the release APK twice"
 }
 step_expo_device() {
   typescript_built ts-check

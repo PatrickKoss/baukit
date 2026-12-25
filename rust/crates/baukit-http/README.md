@@ -103,6 +103,12 @@ never below 1. `unavailable` returns `503`, so a client can tell an outage from 
 same reason, such as a database that is down, write `ApiError::unavailable(delay).service_wide()`. It
 adds `x-baukit-unavailable-scope: service`, and the client holds back the whole origin.
 
+Give the answer its reason with `ApiError::unavailable(delay).with_cause(error)`. The response then writes
+one ERROR line, `request answered as unavailable`, with the source location of the caller, the messages of
+the error and its sources, and the SQLSTATE, table and constraint of a database error. A `503` without a
+cause, also one from `ApiError::new`, writes the line at WARN. The client sees no difference. baukit removes
+the values of a row from a database error, but not from a message that your own error type builds.
+
 The interesting one is `internal`:
 
 ```rust

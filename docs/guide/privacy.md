@@ -358,6 +358,18 @@ pseudonym UUIDs and stay, exempt from erasure and export.
 
 The crate README documents the canonical encoding and the database triggers.
 
+## Activity feed
+
+A user reads what happened in the own account at `GET /me/activity`. The feed is a profile of behaviour, so only the
+user's own session may read it, and no API token, agent or MCP tool. It holds action codes, times and ids, but no
+content. The names of tokens and objects are looked up when the feed is read. An action of support shows as "support"
+without the person.
+
+Entries go after 400 days. Call `TransactionalActivityLog::forget_in` for the account in `ProductErasure`, which
+deletes the feed with all entries. In the feed of someone else, an erased member then reads as a former member.
+The [baukit-data-subject README](../../rust/crates/baukit-data-subject/README.md#activity) shows how to mount the
+route.
+
 ## Reference
 
 - [baukit-erasure README](../../rust/crates/baukit-erasure/README.md)

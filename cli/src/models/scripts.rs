@@ -22,6 +22,9 @@ const SPEC_EXTENSIONS: [&str; 3] = ["tla", "cfg", "project"];
 /// Directories under `models/` that hold no model.
 const NOT_MODELS: [&str; 2] = ["lib", "smoke"];
 
+/// The directory of a model that holds its golden traces.
+const TRACES: &str = "traces";
+
 const TRACE_CONVERTER: &str = include_str!("../../../scripts/trace_to_tla.py");
 
 /// Where the TLC jar comes from: `fetch` downloads it into `<tools>/bin/tla2tools`.
@@ -43,7 +46,7 @@ pub(super) enum BaukitSpecs {
 pub(super) struct Workspace {
     models: PathBuf,
     jar: PathBuf,
-    scratch: Option<TempDir>,
+    _scratch: Option<TempDir>,
 }
 
 impl Workspace {
@@ -70,7 +73,7 @@ impl Workspace {
             return Ok(Self {
                 models: models.to_path_buf(),
                 jar,
-                scratch: None,
+                _scratch: None,
             });
         }
         let scratch = tempfile::tempdir().context("create a scratch directory for the models")?;
@@ -88,19 +91,23 @@ impl Workspace {
             }
             copy_tree(&models.join(&name), &target)?;
         }
+        if specs == BaukitSpecs::Include {
+            for name in borrowed_specs(models)? {
+                copy_tree(
+                    &models.join(&name).join(TRACES),
+                    &root.join(&name).join(TRACES),
+                )?;
+            }
+        }
         Ok(Self {
             models: root,
             jar,
-            scratch: Some(scratch),
+            _scratch: Some(scratch),
         })
     }
 
     pub(super) fn models(&self) -> &Path {
         &self.models
-    }
-
-    pub(super) const fn is_scratch(&self) -> bool {
-        self.scratch.is_some()
     }
 
     pub(super) fn command(&self, script: &str) -> Command {
@@ -118,6 +125,11 @@ pub(crate) fn is_embedded_model(name: &str) -> bool {
     MODELS.get_file(format!("{name}/{name}.tla")).is_some()
 }
 
+/// Whether baukit ships the trace spec `<name>/<name>Trace.tla`.
+pub(super) fn is_embedded_trace_spec(name: &str) -> bool {
+    MODELS.get_file(format!("{name}/{name}Trace.tla")).is_some()
+}
+
 /// `models/protocols.toml` of baukit's own crates.
 #[must_use]
 pub(crate) fn embedded_register() -> &'static str {
@@ -129,6 +141,31 @@ pub(crate) fn embedded_register() -> &'static str {
 
 /// Directories under `models` that hold a spec or a config, without `lib` and `smoke`.
 pub(super) fn model_names(models: &Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for name in model_folders(models)? {
+        if holds_spec(&models.join(&name))? {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// Directories under `models` with golden traces, also those without a spec of their own.
+pub(super) fn golden_names(models: &Path) -> Result<Vec<String>> {
+    let mut names = model_folders(models)?;
+    names.retain(|name| models.join(name).join(TRACES).is_dir());
+    Ok(names)
+}
+
+/// Directories with golden traces and no spec, for which baukit ships the trace spec.
+fn borrowed_specs(models: &Path) -> Result<Vec<String>> {
+    let own = model_names(models)?;
+    let mut names = golden_names(models)?;
+    names.retain(|name| !own.contains(name) && is_embedded_trace_spec(name));
+    Ok(names)
+}
+
+fn model_folders(models: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(models) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -138,10 +175,7 @@ pub(super) fn model_names(models: &Path) -> Result<Vec<String>> {
     for entry in entries {
         let entry = entry.with_context(|| format!("read {}", models.display()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if entry.file_type()?.is_dir()
-            && !NOT_MODELS.contains(&name.as_str())
-            && holds_spec(&entry.path())?
-        {
+        if entry.file_type()?.is_dir() && !NOT_MODELS.contains(&name.as_str()) {
             names.push(name);
         }
     }

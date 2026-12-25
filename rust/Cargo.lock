@@ -449,6 +449,7 @@ dependencies = [
  "baukit-erasure",
  "baukit-http",
  "baukit-jobs",
+ "baukit-ratelimit",
  "baukit-runtime",
  "baukit-test",
  "jiff 1.0.0",
