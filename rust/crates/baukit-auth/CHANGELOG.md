@@ -10,6 +10,9 @@ All notable changes to `baukit-auth` are documented here.
 - `OidcConfig::with_first_party_clients` names the product's own apps, whose tokens are the user's session. `Principal` has `is_session`, `with_session` and `with_scopes`.
 - `Permission::on_by_default` marks a read that is harmless for every user. `AccessTable::new` refuses the mark on any other action with `AccessTableError::OnByDefault`.
 - `AccessTable::rules` lists the rules.
+- `client_grant::ClientGrantService` stores a grant for each OAuth client that an account connected. It reads the grant on every request, so a revoke refuses the next one. `PostgresClientGrantStore` needs the new migration `0007_baukit_auth_client_grants.sql`.
+- `Principal::with_client` names the issuer and the OAuth client of a principal that a trusted adapter creates.
+- `Caller::via` returns `Via::OauthClient` for a caller that `ClientGrantService::caller` read.
 
 ### Changed
 

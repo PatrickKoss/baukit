@@ -91,6 +91,7 @@ mod axum_integration;
 pub mod browser_session;
 #[cfg(feature = "client-auth")]
 pub mod client_auth;
+pub mod client_grant;
 mod config;
 mod decision_metrics;
 mod failure_log;
