@@ -39,6 +39,7 @@ jest.mock('expo-secure-store', () => ({
 
 import { createDeleteProfileClient, deleteProfile } from './delete-profile';
 
+const ACCOUNT = { subject: 'private-subject', profileId: 'profile-a' };
 const operationId = 'bd6f2039-9143-44c4-b41a-43aa5626b7b2';
 let previousFetch: typeof globalThis.fetch;
 
@@ -54,8 +55,7 @@ afterEach(() => {
 function dependencies(client: Awaited<ReturnType<typeof createDeleteProfileClient>>) {
   return {
     client,
-    subject: 'private-subject',
-    profileId: 'profile-a',
+    ...ACCOUNT,
     eraseLocalPartition: jest.fn(() => Promise.resolve()),
     resetPreferenceIdentity: jest.fn(() => Promise.resolve()),
   };
@@ -65,7 +65,7 @@ describe('delete profile service', () => {
   it('erases the local data once the app no longer writes the preferences', async () => {
     const fetch = new MockFetch().enqueueJson({ status: 'pending', operationId }, { status: 202 });
     globalThis.fetch = fetch.fetch;
-    const deps = dependencies(await createDeleteProfileClient('private-subject'));
+    const deps = dependencies(await createDeleteProfileClient(ACCOUNT));
     const steps: string[] = [];
     deps.resetPreferenceIdentity.mockImplementationOnce(async () => {
       await Promise.resolve();
@@ -87,7 +87,7 @@ describe('delete profile service', () => {
       return Promise.resolve('token-of-next-subject');
     });
 
-    await expect(createDeleteProfileClient('private-subject')).rejects.toMatchObject({
+    await expect(createDeleteProfileClient(ACCOUNT)).rejects.toMatchObject({
       code: 'account_changed',
     });
   });
@@ -95,7 +95,7 @@ describe('delete profile service', () => {
   it('keeps an account that signed in during the deletion', async () => {
     const fetch = new MockFetch().enqueueJson({ status: 'pending', operationId }, { status: 202 });
     globalThis.fetch = fetch.fetch;
-    const deps = dependencies(await createDeleteProfileClient('private-subject'));
+    const deps = dependencies(await createDeleteProfileClient(ACCOUNT));
     deps.eraseLocalPartition.mockImplementationOnce(() => {
       mockSubject = 'next-subject';
       return Promise.resolve();
@@ -125,7 +125,7 @@ describe('delete profile service', () => {
             };
       const fetch = new MockFetch().enqueueJson(body, { status });
       globalThis.fetch = fetch.fetch;
-      const deps = dependencies(await createDeleteProfileClient('private-subject'));
+      const deps = dependencies(await createDeleteProfileClient(ACCOUNT));
       const result = await deleteProfile(deps);
       expect(result.status).toBe(status === 200 ? 'erased' : 'pending');
       expect(mockKeys.size).toBe(0);
@@ -141,7 +141,7 @@ describe('delete profile service', () => {
     const fetch = new MockFetch().enqueueJson({ status: 'pending', operationId }, { status: 202 });
     globalThis.fetch = fetch.fetch;
     mockRemoveKey.mockRejectedValueOnce(new Error('Storage unavailable'));
-    const deps = dependencies(await createDeleteProfileClient('private-subject'));
+    const deps = dependencies(await createDeleteProfileClient(ACCOUNT));
     await expect(deleteProfile(deps)).resolves.toMatchObject({
       status: 'local-failure',
       receipt: { status: 'pending', operationId },
@@ -155,13 +155,13 @@ describe('delete profile service', () => {
       .enqueue(new TypeError('connection lost'))
       .enqueueJson({ status: 'pending', operationId }, { status: 202 });
     globalThis.fetch = fetch.fetch;
-    const first = dependencies(await createDeleteProfileClient('private-subject'));
+    const first = dependencies(await createDeleteProfileClient(ACCOUNT));
     expect((await deleteProfile(first)).status).toBe('ambiguous');
     expect(first.eraseLocalPartition).not.toHaveBeenCalled();
     expect(mockClearSession).not.toHaveBeenCalled();
-    expect(JSON.stringify([...mockKeys])).not.toContain('private-subject');
+    expect(JSON.stringify([...mockKeys])).not.toContain('profile-a');
 
-    const second = dependencies(await createDeleteProfileClient('private-subject'));
+    const second = dependencies(await createDeleteProfileClient(ACCOUNT));
     await expect(deleteProfile(second)).resolves.toMatchObject({
       status: 'pending',
       receipt: { operationId },
@@ -178,7 +178,7 @@ describe('delete profile service', () => {
   it('signs out even if the local deletion fails', async () => {
     const fetch = new MockFetch().enqueueJson({ status: 'pending', operationId }, { status: 202 });
     globalThis.fetch = fetch.fetch;
-    const deps = dependencies(await createDeleteProfileClient('private-subject'));
+    const deps = dependencies(await createDeleteProfileClient(ACCOUNT));
     deps.eraseLocalPartition.mockRejectedValueOnce(new Error('disk error'));
     await expect(deleteProfile(deps)).resolves.toMatchObject({
       status: 'local-failure',
@@ -190,7 +190,7 @@ describe('delete profile service', () => {
   it('still erases the local data if resetting visible preferences fails', async () => {
     const fetch = new MockFetch().enqueueJson({ status: 'pending', operationId }, { status: 202 });
     globalThis.fetch = fetch.fetch;
-    const deps = dependencies(await createDeleteProfileClient('private-subject'));
+    const deps = dependencies(await createDeleteProfileClient(ACCOUNT));
     deps.resetPreferenceIdentity.mockRejectedValueOnce(new Error('preference reset failed'));
     await expect(deleteProfile(deps)).resolves.toMatchObject({
       status: 'local-failure',
@@ -204,7 +204,7 @@ describe('delete profile service', () => {
       .enqueueJson({ status: 'pending', operationId }, { status: 202 })
       .enqueueJson({ status: 'completed', operationId });
     globalThis.fetch = fetch.fetch;
-    const deps = dependencies(await createDeleteProfileClient('private-subject'));
+    const deps = dependencies(await createDeleteProfileClient(ACCOUNT));
     mockClearSession.mockRejectedValueOnce(new Error('token deletion failed'));
     await expect(deleteProfile(deps)).resolves.toMatchObject({
       status: 'signout-failure',
@@ -223,14 +223,14 @@ describe('delete profile service', () => {
     globalThis.fetch = fetch.fetch;
     const markerKeys = (): string[] =>
       [...mockKeys.keys()].filter((key) => key.includes('profile-erasure-marker'));
-    const failing = dependencies(await createDeleteProfileClient('private-subject'));
+    const failing = dependencies(await createDeleteProfileClient(ACCOUNT));
     failing.eraseLocalPartition.mockRejectedValueOnce(new Error('disk error'));
     await expect(deleteProfile(failing)).resolves.toMatchObject({
       status: 'local-failure',
     });
     expect(markerKeys()).toHaveLength(1);
 
-    const retry = dependencies(await createDeleteProfileClient('private-subject'));
+    const retry = dependencies(await createDeleteProfileClient(ACCOUNT));
     await deleteProfile(retry);
     expect(markerKeys()).toHaveLength(0);
   });

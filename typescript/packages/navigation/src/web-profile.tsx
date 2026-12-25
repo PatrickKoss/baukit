@@ -80,6 +80,7 @@ function profileIsActive(profile: NavigationProfile<string>, pathname: string): 
 
 interface MenuTriggerProps {
   readonly common: object;
+  readonly active: boolean;
   readonly itemProps: RovingItemProps;
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly open: boolean;
@@ -90,6 +91,7 @@ interface MenuTriggerProps {
 
 function MenuTrigger({
   common,
+  active,
   itemProps,
   triggerRef,
   open,
@@ -107,6 +109,7 @@ function MenuTrigger({
       }}
       aria-haspopup="menu"
       aria-expanded={open}
+      aria-current={active ? 'true' : undefined}
       aria-controls={open ? menuId : undefined}
       onClick={() => {
         setOpen((value) => !value);
@@ -171,6 +174,7 @@ export function Profile<Route extends string>({
       ) : (
         <MenuTrigger
           common={common}
+          active={active}
           itemProps={itemProps}
           triggerRef={triggerRef}
           open={open}

@@ -369,6 +369,14 @@ mock.assertRequest(0, { method: 'GET', url: 'https://api.example.test/widgets' }
 mock.assertQueueEmpty();
 ```
 
+`fakeAccessToken` from `@baukit/api-runtime/testing` builds a JWT with the shape of a real one. `iss`, `iat` and `exp` have defaults, other claims go into the token as they are, and `undefined` leaves a claim out:
+
+```ts
+const accessToken = fakeAccessToken({ sub: 'account-a', sid: 'session-1' });
+```
+
+`unverifiedTokenAccount` reads `iss`, `sub` and `iat`. A token without them names no account, so the app under test does not find the local data when the server answers `profile_erased`.
+
 ## Profile and sign-in account deletion
 
 Import `createProfileErasureClient` from `@baukit/api-runtime/erasure`. Pass the

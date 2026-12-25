@@ -2,8 +2,10 @@
 
 import { QueryClient } from '@tanstack/react-query';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import type { ProfileErasureClient } from '@baukit/api-runtime/erasure';
 import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import { accountLeftovers } from '@baukit/data-contracts/testing';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -56,7 +58,9 @@ vi.mock('./authenticated-api', async (importActual) => {
 
 import { listItems } from './api';
 import { useAuthSession } from './auth-session';
-import { deleteProfile } from './delete-profile';
+import { accountConsent } from './consent';
+import { createDeleteProfileClient, deleteProfile } from './delete-profile';
+import { PRODUCT_NAME } from './product';
 import { suiteConnectionStorage } from './suite-connection';
 
 const FIRST_TOKEN = 1_000;
@@ -69,14 +73,35 @@ const STARTED_CONNECTION = {
 };
 
 function tokenOf(subject: string, iat: number): string {
-  const account = { iss: 'https://id.example.test', sub: subject, sid: `session-of-${subject}` };
-  const claims = btoa(JSON.stringify({ ...account, iat }));
-  return `header.${claims.replace(/=+$/u, '')}.signature-of-${subject}-${String(iat)}`;
+  return fakeAccessToken({ sub: subject, sid: `session-of-${subject}`, iat });
 }
 
 function storedRegistry(): string {
   const key = Object.keys(localStorage).find((name) => name.endsWith(':local-data-registry:v1'));
   return localStorage.getItem(key ?? '') ?? '';
+}
+
+/** What may stay after an erasure. Add a key here only when it belongs to the browser. */
+const DEVICE_KEYS = [
+  `${PRODUCT_NAME}:local-data-registry:v1`,
+  `${PRODUCT_NAME}:account-consent:v1`,
+  /^@baukit\/analytics-core:/u,
+];
+
+function leftovers() {
+  return accountLeftovers({
+    stores: { localStorage, sessionStorage },
+    account: ['profile-a', 'account-a'],
+    deviceKeys: DEVICE_KEYS,
+  });
+}
+
+/** Leaves a refusal of analytics that the server did not take. */
+async function refuseAnalytics(profileId: string) {
+  mocks.fetch.mockResolvedValueOnce(Response.json({ policyVersion: '1', consents: [] }));
+  await accountConsent.follow({ status: 'account', id: profileId });
+  mocks.fetch.mockRejectedValueOnce(new TypeError('connection lost'));
+  await accountConsent.choose('denied');
 }
 
 function startApp() {
@@ -283,4 +308,28 @@ it('deletes a started suite connection when a deletion succeeds after an outage'
   expect(await suiteConnectionStorage('profile-a').load()).toEqual(STARTED_CONNECTION);
   expect((await deleteAccount()).status).toBe('erased');
   expect(sessionStorage).toHaveLength(0);
+});
+
+it('leaves nothing when the answer to a deletion was lost and the next start hears of it', async () => {
+  const app = await openApp('account-a', 'profile-a');
+  await suiteConnectionStorage('profile-a').save(STARTED_CONNECTION);
+  await refuseAnalytics('profile-a');
+  vi.stubGlobal('fetch', () => Promise.reject(new TypeError('connection lost')));
+  const { status } = await deleteProfile({
+    profileId: 'profile-a',
+    client: await createDeleteProfileClient('profile-a'),
+    eraseLocalPartition: () => app.result.current.localData.erase('profile-a'),
+    onSignedOut: () => undefined,
+  });
+  vi.unstubAllGlobals();
+  app.unmount();
+  expect(status).toBe('ambiguous');
+  expect((await leftovers()).map(({ key }) => key)).toHaveLength(4);
+
+  await startWithErasedProfile('account-a');
+  await accountConsent.follow({ status: 'visitor' });
+
+  await waitFor(async () => {
+    expect(await leftovers()).toEqual([]);
+  });
 });

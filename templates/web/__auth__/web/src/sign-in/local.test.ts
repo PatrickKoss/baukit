@@ -1,3 +1,4 @@
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import type { BrowserSessionEnvironment } from '@baukit/auth-web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,11 +27,6 @@ function memoryStorage(): Storage {
       values.set(key, value);
     },
   };
-}
-
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature`;
 }
 
 const realmClaims = {
@@ -79,7 +75,7 @@ function harness(): Harness {
     if (url.endsWith('/auth/session/exchange')) {
       return Promise.resolve(
         Response.json({
-          accessToken: unsignedJwt(realmClaims),
+          accessToken: fakeAccessToken(realmClaims),
           expiresAt: Date.now() + 300_000,
           subject: 'local-user',
         }),
