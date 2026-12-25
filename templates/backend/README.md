@@ -191,9 +191,10 @@ Existing generated products can adopt append-only environment setup by copying `
 The authenticated API requires PostgreSQL. `DELETE /me` requires a stable
 `Idempotency-Key` with 16 to 128 visible ASCII characters. It removes the
 `user_identities` row, fences the subject, and queues identity deletion in one
-transaction. The example items are shared resources without user ownership.
-`PostgresProfileErasure` already deletes the subject's `baukit_auth_browser_sessions`
-rows. Add every product-owned table, API token and job to it when adopting this template.
+transaction.
+`PostgresProfileErasure` deletes the items, browser sessions, API tokens, client grants and consents of
+the subject. Add every product-owned table and job to it when adopting this template. Keep its lock
+order, which is the order of the writes, or an erasure and a write can deadlock.
 {% if context.worker %}The durable worker runs every purge in `backend/crates/{{ context.app_name }}-bin/src/maintenance.rs` daily.{% else %}The chart's `maintenance` CronJob runs every purge in
 `backend/crates/{{ context.app_name }}-bin/src/maintenance.rs` daily.{% endif %} Track external data in the deletion inventory.
 

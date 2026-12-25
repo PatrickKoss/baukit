@@ -568,11 +568,13 @@ async fn delete_note(
   while you hold the row.
 - It covers API tokens too, for their revoke and their expiry. A session passes without a query.
 - An account erasure takes its locks in the order of the writes, or the two can deadlock:
-  1. the owner row, with `SELECT ... FOR UPDATE`
+  1. the row that the product's writes lock first, such as the sync counter of the owner, with
+     `SELECT ... FOR UPDATE`
   2. the product's own rows
   3. `erase_owner_client_grants` and `erase_owner_api_tokens`
-  4. the audit entries and the owner row itself
+  4. the audit entries and the row that the foreign keys of grants and tokens point at
 
+  Don't lock the row of step 4 first. A reconnect holds its grant and then waits for that row.
   A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
   `permission_denied`, or 503 when the row cannot be read.
@@ -767,7 +769,9 @@ let _tokens = ApiTokenService::new(Arc::new(store));
 
 ### Record a token in its own transaction
 
-`issue` stores the token first and records it afterwards. To commit both together, insert the prepared token
+`issue` stores the token first and records it afterwards. `PostgresApiTokenStore::with_audit_events` records
+each created and revoked token in the transaction of the change instead. Give the audit log to the store or
+to the service, not to both. In a transaction of your own, insert the prepared token
 with `insert_api_token` as shown below, then call
 `tokens.record_created_in(&mut transaction, subject, &token)` and commit. `subject` is the authentication
 subject of the owner.
