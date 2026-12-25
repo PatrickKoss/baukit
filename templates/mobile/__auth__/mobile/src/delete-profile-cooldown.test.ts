@@ -33,6 +33,7 @@ import { listItems } from './api';
 import { apiAvailability } from './api-availability';
 import { createDeleteProfileClient } from './delete-profile';
 
+const ACCOUNT = { subject: 'private-subject', profileId: 'profile-a' };
 const RETRY_AFTER_SECONDS = 5;
 const OPERATION_ID = '00000000-0000-4000-8000-000000000001';
 let previousFetch: typeof globalThis.fetch;
@@ -50,7 +51,7 @@ it('keeps the banner closed for a 503 of the deletion status alone', async () =>
     new Response(null, { status: 503, headers: { 'retry-after': String(RETRY_AFTER_SECONDS) } }),
   );
   globalThis.fetch = fetch.fetch;
-  const client = await createDeleteProfileClient('private-subject');
+  const client = await createDeleteProfileClient(ACCOUNT);
 
   await expect(client.poll(OPERATION_ID)).rejects.toBeInstanceOf(HttpError);
 
@@ -70,7 +71,7 @@ it('puts a service-wide delete 503 into the app-wide cooldown and the banner', a
     }),
   );
   globalThis.fetch = fetch.fetch;
-  const client = await createDeleteProfileClient('private-subject');
+  const client = await createDeleteProfileClient(ACCOUNT);
 
   await expect(client.erase()).rejects.toBeDefined();
 

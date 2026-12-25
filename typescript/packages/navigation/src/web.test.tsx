@@ -210,6 +210,33 @@ it('rotates active compact tabs and sends inactive tabs to their root', () => {
   fireEvent.click(screen.getByRole('link', { name: 'Home' }));
   expect(navigate).toHaveBeenLastCalledWith('/', expect.anything());
 });
+it('says which closed section and which profile menu hold the open page', () => {
+  const navigation = (pathname: string) => (
+    <AppNavigation
+      {...labels}
+      items={items}
+      width={1024}
+      pathname={pathname}
+      profile={{
+        label: 'Account',
+        initials: 'AB',
+        menu: [{ id: 'settings', label: 'Settings', href: '/settings' }],
+      }}
+    />
+  );
+  const current = (name: string) =>
+    screen.getByRole('button', { name }).getAttribute('aria-current');
+  const { rerender } = render(navigation('/progress/history'));
+  fireEvent.click(screen.getByRole('button', { name: 'Progress' }));
+  expect(screen.getByRole('button', { name: 'Progress' }).getAttribute('aria-expanded')).toBe(
+    'false',
+  );
+  expect(current('Progress')).toBe('true');
+  expect(current('Account')).toBeNull();
+  rerender(navigation('/settings'));
+  expect(current('Progress')).toBeNull();
+  expect(current('Account')).toBe('true');
+});
 it.each([320, 1024])('keeps profile last at width %i', (width) => {
   render(
     <AppNavigation {...labels} items={items} profile={profile} width={width} pathname="/profile" />,

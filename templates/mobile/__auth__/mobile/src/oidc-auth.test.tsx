@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 {% if context.auth_oidc %}import { createExpoOidcClient as createClient } from '@baukit/auth-native/expo';
 {% endif %}import {
   appearanceStateDecoration,
@@ -149,18 +150,14 @@ describe('useAuth', () => {
   });
 
   it('reads the user and organization from the access token', async () => {
-    const claims = btoa(
-      JSON.stringify({
-        sub: 'subject-123',
-        sid: 'sess_1',
-        org_id: 'org_local',
-        role: 'admin',
-        permissions: ['items:read'],
-      }),
-    );
-    client.initialize.mockResolvedValue(
-      session({ accessToken: `header.${claims.replace(/=+$/u, '')}.signature` }),
-    );
+    const accessToken = fakeAccessToken({
+      sub: 'subject-123',
+      sid: 'sess_1',
+      org_id: 'org_local',
+      role: 'admin',
+      permissions: ['items:read'],
+    });
+    client.initialize.mockResolvedValue(session({ accessToken }));
 
     const { result } = await renderAuth();
 

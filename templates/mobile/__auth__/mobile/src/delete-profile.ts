@@ -5,7 +5,6 @@ import {
   ProfileErasureKeyCleanupError,
   type ProfileErasureClient,
 } from '@baukit/api-runtime/erasure';
-import type { IdempotencyKeyStorage, StoredIdempotencyKey } from '@baukit/api-runtime/idempotency';
 import { createAccountSession } from '@baukit/auth-native/account';
 import { eraseProductProfile } from '@baukit/data-contracts';
 
@@ -13,40 +12,8 @@ import { apiCooldown } from './api';
 import { apiBaseUrl } from './api-base-url';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { authClient } from './auth';
-import { deviceStorage } from './device-storage';
 import { profileErasureMarker } from './erasure-marker';
-
-import { PRODUCT_NAME } from './product';
-
-async function storageKey(slot: string): Promise<string> {
-  const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, slot);
-  return `${PRODUCT_NAME}.profile-erasure.v1.` + digest;
-}
-
-function parseStoredKey(serialized: string | null): StoredIdempotencyKey | null {
-  if (serialized === null) return null;
-  const value: unknown = JSON.parse(serialized);
-  if (typeof value !== 'object' || value === null)
-    throw new TypeError('Invalid stored erasure key.');
-  const key: unknown = Reflect.get(value, 'key');
-  const createdAtMs: unknown = Reflect.get(value, 'createdAtMs');
-  if (typeof key !== 'string' || typeof createdAtMs !== 'number' || !Number.isFinite(createdAtMs)) {
-    throw new TypeError('Invalid stored erasure key.');
-  }
-  return { key, createdAtMs };
-}
-
-function durableKeys(): IdempotencyKeyStorage {
-  return {
-    get: async (slot) => parseStoredKey(await deviceStorage.get(await storageKey(slot))),
-    set: async (slot, value) => {
-      await deviceStorage.set(await storageKey(slot), JSON.stringify(value));
-    },
-    delete: async (slot) => {
-      await deviceStorage.delete(await storageKey(slot));
-    },
-  };
-}
+import { erasureRequestKey } from './erasure-request';
 
 /** Opens the outage banner as soon as a `503` of this runtime holds back the whole API. */
 function trackCooldown(fetch: FetchImplementation, origin: string): FetchImplementation {
@@ -63,7 +30,13 @@ function trackCooldown(fetch: FetchImplementation, origin: string): FetchImpleme
 }
 
 /** Rejects when `subject` is no longer signed in, so the request never carries another account's token. */
-export async function createDeleteProfileClient(subject: string): Promise<ProfileErasureClient> {
+export async function createDeleteProfileClient({
+  subject,
+  profileId,
+}: {
+  readonly subject: string;
+  readonly profileId: string;
+}): Promise<ProfileErasureClient> {
   const token = await createAccountSession(authClient, subject).accessToken();
   const runtime = createApiRuntime({
     baseUrl: apiBaseUrl,
@@ -74,8 +47,8 @@ export async function createDeleteProfileClient(subject: string): Promise<Profil
   });
   return createProfileErasureClient({
     fetch: trackCooldown(runtime.fetch, new URL(runtime.baseUrl).origin),
-    account: subject,
-    storage: durableKeys(),
+    account: profileId,
+    storage: erasureRequestKey(profileId),
     keyFactory: () => Crypto.randomUUID(),
   });
 }

@@ -18,6 +18,7 @@ import type { CurrentUser, Item } from '../../src/api';
 import { useAuth } from '../../src/auth';
 import { useAuthenticatedLocalData } from '../../src/local-data';
 import { productScreenStyles } from '../../src/screen-styles';
+import { useSpokenHint } from '../../src/spoken-hint';
 import { useTheme, type AppTheme } from '../../src/theme';
 import { AnalyticsChoice } from '../../src/settings/analytics-choice';
 import { PRODUCT_NAME } from '../../src/product';
@@ -166,6 +167,8 @@ function ItemsCard({
   readonly accent: string;
 }): ReactElement {
   const { t } = useTranslation(['bootstrap', 'home']);
+  const hint = t('localDataOpeningHint', { ns: 'home' });
+  const { described, hintText } = useSpokenHint(hint);
   const { items, user, error, loading } = data;
   const empty = localStatus === 'ready' && user !== undefined && items.length === 0;
   return (
@@ -174,10 +177,12 @@ function ItemsCard({
       {loading || localStatus === 'initializing' ? (
         <View style={styles.loading}>
           <ActivityIndicator
-            accessibilityHint={t('localDataOpeningHint', { ns: 'home' })}
+            {...described}
+            accessibilityHint={hint}
             accessibilityLabel={t('localDataOpening', { ns: 'home' })}
             color={accent}
           />
+          {hintText}
           <Text style={styles.muted}>{t('loadingItems', { ns: 'bootstrap' })}</Text>
         </View>
       ) : null}

@@ -4,6 +4,8 @@
 
 - `fullTabHistory` keeps the start page below a link that arrives while the app still shows its own loading page. Before, Back closed the app.
 - The bar and the rail on the web keep their height while an icon font loads. The icon box of an entry is 26 px high.
+- `@baukit/navigation/web` marks the button of the section with the open page, and the button of a profile menu with the open page, with `aria-current="true"`. Before, a closed section told a screen reader nothing about the open page in it. `@baukit/navigation/native` already did this in a web build. Links and menu entries keep `aria-current="page"`. A style or test that matches any `[aria-current]` now also finds these buttons.
+- On Android and iOS the initials of the profile keep a visible circle while the profile entry is selected. The circle had the same color as the selected entry. It now has the `background` of the theme there.
 
 ## 0.52.0
 
