@@ -481,6 +481,11 @@ mobile_checks() {
     if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
         corepack pnpm --dir "$fixture/mobile" run check:bundle
     fi
+    local routes="$fixture/mobile/src/routes.ts" generated_routes="$fixture_parent/$flavor/routes.ts"
+    if [[ "$flavor" == mobile-pwa-auth ]]; then
+        cp "$routes" "$generated_routes"
+        node scripts/mobile-pwa/add-invite-page.mjs "$fixture/mobile"
+    fi
     # The export writes only mobile/dist and mobile/.expo, which mobile/.gitignore keeps out of
     # the baukit-format and baukit-lint-audit run that follows the branches.
     if [[ "$flavor" == mobile-pwa || "$flavor" == mobile-pwa-auth ]]; then
@@ -490,6 +495,8 @@ mobile_checks() {
         corepack pnpm --dir "$fixture/mobile" run csp
     fi
     if [[ "$flavor" == mobile-pwa-auth ]]; then
+        mv "$generated_routes" "$routes"
+        rm -r "$fixture/mobile/app/(tabs)/invite"
         ensure_playwright_browsers
         local issuer
         issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")
