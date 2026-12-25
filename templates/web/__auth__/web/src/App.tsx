@@ -13,11 +13,12 @@ import { useAuthSession, type AuthSession } from './auth-session';
 import { IdentityPanel, SessionUnavailable, SignInError } from './identity-panel';
 import { DELETE_PROFILE_HREF, DELETE_PROFILE_PAGE } from './account-deletion-link';
 import { DeleteProfileRoute } from './delete-profile-route';
+import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
 import { profileMenu } from './profile-menu';
 import { settingsCopy } from './settings/copy';
 import { SETTINGS_PAGE } from './settings/page';
-import { SettingsPage } from './settings/settings-page';
+import { SettingsPage, type AnalyticsSetting } from './settings/settings-page';
 import { SignInRefusalNotice } from './sign-in-choice';
 import { useSignInReturn } from './sign-in-return';
 
@@ -31,21 +32,24 @@ function ItemsPanel({
   readonly items: UseQueryResult<readonly Item[]>;
 }): ReactElement {
   const { partition } = session;
+  const copy = useCatalog().home;
   return (
     <section className="panel" aria-labelledby="items-title">
-      <h2 id="items-title">Items</h2>
+      <h2 id="items-title">{copy.itemsTitle}</h2>
       {session.localData.state.status === 'initializing' ? (
         <p className="muted" role="status">
-          Preparing local account data…
+          {copy.localDataOpening}
         </p>
       ) : null}
-      {partition !== undefined && items.isPending ? <p className="muted">Loading items…</p> : null}
+      {partition !== undefined && items.isPending ? (
+        <p className="muted">{copy.loadingItems}</p>
+      ) : null}
       <ItemsFailure error={items.error} onRetry={items.refetch} />
       {!session.authenticated && !session.finishingSignIn ? (
-        <p className="muted">Sign in to open your local data partition.</p>
+        <p className="muted">{copy.signInForItems}</p>
       ) : null}
       {partition !== undefined && items.data?.length === 0 ? (
-        <p className="muted">No items yet.</p>
+        <p className="muted">{copy.emptyItems}</p>
       ) : null}
       <ItemList items={items.data} />
     </section>
@@ -86,6 +90,19 @@ function AccountNavigation({
   );
 }
 
+function ConsentText({
+  consent,
+  loading,
+}: Pick<AnalyticsSetting, 'consent' | 'loading'>): ReactElement {
+  const settings = settingsCopy[useLanguage()];
+  const { current, state, noEvents } = useCatalog().consent;
+  return (
+    <>
+      {loading === true ? settings.analytics.loading : `${current} ${state[consent]}. ${noEvents}`}
+    </>
+  );
+}
+
 const itemsQuery = (subject: string | undefined, shown: boolean) =>
   queryOptions({
     queryKey: ['items', subject],
@@ -95,6 +112,7 @@ const itemsQuery = (subject: string | undefined, shown: boolean) =>
 
 export function App(): ReactElement {
   useAriaHiddenInert();
+  const copy = useCatalog();
   const [search, refreshSearch] = useLocationSearch();
   const session = useSignInReturn(useAuthSession(useQueryClient()), refreshSearch);
   const { partition, user } = session;
@@ -109,7 +127,7 @@ export function App(): ReactElement {
     return (
       <main className="shell">
         <AccountNavigation session={session} onLocationChange={refreshSearch} />
-        <SignInError message={session.authError} />
+        <SignInError error={session.authError} />
         <SignInRefusalNotice session={session} />
         <SessionUnavailable session={session} />
         <SettingsPage analytics={analyticsSetting} />
@@ -123,7 +141,7 @@ export function App(): ReactElement {
       <p className="eyebrow">BAUKIT WEB</p>
       <h1>{PRODUCT_NAME}</h1>
       {session.authenticated || session.finishingSignIn ? null : (
-        <p className="lede">Sign in to open your account.</p>
+        <p className="lede">{copy.home.signInFirst}</p>
       )}
 
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
@@ -149,9 +167,7 @@ export function App(): ReactElement {
         onChoose={choose}
         notice={<ConsentNoticeText notice={notice} onRetry={refresh} />}
       >
-        {loading
-          ? 'Loading your choice…'
-          : `Consent is ${consent}. No events leave the app by default.`}
+        <ConsentText consent={consent} loading={loading} />
       </ConsentPanel>
     </main>
   );

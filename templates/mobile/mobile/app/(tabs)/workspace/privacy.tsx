@@ -1,9 +1,12 @@
 {% raw %}import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+
 import { WorkspacePicker } from '../../../src/navigation-shell';
 import { useTheme } from '../../../src/theme';
 export default function PrivacyScreen(): ReactElement {
   const { theme } = useTheme();
+  const { t } = useTranslation('settings');
   return (
     <View
       style={[
@@ -16,12 +19,9 @@ export default function PrivacyScreen(): ReactElement {
     >
       <WorkspacePicker />
       <Text accessibilityRole="header" style={{ color: theme.color.text }}>
-        Analytics privacy
+        {t('privacyPage.title')}
       </Text>
-      <Text style={{ color: theme.color.text }}>
-        Analytics starts with no consent. Use App settings to allow or deny analytics. The generated
-        app sends no analytics events to a provider.
-      </Text>
+      <Text style={{ color: theme.color.text }}>{t('privacyPage.detail')}</Text>
     </View>
   );
 }

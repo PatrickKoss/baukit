@@ -75,7 +75,7 @@ async function openSignInScreen() {
       <Screens />
     </AuthProvider>,
   );
-  await screen.findByRole('button', { name: /^Sign in with/u });
+  await screen.findByRole('button', { name: /^Sign in with|anmelden$/u });
 }
 
 const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
@@ -88,7 +88,7 @@ async function refuse(
     new OidcError(code, reason === undefined ? undefined : { reason }),
   );
   await openSignInScreen();
-  await fireEvent.press(screen.getByRole('button', { name: /^Sign in with/u }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Sign in with|anmelden$/u }));
 }
 
 beforeEach(async () => {

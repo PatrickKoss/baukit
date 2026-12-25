@@ -5,6 +5,7 @@ import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@bauki
 
 import type { Item } from './api';
 import { statusCopy } from './api-status';
+import { useCatalog } from './localization/catalog';
 import { DetailRouteStateView } from './route-state-view';
 
 const ITEM_ID_PATTERN =
@@ -28,6 +29,7 @@ export function ItemDetail({
   readonly detailId: string | null;
   readonly items: ItemsResult;
 }): ReactElement | null {
+  const { home } = useCatalog();
   if (detailId === null) {
     return null;
   }
@@ -45,10 +47,10 @@ export function ItemDetail({
       onExit={backToItems}
       renderReady={(item) => (
         <section className="panel" aria-labelledby="detail-title">
-          <h2 id="detail-title">Item detail</h2>
+          <h2 id="detail-title">{home.itemDetail}</h2>
           <p>{item.name}</p>
           <button className="action secondary" type="button" onClick={backToItems}>
-            Back to items
+            {home.backToItems}
           </button>
         </section>
       )}
@@ -117,9 +119,10 @@ export function ConsentPanel({
   readonly notice?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
+  const { consent } = useCatalog();
   return (
     <aside className="consent" aria-labelledby="privacy-title">
-      <h2 id="privacy-title">Analytics privacy</h2>
+      <h2 id="privacy-title">{consent.title}</h2>
       <p className="muted">{children}</p>
       {notice}
       <div className="actions">
@@ -130,7 +133,7 @@ export function ConsentPanel({
             onChoose('granted');
           }}
         >
-          Allow analytics
+          {consent.allow}
         </button>
         <button
           className="action secondary"
@@ -139,7 +142,7 @@ export function ConsentPanel({
             onChoose('denied');
           }}
         >
-          Deny analytics
+          {consent.deny}
         </button>
       </div>
     </aside>
