@@ -42,6 +42,36 @@ describe('SyncStatusStore', () => {
     expect(store.getSnapshot()).toMatchObject({ status: 'syncing', initialPullStatus: 'settled' });
   });
 
+  it.each([
+    { kind: 'network', shown: 'offline-cached' },
+    { kind: 'server', shown: 'sync-error-cached' },
+  ] as const)('keeps $shown on screen while a retry follows a failed first pull', (first) => {
+    const store = new SyncStatusStore();
+    store.setSyncing(firstAttemptAt);
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe('syncing');
+    store.setFailure({ kind: first.kind }, 'failed');
+
+    store.setSyncing(failedAttemptAt);
+
+    expect(store.getSnapshot().status).toBe('syncing');
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe(first.shown);
+
+    store.setIdle(firstSuccessAt);
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe('settled');
+  });
+
+  it('waits for the first pull again after a sign-in that ended a failed first pull', () => {
+    const store = new SyncStatusStore();
+    store.setSyncing(firstAttemptAt);
+    store.setAuth('Sign in again');
+
+    store.resumeAfterAuth();
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe('unknown');
+
+    store.setSyncing(failedAttemptAt);
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe('syncing');
+  });
+
   it('clears attention and pending work on a successful run', () => {
     const store = new SyncStatusStore();
     store.setAttention([conflict], 3);

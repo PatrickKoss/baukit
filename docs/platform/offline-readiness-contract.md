@@ -20,6 +20,9 @@ Expose an explicit initial-readiness state with these meanings, even if product 
 | `sync-error-cached` | A non-network sync failure occurred, but cached records are usable.        | Render cached data without claiming the device is offline.     |
 | `blocked`           | Identity, corruption, migration, or another safety failure prevents use.   | Do not mount repositories or imply an empty dataset.           |
 
+A failed first pull ends `loading`. The retries that follow keep `offline-cached` or `sync-error-cached`, so
+the app does not cover its screens again. Show a running retry with the activity `syncing`.
+
 Never render `settled-empty` merely because a query returned no rows while readiness is `unknown` or `loading`.
 
 ## 2. Sync activity and outcomes
