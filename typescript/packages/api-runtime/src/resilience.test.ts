@@ -354,6 +354,18 @@ describe('Retry-After', () => {
     expect(caught).not.toHaveProperty('retryAfterMs');
   });
 
+  it.each([
+    { what: 'the whole wait', headers: { 'retry-after': '3600' }, retryAfterMs: 3_600_000 },
+    { what: 'no wait without the header', headers: {}, retryAfterMs: undefined },
+  ])('names $what of an answer without an envelope', async ({ headers, retryAfterMs }) => {
+    const mock = new MockFetch().enqueue(new Response('busy', { status: 503, headers }));
+    const apiFetch = createApiFetch({ ...baseOptions, fetch: mock.fetch, retry: false });
+
+    const caught = await apiFetch('/limited').catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(HttpError);
+    expect((caught as HttpError).retryAfterMs).toBe(retryAfterMs);
+  });
+
   it('does not retry an unkeyed POST but still starts the route cooldown', async () => {
     const clock = manualClock();
     const mock = new MockFetch().enqueue(

@@ -88,14 +88,17 @@ export class HttpError extends Error {
   readonly status: number;
   readonly requestId: string | null;
   readonly body: unknown;
+  /** The same wait as `ApiError.retryAfterMs`, for an answer without an envelope. */
+  declare readonly retryAfterMs?: number;
 
-  constructor(response: Response, body: unknown) {
+  constructor(response: Response, body: unknown, retryAfterMs?: number) {
     const suffix = response.statusText === '' ? '' : ` ${response.statusText}`;
     super(`HTTP ${String(response.status)}${suffix}`);
     this.name = 'HttpError';
     this.status = response.status;
     this.requestId = response.headers.get(REQUEST_ID_HEADER);
     this.body = body;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -185,7 +188,8 @@ export async function normalizeResponseError(
   }
 
   return (
-    parseApiErrorEnvelope(body, response.status, retryAfterMs) ?? new HttpError(response, body)
+    parseApiErrorEnvelope(body, response.status, retryAfterMs) ??
+    new HttpError(response, body, retryAfterMs)
   );
 }
 

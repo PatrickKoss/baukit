@@ -4,8 +4,8 @@ export interface SuiteFailure {
   readonly code: string;
   readonly details?: SuiteErrorDetails;
   /**
-   * How long the server asked to wait, counted from its answer. It comes from `ApiError.retryAfterMs`
-   * of `@baukit/api-runtime` and is absent when the answer named no wait.
+   * How long the server asked to wait, counted from its answer. It comes from the `retryAfterMs`
+   * of an `ApiError` or `HttpError` of `@baukit/api-runtime` and is absent when the answer named no wait.
    */
   readonly retryAfterMs?: number;
 }

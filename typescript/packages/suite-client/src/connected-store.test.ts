@@ -8,6 +8,8 @@ import {
 } from './index.js';
 import { FakeSuiteServer, link, runtimeFixture, settle } from './test-support/fixture.js';
 
+const LIMITED = { code: 'rate_limited', message: '', requestId: 'request-1', details: {} };
+
 function fixture(options: Partial<SuiteRuntimeOptions> = {}) {
   const server = new FakeSuiteServer();
   const runtime = runtimeFixture(server, options);
@@ -172,15 +174,26 @@ describe('SuiteConnectedAppsStore', () => {
   it.each([
     {
       what: 'the whole wait',
+      body: { error: LIMITED },
       headers: { 'retry-after': '3600' },
-      wait: { retryAfterMs: 3_600_000 },
+      failure: { code: 'rate_limited', details: {}, retryAfterMs: 3_600_000 },
     },
-    { what: 'no wait without the header', headers: {}, wait: {} },
-  ])('names $what of a limited load', async ({ headers, wait }) => {
-    const error = { code: 'rate_limited', message: '', requestId: 'request-1', details: {} };
+    {
+      what: 'no wait without the header',
+      body: { error: LIMITED },
+      headers: {},
+      failure: { code: 'rate_limited', details: {} },
+    },
+    {
+      what: 'the whole wait without an envelope',
+      body: 'busy',
+      headers: { 'retry-after': '3600' },
+      failure: { code: 'suite_unavailable', retryAfterMs: 3_600_000 },
+    },
+  ])('names $what of a limited load', async ({ body, headers, failure }) => {
     const network = new MockFetch();
     for (let request = 0; request < 2; request += 1) {
-      network.enqueue(Response.json({ error }, { status: 429, headers }));
+      network.enqueue(Response.json(body, { status: 429, headers }));
     }
     const fetch = createApiFetch({
       baseUrl: 'https://api.example',
@@ -192,7 +205,7 @@ describe('SuiteConnectedAppsStore', () => {
 
     await store.load();
 
-    expect(read().error).toEqual({ source: 'load', code: 'rate_limited', details: {}, ...wait });
+    expect(read().error).toEqual({ source: 'load', ...failure });
   });
 
   it('clears a load error with the next good load', async () => {

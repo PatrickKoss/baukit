@@ -5,8 +5,8 @@
 ### Added
 
 - `retryAfterMs` on the errors of `SuiteConnectedAppsStore` and on every `failed` state: how long the server
-  asked to wait, as in `ApiError.retryAfterMs` of `@baukit/api-runtime`. It is absent when the answer named
-  no wait, and with a transport of your own whose errors have no `retryAfterMs`.
+  asked to wait, as in the `retryAfterMs` of `ApiError` and `HttpError` of `@baukit/api-runtime`. It is
+  absent when the answer named no wait, and with a transport of your own whose errors have no `retryAfterMs`.
 
 ## 0.52.0
 
