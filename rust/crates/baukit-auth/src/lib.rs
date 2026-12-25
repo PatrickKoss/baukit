@@ -29,6 +29,11 @@
 //! # }
 //! ```
 //!
+//! # Permissions
+//!
+//! [`access`] holds the permissions of API tokens and agents, and the table that says who may use
+//! each route.
+//!
 //! # Personal access tokens
 //!
 //! Interactive OIDC logins do not work for a CLI, a cron job, or an MCP server
@@ -40,8 +45,8 @@
 //! Storage sits behind the [`ApiTokenStore`] port. The optional
 //! `sqlx-postgres` feature adds a PostgreSQL adapter and a reference migration,
 //! [`POSTGRES_API_TOKENS_MIGRATION_SQL`]; the product still owns the ownership
-//! join. Tokens can carry opaque product-defined grants, stored in the same
-//! write as the digest. Wrapping the OIDC verifier in [`ApiTokenVerifier`]
+//! join. Every token carries permissions, stored in the same write as the
+//! digest, and expires after at most [`MAX_API_TOKEN_LIFETIME`]. Wrapping the OIDC verifier in [`ApiTokenVerifier`]
 //! makes one bearer header serve both credential kinds. The [`Principal`]
 //! extractor exposes verified token metadata through [`Principal::api_token`]
 //! and the grants through [`Principal::grants`]. Adapters return
@@ -55,6 +60,7 @@
 //!     ApiTokenFormat, ApiTokenService, ApiTokenStore, ApiTokenVerifier, AuthState,
 //!     IdentityVerifier, NewApiToken,
 //! };
+//! use jiff::{SignedDuration, Timestamp};
 //! use uuid::Uuid;
 //!
 //! # async fn example(
@@ -65,7 +71,9 @@
 //! let tokens = ApiTokenService::with_format(store, ApiTokenFormat::new("acme_")?);
 //!
 //! // Return the secret in the creation response; it cannot be recovered later.
-//! let issued = tokens.issue(owner_id, NewApiToken::new("CI deploy")).await?;
+//! let expires_at = Timestamp::now() + SignedDuration::from_hours(90 * 24);
+//! let request = NewApiToken::new("CI deploy", ["builds:write"], expires_at);
+//! let issued = tokens.issue(owner_id, request).await?;
 //! assert!(issued.secret.starts_with("acme_"));
 //!
 //! let _auth = AuthState::new(ApiTokenVerifier::new(tokens, oidc));
@@ -104,7 +112,7 @@ pub use api_token::{
     ApiToken, ApiTokenAuditAccount, ApiTokenError, ApiTokenFormat, ApiTokenFormatError,
     ApiTokenPolicyRejection, ApiTokenPolicyRejectionError, ApiTokenRecord, ApiTokenService,
     ApiTokenStore, ApiTokenStoreError, ApiTokenVerifier, DEFAULT_API_TOKEN_MARKER,
-    GeneratedApiToken, IssuedApiToken, MAX_API_TOKEN_GRANT_LENGTH, MAX_API_TOKEN_GRANTS,
+    GeneratedApiToken, IssuedApiToken, MAX_API_TOKEN_GRANTS, MAX_API_TOKEN_LIFETIME,
     MAX_API_TOKEN_NAME_LENGTH, NewApiToken, OwnerIdIsSubject, PreparedApiToken, StoredApiToken,
     hash_api_token,
 };

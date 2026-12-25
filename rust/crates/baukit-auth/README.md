@@ -302,6 +302,71 @@ and reviewable.
 `MultiIssuerVerifier` accepts tokens from several issuers at once, which is what a migration between
 providers actually needs.
 
+## Permissions
+
+`baukit_auth::access` decides which routes a caller may use. A caller may do what the user may do,
+the grant allows and the token carries, all three. The user's own session keeps the full rights of
+the user. Every other caller is an agent and has only its permissions.
+
+A permission is `<resource>:<action>` with one of the actions `read`, `write`, `delete`, `send`,
+`spend` and `fetch`. `send` reaches another person, `spend` costs money or credits, and `fetch` loads
+an address the caller chose. No permission includes another, so `notes:write` does not allow
+`notes:read`. The same text is the OAuth scope and the stored permission of an API token.
+
+```rust
+use axum::{Router, http::Method, middleware};
+use baukit_auth::{
+    AuthState, IdentityVerifier,
+    access::{Access, AccessTable, AccessTableError, Permission, Route, enforce_access},
+    establish_principal,
+};
+use utoipa::openapi::OpenApi;
+
+const NOTES_READ: Permission = Permission::new("notes:read");
+
+const ROUTES: &[Route] = &[
+    (Method::GET, "/v1/notes", Access::Granted(&[NOTES_READ])),
+    (Method::GET, "/v1/me/export", Access::SessionOnly),
+    (Method::GET, "/healthz", Access::Public),
+];
+
+fn protect<V: IdentityVerifier>(
+    routes: Router,
+    document: &OpenApi,
+    auth: AuthState<V>,
+) -> Result<Router, AccessTableError> {
+    let table = AccessTable::new(ROUTES, document)?;
+    Ok(routes
+        .route_layer(middleware::from_fn_with_state(table, enforce_access))
+        .layer(middleware::from_fn_with_state(auth, establish_principal)))
+}
+```
+
+`AccessTable::new` fails when an operation of the OpenAPI document has no rule, when two rules name
+the same route, and when a permission is malformed or missing. Return the error from the start of the
+service. A route that the document leaves out and the table does not name answers 403 to everyone,
+also to a session. Add the layer to the outermost router after the last route, and keep CORS outside
+it, because a preflight request has no rule. A rule may name a route that is not in the document.
+
+The table knows nothing about rows, so every query still names the owner. A handler reads the caller
+with `Extension<Caller>` and asks `caller.may(NOTES_READ)` where the answer depends on the request.
+`Caller::with_user_permissions` limits a caller to the role of its user. Put the result into the
+request extensions before `enforce_access` runs.
+
+The verifier decides what is a session:
+
+| Verifier | A session is a token |
+|---|---|
+| `OidcVerifier`, for example Keycloak | whose `azp` is in `OidcConfig::with_first_party_clients` |
+| `ClerkVerifier`, web and native | with a `sid` claim |
+| `WorkOsVerifier` | with a `sid` claim |
+| `ClerkOAuthVerifier`, `ClerkMcpVerifier`, `ApiTokenVerifier` | never |
+| your own `IdentityVerifier` | whose principal you mark with `Principal::with_session` |
+
+A token with an `act` claim comes from somebody who acts for the user, for example support staff, and
+is never a session. The list of first-party clients is empty by default, so name your web app, your
+mobile app and the client of the browser session. Never name a client that an AI assistant uses.
+
 ## Personal access tokens
 
 Interactive OIDC login does not work for a CLI, a cron job, or an MCP server calling the same API.
@@ -338,6 +403,7 @@ use baukit_auth::{
     ApiTokenFormat, ApiTokenService, ApiTokenStore, ApiTokenVerifier, AuthState,
     IdentityVerifier, NewApiToken,
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 # async fn example(
@@ -348,7 +414,9 @@ use uuid::Uuid;
 let tokens = ApiTokenService::with_format(store, ApiTokenFormat::new("acme_")?);
 
 // Return the secret in the creation response; it cannot be recovered later.
-let issued = tokens.issue(owner_id, NewApiToken::new("CI deploy")).await?;
+let expires_at = Timestamp::now() + SignedDuration::from_hours(90 * 24);
+let request = NewApiToken::new("CI deploy", ["builds:write"], expires_at);
+let issued = tokens.issue(owner_id, request).await?;
 assert!(issued.secret.starts_with("acme_"));
 
 let _auth = AuthState::new(ApiTokenVerifier::new(tokens, oidc));
@@ -366,13 +434,13 @@ secret scanning works at all.
 handlers stay unaware of which one arrived. Verified token metadata is available through
 `Principal::api_token`.
 
-A token can carry grants: opaque permission strings the product defines and checks.
-`NewApiToken::with_grants` sets them at issue time, and `Principal::grants` returns them after
-verification. It returns `None` for OIDC and internal principals, so "no grants" and "not an API
-token" stay distinct. Each grant is an RFC 6749 scope token of at most 128 bytes, and a token carries
-at most 64. Anything else fails with `ApiTokenError::InvalidGrants` before the store is called.
-The product defines grant names. `baukit-auth` does not map them to OIDC scopes;
-`Principal::scopes()` remains empty for API-token principals.
+Every token carries 1 to 64 permissions, each `<resource>:<action>` as described under
+[permissions](#permissions). Anything else fails with `ApiTokenError::InvalidGrants` before the store
+is called. `Principal::grants` returns them after verification, and `None` for OIDC and internal
+principals. `Principal::scopes()` remains empty for API-token principals.
+
+Every token expires, at most `MAX_API_TOKEN_LIFETIME` (365 days) after its creation. A later or past
+expiry fails with `ApiTokenError::InvalidExpiry`. Offer 90 days as the default in your form.
 
 For a remote MCP endpoint, pass an `Arc<ApiTokenVerifier>` wrapping the product's
 MCP-bound OIDC verifier to `baukit_mcp::router`. MCP's `Principal::from` uses
@@ -389,12 +457,13 @@ for wiring and subject mapping.
 
 ```rust
 use baukit_auth::{ApiTokenService, NewApiToken, Principal};
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 # async fn example(tokens: ApiTokenService<impl baukit_auth::ApiTokenStore>, owner_id: Uuid) -> Result<(), Box<dyn std::error::Error>> {
-let issued = tokens
-    .issue(owner_id, NewApiToken::new("Nightly export").with_grants(["records:read"]))
-    .await?;
+let expires_at = Timestamp::now() + SignedDuration::from_hours(90 * 24);
+let request = NewApiToken::new("Nightly export", ["records:read"], expires_at);
+let issued = tokens.issue(owner_id, request).await?;
 # let _ = issued;
 # Ok(())
 # }
@@ -514,9 +583,10 @@ let owner: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE i
 if owner.is_none() {
     return Err("owner not found".into());
 }
+let expires_at = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(90 * 24);
 let (prepared, generated) = tokens.prepare(
     owner_id,
-    NewApiToken::new("Nightly export").with_grants(["records:read"]),
+    NewApiToken::new("Nightly export", ["records:read"], expires_at),
 )?;
 let active: i64 = sqlx::query_scalar(
     "SELECT count(*) FROM api_tokens WHERE owner_id = $1
@@ -596,9 +666,9 @@ credential now stop at the authentication middleware, before an inner anonymous 
 
 ## Scope
 
-The crate verifies credentials. It does not authorize: roles, permissions, and ownership checks belong
-to the product, which is the only place that knows what its resources are. Scopes and grants arrive
-verified, but deciding what they allow is still the product's job. The only storage it ships is the
+The crate verifies credentials and checks the [permissions](#permissions) of a caller against the
+table of the product. Roles and ownership checks belong to the product, which is the only place that
+knows what its resources are. The only storage it ships is the
 optional PostgreSQL token store, and it runs no migrations. `baukit-test` ships an
 `InMemoryApiTokenStore` and a `MockOidcServer` so services can test the whole path without a live
 provider.

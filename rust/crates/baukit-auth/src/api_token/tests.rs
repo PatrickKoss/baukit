@@ -2,6 +2,7 @@ use jiff::SignedDuration;
 use std::{collections::HashMap, sync::Mutex};
 
 use super::*;
+use crate::access::MAX_PERMISSION_LENGTH;
 use crate::{AuthState, establish_principal};
 use crate::{IdentityVerifier, Principal, VerificationError};
 
@@ -29,7 +30,7 @@ impl ApiTokenStore for MemoryStore {
             display_prefix: record.display_prefix,
             grants: record.grants,
             created_at: record.created_at,
-            expires_at: record.expires_at,
+            expires_at: Some(record.expires_at),
             last_used_at: None,
             revoked_at: None,
         };
@@ -134,6 +135,16 @@ fn instant() -> Timestamp {
         .expect("valid test instant")
 }
 
+fn request(name: &str) -> NewApiToken {
+    let expires_at = instant() + SignedDuration::from_hours(24);
+    NewApiToken::new(name, ["records:read"], expires_at)
+}
+
+fn current_request(name: &str) -> NewApiToken {
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(1);
+    NewApiToken::new(name, ["records:read"], expires_at)
+}
+
 fn service() -> (Arc<MemoryStore>, ApiTokenService<MemoryStore>) {
     let store = Arc::new(MemoryStore::default());
     let service = ApiTokenService::new(Arc::<MemoryStore>::clone(&store));
@@ -215,7 +226,7 @@ async fn structured_active_token_limit_reaches_the_service_caller() {
         Some(ApiTokenStoreError::PolicyRejected(rejection.clone()));
 
     let error = service
-        .issue_at(Uuid::now_v7(), NewApiToken::new("Over limit"), instant())
+        .issue_at(Uuid::now_v7(), request("Over limit"), instant())
         .await
         .expect_err("policy must reject creation");
 
@@ -288,7 +299,7 @@ async fn generated_metadata_matches_the_hash_and_prefix_stored_by_issue() {
         let store = Arc::new(MemoryStore::default());
         let service = ApiTokenService::with_format(Arc::<MemoryStore>::clone(&store), format);
         let issued = service
-            .issue(Uuid::now_v7(), NewApiToken::new("Agent"))
+            .issue(Uuid::now_v7(), current_request("Agent"))
             .await
             .expect("issue token");
         assert_eq!(issued.token.display_prefix, issued.secret[..prefix_length]);
@@ -363,7 +374,7 @@ fn into_secret_preserves_the_generated_secret() {
 async fn issued_secrets_use_the_marker_and_a_base62_body() {
     let (_store, service) = service();
     let issued = service
-        .issue_at(Uuid::now_v7(), NewApiToken::new("Automation"), instant())
+        .issue_at(Uuid::now_v7(), request("Automation"), instant())
         .await
         .expect("issue token");
 
@@ -385,11 +396,11 @@ async fn two_issued_secrets_never_repeat() {
     let (_store, service) = service();
     let owner_id = Uuid::now_v7();
     let first = service
-        .issue_at(owner_id, NewApiToken::new("First"), instant())
+        .issue_at(owner_id, request("First"), instant())
         .await
         .expect("issue first");
     let second = service
-        .issue_at(owner_id, NewApiToken::new("Second"), instant())
+        .issue_at(owner_id, request("Second"), instant())
         .await
         .expect("issue second");
 
@@ -402,7 +413,10 @@ async fn grants_reach_the_store_and_the_verified_principal() {
     let issued = service
         .issue_at(
             Uuid::now_v7(),
-            NewApiToken::new("Scoped").with_grants(["records:read", "records:write"]),
+            NewApiToken {
+                grants: BTreeSet::from(["records:read".to_owned(), "records:write".to_owned()]),
+                ..request("Scoped")
+            },
             instant(),
         )
         .await
@@ -429,19 +443,28 @@ async fn grants_reach_the_store_and_the_verified_principal() {
 }
 
 #[tokio::test]
-async fn malformed_or_excess_grants_are_rejected_before_storage() {
+async fn missing_malformed_or_excess_permissions_are_rejected_before_storage() {
     let (store, service) = service();
-    let too_many = (0..=MAX_API_TOKEN_GRANTS).map(|index| format!("grant_{index}"));
-    let invalid_requests = [
-        NewApiToken::new("Empty").with_grants([""]),
-        NewApiToken::new("Space").with_grants(["records read"]),
-        NewApiToken::new("Quote").with_grants(["records\"read"]),
-        NewApiToken::new("Backslash").with_grants(["records\\read"]),
-        NewApiToken::new("Unicode").with_grants(["récords"]),
-        NewApiToken::new("Long").with_grants(["g".repeat(MAX_API_TOKEN_GRANT_LENGTH + 1)]),
-        NewApiToken::new("Many").with_grants(too_many),
+    let permissions = |count| {
+        (0..count)
+            .map(|index| format!("grant_{index}:read"))
+            .collect()
+    };
+    let refused: [BTreeSet<String>; 8] = [
+        BTreeSet::new(),
+        BTreeSet::from([String::new()]),
+        BTreeSet::from(["records".to_owned()]),
+        BTreeSet::from(["records read".to_owned()]),
+        BTreeSet::from(["records:everything".to_owned()]),
+        BTreeSet::from(["records:read".to_owned(), "récords:read".to_owned()]),
+        BTreeSet::from([format!("{}:read", "g".repeat(MAX_PERMISSION_LENGTH))]),
+        permissions(MAX_API_TOKEN_GRANTS + 1),
     ];
-    for request in invalid_requests {
+    for grants in refused {
+        let request = NewApiToken {
+            grants,
+            ..request("Refused")
+        };
         let error = service
             .issue_at(Uuid::now_v7(), request, instant())
             .await
@@ -450,11 +473,13 @@ async fn malformed_or_excess_grants_are_rejected_before_storage() {
     }
     assert!(store.tokens.lock().expect("token lock").is_empty());
 
-    let boundary = (0..MAX_API_TOKEN_GRANTS).map(|index| format!("grant_{index}"));
     service
         .issue_at(
             Uuid::now_v7(),
-            NewApiToken::new("Boundary").with_grants(boundary),
+            NewApiToken {
+                grants: permissions(MAX_API_TOKEN_GRANTS),
+                ..request("Boundary")
+            },
             instant(),
         )
         .await
@@ -465,7 +490,7 @@ async fn malformed_or_excess_grants_are_rejected_before_storage() {
 async fn the_store_only_ever_sees_a_hash_and_a_strict_prefix() {
     let (store, service) = service();
     let issued = service
-        .issue_at(Uuid::now_v7(), NewApiToken::new("Automation"), instant())
+        .issue_at(Uuid::now_v7(), request("Automation"), instant())
         .await
         .expect("issue token");
 
@@ -489,7 +514,7 @@ async fn verification_accepts_the_issued_secret_and_records_the_use() {
     let (store, service) = service();
     let owner_id = Uuid::now_v7();
     let issued = service
-        .issue_at(owner_id, NewApiToken::new("Automation"), instant())
+        .issue_at(owner_id, request("Automation"), instant())
         .await
         .expect("issue token");
 
@@ -510,7 +535,7 @@ async fn verification_accepts_the_issued_secret_and_records_the_use() {
 async fn malformed_unknown_and_unmarked_credentials_are_invalid() {
     let (store, service) = service();
     let issued = service
-        .issue_at(Uuid::now_v7(), NewApiToken::new("Automation"), instant())
+        .issue_at(Uuid::now_v7(), request("Automation"), instant())
         .await
         .expect("issue token");
     let mut wrong = issued.secret.clone();
@@ -542,7 +567,10 @@ async fn expired_tokens_report_expiry_without_recording_a_use() {
     let issued = service
         .issue_at(
             Uuid::now_v7(),
-            NewApiToken::new("Automation").expiring_at(instant() + SignedDuration::from_mins(1)),
+            NewApiToken {
+                expires_at: instant() + SignedDuration::from_mins(1),
+                ..request("Automation")
+            },
             instant(),
         )
         .await
@@ -567,7 +595,7 @@ async fn revoked_tokens_stop_verifying() {
     let (_store, service) = service();
     let owner_id = Uuid::now_v7();
     let issued = service
-        .issue_at(owner_id, NewApiToken::new("Automation"), instant())
+        .issue_at(owner_id, request("Automation"), instant())
         .await
         .expect("issue token");
 
@@ -586,7 +614,7 @@ async fn revoked_tokens_stop_verifying() {
 async fn revoking_someone_elses_token_is_indistinguishable_from_a_missing_one() {
     let (_store, service) = service();
     let issued = service
-        .issue_at(Uuid::now_v7(), NewApiToken::new("Automation"), instant())
+        .issue_at(Uuid::now_v7(), request("Automation"), instant())
         .await
         .expect("issue token");
 
@@ -609,11 +637,11 @@ async fn listing_returns_only_the_owners_tokens_without_secrets() {
     let (_store, service) = service();
     let owner_id = Uuid::now_v7();
     service
-        .issue_at(owner_id, NewApiToken::new("Mine"), instant())
+        .issue_at(owner_id, request("Mine"), instant())
         .await
         .expect("issue owned token");
     service
-        .issue_at(Uuid::now_v7(), NewApiToken::new("Theirs"), instant())
+        .issue_at(Uuid::now_v7(), request("Theirs"), instant())
         .await
         .expect("issue other token");
 
@@ -630,34 +658,41 @@ async fn names_and_expiries_are_validated_before_anything_is_stored() {
     let owner_id = Uuid::now_v7();
 
     assert!(matches!(
-        service
-            .issue_at(owner_id, NewApiToken::new("   "), instant())
-            .await,
+        service.issue_at(owner_id, request("   "), instant()).await,
         Err(ApiTokenError::InvalidName)
     ));
     assert!(matches!(
         service
-            .issue_at(owner_id, NewApiToken::new("n".repeat(101)), instant())
+            .issue_at(owner_id, request(&"n".repeat(101)), instant())
             .await,
         Err(ApiTokenError::InvalidName)
     ));
     assert!(matches!(
-        service
-            .issue_at(owner_id, NewApiToken::new("a\0b"), instant())
-            .await,
+        service.issue_at(owner_id, request("a\0b"), instant()).await,
         Err(ApiTokenError::InvalidName)
     ));
-    assert!(matches!(
-        service
-            .issue_at(
-                owner_id,
-                NewApiToken::new("Past").expiring_at(instant()),
-                instant()
-            )
-            .await,
-        Err(ApiTokenError::InvalidExpiry)
-    ));
+    let latest = instant() + MAX_API_TOKEN_LIFETIME;
+    for expires_at in [instant(), latest + SignedDuration::from_secs(1)] {
+        let request = NewApiToken {
+            expires_at,
+            ..request("Refused")
+        };
+        assert!(matches!(
+            service.issue_at(owner_id, request, instant()).await,
+            Err(ApiTokenError::InvalidExpiry)
+        ));
+    }
     assert!(store.tokens.lock().expect("token lock").is_empty());
+
+    let longest = NewApiToken {
+        expires_at: latest,
+        ..request("Longest")
+    };
+    let issued = service
+        .issue_at(owner_id, longest, instant())
+        .await
+        .expect("a year is the longest lifetime");
+    assert_eq!(issued.token.expires_at, Some(latest));
 }
 
 #[test]
@@ -687,7 +722,7 @@ async fn a_custom_marker_is_carried_into_issued_secrets() {
         ApiTokenService::with_format(store, ApiTokenFormat::new("acme_").expect("valid marker"));
 
     let issued = service
-        .issue_at(Uuid::now_v7(), NewApiToken::new("Automation"), instant())
+        .issue_at(Uuid::now_v7(), request("Automation"), instant())
         .await
         .expect("issue token");
 
@@ -788,9 +823,11 @@ fn preparation_validates_without_writing_and_uses_the_service_format() {
     let (prepared, generated) = service
         .prepare_at(
             owner_id,
-            NewApiToken::new(format!("  {}  ", "é".repeat(MAX_API_TOKEN_NAME_LENGTH)))
-                .with_grants(["records:read"])
-                .expiring_at(expires_at),
+            NewApiToken::new(
+                format!("  {}  ", "é".repeat(MAX_API_TOKEN_NAME_LENGTH)),
+                ["records:read"],
+                expires_at,
+            ),
             instant(),
         )
         .expect("prepare token");
@@ -798,15 +835,15 @@ fn preparation_validates_without_writing_and_uses_the_service_format() {
     assert_eq!(record.owner_id, owner_id);
     assert_eq!(record.name.chars().count(), MAX_API_TOKEN_NAME_LENGTH);
     assert_eq!(record.created_at, instant());
-    assert_eq!(record.expires_at, Some(expires_at));
+    assert_eq!(record.expires_at, expires_at);
     assert_eq!(record.grants, BTreeSet::from(["records:read".to_owned()]));
     assert_eq!(record.secret_hash, hash_api_token(generated.secret()));
     assert_eq!(record.display_prefix, generated.display_prefix());
     assert!(service.format().is_well_formed(generated.secret()));
     assert!(store.tokens.lock().expect("token lock").is_empty());
     for request in [
-        NewApiToken::new("   "),
-        NewApiToken::new("é".repeat(MAX_API_TOKEN_NAME_LENGTH + 1)),
+        request("   "),
+        request(&"é".repeat(MAX_API_TOKEN_NAME_LENGTH + 1)),
     ] {
         assert!(matches!(
             service.prepare_at(owner_id, request, instant()),
@@ -816,7 +853,7 @@ fn preparation_validates_without_writing_and_uses_the_service_format() {
     assert!(matches!(
         service.prepare_at(
             owner_id,
-            NewApiToken::new("Expired").expiring_at(instant()),
+            NewApiToken::new("Expired", ["records:read"], instant()),
             instant()
         ),
         Err(ApiTokenError::InvalidExpiry)
@@ -824,13 +861,16 @@ fn preparation_validates_without_writing_and_uses_the_service_format() {
     assert!(matches!(
         service.prepare_at(
             owner_id,
-            NewApiToken::new("Bad grants").with_grants(["records read"]),
+            NewApiToken {
+                grants: BTreeSet::from(["records read".to_owned()]),
+                ..request("Bad grants")
+            },
             instant()
         ),
         Err(ApiTokenError::InvalidGrants)
     ));
     let (current, _) = service
-        .prepare(owner_id, NewApiToken::new("Current"))
+        .prepare(owner_id, current_request("Current"))
         .expect("prepare now");
     assert!(current.record().created_at <= Timestamp::now());
     assert_eq!(prepared.clone().into_record(), *record);
@@ -856,7 +896,7 @@ async fn store_failures_during_lookup_or_touch_never_fall_through() {
     for fail_on_touch in [false, true] {
         let (store, service) = service();
         let issued = service
-            .issue(Uuid::now_v7(), NewApiToken::new("Automation"))
+            .issue(Uuid::now_v7(), current_request("Automation"))
             .await
             .expect("issue token");
         let failure = if fail_on_touch {
@@ -926,7 +966,7 @@ async fn marked_credentials_never_reach_the_jwt_verifier() {
     let (_store, service) = service();
     let owner_id = Uuid::now_v7();
     let issued = service
-        .issue_at(owner_id, NewApiToken::new("Automation"), instant())
+        .issue(owner_id, current_request("Automation"))
         .await
         .expect("issue token");
     let verifier = ApiTokenVerifier::new(service, Arc::<RecordingFallback>::clone(&fallback));
@@ -951,7 +991,10 @@ async fn expired_api_tokens_surface_as_expired_verification_failures() {
     let issued = service
         .issue_at(
             Uuid::now_v7(),
-            NewApiToken::new("Automation").expiring_at(instant() - SignedDuration::from_mins(1)),
+            NewApiToken {
+                expires_at: instant() - SignedDuration::from_mins(1),
+                ..request("Automation")
+            },
             instant() - SignedDuration::from_mins(2),
         )
         .await
@@ -983,11 +1026,11 @@ async fn principal_middleware_accepts_oidc_and_api_token_verifiers() {
     let (_store, service) = service();
     let owner_id = Uuid::now_v7();
     let live = service
-        .issue_at(owner_id, NewApiToken::new("Live"), instant())
+        .issue(owner_id, current_request("Live"))
         .await
         .expect("issue live token");
     let revoked = service
-        .issue_at(owner_id, NewApiToken::new("Revoked"), instant())
+        .issue(owner_id, current_request("Revoked"))
         .await
         .expect("issue revoked token");
     service
@@ -1047,7 +1090,7 @@ async fn generation_covers_the_whole_base62_alphabet() {
     let mut seen = std::collections::HashSet::new();
     for _ in 0..200 {
         let issued = service
-            .issue_at(owner_id, NewApiToken::new("Sampling"), instant())
+            .issue_at(owner_id, request("Sampling"), instant())
             .await
             .expect("issue token");
         seen.extend(issued.secret[DEFAULT_API_TOKEN_MARKER.len()..].bytes());
@@ -1073,7 +1116,7 @@ async fn issue_and_revoke_record_one_audit_action_each() {
     let service = service.with_audit_events(audit.clone());
     let owner_id = Uuid::now_v7();
     let issued = service
-        .issue_at(owner_id, NewApiToken::new("Automation"), instant())
+        .issue_at(owner_id, request("Automation"), instant())
         .await
         .expect("issue");
     let token_id = issued.token.id;

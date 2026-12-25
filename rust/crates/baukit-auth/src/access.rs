@@ -53,3 +53,5 @@ pub use caller::Caller;
 pub use middleware::enforce_access;
 pub use permission::{Action, MAX_PERMISSION_LENGTH, Permission};
 pub use table::{Access, AccessTable, AccessTableError, Route};
+
+pub(crate) use permission::action_of;
