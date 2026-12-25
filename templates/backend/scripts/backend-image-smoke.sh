@@ -5,7 +5,8 @@
 # Docker network and publishes no port. It removes its containers and its database, also on failure
 # or interrupt, and keeps the images and the build cache. Before each build it asks the registry for
 # the images that the Dockerfile names, with retries, because BuildKit fails the whole build with the
-# first reset connection there. An image that BuildKit holds by digest needs no request.
+# first reset connection there. For an image that it holds by digest, BuildKit sends one HEAD request
+# at most, and the build goes on when the registry refuses it.
 # NAME=VALUE lines in backend/image-smoke.env reach both containers, for values the product needs to
 # start. @DATABASE_URL@ in a value becomes the URL of the fresh database, with the owner's login for the
 # migrate image and a login without rights of its own for the api image. Redis starts when a value names

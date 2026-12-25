@@ -1182,11 +1182,12 @@ After the bump, run the steps that release branches often miss before you start 
     - When every replica runs the new version, delete the rows that are left:
       `DELETE FROM platform_entitlement_cache WHERE sha256(convert_to(subject, 'UTF8')) IN (SELECT subject_digest FROM platform_erasures);`
 80. Backends and web apps: run `baukit generate dockerfile`. The Dockerfiles now pin the `docker/dockerfile` frontend by
-    digest, so BuildKit asks no registry for it once it has it. Copy the new `scripts/docker-retry.sh` together with
+    digest. Once BuildKit has it, a build goes on when the registry doesn't answer. Copy the new
+    `scripts/docker-retry.sh` together with
     `scripts/backend-image-smoke.sh`, `scripts/backend-image-smoke.test.py` and `web/scripts/image-smoke.sh`, which
     need it. They ask the registry for the images before each build and try again after a network error.
     - A Dockerfile of your own: add the digest to its `# syntax=` line and to its base images. With a tag alone,
-      BuildKit asks the registry on every build.
+      a build needs an answer from the registry every time.
 81. Products that mount the data subject server: add `0005_data_subject_cancelled_job.sql` of `baukit-data-subject`
     (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`) to your migrations, after the file of step 74. Until it has run, an export
     or erasure whose job was cancelled stays `pending` for ever. The migration also fails the operations that are stuck
