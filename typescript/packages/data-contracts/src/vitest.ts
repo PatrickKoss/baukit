@@ -20,6 +20,7 @@ import {
   describeConcurrentWriteCases,
   describeOutsideCallCases,
 } from './transaction-concurrency.vitest.js';
+import { describeRefusedRowContract } from './refused-rows.vitest.js';
 
 export * from './import-envelope.vitest.js';
 export * from './differential.vitest.js';
@@ -224,6 +225,7 @@ export function describeTransactionalStorageContract(
     describeTransactionFailureCases(makeStore);
     describeConcurrentWriteCases(makeStore);
     describeOutsideCallCases(makeStore);
+    describeRefusedRowContract(makeStore);
   });
 }
 

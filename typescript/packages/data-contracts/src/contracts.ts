@@ -1,3 +1,5 @@
+import type { RefusedRowStore, RowTransaction } from './refused-rows.js';
+
 /** A value that can be represented without loss by JSON. */
 export type JsonPrimitive = boolean | number | string | null;
 
@@ -140,6 +142,8 @@ export interface StorageTransaction<T extends StoredRecord> {
   readonly keyValues: KeyValueStore;
   readonly records: RecordStore<T>;
   readonly schemaMetadata: SchemaMetadataStore;
+  /** Pulled rows that the app refused. Not pushed, and no unsent change. */
+  readonly refusedRows: RefusedRowStore;
 }
 
 /**
@@ -147,9 +151,15 @@ export interface StorageTransaction<T extends StoredRecord> {
  * this context joins the ambient transaction; it never opens a nested one.
  * Keep repository composition on this scoped value rather than re-entering a
  * root store.
+ *
+ * `attempt` undoes the writes of its callback when that rejects, and the
+ * transaction goes on. Attempts of one transaction run one after another.
  */
 export interface ReentrantStorageTransaction<T extends StoredRecord>
-  extends StorageTransaction<T>, Transaction<ReentrantStorageTransaction<T>> {}
+  extends
+    StorageTransaction<T>,
+    Transaction<ReentrantStorageTransaction<T>>,
+    RowTransaction<ReentrantStorageTransaction<T>> {}
 
 /** Composite store contract used by adapters with an explicit lifecycle. */
 export interface TransactionalStorageStore<T extends StoredRecord>
