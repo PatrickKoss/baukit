@@ -172,7 +172,8 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | `client_grants` | the grants of connected OAuth clients stay unless `ProductErasure` calls `erase_owner_client_grants`, and the first request of a client that ends after the erasure writes a row again |
 | `baukit_idempotency_receipts` | the answer of a write that ends after the erasure stays until its retention ends |
 
-With the key, the late insert fails because the owner is gone. For API tokens you can also call
+A generated backend has the key for `api_tokens` and `client_grants`, on `user_identities (user_id)`. With
+the key, the late insert fails because the owner is gone. For API tokens you can also call
 `insert_api_token` on the connection of a `begin_fenced_write` transaction. Claim an idempotency key the
 same way. Its receipts have a text owner, so a key to a table with another type needs a generated column. The
 [baukit-http README](../../rust/crates/baukit-http/README.md#keep-receipts-in-postgresql) has the SQL.
