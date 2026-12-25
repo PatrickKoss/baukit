@@ -123,6 +123,12 @@ without an `await` it returns `undefined`. Babel rewrites such functions, but Te
 is built with `--minify false`. The check does not cover the release variant, where the Gradle plugin of React Native
 writes the bundle, passes the same flag and leaves only bytecode.
 
+`make apk-bundle-gate`, the gate step `apk-bundle`, checks that the release APK holds the packages of its own build. It
+builds the APK of a generated app twice, changes a file in `node_modules` before each build and looks for the change in
+`assets/index.android.bundle`. The step belongs to the release tier, because the first build compiles the native code.
+A change to `build-android.sh` or `build-dependencies.sh` of the mobile template also selects it. Hosted CI has no job
+for it.
+
 iOS requires macOS, Xcode 27.2, CocoaPods as selected by Expo, and available
 Simulator runtime capacity. The QA and conformance scripts also need bash 5,
 because macOS ships 3.2; `make qa-ios-setup` names each missing tool. The
