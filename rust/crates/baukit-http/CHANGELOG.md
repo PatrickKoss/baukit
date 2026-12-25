@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Breaking
 
 - A `match` on `IdempotencyError` without a wildcard needs an arm for the new variant `Expired`.

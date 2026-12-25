@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 - Breaking: `ConfigLoader::allow_outside_local` for `database.url`, `database.listen_url` or
   `rate_limit.redis_url` no longer lifts "must be set outside local". It allows only an address on this host.
   A process that relied on the default localhost address must set the URL.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.52.0] - 2026-12-25
+
 ### Changed
 
 - `clearSession({ reason: 'profile_erased', erased })` requires `erased`, and `deleteProfile` requires `profileId`. An end of the session without a name could leave the data of a deleted profile on the device. Copy `mobile/src/delete-profile.ts` and its test, and merge `AuthTokenClient` in `mobile/src/authenticated-api.ts`.

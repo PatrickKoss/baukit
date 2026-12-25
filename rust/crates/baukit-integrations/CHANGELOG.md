@@ -4,6 +4,8 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Added
 
 - Feature `token-renewal` with `TokenRenewals`, which renews the tokens of a connected provider. One renewal per connection runs at a time over all instances, in a task that a dropped job does not end. Only the database write is repeated, and it replaces only the tokens that the renewal read, so a disconnect stays. The product implements `TokenProvider`. `PostgresRenewalStore` needs the new migration `0002_baukit_integrations_token_renewals.sql`.

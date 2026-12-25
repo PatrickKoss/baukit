@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Breaking
 
 - An idempotency key belongs to its subject. A key that another account already used behaves like an unused one. Before, it answered with a conflict, and the request waited for the other account's erasure. `ErasureError::Conflict` is gone.

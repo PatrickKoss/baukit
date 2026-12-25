@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Changed
 
 - `last_error` of a data subject job is a code, such as `execution_unavailable` in place of `data subject execution unavailable`, and the job runner logs it.

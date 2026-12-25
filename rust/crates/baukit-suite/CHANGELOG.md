@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Breaking
 
 - Breaking: suite protocol, `POST /suite/authorizations`. The web client of this release sends `automatic: true` for an approval that the user did not click. A server of an earlier release refuses a request with that field, so update the server before the web app. Requests of older clients work as before.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 {% if context.backend %}- `docs/canary-manual-promotion.md` names a command that keeps a HelmRelease suspended. Flux undoes `flux suspend` when it applies the commit again. Copy the page.
 {% endif %}{% if context.mobile and context.pwa and not context.web %}- The web build of the mobile app keeps its data in IndexedDB and localStorage. Before, {% if context.auth_enabled %}it could not open the local data of a signed-in person, because Expo SecureStore does nothing in a browser and Expo SQLite refuses long file names there. The page said "Could not open your local data."{% else %}it used Expo SQLite, which needs two extra hosting headers.{% endif %} Copy the `*.web.ts` files in `mobile/src/` with their tests{% if context.auth_enabled %}, `device-storage.ts` and `partition-storage.ts`{% endif %}, and follow step 83 of the upgrade guide. Preferences that a browser saved before start fresh.
 {% endif %}{% if context.mobile and context.auth_enabled %}- Deleting a profile also deletes its saved language, colors and analytics choice from the device, on phones too. Before, the app looked for them under the account of the sign-in provider instead of the profile, so they stayed. They now go with the local data of the profile, also when the profile was deleted on another device or the app finishes a deletion after a restart. Merge `erasePartition` in `mobile/src/local-data.ts` and `deleteProfile` in `mobile/src/delete-profile.ts`. A record that an earlier deletion left stays until the app is removed.

@@ -4,6 +4,8 @@ All notable changes to `baukit-trace` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Added
 
 - `database::create_events_table` creates `baukit_trace_events` in the step that runs the migrations, for processes whose login may not create tables.

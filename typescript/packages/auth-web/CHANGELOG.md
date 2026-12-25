@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Fixed
 
 - `BrowserSessionClient.clearSession({ reason: 'profile_erased', erased })` asks the backend in the background to delete the session cookie, so an erased account leaves no cookie in the browser. A failure is not reported, and the cookie of a new sign-in stays.
@@ -35,6 +37,17 @@
 - `login({ entry: 'register' })` first asks the provider with `prompt=none` whether the browser is signed in there. If it is, `handleCallback()` rejects with the reason `already_signed_in` and signs nobody in. Before, the link of the confirmation mail ended at an error page of Keycloak. No other sign-in asks. The app shows for a moment between the question and the form.
 - `OidcClientEnvironment.navigate` gets `{ replace: true }` as its second argument for the registration form after the question. An environment of your own that ignores it leaves one more entry in the history.
 - The client waits 10 seconds at most for the discovery document of the provider and then rejects with `discovery_failed`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.52.0
+  - @baukit/async@0.52.0
+  - @baukit/type-guards@0.52.0
 
 ## 0.51.4
 

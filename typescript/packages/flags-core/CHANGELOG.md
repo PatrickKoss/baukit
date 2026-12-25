@@ -2,9 +2,20 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Fixed
 
 - The OFREP provider no longer needs `AbortSignal.timeout`. Where it was missing, every flag kept its default without a message. The time limit now also covers a body that stalls.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.52.0
 
 ## 0.51.4
 

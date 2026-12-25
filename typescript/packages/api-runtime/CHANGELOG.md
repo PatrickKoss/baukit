@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.52.0
+
 ### Changed
 
 - `onProfileErased` and `onUnauthorizedExhausted` need `sessionSubject`. Without it a late 401 of one account ran them after another account signed in, so the hook could end that session and remove its local data. The combination no longer compiles, and `createApiRuntime`, `createApiFetch` and `createApiClient` throw for a caller without types. `ApiRuntimeOptions` is now a union type, so an interface cannot extend it. Write `ApiRuntimeOptions & { ... }`.
@@ -31,6 +33,16 @@
 - `poll`, `erase` and the wait between two status reads of the profile erasure client work with a signal on a phone. Before, `poll(id, { signal })` threw a `TypeError` before it sent a request, because React Native has no `signal.throwIfAborted`. An abort now rejects with a `NetworkError` with `aborted: true` on a phone and on the web. Code that checked for the name `AbortError` checks `aborted` instead.
 - An erasure that is aborted before its request is sent, also while the token loads, rejects with that `NetworkError`. Before, it could reject with `AmbiguousProfileErasureError` although the server never saw it.
 - An idempotency key store without `keyFactory` on a runtime without `crypto.randomUUID`, such as React Native, throws an error that names `keyFactory`. Before, it threw a `TypeError`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.52.0
+  - @baukit/type-guards@0.52.0
 
 ## 0.51.4
 

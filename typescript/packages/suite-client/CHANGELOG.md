@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.52.0
+
 ### Breaking
 
 - An approval that the user did not click carries `automatic: true`. A server of an earlier release refuses it,
@@ -46,6 +48,18 @@
 - `useSuiteAuthorize` sends no approval after its page closed or another account signed in, also when the
   preview was still loading. A sign-in in another tab counts too. The name of the account and the peer leave
   the screen with the account.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.52.0
+  - @baukit/integrations-client@0.52.0
+  - @baukit/localization-core@0.52.0
+  - @baukit/type-guards@0.52.0
 
 ## 0.51.4
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Added
 
 - `foreignKeys: false` in the options of `ExpoSqliteConnection` switches foreign keys off on the handle. Use it when synced tables reference each other: a pull can bring a child before its parent, and with foreign keys on that page fails on every retry. `ON DELETE` actions then no longer fire. The default stays on.
@@ -17,6 +19,15 @@
 - Statements of one transaction run one at a time. `ExpoSqliteDatabase` and the connection it passes to the callback need `isInTransactionAsync`, which expo-sqlite has.
 - A statement that starts after the callback has settled fails with `storage_closed`.
 - A statement that fails after the callback resolved, or a nested transaction that is still open then, rolls the transaction back.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/data-contracts@0.52.0
 
 ## 0.51.4
 

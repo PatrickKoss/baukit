@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Fixed
 
 - A call on a transaction context that comes from outside the callback, such as an event handler or a timer, no longer runs in a transaction of its own, where its write survived a rollback. When the browser does not accept the call, it rejects with `storage_closed` and stores nothing.
@@ -11,6 +13,15 @@
 
 - The context refuses calls as soon as the callback has settled.
 - Test with Playwright 1.66.1.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/data-contracts@0.52.0
 
 ## 0.51.4
 

@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Changed
 
 - A failed job writes a log line. The runner writes one WARN `job failed` when a job fails for good, and one INFO `job attempt failed, the job runs again` for each retry, with `job_kind`, `job_id`, `job_attempt`, `job_max_attempts` and `error_code`, for a retry also `retry_in_ms`. A claim writes the same WARN with `lease_expired` for each job whose last lease expired, and `cancel` and `request_cancellation` for a job that a trigger fails in place of cancelling it. Success, cancellation, free deferrals and releases at shutdown write nothing. Before, the error was only in `last_error`.

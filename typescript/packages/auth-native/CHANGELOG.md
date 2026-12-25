@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Fixed
 
 - `subscribeSessionExpired()` tells the end of a session before the next session is published. Before, `NativeOidcClient` for `profile_erased` and `ClerkNativeClient` for every reason waited for the storage first, and a sign-in in that time came before the old end. The listener now runs before the saved session is deleted, also when the deletion fails.
@@ -27,6 +29,17 @@
 - The `Provider` of `createClerkExpoClient` renders the app beside `ClerkProvider`, not below it. Hooks of `@clerk/expo` have no context in the app.
 - Tests that mock `@clerk/expo` need `getClerkInstance`, and `status`, `on` and `off` on the value of `useClerk`.
 - The package uses `@baukit/api-runtime` at run time, no longer for its types only.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.52.0
+  - @baukit/async@0.52.0
+  - @baukit/type-guards@0.52.0
 
 ## 0.51.4
 

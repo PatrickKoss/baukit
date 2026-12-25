@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.52.0
+
 - New: `useOpenLink` in `@baukit/navigation/expo-router`, for a link that the app opens itself, for example after a sign-in. In a section whose layout names its `initialRouteName`, Back then shows the start page of the section, as after a cold start with the link. `router.replace` opens the page alone, so Back on Android closes the app. The address of the page stays the one of the link. In a browser the hook is `router.replace`.
 - New: `pageOfOneRecord` in `@baukit/navigation/expo-router`, the `screenLayout` of a `Stack` or of `Tabs` with pages such as `items/[id]`. The page starts anew when its path names another record, for example after a link. Expo Router alone keeps the page open there, so a form could save the draft of one record into the next. The page keeps its state when only the query changes.
 - The compact bar shows every entry at any text size. On Android and iOS it no longer scrolls sideways, which hid the last entry at large text sizes. Its labels follow the text size of the system as far as all of them fit, and are never smaller than at the normal size. If even that does not fit, the longest labels end in an ellipsis. The height of the bar and `useNavigationBarHeight` stay the same. An entry with a long label is wider than the others, and the padding beside a label is 2 instead of 8.
@@ -16,6 +18,16 @@
 - On Android with an enlarged font size, the labels of the rail, the menus and the section picker use the line height of their font instead of `lineHeight`. Android 14 and newer enlarge the letters more than a small `lineHeight`, which cut the lower part of g, j and p. At the normal font size, on iOS and on the web nothing changes.
 - In a web build with `react-native-web`, the navigation of `@baukit/navigation/native` tells a screen reader which sections, menus and section pickers are open, with `aria-expanded`. A button for the open section, or for a profile menu with the open page, has `aria-current="true"`. Before, `react-native-web` dropped both states. Links and menu entries keep `aria-current="page"`, and Android and iOS announce the same as before.
 - Test with Playwright 1.66.1.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/a11y-core@0.52.0
+  - @baukit/ui-tokens@0.52.0
 
 ## 0.51.4
 

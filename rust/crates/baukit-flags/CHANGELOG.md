@@ -4,6 +4,8 @@ All notable changes to `baukit-flags` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Changed
 
 - `FlagdOfrep` names its configured host in telemetry.

@@ -4,6 +4,8 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Changed
 
 - `last_error` of the maintenance job is a code, such as `purge_incomplete` or `next_slot_not_enqueued`, and the job runner logs it.

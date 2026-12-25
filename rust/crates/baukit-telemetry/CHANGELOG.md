@@ -4,6 +4,8 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-25
+
 ### Breaking
 
 - `TelemetryError` has the variant `InvalidHistogramBuckets { metric, problem }`. A `match` without a wildcard needs an arm for it.

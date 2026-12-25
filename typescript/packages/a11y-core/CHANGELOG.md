@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Added
 
 - `@baukit/a11y-core/native` has `KeyboardAwareView`, `keyboardAwareScrollProps` and `useKeyboardOpen`. They keep text fields and buttons of native pages, modals and dialogs above the open keyboard and scroll to the focused field.
@@ -22,6 +24,10 @@
 - The first `announce()` of a page on the web reaches the screen reader. Before, the region and its text
   arrived together, and Chromium on Windows reports no change for a new polite region. The first message now
   follows its region after 0.4 seconds. A test that reads the region after the first message has to wait for it.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
 
 ## 0.51.4
 

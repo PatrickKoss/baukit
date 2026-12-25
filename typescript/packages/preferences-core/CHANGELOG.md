@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0
+
 ### Breaking
 
 - `PreferenceController` has the new method `refresh()`. A fake or an implementation of your own needs it.
@@ -16,6 +18,10 @@
 - A late answer no longer overwrites a newer value. A failed write takes back only its own change. Before, it brought back all values from before the write, so another change disappeared from the screen.
 - A failed `hydrate()` keeps values that are newer than its read and sets only the others to their defaults.
 - The persisted side effect of a preference runs only for the last write to it.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.52.0 train.
 
 ## 0.51.4
 
