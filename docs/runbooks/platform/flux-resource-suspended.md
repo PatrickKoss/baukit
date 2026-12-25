@@ -28,6 +28,10 @@ kubectl -n <namespace> get events --field-selector involvedObject.name=<name>
 gotk_resource_info{suspended="true"}
 ```
 
+An object that a Kustomization applies stays suspended only when a field manager other than `flux` and
+`kubectl` wrote the field, or when Git has it. Find the field manager with
+`kubectl -n <namespace> get <kind> <name> -o yaml --show-managed-fields`.
+
 Ask in the platform channel who suspended it and why. Flux does not record the actor; the Kubernetes
 audit log shows the `patch` on the object.
 

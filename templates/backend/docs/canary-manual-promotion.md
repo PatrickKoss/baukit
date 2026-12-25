@@ -32,7 +32,15 @@ flux -n <namespace> get helmreleases
 
 Confirm the failing check is the false signal you expect, and that the new image is the one you
 mean to ship. If the HelmRelease has `spec.driftDetection.mode: enabled`, Flux reverts a hand
-patch of the Canary; suspend that HelmRelease for the promotion and resume it afterwards.
+patch of the Canary. Suspend that HelmRelease for the promotion and resume it afterwards:
+
+```bash
+kubectl -n <namespace> patch helmrelease <release> --field-manager=manual-promotion --type merge -p '{"spec":{"suspend":true}}'
+flux -n <namespace> resume helmrelease <release>
+```
+
+Don't use `flux suspend`. The platform's kustomize-controller removes what the `flux` command or a
+plain `kubectl` wrote when it applies the commit again.
 
 ## Fix
 
