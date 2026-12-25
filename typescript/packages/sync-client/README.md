@@ -309,6 +309,22 @@ const status = new SyncStatusStore<ProductAttention>();
 status.setAttention(items, pendingCount);
 ```
 
+### Rows that need a newer app
+
+A pull can bring rows that the app refuses, see
+[refused rows](../data-contracts/README.md#refused-rows). They are neither a failure nor unsent work.
+Call `setRefusedRows` after each pull. It changes only `refusedRows` in the snapshot, with a count for
+each type:
+
+```ts
+status.setRefusedRows(await countRefusedRows(store.refusedRows));
+```
+
+While `refusedRows.count` is above zero, show the texts from `@baukit/sync-client/messages`: "Some entries
+need an update", in German "Einige Einträge brauchen ein Update", and a hint to update the app. Merge
+`syncMessages` into the catalog of `@baukit/localization-core`, or take `enSync`, `deSync` and `esSync`. Only
+this entry needs `@baukit/localization-core`.
+
 ### Cold start
 
 Persist both attempt and success timestamps, then hydrate with an object:
@@ -319,6 +335,7 @@ status.hydrate({
   lastSuccessAt: persisted.lastSuccessAt,
   attention: persisted.attention,
   pendingCount: persisted.pendingCount,
+  refusedRows: await countRefusedRows(store.refusedRows),
 });
 ```
 
@@ -419,6 +436,18 @@ A strictly newer remote row under a pending edit needs care, because the cursor 
 let the server answer the repeated push with a rejection and that row. Otherwise a lost push answer leaves
 the client without the newer row for good.
 
+### Refused rows
+
+`refusedRows` is required. `list` returns the rows that the client keeps aside. `refuse` makes the app of
+that client refuse one version of a row, for example with a `RowRefusedError` in `applyRow`. `updateApp`
+ends that and changes the app version. `unknownType` is an entity type that the app reads only after
+`updateApp`. Set `uniqueValueType` when a synced table has a unique column.
+
+The cases send a refused row, an unknown type, a child before its parent, a parent on a later page than its
+children and, with `uniqueValueType`, two rows that swap their values. They also check that a kept row
+never replaces a newer edit, that a storage failure rolls back the page, and that a full resync clears the
+kept rows.
+
 ### Traces for the ClientSync model
 
 `traceSyncConformance(adapter, openSink)` returns an adapter that writes one trace per case. It calls
@@ -453,7 +482,7 @@ horizon field stable. For the HTTP 409 envelope, the source value is
 
 `isResetSafe` is the production policy hook. It must not wait for a recorded refusal: the reset keeps
 rejection records, and a user who never opens the conflict would never get another pull. `setResetSafe` lets the isolated test client enter a
-safe or unsafe state. `reset` clears server-backed rows and writes `zeroCursor` in one transaction,
+safe or unsafe state. `reset` clears server-backed rows and refused rows and writes `zeroCursor` in one transaction,
 while keeping pending mutations, rejection records, and their repairable rows. It must honor
 `failAfterRows` inside that transaction so the rollback case can inspect the unchanged database.
 `readResetCount` lets the suite prove that an immediate second stale response does not start a

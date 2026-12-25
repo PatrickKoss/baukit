@@ -43,9 +43,9 @@ export interface ExpoSqliteConnectionOptions {
   /** Close the supplied database when this connection closes. Defaults to false. */
   readonly closeDatabase?: boolean;
   /**
-   * Whether SQLite enforces foreign keys on the handle. Defaults to true. Pass `false` when synced
-   * tables reference each other: a pull can bring a child before its parent, which the enforcement
-   * refuses. `ON DELETE` actions then do nothing.
+   * Whether SQLite enforces foreign keys on the handle. Defaults to true. A pull can bring a
+   * child before its parent. The enforcement refuses it, and `applyPulledRows` keeps it aside until
+   * the parent is there. Pass `false` to store it at once. `ON DELETE` actions then do nothing.
    */
   readonly foreignKeys?: boolean;
 }
