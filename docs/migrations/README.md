@@ -324,6 +324,18 @@ crates and packages your product uses.
 37. Products with traces: `baukit models trace` and `baukit models verify` check a folder `models/<Name>/traces` that has
     no trace spec of its own against the spec that baukit ships. They skipped such a folder before, so they can fail
     now. When baukit ships no spec with that name either, add the `<Name>Trace.tla` or remove the folder.
+38. Mobile apps with a backend and sign-in: add the page for connected assistants and API tokens at
+    `/settings/permissions`.
+    - Copy `mobile/app/settings/permissions.tsx`, `mobile/src/permissions/` and `mobile/src/test/permissions-api.ts`.
+      Merge the changes in `mobile/app/_layout.tsx`, `mobile/src/routes.ts`, `mobile/src/action-button.tsx`,
+      `mobile/src/localization/i18n.ts`, `mobile/src/settings/` and `mobile/.maestro/`.
+    - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It is a native module, so build and release a new app. An
+      over-the-air update does not bring it.
+    - Give each permission in `backend/permissions.json` a text in `mobile/src/permissions/permission-labels.ts`, in each
+      language. A test compares the two files.
+    - Add the route `settings/permissions` to each of your tests that renders the root layout.
+    - Without a web app, the backend's `manageUrl` needs an https address on your domain that opens the app. The section
+      "Permissions page" in `mobile/README.md` says how.
 
 ## Upgrading 0.51.4 to 0.52.0
 
