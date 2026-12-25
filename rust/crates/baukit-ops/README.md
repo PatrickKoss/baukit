@@ -203,6 +203,21 @@ migration under one of two logins that take turns then leaves tables that the ot
 A superuser stays itself. Give the migration a direct URL, because a pooler in transaction mode
 spreads one session over several server connections.
 
+Call `baukit_ops::repair_invalid_indexes(&pool)` after `Migrator::run`, also when the run failed. A
+`CREATE INDEX CONCURRENTLY IF NOT EXISTS` that was interrupted leaves an invalid index, which the next
+run skips and records as applied. The function works on the current schema:
+
+- It rebuilds invalid indexes with `REINDEX INDEX CONCURRENTLY`.
+- It drops the `_ccnew` and `_ccold` indexes that an interrupted `REINDEX` left.
+- It leaves an index alone while another session builds it, and lists it in `IndexRepair::building`.
+- It fails with `IndexRepairError::StillInvalid`, which names each index that it could not repair, for
+  example a unique index over duplicate rows or an index of a role that the login may not act as.
+
+Migrate programs that run at the same time repair one after the other. The configured `lock_timeout`
+applies to the repair too, so a transaction that stays open longer makes it fail, and the next run
+tries again. An invalid index of a partitioned table is not touched, because it becomes valid only
+once every partition has its index attached.
+
 Both use `baukit_resilience::startup::retry_within`, the shared loop, and log each retry with
 `tracing`. `StartupError` and `RetryAttempt` are re-exported here.
 
