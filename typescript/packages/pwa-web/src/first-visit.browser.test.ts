@@ -17,8 +17,8 @@ const SHELL = `<!doctype html><title>loading</title>
 
 const APP = `
   const read = async (address) => (await fetch(address)).text();
-  await Promise.all([
-    read('/runtime-config.json'),
+  await read('/runtime-config.json');
+  await Promise.allSettled([
     read('/api/v1/notes'),
     read('/private.json'),
     read('/assets/chart.js?token=${TOKEN}'),
