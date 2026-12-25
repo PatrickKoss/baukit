@@ -9,7 +9,9 @@
 (* One device and one row. Other writers change the row at the server. The
    device shows its own edit at once, keeps it in the outbox until an answer
    settles it, and pulls pages in between. Answers can be late, lost or
-   repeated. See README.md for the mapping to the conformance kit. *)
+   repeated. The app can refuse a pulled row, for example because the row's
+   parent is missing, and then keeps it aside. See README.md for the mapping
+   to the conformance kit. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -20,7 +22,9 @@ CONSTANTS
 
 ASSUME Design \in {"fixed", "settle_by_row", "unguarded_page",
                    "unguarded_refusal", "skip_pending", "refusal_without_row",
-                   "newer_revision_only", "refusal_blocks_reset"}
+                   "newer_revision_only", "refusal_blocks_reset",
+                   "refused_row_stops_page", "cursor_before_refused_row",
+                   "refused_row_overwrites", "reset_leaves_refused_row"}
 
 VARIABLES
     server,     \* the row at the server
@@ -35,13 +39,15 @@ VARIABLES
     answers,    \* push answers in flight: [ids, rejected, row, rev]
     page,       \* the pulled page in flight: [rev, row]
     cursor,     \* revision the device pulled up to
+    kept,       \* the server's row that the app refused: [rev, row]
     floor       \* newest time of an edit that an answer accepted
 
 vars == <<server, rev, horizon, applied, local, outbox, made, replaced,
-          refused, answers, page, cursor, floor>>
+          refused, answers, page, cursor, kept, floor>>
 
 NoRow == [time |-> 0, value |-> "none"]
 NoPage == [rev |-> 0, row |-> NoRow]
+NothingKept == NoPage
 
 Init ==
     /\ server = NoRow
@@ -56,6 +62,7 @@ Init ==
     /\ answers = {}
     /\ page = NoPage
     /\ cursor = 0
+    /\ kept = NothingKept
     /\ floor = 0
 
 Ids(edits) == {e.id : e \in edits}
@@ -85,7 +92,8 @@ Edit(id, time, value, coalesce, shown) ==
     /\ local' = IF shown THEN RowOf(new) ELSE local
     /\ outbox' = IF coalesce THEN {new} ELSE outbox \cup {new}
     /\ replaced' = IF coalesce THEN replaced \cup Ids(outbox) ELSE replaced
-    /\ UNCHANGED <<server, rev, horizon, applied, refused, answers, page, cursor, floor>>
+    /\ UNCHANGED <<server, rev, horizon, applied, refused, answers, page, cursor,
+                   kept, floor>>
 
 \* Another writer. Rows do not come back after their tombstone was purged.
 ServerWrite(time, value) ==
@@ -94,7 +102,7 @@ ServerWrite(time, value) ==
     /\ server' = [time |-> time, value |-> value]
     /\ rev' = rev + 1
     /\ UNCHANGED <<horizon, applied, local, outbox, made, replaced, refused,
-                   answers, page, cursor, floor>>
+                   answers, page, cursor, kept, floor>>
 
 \* The server takes an edit with a newer time, refuses the others with its own
 \* row, and accepts an edit it already applied. rowOnReplay: it may also answer
@@ -112,28 +120,39 @@ Submit(edits, rowOnReplay) ==
     /\ answers' = answers \cup
            {[ids |-> Ids(edits), rejected |-> Ids((fresh \ won) \cup behind), row |-> server,
              rev |-> rev]}
-    /\ UNCHANGED <<horizon, local, outbox, made, replaced, refused, page, cursor, floor>>
+    /\ UNCHANGED <<horizon, local, outbox, made, replaced, refused, page, cursor,
+                   kept, floor>>
+
+\* The device takes the newer one of a row that arrives and the row it kept.
+Candidate(arrived) ==
+    IF arrived.row.time > 0 /\ arrived.rev >= kept.rev THEN arrived ELSE kept
 
 \* The row the device shows after the refusals of an answer.
-AfterRefusal(answer, pending, skip) ==
-    CASE Design = "unguarded_refusal" -> answer.row
+AfterRefusal(answer, row, pending, skip) ==
+    CASE Design = "unguarded_refusal" -> row
       [] Design = "refusal_without_row" -> local
       [] Design = "newer_revision_only" /\ answer.rev <= cursor -> local
-      [] OTHER -> Merge(local, answer.row, pending, skip)
+      [] OTHER -> Merge(local, row, pending, skip)
 
 \* One transaction settles exactly the submitted edits, records refusals and
 \* merges the server's row, also when the device already pulled its revision.
-Settle(answer, skip) ==
+\* refuse: the app refuses that row, so the device keeps it.
+Settle(answer, skip, refuse) ==
     LET settled == IF Design = "settle_by_row" THEN outbox
                    ELSE {e \in outbox : e.id \in answer.ids}
         accepted == {e \in settled : e.id \in answer.ids \ answer.rejected}
+        candidate == Candidate([rev |-> answer.rev, row |-> answer.row])
     IN
     /\ answer \in answers
+    /\ refuse => answer.rejected # {}
     /\ answers' = answers \ {answer}
     /\ outbox' = outbox \ settled
     /\ refused' = refused \cup answer.rejected
-    /\ local' = IF answer.rejected = {} THEN local
-                ELSE AfterRefusal(answer, outbox' # {}, skip)
+    /\ local' = IF answer.rejected = {} \/ refuse THEN local
+                ELSE AfterRefusal(answer, candidate.row, outbox' # {}, skip)
+    /\ kept' = CASE refuse -> candidate
+                 [] ~refuse /\ answer.rejected # {} -> NothingKept
+                 [] OTHER -> kept
     /\ floor' = IF accepted = {} THEN floor ELSE Max(floor, Newest(accepted).time)
     /\ UNCHANGED <<server, rev, horizon, applied, made, replaced, page, cursor>>
 
@@ -147,15 +166,25 @@ Fetch(complete) ==
                THEN [rev |-> rev, row |-> IF cursor < rev THEN server ELSE NoRow]
                ELSE [rev |-> cursor, row |-> NoRow]
     /\ UNCHANGED <<server, rev, horizon, applied, local, outbox, made, replaced,
-                   refused, answers, cursor, floor>>
+                   refused, answers, cursor, kept, floor>>
 
-\* One transaction merges the page and stores its cursor. The same page can come
-\* again, also after an edit and its accepted push.
-ApplyPage(skip) ==
+\* One transaction merges the page, keeps the row that the app refuses and stores
+\* the cursor. The app tries a kept row again with every page: refuse says whether
+\* it still refuses. The same page can come again, also after an edit and its
+\* accepted push.
+ApplyPage(skip, refuse) ==
+    LET candidate == Candidate(page)
+        overwrites == \/ Design = "unguarded_page" /\ outbox = {}
+                      \/ Design = "refused_row_overwrites" /\ kept # NothingKept
+    IN
     /\ page # NoPage
-    /\ local' = IF Design = "unguarded_page" /\ outbox = {} /\ page.row.time > 0
-                THEN page.row
-                ELSE Merge(local, page.row, outbox # {}, skip)
+    /\ refuse => Design # "refused_row_stops_page"
+    /\ local' = CASE refuse -> local
+                  [] ~refuse /\ overwrites /\ candidate.row.time > 0 -> candidate.row
+                  [] OTHER -> Merge(local, candidate.row, outbox # {}, skip)
+    /\ kept' = CASE refuse /\ Design = "cursor_before_refused_row" -> kept
+                 [] refuse /\ Design # "cursor_before_refused_row" -> candidate
+                 [] OTHER -> NothingKept
     /\ cursor' = page.rev
     /\ page' \in {page, NoPage}
     /\ UNCHANGED <<server, rev, horizon, applied, outbox, made, replaced,
@@ -165,18 +194,20 @@ ApplyPage(skip) ==
 Rollback ==
     /\ page' \in {page, NoPage}
     /\ UNCHANGED <<server, rev, horizon, applied, local, outbox, made, replaced,
-                   refused, answers, cursor, floor>>
+                   refused, answers, cursor, kept, floor>>
 
 \* The answer of the product's safety hook, isResetSafe. A product may put a reset
 \* off, for example while the user types. That is a Reset that has not happened yet.
 ResetSafe == Design = "refusal_blocks_reset" => refused = {}
 
 \* The device starts a full resync. A row with a pending or refused edit stays.
+\* The rows that the app refused go, because the server sends every row again.
 Reset ==
-    LET kept == outbox # {} \/ refused # {} IN
+    LET stays == outbox # {} \/ refused # {} IN
     /\ ResetSafe
-    /\ local' = IF kept THEN local ELSE NoRow
-    /\ floor' = IF kept THEN floor ELSE 0
+    /\ local' = IF stays THEN local ELSE NoRow
+    /\ floor' = IF stays THEN floor ELSE 0
+    /\ kept' = IF Design = "reset_leaves_refused_row" THEN kept ELSE NothingKept
     /\ cursor' = 0
     /\ page' = NoPage
     /\ UNCHANGED <<server, rev, horizon, applied, outbox, made, replaced, refused, answers>>
@@ -188,7 +219,7 @@ PurgeTombstone ==
     /\ rev' = rev + 1
     /\ horizon' = rev + 1
     /\ UNCHANGED <<applied, local, outbox, made, replaced, refused, answers,
-                   page, cursor, floor>>
+                   page, cursor, kept, floor>>
 
 Next ==
     \* A clock runs ahead of its own edits, but not of the rows of others.
@@ -202,14 +233,17 @@ Next ==
        /\ \E rowOnReplay \in BOOLEAN :
               /\ Design # "skip_pending" \/ ~rowOnReplay
               /\ Submit(outbox, rowOnReplay)
-    \/ \E answer \in answers, skip \in PendingSkips : Settle(answer, skip)
+    \/ \E answer \in answers, skip \in PendingSkips, refuse \in BOOLEAN :
+           Settle(answer, skip, refuse)
     \/ \E complete \in BOOLEAN : Fetch(complete)
-    \/ \E skip \in PendingSkips : ApplyPage(skip)
+    \/ \E skip \in PendingSkips, refuse \in BOOLEAN : ApplyPage(skip, refuse)
     \/ Rollback
     \/ Reset
     \* The device does not wait longer than the tombstone retention with an
-    \* unsent edit or an open request.
-    \/ outbox = {} /\ answers = {} /\ page = NoPage /\ PurgeTombstone
+    \* unsent edit or an open request, or before its first pull with a kept row.
+    \/ /\ outbox = {} /\ answers = {} /\ page = NoPage
+       /\ cursor > 0 \/ kept = NothingKept
+       /\ PurgeTombstone
 
 Spec == Init /\ [][Next]_vars
 
@@ -225,8 +259,18 @@ PendingShown == \A e \in outbox : local.time >= e.time
 \* An edit that the server accepted does not disappear from the screen.
 AcceptedStays == local.time >= floor
 
-\* With nothing to send and nothing to pull, the device shows the server's row.
-Converged == (outbox = {} /\ cursor = rev /\ server # NoRow) => local = server
+\* With nothing to send and nothing to pull, the device shows the server's row,
+\* or it kept that row because the app refused it.
+Converged ==
+    (outbox = {} /\ cursor = rev /\ server # NoRow) => local = server \/ kept.row = server
+
+\* A row that the app refuses does not keep the device from pulling on.
+PullMovesOn ==
+    page # NoPage =>
+        \A refuse \in BOOLEAN : \E skip \in PendingSkips : ENABLED ApplyPage(skip, refuse)
+
+\* A row that the server deleted does not come back out of the table of kept rows.
+NoGhost == (horizon > 0 /\ cursor >= horizon /\ kept # NothingKept) => kept.rev > horizon
 
 \* The server refuses every pull from here, so only a reset helps the device.
 \* With nothing to send, nothing else will ever change what the hook answers.
