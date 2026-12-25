@@ -187,6 +187,7 @@ async fn oidc_sessions_come_from_the_products_own_clients() -> Result<(), Box<dy
         issuer: server.issuer().to_owned(),
         audience: "api".to_owned(),
         first_party_clients: vec!["product-mobile".to_owned()],
+        authorized_parties: Vec::new(),
         ..Default::default()
     };
     config.browser_session.enabled = true;
