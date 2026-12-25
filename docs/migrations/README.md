@@ -35,7 +35,8 @@ crates and packages your product uses.
    create new ones. An old token without an expiry still signs in, and a permission in the old form matches no rule.
 6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
    client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
-   counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list.
+   counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list. A generated backend sets the list
+   in its configuration, see step 23.
 7. Web and mobile apps: show every page in the chosen language. Mobile apps with sign-in also keep notices out of the
    status bar.
    - Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx`, `notice-inset.test.tsx` and `auth-feedback.ts` from the
@@ -104,7 +105,7 @@ crates and packages your product uses.
       good. Before, every tool that writes had this hint, and assistants use it to ask the person first.
     - Export `backend/mcp-tools.json` again and review the changed hints.
 12. Products with an `AccessTable`: add a test with `baukit_test::assert_access_table(&router, &table, &document)`. Pass
-    the router without its rate limiter, and use a test database.
+    the router without its rate limiter, and use a test database. A generated backend has this test, see step 23.
 13. Products that let OAuth clients connect, such as AI assistants, can store what each client may do, so that a user
     sees, changes and revokes it. The section [connected OAuth
     clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the code.
@@ -201,6 +202,22 @@ crates and packages your product uses.
     - An account erasure locks the owner row with `FOR UPDATE` first, then deletes your own rows, then the grants and API
       tokens, and writes audit entries last. In another order an erasure and a write can end in a deadlock.
     - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
+23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
+    OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
+    - Copy `access.rs` from a fresh render into your API crate and write one line per route: `Granted(&[..])` with a
+      permission, `SessionOnly` for the account, consents, the export and everything else that only the person may do,
+      or `Public`. Use `Public` also for a route that checks its caller itself, such as a webhook with a signature.
+    - Copy `permissions.rs` and `rate_limits.rs` into the `-bin` crate, and merge `compose.rs`, `lib.rs` and
+      `src/bin/openapi.rs`. Pass every router that you merge late through `protect_routes`, and add its routes to
+      `late_routes`. A router merged after it has no access check.
+    - With `OidcVerifier`: merge `config.rs`, `lib.rs` and `identity.rs`. Set `auth.first_party_clients`, or
+      `<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array, to the client IDs of your own web and mobile apps in every
+      environment. The client of an enabled browser session counts without an entry. When your app gets 403
+      `permission_denied` on `/me`, compare the claim `azp` of its token with the list.
+    - With an MCP endpoint: use the permission constants of the API crate in the MCP crate.
+    - Copy `backend/tests/composed/access.rs` and `backend/tests/support/sessions.rs`, and add your late routes.
+    - Run `make openapi`. Commit `backend/openapi.json`, `backend/permissions.json` and the new `openapi.d.ts`.
+    - Change tests and clients that expect 405 for a method that a path does not have. They get 403.
 
 ## Upgrading 0.51.4 to 0.52.0
 
