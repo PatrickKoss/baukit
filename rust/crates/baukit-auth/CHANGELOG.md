@@ -8,6 +8,8 @@ All notable changes to `baukit-auth` are documented here.
 
 - The module `access` has permissions, the `Caller`, the `AccessTable` of all routes and the `enforce_access` layer. A route without a rule answers 403, and an API operation without one stops the start.
 - `OidcConfig::with_first_party_clients` names the product's own apps, whose tokens are the user's session. `Principal` has `is_session`, `with_session` and `with_scopes`.
+- `Permission::on_by_default` marks a read that is harmless for every user. `AccessTable::new` refuses the mark on any other action with `AccessTableError::OnByDefault`.
+- `AccessTable::rules` lists the rules.
 
 ### Changed
 

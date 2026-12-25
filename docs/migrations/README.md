@@ -66,6 +66,22 @@ crates and packages your product uses.
    CPUs per worker.
 10. Products whose gate sends steps to other hosts: follow "Temporary files on disk" in
     [gate-remote-steps.md](gate-remote-steps.md).
+11. Products with an MCP endpoint: tools, resources and prompts need `permissions` instead of scopes. [Permissions of a
+    tool](../guide/mcp.md#permissions-of-a-tool) has the table of actions and hints.
+    - Declare each permission once as a constant, for example `Permission::new("notes:write")`. Rename every scope that
+      is not `<resource>:<action>` with the action `read`, `write`, `delete`, `send`, `spend` or `fetch`, in the
+      identity provider too.
+    - Replace `required_scopes: vec![..]` with `permissions: &[..]` and remove `read_only`. Use the constants, because
+      `&[Permission::new(..)]` inside a function does not compile.
+    - Add `.on_by_default()` to reads that are harmless for every user, not to health, finance or journal data. Mark at
+      least one. Otherwise an assistant may sign in without scopes and see no tools.
+    - Remove `with_initial_scopes`, which the upgrade to 0.51.4 offered. An assistant asks for write
+      permissions later.
+    - Set `destructive(true)` in `annotations` on each `write` or `spend` tool that overwrites or ends something for
+      good. Before, every tool that writes had this hint, and assistants use it to ask the person first.
+    - Export `backend/mcp-tools.json` again and review the changed hints.
+12. Products with an `AccessTable`: add a test with `baukit_test::assert_access_table(&router, &table, &document)`. Pass
+    the router without its rate limiter, and use a test database.
 
 ## Upgrading 0.51.4 to 0.52.0
 

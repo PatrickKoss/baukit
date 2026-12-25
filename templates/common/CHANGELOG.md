@@ -7,6 +7,7 @@
 - The notices "Could not load your account" and "Signing out" start below the status bar, and the page below them has no second gap. Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx` and `notice-inset.test.tsx`, and follow step 7 of the upgrade guide.
 {% endif %}{% if context.web %}- `web/scripts/playwright-image.sh` gives its container two CPUs per worker, up to the CPUs of the Docker host. Before, it gave one, and WebKit tests waited for the CPU most of the time. A run whose worker count the script cannot tell gets the CPUs of 8 workers. `BAUKIT_PLAYWRIGHT_CPUS` still sets another number. Copy the script and `playwright-image.test.mjs`.
 {% endif %}{% if context.quality_strict %}- A gate step on another host gets a `TMPDIR` on the disk of the kept checkouts, empty before and after the step. Before, it wrote to `/tmp`, which is in memory on many hosts and counts against `memory-gib`. A `TMPDIR` in the host's `environment` still wins. Copy `scripts/gate_remote_host.py`, `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`.
+{% endif %}{% if context.mcp %}- MCP tools list `permissions` instead of scopes, and `ITEMS_READ` replaces `READ_SCOPE`. Merge `tool_definitions` in `backend/crates/<app>-mcp/src/lib.rs`, copy `docs/remote-mcp.md`, and follow step 11 of the upgrade guide.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
