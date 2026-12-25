@@ -63,6 +63,19 @@ export async function updateRealm(changes) {
   });
 }
 
+/** Every text of a login theme with the texts of its parents, without the realm's own texts. */
+export async function loginThemeTexts(theme, locale) {
+  const query = new URLSearchParams({ theme, source: 'true' });
+  const response = await fetch(
+    `${baseUrl}/resources/${encodeURIComponent(realmName)}/login/${locale}?${query}`,
+  );
+  if (!response.ok) throw new Error(`Keycloak has no ${locale} texts of the theme ${theme}`);
+  const texts = await response.json();
+  return Object.fromEntries(
+    texts.filter(({ source }) => source === 'THEME').map(({ key, value }) => [key, value]),
+  );
+}
+
 export async function unlockTestUser() {
   await adminRequest(
     `/admin/realms/${encodeURIComponent(realmName)}/attack-detection/brute-force/users`,

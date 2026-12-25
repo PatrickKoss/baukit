@@ -1374,6 +1374,15 @@ fn assert_keycloak_theme_files(first: &Path, first_tree: &Tree) -> anyhow::Resul
             .join("keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js")
             .is_file()
     );
+    for language in ["de", "en"] {
+        assert!(
+            first
+                .join(format!(
+                    "keycloak/themes/baukit-accessible/login/messages/messages_{language}.properties"
+                ))
+                .is_file()
+        );
+    }
     assert!(
         first
             .join("keycloak/themes/baukit-accessible-test/login/theme.properties")
