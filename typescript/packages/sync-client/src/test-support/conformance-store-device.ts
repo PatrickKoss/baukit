@@ -1,6 +1,7 @@
 import {
   applyPulledRows,
   type JsonValue,
+  MAX_PAGE_SIZE,
   type PulledRow,
   type ReentrantStorageTransaction,
   RowRefusedError,
@@ -83,6 +84,7 @@ async function readRows(context: Pick<Store, 'records'>): Promise<Map<string, De
   do {
     const page: Awaited<ReturnType<Store['records']['list']>> = await context.records.list({
       cursor,
+      limit: MAX_PAGE_SIZE,
     });
     for (const record of page.items) rows.set(record.id, record);
     cursor = page.nextCursor;
@@ -112,7 +114,7 @@ interface ServerRows extends SyncConformanceLocalApplyOptions {
 async function applyServerRows(
   { app }: Device,
   transaction: Context,
-  { changes, hasMore, failAfterChanges }: ServerRows,
+  { changes, hasMore, failAfterChanges = Infinity }: ServerRows,
 ): Promise<void> {
   const { pending } = await readOutbox(transaction);
   const edited = new Set(pending.map(rowKey));
@@ -133,7 +135,7 @@ async function applyServerRows(
       if (lead > 0 || (lead === 0 && !edited.has(id))) {
         await context.records.put({ id, row, revision: pulled.revision });
       }
-      if (applied === failAfterChanges) {
+      if (applied >= failAfterChanges) {
         throw new Error('injected local transaction failure');
       }
     },
@@ -213,6 +215,42 @@ async function resetDevice({ store }: Device, failAfterRows: number | undefined)
   });
 }
 
+/** Exchanges the rows for those of a full pull. Only rows that changed are written. */
+async function swapDevice(
+  device: Device,
+  changes: readonly FakeStoredRow[],
+  cursor: FakeCursor,
+  failBeforeCommit: boolean,
+): Promise<void> {
+  const { app, store } = device;
+  await store.withTransaction(async (context) => {
+    const { pending, rejected } = await readOutbox(context);
+    const edited = new Set(pending.map(rowKey));
+    const local = await readRows(context);
+    const incoming = new Map(changes.map((change) => [rowKey(change.row), change]));
+    const kept = new Set([...incoming.keys(), ...edited, ...rejected.map(rowKey)]);
+    const gone = [...local.keys()].filter((id) => !kept.has(id));
+
+    const changed = [...incoming].filter(
+      ([id, { row }]) => JSON.stringify(row) !== JSON.stringify(local.get(id)?.row),
+    );
+    const isReadable = ([, { row }]: [string, FakeStoredRow]): boolean =>
+      app.refusalOf(row, incoming) === undefined;
+    const written = changed.filter(isReadable).filter(([id, { row }]) => {
+      const lead = row.logicalTime - (local.get(id)?.row.logicalTime ?? -1);
+      return lead > 0 || (lead === 0 && !edited.has(id));
+    });
+    const others = changed.filter((entry) => !isReadable(entry)).map(([, change]) => change);
+
+    await context.refusedRows.clear();
+    await context.records.deleteMany(gone);
+    await context.records.putMany(written.map(([id, change]) => ({ id, ...change })));
+    await applyServerRows(device, context, { changes: others, hasMore: false });
+    await writeJson(context, CURSOR, cursor);
+    if (failBeforeCommit) throw new Error('injected swap failure');
+  });
+}
+
 /** Two devices with a real store behind the port, against the in-memory server. */
 export function storeAdapter(openStore: () => Promise<Store>): DeviceAdapter {
   const resync = fakeFullResync(new Set());
@@ -263,6 +301,8 @@ export function storeAdapter(openStore: () => Promise<Store>): DeviceAdapter {
         await resetDevice(device, options?.failAfterRows);
       },
       readResetCount: ({ resetCount }) => resetCount,
+      swap: (device, changes, cursor, options) =>
+        swapDevice(device, changes, cursor, options?.failBeforeCommit === true),
     },
   };
 }
