@@ -1,5 +1,6 @@
 import { SyncConformanceKit } from './conformance-kit.js';
 import { coreSyncConformanceCases } from './conformance-cases.js';
+import { refusedRowConformanceCases } from './conformance-refused-cases.js';
 import { fullResyncConformanceCases } from './conformance-resync-cases.js';
 
 export {
@@ -95,6 +96,27 @@ export interface SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor> {
   rejectNextZeroCursor(server: TServer, horizon: TCursor): Promise<void> | void;
 }
 
+/** One version of a row, as the server sends it. */
+export interface SyncConformanceRowVersion extends SyncConformanceEntityRef {
+  logicalTime: number;
+}
+
+/** The rows that the app refuses and keeps aside. */
+export interface SyncConformanceRefusedRowCallbacks<TClient> {
+  /** The refused rows that the device keeps. */
+  list(
+    client: TClient,
+  ): Promise<readonly SyncConformanceEntityRef[]> | readonly SyncConformanceEntityRef[];
+  /** Makes the app on this device refuse this version of a row until `updateApp`. */
+  refuse(client: TClient, row: SyncConformanceRowVersion): Promise<void> | void;
+  /** Installs a newer version of the app, which reads the rows from `refuse` and `unknownType`. */
+  updateApp(client: TClient): Promise<void> | void;
+  /** An entity type that the server sends and the app does not know before `updateApp`. */
+  unknownType: string;
+  /** An entity type whose `value` is unique on the device. Leave it out when no table has one. */
+  uniqueValueType?: string;
+}
+
 export interface SyncConformanceScenario<TClient, TServer> {
   clients: readonly [TClient, TClient];
   server: TServer;
@@ -168,6 +190,7 @@ export interface SyncConformanceAdapter<
     omitNextPushOutcome(server: TServer): Promise<void> | void;
     faultNextPull(server: TServer, fault: SyncConformancePullFault): Promise<void> | void;
   };
+  refusedRows: SyncConformanceRefusedRowCallbacks<TClient>;
   fullResync?: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>;
 }
 
@@ -207,7 +230,7 @@ export function createSyncConformanceTests<
     remoteChange: TRemoteChange;
     cursor: TCursor;
   }>(adapter);
-  const tests = coreSyncConformanceCases(kit);
+  const tests = [...coreSyncConformanceCases(kit), ...refusedRowConformanceCases(kit)];
   const fullResync = adapter.fullResync;
   if (fullResync === undefined) return tests;
   return [...tests, ...fullResyncConformanceCases(kit, fullResync)];

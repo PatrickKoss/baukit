@@ -150,6 +150,11 @@ async fn send_with_origin(
     Ok((status, headers, value))
 }
 
+fn api_token_request(name: &str, permissions: &[&str]) -> baukit_auth::NewApiToken {
+    let expires_at = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
+    baukit_auth::NewApiToken::new(name, permissions.iter().copied(), expires_at)
+}
+
 fn list() -> Value {
     json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})
 }
@@ -298,7 +303,7 @@ async fn assert_oidc_scopes_unaffected_by_api_tokens(
 #[tokio::test]
 async fn api_token_grants_filter_tools_and_policies_can_only_narrow() -> Result<(), Box<dyn Error>>
 {
-    use baukit_auth::{ApiTokenService, ApiTokenVerifier, IdentityVerifier, NewApiToken};
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier, IdentityVerifier};
 
     let issuer = MockOidcServer::start().await?;
     let config = config(&issuer);
@@ -306,7 +311,7 @@ async fn api_token_grants_filter_tools_and_policies_can_only_narrow() -> Result<
     let issued = tokens
         .issue(
             API_TOKEN_OWNER.parse()?,
-            NewApiToken::new("MCP").with_grants(["identity:read", "account:read"]),
+            api_token_request("MCP", &["identity:read", "account:read"]),
         )
         .await?;
     let verifier = Arc::new(ApiTokenVerifier::new(
@@ -327,15 +332,18 @@ async fn api_token_grants_filter_tools_and_policies_can_only_narrow() -> Result<
     let app = api_token_tools_app(&config, Arc::clone(&verifier), NarrowApiTokenScopes).await?;
     assert_api_token_policy(&app, &issued.secret, &owner, true).await?;
 
-    let no_grants = tokens
-        .issue(API_TOKEN_OWNER.parse()?, NewApiToken::new("No grants"))
+    let other_grant = tokens
+        .issue(
+            API_TOKEN_OWNER.parse()?,
+            api_token_request("Other", &["notes:read"]),
+        )
         .await?;
     let app = api_token_tools_app(&config, verifier, Arc::new(JwtOnlyPolicy)).await?;
-    let (status, _, body) = send(&app, Some(&no_grants.secret), list()).await?;
+    let (status, _, body) = send(&app, Some(&other_grant.secret), list()).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["result"]["tools"], json!([]));
     assert_eq!(
-        send(&app, Some(&no_grants.secret), call()).await?.0,
+        send(&app, Some(&other_grant.secret), call()).await?.0,
         StatusCode::FORBIDDEN
     );
     assert_oidc_scopes_unaffected_by_api_tokens(&app, &issuer, &config).await
@@ -344,7 +352,7 @@ async fn api_token_grants_filter_tools_and_policies_can_only_narrow() -> Result<
 #[tokio::test]
 async fn api_tokens_are_rechecked_for_revocation_and_expiry_on_every_request()
 -> Result<(), Box<dyn Error>> {
-    use baukit_auth::{ApiTokenService, ApiTokenVerifier, NewApiToken};
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier};
 
     let issuer = MockOidcServer::start().await?;
     let config = config(&issuer);
@@ -354,7 +362,7 @@ async fn api_tokens_are_rechecked_for_revocation_and_expiry_on_every_request()
         let issued = tokens
             .issue(
                 API_TOKEN_OWNER.parse()?,
-                NewApiToken::new("MCP").with_grants(["identity:read", "account:read"]),
+                api_token_request("MCP", &["identity:read", "account:read"]),
             )
             .await?;
         let app = router(
@@ -398,7 +406,7 @@ async fn api_tokens_are_rechecked_for_revocation_and_expiry_on_every_request()
 #[tokio::test]
 async fn keycloak_introspection_rejects_api_tokens_without_contacting_provider()
 -> Result<(), Box<dyn Error>> {
-    use baukit_auth::{ApiTokenService, ApiTokenVerifier, NewApiToken};
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier};
     use baukit_mcp::{KeycloakIntrospectionConfig, KeycloakIntrospectionPolicy};
 
     // A connection queued on this listener would expose a PAT to the provider.
@@ -409,7 +417,7 @@ async fn keycloak_introspection_rejects_api_tokens_without_contacting_provider()
     let issued = tokens
         .issue(
             API_TOKEN_OWNER.parse()?,
-            NewApiToken::new("MCP").with_grants(["identity:read", "account:read"]),
+            api_token_request("MCP", &["identity:read", "account:read"]),
         )
         .await?;
     let policy = KeycloakIntrospectionPolicy::new(KeycloakIntrospectionConfig::new(
@@ -445,7 +453,7 @@ async fn keycloak_introspection_rejects_api_tokens_without_contacting_provider()
 #[tokio::test]
 async fn api_tokens_work_alongside_oidc_client_and_audience_restrictions()
 -> Result<(), Box<dyn Error>> {
-    use baukit_auth::{ApiTokenService, ApiTokenVerifier, NewApiToken, OidcConfig, OidcVerifier};
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier, OidcConfig, OidcVerifier};
 
     let issuer = MockOidcServer::start().await?;
     let config = config(&issuer);
@@ -453,7 +461,7 @@ async fn api_tokens_work_alongside_oidc_client_and_audience_restrictions()
     let issued = tokens
         .issue(
             API_TOKEN_OWNER.parse()?,
-            NewApiToken::new("MCP").with_grants(["identity:read", "account:read"]),
+            api_token_request("MCP", &["identity:read", "account:read"]),
         )
         .await?;
     let oidc = OidcVerifier::discover(
@@ -519,7 +527,7 @@ async fn api_tokens_work_alongside_oidc_client_and_audience_restrictions()
 #[tokio::test]
 async fn api_token_store_failures_return_unavailable_without_a_login_challenge()
 -> Result<(), Box<dyn Error>> {
-    use baukit_auth::{ApiTokenStoreError, ApiTokenVerifier, NewApiToken};
+    use baukit_auth::{ApiTokenStoreError, ApiTokenVerifier};
 
     let issuer = MockOidcServer::start().await?;
     let config = config(&issuer);
@@ -527,7 +535,7 @@ async fn api_token_store_failures_return_unavailable_without_a_login_challenge()
     let issued = tokens
         .issue(
             API_TOKEN_OWNER.parse()?,
-            NewApiToken::new("MCP").with_grants(["identity:read", "account:read"]),
+            api_token_request("MCP", &["identity:read", "account:read"]),
         )
         .await?;
     let app = router(

@@ -8,3 +8,4 @@ mod maintenance_job;
 mod postgres;
 mod vectors;
 mod verification;
+mod via;

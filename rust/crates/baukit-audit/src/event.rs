@@ -103,6 +103,21 @@ pub enum Actor {
     System,
 }
 
+/// How a change reached the service. [`Actor`] names whose account it was, `Via` names the
+/// credential. An unlisted credential is never reported as [`Self::Session`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Via {
+    /// The person, signed in with one of the product's own apps.
+    Session,
+    /// A personal access token, by its row id.
+    ApiToken(Uuid),
+    /// An OAuth client that the person connected, by the id of its grant.
+    OauthClient(Uuid),
+    /// The service itself, for example a scheduled job.
+    System,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginMethod {

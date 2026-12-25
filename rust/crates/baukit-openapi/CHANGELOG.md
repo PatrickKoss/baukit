@@ -4,6 +4,10 @@ All notable changes to `baukit-openapi` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `operations` lists every method and path of a document.
+
 ## [0.52.0] - 2026-12-25
 
 ## [0.51.4] - 2026-12-23

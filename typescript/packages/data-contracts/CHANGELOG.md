@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `applyPulledRows` keeps a pulled row that the app refuses and goes on with the page. `RefusedRowStore` holds the rows, `countRefusedRows` counts them, and `hasExpiredRefusedRows` says when a full resync is due after 90 days.
+
+### Changed
+
+- **Breaking:** `StorageTransaction` has `refusedRows` and `ReentrantStorageTransaction` has `attempt`. Custom storage adapters implement both.
+
 ### Fixed
 
 - A report that a profile is erased while its partition is open now survives the end of the app. The registry entry keeps the refused token's account digest, time and ID, and the next start or close deletes the partition. A newer token that confirms the profile takes the report back. Before, the report was only in memory, and the data stayed on the device until `purgeSignedOutPartitions`.

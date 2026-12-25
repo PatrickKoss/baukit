@@ -27,6 +27,7 @@ use base64::{
 };
 use baukit_auth::{
     OidcConfig, OidcVerifier,
+    access::Caller,
     browser_session::{
         self, BROWSER_SESSION_HEADER, BrowserSessionConfig, BrowserSessionRateLimit,
         BrowserSessionRateLimiter, BrowserSessionRows, BrowserSessionState, RateLimitOutcome,
@@ -500,6 +501,24 @@ async fn keycloak_refresh_status(
         .send()
         .await?;
     Ok(response.status())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_access_token_behind_a_browser_cookie_is_a_session() -> TestResult {
+    let fixture = fixture(false).await?;
+    let (_cookie, issued) = exchange(&fixture).await?;
+    let token = issued["accessToken"].as_str().ok_or("no access token")?;
+    let config = OidcConfig::new(fixture.keycloak.issuer(), CLIENT_ID)?;
+    let caller = async |config| -> Result<Caller, TestError> {
+        let verifier = OidcVerifier::discover(config).await?;
+        Ok(Caller::from_principal(&verifier.verify(token).await?))
+    };
+
+    let first_party = config.clone().with_first_party_clients([CLIENT_ID])?;
+    assert!(caller(first_party).await?.is_session());
+    assert!(!caller(config).await?.is_session());
+    Ok(())
 }
 
 #[tokio::test]

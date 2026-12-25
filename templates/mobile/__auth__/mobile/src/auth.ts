@@ -18,7 +18,6 @@ import * as Crypto from 'expo-crypto';
 import { useAsyncAction } from '@baukit/async/react';
 import {
   appearanceStateDecoration,
-  safeAuthErrorMessage,
   scheduleTokenRenewal,
   subscribeAccountState,
   type AccountState,
@@ -35,7 +34,12 @@ import { createAccountSession } from '@baukit/auth-native/account';
 import { Platform } from 'react-native';
 {% endif %}
 import type { ThemePreference } from './app-preferences';
-import { shouldReportRenewalError, signInFeedback } from './auth-feedback';
+import {
+  authFailure,
+  shouldReportRenewalError,
+  signInFeedback,
+  type AuthFailure,
+} from './auth-feedback';
 import { useNextAccount } from './next-account';
 import { startSession, type SessionStart } from './session-start';
 {% if context.auth_oidc and context.pwa and not context.web %}import { apiBaseUrl } from './api-base-url';
@@ -170,7 +174,8 @@ export interface ProductAuth {
   readonly retrySession?: () => void;
   /** Why the provider refused the last sign-in, until the next one starts. */
   readonly signInRefusal?: SignInRefusal | undefined;
-  readonly error?: string;
+  /** Show it with `t(error)` from the namespace `settings`. */
+  readonly error?: AuthFailure;
   readonly announcement?: string;
   readonly sessionExpired: boolean;
   readonly sessionExpiredReason?: SessionExpiredReason;
@@ -239,7 +244,7 @@ function withError(cause: unknown): (notice: Notice) => Notice {
     return (notice) => ({ ...notice, signInStopped: true, refusedFor });
   }
   if (refusedFor !== undefined) return (notice) => ({ ...notice, refusedFor });
-  const error = safeAuthErrorMessage(cause);
+  const error = authFailure(cause);
   return (notice) => ({ ...notice, error });
 }
 
@@ -388,7 +393,7 @@ function useAuthState(): ProductAuth {
   const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
     setNotice({});
     const outcome = await runSignOut();
-    if (outcome.status === 'failed') setNotice(withError(outcome.error));
+    if (outcome.status === 'failed') setNotice({ error: 'signOutFailed' });
     return outcome.status === 'done' ? outcome.value : undefined;
   }, [runSignOut, setNotice]);
 

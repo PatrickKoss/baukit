@@ -363,7 +363,7 @@ where
     .bind(&record.display_prefix)
     .bind(record.grants.iter().map(String::as_str).collect::<Vec<_>>())
     .bind(record.created_at.to_sqlx())
-    .bind(record.expires_at.map(ToSqlx::to_sqlx))
+    .bind(record.expires_at.to_sqlx())
     .fetch_one(executor)
     .await?;
     api_token(&row)

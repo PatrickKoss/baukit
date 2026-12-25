@@ -39,6 +39,10 @@ Expose machine-readable failure metadata separately from activity. The shared fa
 
 Classify each submitted mutation as `accepted`, `actionable-rejection`, or `superseded`. A superseded last-writer-wins outcome is benign only when the authoritative snapshot has already converged locally and no repair remains. Every other rejection is actionable unless the product proves another terminal, non-actionable classification.
 
+A pulled row that the app refuses is neither a failure nor unsent work. The run succeeds, the row stays
+aside, and the status carries the number of such rows. Show it as "some entries need an update", not as
+a failed sync.
+
 Never display "synced" while unsent changes or actionable rejections remain. A completed HTTP request is not by itself a successful sync.
 
 ## 3. Time and failure semantics
@@ -49,6 +53,15 @@ Never display "synced" while unsent changes or actionable rejections remain. A c
 - Apply a decoded push outcome in one local transaction. Settle only the pending IDs captured for
   that submission. A later local write to the same entity remains pending and visible when an
   older accepted or rejected response arrives.
+- Apply each row of a pull page on its own. When the app refuses a row, because its type or value is
+  unknown, its parent is missing or its unique value is taken, undo that row's writes and store the row
+  as the server sent it. The other rows, the refused rows and the cursor commit in one transaction.
+- Try a row that waits for another row again at the end of every pull, and an unreadable row after an app
+  update. It must not replace a newer local row or edit.
+- A failure of the storage itself, such as a full disk, is not a refused row. It rolls back the page
+  and the cursor.
+- A refused row holds personal data. Keep it in the partition of its account, never push it, never count
+  it as unsent work, and report only type, reason and count. After 90 days start a full rebuild.
 - Reset readiness and sync state when the authenticated local-data partition changes.
 
 ## 4. Tombstone horizons and full rebuilds
@@ -96,8 +109,9 @@ When the hook permits reset, one local transaction must:
 
 1. remove server-backed rows that have no pending mutation or explicit rejection;
 2. preserve durable pending mutations and their visible local rows;
-3. preserve explicit rejection records and the rows needed to repair them; and
-4. set the pull cursor to zero.
+3. preserve explicit rejection records and the rows needed to repair them;
+4. delete the refused rows, because the server may have deleted them for good; and
+5. set the pull cursor to zero.
 
 The deletion order must satisfy the product schema. Child rows may need removal before parents.
 Pull-only rows are server-backed and must be cleared even though they never enter the outbox. A
@@ -178,6 +192,7 @@ these callbacks:
   rows, actionable-rejection storage, and product-owned accepted-revision stamping;
 - local cursor reads, full snapshots including tombstones, pending-state reads, and atomic page
   application with injected failure;
+- the list of refused rows, a way to make the app refuse a row, and an app update that reads it;
 - push encoding, push-outcome decoding, pull-page decoding, and cursor comparison; and
 - fake-server push, paged pull, seeding, snapshots, incomplete outcomes, cursor faults, and network
   and server failures.
@@ -219,6 +234,7 @@ partition must never read another partition's outbox, cursor, rejection log, or 
   to the same entity stays pending and visible.
 - An older or equal pulled revision cannot replace a pending local row, but the page and cursor
   still commit together.
+- A pulled row that the app refuses does not stop the pull, and appears once the app can take it.
 - A pull cursor never regresses, and `hasMore` requires cursor progress.
 - The stored pull cursor changes only after the local transaction succeeds.
 - A per-owner purge horizon never regresses. Cursor zero bypasses it, while a stale nonzero cursor

@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 {% if context.backend %}- The `migrate` binary repairs invalid indexes after the migrations. Before, a `CREATE INDEX CONCURRENTLY IF NOT EXISTS` that a timeout or a cancel had stopped was recorded as applied on the next run, and PostgreSQL never used the index. Copy `backend/crates/<app>-bin/src/bin/migrate.rs`.
+{% endif %}{% if context.mobile and context.auth_enabled %}- The home, profile and sign-in pages say in German and English why a sign-in or a renewal failed. Before, they showed a raw English text such as "OIDC token refresh failed." `ProductAuth.error` is now an `AuthFailure`, the key of a text in `settings/copy.ts`. Show it with `t(auth.error)` from the namespace `settings`.
+- The notices "Could not load your account" and "Signing out" start below the status bar, and the page below them has no second gap. Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx` and `notice-inset.test.tsx`, and follow step 7 of the upgrade guide.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 

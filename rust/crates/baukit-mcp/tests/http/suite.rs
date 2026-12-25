@@ -175,10 +175,9 @@ async fn assert_ungranted_api_tokens_are_denied(
     token_owner: Uuid,
     message: &Value,
 ) -> Result<(), Box<dyn Error>> {
-    use baukit_auth::NewApiToken;
-    for grants in [vec![], vec!["items:read"]] {
+    for grants in [["items:read"], ["links:write"]] {
         let denied = tokens
-            .issue(token_owner, NewApiToken::new("Denied").with_grants(grants))
+            .issue(token_owner, api_token_request("Denied", &grants))
             .await?;
         let (status, _, body) = send(app, Some(&denied.secret), list()).await?;
         assert_eq!(status, StatusCode::OK);
@@ -209,7 +208,7 @@ fn assert_resolved_api_token_principal(
 #[tokio::test]
 async fn suite_tool_uses_api_token_grants_and_resolves_the_product_owner()
 -> Result<(), Box<dyn Error>> {
-    use baukit_auth::{ApiTokenVerifier, NewApiToken};
+    use baukit_auth::ApiTokenVerifier;
 
     let issuer = MockOidcServer::start().await?;
     let config = config(&issuer);
@@ -241,10 +240,7 @@ async fn suite_tool_uses_api_token_grants_and_resolves_the_product_owner()
     assert!(owners.principals.lock().expect("principals").is_empty());
 
     let issued = tokens
-        .issue(
-            token_owner,
-            NewApiToken::new("Links").with_grants(["links:read"]),
-        )
+        .issue(token_owner, api_token_request("Links", &["links:read"]))
         .await?;
     let (status, _, body) = send(&app, Some(&issued.secret), list()).await?;
     assert_eq!(status, StatusCode::OK);
@@ -264,7 +260,7 @@ async fn suite_tool_uses_api_token_grants_and_resolves_the_product_owner()
     let unmapped = tokens
         .issue(
             Uuid::from_u128(102),
-            NewApiToken::new("Unmapped").with_grants(["links:read"]),
+            api_token_request("Unmapped", &["links:read"]),
         )
         .await?;
     let (status, _, body) = send(&app, Some(&unmapped.secret), message).await?;

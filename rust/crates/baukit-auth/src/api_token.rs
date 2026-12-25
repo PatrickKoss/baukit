@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -13,6 +13,7 @@ use baukit_audit::{AuditEvents, NoAuditEvents};
 use baukit_core::clock::{Clock, SystemClock};
 use baukit_core::limits::check_no_nul;
 
+use crate::access::action_of;
 use crate::constant_time_eq;
 
 mod audit;
@@ -34,10 +35,10 @@ const DISPLAY_PREFIX_LENGTH: usize = 8;
 /// Longest API token name, in characters after trimming.
 pub const MAX_API_TOKEN_NAME_LENGTH: usize = 100;
 const MAX_NAME_LENGTH: usize = MAX_API_TOKEN_NAME_LENGTH;
-/// Most grants one API token may carry.
+/// Longest time from the creation of an API token to its expiry: 365 days.
+pub const MAX_API_TOKEN_LIFETIME: SignedDuration = SignedDuration::from_hours(365 * 24);
+/// Most permissions one API token may carry.
 pub const MAX_API_TOKEN_GRANTS: usize = 64;
-/// Longest grant, in bytes.
-pub const MAX_API_TOKEN_GRANT_LENGTH: usize = 128;
 const MAX_POLICY_CODE_LENGTH: usize = 64;
 const MAX_POLICY_DETAIL_COUNT: usize = 8;
 const MAX_POLICY_DETAIL_NAME_LENGTH: usize = 64;
@@ -60,11 +61,12 @@ pub struct ApiToken {
     pub name: String,
     /// Leading characters of the presented token, safe to display.
     pub display_prefix: String,
-    /// Opaque product-defined permissions stored with the token.
+    /// Permissions stored with the token.
     pub grants: BTreeSet<String>,
     /// When the token was issued.
     pub created_at: Timestamp,
-    /// When the token stops being accepted, if it expires at all.
+    /// When the token stops being accepted. The service issues no token without it, but the column
+    /// allows a row without an expiry.
     pub expires_at: Option<Timestamp>,
     /// When the token last authenticated a request.
     pub last_used_at: Option<Timestamp>,
@@ -85,42 +87,28 @@ impl ApiToken {
 pub struct NewApiToken {
     /// Human-chosen label, 1 to 100 characters after trimming.
     pub name: String,
-    /// Optional expiry, which must be in the future.
-    pub expires_at: Option<Timestamp>,
-    /// Opaque product-defined permissions, stored in the same write as the token.
+    /// Expiry, in the future and at most [`MAX_API_TOKEN_LIFETIME`] away.
+    pub expires_at: Timestamp,
+    /// Permissions, stored in the same write as the token.
     ///
-    /// Each grant is an RFC 6749 scope token of at most 128 bytes, and a token
-    /// carries at most 64. Baukit never interprets them.
+    /// A token carries 1 to 64, each `<resource>:<action>` as
+    /// [`Permission`](crate::access::Permission) describes.
     pub grants: BTreeSet<String>,
 }
 
 impl NewApiToken {
-    /// Creates a request for a token that never expires and carries no grants.
+    /// Creates a request for a token with these permissions and this expiry.
     #[must_use]
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            expires_at: None,
-            grants: BTreeSet::new(),
-        }
-    }
-
-    /// Adds grants to the token being created.
-    #[must_use]
-    pub fn with_grants<I, T>(mut self, grants: I) -> Self
+    pub fn new<I, T>(name: impl Into<String>, permissions: I, expires_at: Timestamp) -> Self
     where
         I: IntoIterator<Item = T>,
         T: Into<String>,
     {
-        self.grants.extend(grants.into_iter().map(Into::into));
-        self
-    }
-
-    /// Sets the expiry of the token being created.
-    #[must_use]
-    pub fn expiring_at(mut self, expires_at: Timestamp) -> Self {
-        self.expires_at = Some(expires_at);
-        self
+        Self {
+            name: name.into(),
+            expires_at,
+            grants: permissions.into_iter().map(Into::into).collect(),
+        }
     }
 }
 
@@ -145,8 +133,8 @@ pub struct ApiTokenRecord {
     pub grants: BTreeSet<String>,
     /// When the token was issued.
     pub created_at: Timestamp,
-    /// When the token stops being accepted, if it expires at all.
-    pub expires_at: Option<Timestamp>,
+    /// When the token stops being accepted.
+    pub expires_at: Timestamp,
 }
 
 /// A validated token ready to insert, created by [`ApiTokenService::prepare`].
@@ -373,11 +361,11 @@ pub enum ApiTokenError {
     /// The requested name was empty, longer than 100 characters or held a NUL character.
     #[error("API token name must contain between 1 and 100 characters and no NUL character")]
     InvalidName,
-    /// The requested expiry was not in the future.
-    #[error("API token expiry must be in the future")]
+    /// The requested expiry was not in the future or more than 365 days away.
+    #[error("API token expiry must be in the future and at most 365 days away")]
     InvalidExpiry,
-    /// A grant was not a bounded RFC 6749 scope token, or there were too many.
-    #[error("API token grants must be at most 64 scope tokens of at most 128 bytes")]
+    /// There was no permission, there were more than 64, or one was not `<resource>:<action>`.
+    #[error("API token needs 1 to 64 permissions of the form <resource>:<action>")]
     InvalidGrants,
     /// No token with that id belongs to the owner.
     #[error("API token was not found")]
@@ -411,7 +399,8 @@ fn map_store_error(error: ApiTokenStoreError) -> ApiTokenError {
 }
 
 fn validate_grants(grants: &BTreeSet<String>) -> Result<(), ApiTokenError> {
-    if grants.len() > MAX_API_TOKEN_GRANTS || !grants.iter().all(|grant| is_valid_grant(grant)) {
+    let bounded = (1..=MAX_API_TOKEN_GRANTS).contains(&grants.len());
+    if !bounded || !grants.iter().all(|grant| action_of(grant).is_some()) {
         return Err(ApiTokenError::InvalidGrants);
     }
     Ok(())
@@ -420,24 +409,16 @@ fn validate_grants(grants: &BTreeSet<String>) -> Result<(), ApiTokenError> {
 fn validate_token_fields(
     name: &str,
     grants: &BTreeSet<String>,
-    expires_at: Option<Timestamp>,
+    expires_at: Timestamp,
     now: Timestamp,
 ) -> Result<(), ApiTokenError> {
     if name.is_empty() || name.chars().count() > MAX_NAME_LENGTH || check_no_nul(name).is_err() {
         return Err(ApiTokenError::InvalidName);
     }
-    if expires_at.is_some_and(|expiry| expiry <= now) {
+    if expires_at <= now || expires_at.duration_since(now) > MAX_API_TOKEN_LIFETIME {
         return Err(ApiTokenError::InvalidExpiry);
     }
     validate_grants(grants)
-}
-
-fn is_valid_grant(grant: &str) -> bool {
-    !grant.is_empty()
-        && grant.len() <= MAX_API_TOKEN_GRANT_LENGTH
-        && grant
-            .bytes()
-            .all(|byte| matches!(byte, 0x21 | 0x23..=0x5B | 0x5D..=0x7E))
 }
 
 fn is_valid_policy_identifier(value: &str, maximum_length: usize) -> bool {
@@ -635,8 +616,9 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
     ///
     /// Returns [`ApiTokenError::InvalidName`] when the trimmed name is empty,
     /// longer than 100 characters or holds a NUL character,
-    /// [`ApiTokenError::InvalidExpiry`] when `expires_at` is not after `now`,
-    /// [`ApiTokenError::InvalidGrants`] for an invalid grant set,
+    /// [`ApiTokenError::InvalidExpiry`] when `expires_at` is not after `now`
+    /// or more than [`MAX_API_TOKEN_LIFETIME`] after it,
+    /// [`ApiTokenError::InvalidGrants`] for an empty or invalid permission set,
     /// and [`ApiTokenError::Storage`] when the system CSPRNG fails.
     pub fn prepare_at(
         &self,

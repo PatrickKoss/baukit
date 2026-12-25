@@ -44,6 +44,7 @@ use utoipa::openapi::{Components, OpenApi, Server};
 mod error_responses;
 mod idempotency;
 mod naming;
+mod operations;
 mod path_parameters;
 mod precondition;
 mod response_descriptions;
@@ -55,6 +56,7 @@ pub use error_responses::{
 };
 pub use idempotency::{IDEMPOTENCY_KEY_HEADER, idempotency_key_parameter};
 pub use naming::{NameKind, NamingViolation, find_naming_violations, is_camel_case};
+pub use operations::operations;
 use path_parameters::{UnknownPathParameter, find_unknown_path_parameters};
 pub use precondition::{
     ETAG_HEADER, IF_MATCH_HEADER, INVALID_IF_MATCH_CODE, IfMatchRequirement,
