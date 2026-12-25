@@ -70,7 +70,9 @@ function openApp(initialUrl: string) {
       '(tabs)/workspace': () => <Text>Workspace screen</Text>,
       '(tabs)/profile': ProfileScreen,
       '(tabs)/settings': () => <Text>Settings screen</Text>,
-      'delete-profile': DeleteProfileRoute,
+{% endraw %}{% if context.backend %}      'settings/activity': () => null,
+      'settings/permissions': () => null,
+{% endif %}{% raw %}      'delete-profile': DeleteProfileRoute,
     },
     { initialUrl },
   );

@@ -4,10 +4,10 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
-
 ### Added
 
 - `ApiError::with_cause` keeps the error behind any answer for the log line of the response. `ApiError::unavailable(delay).with_cause(error)` writes one ERROR line with the source location of the caller, the messages of the error and its sources, and the SQLSTATE of a database error.
+- `erased(handler)` returns an `ErasedHandler<S>`, a route handler without the type of the function behind it. The compiler then checks axum's wrapping once per state type and not once per handler, which can shorten the build of a backend with many handlers that are generic over their ports. Extractors, answers and cancellation do not change. Each request pays for one more allocation and one more dynamic call.
 
 ### Changed
 

@@ -54,6 +54,7 @@ case $FAKE_TLC_VERDICT:$config in
         ;;
     rejected:*)
         echo '<<"trace cursor", 1>>'
+        echo '"trace mismatch 1: status is \"done\" in the trace, the model expects \"running\""'
         echo 'No error has been found.'
         ;;
     *) exit 95 ;;
@@ -311,7 +312,8 @@ fn golden_traces_of_a_baukit_model_are_checked_against_the_spec_of_baukit() -> R
         assert_eq!(code, FINDINGS_EXIT, "{command}: {output}");
         assert!(
             output.contains(
-                "JobLease/traces/claim.ndjson: expected accepted, got rejected at line 1"
+                "JobLease/traces/claim.ndjson: expected accepted, got rejected at line 1: \
+                 status is \"done\" in the trace, the model expects \"running\"\n"
             ),
             "{command}: {output}"
         );

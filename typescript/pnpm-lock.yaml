@@ -322,6 +322,9 @@ importers:
       '@baukit/async':
         specifier: ^0.52.0
         version: link:../async
+      '@baukit/localization-core':
+        specifier: ^0.52.0
+        version: link:../localization-core
       '@baukit/type-guards':
         specifier: ^0.52.0
         version: link:../type-guards

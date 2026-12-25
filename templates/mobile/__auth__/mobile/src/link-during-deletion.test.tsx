@@ -84,7 +84,9 @@ const app = {
   '(tabs)/workspace': () => <Text>Workspace screen</Text>,
   '(tabs)/profile': () => <Text>Profile screen</Text>,
   '(tabs)/settings': () => <Text>Settings screen</Text>,
-  'delete-profile': DeleteProfileRoute,
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
+{% endif %}  'delete-profile': DeleteProfileRoute,
 };
 
 let finishDeletion: (result: ProductProfileErasureResult) => void;

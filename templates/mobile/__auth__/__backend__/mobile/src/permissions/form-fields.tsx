@@ -1,0 +1,160 @@
+import type { ReactElement, RefObject } from 'react';
+import { Pressable, Text, TextInput, View } from 'react-native';
+import {
+  addedRisks,
+  groupPermissions,
+  withPermission,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
+
+import { RadioField } from '../settings/choice-group';
+import { useSpokenHint } from '../spoken-hint';
+import { Notice } from './notice';
+import { usePermissionStyles } from './styles';
+import { useTexts } from './texts';
+
+export function TextField({
+  label,
+  help,
+  value,
+  onChange,
+  error,
+  inputRef,
+}: {
+  readonly label: string;
+  readonly help: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly error: string | undefined;
+  readonly inputRef: RefObject<TextInput | null>;
+}): ReactElement {
+  const styles = usePermissionStyles();
+  const hint = error ?? help;
+  const { described, hintText } = useSpokenHint(hint);
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        {...described}
+        accessibilityHint={hint}
+        accessibilityLabel={label}
+        autoComplete="off"
+        autoCorrect={false}
+        onChangeText={onChange}
+        ref={inputRef}
+        style={[styles.input, error === undefined ? undefined : styles.invalid]}
+        value={value}
+      />
+      {hintText}
+      <Text style={styles.muted}>{help}</Text>
+      <Notice text={error} tone="error" />
+    </View>
+  );
+}
+
+const LIFETIMES = [7, 30, 90, 365] as const;
+const KEEP = 'keep';
+
+/** `days` is `undefined` for the expiry that `keep` describes. */
+export function ExpiryField({
+  days,
+  keep,
+  onChange,
+  error,
+}: {
+  readonly days: number | undefined;
+  readonly keep?: string;
+  readonly onChange: (days: number | undefined) => void;
+  readonly error: string | undefined;
+}): ReactElement {
+  const { t } = useTexts();
+  const lifetimes = LIFETIMES.map((lifetime) => ({
+    value: String(lifetime),
+    label: t('form.days', { days: lifetime }),
+  }));
+  return (
+    <RadioField
+      choices={keep === undefined ? lifetimes : [{ value: KEEP, label: keep }, ...lifetimes]}
+      error={error}
+      hint={t('form.expiryHint')}
+      label={t('form.expiry')}
+      onChoose={(value) => {
+        onChange(value === KEEP ? undefined : Number(value));
+      }}
+      selected={days === undefined ? KEEP : String(days)}
+    />
+  );
+}
+
+function CheckRow({
+  label,
+  checked,
+  onChange,
+}: {
+  readonly label: string;
+  readonly checked: boolean;
+  readonly onChange: (checked: boolean) => void;
+}): ReactElement {
+  const styles = usePermissionStyles();
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      aria-checked={checked}
+      onPress={() => {
+        onChange(!checked);
+      }}
+      style={styles.checkRow}
+    >
+      <View style={[styles.box, checked ? styles.boxChecked : undefined]}>
+        {checked ? <View style={styles.check} /> : null}
+      </View>
+      <Text style={styles.checkText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** One group of checkboxes for each action. `held` are the scopes before the change. */
+export function PermissionFields({
+  known,
+  held,
+  selected,
+  onChange,
+  error,
+}: {
+  readonly known: readonly Permission[];
+  readonly held: readonly string[];
+  readonly selected: readonly string[];
+  readonly onChange: (selected: readonly string[]) => void;
+  readonly error: string | undefined;
+}): ReactElement {
+  const { t, label, list } = useTexts();
+  const styles = usePermissionStyles();
+  const risks = addedRisks(known, held, selected);
+  return (
+    <View style={styles.field}>
+      {groupPermissions(known, [...held, ...selected]).map(({ action, scopes }) => (
+        <View key={action}>
+          <Text accessibilityRole="header" style={styles.label}>
+            {t(`groups.${action}`)}
+          </Text>
+          {action === 'unknown' ? <Text style={styles.muted}>{t('form.unknownHelp')}</Text> : null}
+          {scopes.map((scope) => (
+            <CheckRow
+              checked={selected.includes(scope)}
+              key={scope}
+              label={label(scope)}
+              onChange={(checked) => {
+                onChange(withPermission(known, selected, scope, checked));
+              }}
+            />
+          ))}
+        </View>
+      ))}
+      <Notice text={error} tone="error" />
+      <Notice
+        text={risks.length === 0 ? undefined : t('form.risks', { permissions: list(risks) })}
+        tone="error"
+      />
+    </View>
+  );
+}
