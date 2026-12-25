@@ -23,6 +23,12 @@ crates and packages your product uses.
    - An invalid index of a partitioned table is not repaired. Attach the missing partition indexes yourself.
    - Step 59 of the upgrade to 0.52.0 and the hint of migration 0029 say to drop and rebuild an invalid index by hand.
      With this version, running migrate again is enough.
+3. Products that record CreditSpend traces: add `order` to the args of `CreateJob` and `attempt` to the args of `Settle`,
+   in the recorder and in golden files. Use `run_first` if the worker may run the job before the hub answered the
+   settle. Golden traces that were rejected only for that reason are accepted then, so remove `_rejected_at_N` from
+   their names.
+4. Products that spend credits: compare your worker and your error codes with "Settle first or run first" and "Repeats
+   and answers to the client" in [platform-receiver.md](../platform/platform-receiver.md).
 
 ## Upgrading 0.51.4 to 0.52.0
 

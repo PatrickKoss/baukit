@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The CreditSpend trace spec requires `order` (`settle_first` or `run_first`) in `CreateJob` lines and `attempt` in `Settle` lines. With `run_first` it accepts one run while the settle is open, and a second delivery of a paid job without a new settle.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking
