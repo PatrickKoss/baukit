@@ -660,6 +660,10 @@ tests that exercise personal access tokens. It stores grants with the token and,
 store, never moves `last_used_at` backwards. Call `fail_with` with `ApiTokenStoreError::Internal` or
 `ApiTokenStoreError::PolicyRejected` to test both failure paths without a database adapter.
 
+`InMemoryClientGrantStore` implements `ClientGrantStore` for tests with connected OAuth clients. Build
+their principal with `Principal::with_client` and `Principal::with_scopes`, and call `fail_with` to test
+a store outage.
+
 `FakeConnector` plays back scripted outbound-integration scenarios, including signature headers, for
 testing retry and failure handling without a real upstream.
 
