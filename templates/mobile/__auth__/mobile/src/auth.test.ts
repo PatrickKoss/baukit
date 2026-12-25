@@ -91,7 +91,7 @@ describe('mobile OIDC integration', () => {
     (reason) => {
       const result = { status: 'cancelled', reason } as const;
 
-      expect(signInFeedback(result)).toBe('Sign in cancelled. You can try again.');
+      expect(signInFeedback(result)).toEqual({ text: 'signInCancelled' });
       expect(result).toEqual({ status: 'cancelled', reason });
     },
   );
