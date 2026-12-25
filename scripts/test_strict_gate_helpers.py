@@ -15,9 +15,14 @@ GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
 PROCESS_RUNNER = ROOT / "templates/common/scripts/process_runner.py"
 FAKE_GIT = """#!/bin/sh
 printf '%s\\n' "$*" >> "$GIT_LOG"
-[ -n "${GIT_FAILS:-}" ] && exit 128
 for target; do :; done
-mkdir -p "$target/cli"
+[ ! -e "$target" ] || { echo "fatal: $target already exists" >&2; exit 128; }
+mkdir -p "$target"
+if [ "$(wc -l < "$GIT_LOG")" -le "${GIT_FAILURES:-0}" ]; then
+  echo "fatal: unable to access the remote" >&2
+  exit 128
+fi
+mkdir "$target/cli"
 """
 FAKE_UV = '#!/bin/sh\nprintf \'%s\\n\' "$*" > "$UV_ARGS"\n'
 
@@ -191,10 +196,18 @@ class NativeLintTests(unittest.TestCase):
                 self.assertEqual(len(calls), 3)
 
 
+def clone_waits():
+    match = re.search(r"^baukit_clone_waits=.*\n", GATE.read_text(), re.M)
+    assert match, "the strict gate does not say how long it waits between clones"
+    return match.group(0)
+
+
 def cached_checkout_script():
     return (
         "baukit_remote=https://example.invalid/baukit.git\n"
-        "baukit_clone_retry_seconds=0\n"
+        + clone_waits()
+        + 'sleep() { echo "$1" >> "$SLEEP_LOG"; }\n'
+        + gate_function("try_baukit_clone")
         + gate_function("clone_baukit_tag")
         + gate_function("move_into_place")
         + gate_function("cached_baukit_checkout")
@@ -209,7 +222,7 @@ def without_cache_lookup(script):
 
 
 class CachedBaukitCheckoutTests(unittest.TestCase):
-    def run_checkout(self, root, git_fails=False, script=None):
+    def run_checkout(self, root, git_failures=0, script=None):
         bin_dir = root / "bin"
         bin_dir.mkdir()
         (bin_dir / "git").write_text(FAKE_GIT)
@@ -218,9 +231,9 @@ class CachedBaukitCheckoutTests(unittest.TestCase):
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "XDG_CACHE_HOME": str(root / "cache"),
             "GIT_LOG": str(root / "git.log"),
+            "GIT_FAILURES": str(git_failures),
+            "SLEEP_LOG": str(root / "sleep.log"),
         }
-        if git_fails:
-            env["GIT_FAILS"] = "1"
         return run_process(
             ["sh", "-c", script or cached_checkout_script()],
             capture_output=True,
@@ -233,6 +246,9 @@ class CachedBaukitCheckoutTests(unittest.TestCase):
     def git_calls(self, root):
         log = root / "git.log"
         return log.read_text().splitlines() if log.exists() else []
+
+    def waits(self, root):
+        return [int(seconds) for seconds in (root / "sleep.log").read_text().split()]
 
     def test_an_existing_checkout_is_reused_without_git(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -269,12 +285,26 @@ class CachedBaukitCheckoutTests(unittest.TestCase):
             self.assertFalse((checkouts / "v1.2.3/checkout").exists())
             self.assertEqual([path.name for path in checkouts.iterdir()], ["v1.2.3"])
 
-    def test_an_unreachable_remote_is_retried_once_then_named(self):
+    def test_a_remote_that_comes_back_before_the_last_try_is_cloned(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result = self.run_checkout(root, git_fails=True)
+            checkout = root / "cache/baukit/checkouts/v1.2.3"
+            result = self.run_checkout(root, git_failures=4)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), str(checkout))
+            self.assertTrue((checkout / "cli").is_dir())
+            self.assertEqual(len(self.git_calls(root)), 5)
+            waits = self.waits(root)
+            self.assertEqual(waits, sorted(set(waits)))
+            self.assertAlmostEqual(sum(waits), 60, delta=10)
+
+    def test_an_unreachable_remote_is_named_after_five_tries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self.run_checkout(root, git_failures=5)
             self.assertEqual(result.returncode, 1)
-            self.assertEqual(len(self.git_calls(root)), 2)
+            self.assertEqual(len(self.git_calls(root)), 5)
+            self.assertEqual(result.stderr.count("fatal: unable to access the remote"), 5)
             self.assertIn(
                 "baukit remote https://example.invalid/baukit.git was unreachable", result.stderr
             )

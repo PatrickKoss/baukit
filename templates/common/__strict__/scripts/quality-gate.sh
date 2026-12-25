@@ -102,13 +102,21 @@ trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
 baukit_remote=https://github.com/PatrickKoss/baukit.git
-baukit_clone_retry_seconds=5
+baukit_clone_waits='4 8 16 32'
 
-clone_baukit_tag() {
+try_baukit_clone() {
   git clone --quiet --branch "$1" --depth 1 "$baukit_remote" "$2" >&2 && return 0
   rm -rf "$2"
-  sleep "$baukit_clone_retry_seconds"
-  git clone --quiet --branch "$1" --depth 1 "$baukit_remote" "$2" >&2
+  return 1
+}
+
+clone_baukit_tag() {
+  for wait_seconds in $baukit_clone_waits; do
+    try_baukit_clone "$1" "$2" && return 0
+    echo "quality gate: could not clone baukit $1, trying again in $wait_seconds s" >&2
+    sleep "$wait_seconds"
+  done
+  try_baukit_clone "$1" "$2"
 }
 
 move_into_place() {
