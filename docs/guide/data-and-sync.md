@@ -227,9 +227,8 @@ boundary. The wrong account must not read another account's local data before sy
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
   `handleProfileErased` handle the terminal cases. `handleAccountErased` erases the partition of an
   account when no profile is confirmed, such as after a restart. It resolves `waits-for-close` when that
-  partition is still selected. That report is only in memory. If the app ends before the partition
-  closes, the data of the deleted person stays on the device until `purgeSignedOutPartitions` removes it,
-  after the unused time you pass there. Without a `countUnsentChanges` hook the purge removes nothing.
+  partition is still selected. The registry keeps that report, so the partition goes when it closes or
+  at the next start of the app, unless a newer token confirms the profile.
 - `listSignedOutPartitions`, `deleteSignedOutPartition` and `purgeSignedOutPartitions` on the lifecycle
   clean up after signed-out accounts. They never drop unsent changes without an explicit confirmation.
 - `recheckServerSubjectBeforeSyncAdoption` runs right before an outbox push.

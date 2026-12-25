@@ -505,15 +505,17 @@ A report has these limits:
 - A profile that is still selected goes when its partition closes, but only if the report has a `profileId`.
   A report with an account alone is not repeated, because the same token can have confirmed a new profile
   by then.
-- A report that waits for a hook, for the partition to close or for a registry that could not be written is
-  only in memory. When the app ends before that, it is gone and the data stays. It goes when the
-  same account is refused again on this device, or with `purgeSignedOutPartitions`. Once the registry entry
-  is marked, the next start finishes the deletion.
+- A report that waits for the partition to close is in the registry entry. When the app ends before that,
+  the next start deletes the partition instead of opening it. A newer token that confirms the profile
+  takes the report back.
+- A report that waits for a hook or for a registry that could not be written is only in memory. When the
+  app ends before that, it is gone and the data stays. It goes when the same account is refused again on
+  this device, or with `purgeSignedOutPartitions`.
 
 `handleAccountErased` resolves with what it found, so a test in your app can prove that the ID is right:
 
 - `erased`: At least one partition is deleted.
-- `waits-for-close`: The partition of `profileId` is still selected and goes when it closes.
+- `waits-for-close`: The partition of `profileId` is still selected and goes when it closes, or at the next start.
 - `kept`: The account has a partition, but the report does not prove that it is erased, for example because a
   newer token confirmed it.
 - `not-found`: Nothing here matches. The report has another profile ID or no readable account, or no owner is
