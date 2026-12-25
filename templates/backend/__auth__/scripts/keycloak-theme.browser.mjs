@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
+import { focusRingProblemsInEachLook } from './keycloak-theme-focus.mjs';
 import {
   formalGermanTexts,
   playwrightEntry,
@@ -322,6 +323,29 @@ async function assertClientErrorLooksLikeServerError(page) {
   assert.equal(clientError, await errorColor(page, '#input-error-username'));
 }
 
+async function testFocusRings(page) {
+  await updateRealm({
+    defaultLocale: 'en',
+    internationalizationEnabled: true,
+    registrationAllowed: true,
+    rememberMe: true,
+    resetPasswordAllowed: true,
+    supportedLocales: ['en', 'de'],
+    verifyEmail: false,
+  });
+  const problems = await focusRingProblemsInEachLook(
+    page,
+    ['#kc-form-login', '#kc-register-form'],
+    async (form) => {
+      await page.context().clearCookies();
+      await page.goto(authorizationUrl(form === '#kc-register-form', 'en'));
+      await page.locator(form).waitFor();
+    },
+  );
+  assert.deepEqual(problems, []);
+  console.log('PASS one focus ring on each control, visible in forced colors');
+}
+
 async function testChildOverlay(page) {
   await updateRealm({
     loginTheme: 'baukit-accessible-test',
@@ -444,6 +468,7 @@ try {
     (page) => testUsernameHidden(page, originalRealm.browserFlow),
     (page) => testTryAnotherWay(page, originalRealm.browserFlow),
     testAppearanceState,
+    testFocusRings,
     testChildOverlay,
     testGermanTexts,
   ]) {
@@ -462,6 +487,8 @@ try {
     internationalizationEnabled: originalRealm.internationalizationEnabled,
     loginTheme: originalRealm.loginTheme,
     registrationAllowed: originalRealm.registrationAllowed,
+    rememberMe: originalRealm.rememberMe,
+    resetPasswordAllowed: originalRealm.resetPasswordAllowed,
     supportedLocales: originalRealm.supportedLocales,
     verifyEmail: originalRealm.verifyEmail,
     webAuthnPolicyPasswordlessPasskeysEnabled:

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+import { focusRingProblems } from '../keycloak-theme-focus.mjs';
 import {
   formalGermanTexts,
   playwrightEntry,
@@ -164,6 +165,26 @@ test('a missing field and a field required without reason are problems', () => {
     'email: the form has no such field',
     'nickname: the form requires it, the realm does not',
   ]);
+});
+
+test("the browser's ring beside the theme's is a problem outside forced colors", () => {
+  const rings = ["the theme's on span", "the browser's on input#username"];
+  const controls = [
+    { name: 'input username', rings },
+    { name: 'button show', rings: rings.slice(0, 1) },
+  ];
+  assert.deepEqual(focusRingProblems(controls, false), [
+    "input username: 2 focus rings, the theme's on span and the browser's on input#username",
+  ]);
+  assert.deepEqual(focusRingProblems(controls, true), []);
+});
+
+test('a control without a ring is a problem in forced colors', () => {
+  const controls = [{ name: 'button show', rings: [] }];
+  assert.deepEqual(focusRingProblems(controls, true), [
+    'button show: no focus ring in forced colors',
+  ]);
+  assert.deepEqual(focusRingProblems(controls, false), []);
 });
 
 test('each form of the formal German address is found', () => {
