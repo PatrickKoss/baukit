@@ -1,4 +1,4 @@
-.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-device-conformance expo-device-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
+.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate apk-bundle-gate expo-device-conformance expo-device-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
 
 RUST_MANIFEST := rust/Cargo.toml
 TS_DIR := typescript
@@ -145,6 +145,20 @@ native-android-gate: android-sdk-setup
 	ANDROID_HOME="$${ANDROID_HOME:-$$HOME/Android/Sdk}" ANDROID_SDK_ROOT="$${ANDROID_SDK_ROOT:-$${ANDROID_HOME:-$$HOME/Android/Sdk}}" \
 		BAUKIT_QA_SKIP_BUILD=1 BAUKIT_QA_ANDROID_AVD=baukit-native-qa BAUKIT_QA_ANDROID_PORT=$(NATIVE_EMULATOR_PORT) BAUKIT_QA_ANDROID_EMULATORS=$(NATIVE_EMULATORS) BAUKIT_QA_HEADLESS=1 \
 		make --no-print-directory -C "$$fixture_parent/fixture/mobile" qa-android-setup e2e-android
+
+apk-bundle-gate: android-sdk-setup
+	@set -e; \
+	rm -rf "$(CURDIR)/.generated-fixture/apk-bundle"; \
+	mkdir -p "$(CURDIR)/.generated-fixture/apk-bundle"; \
+	if [ "$${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then \
+		corepack pnpm@12.30.1 --dir $(TS_DIR) install --frozen-lockfile --ignore-scripts; \
+		./scripts/build-fixture-ts-packages.sh; \
+	fi; \
+	cargo build --manifest-path $(CLI_MANIFEST) --bin baukit; \
+	cli/target/debug/baukit new fixture --mobile --dir .generated-fixture/apk-bundle --baukit-path rust; \
+	corepack pnpm@12.30.1 --dir .generated-fixture/apk-bundle/fixture/mobile install --frozen-lockfile; \
+	ANDROID_HOME="$${ANDROID_HOME:-$$HOME/Android/Sdk}" ANDROID_SDK_ROOT="$${ANDROID_SDK_ROOT:-$${ANDROID_HOME:-$$HOME/Android/Sdk}}" \
+		BAUKIT_ANDROID_ARCH=x86_64 python3 scripts/check-apk-bundle.py .generated-fixture/apk-bundle/fixture/mobile
 
 expo-device-conformance:
 	./examples/expo-device-conformance/scripts/run-android.sh
