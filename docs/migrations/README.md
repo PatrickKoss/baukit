@@ -336,6 +336,13 @@ crates and packages your product uses.
     - Add the route `settings/permissions` to each of your tests that renders the root layout.
     - Without a web app, the backend's `manageUrl` needs an https address on your domain that opens the app. The section
       "Permissions page" in `mobile/README.md` says how.
+39. Products with traces: a rejected trace line now ends with the reason, for example `rejected at line 2: hi is 7 in the
+    trace, the model expects 1`. A spec that compares through `Logged` or `HasKeys` gets it without a change. Look at a
+    spec in these cases:
+    - It defines an operator with the name `LoggedIn` or `Chosen`. The shared library has both names now.
+    - It uses TLC register 2, or calls `Logged` before `TraceCursorInit`.
+    - A script of yours reads the tuple `<<"trace schema error", n, problem>>`, which is the string
+      `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
 
 ## Upgrading 0.51.4 to 0.52.0
 
