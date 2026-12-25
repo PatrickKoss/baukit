@@ -55,6 +55,7 @@ run_suite_for() {
   keycloak_binding=$(compose_for "$suite_project" "$suite_image" port keycloak 8080)
   printf '%s\n' "$keycloak_binding" > "$suite_binding_file"
   export KEYCLOAK_BASE_URL="http://$keycloak_binding"
+  export KEYCLOAK_VERSION="$suite_version"
   export KEYCLOAK_REALM="{{ context.app_name }}"
   export KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web"
   export KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}"

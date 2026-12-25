@@ -12,7 +12,9 @@ export interface AppPreferenceStore {
 }
 
 export async function openAppPreferenceStore(): Promise<AppPreferenceStore> {
-  const database = await SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`);
+  const database = await SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`, {
+    useNewConnection: true,
+  });
   const records = new SqliteRecordStore<AppPreferenceRecord>(database, 'app-preferences');
   try {
     await records.initialize();

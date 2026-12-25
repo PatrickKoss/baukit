@@ -125,6 +125,42 @@ crates and packages your product uses.
     - Call `forget_in` in the account erasure, and add `activity_purges(PostgresActivityLog::new(pool))` to the
       maintenance run.
 
+15. Products with the strict gate: copy the strict files, among them the new `scripts/stack_ports.py` with its test. With
+    `full_stack_e2e = true`:
+    - Delete your own `step_full_stack_e2e` and your own `docker-network` entry for it. The gate has both.
+    - Start Playwright with `--reporter=line,json`. A script that starts it several times writes `checked N tests` to the
+      file in `$BAUKIT_GATE_COUNTS` instead.
+    - Publish ports in the compose file as `127.0.0.1::8080`, and read the chosen one with
+      `python3 scripts/stack_ports.py container SERVICE 8080`. That replaces your own search for a free port.
+    - A paired test that reaches `web/` or `mobile/` only through a script needs the folder's name in its `command` in
+      `models/verify.toml`. Otherwise the nightly run doesn't install the packages.
+16. Web and mobile apps: use the new options of the client packages.
+    - Pass `passNetworkHold: true` to the request behind a "Try again" button, and only there. Without it a press during
+      the pause after network failures sends nothing. A wrapper around `fetch` must hand `init` on.
+    - Apps that sync: show your start page only for the states `unknown` and `syncing`. After a failed first pull the
+      state stays `offline-cached` or `sync-error-cached` while the engine retries.
+    - Sign-in through Keycloak: pass `locale` to the OIDC clients, for example `() => i18n.resolvedLanguage`, and set
+      `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in the realm. An own `BrowserFlowPort` sends
+      `request.uiLocales` as the parameter `ui_locales`.
+    - Replace Android switch colors that you picked by hand with `deriveSwitchColors` from `@baukit/ui-tokens`, and
+      render the track it returns.
+17. Web apps and mobile web apps with their own service worker: store the files of the first visit too.
+    - Call `reportLoadedFiles()` from `@baukit/pwa-web` once at the end of `web/src/main.tsx` or in
+      `mobile/app/_layout.tsx`.
+    - In `sw.js` move the options of `createFetchListener` into a constant, and register the second listener as in [files
+      of the first visit](../../typescript/packages/pwa-web/README.md#files-of-the-first-visit).
+    - Run `build:sw`. Keep storing the page of `navigationFallback` in the `install` handler.
+    - Remove a copy of the snippet that the README had before.
+18. Products that sign in with Keycloak: the German pages now say "du".
+    - Copy `keycloak/themes/baukit-accessible/login/messages/` to every place where you keep the theme.
+    - Copy `keycloak-theme-product.mjs`, `keycloak-theme-realm.mjs`, `keycloak-theme.browser.mjs`,
+      `test-keycloak-theme-patches.sh` and `tests/keycloak_theme_product.test.mjs` in `scripts/`.
+    - If your product says "Sie", put the formal texts into the `messages_de.properties` of your child theme. Otherwise
+      its pages mix both forms.
+    - Remove a `languages` text of your own, also from `localizationTexts` of the realm.
+19. Mobile apps: pass `{ useNewConnection: true }` as the second argument of `openDatabaseAsync`. The
+    [README](../../typescript/packages/data-contracts-expo-sqlite/README.md) says why.
+
 ## Upgrading 0.51.4 to 0.52.0
 
 Start with the pins: bump them, install the 0.52.0 CLI and skills, and [copy the template-owned
