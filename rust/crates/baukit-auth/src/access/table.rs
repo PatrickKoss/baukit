@@ -106,6 +106,15 @@ impl AccessTable {
         }
     }
 
+    /// Returns every rule, sorted by path.
+    pub fn rules(&self) -> impl Iterator<Item = (&Method, &'static str, Access)> {
+        self.0.iter().flat_map(|(path, methods)| {
+            methods
+                .iter()
+                .map(|(method, access)| (method, *path, *access))
+        })
+    }
+
     pub(super) fn rule(&self, method: &Method, path: &str) -> Option<Access> {
         let methods = self.0.get(path)?;
         let declared = |wanted: &Method| {

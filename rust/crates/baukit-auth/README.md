@@ -351,6 +351,9 @@ it, because a preflight request has no rule. A rule may name a route that is not
 `Permission::on_by_default` marks a read that is harmless for every user. `baukit-mcp` asks a new AI
 assistant for these permissions first. `AccessTable::new` refuses the mark on any other action.
 
+`baukit_test::check_access_table` calls every route of the table without its right and names each
+handler that sits outside the layer. `AccessTable::rules` lists the rules for a check of your own.
+
 The table knows nothing about rows, so every query still names the owner. A handler reads the caller
 with `Extension<Caller>` and asks `caller.may(NOTES_READ)` where the answer depends on the request.
 `Caller::with_user_permissions` limits a caller to the role of its user. Put the result into the
