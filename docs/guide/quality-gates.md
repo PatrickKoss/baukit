@@ -175,8 +175,10 @@ each `baukit-test` PostgreSQL fixture gets its own database there unless it call
 stack. With 2 or more repeats and no `webkit_config`, the `playwright` step runs the repeats and records the
 number of tests; `webkit-repeats` runs them itself unless that record comes from the same gate run.
 Its cached pass then counts only together with that `playwright` pass.
-`quality.full_stack_e2e = true` adds
-`scripts/full-stack-e2e.sh`.
+`quality.full_stack_e2e = true` adds the `full-stack-e2e` step, which runs your
+`scripts/full-stack-e2e.sh` after `web-install` and counts the tests of its Playwright JSON report.
+`scripts/stack_ports.py` gives such a script the ports that Docker chose for its containers and free
+ports for its processes on the host.
 
 Observability checks run only when `deploy/observability/product-metrics.txt` exists. A
 production image builds only when `backend/Dockerfile` exists. With `capabilities.pwa = true`, the
