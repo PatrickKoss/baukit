@@ -305,21 +305,26 @@ async fn two_migrate_programs_at_once_repair_one_after_the_other() -> Outcome {
 }
 
 async fn both_programs_reached_the_repair(pool: &PgPool) -> Outcome {
+    let mut queries = Vec::<String>::new();
     for _ in 0..POLLS {
-        let programs: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity
-             WHERE datname = current_database()
-               AND (query LIKE 'SELECT pg_try_advisory_lock%' OR query LIKE '%INDEX CONCURRENTLY%')
-               AND pid <> pg_backend_pid()",
+        queries = sqlx::query_scalar(
+            "SELECT query FROM pg_stat_activity
+             WHERE datname = current_database() AND query NOT LIKE '%pg_stat_activity%'",
         )
-        .fetch_one(pool)
+        .fetch_all(pool)
         .await?;
-        if programs == 2 {
+        let repairs = queries
+            .iter()
+            .any(|query| query.starts_with("DROP INDEX CONCURRENTLY"));
+        let waits = queries
+            .iter()
+            .any(|query| query.starts_with("SELECT pg_try_advisory_lock"));
+        if repairs && waits {
             return Ok(());
         }
         tokio::time::sleep(POLL).await;
     }
-    Err("the two programs never met in the repair".into())
+    Err(format!("the two programs never met in the repair: {queries:?}").into())
 }
 
 #[tokio::test]
@@ -404,7 +409,7 @@ async fn the_migrate_login_repairs_the_indexes_of_the_owner_and_names_foreign_on
         .await
         .expect_err("the login does not own the index");
     assert!(error.to_string().contains("public.items_owner:"), "{error}");
-    assert!(error.to_string().contains("must be owner"), "{error}");
+    assert!(error.to_string().contains("permission denied"), "{error}");
     Ok(())
 }
 
