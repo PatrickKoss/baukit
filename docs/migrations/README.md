@@ -62,6 +62,10 @@ crates and packages your product uses.
      `@baukit/sync-client/messages`.
    - Implement `refusedRows` in your conformance adapter.
    - The sync no longer needs `foreignKeys: false`. Declare no deferred foreign keys between synced tables.
+9. Web products: remove a `BAUKIT_PLAYWRIGHT_CPUS` that you set only because WebKit was slow. The script now gives two
+   CPUs per worker.
+10. Products whose gate sends steps to other hosts: follow "Temporary files on disk" in
+    [gate-remote-steps.md](gate-remote-steps.md).
 
 ## Upgrading 0.51.4 to 0.52.0
 
