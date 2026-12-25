@@ -2,7 +2,8 @@ import type { ReactElement } from 'react';
 import type { ConsentNotice } from '@baukit/api-runtime/consent';
 
 import { LoadFailure } from './app-panels';
-import { consentNoticeText } from './consent';
+import { useLanguage } from './localization/language';
+import { settingsCopy } from './settings/copy';
 
 /** Only a choice the server has not confirmed gets a retry. The other notices ask for a new choice. */
 export function ConsentNoticeText({
@@ -12,10 +13,11 @@ export function ConsentNoticeText({
   readonly notice: ConsentNotice | undefined;
   readonly onRetry: (() => void) | undefined;
 }): ReactElement | null {
+  const copy = settingsCopy[useLanguage()].analytics;
   if (notice === undefined) return null;
-  const text = consentNoticeText[notice];
+  const text = copy.notice[notice];
   return notice === 'not_saved' && onRetry !== undefined ? (
-    <LoadFailure onRetry={onRetry} retryLabel="Check again">
+    <LoadFailure onRetry={onRetry} retryLabel={copy.checkAgain}>
       {text}
     </LoadFailure>
   ) : (

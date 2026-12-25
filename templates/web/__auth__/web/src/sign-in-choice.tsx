@@ -2,6 +2,8 @@ import type { ReactElement } from 'react';
 
 import { authClient } from './auth';
 import type { AuthSession } from './auth-session';
+import { fillText } from './fill-text';
+import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
 import { SIGN_IN } from './product';
 import { settingsCopy } from './settings/copy';
@@ -75,13 +77,14 @@ export function SignInChoice({
   readonly session: SignInSession;
 }): ReactElement | null {
   const copy = settingsCopy[useLanguage()];
+  const { signInWith } = useCatalog().account;
   const { authenticated, finishingSignIn, signIn, signInRefusal } = session;
   if (authenticated || finishingSignIn) return null;
   if (signInRefusal !== undefined) return <SignInRefusalNotice session={session} />;
   return (
     <>
       <button className="action" type="button" onClick={() => void signIn()}>
-        Sign in with {authClient.providerLabel}
+        {fillText(signInWith, { provider: authClient.providerLabel })}
       </button>
       {SIGN_IN.openRegistration ? (
         <button

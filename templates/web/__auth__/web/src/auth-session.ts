@@ -3,13 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { unverifiedTokenAccount, type TokenAccount } from '@baukit/api-runtime';
 import { ignoreFailure } from '@baukit/async';
 import { useAsyncAction } from '@baukit/async/react';
-import {
-  OidcError,
-  safeAuthErrorMessage,
-  type LoginEntry,
-  type SessionExpiredEvent,
-  type SessionExpiredReason,
-} from '@baukit/auth-web';
+import type { LoginEntry, SessionExpiredEvent, SessionExpiredReason } from '@baukit/auth-web';
 import {
   isPersistenceIdentityMismatchError,
   recheckServerSubjectBeforeSyncAdoption,
@@ -19,10 +13,8 @@ import { analytics } from './analytics';
 import { currentUser, telemetry, type CurrentUser } from './api';
 import { authClient } from './auth';
 import { apiSessionSubject, confirmApiSession, endApiSession } from './api-session';
-import { catalogLanguage, useLanguage } from './localization/language';
 import type { AppRoute } from './routes';
-import { isSessionOutage, sessionFailure } from './session-failure';
-import { settingsCopy } from './settings/copy';
+import { authError, isSessionOutage, sessionFailure, type AuthError } from './session-failure';
 import {
   useAuthenticatedLocalData,
   type AuthenticatedLocalData,
@@ -52,8 +44,8 @@ export interface AuthSession {
   readonly finishingSignIn: boolean;
   /** True while `finishingSignIn` is, when the page leaves for the registration form of the provider. */
   readonly openingRegistration: boolean;
-  readonly authError: string | undefined;
-  readonly setAuthError: (message: string | undefined) => void;
+  readonly authError: AuthError | undefined;
+  readonly setAuthError: (error: AuthError | undefined) => void;
   readonly user: CurrentUser | undefined;
   readonly signInSession: SignInSession | undefined;
   /** True after a failure loading the session or the user that a retry can fix; the account stays signed in. */
@@ -72,15 +64,9 @@ export interface AuthSession {
 }
 
 /** Reports the error to telemetry and returns the text to show instead. */
-function reportedMessage(cause: unknown, message: string): string {
+function reported(cause: unknown, text: AuthError['text']): AuthError {
   void telemetry.captureError(cause, { componentName: 'AuthSession' });
-  return message;
-}
-
-function signInFailure(cause: unknown): string {
-  return cause instanceof OidcError && cause.code === 'token_exchange_failed'
-    ? settingsCopy[catalogLanguage()].signInStopped
-    : safeAuthErrorMessage(cause);
+  return { text };
 }
 
 type CallbackProgress = Pick<AuthSession, 'finishingSignIn' | 'openingRegistration'>;
@@ -88,7 +74,7 @@ type CallbackProgress = Pick<AuthSession, 'finishingSignIn' | 'openingRegistrati
 function useSessionEvents(
   endSession: (event: SessionExpiredEvent) => void,
   startSession: () => void,
-  setAuthError: (message: string) => void,
+  setAuthError: (error: AuthError) => void,
 ): CallbackProgress {
   const [finishingSignIn, setFinishingSignIn] = useState(() => authClient.hasCallback());
   const [opensRegistration] = useState(() => finishingSignIn && authClient.opensRegistration());
@@ -101,7 +87,7 @@ function useSessionEvents(
       })
       .catch((cause: unknown) => {
         const offersRetry = authClient.hasSession() && isSessionOutage(cause);
-        if (!offersRetry && !keepSignInRefusal(cause)) setAuthError(signInFailure(cause));
+        if (!offersRetry && !keepSignInRefusal(cause)) setAuthError(authError(cause));
       })
       .finally(() => {
         setFinishingSignIn(false);
@@ -119,7 +105,7 @@ interface SignedInIdentity {
 function useSignInSession(
   authenticated: boolean,
   attempt: number,
-  setAuthError: (message: string) => void,
+  setAuthError: (error: AuthError) => void,
 ): SignedInIdentity {
   const [signInSession, setSignInSession] = useState<SignInSession>();
   const [sessionUnavailable, setSessionUnavailable] = useState(false);
@@ -141,7 +127,7 @@ function useSignInSession(
         if (failure.kind === 'retry') {
           setSessionUnavailable(true);
         } else {
-          setAuthError(failure.message);
+          setAuthError(failure.error);
         }
       });
     return () => {
@@ -221,7 +207,7 @@ function useSyncAdoption(
   partition: CachePartition | undefined,
   user: CurrentUser | undefined,
   blockIdentityMismatch: AuthenticatedLocalData['blockIdentityMismatch'],
-  setAuthError: (message: string) => void,
+  setAuthError: (error: AuthError) => void,
 ): void {
   useEffect(() => {
     if (partition === undefined || user === undefined) return;
@@ -235,7 +221,7 @@ function useSyncAdoption(
     }).catch((cause: unknown) => {
       if (isPersistenceIdentityMismatchError(cause)) {
         void blockIdentityMismatch(partition.subject, cause).catch(() => {
-          setAuthError('Could not safely close local account data.');
+          setAuthError({ text: 'localDataNotClosed' });
         });
       }
     });
@@ -252,7 +238,7 @@ function partitionOf(
 }
 
 function useSignInActions(
-  setAuthError: (message: string | undefined) => void,
+  setAuthError: (error: AuthError | undefined) => void,
   localData: AuthenticatedLocalData,
   endAccount: () => void,
 ) {
@@ -266,7 +252,7 @@ function useSignInActions(
     try {
       await localData.clear();
     } catch (cause) {
-      setAuthError(reportedMessage(cause, 'Could not close local account data.'));
+      setAuthError(reported(cause, 'localDataNotClosed'));
     }
   };
   const { runAsync, state, reset } = useAsyncAction(() => authClient.signOut({ onSignedOut }));
@@ -280,7 +266,7 @@ function useSignInActions(
       try {
         await authClient.signIn({ entry });
       } catch (cause) {
-        setAuthError(reportedMessage(cause, 'Could not open sign-in. Try again.'));
+        setAuthError(reported(cause, 'signInNotOpened'));
       }
     },
     signOut: async () => {
@@ -297,10 +283,9 @@ function useSignInActions(
 }
 
 /** Another tab can clear the session while the server does not answer, so the text follows the state. */
-function useSignOutFailure(signOutFailed: boolean, authenticated: boolean): string | undefined {
-  const copy = settingsCopy[useLanguage()];
+function signOutFailure(signOutFailed: boolean, authenticated: boolean): AuthError | undefined {
   if (!signOutFailed) return undefined;
-  return authenticated ? copy.signOutFailed : copy.signOutUnconfirmed;
+  return { text: authenticated ? 'signOutFailed' : 'signOutUnconfirmed' };
 }
 
 /** Sign-in state, the confirmed user and their local data partition. */
@@ -308,7 +293,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   const [hasSession, setHasSession] = useState(authClient.hasSession());
   const [expired, setExpired] = useState<SessionExpiredEvent>();
   const sessionExpiredReason = expired?.reason;
-  const [authError, setAuthError] = useState<string>();
+  const [shownError, setAuthError] = useState<AuthError>();
   const [confirmed, setConfirmed] = useState<ConfirmedUser>();
   const user = confirmed?.user;
   const { attempt, retrySession, loadNextAccount } = useAccountLoads(setConfirmed);
@@ -354,7 +339,6 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   }, [loadNextAccount]);
   const callbackProgress = useSessionEvents(endSession, startSession, setAuthError);
   const authenticated = hasSession && !callbackProgress.finishingSignIn;
-  const signOutFailure = useSignOutFailure(signOutFailed, authenticated);
   const { signInSession, sessionUnavailable } = useSignInSession(
     authenticated,
     attempt,
@@ -368,7 +352,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     sessionExpiredReason,
     ...callbackProgress,
     signInRefusal: useSignInRefusal(),
-    authError: authError ?? signOutFailure,
+    authError: shownError ?? signOutFailure(signOutFailed, authenticated),
     setAuthError,
     user,
     signInSession,
