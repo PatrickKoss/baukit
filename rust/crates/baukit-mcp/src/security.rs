@@ -353,11 +353,13 @@ async fn reject_token<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationP
 }
 
 fn rate_limited(retry_after: std::time::Duration) -> Response {
+    let rounded_up = retry_after
+        .as_secs()
+        .saturating_add(u64::from(retry_after.subsec_nanos() > 0));
     let mut response = error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
-    response.headers_mut().insert(
-        header::RETRY_AFTER,
-        HeaderValue::from(retry_after.as_secs().max(1)),
-    );
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(rounded_up.max(1)));
     response
 }
 
@@ -546,13 +548,7 @@ fn policy_denial<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
             "authentication_policy_unavailable",
             IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS,
         ),
-        PolicyDenial::RateLimited(retry_after) => {
-            let mut response = error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
-            if let Ok(value) = HeaderValue::from_str(&retry_after.as_secs().max(1).to_string()) {
-                response.headers_mut().insert(header::RETRY_AFTER, value);
-            }
-            response
-        }
+        PolicyDenial::RateLimited(retry_after) => rate_limited(retry_after),
     }
 }
 

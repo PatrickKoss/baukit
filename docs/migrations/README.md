@@ -288,6 +288,14 @@ crates and packages your product uses.
     - Give `refresh`, `ask` and `fetch` the option `{ passNetworkHold: true }` when a person presses a button, and never
       in an automatic retry.
     - Web: copy `web/src/pressed-load.ts` and use `usePressedLoad` on the pages that load data.
+33. Web and mobile apps that sync: the scheduler of `@baukit/sync-client` waits at most 60 s for
+    `SyncRateLimitError.retryAt`. If you pass a `retry.delayMs` of your own that was copied from the README, limit it
+    the same way: `Math.min(60_000, Math.max(0, Date.parse(error.retryAt) - Date.now()))`. Without the limit, a wrong
+    date or a device clock that was set back stops a triggered sync for that long.
+    - If your web app deletes an IndexedDB database because its version differs, remove that code. The database can hold
+      unsent changes. See [the guide](../guide/data-and-sync.md#never-delete-a-store-because-of-its-version).
+    - `503 audit_unavailable` and the `503 rate_limit_unavailable` of `/mcp` have `Retry-After`. A test that compares
+      all headers of these answers needs the new one.
 
 ## Upgrading 0.51.4 to 0.52.0
 
