@@ -11,6 +11,7 @@ mod port;
 mod postgres;
 #[cfg(all(test, feature = "postgres"))]
 mod postgres_plan_tests;
+mod security;
 
 pub use entry::{
     ActivityAction, ActivityActor, ActivityEntry, FeedOwner, NewActivity, RecordedActor,
@@ -24,3 +25,4 @@ pub use port::TransactionalActivityLog;
 pub use port::{ACTIVITY_RETENTION, ActivityLog, activity_purges};
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresActivityLog;
+pub use security::{AffectedAccount, SecurityActivity};

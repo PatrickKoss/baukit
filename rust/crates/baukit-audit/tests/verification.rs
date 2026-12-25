@@ -11,9 +11,10 @@ use std::{
 };
 
 use baukit_audit::{
-    Actor, AuditError, AuditEvent, AuditLog, BROKEN_TENANTS_METRIC, ChainBreak, ChainHead,
-    ChainVerification, LoginMethod, MemoryAuditLog, Outcome, RetentionOutcome, RetentionPolicy,
-    StoredEntry, SubjectRef, TenantId, TenantVerification, purges,
+    Actor, AuditChain, AuditError, AuditEvent, AuditLog, BROKEN_TENANTS_METRIC, BillingChange,
+    BillingReference, ChainBreak, ChainHead, ChainVerification, ChainVerifier, Code, ConsentChange,
+    DataClass, LoginMethod, MemoryAuditLog, Outcome, RetentionBatch, RetentionCursor,
+    RetentionPolicy, StoredEntry, SubjectRef, TenantId, TenantVerification, purges,
 };
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, PurgeError, Purges};
 use baukit_telemetry::metrics;
@@ -29,7 +30,7 @@ type TestError = Box<dyn Error + Send + Sync>;
 type Change = Box<dyn FnOnce(MemoryAuditLog) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 type Edit = fn(Vec<StoredEntry>) -> Vec<StoredEntry>;
 
-/// A log that another writer changes right before one of the reads of the walk, and that returns
+/// A log that another writer changes right before one of the reads of the main chain, and that returns
 /// edited entries.
 #[derive(Clone)]
 struct BusyLog {
@@ -70,7 +71,10 @@ impl BusyLog {
         self
     }
 
-    async fn read(&self) {
+    async fn read(&self, chain: AuditChain) {
+        if chain != AuditChain::Main {
+            return;
+        }
         let read = self.reads.fetch_add(1, Ordering::SeqCst);
         let due = self.change.lock().ok().and_then(|mut slot| {
             slot.take_if(|(at, _)| *at == read)
@@ -99,22 +103,27 @@ impl AuditLog for BusyLog {
     async fn entries(
         &self,
         tenant: &TenantId,
+        chain: AuditChain,
         after_seq: u64,
         limit: u32,
     ) -> Result<Vec<StoredEntry>, AuditError> {
-        self.read().await;
+        self.read(chain).await;
         if self.unreadable == Some(tenant.as_str()) {
             return Err(AuditError::Corrupt("unreadable row"));
         }
-        let page = self.log.entries(tenant, after_seq, limit).await?;
+        let page = self.log.entries(tenant, chain, after_seq, limit).await?;
         Ok((self.edit)(page))
     }
 
-    async fn head(&self, tenant: &TenantId) -> Result<Option<ChainHead>, AuditError> {
-        self.read().await;
+    async fn head(
+        &self,
+        tenant: &TenantId,
+        chain: AuditChain,
+    ) -> Result<Option<ChainHead>, AuditError> {
+        self.read(chain).await;
         match &self.head {
-            Some(head) => Ok(Some(head.clone())),
-            None => self.log.head(tenant).await,
+            Some(head) if chain == AuditChain::Main => Ok(Some(head.clone())),
+            _ => self.log.head(tenant, chain).await,
         }
     }
 
@@ -147,9 +156,12 @@ impl AuditLog for BusyLog {
         tenant: &TenantId,
         policy: &RetentionPolicy,
         now: Timestamp,
+        from: RetentionCursor,
         limit: NonZeroU32,
-    ) -> Result<RetentionOutcome, AuditError> {
-        self.log.retain_batch(tenant, policy, now, limit).await
+    ) -> Result<RetentionBatch, AuditError> {
+        self.log
+            .retain_batch(tenant, policy, now, from, limit)
+            .await
     }
 }
 
@@ -163,6 +175,8 @@ fn tenant() -> Result<TenantId, AuditError> {
     TenantId::new(TENANT)
 }
 
+const RETENTION: SignedDuration = SignedDuration::from_hours(24 * 400);
+
 /// Entry `seq` is written `seq` hours after the start.
 fn written(seq: u64) -> Result<Timestamp, jiff::Error> {
     Timestamp::from_second(START_SECOND)?
@@ -172,8 +186,7 @@ fn written(seq: u64) -> Result<Timestamp, jiff::Error> {
 /// A time at which `expired` entries are past their retention.
 fn expiring(expired: u64) -> Result<Timestamp, TestError> {
     let first_kept = written(expired + 1)?;
-    let period = RetentionPolicy::default().period(baukit_audit::DataClass::Security);
-    Ok(first_kept.checked_add(period)?)
+    Ok(first_kept.checked_add(RETENTION)?)
 }
 
 async fn append(log: &MemoryAuditLog, first: u64, last: u64) -> Result<(), TestError> {
@@ -198,19 +211,33 @@ async fn append_to(
     Ok(())
 }
 
-async fn append_export(log: &MemoryAuditLog, seq: u64) -> Result<(), TestError> {
+async fn append_purchase(log: &MemoryAuditLog, seq: u64) -> Result<(), TestError> {
     let subject = SubjectRef::from_uuid(Uuid::from_u128(1));
-    let event = AuditEvent::DataExported {
-        actor: Actor::Subject(subject),
+    let event = AuditEvent::BillingChanged {
         subject,
-        request_id: Uuid::from_u128(7),
+        change: BillingChange::Purchased,
+        reference: BillingReference::new("INV-1")?,
+    };
+    log.append(&tenant()?, &event, written(seq)?).await?;
+    Ok(())
+}
+
+async fn append_consent(log: &MemoryAuditLog, purpose: &str, seq: u64) -> Result<(), TestError> {
+    let event = AuditEvent::ConsentChanged {
+        subject: SubjectRef::from_uuid(Uuid::from_u128(1)),
+        purpose: Code::new(purpose)?,
+        policy_version: Code::new("v1")?,
+        change: ConsentChange::Granted,
+        given_at: None,
     };
     log.append(&tenant()?, &event, written(seq)?).await?;
     Ok(())
 }
 
 async fn rows(log: &MemoryAuditLog, tenant: &str) -> Result<usize, AuditError> {
-    let all = log.entries(&TenantId::new(tenant)?, 0, u32::MAX).await?;
+    let all = log
+        .entries(&TenantId::new(tenant)?, AuditChain::Main, 0, u32::MAX)
+        .await?;
     Ok(all.len())
 }
 
@@ -266,6 +293,22 @@ fn tampered<const SEQ: u64>(mut page: Vec<StoredEntry>) -> Vec<StoredEntry> {
     page
 }
 
+fn tampered_consent(page: Vec<StoredEntry>) -> Vec<StoredEntry> {
+    tampered_in(AuditChain::Consent, page)
+}
+
+fn tampered_billing(page: Vec<StoredEntry>) -> Vec<StoredEntry> {
+    tampered_in(AuditChain::Billing, page)
+}
+
+fn tampered_in(chain: AuditChain, page: Vec<StoredEntry>) -> Vec<StoredEntry> {
+    if page.iter().any(|entry| entry.chain == chain) {
+        tampered::<2>(page)
+    } else {
+        page
+    }
+}
+
 fn without<const SEQ: u64>(mut page: Vec<StoredEntry>) -> Vec<StoredEntry> {
     page.retain(|entry| entry.seq != SEQ);
     page
@@ -316,7 +359,7 @@ async fn a_tampered_last_entry_is_found_during_an_append() -> Result<(), TestErr
         .await?;
     assert_eq!(
         verification,
-        TenantVerification::Broken(ChainBreak::Hash { seq: 3 })
+        TenantVerification::Broken(AuditChain::Main, ChainBreak::Hash { seq: 3 })
     );
     Ok(())
 }
@@ -330,14 +373,14 @@ async fn a_missing_last_entry_is_found() -> Result<(), TestError> {
     let log = log_of(3).await?;
     assert_eq!(
         BusyLog::new(&log, without::<3>).verify().await?,
-        TenantVerification::Broken(missing.clone())
+        TenantVerification::Broken(AuditChain::Main, missing.clone())
     );
     assert_eq!(
         BusyLog::new(&log, without::<3>)
             .before_read(FIRST_PAGE, append_later(4, 4))
             .verify()
             .await?,
-        TenantVerification::Broken(missing)
+        TenantVerification::Broken(AuditChain::Main, missing)
     );
     Ok(())
 }
@@ -351,7 +394,7 @@ async fn a_tampered_entry_appended_during_the_walk_is_found() -> Result<(), Test
         .await?;
     assert_eq!(
         verification,
-        TenantVerification::Broken(ChainBreak::Hash { seq: 4 })
+        TenantVerification::Broken(AuditChain::Main, ChainBreak::Hash { seq: 4 })
     );
     Ok(())
 }
@@ -365,10 +408,13 @@ async fn a_gap_above_the_moved_anchor_is_found() -> Result<(), TestError> {
         .await?;
     assert_eq!(
         verification,
-        TenantVerification::Broken(ChainBreak::Gap {
-            seq: 651,
-            expected: 650
-        })
+        TenantVerification::Broken(
+            AuditChain::Main,
+            ChainBreak::Gap {
+                seq: 651,
+                expected: 650
+            }
+        )
     );
     Ok(())
 }
@@ -376,17 +422,23 @@ async fn a_gap_above_the_moved_anchor_is_found() -> Result<(), TestError> {
 #[tokio::test]
 async fn an_entry_behind_the_head_is_a_break() -> Result<(), TestError> {
     let log = log_of(3).await?;
-    let shorter = log.head(&tenant()?).await?.ok_or("no head")?;
+    let shorter = log
+        .head(&tenant()?, AuditChain::Main)
+        .await?
+        .ok_or("no head")?;
     append(&log, 4, 4).await?;
     assert_eq!(
         BusyLog::new(&log, unedited)
             .with_head(shorter)
             .verify()
             .await?,
-        TenantVerification::Broken(ChainBreak::Head {
-            head_seq: 3,
-            last_seq: 4
-        })
+        TenantVerification::Broken(
+            AuditChain::Main,
+            ChainBreak::Head {
+                head_seq: 3,
+                last_seq: 4
+            }
+        )
     );
     Ok(())
 }
@@ -433,28 +485,90 @@ async fn the_chain_verifies_after_every_retention_batch() -> Result<(), TestErro
     const KEPT_LONGER: u64 = 22;
 
     let log = log_of(KEPT_LONGER - 1).await?;
-    append_export(&log, KEPT_LONGER).await?;
+    let event = AuditEvent::ConfigChanged {
+        actor: Actor::System,
+        key: Code::new("feature.flag")?,
+    };
+    log.append(&tenant()?, &event, written(KEPT_LONGER)?)
+        .await?;
     append(&log, KEPT_LONGER + 1, EXPIRED + 5).await?;
+    let policy = RetentionPolicy::default().with_days(DataClass::Administration, 1_000)?;
     let now = expiring(EXPIRED)?;
     let verification = ChainVerification::new(log.clone());
     let mut batches = Vec::new();
-    loop {
+    let mut next = Some(RetentionCursor::START);
+    while let Some(from) = next {
         let batch = log
-            .retain_batch(&tenant()?, &RetentionPolicy::default(), now, LIMIT)
+            .retain_batch(&tenant()?, &policy, now, from, LIMIT)
             .await?;
         assert!(matches!(
             verification.verify_tenant(&tenant()?).await?,
             TenantVerification::Intact(_)
         ));
-        batches.push((batch.redacted, batch.deleted, batch.anchor_seq));
-        if !batch.more {
-            break;
+        if from.chain == AuditChain::Main {
+            batches.push((batch.outcome.redacted, batch.outcome.deleted));
         }
+        next = batch.next;
     }
     assert_eq!(
         batches,
-        [(10, 10, 11), (10, 10, 21), (4, 1, 22)],
-        "the export holds the anchor and the logins behind it lose their payload"
+        [(10, 0), (10, 0), (4, 0), (0, 10), (0, 10), (0, 1)],
+        "the config entry holds the anchor and the logins behind it lose their payload"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_break_in_any_chain_counts_the_tenant_once() -> Result<(), TestError> {
+    let log = log_of(2).await?;
+    for (seq, purpose) in [(1, "analytics"), (2, "sale")] {
+        append_consent(&log, purpose, seq).await?;
+        append_purchase(&log, seq).await?;
+    }
+    assert_eq!(
+        ChainVerification::new(log.clone())
+            .verify_tenant(&tenant()?)
+            .await?,
+        TenantVerification::Intact(6)
+    );
+    for (edit, chain) in [
+        (tampered_consent as Edit, AuditChain::Consent),
+        (tampered_billing, AuditChain::Billing),
+    ] {
+        let verification = ChainVerification::new(BusyLog::new(&log, edit));
+        assert_eq!(
+            verification.verify_tenant(&tenant()?).await?,
+            TenantVerification::Broken(chain, ChainBreak::Hash { seq: 2 })
+        );
+        let summary = verification.verify_all().await?;
+        assert_eq!((summary.intact, summary.broken), (0, 1));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_entry_moved_into_another_chain_is_found() -> Result<(), TestError> {
+    let log = MemoryAuditLog::new();
+    append_purchase(&log, 1).await?;
+    let head = log
+        .head(&tenant()?, AuditChain::Billing)
+        .await?
+        .ok_or("no head")?;
+    let entries = log.entries(&tenant()?, AuditChain::Billing, 0, 1).await?;
+    let mut moved = entries.first().ok_or("no entry")?.clone();
+    let in_consent = |entry: &StoredEntry| -> Result<Option<String>, TestError> {
+        let tenant = tenant()?;
+        let mut verifier = ChainVerifier::new(&tenant, AuditChain::Consent, &head);
+        Ok(verifier.check(entry).err().map(|error| error.to_string()))
+    };
+    assert_eq!(
+        in_consent(&moved)?.as_deref(),
+        Some("entry 1: belongs to another chain")
+    );
+    moved.chain = AuditChain::Consent;
+    assert_eq!(
+        in_consent(&moved)?.as_deref(),
+        Some("entry 1: hash does not match its content")
     );
     Ok(())
 }

@@ -23,7 +23,7 @@ fn alice(store: &PostgresErasureStore) -> WriteFence {
     WriteFence::new(store.clone(), "alice", Some(Timestamp::now()))
 }
 
-async fn someone_waits_for_a_lock(pool: &PgPool) -> TestResult {
+pub(crate) async fn someone_waits_for_a_lock(pool: &PgPool) -> TestResult {
     for _ in 0..LOCK_POLLS {
         let waiting: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity

@@ -2,6 +2,8 @@ use std::future::Future;
 
 use baukit_core::clock::{Clock, SystemClock};
 use jiff::Timestamp;
+#[cfg(feature = "activity")]
+use sqlx::PgConnection;
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::{ErasureError, PostgresErasureStore, postgres::ScopedWrites};
@@ -27,6 +29,32 @@ impl WriteFence {
             subject: subject.into(),
             authenticated_at,
         }
+    }
+
+    #[cfg(feature = "activity")]
+    pub(crate) fn subject(&self) -> &str {
+        &self.subject
+    }
+
+    #[cfg(feature = "activity")]
+    pub(crate) async fn begin(&self) -> Result<Transaction<'static, Postgres>, ErasureError> {
+        self.store
+            .begin_guarded_write(&self.subject, self.authenticated_at)
+            .await
+    }
+
+    #[cfg(feature = "activity")]
+    pub(crate) async fn begin_unguarded(
+        &self,
+    ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+        self.store.begin_unguarded().await
+    }
+
+    #[cfg(feature = "activity")]
+    pub(crate) async fn admits(&self, connection: &mut PgConnection) -> Result<bool, ErasureError> {
+        self.store
+            .lock_and_admit(connection, &self.subject, self.authenticated_at)
+            .await
     }
 
     async fn try_begin(&self) -> Result<Option<Transaction<'static, Postgres>>, ErasureError> {

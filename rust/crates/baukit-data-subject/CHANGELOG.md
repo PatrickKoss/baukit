@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `consent::withdraw_and_erase_consents` records a withdrawal for each active consent of an account and then deletes its records. The audit log can so prove the consent for 3 more years. Call it in the erasure transaction in place of `erase_consents`.
+
+### Changed
+
+- The audit entry of a withdrawal says when the consent was given.
+
 ## [0.52.0] - 2026-12-25
 
 ### Changed

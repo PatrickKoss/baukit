@@ -326,7 +326,12 @@ and a grant for a covered purpose in the same request gets `409 consent_global_p
 Layer `record_global_privacy_control` on the other authenticated routes so the signal counts wherever
 it arrives. When the store cannot record the opt-out, the middleware answers 503 instead of running the
 handler. Mount the routes inside the authentication and rate-limit layers and merge `ConsentOpenApi`
-into the product's OpenAPI document. Call `erase_consents` from the product's erasure transaction.
+into the product's OpenAPI document.
+
+Call `withdraw_and_erase_consents` in the product's erasure transaction, before the erasure itself is recorded.
+It writes a withdrawal with the date of the consent to the audit log for each active consent, and then deletes
+the records. The log can so prove the consent after the account is gone. `erase_consents` only deletes, for a
+product without an audit log.
 
 Code that processes personal data checks the consent in its own transaction. `consent_permits` takes the
 connection, the policy, the purpose and every account name of one person, and the latest decision among
