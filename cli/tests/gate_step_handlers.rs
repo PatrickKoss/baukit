@@ -247,6 +247,46 @@ fn the_model_traces_step_costs_nothing_without_a_model_and_fails_on_an_unpaired_
     Ok(())
 }
 
+#[test]
+fn the_model_mutants_step_installs_the_packages_its_paired_tests_name() -> anyhow::Result<()> {
+    let components = [Component::Backend, Component::Web, Component::Mobile];
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &components, None))?;
+    std::fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        "use_baukit_root() { :; }\nstart_test_postgres() { :; }\n\
+         step_web_install() { echo web >>calls; count checked 1 install; }\n\
+         step_mobile_install() { echo mobile >>calls; count checked 1 install; }\n\
+         run_baukit_cli() { echo \"$*\" >>calls; echo 'checked 1 mutant' >>\"$BAUKIT_GATE_COUNTS\"; }\n",
+    )?;
+    for (declaration, installs) in [
+        ("command = [\"cargo\", \"test\"] # not mobile\n", ""),
+        (
+            "command = [\"corepack\", \"pnpm\", \"--dir\", \"mobile\", \"exec\", \"jest\"]\n",
+            "mobile\n",
+        ),
+        (
+            "command = [\"sh\", \"-c\", \"cd web && corepack pnpm test\"]\n",
+            "web\n",
+        ),
+        (
+            "command = [\"sh\", \"paired.sh\"]\nmutant = { file = \"mobile/src/sync.ts\" }\n",
+            "mobile\n",
+        ),
+    ] {
+        std::fs::write(root.join("calls"), "")?;
+        std::fs::write(root.join("models/verify.toml"), declaration)?;
+        let run = gate(&root, &["--step", "model-mutants"])?;
+        assert!(run.status.success(), "{declaration}: {run:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("calls"))?,
+            format!("{installs}models verify --mutants\n"),
+            "{declaration}"
+        );
+    }
+    Ok(())
+}
+
 const FAKE_MUTANTS_DOCKER: &str = r#"#!/bin/sh
 case $1 in
   run) echo run >> "$DOCKER_CALLS" ;;

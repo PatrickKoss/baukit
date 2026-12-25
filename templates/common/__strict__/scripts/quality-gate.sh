@@ -423,8 +423,21 @@ verify_models() {
 step_model_traces() { verify_models; }
 
 # model-mutants is not in --list-steps: the nightly workflow runs it.
-step_model_mutants() { verify_models --mutants; }
-
+step_model_mutants() {
+{% if context.web %}  if paired_test_names web; then
+    BAUKIT_PLAYWRIGHT_IMAGE=1 sh scripts/quality-gate.sh --step web-install
+  fi
+{% endif %}{% if context.mobile %}  if paired_test_names mobile; then
+    sh scripts/quality-gate.sh --step mobile-install
+  fi
+{% endif %}  verify_models --mutants
+}
+{% if context.web or context.mobile %}
+paired_test_names() {
+  [ -f models/verify.toml ] \
+    && grep -Eq "^[^#]*[^#[:alnum:]_-]$1([^[:alnum:]_-]|\$)" models/verify.toml
+}
+{% endif %}
 step_models_inductive() {
   counted sh scripts/models-inductive.sh
 }

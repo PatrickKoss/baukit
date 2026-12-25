@@ -816,7 +816,8 @@ or `failed`.
 
 `--mutants` copies the repository into `.tools/model-mutants`, plants each `mutant` there, runs the paired
 test and expects TLC to reject a trace. A mutant whose traces all pass is reported as `SURVIVED`. A mutant
-that does not compile is an error, not a catch.
+that does not compile is an error, not a catch. When a mutant leaves no trace, the command runs the
+paired test once more without it and says whether the test writes a trace at all.
 
 A repository without a trace spec and without `models/verify.toml` passes without Java, a test or a
 download. The command exits 1 on a finding and 2 when it cannot run, for example when `old` no longer
