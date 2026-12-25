@@ -78,7 +78,8 @@ fn provider_claims(
 ) -> Result<baukit_test::JwtClaims, Box<dyn Error>> {
     let mut claims = server
         .claims("user_123", "api", Duration::from_secs(300))?
-        .claim("azp", "https://app.example");
+        .claim("azp", "https://app.example")
+        .claim("sid", "session_123");
     if provider != "oidc" {
         claims.aud = None;
     }

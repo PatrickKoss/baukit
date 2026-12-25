@@ -21,7 +21,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(5);
 /// Every category this product exports. Add a category here and point the table's `export`
 /// entry in `data-inventory.toml` at `GET /me/export`.
 pub const EXPORT_CATEGORIES: [&str; 5] =
-    ["profile", "items", "consents", "apiTokens", "agentGrants"];
+    ["profile", "items", "consents", "api_tokens", "agent_grants"];
 
 #[utoipa::path(
     get,

@@ -379,7 +379,17 @@ export interface components {
             permissions: string[];
         };
         /** @description The answer to a creation. `token` is in no other answer. */
-        CreatedApiTokenDto: components["schemas"]["ApiTokenDto"] & {
+        CreatedApiTokenDto: {
+            active: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            displayPrefix: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            permissions: string[];
             /** @description The secret. The server keeps only its hash, so show it once. */
             token: string;
         };

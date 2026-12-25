@@ -6,7 +6,11 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, header},
 };
-use baukit_auth::{AuthState, client_auth::ClientAuth};
+use baukit_auth::{
+    AuthState,
+    access::{AccessTable, Route},
+    client_auth::ClientAuth,
+};
 use baukit_config::{Environment, HttpConfig, LiveSecret, Secret};
 use baukit_data_subject::consent::{ConsentService, PostgresConsentStore};
 use baukit_erasure::{
@@ -34,7 +38,9 @@ use crate::support::{
 use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
+use {{ context.app_crate }}_api::access::ROUTES;
 use {{ context.app_crate }}_api::access::access_table;
+use {{ context.app_crate }}_api::openapi_document;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::AuthConfig;
 use {{ context.app_crate }}_bin::ConsentConfig;
@@ -198,7 +204,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
                     ),
                     credentials: test_credentials().map_err(|error| error.to_string())?,
                 },
-                access_table()?,
+                access_table_under(self.prefix)?,
                 &HttpConfig::default(),
                 baukit_config::Environment::Local,
             )?;
@@ -279,6 +285,23 @@ impl IdentityErasureAdapter for EndpointAdapter {
             Ok(())
         })
     }
+}
+
+/// The rules of a product that nests its router, whose paths then start with `prefix`.
+fn access_table_under(prefix: &str) -> Result<AccessTable, TestError> {
+    if prefix.is_empty() {
+        return Ok(access_table()?);
+    }
+    let routes: Vec<Route> = ROUTES
+        .iter()
+        .map(|(method, path, access)| {
+            let path: &'static str = format!("{prefix}{path}").leak();
+            (method.clone(), path, *access)
+        })
+        .collect();
+    let mut document = openapi_document();
+    document.paths.paths.clear();
+    Ok(AccessTable::new(&routes, &document)?)
 }
 
 #[tokio::test]
@@ -420,6 +443,8 @@ async fn retained_identity_reonboards_with_a_new_profile_and_rejects_old_session
     }
     let fresh =
         jiff::Timestamp::from_second(fence.as_second() + 1).map_err(|_| "fresh login timestamp")?;
+    let until_fresh = jiff::Timestamp::now().duration_until(fresh);
+    tokio::time::sleep(until_fresh.try_into().unwrap_or_default()).await;
     let onboarded = adapter
         .request_with_authenticated_at("returning-subject", "GET", "/me", None, Some(fresh))
         .await?;

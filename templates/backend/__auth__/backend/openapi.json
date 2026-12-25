@@ -294,24 +294,52 @@
         "type": "object"
       },
       "CreatedApiTokenDto": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ApiTokenDto"
+        "description": "The answer to a creation. `token` is in no other answer.",
+        "properties": {
+          "active": {
+            "type": "boolean"
           },
-          {
-            "properties": {
-              "token": {
-                "description": "The secret. The server keeps only its hash, so show it once.",
-                "type": "string"
-              }
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "displayPrefix": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
             },
-            "required": [
-              "token"
-            ],
-            "type": "object"
+            "type": "array",
+            "uniqueItems": true
+          },
+          "token": {
+            "description": "The secret. The server keeps only its hash, so show it once.",
+            "type": "string"
           }
+        },
+        "required": [
+          "id",
+          "name",
+          "displayPrefix",
+          "permissions",
+          "createdAt",
+          "expiresAt",
+          "active",
+          "token"
         ],
-        "description": "The answer to a creation. `token` is in no other answer."
+        "type": "object"
       },
       "CurrentUserDto": {
         "properties": {

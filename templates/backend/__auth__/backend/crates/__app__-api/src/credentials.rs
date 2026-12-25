@@ -132,8 +132,13 @@ impl ApiTokenDto {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedApiTokenDto {
-    #[serde(flatten)]
-    pub api_token: ApiTokenDto,
+    pub id: Uuid,
+    pub name: String,
+    pub display_prefix: String,
+    pub permissions: BTreeSet<String>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub active: bool,
     /// The secret. The server keeps only its hash, so show it once.
     pub token: String,
 }
@@ -285,8 +290,15 @@ async fn create_api_token<P: ApiPorts>(
         .issue_at(owner, wanted, now)
         .await
         .map_err(token_error)?;
+    let shown = ApiTokenDto::new(issued.token, now)?;
     let created = CreatedApiTokenDto {
-        api_token: ApiTokenDto::new(issued.token, now)?,
+        id: shown.id,
+        name: shown.name,
+        display_prefix: shown.display_prefix,
+        permissions: shown.permissions,
+        created_at: shown.created_at,
+        expires_at: shown.expires_at,
+        active: shown.active,
         token: issued.secret,
     };
     Ok((StatusCode::CREATED, Json(created)))

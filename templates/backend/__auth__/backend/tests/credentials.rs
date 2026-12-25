@@ -44,6 +44,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 const OWNER: &str = "credential-owner";
 const STRANGER: &str = "credential-stranger";
 const AGENT: &str = "https://agent.example/client.json";
+const WEB_ORIGIN: &str = "https://app.example";
 const MANAGE_URL: &str = "https://app.example/settings/permissions";
 {% if context.mcp and context.auth_oidc %}const MCP_RESOURCE: &str = "http://localhost/mcp";
 {% endif %}const ALL_SCOPES: &str = "items:read items:write items:delete";
@@ -102,6 +103,7 @@ impl World {
         config.product.auth.issuer = issuer.issuer().to_owned();
         AUDIENCE.clone_into(&mut config.product.auth.audience);
         config.product.auth.manage_url = Some(MANAGE_URL.to_owned());
+        config.http.cors_allowed_origins = vec![WEB_ORIGIN.to_owned()];
 {% if context.mcp and context.auth_oidc %}        config.product.mcp.enabled = true;
         config.product.mcp.issuer = issuer.issuer().to_owned();
         MCP_RESOURCE.clone_into(&mut config.product.mcp.resource_url);
