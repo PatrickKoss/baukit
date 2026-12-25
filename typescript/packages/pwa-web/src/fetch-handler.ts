@@ -95,7 +95,10 @@ interface CacheAccess<TResponse> {
   readonly fetchAndStore: () => Promise<TResponse>;
 }
 
-function createCacheAccess<TRequest extends FetchLikeRequest, TResponse extends FetchLikeResponse>(
+export function createCacheAccess<
+  TRequest extends FetchLikeRequest,
+  TResponse extends FetchLikeResponse,
+>(
   ports: FetchListenerPorts<TRequest, TResponse>,
   reportError: ReportError,
 ): (request: TRequest, decision: CacheStrategyDecision) => CacheAccess<TResponse> {
@@ -129,7 +132,8 @@ function createCacheAccess<TRequest extends FetchLikeRequest, TResponse extends 
   };
 }
 
-async function cacheFirst<TResponse>(cache: CacheAccess<TResponse>): Promise<TResponse> {
+/** Returns the stored answer, or fetches the request and stores its answer. */
+export async function cacheFirst<TResponse>(cache: CacheAccess<TResponse>): Promise<TResponse> {
   return (await cache.ownEntry()) ?? cache.fetchAndStore();
 }
 
