@@ -1,7 +1,7 @@
 //! `PostgresConsentStore` against PostgreSQL, with the audit chain in the same transaction.
 use baukit_audit::{
-    AuditAction, AuditError, AuditEvents, AuditLog as _, PostgresAuditEvents, PostgresAuditLog,
-    TenantId, TransactionalAuditEvents,
+    AuditAction, AuditChain, AuditError, AuditEvents, AuditLog as _, PostgresAuditEvents,
+    PostgresAuditLog, TenantId, TransactionalAuditEvents,
 };
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -82,7 +82,7 @@ async fn history_is_scoped_to_the_account_and_audited() -> Result<(), Box<dyn Er
     assert!(store.history("carol").await?.is_empty());
 
     let log = PostgresAuditLog::new(pool.clone());
-    let entries = log.entries(&tenant, 0, 10).await?;
+    let entries = log.entries(&tenant, AuditChain::Consent, 0, 10).await?;
     let types: Vec<_> = entries
         .iter()
         .map(|entry| entry.event_type.as_str())
@@ -216,7 +216,7 @@ async fn concurrent_gpc_signals_store_one_withdrawal_and_one_audit_entry()
     assert_eq!(history[0].decision, ConsentDecision::Withdrawn);
     assert_eq!(history[0].source, ConsentSource::GlobalPrivacyControl);
     let entries = PostgresAuditLog::new(pool.clone())
-        .entries(&tenant, 0, 10)
+        .entries(&tenant, AuditChain::Consent, 0, 10)
         .await?;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].event_type.as_str(), "consent_changed");

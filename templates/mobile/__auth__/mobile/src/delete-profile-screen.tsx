@@ -4,7 +4,10 @@ import { announce, focusAccessibilityElement } from '@baukit/a11y-core';
 import { useAsyncAction } from '@baukit/async/react';
 import type { ProductProfileErasureResult } from '@baukit/data-contracts';
 import { ApiError } from '@baukit/api-runtime';
-import type { ProfileErasureOperation } from '@baukit/api-runtime/erasure';
+import type {
+  ProfileErasureOperation,
+  ProfileErasurePollingOptions,
+} from '@baukit/api-runtime/erasure';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from './action-button';
@@ -12,7 +15,10 @@ import { useTheme, type AppTheme } from './theme';
 
 interface DeleteProfileScreenProps {
   readonly erase: () => Promise<ProductProfileErasureResult>;
-  readonly poll?: (operationId: string, signal: AbortSignal) => Promise<ProfileErasureOperation>;
+  readonly poll?: (
+    operationId: string,
+    options: ProfileErasurePollingOptions,
+  ) => Promise<ProfileErasureOperation>;
   readonly available?: boolean;
   /** Set while signed out: the idle screen asks for sign-in instead of confirmation. */
   readonly onSignIn?: () => void;
@@ -67,8 +73,8 @@ function useStatusPolling(
 ): StatusPolling {
   const [operation, setOperation] = useState<ProfileErasureOperation>();
   const [statusError, setStatusError] = useState<StatusError>(null);
-  const [pollRound, setPollRound] = useState(0);
-  const [finishedRound, setFinishedRound] = useState<number | null>(null);
+  const [pollRound, setPollRound] = useState({ passNetworkHold: false });
+  const [finishedRound, setFinishedRound] = useState<typeof pollRound>();
 
   useEffect(() => {
     if (poll === undefined || pendingId === null) return;
@@ -77,7 +83,10 @@ function useStatusPolling(
     const controller = new AbortController();
     async function checkStatus(): Promise<void> {
       try {
-        const next = await readStatus(operationId, controller.signal);
+        const next = await readStatus(operationId, {
+          ...pollRound,
+          signal: controller.signal,
+        });
         if (!controller.signal.aborted) setOperation(next);
       } catch (cause) {
         if (!controller.signal.aborted) {
@@ -101,7 +110,7 @@ function useStatusPolling(
     checking: poll !== undefined && pendingId !== null && finishedRound !== pollRound,
     recheck: () => {
       setStatusError(null);
-      setPollRound((round) => round + 1);
+      setPollRound({ passNetworkHold: true });
     },
   };
 }

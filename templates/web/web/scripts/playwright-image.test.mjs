@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const script = new URL('./playwright-image.sh', import.meta.url);
+const retryScript = new URL('../../scripts/docker-retry.sh', import.meta.url);
 
 async function checkout(
   t,
@@ -19,6 +20,8 @@ async function checkout(
   await mkdir(join(web, 'scripts'), { recursive: true });
   await mkdir(playwright, { recursive: true });
   await copyFile(script, join(web, 'scripts', 'playwright-image.sh'));
+  await mkdir(join(root, 'scripts'));
+  await copyFile(retryScript, join(root, 'scripts', 'docker-retry.sh'));
   await writeFile(
     join(playwright, 'package.json'),
     `{\n  "version": "${version}",\n  "main": "cli.js"\n}\n`,
@@ -27,7 +30,13 @@ async function checkout(
   await mkdir(bin);
   await writeFile(
     join(bin, 'docker'),
-    `#!/bin/sh\nif [ "$1" = info ]; then echo '${cpus} ${securityOptions}'; exit 0; fi\nprintf '%s\\0' "$@" > "${join(root, 'docker-arguments')}"
+    `#!/bin/sh\nif [ "$1" = info ]; then echo '${cpus} ${securityOptions}'; exit 0; fi\n[ "$1" != image ] || exit \${IMAGE_MISSING:-0}
+if [ "$1" = pull ]; then
+  echo pull >> "${join(root, 'pulls')}"
+  [ "$(wc -l < "${join(root, 'pulls')}")" -gt 1 ] || { echo "$PULL_FAILURE" >&2; exit 1; }
+  exit 0
+fi
+printf '%s\\0' "$@" > "${join(root, 'docker-arguments')}"
 while [ "\${1#*@sha256:}" = "$1" ]; do shift; done; shift; exec "$@"\n`,
   );
   await chmod(join(bin, 'docker'), 0o755);
@@ -61,6 +70,19 @@ else process.exit(Number(process.env.CLI_STATUS ?? 0));
     (await readFile(join(root, 'docker-arguments'), 'utf8')).split('\0').slice(0, -1);
   return { root, web, run, start, dockerArguments, cgroupRoot };
 }
+
+test('pulls an absent image, again after a reset connection but not when it is missing', async (t) => {
+  for (const [PULL_FAILURE, status, pulls] of [
+    ['read tcp 10.0.0.2:4->10.0.0.3:443: read: connection reset by peer', 0, 2],
+    ['manifest unknown: manifest unknown', 1, 1],
+  ]) {
+    const { root, run } = await checkout(t);
+    const env = { IMAGE_MISSING: '1', PULL_FAILURE, DOCKER_RETRY_DELAY_SECONDS: '0' };
+    const result = run(['test'], env);
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(await readFile(join(root, 'pulls'), 'utf8'), 'pull\n'.repeat(pulls));
+  }
+});
 
 test('runs the Playwright CLI in the pinned image without a network', async (t) => {
   const { root, web, run, dockerArguments } = await checkout(t);

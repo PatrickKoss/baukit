@@ -2,9 +2,10 @@
 use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
 
 use baukit_audit::{
-    Actor, AuditEvent, AuditLog as _, BROKEN_TENANTS_METRIC, ChainBreak, ChainVerification, Code,
-    LoginMethod, Outcome, PostgresAuditLog, RetentionOutcome, RetentionPolicy, SubjectRef,
-    TenantId, TenantVerification, VERIFICATIONS_METRIC,
+    Actor, AuditChain, AuditEvent, AuditLog as _, BROKEN_TENANTS_METRIC, ChainBreak,
+    ChainVerification, Code, DataClass, LoginMethod, Outcome, PostgresAuditLog, RetentionCursor,
+    RetentionOutcome, RetentionPolicy, SubjectRef, TenantId, TenantVerification,
+    VERIFICATIONS_METRIC,
 };
 use baukit_telemetry::metrics;
 use jiff::{SignedDuration, Timestamp};
@@ -38,12 +39,17 @@ fn login(subject: SubjectRef) -> AuditEvent {
     }
 }
 
-fn export(subject: SubjectRef) -> AuditEvent {
-    AuditEvent::DataExported {
-        actor: Actor::Subject(subject),
-        subject,
-        request_id: Uuid::new_v4(),
-    }
+fn rotation() -> Result<AuditEvent, baukit_audit::AuditError> {
+    Ok(AuditEvent::AdminAction {
+        actor: Actor::System,
+        action: Code::new("rotate.keys")?,
+        target: None,
+    })
+}
+
+async fn anchor(log: &PostgresAuditLog, tenant: &TenantId) -> Result<u64, Box<dyn Error>> {
+    let head = log.head(tenant, AuditChain::Main).await?.ok_or("no head")?;
+    Ok(head.anchor_seq)
 }
 
 fn subject() -> SubjectRef {
@@ -56,7 +62,7 @@ async fn intact_count(log: &PostgresAuditLog, tenant: &TenantId) -> Result<u64, 
         .await?
     {
         TenantVerification::Intact(count) => Ok(count),
-        TenantVerification::Broken(chain_break) => Err(chain_break.into()),
+        TenantVerification::Broken(_, chain_break) => Err(chain_break.into()),
     }
 }
 
@@ -82,7 +88,10 @@ async fn parallel_appends_keep_one_chain() -> Result<(), Box<dyn Error>> {
         writer.await??;
     }
     let expected = u64::try_from(WRITERS * APPENDS_PER_WRITER)?;
-    let head = log.head(&tenant).await?.ok_or("no head")?;
+    let head = log
+        .head(&tenant, AuditChain::Main)
+        .await?
+        .ok_or("no head")?;
     assert_eq!(head.seq, expected);
     assert_eq!(intact_count(&log, &tenant).await?, expected);
     Ok(())
@@ -142,18 +151,20 @@ async fn reads_are_scoped_to_the_tenant() -> Result<(), Box<dyn Error>> {
     log.append(&owner, &login(subject()), Timestamp::now())
         .await?;
 
-    assert_eq!(log.entries(&owner, 0, 10).await?.len(), 2);
+    assert_eq!(log.entries(&owner, AuditChain::Main, 0, 10).await?.len(), 2);
     assert!(
-        log.entries(&other, 0, 10).await?.is_empty(),
+        log.entries(&other, AuditChain::Main, 0, 10)
+            .await?
+            .is_empty(),
         "second tenant sees nothing"
     );
-    assert!(log.head(&other).await?.is_none());
+    assert!(log.head(&other, AuditChain::Main).await?.is_none());
 
     let foreign = log
         .append(&other, &login(subject()), Timestamp::now())
         .await?;
     assert_eq!(foreign.seq, 1, "each tenant has its own chain");
-    let owner_entries = log.entries(&owner, 0, 10).await?;
+    let owner_entries = log.entries(&owner, AuditChain::Main, 0, 10).await?;
     assert!(owner_entries.iter().all(|entry| entry.tenant == owner));
     assert_eq!(intact_count(&log, &owner).await?, 2);
     assert_eq!(intact_count(&log, &other).await?, 1);
@@ -166,33 +177,35 @@ async fn retention_deletes_the_expired_prefix_and_keeps_the_chain() -> Result<()
     let (_container, pool) = fixture().await?;
     let log = PostgresAuditLog::new(pool.clone());
     let tenant = tenant("tenant-a")?;
+    let policy = RetentionPolicy::default().with_days(DataClass::Administration, 1_000)?;
     let now = Timestamp::now();
     let old = now - SignedDuration::from_hours(24 * 500);
-    let who = subject();
-    log.append(&tenant, &login(who), old).await?;
-    log.append(&tenant, &login(who), old).await?;
-    log.append(&tenant, &export(who), old).await?;
-    log.append(&tenant, &login(who), old).await?;
-    log.append(&tenant, &login(who), now).await?;
+    for event in [
+        login(subject()),
+        login(subject()),
+        rotation()?,
+        login(subject()),
+    ] {
+        log.append(&tenant, &event, old).await?;
+    }
+    log.append(&tenant, &login(subject()), now).await?;
 
-    let outcome = log
-        .apply_retention(&tenant, &RetentionPolicy::default(), now)
-        .await?;
+    let outcome = log.apply_retention(&tenant, &policy, now).await?;
     assert_eq!(
-        outcome.deleted, 2,
-        "the two expired logins before the export"
+        outcome,
+        RetentionOutcome {
+            redacted: 3,
+            deleted: 2
+        },
+        "every expired payload, and the two logins before the entry that stays longer"
     );
-    assert_eq!(outcome.redacted, 3, "every expired security payload");
-    assert_eq!(outcome.anchor_seq, 3);
-
-    let entries = log.entries(&tenant, 0, 10).await?;
-    let seqs: Vec<u64> = entries.iter().map(|entry| entry.seq).collect();
-    assert_eq!(seqs, [3, 4, 5]);
-    assert!(
-        entries.first().ok_or("entry")?.payload.is_some(),
-        "privacy keeps 3 years"
-    );
-    assert!(entries.get(1).ok_or("entry")?.payload.is_none());
+    let entries = log.entries(&tenant, AuditChain::Main, 0, 10).await?;
+    let kept: Vec<(u64, bool)> = entries
+        .iter()
+        .map(|entry| (entry.seq, entry.payload.is_some()))
+        .collect();
+    assert_eq!(kept, [(3, true), (4, false), (5, true)]);
+    assert_eq!(anchor(&log, &tenant).await?, 3);
     assert_eq!(intact_count(&log, &tenant).await?, 3);
 
     let delete = sqlx::query("DELETE FROM baukit_audit_entries WHERE seq = 3")
@@ -201,13 +214,10 @@ async fn retention_deletes_the_expired_prefix_and_keeps_the_chain() -> Result<()
     assert!(delete.is_err(), "rows at or above the anchor stay");
 
     let all_expired = now + SignedDuration::from_hours(24 * 4000);
-    let outcome = log
-        .apply_retention(&tenant, &RetentionPolicy::default(), all_expired)
-        .await?;
-    assert_eq!(outcome.anchor_seq, 6);
-    assert!(log.entries(&tenant, 0, 10).await?.is_empty());
+    log.apply_retention(&tenant, &policy, all_expired).await?;
+    assert_eq!(anchor(&log, &tenant).await?, 6);
     assert_eq!(intact_count(&log, &tenant).await?, 0);
-    let next = log.append(&tenant, &login(who), now).await?;
+    let next = log.append(&tenant, &login(subject()), now).await?;
     assert_eq!(next.seq, 6);
     assert_eq!(intact_count(&log, &tenant).await?, 1);
     Ok(())
@@ -229,21 +239,20 @@ async fn retention_in_batches_keeps_the_chain_after_each() -> Result<(), Box<dyn
     }
     log.append(&tenant, &login(subject()), now).await?;
 
-    for (deleted, anchor_seq, more) in [(2, 3, true), (2, 5, true), (1, 6, false)] {
-        let outcome = log
-            .retain_batch(&tenant, &RetentionPolicy::default(), now, LIMIT)
+    let mut changed = Vec::new();
+    let mut next = Some(RetentionCursor::START);
+    while let Some(from) = next {
+        let batch = log
+            .retain_batch(&tenant, &RetentionPolicy::default(), now, from, LIMIT)
             .await?;
-        assert_eq!(
-            outcome,
-            RetentionOutcome {
-                redacted: deleted,
-                deleted,
-                anchor_seq,
-                more
-            }
-        );
-        assert_eq!(intact_count(&log, &tenant).await?, 7 - anchor_seq);
+        intact_count(&log, &tenant).await?;
+        if from.chain == AuditChain::Main {
+            changed.push((batch.outcome.redacted, batch.outcome.deleted));
+        }
+        next = batch.next;
     }
+    assert_eq!(changed, [(2, 0), (2, 0), (1, 0), (0, 2), (0, 2), (0, 1)]);
+    assert_eq!(intact_count(&log, &tenant).await?, 1);
     Ok(())
 }
 
@@ -345,7 +354,7 @@ async fn verification_reports_a_tampered_chain() -> Result<(), Box<dyn Error>> {
     let verdict = ChainVerification::new(log).verify_tenant(&tampered).await?;
     assert_eq!(
         verdict,
-        TenantVerification::Broken(ChainBreak::Payload { seq: 2 })
+        TenantVerification::Broken(AuditChain::Main, ChainBreak::Payload { seq: 2 })
     );
     Ok(())
 }
@@ -383,7 +392,7 @@ async fn event_version_column_holds_exactly_the_u32_range() -> Result<(), Box<dy
         .bind(i64::from(u32::MAX))
         .execute(&pool)
         .await?;
-    let entries = log.entries(&tenant, 1, 10).await?;
+    let entries = log.entries(&tenant, AuditChain::Main, 1, 10).await?;
     let versions: Vec<u32> = entries.iter().map(|entry| entry.event_version).collect();
     assert_eq!(versions, [u32::MAX]);
     Ok(())

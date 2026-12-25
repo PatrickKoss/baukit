@@ -10,10 +10,10 @@ use crate::{AuditError, AuditLog, ChainVerification, RetentionPolicy, pass::Pass
 
 /// The purge of `baukit_audit_entries` for the maintenance run.
 ///
-/// It verifies every tenant chain and then applies `policy`, so retention never removes rows
-/// before a break in them is counted. Broken chains are its
-/// [`findings`](PurgeBatch::findings), and retention goes on. A batch verifies one chain or
-/// retains one bounded part of one, so a cancelled run stops between tenants. Use it instead of
+/// It verifies the chains of every tenant and then applies `policy`, so retention never removes rows
+/// before a break in them is counted. Tenants with a broken chain are its
+/// [`findings`](PurgeBatch::findings), and retention goes on. A batch verifies one tenant or
+/// retains one bounded part of one chain, so a cancelled run stops between tenants. Use it instead of
 /// [`AuditMaintenanceJob`](crate::AuditMaintenanceJob), not next to it.
 #[must_use]
 pub fn purges<L: AuditLog + 'static>(log: L, policy: RetentionPolicy) -> Purges {

@@ -3,6 +3,7 @@ import {
   isApiUnavailableError,
   isHttpError,
   isNetworkError,
+  type ApiRequestInit,
 } from '@baukit/api-runtime';
 import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
 import { ignoreFailure } from '@baukit/async';
@@ -88,10 +89,13 @@ export interface ServerProfileState<TProfile extends ConfirmedProfile> {
   readonly error?: Error;
 }
 
+/** Hand it to the `fetch` of `@baukit/api-runtime`. */
+export type ProfileRequest = Pick<ApiRequestInit, 'passNetworkHold'>;
+
 export interface ServerProfileSessionOptions<TProfile extends ConfirmedProfile> {
   readonly subject: string;
   /** Reads the profile of the signed-in account from the server. */
-  readonly read: () => Promise<TProfile>;
+  readonly read: (request: ProfileRequest) => Promise<TProfile>;
   readonly confirmation: ServerProfileConfirmation;
   /** The error for an answer that names another subject. */
   readonly subjectMismatch: () => Error;
@@ -140,11 +144,15 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
     }, options.savedProfileWaitMs ?? SAVED_PROFILE_WAIT_MS);
   }
 
-  /** Asks the server until it answers. A later call replaces an earlier one, an open profile stays open. */
-  public ask(onConfirmed: (profile: TProfile) => void): void {
+  /**
+   * Asks the server until it answers. A later call replaces an earlier one, an open profile stays
+   * open. `read` gets `request` for the first read only, so with `passNetworkHold: true` for a press on
+   * "Try again" the later reads still respect the hold after network failures.
+   */
+  public ask(onConfirmed: (profile: TProfile) => void, request: ProfileRequest = {}): void {
     this.round += 1;
     clearTimeout(this.retryTimer);
-    this.readProfile(this.round, 0, onConfirmed);
+    this.readProfile(this.round, 0, onConfirmed, request);
   }
 
   public dropError(): void {
@@ -161,8 +169,9 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
     round: number,
     failures: number,
     onConfirmed: (profile: TProfile) => void,
+    request: ProfileRequest = {},
   ): void {
-    this.options.read().then(
+    this.options.read(request).then(
       (profile) => {
         if (round === this.round) this.accept(profile, onConfirmed);
       },

@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { announce } from '@baukit/a11y-core/web';
 import type { ProductProfileErasureResult } from '@baukit/data-contracts';
 import { ApiError } from '@baukit/api-runtime';
-import type { ProfileErasureOperation } from '@baukit/api-runtime/erasure';
+import type {
+  ProfileErasureOperation,
+  ProfileErasurePollingOptions,
+} from '@baukit/api-runtime/erasure';
 
 import { deleteProfileCopy } from './delete-profile-copy';
 import { DeleteProfileScreen } from './delete-profile-screen';
@@ -166,7 +169,10 @@ describe('DeleteProfileScreen', () => {
       render(<DeleteProfileScreen erase={erase} poll={poll} language="en" />);
       confirm();
       await screen.findByText(status === 'completed' ? copy.erased : copy.failed);
-      expect(poll).toHaveBeenCalledWith('erase-1', expect.any(AbortSignal));
+      expect(poll).toHaveBeenCalledWith('erase-1', {
+        passNetworkHold: false,
+        signal: expect.any(AbortSignal) as unknown,
+      });
       expect(erase).toHaveBeenCalledOnce();
       expect(screen.queryByRole('button', { name: copy.retry })).toBeNull();
     },
@@ -175,12 +181,14 @@ describe('DeleteProfileScreen', () => {
   it('shows status errors while deletion continues and aborts polling on unmount', async () => {
     let signal: AbortSignal | undefined;
     const poll = vi
-      .fn<(_id: string, signal: AbortSignal) => Promise<ProfileErasureOperation>>()
+      .fn<
+        (_id: string, options: ProfileErasurePollingOptions) => Promise<ProfileErasureOperation>
+      >()
       .mockRejectedValueOnce(new Error('offline'))
-      .mockImplementationOnce((_id, nextSignal) => {
-        signal = nextSignal;
+      .mockImplementationOnce((_id, options) => {
+        signal = options.signal;
         return new Promise((_resolve, reject) => {
-          nextSignal.addEventListener('abort', () => {
+          options.signal?.addEventListener('abort', () => {
             reject(new Error('aborted'));
           });
         });
@@ -201,7 +209,9 @@ describe('DeleteProfileScreen', () => {
 
   it('starts a bounded round automatically and offers another round when still pending', async () => {
     const poll = vi
-      .fn<(_id: string, signal: AbortSignal) => Promise<ProfileErasureOperation>>()
+      .fn<
+        (_id: string, options: ProfileErasurePollingOptions) => Promise<ProfileErasureOperation>
+      >()
       .mockResolvedValueOnce(receipt)
       .mockResolvedValueOnce(completed);
     render(
@@ -220,15 +230,15 @@ describe('DeleteProfileScreen', () => {
     });
     fireEvent.click(button);
     await screen.findByText(copy.erased);
-    expect(poll).toHaveBeenCalledTimes(2);
+    expect(poll.mock.calls.map(([, options]) => options.passNetworkHold)).toEqual([false, true]);
   });
 
   it('aborts automatic polling on unmount', async () => {
     let signal: AbortSignal | undefined;
-    const poll = vi.fn((_id: string, nextSignal: AbortSignal) => {
-      signal = nextSignal;
+    const poll = vi.fn((_id: string, options: ProfileErasurePollingOptions) => {
+      signal = options.signal;
       return new Promise<ProfileErasureOperation>((_resolve, reject) => {
-        nextSignal.addEventListener('abort', () => {
+        options.signal?.addEventListener('abort', () => {
           reject(new Error('aborted'));
         });
       });

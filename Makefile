@@ -36,6 +36,7 @@ media-grants-test:
 	node --test $(MEDIA_GRANTS_NJS)/media-grant.test.mjs
 
 media-grants-njs-test:
+	docker image inspect $(NJS_IMAGE) >/dev/null 2>&1 || bash scripts/docker-retry.sh docker pull --quiet $(NJS_IMAGE)
 	for engine in njs QuickJS; do \
 		docker run --rm -v "$(CURDIR):/repo:ro" $(NJS_IMAGE) njs -n $$engine -m -p /repo/$(MEDIA_GRANTS_NJS) /repo/$(MEDIA_GRANTS_NJS)/run-njs-vectors.js /repo/fixtures/media-grants/vectors-v1.json || exit 1; \
 	done

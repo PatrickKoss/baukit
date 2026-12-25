@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import { unverifiedTokenAccount, type TokenAccount } from '@baukit/api-runtime';
+import {
+  unverifiedTokenAccount,
+  type ApiRequestInit,
+  type TokenAccount,
+} from '@baukit/api-runtime';
 import { ignoreFailure } from '@baukit/async';
 import { useAsyncAction } from '@baukit/async/react';
 import type { LoginEntry, SessionExpiredEvent, SessionExpiredReason } from '@baukit/auth-web';
@@ -104,7 +108,7 @@ interface SignedInIdentity {
 
 function useSignInSession(
   authenticated: boolean,
-  attempt: number,
+  load: ApiRequestInit,
   setAuthError: (error: AuthError) => void,
 ): SignedInIdentity {
   const [signInSession, setSignInSession] = useState<SignInSession>();
@@ -133,7 +137,7 @@ function useSignInSession(
     return () => {
       active = false;
     };
-  }, [attempt, authenticated, setAuthError]);
+  }, [load, authenticated, setAuthError]);
   return { signInSession, sessionUnavailable };
 }
 
@@ -152,15 +156,15 @@ async function accountOf(user: CurrentUser): Promise<TokenAccount | undefined> {
   return account?.subject === user.subject ? account : undefined;
 }
 
-async function confirmedUser(): Promise<ConfirmedUser> {
-  const user = await currentUser();
+async function confirmedUser(request: ApiRequestInit): Promise<ConfirmedUser> {
+  const user = await currentUser(request);
   return { user, account: await accountOf(user) };
 }
 
 /** Loads the user and returns whether that failed. */
 function useCurrentUser(
   authenticated: boolean,
-  attempt: number,
+  load: ApiRequestInit,
   setConfirmed: (confirmed: ConfirmedUser) => void,
 ): boolean {
   const [failed, setFailed] = useState(false);
@@ -170,7 +174,7 @@ function useCurrentUser(
     }
     let active = true;
     const confirm = confirmApiSession();
-    void confirmedUser()
+    void confirmedUser(load)
       .then((next) => {
         if (!active || !confirm(next.user.id)) return;
         setFailed(false);
@@ -184,22 +188,22 @@ function useCurrentUser(
     return () => {
       active = false;
     };
-  }, [attempt, authenticated, setConfirmed]);
+  }, [load, authenticated, setConfirmed]);
   return failed;
 }
 
-/** Counts the loads of the account, so a retry or another account starts a new one. */
+/** Each new `load` loads the account again. Only a press passes the hold after network failures. */
 function useAccountLoads(setConfirmed: (confirmed: undefined) => void) {
-  const [attempt, setAttempt] = useState(0);
+  const [load, setLoad] = useState<ApiRequestInit>({});
   const retrySession = useCallback((): void => {
-    setAttempt((current) => current + 1);
+    setLoad({ passNetworkHold: true });
   }, []);
   const loadNextAccount = useCallback((): void => {
     endApiSession();
     setConfirmed(undefined);
-    retrySession();
-  }, [retrySession, setConfirmed]);
-  return { attempt, retrySession, loadNextAccount };
+    setLoad({});
+  }, [setConfirmed]);
+  return { load, retrySession, loadNextAccount };
 }
 
 /** Identifies the user for analytics once the server confirms the partition's subject. */
@@ -296,7 +300,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   const [shownError, setAuthError] = useState<AuthError>();
   const [confirmed, setConfirmed] = useState<ConfirmedUser>();
   const user = confirmed?.user;
-  const { attempt, retrySession, loadNextAccount } = useAccountLoads(setConfirmed);
+  const { load, retrySession, loadNextAccount } = useAccountLoads(setConfirmed);
   const localData = useAuthenticatedLocalData(
     {
       profileId: user?.id,
@@ -339,12 +343,8 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   }, [loadNextAccount]);
   const callbackProgress = useSessionEvents(endSession, startSession, setAuthError);
   const authenticated = hasSession && !callbackProgress.finishingSignIn;
-  const { signInSession, sessionUnavailable } = useSignInSession(
-    authenticated,
-    attempt,
-    setAuthError,
-  );
-  const userUnavailable = useCurrentUser(authenticated, attempt, setConfirmed);
+  const { signInSession, sessionUnavailable } = useSignInSession(authenticated, load, setAuthError);
+  const userUnavailable = useCurrentUser(authenticated, load, setConfirmed);
   const partition = expired === undefined ? partitionOf(localData, user) : undefined;
   useSyncAdoption(partition, user, localData.blockIdentityMismatch, setAuthError);
   return {

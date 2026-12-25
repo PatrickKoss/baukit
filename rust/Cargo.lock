@@ -316,6 +316,7 @@ dependencies = [
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics-util",
+ "proptest",
  "serde",
  "serde_json",
  "sha2",

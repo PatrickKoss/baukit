@@ -1,15 +1,24 @@
 import re
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
 from process_runner import run_process
-from test_strict_gate_helpers import gate_function
+from test_strict_gate_helpers import ROOT, gate_function
 
+DOCKER_RETRY = ROOT / "templates/common/scripts/docker-retry.sh"
 FAKE_DOCKER = """#!/bin/sh
 echo "$*" >>docker-calls
 [ "$1" != port ] || echo 127.0.0.1:5999
+if [ "$1" = run ] && [ -s failure ]; then
+  cat failure >&2
+  rm failure
+  exit 125
+fi
 """
+RESET = "read tcp 10.0.0.2:4->10.0.0.3:443: read: connection reset by peer"
+MISSING = "manifest for redis:0 not found: manifest unknown"
 COMPOSE = """services:
   # postgres: a comment
   migrate:
@@ -117,21 +126,28 @@ class StrictGateRustTestsOrderTests(unittest.TestCase):
         self.assertTrue(builds and all(" target= " in call for call in builds), builds)
 
 
+def add_docker(root, failure=""):
+    (root / "docker").write_text(FAKE_DOCKER)
+    (root / "docker").chmod(0o755)
+    (root / "failure").write_text(failure)
+    (root / "scripts").mkdir(exist_ok=True)
+    shutil.copy(DOCKER_RETRY, root / "scripts")
+
+
 class StrictGatePostgresTests(unittest.TestCase):
-    def start(self, compose):
+    def start(self, compose, script=SCRIPT, failure=""):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         (root / "compose.yaml").write_text(compose)
-        (root / "docker").write_text(FAKE_DOCKER)
-        (root / "docker").chmod(0o755)
+        add_docker(root, failure)
         result = run_process(
-            ["sh", "-c", SCRIPT],
+            ["sh", "-c", script],
             cwd=root,
             capture_output=True,
             text=True,
             check=False,
-            env={"PATH": f"{root}:/usr/bin:/bin"},
+            env={"PATH": f"{root}:/usr/bin:/bin", "DOCKER_RETRY_DELAY_SECONDS": "0"},
         )
         calls = root / "docker-calls"
         return result, calls.read_text() if calls.exists() else ""
@@ -140,6 +156,17 @@ class StrictGatePostgresTests(unittest.TestCase):
         result, calls = self.start(COMPOSE)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(" registry.example/vector:18 -c max_connections=2000 ", calls)
+
+    def test_a_server_starts_after_a_reset_connection_but_not_without_its_image(self):
+        compose = COMPOSE + "  redis:\n    image: redis:8\n"
+        for name, script in (("postgres", SCRIPT), ("redis", REDIS_SCRIPT)):
+            for failure, status, runs in ((RESET, 0, 2), (MISSING, 125, 1)):
+                with self.subTest(server=name, failure=failure):
+                    result, calls = self.start(compose, script, failure)
+                    started = [call for call in calls.splitlines() if call.startswith("run ")]
+                    self.assertEqual(
+                        (result.returncode, len(started)), (status, runs), result.stderr
+                    )
 
     def test_a_compose_file_without_the_image_stops_the_gate(self):
         result, calls = self.start("services:\n  redis:\n    image: redis:8\n")
@@ -150,8 +177,7 @@ class StrictGatePostgresTests(unittest.TestCase):
     def test_shared_redis_starts_only_when_compose_names_redis(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "docker").write_text(FAKE_DOCKER)
-            (root / "docker").chmod(0o755)
+            add_docker(root)
             (root / "compose.yaml").write_text(COMPOSE)
             skipped = run_process(
                 ["sh", "-c", REDIS_SCRIPT],
