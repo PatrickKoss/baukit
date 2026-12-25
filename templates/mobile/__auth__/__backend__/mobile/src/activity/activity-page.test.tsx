@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { Text } from 'react-native';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { NetworkError } from '@baukit/api-runtime';
@@ -15,6 +16,13 @@ const mockFetch = jest.fn<unknown, unknown[]>();
 let mockSubject = 'alice';
 jest.mock('../api', () => ({
   apiFetch: Object.assign((...request: unknown[]) => mockFetch(...request), { accountBound: true }),
+}));
+const mockFocus = jest.fn<undefined, [RefObject<{ props: { children?: unknown } } | null>]>();
+jest.mock('@baukit/a11y-core', () => ({
+  ...jest.requireActual<typeof import('@baukit/a11y-core')>('@baukit/a11y-core'),
+  focusAccessibilityElement: (target: Parameters<typeof mockFocus>[0]) => {
+    mockFocus(target);
+  },
 }));
 jest.mock('../auth', () => ({
   authClient: { session: () => ({ accessToken: mockSubject }) },
@@ -189,6 +197,16 @@ it('loads older entries on demand and says where the list ends', async () => {
     await screen.findByText('That is everything. Entries are kept for 400 days.'),
   ).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: 'More entries' })).toBeNull();
+});
+
+it('moves the focus to the end of the list when there are no older entries', async () => {
+  serveEntries([entry('mine', 0)]);
+  await openPage();
+  mockFocus.mockClear();
+  await press('More entries');
+  const end = 'That is everything. Entries are kept for 400 days.';
+  expect(await screen.findByText(end)).toBeOnTheScreen();
+  expect(mockFocus.mock.calls.map(([target]) => target.current?.props.children)).toEqual([end]);
 });
 
 it('keeps what it shows when older entries fail, and tries again', async () => {

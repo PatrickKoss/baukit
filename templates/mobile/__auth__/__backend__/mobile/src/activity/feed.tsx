@@ -71,9 +71,29 @@ function Days({
   );
 }
 
+/** The button that was pressed is gone, so the focus moves here when the press added no entry. */
+function ListEnd({
+  text,
+  takesFocus,
+}: {
+  readonly text: string;
+  readonly takesFocus: boolean;
+}): ReactElement {
+  const styles = usePermissionStyles();
+  const end = useRef<Text>(null);
+  useEffect(() => {
+    if (takesFocus) focusAccessibilityElement(end);
+  }, [takesFocus]);
+  return (
+    <Text ref={end} style={styles.muted}>
+      {text}
+    </Text>
+  );
+}
+
 /** What stands below the entries: a failure, the way to older ones, or that there are no more. */
 function FeedEnd({
-  feed: { entries, failure, hasMore, load, loading },
+  feed: { addedNothing, entries, failure, hasMore, load, loading },
   texts,
 }: {
   readonly feed: ActivityFeed;
@@ -93,7 +113,7 @@ function FeedEnd({
     );
   }
   return entries === undefined || entries.length === 0 ? null : (
-    <Notice text={t('end')} tone="muted" />
+    <ListEnd takesFocus={addedNothing} text={t('end')} />
   );
 }
 

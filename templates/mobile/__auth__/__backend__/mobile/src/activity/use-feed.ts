@@ -20,6 +20,8 @@ export interface ActivityFeed {
   readonly hasMore: boolean;
   /** The first entry that the last press on "More entries" added. */
   readonly added: string | undefined;
+  /** Whether the last press on "More entries" found no older ones. */
+  readonly addedNothing: boolean;
   readonly loading: boolean;
   readonly failure: ActivityFailure | undefined;
   /** Reads the next entries, or again what failed. */
@@ -66,6 +68,7 @@ export function useFeed(search: ActivitySearch, timeZone: string): ActivityFeed 
     entries: first.latest && [first.latest, ...older].flatMap(({ entries }) => entries),
     hasMore: last?.next !== undefined,
     added: older.at(-1)?.entries[0]?.id,
+    addedNothing: older.at(-1)?.entries.length === 0,
     loading: state.status === 'running',
     failure: failureOf(state),
     load: first.latest === undefined ? first.retry : more.run,
