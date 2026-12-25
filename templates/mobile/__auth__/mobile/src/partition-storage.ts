@@ -24,7 +24,7 @@ export const partitionRegistry: ScopedPersistenceRegistryStore =
   );
 
 export async function openPartition(storeName: string): Promise<TransactionalStorageStore<Item>> {
-  const database = await SQLite.openDatabaseAsync(`${storeName}.db`);
+  const database = await SQLite.openDatabaseAsync(`${storeName}.db`, { useNewConnection: true });
   const store = new ExpoSqliteStore<Item>(database, 'product', {
     closeDatabase: true,
   });
@@ -40,7 +40,7 @@ export async function openPartition(storeName: string): Promise<TransactionalSto
 export function deletePartition(storeName: string): Promise<void> {
   return deleteExpoSqliteDatabase(
     {
-      openDatabase: (name) => SQLite.openDatabaseAsync(name),
+      openDatabase: (name) => SQLite.openDatabaseAsync(name, { useNewConnection: true }),
       deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
     },
     `${storeName}.db`,

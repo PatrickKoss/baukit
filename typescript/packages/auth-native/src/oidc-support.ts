@@ -1,6 +1,7 @@
 import { isRecord } from '@baukit/type-guards';
 
 import type {
+  AuthorizationRequest,
   AuthorizationResult,
   FetchPort,
   NativeOidcConfig,
@@ -9,6 +10,7 @@ import type {
   SignInOptions,
 } from './index.js';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
+import { uiLocales } from '@baukit/api-runtime/ui-locales';
 import { withProviderDeadline } from './provider-deadline.js';
 
 export interface NormalizedConfig {
@@ -18,6 +20,7 @@ export interface NormalizedConfig {
   readonly audience?: string;
   readonly resource?: string;
   readonly scopes: readonly string[];
+  readonly locale?: () => string | undefined;
   readonly postLogoutRedirectUri: string;
   readonly refreshLeewayMs: number;
   readonly refreshOnRestore: boolean;
@@ -174,6 +177,7 @@ export function normalizeConfig(config: NativeOidcConfig): NormalizedConfig {
       ? {}
       : { resource: requiredText(config.resource, 'OIDC resource') }),
     scopes: normalizeScopes(config.scopes, config.offlineAccess),
+    ...(config.locale === undefined ? {} : { locale: config.locale }),
     postLogoutRedirectUri: requiredUrl(
       config.postLogoutRedirectUri ?? redirectUri,
       'OIDC post-logout redirect URI',
@@ -390,10 +394,13 @@ export function endSessionUrl(
 }
 
 /** `register` asks for the registration form even when the next sign-in must re-authenticate. */
-export function signInPrompt(
+export function signInPage(
   entry: SignInOptions['entry'],
   forceLogin: boolean,
-): { readonly prompt?: 'login' | 'create' } {
-  if (entry === 'register') return { prompt: 'create' };
-  return forceLogin ? { prompt: 'login' } : {};
+  locale: NormalizedConfig['locale'],
+): Pick<AuthorizationRequest, 'prompt' | 'uiLocales'> {
+  const languages = uiLocales(locale);
+  const shown = languages === undefined ? {} : { uiLocales: languages };
+  if (entry === 'register') return { ...shown, prompt: 'create' };
+  return forceLogin ? { ...shown, prompt: 'login' } : shown;
 }

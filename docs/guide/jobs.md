@@ -407,6 +407,8 @@ api_tokens = "Support looks up revoked tokens for as long as the account exists.
 ```
 
 Erasure operations and fences have no purge. A fence keeps an erased account from returning.
+`client_grants` has none either. A revoked or expired grant keeps its client out until the account is
+erased or the user reconnects the client.
 
 ## Identity deletion jobs
 

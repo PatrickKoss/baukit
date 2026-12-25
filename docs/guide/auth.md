@@ -304,6 +304,16 @@ the old account's data and loads the new account. The
 [auth-web README](../../typescript/packages/auth-web/README.md) documents tabs, storage keys and
 failure handling.
 
+The option `locale` sends the language of the app to the sign-in page as `ui_locales`. The generated web and mobile
+apps set it. Keycloak follows it only when the realm allows it:
+
+```json
+{ "internationalizationEnabled": true, "supportedLocales": ["en", "de"], "defaultLocale": "en" }
+```
+
+The generated development realm does not set these fields, so its page stays English until you add them. A language
+that the person picks on the page itself wins. Clerk and WorkOS document no such parameter, so their clients send none.
+
 Clerk and WorkOS web apps use the provider SDK in production builds. Their development builds sign
 in against the local Keycloak realm through the same `/auth/session` routes, which is why
 `config/local.toml` enables the browser session for every provider. Hosted-session providers are
@@ -429,7 +439,7 @@ The Keycloak side is in "ServiceAccount tokens as client assertions" in the
 Mobile apps use `@baukit/auth-native`. `createExpoOidcClient` runs authorization code with PKCE
 through `expo-auth-session`, keeps the session in `expo-secure-store`, rotates refresh tokens and
 takes the subject from UserInfo, never from an unverified ID token. Clerk and WorkOS have their own
-adapters in the same package. See the
+adapters in the same package. `locale` works as in [the web client](#the-web-client). See the
 [auth-native README](../../typescript/packages/auth-native/README.md).
 
 A signed-in person can start the generated app without network. It opens the local data of the profile that
@@ -466,6 +476,19 @@ In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls 
 table without the right it needs. It names each handler that sits outside the layer. The
 [permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
 the table, the layer order and the rules for each provider.
+
+## Let users limit and revoke AI assistants
+
+`ClientGrantService` keeps one grant for each OAuth client that an account connected. A new client
+gets the read permissions that the product names as defaults, for 90 days. The user can change,
+revoke and reconnect it, and the service reads the row on every request.
+
+No template generates the table or the routes. Copy
+`rust/crates/baukit-auth/migrations/0007_baukit_auth_client_grants.sql`, add the foreign key to the
+owner table, and allow the routes that list and change grants for sessions only. Every such route
+needs a test that a second principal is denied. The
+[README section](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the rules and
+the SQL.
 
 ## Accept personal access tokens
 

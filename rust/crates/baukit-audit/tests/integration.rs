@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod activity;
 mod adapter_vs_fake;
 mod confidential_read;
 mod consent_event;

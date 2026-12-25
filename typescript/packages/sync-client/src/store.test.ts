@@ -24,7 +24,7 @@ describe('SyncStatusStore', () => {
       retryAt: null,
       attention: [],
       pendingCount: 0,
-      refusedRows: { count: 0, byType: [] },
+      refusedRows: { count: 0, needsUpdate: 0, waiting: 0, byType: [] },
       initialPullStatus: 'uninitialized',
       refreshRevision: 0,
       securityBlock: null,
@@ -40,6 +40,36 @@ describe('SyncStatusStore', () => {
     store.setIdle(firstSuccessAt);
     store.setSyncing(failedAttemptAt);
     expect(store.getSnapshot()).toMatchObject({ status: 'syncing', initialPullStatus: 'settled' });
+  });
+
+  it.each([
+    { kind: 'network', shown: 'offline-cached' },
+    { kind: 'server', shown: 'sync-error-cached' },
+  ] as const)('keeps $shown on screen while a retry follows a failed first pull', (first) => {
+    const store = new SyncStatusStore();
+    store.setSyncing(firstAttemptAt);
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe('syncing');
+    store.setFailure({ kind: first.kind }, 'failed');
+
+    store.setSyncing(failedAttemptAt);
+
+    expect(store.getSnapshot().status).toBe('syncing');
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe(first.shown);
+
+    store.setIdle(firstSuccessAt);
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe('settled');
+  });
+
+  it('waits for the first pull again after a sign-in that ended a failed first pull', () => {
+    const store = new SyncStatusStore();
+    store.setSyncing(firstAttemptAt);
+    store.setAuth('Sign in again');
+
+    store.resumeAfterAuth();
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe('unknown');
+
+    store.setSyncing(failedAttemptAt);
+    expect(deriveInitialSyncState(store.getSnapshot())).toBe('syncing');
   });
 
   it('clears attention and pending work on a successful run', () => {
@@ -60,7 +90,12 @@ describe('SyncStatusStore', () => {
 
   it('reports refused rows without a failed sync or unsent changes', () => {
     const store = new SyncStatusStore();
-    const refusedRows = { count: 3, byType: [{ type: 'note', count: 3 }] };
+    const refusedRows = {
+      count: 3,
+      needsUpdate: 1,
+      waiting: 2,
+      byType: [{ type: 'note', count: 3 }],
+    };
 
     store.setRefusedRows(refusedRows);
     store.setIdle(firstSuccessAt);
@@ -79,7 +114,12 @@ describe('SyncStatusStore', () => {
 
   it('restores the count of refused rows on a cold start', () => {
     const store = new SyncStatusStore();
-    const refusedRows = { count: 1, byType: [{ type: 'note', count: 1 }] };
+    const refusedRows = {
+      count: 1,
+      needsUpdate: 1,
+      waiting: 0,
+      byType: [{ type: 'note', count: 1 }],
+    };
     store.hydrate({ lastAttemptAt: null, lastSuccessAt: firstSuccessAt, refusedRows });
     expect(store.getSnapshot()).toMatchObject({ status: 'idle', refusedRows });
   });

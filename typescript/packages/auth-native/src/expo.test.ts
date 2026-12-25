@@ -144,6 +144,12 @@ describe('createExpoBrowserFlow', () => {
     expect(authRequestConfigs[0]?.extraParams).toEqual({ prompt });
   });
 
+  it('sends the languages as ui_locales', async () => {
+    await createExpoBrowserFlow().authorize({ ...request, uiLocales: 'de-AT de' });
+
+    expect(authRequestConfigs[0]?.extraParams).toEqual({ ui_locales: 'de-AT de' });
+  });
+
   it.each([
     {
       error: 'temporarily_unavailable',

@@ -2,7 +2,7 @@ import { retryableOnce } from '@baukit/async';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import {
   assertAuthorizationSucceeded,
-  signInPrompt,
+  signInPage,
   discoverProvider,
   endSessionUrl,
   fetchSubject,
@@ -149,7 +149,7 @@ export class NativeOidcClient {
         scopes: this.config.scopes,
         ...(this.config.audience === undefined ? {} : { audience: this.config.audience }),
         ...(this.config.resource === undefined ? {} : { resource: this.config.resource }),
-        ...signInPrompt(options.entry, forceLogin),
+        ...signInPage(options.entry, forceLogin, this.config.locale),
         ...(options.stateDecoration === undefined
           ? {}
           : { stateDecoration: options.stateDecoration }),

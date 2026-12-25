@@ -121,10 +121,19 @@ export interface RetryOptions {
   readonly sleep?: (delayMs: number, signal: AbortSignal | null) => Promise<void>;
 }
 
+/** The options of `fetch` and those the runtime adds. */
+export interface ApiRequestInit extends RequestInit {
+  /**
+   * Sends the request although network failures hold the origin. Set it for a press on "Try again",
+   * never for a call that a timer or a loop makes. A hold from `Retry-After` still rejects.
+   */
+  readonly passNetworkHold?: boolean;
+}
+
 /** The fetch shape accepted by browsers, React Native, and `openapi-fetch`. */
 export type FetchImplementation = (
   input: RequestInfo | URL,
-  init?: RequestInit,
+  init?: ApiRequestInit,
 ) => Promise<Response>;
 
 /** Context delivered when a response has status 401. */

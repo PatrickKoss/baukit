@@ -304,8 +304,8 @@ rows can swap a unique value. If such a row rolled the page back, every retry wo
 the device would stop syncing. If the app dropped it, the cursor would move past it, and the server
 would not send it again.
 
-`applyPulledRows` from `@baukit/data-contracts` keeps such rows aside. It applies the rows one by one,
-undoes the writes of a refused row, and stores that row as the server sent it. Store the cursor in the
+`applyPulledRows` from `@baukit/data-contracts` keeps such rows aside. It undoes the writes of a
+refused row, stores that row as the server sent it, and applies the others. Store the cursor in the
 same transaction afterwards:
 
 ```ts
@@ -331,7 +331,8 @@ const refused = await connection.transaction(async (transaction) => {
 ```
 
 - `applyRow` parses the row with a guard and throws `new RowRefusedError('invalid')` when it cannot read
-  it. It writes only through the context it gets, and leaves a newer local row or edit as it is.
+  it. It writes only through the context it gets, and leaves a newer local row or edit as it is. A call can
+  run it more than once for the same row, because it tries the whole page first.
 - Call it for every page, also for an empty last one. The kept rows get their next try when
   `pullCompleted` is true. A row that waits for a parent or a unique value gets one in every pull. A row
   of an unknown type or with an unreadable value gets one after `appVersion` changed.
@@ -354,6 +355,11 @@ On a 409 `resync_required`, clear server-backed rows and the refused rows and wr
 one local transaction, keep pending writes and rejection records, and pull from zero. Store each page's
 `horizonRevision` with its cursor, send it with the next pull, and clear it on reset. The
 `@baukit/sync-client` README section on resync passes has the rule.
+
+That reset empties the list until the last page is there. An app whose rows fit in memory can download all
+pages first and swap the rows in one transaction instead, see
+[first load and full resync](../../typescript/packages/data-contracts/README.md#first-load-and-full-resync).
+A first load into an empty store needs no swap: write its pages as they arrive.
 
 Start the same reset when `hasExpiredRefusedRows` is true. A row has then been refused for more than 90
 days, and the server may have deleted it since. The check belongs at the start of a run.
@@ -385,11 +391,12 @@ transaction, also when it already has the revision of that row.
 `setAttention` from the engine. It applies the contract's ranking: an actionable rejection
 outranks a transport failure, and unsent work outranks a bare error. `deriveInitialSyncState`
 maps a snapshot to `unknown`, `syncing`, `offline-cached`, `sync-error-cached` or `settled`, so a
-cold start does not flash an empty screen. After each pull call
-`setRefusedRows(await countRefusedRows(store.refusedRows))`. The run still succeeds. While
-`refusedRows.count` is above zero, show "Some entries need an update" from
-`@baukit/sync-client/messages`, which has the text in English, German and Spanish. Persist both timestamps and restore them with
-`status.hydrate`.
+cold start does not flash an empty screen. After a failed first pull it stays at one of the cached
+states while the engine retries, so show your start page only for `unknown` and `syncing`. After each pull call
+`setRefusedRows(await countRefusedRows(store.refusedRows))`. The run still succeeds. `refusedRowTexts` from
+`@baukit/sync-client/messages` picks the text to show, in English, German and Spanish: "Some entries need an
+update" when a newer app can read at least one of the rows, otherwise "Some entries can't be shown yet",
+because those rows wait for other data. Persist both timestamps and restore them with `status.hydrate`.
 
 ### Show synced preferences
 
@@ -438,7 +445,7 @@ local-storage callbacks. The cases cover replay, rollback, cursor paging, stale 
 writes, a page pulled before an accepted push, a push whose answer was lost, refused edits of a pulled
 row, rows that the app refuses, dependency order and two-client convergence with a tombstone. Set the optional
 `fullResync` field once you purge tombstones, and extra cases cover the horizon, the reset and a resync with an
-unresolved refused edit.
+unresolved refused edit. Its optional `swap` adds the cases for a resync in one transaction.
 The [conformance section](../../typescript/packages/sync-client/README.md#conformance-harness)
 lists every callback. `traceSyncConformance` wraps the adapter, so that every case writes a trace for the
 TLA+ model [ClientSync](../../models/ClientSync/README.md).

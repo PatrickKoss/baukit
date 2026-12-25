@@ -20,6 +20,10 @@ import {
   describeConcurrentWriteCases,
   describeOutsideCallCases,
 } from './transaction-concurrency.vitest.js';
+import {
+  describeRecordBatchContract,
+  describeRecordBatchTransactionCases,
+} from './record-batches.vitest.js';
 import { describeRefusedRowContract } from './refused-rows.vitest.js';
 
 export * from './import-envelope.vitest.js';
@@ -99,6 +103,7 @@ export function describeKeyValueContract(makeStore: ContractStoreFactory<KeyValu
 export function describeRecordStoreContract(
   makeStore: ContractStoreFactory<RecordStore<ContractTestRecord>>,
 ): void {
+  describeRecordBatchContract(makeStore);
   describe('RecordStore contract', () => {
     it('puts, replaces, gets, and deletes records', async () => {
       const store = await makeStore();
@@ -225,6 +230,7 @@ export function describeTransactionalStorageContract(
     describeTransactionFailureCases(makeStore);
     describeConcurrentWriteCases(makeStore);
     describeOutsideCallCases(makeStore);
+    describeRecordBatchTransactionCases(makeStore);
     describeRefusedRowContract(makeStore);
   });
 }

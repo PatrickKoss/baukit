@@ -73,10 +73,18 @@ crates and packages your product uses.
      the database opens. Own Expo connection: call `SqliteRefusedRowStore.initialize()`.
    - Clear the refused rows in the transaction that resets the cursor. At the start of a sync run call
      `hasExpiredRefusedRows` and start a full resync when it is true.
-   - After a run call `setRefusedRows(await countRefusedRows(store))` and show the text from
-     `@baukit/sync-client/messages`.
+   - `applyRow` can get the same row more than once. It must change nothing outside the context it gets.
+   - After a run call `setRefusedRows(await countRefusedRows(store))` and show the texts that `refusedRowTexts` from
+     `@baukit/sync-client/messages` returns.
    - Implement `refusedRows` in your conformance adapter.
    - The sync no longer needs `foreignKeys: false`. Declare no deferred foreign keys between synced tables.
+   - Own `RecordStore` adapters: implement `putMany`, `deleteMany` and `list({ prefix })`, and accept pages of up to
+     1,000 records. `encodeRecordCursor` and `decodeRecordCursor` handle the cursor. `describeRecordStoreContract` and
+     `describeTransactionalStorageContract` check all of it.
+   - Optional: an app whose rows fit in memory can swap them in one transaction after `resync_required`, so the list is
+     not empty meanwhile. See [first load and full
+     resync](../../typescript/packages/data-contracts/README.md#first-load-and-full-resync). Set `fullResync.swap` in the
+     conformance adapter to check it.
 9. Web products: remove a `BAUKIT_PLAYWRIGHT_CPUS` that you set only because WebKit was slow. The script now gives two
    CPUs per worker.
 10. Products whose gate sends steps to other hosts: follow "Temporary files on disk" in
@@ -97,6 +105,61 @@ crates and packages your product uses.
     - Export `backend/mcp-tools.json` again and review the changed hints.
 12. Products with an `AccessTable`: add a test with `baukit_test::assert_access_table(&router, &table, &document)`. Pass
     the router without its rate limiter, and use a test database.
+13. Products that let OAuth clients connect, such as AI assistants, can store what each client may do, so that a user
+    sees, changes and revokes it. The section [connected OAuth
+    clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the code.
+    - Copy `0007_baukit_auth_client_grants.sql` into your migrations and add the foreign key to your owner table with
+      `ON DELETE CASCADE`. The header of the file has the SQL.
+    - Name the claim that holds the client ID in `PrincipalClaimMapping`. A token without an issuer or a client ID is
+      refused.
+    - Pass the `read` permissions that a new client gets. Leave health, finance and journal data out.
+    - Allow the routes that list, change, revoke and reconnect only for a session, and test that a second user is denied.
+    - Add the grants to the data export and to the data inventory. Never delete a grant that has no `replaced_at`.
+14. Products that want an activity feed for the owner of an account can enable the feature `activity` of
+    `baukit-audit`. [The activity feed](../../rust/crates/baukit-audit/README.md#the-activity-feed) has the code.
+    - Copy `0002_baukit_activity.sql` under your next free number. The default rights of `0031_app_role_grants.sql` cover
+      the new tables when the same owner login runs the migration. If you grant rights by table, take them from the README.
+    - Write an enum of your actions that implements `ActivityAction`. Return `true` from `merges_repeats` only for edits.
+    - Call `record_in` in the transaction of the change, after the change and behind the erasure fence. Record a batch as
+      one entry with a count.
+    - Call `forget_in` in the account erasure, and add `activity_purges(PostgresActivityLog::new(pool))` to the
+      maintenance run.
+
+15. Products with the strict gate: copy the strict files, among them the new `scripts/stack_ports.py` with its test. With
+    `full_stack_e2e = true`:
+    - Delete your own `step_full_stack_e2e` and your own `docker-network` entry for it. The gate has both.
+    - Start Playwright with `--reporter=line,json`. A script that starts it several times writes `checked N tests` to the
+      file in `$BAUKIT_GATE_COUNTS` instead.
+    - Publish ports in the compose file as `127.0.0.1::8080`, and read the chosen one with
+      `python3 scripts/stack_ports.py container SERVICE 8080`. That replaces your own search for a free port.
+    - A paired test that reaches `web/` or `mobile/` only through a script needs the folder's name in its `command` in
+      `models/verify.toml`. Otherwise the nightly run doesn't install the packages.
+16. Web and mobile apps: use the new options of the client packages.
+    - Pass `passNetworkHold: true` to the request behind a "Try again" button, and only there. Without it a press during
+      the pause after network failures sends nothing. A wrapper around `fetch` must hand `init` on.
+    - Apps that sync: show your start page only for the states `unknown` and `syncing`. After a failed first pull the
+      state stays `offline-cached` or `sync-error-cached` while the engine retries.
+    - Sign-in through Keycloak: pass `locale` to the OIDC clients, for example `() => i18n.resolvedLanguage`, and set
+      `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in the realm. An own `BrowserFlowPort` sends
+      `request.uiLocales` as the parameter `ui_locales`.
+    - Replace Android switch colors that you picked by hand with `deriveSwitchColors` from `@baukit/ui-tokens`, and
+      render the track it returns.
+17. Web apps and mobile web apps with their own service worker: store the files of the first visit too.
+    - Call `reportLoadedFiles()` from `@baukit/pwa-web` once at the end of `web/src/main.tsx` or in
+      `mobile/app/_layout.tsx`.
+    - In `sw.js` move the options of `createFetchListener` into a constant, and register the second listener as in [files
+      of the first visit](../../typescript/packages/pwa-web/README.md#files-of-the-first-visit).
+    - Run `build:sw`. Keep storing the page of `navigationFallback` in the `install` handler.
+    - Remove a copy of the snippet that the README had before.
+18. Products that sign in with Keycloak: the German pages now say "du".
+    - Copy `keycloak/themes/baukit-accessible/login/messages/` to every place where you keep the theme.
+    - Copy `keycloak-theme-product.mjs`, `keycloak-theme-realm.mjs`, `keycloak-theme.browser.mjs`,
+      `test-keycloak-theme-patches.sh` and `tests/keycloak_theme_product.test.mjs` in `scripts/`.
+    - If your product says "Sie", put the formal texts into the `messages_de.properties` of your child theme. Otherwise
+      its pages mix both forms.
+    - Remove a `languages` text of your own, also from `localizationTexts` of the realm.
+19. Mobile apps: pass `{ useNewConnection: true }` as the second argument of `openDatabaseAsync`. The
+    [README](../../typescript/packages/data-contracts-expo-sqlite/README.md) says why.
 
 ## Upgrading 0.51.4 to 0.52.0
 

@@ -168,6 +168,8 @@ Keycloak admin, `baukit-mcp/src/introspection.rs` `DEFAULT_TIMEOUT` 2 s, `baukit
 
 While an origin or a route is blocked, its calls reject with `ApiUnavailableError` without sending a
 request. The error has `retryAt`, and `scope` says whether the origin or only the route is held.
+A request with `passNetworkHold: true` goes out although network failures hold the origin, for a press on
+"Try again". Its response ends the hold and its failure does not count. No option passes a `Retry-After`.
 The cooldown lives in one runtime instance, so an app shares one runtime for all API calls.
 
 Each attempt has a timeout of `DEFAULT_REQUEST_TIMEOUT_MS` (30 s) in `api-runtime/src/fetch.ts`. Other

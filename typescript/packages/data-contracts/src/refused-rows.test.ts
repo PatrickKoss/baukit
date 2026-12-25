@@ -90,7 +90,24 @@ describe('applyPulledRows', () => {
     });
     expect(await countRefusedRows(store.refusedRows)).toEqual({
       count: 2,
+      needsUpdate: 2,
+      waiting: 0,
       byType: [{ type: 'future', count: 2 }],
+    });
+  });
+
+  it('counts rows that wait for another row apart from rows that need a newer app', async () => {
+    const store = new InMemoryStore<Note>();
+    await pull(store, [
+      note('a', 1, { slug: 'taken' }),
+      note('b', 2, { slug: 'taken' }),
+      note('c', 3, { parent: 'missing' }),
+      { type: 'future', id: 'd', revision: 4, content: {} },
+    ]);
+    expect(await countRefusedRows(store.refusedRows)).toMatchObject({
+      count: 3,
+      needsUpdate: 1,
+      waiting: 2,
     });
   });
 

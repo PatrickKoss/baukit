@@ -273,7 +273,8 @@ wrong:
   still reads `attention`;
 - unsent work outranks a bare error, so a failed run with pending changes reads `pending`,
   not `error`;
-- the first run is the initial pull; later runs are settled activity;
+- the first run is the initial pull; later runs are settled activity. A failed first run also ends the
+  initial pull, so a retry leaves the cached data on the screen;
 - a failure updates `lastAttemptAt` without changing `lastSuccessAt` or clearing `pendingCount`.
 
 Call `setSyncing(attemptAt)` when an attempt starts. `setIdle(successAt)` records a successful
@@ -293,6 +294,8 @@ changes before it failed. `hydrate` increments it too, and `reset` sets it to 0.
 how a cold start avoids flashing an empty state over data that is still arriving.
 `deriveInitialSyncState` maps a snapshot onto `unknown`, `syncing`, `offline-cached`,
 `sync-error-cached`, or `settled`. Only a first-run `network` failure maps to `offline-cached`.
+Both cached states stay through the retries that follow, until a run succeeds. Read `status` to show that
+a retry runs. When no run has succeeded yet, `resumeAfterAuth` sets the state back to `unknown`.
 
 The store is generic over its attention item and defaults to the existing
 `{ entityType, entityId }` shape. This keeps one store API while allowing a product to retain the
@@ -309,19 +312,29 @@ const status = new SyncStatusStore<ProductAttention>();
 status.setAttention(items, pendingCount);
 ```
 
-### Rows that need a newer app
+### Refused rows in the status
 
 A pull can bring rows that the app refuses, see
 [refused rows](../data-contracts/README.md#refused-rows). They are neither a failure nor unsent work.
 Call `setRefusedRows` after each pull. It changes only `refusedRows` in the snapshot, with a count for
-each type:
+each type and for two groups. `needsUpdate` counts rows of an unknown type or with an unreadable value, which
+a newer app can read. `waiting` counts rows that miss another row or a free unique value, which an update
+does not help:
 
 ```ts
 status.setRefusedRows(await countRefusedRows(store.refusedRows));
 ```
 
-While `refusedRows.count` is above zero, show the texts from `@baukit/sync-client/messages`: "Some entries
-need an update", in German "Einige Einträge brauchen ein Update", and a hint to update the app. Merge
+`refusedRowTexts(refusedRows)` from `@baukit/sync-client/messages` returns the message keys of the title and
+the body to show, or `undefined` when no row is refused:
+
+```tsx
+const texts = refusedRowTexts(snapshot.refusedRows);
+if (texts !== undefined) return <Notice title={t(texts.title)} body={t(texts.body)} />;
+```
+
+With at least one row in `needsUpdate` that is "Some entries need an update" and a hint to update the app.
+With only waiting rows it is "Some entries can't be shown yet", and that they are safe on the server. Merge
 `syncMessages` into the catalog of `@baukit/localization-core`, or take `enSync`, `deSync` and `esSync`. Only
 this entry needs `@baukit/localization-core`.
 
@@ -411,7 +424,8 @@ a tombstone, a page pulled before an accepted push, a newer server row after a l
 refused edits of a pulled row. When `fullResync` is present, seven more cases cover monotonic purge horizons, cursor
 zero, parent and child cleanup, pull-only rows, pending edits, rejection records, reset rollback,
 reset deferral, the repeated-stale stop condition, a rebuild with more than one page of rows
-below the horizon, and a resync with an unresolved refused edit. `wire.decodePush` must call
+below the horizon, and a resync with an unresolved refused edit. With `fullResync.swap`, three cases cover a
+resync in one transaction. `wire.decodePush` must call
 `validatePushOutcomeCoverage` before returning acknowledged rows. It returns decoded
 `rejectedRows` when a rejection contains an authoritative server row.
 
@@ -467,7 +481,8 @@ for (const testCase of createSyncConformanceTests(traced)) {
 }
 ```
 
-The wrapper reads the outbox and the rows through the adapter after each step. `outbox.pendingId` must return
+The model has no step for a swap, so the trace of a case ends at a swap that commits. The wrapper reads the
+outbox and the rows through the adapter after each step. `outbox.pendingId` must return
 the `changeId` of the enqueued change.
 
 ### Tombstone-horizon conformance
@@ -487,6 +502,13 @@ while keeping pending mutations, rejection records, and their repairable rows. I
 `failAfterRows` inside that transaction so the rollback case can inspect the unchanged database.
 `readResetCount` lets the suite prove that an immediate second stale response does not start a
 loop.
+
+Set `swap` when the product downloads all rows first and exchanges them in one transaction, see
+[first load and full resync](../data-contracts/README.md#first-load-and-full-resync). It gets the rows of
+all pages and the last cursor. The cases make edits after the download, so the callback must read the outbox
+inside the transaction. They check that unsent changes and rows with a rejection record stay, that rows
+the server no longer has are gone, and that only the server's refused rows are kept. With `failBeforeCommit` the
+callback throws after its last write, and rows, refused rows, outbox and cursor must be as before.
 
 The fake-server callbacks stay test-only. `purgeTombstones` removes the requested fixture rows and
 returns the owner's current horizon. `rejectNextZeroCursor` injects a protocol violation for the

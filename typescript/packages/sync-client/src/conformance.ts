@@ -2,6 +2,7 @@ import { SyncConformanceKit } from './conformance-kit.js';
 import { coreSyncConformanceCases } from './conformance-cases.js';
 import { refusedRowConformanceCases } from './conformance-refused-cases.js';
 import { fullResyncConformanceCases } from './conformance-resync-cases.js';
+import { swapConformanceCases } from './conformance-swap-cases.js';
 
 export {
   traceSyncConformance,
@@ -63,6 +64,10 @@ export interface SyncConformancePendingState {
 }
 
 export interface SyncConformanceLocalApplyOptions {
+  /**
+   * Fails the transaction after at least this many changes. With `applyPulledRows`, throw once
+   * `applyRow` wrote a row and ran this often. It can get the same row more than once.
+   */
   failAfterChanges?: number;
 }
 
@@ -75,7 +80,17 @@ export interface SyncConformanceFullResyncOptions {
   failAfterRows?: number;
 }
 
-export interface SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor> {
+export interface SyncConformanceSwapOptions {
+  /** Fails after all writes and before the transaction commits. */
+  failBeforeCommit?: boolean;
+}
+
+export interface SyncConformanceFullResyncCallbacks<
+  TClient,
+  TServer,
+  TCursor,
+  TRemoteChange = unknown,
+> {
   zeroCursor: TCursor;
   decodeStaleCursor(error: unknown): SyncConformanceStaleCursor<TCursor> | null;
   isResetSafe(
@@ -89,6 +104,16 @@ export interface SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor> {
     options?: SyncConformanceFullResyncOptions,
   ): Promise<void> | void;
   readResetCount(client: TClient): Promise<number> | number;
+  /**
+   * Exchanges the rows of the device for `changes`, all rows of a pull from cursor zero, and stores
+   * `cursor`, in one transaction. Leave it out when the product resets and pulls again.
+   */
+  swap?(
+    client: TClient,
+    changes: readonly TRemoteChange[],
+    cursor: TCursor,
+    options?: SyncConformanceSwapOptions,
+  ): Promise<void> | void;
   purgeTombstones(
     server: TServer,
     rows: readonly SyncConformanceEntityRef[],
@@ -191,7 +216,7 @@ export interface SyncConformanceAdapter<
     faultNextPull(server: TServer, fault: SyncConformancePullFault): Promise<void> | void;
   };
   refusedRows: SyncConformanceRefusedRowCallbacks<TClient>;
-  fullResync?: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>;
+  fullResync?: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor, TRemoteChange>;
 }
 
 export interface SyncConformanceTestCase {
@@ -233,5 +258,9 @@ export function createSyncConformanceTests<
   const tests = [...coreSyncConformanceCases(kit), ...refusedRowConformanceCases(kit)];
   const fullResync = adapter.fullResync;
   if (fullResync === undefined) return tests;
-  return [...tests, ...fullResyncConformanceCases(kit, fullResync)];
+  return [
+    ...tests,
+    ...fullResyncConformanceCases(kit, fullResync),
+    ...swapConformanceCases(kit, fullResync),
+  ];
 }
