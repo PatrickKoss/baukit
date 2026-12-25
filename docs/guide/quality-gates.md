@@ -161,6 +161,18 @@ strict job in `ci.yml`. The first gets one secret,
 `PRODUCT_SETUP_KEY`, as its input `key`, and must pass when it is empty, as on a pull request from
 a fork. `docs/quality-gate.md` in a strict product describes every extension point.
 
+## Build an archive of a commit
+
+`git archive` gives every file the time of the commit. Cargo compares file times. If the target directory is newer
+than the commit, Cargo takes changed files for unchanged and runs the old build. When you unpack a commit beside a
+warm target directory, for example on another host, set the time yourself:
+
+```sh
+git archive --mtime=now HEAD | tar x -C <directory>
+```
+
+The gate's remote steps build in a Git checkout and don't need this.
+
 ## Coverage and thresholds
 
 The backend coverage step builds the test binaries with the environment of `cargo llvm-cov show-env`,
