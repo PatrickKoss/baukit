@@ -30,10 +30,10 @@ const search = (form: Partial<ActivityForm>) => {
 };
 
 describe('activity search', () => {
-  it('asks for everything of 30 days when nothing is chosen', () => {
+  it('asks for everything when nothing is chosen', () => {
     expect(plan({ text: '  ' })).toEqual({
       status: 'ready',
-      search: { period: 30, actions: undefined, doneBy: undefined },
+      search: { period: 'all', actions: undefined, doneBy: undefined },
       match: undefined,
     });
   });
@@ -61,7 +61,7 @@ describe('activity search', () => {
     expect(plan({ text: 'telefon', kind: 'items' })).toEqual({
       status: 'ready',
       search: {
-        period: 30,
+        period: 'all',
         actions: ['item.created', 'item.deleted'],
         doneBy: { kind: 'credential', id: PHONE.id },
       },
@@ -79,7 +79,7 @@ describe('activity search', () => {
   it('combines the text with the kind and with "done by"', () => {
     const me = { kind: 'session' } as const;
     expect(search({ text: 'gelöscht', kind: 'files', doneBy: me })).toEqual({
-      period: 30,
+      period: 'all',
       actions: ['file.deleted'],
       doneBy: me,
     });
@@ -107,8 +107,10 @@ describe('activity search', () => {
     expect(planActivitySearch(kind, many(33), []).status).toBe('too_many_actions');
   });
 
-  it('does not count the period as a filter', () => {
-    expect(hasActivityFilter({ ...EMPTY_ACTIVITY_FORM, period: 'all', text: ' ' })).toBe(false);
+  it('knows whether the form leaves entries out', () => {
+    expect(hasActivityFilter({ ...EMPTY_ACTIVITY_FORM, text: ' ' })).toBe(false);
+    expect(hasActivityFilter({ ...EMPTY_ACTIVITY_FORM, period: 90 })).toBe(true);
+    expect(hasActivityFilter({ ...EMPTY_ACTIVITY_FORM, kind: 'items' })).toBe(true);
     expect(hasActivityFilter({ ...EMPTY_ACTIVITY_FORM, text: 'a' })).toBe(true);
     expect(hasActivityFilter({ ...EMPTY_ACTIVITY_FORM, doneBy: { kind: 'session' } })).toBe(true);
   });

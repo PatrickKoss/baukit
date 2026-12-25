@@ -31,8 +31,9 @@ export interface ActivityForm {
   readonly text: string;
 }
 
+/** Everything, so that an empty answer means that nothing happened yet. */
 export const EMPTY_ACTIVITY_FORM: ActivityForm = {
-  period: 30,
+  period: 'all',
   kind: undefined,
   doneBy: undefined,
   text: '',
@@ -145,7 +146,7 @@ export function planActivitySearch(
   return planned(form, ofKind, { kind: 'credential', credential });
 }
 
-/** Whether the form limits more than the period. */
-export function hasActivityFilter({ kind, doneBy, text }: ActivityForm): boolean {
-  return kind !== undefined || doneBy !== undefined || text.trim() !== '';
+/** Whether the form leaves entries out. Without a filter, an empty feed has no entry at all. */
+export function hasActivityFilter({ period, kind, doneBy, text }: ActivityForm): boolean {
+  return period !== 'all' || kind !== undefined || doneBy !== undefined || text.trim() !== '';
 }
