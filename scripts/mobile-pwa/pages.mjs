@@ -34,12 +34,13 @@ export function storedInBrowser(page) {
       if (database === undefined) continue;
       database.onversionchange = () => database.close();
       entries.push(`IndexedDB ${name}`);
-      for (const store of database.objectStoreNames) {
-        const objects = database.transaction(store).objectStore(store);
-        const [keys, values] = await Promise.all([
-          settled(objects.getAllKeys()),
-          settled(objects.getAll()),
-        ]);
+      const stores = [...database.objectStoreNames];
+      const snapshot = stores.length === 0 ? undefined : database.transaction(stores);
+      const contents = stores.map((store) => {
+        const objects = snapshot.objectStore(store);
+        return Promise.all([store, settled(objects.getAllKeys()), settled(objects.getAll())]);
+      });
+      for (const [store, keys, values] of await Promise.all(contents)) {
         entries.push(
           ...keys.map(
             (key, index) => `IndexedDB ${name}/${store} ${JSON.stringify([key, values[index]])}`,
