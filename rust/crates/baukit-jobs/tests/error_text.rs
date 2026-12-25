@@ -64,7 +64,7 @@ async fn an_error_of_postgres_names_the_cause_and_no_value()
         ("SELECT $1::text::uuid", "SQLSTATE 22P02"),
         (
             "INSERT INTO people VALUES ($1), ($1)",
-            "SQLSTATE 23505, constraint one_per_email",
+            "SQLSTATE 23505, table people, constraint one_per_email",
         ),
         (
             "SELECT $1 FROM missing",

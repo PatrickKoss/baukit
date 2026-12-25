@@ -16,12 +16,12 @@ pub(crate) async fn record_operator_change(
     key: &str,
 ) -> Result<(), ApiError> {
     record(audit, key).await.map_err(|error| {
-        tracing::error!(%error, key, "operator change not audited; nothing changed");
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "audit_unavailable",
             "The change could not be recorded. Retry later.",
         )
+        .with_cause(error)
     })
 }
 

@@ -347,12 +347,12 @@ async fn exchange<
     if let Ok(issued) = &issued
         && let Err(error) = state.record_login(&issued.subject).await
     {
-        tracing::error!(error = %error, "browser session login audit failed");
         return ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "audit_unavailable",
             "The sign-in could not be recorded. Retry later.",
         )
+        .with_cause(error)
         .into_response();
     }
     state.issued_response(issued)
@@ -545,11 +545,9 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             | SessionError::Reservation(_)
             | SessionError::StoreTimedOut
             | SessionError::Keys(ManagedKeyError::Storage(_)) => {
-                tracing::error!(
-                    error = &error as &dyn std::error::Error,
-                    "browser session store unavailable"
-                );
-                ApiError::unavailable(STORE_RETRY_AFTER).into_response()
+                ApiError::unavailable(STORE_RETRY_AFTER)
+                    .with_cause(error)
+                    .into_response()
             }
             SessionError::Crypto(_) | SessionError::Keys(_) | SessionError::Interrupted => {
                 ApiError::internal(error).into_response()

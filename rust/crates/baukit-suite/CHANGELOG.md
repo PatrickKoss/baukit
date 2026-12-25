@@ -5,6 +5,7 @@
 ### Changed
 
 - **Breaking:** The CreditSpend trace spec requires `order` (`settle_first` or `run_first`) in `CreateJob` lines and `attempt` in `Settle` lines. With `run_first` it accepts one run while the settle is open, and a second delivery of a paid job without a new settle.
+- A suite route whose store is down or too slow, or whose rate limiter fails, writes one ERROR line, `request answered as unavailable` with the cause. The lines `Suite store unavailable` and `Suite request failed` are gone for these answers.
 
 ## [0.52.0] - 2026-12-25
 

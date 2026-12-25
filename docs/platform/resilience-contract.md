@@ -52,7 +52,8 @@ that answered, so an optional read that is down does not stop the rest of the ap
 
 Build every other transient outage answer with `ApiError::unavailable(retry_after)`
 (`baukit-http/src/error.rs`). It rounds the delay up to whole seconds, with a floor of 1 second.
-Add `.service_wide()` only when the cause hits every route.
+Add `.service_wide()` only when the cause hits every route, and `.with_cause(error)` when an error is at
+hand. The log line of the answer then says why.
 
 A request that runs out of time answers `504 request_timeout` without `Retry-After`. The global limit is
 `baukit-http/src/options.rs` `DEFAULT_REQUEST_TIMEOUT` (30 s), and `baukit_http::route_timeout` can

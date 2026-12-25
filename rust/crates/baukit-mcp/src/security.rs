@@ -1,4 +1,7 @@
-use baukit_core::clock::{Clock as _, SystemClock};
+use baukit_core::{
+    clock::{Clock as _, SystemClock},
+    error_text::error_without_values,
+};
 use baukit_telemetry::MetricLabel;
 use std::{borrow::Borrow, sync::Arc};
 
@@ -12,7 +15,7 @@ use axum::{
     routing::get,
 };
 use baukit_auth::{IdentityVerifier, VerificationFailureLog};
-use baukit_ratelimit::{Quota, RateLimitStore};
+use baukit_ratelimit::{Quota, RateLimitStore, RateLimitStoreError};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
 };
@@ -349,8 +352,19 @@ async fn reject_token<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationP
             metrics::counter!("http_rate_limit_decisions_total", "scope" => "mcp", "outcome" => "limited").increment(1);
             Box::new(rate_limited(decision.retry_after))
         }
-        _ => Box::new(invalid_token(state)),
+        Ok(_) => Box::new(invalid_token(state)),
+        Err(store_error) => {
+            log_store_failure(&store_error);
+            Box::new(invalid_token(state))
+        }
     }
+}
+
+fn log_store_failure(error: &RateLimitStoreError) {
+    tracing::error!(
+        error = %error_without_values(error),
+        "the rate limit store of MCP failed"
+    );
 }
 
 fn rate_limited(retry_after: std::time::Duration) -> Response {
@@ -405,11 +419,15 @@ async fn consume<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
     key: &str,
     quota: Quota,
 ) -> Result<(), Box<Response>> {
-    let Ok(decision) = state.store.check_and_consume(key, quota).await else {
-        return Err(Box::new(error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "rate_limit_unavailable",
-        )));
+    let decision = match state.store.check_and_consume(key, quota).await {
+        Ok(decision) => decision,
+        Err(store_error) => {
+            log_store_failure(&store_error);
+            return Err(Box::new(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "rate_limit_unavailable",
+            )));
+        }
     };
     let outcome = MetricLabel::fixed(if decision.allowed {
         "allowed"

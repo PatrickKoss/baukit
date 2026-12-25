@@ -826,8 +826,10 @@ expired before a cutoff and skips rows another writer holds; call it until it re
 batch size.
 
 Every store operation returns `ApiTokenStoreError`. Use `ApiTokenStoreError::internal(error)` for SQL,
-network, and provider failures. The typed error retains its diagnostic string for internal handling,
-but `ApiTokenError::Storage` displays only `"API token storage failed"`.
+network, and provider failures. It keeps the error as its `source()`, but `ApiTokenError::Storage`
+displays only `"API token storage failed"`. A log line about it names the SQLSTATE, the table and the
+constraint of a database error and no value of a row. Pass the error itself. A string made from it
+has lost the SQLSTATE and may hold such a value.
 
 A product policy can return structured public data without putting arbitrary text in an API response:
 

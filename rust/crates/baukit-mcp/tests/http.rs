@@ -934,6 +934,7 @@ mod ids;
 mod initial_scopes;
 mod metadata;
 mod policy;
+mod rate_limit_store;
 mod tool_labels;
 mod user_quota;
 
