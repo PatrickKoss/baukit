@@ -242,6 +242,20 @@ createApiFetch({
 });
 ```
 
+A person who presses "Try again" expects a request. Pass `passNetworkHold: true` for that one call, as an
+option of the fetch or of a generated client:
+
+```ts
+await client.GET('/items', { passNetworkHold: true });
+```
+
+The request goes out although network failures hold the origin. Any response to it ends that hold for every
+call. When it fails, the hold neither grows nor ends. A hold from `Retry-After` still rejects without a
+request, because the server asked for that wait. Show its `retryAt` next to the button, for example "Try again
+at 14:05". Do not set the option for a call that a timer or a loop makes, or the hold protects nothing. If a
+wrapper or an `openapi-fetch` middleware builds a new `Request`, hand the option on in the `init`, because a new
+`Request` does not carry it.
+
 Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Retry-After` dates.
 
 Each runtime keeps its own cooldown. To share one between runtimes that call the same API, for
