@@ -186,6 +186,8 @@ The backend `message` is public, safe fallback text. Localized clients should re
 
 The sign-in packages throw the `OidcError` of `@baukit/api-runtime/oidc-error`. Import it from `@baukit/auth-web` or `@baukit/auth-native`, which export the same class. `retryable` says that another try can succeed without a new sign-in, so keep the account.
 
+`uiLocales(locale)` of `@baukit/api-runtime/ui-locales` turns the `locale` function of the sign-in packages into the value of `ui_locales`. It returns `undefined` when the function throws or returns anything but language tags. You need it only in a sign-in client of your own.
+
 ## Retry semantics
 
 Retries use exponential backoff with full jitter, capped by `maxDelayMs`. The same request ID is retained across attempts.

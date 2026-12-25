@@ -122,6 +122,7 @@ describe('authClient in the browser', () => {
       scopes: ['openid', 'profile', 'email'],
       offlineAccess: true,
       storageKeyPrefix: expect.stringMatching(/:oidc$/) as unknown,
+      locale: expect.any(Function) as unknown,
     });
   });
 
@@ -164,6 +165,7 @@ describe('authClient in the browser', () => {
         redirectUri: 'https://app.example.test/',
         scopes: [],
         offlineAccess: false,
+        locale: expect.any(Function) as unknown,
         storageKeyPrefix: expect.stringMatching(/:local-oidc$/) as unknown,
       },
     ]);

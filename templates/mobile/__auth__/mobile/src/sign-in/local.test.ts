@@ -68,6 +68,7 @@ jest.mock('@baukit/auth-native/expo', () => {
 
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 
+import { initializeI18n } from '../localization/i18n';
 import { MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, PRODUCT_NAME } from '../product';
 import { signInAdapter } from './local';
 
@@ -125,6 +126,7 @@ describe('local Keycloak sign-in adapter', () => {
       params: { code: 'local-code', state: 'expected-state' },
     });
 
+    await initializeI18n('de');
     expect(signInAdapter.providerLabel).toBe('local Keycloak');
     await expect(signInAdapter.client.signIn()).resolves.toEqual({
       status: 'success',
@@ -139,6 +141,7 @@ describe('local Keycloak sign-in adapter', () => {
       redirectUri: `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}`,
       usePKCE: true,
       scopes: ['openid'],
+      extraParams: { ui_locales: 'de' },
     });
     const token = new URLSearchParams(calls.find(({ url }) => url.endsWith('/token'))?.body);
     expect(token.get('grant_type')).toBe('authorization_code');
