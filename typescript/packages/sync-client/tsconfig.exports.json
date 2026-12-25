@@ -6,9 +6,7 @@
     "composite": false,
     "tsBuildInfoFile": "./tsconfig.exports.tsbuildinfo"
   },
-  "include": [
-    "type-tests/**/*.ts"
-  ],
+  "include": ["type-tests/**/*.ts"],
   "exclude": [],
   "references": [
     {
