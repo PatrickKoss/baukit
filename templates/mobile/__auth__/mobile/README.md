@@ -94,7 +94,15 @@ A variant takes its settings from the shell only. It ignores `.env` files, as if
 
 `AppShell` in `app/_layout.tsx` takes an optional `syncRevision`. It is the `refreshRevision` from the snapshot of the `SyncStatusStore` in `@baukit/sync-client`, a number that changes whenever a sync run ends. Pass it when a sync of your product writes the language or appearance to the record store of `src/record-store.ts`. The app then reads the preferences again after each run and shows them without a restart. The template has no such sync, so it leaves the prop out. The analytics choice does not come from that record, because `src/consent.ts` reads it from the account.
 
-## Delete profile
+{% if context.backend %}## Permissions page
+
+`app/settings/permissions.tsx` opens `/settings/permissions`. It shows the connected assistants and the API tokens of the account, what each may do, and how to change or revoke it. The settings link to it. The rules are in `@baukit/api-runtime/permissions`, the texts in `src/permissions/copy.ts`. When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files.
+
+The page shows the secret of a new token once and keeps it only in component state. It is gone when the person hides it, another page opens or the app ends, and it is covered while the app is not in front. Do not store it, log it, put it into a route or send it to analytics. "Copy token" is the only use of `expo-clipboard`, and the app never reads the clipboard. The module cannot mark a text as sensitive, so Android 13 and later show the token in the copy preview. On iOS it cannot keep the text on the device or let it expire, so Universal Clipboard can share it with other devices of the same Apple account. The page does not block screenshots.
+
+`{{ context.app_name }}://settings/permissions` opens the page, after the sign-in if nobody is signed in. The API sends people to the page with `manageUrl`, which takes only http and https addresses. {% if context.web %}It names the web page, so a phone opens it in the browser. {% endif %}To open the app from an https address, host `apple-app-site-association` and `assetlinks.json` on that domain and add `ios.associatedDomains` and `android.intentFilters` with `autoVerify` to `app.config.ts`.{% if not context.web %} Without a web app you can also host one page on the domain that links to the address of the app.{% endif %}
+
+{% endif %}## Delete profile
 
 The profile links to `/delete-profile`.
 `src/account-deletion-path.test.tsx` checks the way there from the start page through the menu. A
