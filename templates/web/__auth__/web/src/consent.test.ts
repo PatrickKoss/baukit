@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, renderHook, type RenderHookResult } from '@testing-library/react';
-import { ApiError } from '@baukit/api-runtime';
+import { ApiError, ApiUnavailableError, type ApiRequestInit } from '@baukit/api-runtime';
 import { isRecord, isString, parseJson } from '@baukit/type-guards';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -27,17 +27,26 @@ function sentDecision(init: RequestInit | undefined): Decision | undefined {
 }
 
 const mockFetch = vi.mocked(apiFetch);
-const mockServer = { offline: false, policyVersion: '1', consents: [] as readonly object[] };
+const mockServer = {
+  offline: false,
+  /** Network failures hold the API, so only a press sends a request. */
+  held: false,
+  policyVersion: '1',
+  consents: [] as readonly object[],
+};
 interface Account {
   readonly id: string | undefined;
 }
 type Hook = RenderHookResult<Consent, Account>;
 
 function resetServer(): void {
-  Object.assign(mockServer, { offline: false, policyVersion: '1', consents: [] });
+  Object.assign(mockServer, { offline: false, held: false, policyVersion: '1', consents: [] });
 }
 
-function respond(init?: RequestInit): Promise<Response> {
+function respond(init?: ApiRequestInit): Promise<Response> {
+  if (mockServer.held && init?.passNetworkHold !== true) {
+    return Promise.reject(new ApiUnavailableError('request', 0));
+  }
   if (mockServer.offline) return Promise.reject(new Error('offline'));
   if (init?.method === 'PUT') {
     const sent = sentDecision(init);
@@ -141,6 +150,23 @@ it('applies a choice from another device when the app is visible again', async (
   serverRecord('withdrawn');
   await becomeVisible();
   expect(result.current.consent).toBe('denied');
+});
+
+it('asks past the network hold for a press, not when the app is visible again', async () => {
+  mockServer.held = true;
+  serverRecord('granted');
+  const { result } = await renderConsent(ALICE);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settled();
+  });
+  expect(result.current).toMatchObject({ consent: 'unknown', notice: 'not_saved' });
+
+  await act(async () => {
+    result.current.refresh?.();
+    await settled();
+  });
+  expect(result.current).toMatchObject({ consent: 'granted', notice: undefined });
 });
 
 it('asks again instead of sending a grant made before sign-in', async () => {
