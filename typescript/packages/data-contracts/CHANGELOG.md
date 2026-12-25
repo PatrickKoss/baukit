@@ -4,6 +4,7 @@
 
 ### Added
 
+- `accountLeftovers` from `@baukit/data-contracts/testing` lists what an erased account left on the device: entries that name the account, and keys that no list of device keys allows. It reads localStorage, AsyncStorage, their fakes and pairs of a key and a value.
 - `applyPulledRows` keeps a pulled row that the app refuses and goes on with the page. `RefusedRowStore` holds the rows, `countRefusedRows` counts them, and `hasExpiredRefusedRows` says when a full resync is due after 90 days.
 
 ### Changed

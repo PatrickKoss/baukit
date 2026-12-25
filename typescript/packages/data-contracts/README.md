@@ -704,3 +704,21 @@ session. Retry an ambiguous request with the persisted idempotency key.
 Before-server hook failures remain safe diagnostic warnings. Local failures
 still attempt sign-out and report both failures; a sign-out failure stays
 visible. Neither cleanup failure should trigger a new server deletion.
+
+### Testing what stays on the device
+
+`accountLeftovers` from `@baukit/data-contracts/testing` lists the entries that an erased account left behind. Run it in a test after the erasure and expect an empty list:
+
+```ts
+const leftovers = await accountLeftovers({
+  stores: { localStorage, sessionStorage },
+  account: [profileId, subject],
+  deviceKeys: ['my-app:appearance:v1', /^my-app:cache:/u],
+});
+expect(leftovers).toEqual([]);
+```
+
+A store is `localStorage`, `AsyncStorage`, a fake of either, or pairs of a key and a value. Pass a `Map` for a fake of Expo SecureStore, which cannot list its keys. For SQLite, pass the rows and the database names as pairs. Each finding has the `store`, the `key` and a `reason`:
+
+- `account_in_key` and `account_in_value`: the entry names the account, as plain text, URL-encoded, escaped in JSON or as hex. A device key with such a value is a finding too.
+- `unknown_key`: nobody listed the key in `deviceKeys`. A digest of the account shows up here, because the helper cannot recognise it. Delete the entry with the account, or add the key when it belongs to the device.
