@@ -115,6 +115,16 @@ impl AccessTable {
         })
     }
 
+    /// Returns the permissions that the rules name. One that several rules need appears several times.
+    pub fn permissions(&self) -> impl Iterator<Item = Permission> {
+        self.rules()
+            .filter_map(|(_, _, access)| match access {
+                Access::Granted(permissions) => Some(permissions.iter().copied()),
+                Access::Public | Access::SessionOnly => None,
+            })
+            .flatten()
+    }
+
     pub(super) fn rule(&self, method: &Method, path: &str) -> Option<Access> {
         let methods = self.0.get(path)?;
         let declared = |wanted: &Method| {

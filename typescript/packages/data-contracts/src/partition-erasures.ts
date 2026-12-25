@@ -65,9 +65,30 @@ export class PartitionErasures {
     this.options.failuresChanged();
   }
 
-  public async eraseAccount(refused: ErasedProfile): Promise<AccountErasure> {
+  /**
+   * Stores a report before the running transition ends, so the next start knows it when the app ends first.
+   * Returns the subjects that the report proves erased.
+   */
+  public async reportAccount(
+    refused: ErasedProfile,
+    isSelected: (subject: string) => boolean,
+  ): Promise<readonly string[]> {
+    if (refused.account === undefined || this.options.erase === undefined) return [];
+    const reported = await ignoreFailure(
+      this.options.registry.reportAccountErased(refused, isSelected),
+      'eraseAccount reads and writes the registry again and reports the error',
+    );
+    return reported ?? [];
+  }
+
+  /** `reporting` is the result of `reportAccount`. A transition before this call may have deleted those. */
+  public async eraseAccount(
+    refused: ErasedProfile,
+    reporting: Promise<readonly string[]>,
+  ): Promise<AccountErasure> {
     if (refused.account === undefined) return 'not-found';
     if (this.options.erase === undefined) throw missingEraseHook();
+    const reported = await reporting;
     await this.readEarlierMarks();
     const { outcome, erased } = await this.options.registry.markAccountErased(
       refused,
@@ -75,11 +96,12 @@ export class PartitionErasures {
     );
     for (const context of erased) this.tryAgainLater(context);
     await this.finishAll();
-    for (const { subject } of erased) {
+    for (const subject of [...erased.map((context) => context.subject), ...reported]) {
       const failure = this.failures.get(subject);
       if (failure !== undefined) throw failure.error;
     }
-    return outcome;
+    const isDeleted = reported.some((subject) => this.outcomeOf(subject)?.cleanup === 'complete');
+    return isDeleted ? 'erased' : outcome;
   }
 
   /** Erases a profile that is not selected. A failure is in `failed`, and `finishAll` tries again. */

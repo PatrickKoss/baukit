@@ -393,17 +393,17 @@ fn add_platform_files(context: &TemplateContext, rendered: &mut RenderedFiles) -
             .get(schema_path)
             .ok_or_else(|| anyhow!("backend OpenAPI schema is missing"))?,
     )?;
-    schema_object(&mut schema, "/paths")?.insert(
-        "/platform/inbound".to_owned(),
-        serde_json::from_str(include_str!("../../resources/platform-openapi.json"))?,
-    );
+    let mut inbound: serde_json::Value =
+        serde_json::from_str(include_str!("../../resources/platform-openapi.json"))?;
     if context.auth.enabled() {
+        schema_object(&mut inbound, "/post")?.insert("x-access".to_owned(), "public".into());
         let organizations: OpenApiFragment = serde_json::from_str(include_str!(
             "../../resources/platform-organizations-openapi.json"
         ))?;
         schema_object(&mut schema, "/paths")?.extend(organizations.paths);
         schema_object(&mut schema, "/components/schemas")?.extend(organizations.schemas);
     }
+    schema_object(&mut schema, "/paths")?.insert("/platform/inbound".to_owned(), inbound);
     rendered.insert(
         schema_path.to_path_buf(),
         format!("{}\n", serde_json::to_string_pretty(&schema)?).into_bytes(),

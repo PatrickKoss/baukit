@@ -42,6 +42,10 @@ when their tokens contain the backend audience. The environment key is
 `{{ context.app_env }}__AUTH__AUTHORIZED_PARTIES`, a JSON array. MCP keeps its
 separate resource verifier and does not inherit this REST allowlist.
 
+`auth.first_party_clients` lists the clients of your own apps, by default the generated ones.
+Their tokens are the user's session. Any other client is an agent with the scopes of its token, see
+[openapi-drift.md](openapi-drift.md). An app that is missing there gets 403 `permission_denied`.
+
 The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
 `BAUKIT_WEB_OIDC_SCOPES` configure authorization requests. Mobile uses the matching
 `EXPO_PUBLIC_OIDC_*` variables. Set `OIDC_OFFLINE_ACCESS=false` under each prefix

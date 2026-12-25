@@ -17,6 +17,7 @@ import {
   ownerOfAccount,
   recordClosedRefusals,
   recordOwnerErasure,
+  recordOwnerReport,
   recordPartitionUse,
   type OwnerErasure,
   type PartitionOwner,
@@ -47,6 +48,7 @@ export class PartitionRegistry {
   /** Reports with a profile ID whose partition was selected or could not be marked. */
   private readonly unmarked = new Set<ErasedProfile>();
   private readonly confirmed = new Map<string, PartitionOwner>();
+  private confirming: Promise<unknown> = Promise.resolve();
 
   public constructor(private readonly options: PartitionRegistryOptions) {}
 
@@ -147,6 +149,11 @@ export class PartitionRegistry {
     return found ?? 'recorded';
   }
 
+  /** Remembers a token at the call that names it, so that a report after it knows the token. */
+  public remember(subject: string, account: TokenAccount): void {
+    this.confirming = Promise.all([this.confirming, this.confirm(subject, account)]);
+  }
+
   /** Remembers a token that confirmed the open partition, and stores it when a report waits. */
   public async confirmOpen(subject: string, usedAt: number, account: TokenAccount): Promise<void> {
     await this.confirm(subject, account);
@@ -177,6 +184,19 @@ export class PartitionRegistry {
 
   public markErased(subject: string): Promise<void> {
     return limited(recordScopedPersistenceErasure({ ...this.options, subject }));
+  }
+
+  /** Stores a report at its call. Returns the subjects that it proves erased. */
+  public async reportAccountErased(
+    { account, profileId }: ErasedProfile,
+    isSelected: (subject: string) => boolean,
+  ): Promise<readonly string[]> {
+    const { confirming, confirmed } = this;
+    const owner = await ownerOfAccount(account, this.options);
+    await confirming;
+    if (owner === undefined) return [];
+    const refused = { owner, profileId };
+    return limited(recordOwnerReport({ ...this.options, refused, confirmed, isSelected }));
   }
 
   /** Marks and returns the partitions of the account that are not selected. */
@@ -227,6 +247,7 @@ export class PartitionRegistry {
       const { erasureMarker } = this.options;
       if (erasureMarker !== undefined) await limited(erasureMarker.clear(subject));
       await limited(removeScopedPersistenceRegistryEntry({ ...this.options, subject }));
+      this.confirmed.delete(subject);
       return undefined;
     } catch (cause) {
       return erasureFailure(cause);

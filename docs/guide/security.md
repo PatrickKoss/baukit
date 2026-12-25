@@ -23,6 +23,9 @@ against the composed router:
   expects 401: missing, expired, other audience, unknown key, `alg: none`, wrong issuer, not yet
   valid, HS256 keyed with the public JWK, random `kid`, a duplicate `Authorization` header and a
   `Basic` header. It also sends one valid token per operation, which must not get 401.
+- `assert_access_table` calls every route as an anonymous caller and as an agent that lacks the
+  permission, and expects 401 and 403 `permission_denied`. The rules are in `access.rs` of the `-api`
+  crate, and a route without one is closed.
 - `assert_permission_table` compares what each caller gets from each operation with
   `backend/tests/support/permissions.rs`: allowed, 401, 403 or 404. The callers are anonymous and the
   owner, plus an organization member in a platform product.

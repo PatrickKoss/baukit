@@ -150,7 +150,7 @@ fn identifier(name: &str) -> bool {
 }
 
 /// Whether the iterable `argument` yields `binding`: an array, `vec!` or local array binding that
-/// lists it, also through `.into_iter()`, `.iter()` and `.chain(..)`.
+/// lists it or that it is pushed to, also through `.into_iter()`, `.iter()` and `.chain(..)`.
 fn carries(caller: &str, argument: &str, binding: &str) -> bool {
     let mut items = Vec::new();
     let mut rest = argument;
@@ -194,11 +194,15 @@ fn lists(array: &str, binding: &str) -> bool {
 fn bound_array_lists(caller: &str, name: &str, binding: &str) -> bool {
     identifier(name)
         && top_level_parts(caller, ';').any(|statement| {
-            ["let", "letmut"].iter().any(|keyword| {
-                statement
-                    .strip_prefix(&format!("{keyword}{name}="))
-                    .is_some_and(|array| lists(array, binding))
-            })
+            let pushed = statement
+                .strip_suffix(&format!("{name}.push({binding})"))
+                .is_some_and(|before| before.is_empty() || before.ends_with('}'));
+            pushed
+                || ["let", "letmut"].iter().any(|keyword| {
+                    statement
+                        .strip_prefix(&format!("{keyword}{name}="))
+                        .is_some_and(|array| lists(array, binding))
+                })
         })
 }
 
@@ -231,6 +235,15 @@ mod tests {
             &looped
         ));
         for caller in [
+            "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);late.push(mcp);merge_rate_limited(core,api,late)}",
+            "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);ifenabled{paths.push(route);}late.push(mcp);merge_rate_limited(core,api,late)}",
+        ] {
+            assert!(router_merged(caller, &fold), "{caller}");
+        }
+        for caller in [
+            "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);other.push(mcp);merge_rate_limited(core,api,late)}",
+            "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);stale.push(mcp);merge_rate_limited(core,api,late)}",
+            "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);late.push(mcp.reset());merge_rate_limited(core,api,late)}",
             "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,api,[platform])}",
             "asyncfnrun(){letmcp=baukit_mcp::router(config);letlate=[platform];merge_rate_limited(core,api,late.into_iter().chain(browser))}",
             "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,api,[mcp].into_iter().filter(keep))}",

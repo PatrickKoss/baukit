@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, sync::Arc};
 
 use axum::{
     body::Body,
@@ -12,8 +12,8 @@ use tower::ServiceExt as _;
 use {{ context.app_crate }}_bin::platform::product_erasure;
 
 use crate::{
-    conformance::{AUDIENCE, composed_router},
-    support::{erasure::erasure_fixture, organization_hub},
+    conformance::composed_router,
+    support::{erasure::erasure_fixture, organization_hub, sessions},
 };
 
 const HUB: &str = "http://127.0.0.1:1";
@@ -45,7 +45,7 @@ async fn deleting_the_account_erases_the_entitlements_of_its_suite_subject()
 
     let issuer = baukit_test::MockOidcServer::start().await?;
     let api = composed_router(&issuer, fixture.erasure.clone(), config).await?;
-    let token = issuer.mint(&issuer.claims(LOGIN, AUDIENCE, Duration::from_secs(60))?)?;
+    let token = sessions::token(&issuer, LOGIN)?;
     let request = Request::delete("/me")
         .header(
             header::AUTHORIZATION,
