@@ -4,10 +4,12 @@
 
 ### Added
 
-- `applyPulledRows` keeps a pulled row that the app refuses and goes on with the page. `RefusedRowStore` holds the rows, `countRefusedRows` counts them, and `hasExpiredRefusedRows` says when a full resync is due after 90 days.
+- `applyPulledRows` keeps a pulled row that the app refuses and goes on with the page. It tries the page in one attempt first, so `applyRow` can get the same row more than once. `RefusedRowStore` holds the rows, `countRefusedRows` counts them and tells rows that need a newer app (`needsUpdate`) from rows that wait for other data (`waiting`), and `hasExpiredRefusedRows` says when a full resync is due after 90 days.
+- `RecordStore.putMany` and `deleteMany` write or delete many records, all or nothing. `list` takes a `prefix` of the ID. `describeRecordStoreContract` and `describeTransactionalStorageContract` check them, and `checkStorageDifferential` runs them against the memory store.
 
 ### Changed
 
+- **Breaking:** `RecordStore` has `putMany` and `deleteMany`, `PageOptions` has `prefix`, and `MAX_PAGE_SIZE` is 1,000 instead of 100. Custom storage adapters implement all of it and accept the larger page.
 - **Breaking:** `StorageTransaction` has `refusedRows` and `ReentrantStorageTransaction` has `attempt`. Custom storage adapters implement both.
 
 ### Fixed
