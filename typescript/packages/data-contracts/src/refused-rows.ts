@@ -93,6 +93,10 @@ export interface RefusedRowReport {
 
 export interface RefusedRowCounts {
   readonly count: number;
+  /** Rows that a newer app can read, refused with `unknown_type` or `invalid`. */
+  readonly needsUpdate: number;
+  /** Rows that wait for another row, refused with `missing_reference` or `conflict`. */
+  readonly waiting: number;
   readonly byType: readonly { readonly type: string; readonly count: number }[];
 }
 
@@ -100,9 +104,12 @@ export interface RefusedRowCounts {
 export const REFUSED_ROW_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
 /**
- * Applies the rows of a pulled page one by one and keeps the ones the app refuses, so that one
- * row does not stop the pull. Store the cursor in the same transaction afterwards. Resolves to the
- * rows that this call refused for the first time.
+ * Applies the rows of a pulled page and keeps the ones the app refuses, so that one row does not
+ * stop the pull. Store the cursor in the same transaction afterwards. Resolves to the rows that
+ * this call refused for the first time.
+ *
+ * All rows go into one attempt first. When the app refuses one of them, that attempt is undone and
+ * every row gets its own, so `applyRow` can get the same row more than once.
  *
  * Also takes the server's rows from a push answer. Any error that is not a refusal, for example a
  * full disk, rejects the call. Let it fail the transaction.
@@ -111,8 +118,9 @@ export async function applyPulledRows<TContext>(
   options: ApplyPulledRowsOptions<TContext>,
 ): Promise<readonly RefusedRowReport[]> {
   const run = new PulledRowRun(options);
+  await run.readKeptRows();
   await run.applyPage();
-  if (options.pullCompleted) await run.addKeptRows();
+  if (options.pullCompleted) run.addKeptRows();
   await run.retry();
   return run.store();
 }
@@ -121,8 +129,11 @@ export async function applyPulledRows<TContext>(
 export async function countRefusedRows(store: RefusedRowStore): Promise<RefusedRowCounts> {
   const rows = await store.list();
   const counts = countBy(rows, ({ type }) => type);
+  const waiting = rows.filter(({ refusal }) => waitsForOtherRow(refusal)).length;
   return {
     count: rows.length,
+    needsUpdate: rows.length - waiting,
+    waiting,
     byType: [...counts].map(([type, { length }]) => ({ type, count: length })),
   };
 }
@@ -155,17 +166,22 @@ class PulledRowRun<TContext> {
     this.now = options.now ?? Date.now();
   }
 
-  public async applyPage(): Promise<void> {
-    for (const row of this.options.rows) {
-      const known = await this.known(row);
-      if (known === undefined || known.revision <= row.revision) await this.try(row);
+  public async readKeptRows(): Promise<void> {
+    for (const row of await this.options.transaction.refusedRows.list()) {
+      this.keptBefore.set(rowKey(row), row);
     }
   }
 
-  public async addKeptRows(): Promise<void> {
-    for (const row of await this.options.transaction.refusedRows.list()) {
-      const key = rowKey(row);
-      this.keptBefore.set(key, row);
+  public async applyPage(): Promise<void> {
+    const rows = this.options.rows.filter((row) => !this.isOutdated(row));
+    if (rows.length > 1 && (await this.tryTogether(rows))) return;
+    for (const row of rows) {
+      if (!this.isOutdated(row)) await this.try(row);
+    }
+  }
+
+  public addKeptRows(): void {
+    for (const [key, row] of this.keptBefore) {
       if (!this.outcomes.has(key)) this.outcomes.set(key, row);
     }
   }
@@ -185,6 +201,7 @@ class PulledRowRun<TContext> {
     const { refusedRows } = this.options.transaction;
     for (const [key, row] of this.outcomes) {
       const before = this.keptBefore.get(key);
+      if (row === before) continue;
       if (row !== undefined) await refusedRows.put(row);
       else if (before !== undefined) await refusedRows.delete(before.type, before.id);
     }
@@ -206,17 +223,29 @@ class PulledRowRun<TContext> {
 
   /** A row that this app version cannot read stays unreadable until the app is updated. */
   private canChange({ refusal, appVersion }: RefusedRow): boolean {
-    const isReadable = refusal === 'missing_reference' || refusal === 'conflict';
-    return isReadable || appVersion !== this.options.appVersion;
+    return waitsForOtherRow(refusal) || appVersion !== this.options.appVersion;
   }
 
-  private async known(row: PulledRow): Promise<RefusedRow | undefined> {
+  /** Whether the device already keeps a newer revision of the row. */
+  private isOutdated(row: PulledRow): boolean {
     const key = rowKey(row);
-    const kept =
-      this.keptBefore.get(key) ??
-      (await this.options.transaction.refusedRows.get(row.type, row.id));
-    if (kept !== undefined) this.keptBefore.set(key, kept);
-    return this.outcomes.has(key) ? this.outcomes.get(key) : kept;
+    const kept = this.outcomes.has(key) ? this.outcomes.get(key) : this.keptBefore.get(key);
+    return kept !== undefined && kept.revision > row.revision;
+  }
+
+  /** Resolves to whether the app took every row. Otherwise it took none. */
+  private async tryTogether(rows: readonly PulledRow[]): Promise<boolean> {
+    const { transaction, applyRow } = this.options;
+    try {
+      await transaction.attempt(async (context) => {
+        for (const row of rows) await applyRow(context, row);
+      });
+    } catch (error) {
+      this.refusalOf(error);
+      return false;
+    }
+    for (const row of rows) this.outcomes.set(rowKey(row), undefined);
+    return true;
   }
 
   /** Resolves to whether the app took the row. */
@@ -294,6 +323,10 @@ class PulledRowRun<TContext> {
       throw new BlockedRowError(row);
     }
   }
+}
+
+function waitsForOtherRow(refusal: RowRefusal): boolean {
+  return refusal === 'missing_reference' || refusal === 'conflict';
 }
 
 function rowKey({ type, id }: Pick<PulledRow, 'type' | 'id'>): string {
