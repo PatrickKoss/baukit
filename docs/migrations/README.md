@@ -1250,6 +1250,11 @@ After the bump, run the steps that release branches often miss before you start 
       page below a linked page.
     - A copy of this fix with `withAnchor` can go. It adds `initial=false` to the address of the page, and Back passes
       the first tab when the tabs mount after the link.
+    - Check how your root layout declares `(auth)` and `(tabs)`. In the template `Stack.Protected` hides `(tabs)` while
+      nobody is signed in, so the router ignores the `/` that `+native-intent.ts` returns for the sign-in callback. A
+      layout that always declares both opens the first tab at the callback, and that tab or the sign-in page can stay
+      below the linked page. There, return `null` for the callback when `initial` is false. Keep `/` when `initial` is
+      true, because then the callback starts the app.
 
 ## Upgrading to 0.51.4
 
