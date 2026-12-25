@@ -74,9 +74,9 @@ docs_only = [
 # git history (secret-scan, ts-duplicates), the last release tag (migrations) and the timing of
 # the last full mutation run (mutants, ts-mutants), so they always run. trace-e2e builds whole products
 # from rust/, templates/ and typescript/, and [quality.affected] names only the paths worth its time, so
-# its key would miss inputs.
+# its key would miss inputs. The same holds for apk-bundle, which builds one app twice for minutes.
 [quality.cache]
-never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants", "trace-e2e"]
+never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants", "trace-e2e", "apk-bundle"]
 # release-diff and openapi-breaking read the previous release tag; only their keys carry its commit.
 # platform-e2e and release-diff also build sources whose changes don't select them, because they
 # take too long for each merge. product-sources puts those sources in their keys.
@@ -126,6 +126,7 @@ fixture-3 = 6
 platform-e2e = 8
 platform-e2e-nodes = 2
 trace-e2e = 2
+apk-bundle = 6
 
 # Work that runs outside a step's own workers. Its cores come out of the budget on top of
 # the workers, and its memory counts against MemAvailable at admission while it runs.
@@ -159,6 +160,9 @@ memory_gb = 10
 
 [quality.step_costs.native-android]
 memory_gb = 10
+
+[quality.step_costs.apk-bundle]
+memory_gb = 6
 
 [quality.step_costs.expo-device]
 memory_gb = 10
@@ -213,7 +217,7 @@ memory_gb = 4
 # selects them through [quality.affected], or a change forces the full gate; `--tier release`
 # runs them always. The nightly scheduled ci.yml run on main runs every job, these included.
 [quality.tiers]
-release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "trace-e2e", "native-android", "expo-device", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
+release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "trace-e2e", "native-android", "expo-device", "apk-bundle", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
 # No change brings these into a full or an affected run. Their [quality.affected] paths only key the result cache.
 release_run_only = ["platform-e2e-nodes"]
 
@@ -485,6 +489,9 @@ migrations = 30
 "scripts/backend-profile-smoke.py" = ["fixtures"]
 "scripts/UpstreamReset.java" = ["fixtures"]
 "scripts/check-mobile-native-matrix.py" = ["native-android"]
+"scripts/check-apk-bundle.py" = ["apk-bundle"]
+"templates/mobile/mobile/scripts/qa/build-android.sh" = ["apk-bundle"]
+"templates/mobile/mobile/scripts/qa/build-dependencies.sh" = ["apk-bundle"]
 "scripts/expo-android-conformance.sh" = ["expo-device"]
 "scripts/expo-android-stop.sh" = ["expo-device"]
 "scripts/expo-conformance.sh" = ["expo-device"]

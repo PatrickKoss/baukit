@@ -905,6 +905,8 @@ class SelectionTests(unittest.TestCase):
             ("models/JobLease/JobLease.tla", "proof-mutants"),
             (f"{gradle}/build-cache.init.gradle", "expo-device"),
             (f"{gradle}/native-jobs.init.gradle", "expo-device"),
+            (f"{gradle}/build-android.sh", "apk-bundle"),
+            (f"{gradle}/build-android.sh", "native-android"),
             (f"{packages}/type-guards/src/index.ts", "model-traces"),
             (f"{packages}/async/src/index.ts", "twin-diff"),
             (f"{packages}/trace-validation/src/index.ts", "twin-diff"),

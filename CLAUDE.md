@@ -68,7 +68,7 @@ docs_only` selects only the fast lane; keep markdown that a step reads (rustdoc,
 version coherence, Helm packaging) off that list.
 The gate has two tiers. The default full tier, run before a merge, leaves out the
 `[quality.tiers] release_only` steps of `scripts/ci-gate.toml`: platform-e2e, platform-e2e-nodes, trace-e2e, native-android,
-expo-device, platform-images (the trivy scan), kani, verus and fuzz. It runs
+expo-device, apk-bundle, platform-images (the trivy scan), kani, verus and fuzz. It runs
 one of them only when a path changed since the merge base with `origin/main` selects it through
 `[quality.affected]`, when a change forces the full gate, or when there is no merge base. So a
 change under deploy/, the Android paths or the proof code already brings in its steps. The
@@ -116,6 +116,7 @@ change:
 | Dexie real-browser conformance | `make ts-browser-test` |
 | Keycloak theme and device sign-in in a browser | `mise exec -- sh scripts/ci-gate.sh --step keycloak-browser` (after touching the Keycloak theme, its scripts or `auth-node`; needs Docker) |
 | Generated mobile Android compile | `make native-android-gate` (after touching mobile templates, CLI generation, or their native dependencies) |
+| Changed package in the release APK | `make apk-bundle-gate` (after touching the mobile template's `scripts/qa/build-android.sh`; builds the release APK of a generated app twice, needs no emulator) |
 | Expo SQLite, Hermes vectors, and expo-notifications on Android | `make expo-device-conformance` (after touching data contracts, the Expo SQLite adapter, localization-core, the notifications packages, their fixtures, or `scripts/expo-android-conformance.sh`) |
 | Generated fixture | see below (after touching cli/, templates/, or public APIs the templates use) |
 
