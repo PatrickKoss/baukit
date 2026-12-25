@@ -335,8 +335,9 @@ The listener does not trust the page. It stores only
 - whose answer passes the rules of [What the cache may hold](#what-the-cache-may-hold).
 
 It ignores a message with more than 250 addresses or with one over 2,048 characters. The page splits
-longer lists. A static file whose version is in the query is not stored this way. The worker stores it
-on the next visit.
+longer lists. Two kinds of files wait for a later visit, when the worker sees their requests. One is a
+static file with a query. The other is an answer to `fetch` that the page did not read to its end,
+because Chromium then reports no loaded file.
 
 A report never names the page itself. Without a network the page opens from `navigationFallback`, which
 the `install` handler stores. Without that option the stored files do not help.
