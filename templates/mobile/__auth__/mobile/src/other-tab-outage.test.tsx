@@ -3,16 +3,12 @@ import { Text } from 'react-native';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Slot, useRootNavigationState } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { OidcError } from '@baukit/auth-web';
 
 import type { BrowserProviderClient } from './sign-in/browser-client';
 
 type ExpiredListener = Parameters<BrowserProviderClient['subscribeSessionExpired']>[0];
-
-const mockTokenOf = (sub: string) => {
-  const claims = { sub, exp: Math.floor(Date.now() / 1000) + 300 };
-  return `header.${btoa(JSON.stringify(claims)).replace(/=+$/u, '')}.signature`;
-};
 
 /** The sign-in of the browser, which all tabs share. */
 const mockBrowser = {
@@ -29,7 +25,7 @@ function mockCreateClient() {
     accessToken: async () => {
       const { account } = mockBrowser;
       await mockBrowser.answer();
-      return mockTokenOf(account);
+      return fakeAccessToken({ sub: account });
     },
     handleCallback: () => Promise.resolve(false),
     subscribeSessionExpired: (listener) => {

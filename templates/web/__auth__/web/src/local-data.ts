@@ -17,6 +17,7 @@ import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
 import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
+import { forgetErasureRequest } from './erasure-request';
 import { eraseSuiteConnection } from './suite-connection';
 
 const registry = new WebStorageScopedPersistenceRegistryStore(
@@ -45,10 +46,11 @@ export function useAuthenticatedLocalData(
         registry,
         erasureMarker: profileErasureMarker,
         open: () => Promise.resolve({ close: () => Promise.resolve() }),
-        erase: ({ subject }) => {
+        erase: async ({ subject }) => {
           accountConsent.forget(subject);
           queryClient.clear();
-          return eraseSuiteConnection(subject);
+          await eraseSuiteConnection(subject);
+          await forgetErasureRequest(subject);
         },
         resetUserScopedState: () => {
           queryClient.clear();

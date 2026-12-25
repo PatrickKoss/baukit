@@ -1,3 +1,4 @@
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const sdk = vi.hoisted(() => ({
@@ -45,11 +46,6 @@ const sdk = vi.hoisted(() => ({
 import { TEST_RUNTIME_CONFIG } from '../test-runtime-config';
 import { createProductionSignIn } from './production';
 
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature`;
-}
-
 beforeEach(() => {
   sdk.constructed.length = 0;
   vi.clearAllMocks();
@@ -65,14 +61,14 @@ afterEach(() => {
 describe('{{ "Clerk" if context.auth_clerk else "WorkOS" }} production sign-in adapter', () => {
   it('maps the SDK session onto the port', async () => {
 {% if context.auth_clerk %}    sdk.token.mockResolvedValue(
-      unsignedJwt({
+      fakeAccessToken({
         sub: 'user_1',
         sid: 'sess_1',
         o: { id: 'org_1', rol: 'admin', slg: 'acme', per: 'read,manage' },
       }),
     );
 {% else %}    sdk.token.mockResolvedValue(
-      unsignedJwt({
+      fakeAccessToken({
         sub: 'user_1',
         sid: 'session_1',
         org_id: 'org_1',

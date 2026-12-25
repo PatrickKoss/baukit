@@ -36,6 +36,11 @@
       "types": "./dist/keycloak-testing.d.ts",
       "import": "./dist/keycloak-testing.js",
       "default": "./dist/keycloak-testing.js"
+    },
+    "./session-testing": {
+      "types": "./dist/session-testing.d.ts",
+      "import": "./dist/session-testing.js",
+      "default": "./dist/session-testing.js"
     }
   },
   "files": [
@@ -47,7 +52,7 @@
   "scripts": {
     "build": "rm -f tsconfig.tsbuildinfo && node ../../scripts/build-dist.mjs tsconfig.json",
     "prepare": "pnpm run build",
-    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs --load ./keycloak-testing",
+    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs --load ./keycloak-testing --load ./session-testing",
     "test:conformance": "vitest run --config ../../vitest.config.ts src/conformance.test.ts",
     "test:conformance:keycloak": "pnpm run build && node scripts/keycloak-conformance.mjs",
     "lint": "eslint . --max-warnings=0",
@@ -57,6 +62,7 @@
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "@types/node": "26.6.4",
+    "fake-indexeddb": "6.2.5",
     "fast-check": "catalog:",
     "typescript": "6.0.3"
   },

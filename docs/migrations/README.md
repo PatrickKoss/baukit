@@ -125,6 +125,60 @@ crates and packages your product uses.
     - Call `forget_in` in the account erasure, and add `activity_purges(PostgresActivityLog::new(pool))` to the
       maintenance run.
 
+15. Products with the strict gate: copy the strict files, among them the new `scripts/stack_ports.py` with its test. With
+    `full_stack_e2e = true`:
+    - Delete your own `step_full_stack_e2e` and your own `docker-network` entry for it. The gate has both.
+    - Start Playwright with `--reporter=line,json`. A script that starts it several times writes `checked N tests` to the
+      file in `$BAUKIT_GATE_COUNTS` instead.
+    - Publish ports in the compose file as `127.0.0.1::8080`, and read the chosen one with
+      `python3 scripts/stack_ports.py container SERVICE 8080`. That replaces your own search for a free port.
+    - A paired test that reaches `web/` or `mobile/` only through a script needs the folder's name in its `command` in
+      `models/verify.toml`. Otherwise the nightly run doesn't install the packages.
+16. Web and mobile apps: use the new options of the client packages.
+    - Pass `passNetworkHold: true` to the request behind a "Try again" button, and only there. Without it a press during
+      the pause after network failures sends nothing. A wrapper around `fetch` must hand `init` on.
+    - Apps that sync: show your start page only for the states `unknown` and `syncing`. After a failed first pull the
+      state stays `offline-cached` or `sync-error-cached` while the engine retries.
+    - Sign-in through Keycloak: pass `locale` to the OIDC clients, for example `() => i18n.resolvedLanguage`, and set
+      `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in the realm. An own `BrowserFlowPort` sends
+      `request.uiLocales` as the parameter `ui_locales`.
+    - Replace Android switch colors that you picked by hand with `deriveSwitchColors` from `@baukit/ui-tokens`, and
+      render the track it returns.
+17. Web apps and mobile web apps with their own service worker: store the files of the first visit too.
+    - Call `reportLoadedFiles()` from `@baukit/pwa-web` once at the end of `web/src/main.tsx` or in
+      `mobile/app/_layout.tsx`.
+    - In `sw.js` move the options of `createFetchListener` into a constant, and register the second listener as in [files
+      of the first visit](../../typescript/packages/pwa-web/README.md#files-of-the-first-visit).
+    - Run `build:sw`. Keep storing the page of `navigationFallback` in the `install` handler.
+    - Remove a copy of the snippet that the README had before.
+18. Products that sign in with Keycloak: the German pages now say "du".
+    - Copy `keycloak/themes/baukit-accessible/login/messages/` to every place where you keep the theme.
+    - Copy `keycloak-theme-product.mjs`, `keycloak-theme-realm.mjs`, `keycloak-theme.browser.mjs`,
+      `test-keycloak-theme-patches.sh` and `tests/keycloak_theme_product.test.mjs` in `scripts/`.
+    - If your product says "Sie", put the formal texts into the `messages_de.properties` of your child theme. Otherwise
+      its pages mix both forms.
+    - Remove a `languages` text of your own, also from `localizationTexts` of the realm.
+19. Mobile apps: pass `{ useNewConnection: true }` as the second argument of `openDatabaseAsync`. The
+    [README](../../typescript/packages/data-contracts-expo-sqlite/README.md) says why.
+20. Web and mobile apps: take the fixes for deleted profiles, the keyboard and storage that does not open.
+    - With sign-in: a deleted profile leaves no key of its deletion request on the device. Copy `src/erasure-request.ts`
+      and `src/delete-profile.ts`, and call `forgetErasureRequest` as the last step of the local erase in
+      `src/local-data.ts`. `createDeleteProfileClient` takes the profile ID on web, so change
+      `src/delete-profile-route.tsx`. On mobile it takes `{ subject, profileId }`, so change `app/delete-profile.tsx`.
+    - With sign-in: to find other leftovers, copy `web/src/account-erasure.test.tsx` and
+      `mobile/src/device-after-erasure.test.tsx`, and add your own stores. List a key in `DEVICE_KEYS` only when it
+      belongs to the device. Otherwise delete it with the account.
+    - Mobile: copy `src/failure-report.ts`, `src/spoken-hint.tsx`, `src/settings/choice-group.tsx` and
+      `src/preferences-not-opened.test.tsx`, and merge `src/app-shell.tsx` and `app/(tabs)/workspace/items.tsx`. With
+      sign-in, also copy `src/local-data-failure.ts` and merge the hint in `app/(tabs)/index.tsx`.
+    - Mobile with a web build and no separate web app: also copy `src/settings/choice-group.web.test.tsx`, and add the
+      dev dependencies `jest-environment-jsdom` and `@types/react-dom`.
+    - Tests that put a sign-in token together: use `fakeAccessToken` from `@baukit/api-runtime/testing`. A token without
+      `iss` and `iat` names no account, so a test with it does not reach the code that deletes the data of an erased
+      profile.
+    - Tests and styles that select `[aria-current]` in the web navigation: the button of the closed section with the
+      open page and the button of the profile menu now match too. Select `[aria-current="page"]` for the page itself.
+
 ## Upgrading 0.51.4 to 0.52.0
 
 Start with the pins: bump them, install the 0.52.0 CLI and skills, and [copy the template-owned
@@ -779,6 +833,10 @@ After the bump, run the steps that release branches often miss before you start 
       such as a restore drill, has to create `<product>_app` before it migrates, and only the owner can read
       `_sqlx_migrations` now. A seed that calls the migrator has to stop doing that, because it uses the login of the
       processes. The migrate Job runs before it.
+    - Your tests that read every table need a pool of the owner. That is `baukit_test::assert_subject_erased`, and a
+      conformance probe that looks for the rows of another tenant. With the login of the processes they fail with
+      `42501` on `_sqlx_migrations`. Copy `owner_pool` from the template's `backend/tests/support/database.rs` and
+      pass that pool only to the scan. The code under test keeps the restricted login.
     - `CREATE TEMP TABLE` still works for `<product>_app`. PostgreSQL gives `TEMPORARY` on a database to `PUBLIC`, and
       neither the migration nor compose, the test databases, a dedicated cluster or `components/tenant-database` take
       it away. If you revoked it yourself, grant it. This must return `t`:

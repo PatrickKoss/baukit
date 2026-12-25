@@ -4,6 +4,8 @@
 
 ### Added
 
+- `@baukit/data-contracts/shared-files-expo` owns the file copies that a phone app makes when it shares or picks a file. `share` keeps the copy on Android, where the receiving app can read it later. `readPicked` deletes a picked copy also when reading fails. `removeLeftovers`, `openAccount`, `removeAll` and `eraseAccount` clear the copies at the start, for another account, on a sign-out and with an erasure. `@baukit/data-contracts/shared-files` holds the rules without Expo.
+- `accountLeftovers` from `@baukit/data-contracts/testing` lists what an erased account left on the device: entries that name the account, and keys that no list of device keys allows. It reads localStorage, AsyncStorage, their fakes and pairs of a key and a value.
 - `applyPulledRows` keeps a pulled row that the app refuses and goes on with the page. It tries the page in one attempt first, so `applyRow` can get the same row more than once. `RefusedRowStore` holds the rows, `countRefusedRows` counts them and tells rows that need a newer app (`needsUpdate`) from rows that wait for other data (`waiting`), and `hasExpiredRefusedRows` says when a full resync is due after 90 days.
 - `RecordStore.putMany` and `deleteMany` write or delete many records, all or nothing. `list` takes a `prefix` of the ID. `describeRecordStoreContract` and `describeTransactionalStorageContract` check them, and `checkStorageDifferential` runs them against the memory store.
 - `encodeRecordCursor` and `decodeRecordCursor` make and read the cursors of `RecordStore.list` for custom storage adapters.

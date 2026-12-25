@@ -86,6 +86,7 @@ to do. You need no order for this case.
   If the release had migrations, also set `migration.enabled: false` for this HelmRelease in the same push. The old
   migrate image does not have the new files and stops with `Error: VersionMissing(<number>)`. A seed Job that calls the
   migrator stops in the same way, so set `seed.enabled: false` too. Remove both values with the next release.
+  [The runbook](../runbooks/app/undo-release-with-migrations.md) has the steps and the checks.
 
 ## Stop the old release before the new one starts
 
