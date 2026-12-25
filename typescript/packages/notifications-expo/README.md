@@ -51,6 +51,23 @@ The module is passed in, and the package imports only types from `expo-notificat
 package itself loads in Node and in tests. The tests run the core conformance suite against a
 mocked module.
 
+## Removing notifications
+
+`removeExpoNotifications` cancels the planned notifications you select and dismisses the shown ones.
+Use it as `removeFromPhone` of `createAccountReminders`, see
+[Reminders of one account](../notifications-core/README.md#reminders-of-one-account).
+
+```ts
+await removeExpoNotifications(Notifications, {
+  namespaces: ['reminders'],
+  matches: ({ content }) => content.data?.kind === 'pushed-reminder',
+});
+```
+
+`namespaces` selects what the owned scheduler planned. `matches` selects anything else, such as pushed
+notifications. The function tries every notification, then rejects when a call failed. `cause` holds the
+first error. Expo has no list of notifications on the web, so don't call it there.
+
 ## Opening a tapped notification
 
 Put the route into `content.data.route` when you schedule. `openNotificationTaps` opens it on a tap,

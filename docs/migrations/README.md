@@ -324,6 +324,62 @@ crates and packages your product uses.
 37. Products with traces: `baukit models trace` and `baukit models verify` check a folder `models/<Name>/traces` that has
     no trace spec of its own against the spec that baukit ships. They skipped such a folder before, so they can fail
     now. When baukit ships no spec with that name either, add the `<Name>Trace.tla` or remove the folder.
+38. Mobile apps with a backend and sign-in: add the page for connected assistants and API tokens at
+    `/settings/permissions`.
+    - Copy `mobile/app/settings/permissions.tsx`, `mobile/src/permissions/` and `mobile/src/test/permissions-api.ts`.
+      Merge the changes in `mobile/app/_layout.tsx`, `mobile/src/routes.ts`, `mobile/src/action-button.tsx`,
+      `mobile/src/localization/i18n.ts`, `mobile/src/settings/` and `mobile/.maestro/`.
+    - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It is a native module, so build and release a new app. An
+      over-the-air update does not bring it.
+    - Give each permission in `backend/permissions.json` a text in `mobile/src/permissions/permission-labels.ts`, in each
+      language. A test compares the two files.
+    - Add the route `settings/permissions` to each of your tests that renders the root layout.
+    - Without a web app, the backend's `manageUrl` needs an https address on your domain that opens the app. The section
+      "Permissions page" in `mobile/README.md` says how.
+39. Products with traces: a rejected trace line now ends with the reason, for example `rejected at line 2: hi is 7 in the
+    trace, the model expects 1`. A spec that compares through `Logged` or `HasKeys` gets it without a change. Look at a
+    spec in these cases:
+    - It defines an operator with the name `LoggedIn` or `Chosen`. The shared library has both names now.
+    - It uses TLC register 2, or calls `Logged` before `TraceCursorInit`.
+    - A script of yours reads the tuple `<<"trace schema error", n, problem>>`, which is the string
+      `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
+40. Web apps with a backend and sign-in: add the page for connected assistants and API tokens at
+    `/settings/permissions`.
+    - Copy `web/src/permissions/`, `web/e2e/qa-permissions.ts` and `web/e2e/tests/permissions.spec.ts`.
+    - Merge the changes in `web/src/App.tsx`, `web/src/app-hooks.ts` (`useLocationSearch` also returns the path),
+      `web/src/routes.ts` and its test, `web/src/settings/settings-page.tsx` and its test, `web/e2e/qa.config.ts`,
+      `web/e2e/navigation-back.json`, and the specs `qa-api-failure`, `qa-keyboard` and `qa-back`.
+    - Give each permission in `backend/permissions.json` a text in `web/src/permissions/permission-labels.ts`, in each
+      language. A test compares the two files.
+    - The settings page has a new section. Record its screenshots again with `web/scripts/screenshots.sh --update`.
+41. Mobile apps with accounts that plan local notifications: use `createAccountReminders` from
+    `@baukit/notifications-core` with `removeExpoNotifications` from `@baukit/notifications-expo`. Without it the
+    reminders of an account stay on the phone after a sign-out, and the next account sees them.
+    - Connect it as the section "Reminders of one account" in the README of `@baukit/notifications-core` shows, and
+      delete your own module for this.
+    - Call `removeAll()` before the sign-out deletes the session, and plan every reminder inside
+      `startRefresh().plan(...)`.
+    - With a new storage key the first start removes all reminders once. Refresh them after the account opens.
+42. Optional, for a large backend whose API handlers are generic over the ports: wrap them where you register them,
+    `get(erased(list::<P>)).post(erased(create::<P>))` with `use baukit_http::erased;`. With a route macro of your own,
+    change the macro.
+    - Time `cargo test --no-run` after a changed function in the API crate, before and after. Keep the change if it
+      helps. A backend with few routes gains nothing.
+    - Answers and the OpenAPI document stay the same. The guide [names the
+      cost](../guide/backend.md#hide-the-type-of-each-handler).
+43. Mobile apps with a backend and sign-in: add the page that shows what happened in the account at
+    `/settings/activity`. It needs `GET /me/activity` in the backend.
+    - Copy `mobile/app/settings/activity.tsx`, `mobile/src/activity/`, `mobile/src/test/activity-api.ts`,
+      `mobile/src/test/permissions-api.ts`, `mobile/src/permissions/account-page.tsx` and
+      `mobile/src/permissions/permissions-page.tsx`.
+    - Merge the changes in `mobile/src/permissions/connections-settings.tsx`, `mobile/app/_layout.tsx`,
+      `mobile/src/routes.ts`, `mobile/src/localization/i18n.ts` and `mobile/.maestro/`.
+    - Give each code in `backend/activity-actions.json` a text in each language and a kind in
+      `mobile/src/activity/action-labels.ts`. A test compares the two files. A kind holds at most 32 codes.
+    - Add `settings/activity` to the page map of each test that renders the root layout.
+    - The page adds no native module. An app that has the permissions page can get it over the air.
+44. If you use the strict quality profile, copy `scripts/gate_results.py`. `BAUKIT_CLI_TARGET_DIR` for the whole
+    gate no longer keeps every remote step on this machine.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -560,6 +616,8 @@ After the bump, run the steps that release branches often miss before you start 
       and in `src/` the tests `server-profile.test.tsx`, `authenticated-layout.test.tsx` and the new
       `home-screen.test.tsx`. With Clerk or WorkOS also copy `sign-in/production.test.tsx`. If you built such a start
       yourself, delete your own entry in the secure store when you switch.
+    - The server confirms the profile again after each token renewal. Code of yours that runs on a confirmation, such as
+      a question for consent, must keep its own record that it ran for this account. Otherwise it runs at every renewal.
     - `useServerProfile` takes a third argument that says whether the sign-in was restored. It returns `profileId`
       without `profile` while only the device knows the profile. Search your code for every read of `profile`. A missing
       profile means unknown. Do not read it as "no", such as a feature that is off, and do not write it over cached
@@ -745,6 +803,8 @@ After the bump, run the steps that release branches often miss before you start 
     - `initialize()` rejects with `SessionUnconfirmedError` in this case. If your app publishes a session without a
       token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
       can take it for a session.
+    - If your app has a route gate of its own that waits for `ready`, show `SessionUnavailable` there too when
+      `sessionUnavailable` is set. Otherwise the web build stays on its loading text while the sign-in service is down.
     - The phone still opens the saved profile. Nothing changes there.
 41. Products with background loops of their own that query PostgreSQL: give each query a limit with
     `baukit_runtime::answer_limit` (feature `sqlx-postgres`). Without one, a loop whose connection the network
@@ -781,6 +841,9 @@ After the bump, run the steps that release branches often miss before you start 
     caches and plans of baukit there is nothing to do and no migration to run. If you grant the database login rights
     column by column, grant it `SELECT` on the whole table `platform_entitlement_cache`. While replicas of the older
     release still run, a held answer can bring an ended plan back until it expires.
+
+    `Entitlements::current` now asks the hub up to three times when an event changes the row during a pull. A test
+    that holds back a pull must answer each of them. One that answers only the first waits for good.
 43. Platform operators with `components/tenant-database`: the processes of a product get database logins that cannot
     change tables, and the migrate Job gets one that can. An update of the component alone takes the tables away from
     the running product, so move each database first. The order is in
@@ -1212,6 +1275,7 @@ After the bump, run the steps that release branches often miss before you start 
        `access_renew_at` may be missing. Under other names a connection breaks. `current` returns it without an
        `access_token`, and `renew_refused` finds no `refresh_token` and answers `NeedsReconnect` without asking the
        provider. If only the expiry has another name or format, `current` never renews and each renewal waits for a 401.
+       `access_renew_at` wins over `access_expires_at`, so a test that lets a token expire has to change both.
 
        SQL cannot rename a field, because its name is part of what the vault authenticates. Convert a connection
        before its first `current` or `renew_refused`, and only if it still has an old name. This function is for the

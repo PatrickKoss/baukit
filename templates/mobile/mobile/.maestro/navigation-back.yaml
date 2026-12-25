@@ -204,4 +204,44 @@ tags:
           notVisible:
             id: screen<.*>
           timeout: 30000
+{% endif %}{% if context.backend and context.auth_enabled %}      # from the permissions: Back of the system
+      - stopApp
+      - runFlow:
+          file: shared/open-screen.yaml
+          env:
+            SCREEN: /settings
+      - runFlow:
+          file: shared/open-screen.yaml
+          env:
+            SCREEN: /settings/permissions
+      - back
+      - extendedWaitUntil:
+          visible:
+            id: screen</settings>
+          timeout: 30000
+      - back
+      - extendedWaitUntil:
+          notVisible:
+            id: screen<.*>
+          timeout: 30000
+      # from the activity: Back of the system
+      - stopApp
+      - runFlow:
+          file: shared/open-screen.yaml
+          env:
+            SCREEN: /settings
+      - runFlow:
+          file: shared/open-screen.yaml
+          env:
+            SCREEN: /settings/activity
+      - back
+      - extendedWaitUntil:
+          visible:
+            id: screen</settings>
+          timeout: 30000
+      - back
+      - extendedWaitUntil:
+          notVisible:
+            id: screen<.*>
+          timeout: 30000
 {% endif %}

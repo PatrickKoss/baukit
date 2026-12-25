@@ -24,7 +24,28 @@ VARIABLES
 
 logline == TraceLog[l]
 
-TraceCursorInit == l = 1 /\ TLCSet(1, 0)
+TraceCursorInit == l = 1 /\ TLCSet(1, 0) /\ TLCSet(2, <<0, <<>>, "">>)
+
+\* One string, because TLC breaks a printed tuple into lines at 80 columns.
+LOCAL Report(kind, i, text) == PrintT("trace " \o kind \o " " \o ToString(i) \o ": " \o text)
+
+\* Register 2 holds <<line, problems, text>>: what kept a step of the model
+\* from matching the furthest line. Each new problem prints one
+\* "trace mismatch line: text" with all of them, so the last one of a line is
+\* complete. Silent actions can offer many values, so a line keeps the first
+\* MaxProblems.
+LOCAL MaxProblems == 5
+
+\* FALSE, after it noted why the line at the cursor does not match.
+LOCAL Mismatch(problem) ==
+    LET kept == TLCGet(2)
+        known == IF kept[1] = l THEN kept[2] ELSE <<>>
+        text == IF known = <<>> THEN problem ELSE kept[3] \o "; " \o problem
+    IN  IF l = TLCGet(1) /\ Len(known) < MaxProblems /\ (\A i \in DOMAIN known : known[i] # problem)
+        THEN /\ TLCSet(2, <<l, Append(known, problem), text>>)
+             /\ Report("mismatch", l, TLCGet(2)[3])
+             /\ FALSE
+        ELSE FALSE
 
 \* The line at the cursor carries event e. The caller conjoins the action.
 IsEvent(e) ==
@@ -36,12 +57,30 @@ IsEvent(e) ==
 Silent(A) == A /\ UNCHANGED l
 
 \* Logged key k of record r, if present, equals v. The schema requires every
-\* key that is not in its event's optional set.
-Logged(r, k, v) == k \in DOMAIN r => r[k] = v
+\* key that is not in its event's optional set. When r[k] differs, the verdict
+\* on a rejected trace names k and both values. Conjoin it after the action, so
+\* it only speaks for steps that the model can take.
+Logged(r, k, v) ==
+    IF k \in DOMAIN r => r[k] = v
+    THEN TRUE
+    ELSE Mismatch(k \o " is " \o ToString(r[k]) \o " in the trace, the model expects " \o ToString(v))
+
+\* Logged key k of record r, if present, is in the set vs.
+LoggedIn(r, k, vs) ==
+    IF k \in DOMAIN r => r[k] \in vs
+    THEN TRUE
+    ELSE Mismatch(k \o " is " \o ToString(r[k]) \o " in the trace, the model expects one of " \o ToString(vs))
+
+\* Logged without a message, to choose v itself: \E v \in S : Chosen(r, k, v).
+Chosen(r, k, v) == k \in DOMAIN r => r[k] = v
 
 \* Record r carries every key of ks. A trace spec conjoins it for optional
 \* keys that some lines need: logline.args.owned => HasKeys(logline.state, ks).
-HasKeys(r, ks) == ks \subseteq DOMAIN r
+\* With \/ instead of => TLC evaluates it on every line.
+HasKeys(r, ks) ==
+    IF ks \subseteq DOMAIN r
+    THEN TRUE
+    ELSE Mismatch("missing keys " \o ToString(ks \ DOMAIN r))
 
 \* Schema maps an event to [args |-> keys, state |-> keys], all required, and
 \* to optional |-> keys when a line may leave some state keys out.
@@ -65,11 +104,11 @@ LineProblem(i) ==
 
 \* Checked before model checking. A misspelled or missing key would otherwise
 \* switch its Logged check off, so the first bad line stops TLC with a printed
-\* <<"trace schema error", line, problem>>.
+\* "trace schema error line: problem".
 TraceSchemaValid ==
     \A i \in 1..Len(TraceLog) :
         \/ LineProblem(i) = ""
-        \/ PrintT(<<"trace schema error", i, LineProblem(i)>>) /\ FALSE
+        \/ Report("schema error", i, LineProblem(i)) /\ FALSE
 
 \* Violated once the whole trace is matched: the acceptance signal.
 TraceIncomplete == l # Len(TraceLog) + 1

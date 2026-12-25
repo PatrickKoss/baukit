@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 mod address_in_logs;
+mod erased_handlers;
 mod error_envelopes;
 mod error_log_levels;
 mod idempotency_store;

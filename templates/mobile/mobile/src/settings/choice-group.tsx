@@ -63,24 +63,25 @@ function useWebRadioKeys<T extends string>(
   };
 }
 
-/** A list of choices that saves on press and says so when saving fails. */
-export function ChoiceGroup<T extends string>({
+/** A labelled list of which one choice is marked. */
+export function RadioField<T extends string>({
   label,
   choices,
   selected,
-  onSelect,
+  onChoose,
+  hint,
+  error,
 }: {
   readonly label: string;
   readonly choices: readonly Choice<T>[];
   readonly selected: string;
-  readonly onSelect: (value: T) => Promise<void>;
+  readonly onChoose: (value: T) => void;
+  readonly hint: string;
+  readonly error: string | undefined;
 }): ReactElement {
-  const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const styles = createStyles(theme);
-  const { choose, failed } = useSavedChoice(onSelect);
-  const keyProps = useWebRadioKeys(choices, selected, choose);
-  const hint = t('choiceHint');
+  const keyProps = useWebRadioKeys(choices, selected, onChoose);
   const { described, hintText } = useSpokenHint(hint);
 
   return (
@@ -103,7 +104,7 @@ export function ChoiceGroup<T extends string>({
               key={choice.value}
               {...keyProps(index, choice.value)}
               onPress={() => {
-                choose(choice.value);
+                onChoose(choice.value);
               }}
               style={[styles.choice, checked ? styles.choiceChecked : undefined]}
             >
@@ -117,12 +118,34 @@ export function ChoiceGroup<T extends string>({
           );
         })}
       </View>
-      {failed ? (
+      {error === undefined ? null : (
         <Text accessibilityLiveRegion="assertive" style={styles.error}>
-          {t('saveFailed')}
+          {error}
         </Text>
-      ) : null}
+      )}
     </View>
+  );
+}
+
+/** A list of choices that saves on press and says so when saving fails. */
+export function ChoiceGroup<T extends string>({
+  onSelect,
+  ...field
+}: {
+  readonly label: string;
+  readonly choices: readonly Choice<T>[];
+  readonly selected: string;
+  readonly onSelect: (value: T) => Promise<void>;
+}): ReactElement {
+  const { t } = useTranslation('settings');
+  const { choose, failed } = useSavedChoice(onSelect);
+  return (
+    <RadioField
+      {...field}
+      error={failed ? t('saveFailed') : undefined}
+      hint={t('choiceHint')}
+      onChoose={choose}
+    />
   );
 }
 

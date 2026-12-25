@@ -89,7 +89,9 @@ const app = {
   '(tabs)/profile': showing('Profile screen'),
   '(tabs)/settings': showing('Settings screen'),
   '(tabs)/workspace/privacy': showing('Privacy screen'),
-  'delete-profile': DeleteProfile,
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
+{% endif %}  'delete-profile': DeleteProfile,
   invitation: showing('Invitation screen'),
 };
 

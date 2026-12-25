@@ -42,8 +42,8 @@ operator `HasKeys` is new in `BaukitTrace.tla`:
 A line that breaks this condition is rejected, not invalid.
 
 `Begin` of baukit's `SyncPull` spec has such a condition: every pull that is not a resync needs `hi`. A product
-that builds its `TraceRecord` itself adds `.state("hi", window.hi)`. Without it the first `Begin` is rejected, and
-the message names no missing key.
+that builds its `TraceRecord` itself adds `.state("hi", window.hi)`. Without it the first `Begin` is rejected. From
+0.53.0 the verdict names the key: `missing keys {"hi"}`.
 
 ## Update the golden traces
 

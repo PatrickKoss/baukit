@@ -109,7 +109,9 @@ const app = {
   '(tabs)/_layout': Slot,
   '(tabs)/index': AccountPage,
   '(tabs)/settings': AccountPage,
-};
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
+{% endif %}};
 const OUTAGE = new OidcError('refresh_failed', { retryable: true });
 const UNCONFIRMED =
   'The server cannot be reached. You stay signed in, and the app keeps trying by itself.';
