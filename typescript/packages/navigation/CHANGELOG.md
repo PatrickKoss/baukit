@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `useOpenLink` uses the tabs that are already there when pages lie above them, such as `settings` above `(tabs)`. The pages above close, Back shows what it shows after a start with the link, and the other tabs keep their state. Before, the link opened a second tab navigator above the first one.
 - `fullTabHistory` keeps the start page below a link that arrives while the app still shows its own loading page. Before, Back closed the app.
 - The bar and the rail on the web keep their height while an icon font loads. The icon box of an entry is 26 px high.
 - `@baukit/navigation/web` marks the button of the section with the open page, and the button of a profile menu with the open page, with `aria-current="true"`. Before, a closed section told a screen reader nothing about the open page in it. `@baukit/navigation/native` already did this in a web build. Links and menu entries keep `aria-current="page"`. A style or test that matches any `[aria-current]` now also finds these buttons.

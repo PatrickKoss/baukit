@@ -134,15 +134,19 @@ export function rememberStartLink(path: string, target: string, redirect: Redire
   }
 }
 
-/** Keeps a link that the running app receives, without its fragment. Other links leave the kept one. */
-export function rememberLaterLink(target: string): void {
-  if (Platform.OS === 'web') return;
+/**
+ * Keeps a link that the running app receives, without its fragment, and returns it. `null` stands for
+ * a link that the app must not keep. It leaves the kept one.
+ */
+export function rememberLaterLink(target: string): OpenedLink | null {
+  if (Platform.OS === 'web') return null;
   const link = toOpenedLink(target, false);
-  if (link === null) return;
+  if (link === null) return null;
   laterLink = { route: link.route, href: link.href, session: 'none' };
   if (startLink?.session === 'none') startLink = { ...startLink, session: 'ended' };
   if (startLink?.href === link.href) startLink = laterLink;
   setOpenedLink(link);
+  return link;
 }
 
 export function getOpenedLink(): OpenedLink | null {
