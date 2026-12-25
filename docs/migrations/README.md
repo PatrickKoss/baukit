@@ -809,6 +809,9 @@ After the bump, run the steps that release branches often miss before you start 
     caches and plans of baukit there is nothing to do and no migration to run. If you grant the database login rights
     column by column, grant it `SELECT` on the whole table `platform_entitlement_cache`. While replicas of the older
     release still run, a held answer can bring an ended plan back until it expires.
+
+    `Entitlements::current` now asks the hub up to three times when an event changes the row during a pull. A test
+    that holds back a pull must answer each of them. One that answers only the first waits for good.
 43. Platform operators with `components/tenant-database`: the processes of a product get database logins that cannot
     change tables, and the migrate Job gets one that can. An update of the component alone takes the tables away from
     the running product, so move each database first. The order is in
@@ -1240,6 +1243,7 @@ After the bump, run the steps that release branches often miss before you start 
        `access_renew_at` may be missing. Under other names a connection breaks. `current` returns it without an
        `access_token`, and `renew_refused` finds no `refresh_token` and answers `NeedsReconnect` without asking the
        provider. If only the expiry has another name or format, `current` never renews and each renewal waits for a 401.
+       `access_renew_at` wins over `access_expires_at`, so a test that lets a token expire has to change both.
 
        SQL cannot rename a field, because its name is part of what the vault authenticates. Convert a connection
        before its first `current` or `renew_refused`, and only if it still has an old name. This function is for the
