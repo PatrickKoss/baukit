@@ -103,12 +103,20 @@ class Server {
 
 type EmitEvent = (event: string, args: TraceMap, state: TraceMap) => void;
 
-/** One device that starts the app again for each answer, so it never knows a profile. */
+interface RegistryTokens extends TraceMap {
+  readonly owners: number[];
+  readonly refused: number[];
+}
+
+type App = ScopedPersistenceLifecycle<{ close(): Promise<void> }>;
+
+/** One device that starts the app again for each answer unless the answer is about the open profile. */
 class Device {
   private readonly registry = new InMemoryScopedPersistenceRegistryStore();
   public readonly partitions = new Set<string>();
+  private opened: { readonly app: App; readonly answer: Confirm } | undefined;
 
-  private start(): ScopedPersistenceLifecycle<{ close(): Promise<void> }> {
+  private start(): App {
     return new ScopedPersistenceLifecycle({
       namespace: NAMESPACE,
       registry: this.registry,
@@ -121,31 +129,59 @@ class Device {
     });
   }
 
-  public async confirm({ profile, token }: Confirm): Promise<void> {
-    await this.start().selectSubject(nameOfProfile(profile), accountOf(token));
+  /** The session that opened the selected partition. */
+  public get openSession(): number | undefined {
+    return this.opened?.answer.token.session;
+  }
+
+  /** Ends the app without closing the partition. */
+  public end(): void {
+    this.opened = undefined;
+  }
+
+  public async close(): Promise<void> {
+    await (this.opened?.app ?? this.start()).clear();
+    this.opened = undefined;
+  }
+
+  public async confirm(answer: Confirm): Promise<void> {
+    const app = this.start();
+    await app.selectSubject(nameOfProfile(answer.profile), accountOf(answer.token));
+    this.opened = app.current() === undefined ? undefined : { app, answer };
+  }
+
+  public async refuseOpen(token: Token): Promise<void> {
+    if (this.opened === undefined) return;
+    const { app, answer } = this.opened;
+    const profileId = nameOfProfile(answer.profile);
+    await app.handleAccountErased({ profileId, account: accountOf(token) });
   }
 
   public async refuse(token: Token): Promise<void> {
     await this.start().handleAccountErased({ account: accountOf(token) });
   }
 
-  /** The number of the token recorded for each profile, 0 without a partition. */
-  public async owners(created: number): Promise<number[]> {
-    const recorded = recordedTokens(await this.registry.read());
-    return Array.from({ length: created }, (_, index) => {
-      return recorded.get(nameOfProfile(index + 1)) ?? 0;
-    });
+  /** The numbers of the tokens recorded for each profile, 0 without one. */
+  public async tokens(created: number): Promise<RegistryTokens> {
+    const serialized = await this.registry.read();
+    const read = (field: string): number[] => {
+      const recorded = recordedTokens(serialized, field);
+      return Array.from({ length: created }, (_, index) => {
+        return recorded.get(nameOfProfile(index + 1)) ?? 0;
+      });
+    };
+    return { owners: read('owner'), refused: read('refused') };
   }
 }
 
-function recordedTokens(serialized: string | null): Map<string, number> {
+function recordedTokens(serialized: string | null, field: string): Map<string, number> {
   const recorded = new Map<string, number>();
   JSON.parse(serialized ?? '{}', (_key, value: unknown) => {
     if (typeof value !== 'object' || value === null) return value;
     const subject: unknown = Reflect.get(value, 'subject');
-    const owner: unknown = Reflect.get(value, 'owner');
-    if (typeof subject === 'string' && typeof owner === 'object' && owner !== null) {
-      recorded.set(subject, Number(Reflect.get(owner, 'tokenId')));
+    const token: unknown = Reflect.get(value, field);
+    if (typeof subject === 'string' && typeof token === 'object' && token !== null) {
+      recorded.set(subject, Number(Reflect.get(token, 'tokenId')));
     }
     return value;
   });
@@ -153,7 +189,9 @@ function recordedTokens(serialized: string | null): Map<string, number> {
 }
 
 const operation = fc.record({
-  kind: fc.constantFrom('tick', 'sign-in', 'renew', 'ask', 'ask', 'erase', 'take', 'take', 'take'),
+  kind: fc.constantFrom(
+    ...['tick', 'sign-in', 'renew', 'ask', 'ask', 'erase', 'take', 'take', 'take', 'close', 'end'],
+  ),
   pick: fc.nat(),
 });
 
@@ -162,22 +200,42 @@ function pickFrom<T>(items: Iterable<T>, pick: number): T | undefined {
   return all[pick % Math.max(all.length, 1)];
 }
 
-async function takeAnswer(
-  pick: number,
-  { server, device, log }: { server: Server; device: Device; log: EmitEvent },
-): Promise<void> {
+interface Run {
+  readonly server: Server;
+  readonly device: Device;
+  readonly log: EmitEvent;
+}
+
+async function endApp({ server, device, log }: Run): Promise<void> {
+  if (device.openSession === undefined) return;
+  device.end();
+  log('Restart', {}, await device.tokens(server.created));
+}
+
+async function closePartition({ server, device, log }: Run): Promise<void> {
+  await device.close();
+  log('Close', {}, await device.tokens(server.created));
+}
+
+async function takeAnswer(pick: number, run: Run): Promise<void> {
+  const { server, device, log } = run;
   const answer = pickFrom([...server.confirms.values(), ...server.refusals.values()], pick);
   if (answer === undefined) return;
   if ('profile' in answer) {
+    await endApp(run);
     const { profile, token } = answer;
     server.confirms.delete(`${String(profile)}/${String(token.id)}`);
     await device.confirm(answer);
-    const owners = await device.owners(server.created);
-    log('TakeConfirm', { profile, token: token.id }, { owners });
+    log('TakeConfirm', { profile, token: token.id }, await device.tokens(server.created));
+  } else if (device.openSession === answer.session) {
+    server.refusals.delete(answer.id);
+    await device.refuseOpen(answer);
+    log('TakeNamedRefusal', { token: answer.id }, await device.tokens(server.created));
   } else {
+    await endApp(run);
     server.refusals.delete(answer.id);
     await device.refuse(answer);
-    log('TakeRefusal', { token: answer.id }, { owners: await device.owners(server.created) });
+    log('TakeRefusal', { token: answer.id }, await device.tokens(server.created));
   }
 }
 
@@ -208,6 +266,8 @@ it('keeps the partition of the live profile, whatever order the answers arrive i
           if (kind === 'ask' && token !== undefined) server.ask(token);
           if (kind === 'erase') server.erase();
           if (kind === 'take') await takeAnswer(pick, { server, device, log });
+          if (kind === 'close') await closePartition({ server, device, log });
+          if (kind === 'end') await endApp({ server, device, log });
           const gone = [...before].filter((name) => !device.partitions.has(name));
           expect(gone).not.toContain(server.liveProfile);
           deleted += gone.length;

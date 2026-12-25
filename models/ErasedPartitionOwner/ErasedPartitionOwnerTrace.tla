@@ -2,8 +2,9 @@
 (* Trace spec for ErasedPartitionOwner, fixed design. A property test in
    typescript/packages/data-contracts plays the server and the identity
    provider and gives their answers to ScopedPersistenceLifecycle in random
-   order. TakeConfirm and TakeRefusal log what the code left in the registry;
-   the other lines are steps of the test's server. Nothing is silent. *)
+   order, closes the open partition or ends the app without closing it.
+   TakeConfirm, TakeRefusal, TakeNamedRefusal, Close and Restart log what the
+   code left in the registry; the other lines are steps of the test's server. Nothing is silent. *)
 EXTENDS ErasedPartitionOwner
 
 VARIABLE l
@@ -14,8 +15,11 @@ TraceSchema ==
      Renew |-> [args |-> {"session"}, state |-> {"tokens"}],
      Ask |-> [args |-> {"token"}, state |-> {"live"}],
      EraseOnServer |-> [args |-> {}, state |-> {"live"}],
-     TakeConfirm |-> [args |-> {"profile", "token"}, state |-> {"owners"}],
-     TakeRefusal |-> [args |-> {"token"}, state |-> {"owners"}]]
+     TakeConfirm |-> [args |-> {"profile", "token"}, state |-> {"owners", "refused"}],
+     TakeRefusal |-> [args |-> {"token"}, state |-> {"owners", "refused"}],
+     TakeNamedRefusal |-> [args |-> {"token"}, state |-> {"owners", "refused"}],
+     Close |-> [args |-> {}, state |-> {"owners", "refused"}],
+     Restart |-> [args |-> {}, state |-> {"owners", "refused"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
@@ -23,8 +27,10 @@ ASSUME TraceSchemaValid
 
 Token(n) == CHOOSE t \in tokens : t.id = n
 
-\* The number of the token recorded for each profile's partition, 0 without one.
-OwnersMatch == logline.state.owners = [p \in 1..created |-> owner'[p].id]
+\* The numbers of the tokens recorded for each profile's partition, 0 without one.
+RegistryMatches ==
+    /\ logline.state.owners = [p \in 1..created |-> owner'[p].id]
+    /\ logline.state.refused = [p \in 1..created |-> refused'[p].id]
 
 IsTick ==
     /\ IsEvent("Tick")
@@ -57,12 +63,27 @@ IsTakeConfirm ==
         /\ c.profile = logline.args.profile
         /\ c.token.id = logline.args.token
         /\ TakeConfirm(c)
-    /\ OwnersMatch
+    /\ RegistryMatches
 
 IsTakeRefusal ==
     /\ IsEvent("TakeRefusal")
     /\ \E t \in refusals : t.id = logline.args.token /\ TakeRefusal(t)
-    /\ OwnersMatch
+    /\ RegistryMatches
+
+IsTakeNamedRefusal ==
+    /\ IsEvent("TakeNamedRefusal")
+    /\ \E t \in refusals : t.id = logline.args.token /\ TakeNamedRefusal(t)
+    /\ RegistryMatches
+
+IsClose ==
+    /\ IsEvent("Close")
+    /\ Close
+    /\ RegistryMatches
+
+IsRestart ==
+    /\ IsEvent("Restart")
+    /\ Restart
+    /\ RegistryMatches
 
 TraceNext ==
     \/ IsTick
@@ -72,6 +93,9 @@ TraceNext ==
     \/ IsEraseOnServer
     \/ IsTakeConfirm
     \/ IsTakeRefusal
+    \/ IsTakeNamedRefusal
+    \/ IsClose
+    \/ IsRestart
 
 TraceInit == Init /\ TraceCursorInit
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l>>
