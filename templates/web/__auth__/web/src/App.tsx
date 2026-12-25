@@ -15,7 +15,8 @@ import { DELETE_PROFILE_HREF, DELETE_PROFILE_PAGE } from './account-deletion-lin
 import { DeleteProfileRoute } from './delete-profile-route';
 import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
-import { profileMenu } from './profile-menu';
+{% if context.backend %}import { PermissionsPage } from './permissions/permissions-page';
+{% endif %}import { profileMenu } from './profile-menu';
 import { settingsCopy } from './settings/copy';
 import { SETTINGS_PAGE } from './settings/page';
 import { SettingsPage, type AnalyticsSetting } from './settings/settings-page';
@@ -113,17 +114,31 @@ const itemsQuery = (subject: string | undefined, shown: boolean) =>
 export function App(): ReactElement {
   useAriaHiddenInert();
   const copy = useCatalog();
-  const [search, refreshSearch] = useLocationSearch();
+  const [search, refreshSearch{% if context.backend %}, path{% endif %}] = useLocationSearch();
   const session = useSignInReturn(useAuthSession(useQueryClient()), refreshSearch);
   const { partition, user } = session;
   const analyticsSetting = useConsent(session.authenticated, user?.id, session.sessionUnavailable);
   const { consent, notice, loading, choose, refresh } = analyticsSetting;
   const searchParams = new URLSearchParams(search);
-  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
-  const items = useQuery(itemsQuery(partition?.subject, !settingsOpen));
+{% if context.backend %}  const permissionsOpen = path === '/settings/permissions';
+  const settingsOpen = !permissionsOpen && searchParams.get('page') === SETTINGS_PAGE;
+{% else %}  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+{% endif %}  const items = useQuery(itemsQuery(partition?.subject, !settingsOpen{% if context.backend %} && !permissionsOpen{% endif %}));
   useItemsViewedEvent(items.data, consent);
 
-  if (settingsOpen) {
+{% if context.backend %}  if (permissionsOpen) {
+    return (
+      <main className="shell">
+        <AccountNavigation session={session} onLocationChange={refreshSearch} />
+        <SignInError error={session.authError} />
+        <SignInRefusalNotice session={session} />
+        <SessionUnavailable session={session} />
+        <PermissionsPage session={session} />
+      </main>
+    );
+  }
+
+{% endif %}  if (settingsOpen) {
     return (
       <main className="shell">
         <AccountNavigation session={session} onLocationChange={refreshSearch} />

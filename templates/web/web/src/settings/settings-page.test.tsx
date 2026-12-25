@@ -13,7 +13,7 @@ import { appearance, DEFAULT_APPEARANCE } from './appearance';
 import { SettingsPage } from './settings-page';
 
 /** What this app does. The test requires a group for each line that is true. */
-const APP: SettingsApp = { notifies: false, connects: false, syncs: false };
+const APP: SettingsApp = { notifies: false, connects: {% endraw %}{{ 'true' if context.backend and context.auth_enabled else 'false' }}{% raw %}, syncs: false };
 
 const choose = vi.fn();
 
@@ -73,7 +73,8 @@ it('shows the version of the build, only configured legal pages and no sign out'
   });
   renderSettings();
   expect(screen.getByText(`Version ${packageJson.version}`)).toBeTruthy();
-  expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+  const about = within(screen.getByRole('region', { name: 'About and legal' }));
+  expect(about.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
     'https://example.test/imprint',
     'https://example.test/accessibility',
   ]);
