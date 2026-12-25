@@ -1240,6 +1240,16 @@ After the bump, run the steps that release branches often miss before you start 
     from the installed package. Chromium moves from 160 to 161 and WebKit to a newer build of 27.2, so compare your
     screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
     your own to the same version.
+87. Mobile apps with sign-in: on Android, Back from a page below a section, such as `/workspace/privacy`, closed the app
+    when the app itself had opened the page from a link. That happens after a sign-in, after the app restores a stored
+    session, and when Android names the link late. Back now shows the start page of the section first.
+    - Copy `mobile/src/sign-in-return.ts` and the new `mobile/src/link-back.test.tsx`. If you changed the first file,
+      replace `router.replace(route)` in `useSignInReturn` with `openLink(route)`, where `openLink` is `useOpenLink()`
+      from `@baukit/navigation/expo-router`. Do the same where your own code opens a link.
+    - The layout of each section needs `unstable_settings = { initialRouteName }`. A section without it has no start
+      page below a linked page.
+    - A copy of this fix with `withAnchor` can go. It adds `initial=false` to the address of the page, and Back passes
+      the first tab when the tabs mount after the link.
 
 ## Upgrading to 0.51.4
 
