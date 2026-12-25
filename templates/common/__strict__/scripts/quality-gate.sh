@@ -264,33 +264,33 @@ shell-lint fast - always -
 metric-names fast - always -
 {% if context.web %}spec-purposes fast - always -
 {% endif %}{% if context.backend %}rust-clippy backend - always -
-rust-msrv backend rust-clippy selected -
-rust-tests backend rust-msrv selected -
-rust-doctests backend rust-tests selected -
-deploy-config backend rust-doctests selected -
-model-traces backend deploy-config{% if context.web %},web-install{% endif %}{% if context.mobile %},mobile-install{% endif %} selected models
+rust-msrv backend - selected -
+rust-tests backend - selected -
+rust-doctests backend - selected -
+deploy-config backend - selected -
+model-traces backend {% if context.web and context.mobile %}web-install,mobile-install{% elif context.web %}web-install{% elif context.mobile %}mobile-install{% else %}-{% endif %} selected models
 fuzz fuzz - selected -
 images images - always -
 {% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
-web-lint web web-build always -
-web-unit web web-lint selected web-e2e
-{% if not context.backend %}model-traces web web-unit{% if context.mobile %},mobile-install{% endif %} selected models
+web-lint web web-install always -
+web-unit web web-install selected web-e2e
+{% if not context.backend %}model-traces web web-install{% if context.mobile %},mobile-install{% endif %} selected models
 {% endif %}web-service-worker web web-build selected -
 {% if context.auth_enabled and not context.auth_oidc %}web-bundle web web-build selected -
 {% endif %}playwright web web-build selected web-e2e,playwright
 webkit-repeats web playwright selected web-e2e,playwright
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
-mobile-lint mobile mobile-typecheck always -
+mobile-lint mobile mobile-install always -
 maestro-lint mobile mobile-install selected -
-native-lint mobile mobile-lint selected -
-expo-doctor mobile mobile-lint selected -
-mobile-unit mobile expo-doctor selected -
-{% if not context.backend and not context.web %}model-traces mobile mobile-unit selected models
-{% endif %}{% if not context.web %}mobile-service-worker mobile mobile-unit selected -
-{% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-unit selected -
-{% endif %}ios-check mobile mobile-unit selected -
+native-lint mobile mobile-install selected -
+expo-doctor mobile mobile-install selected -
+mobile-unit mobile mobile-install selected -
+{% if not context.backend and not context.web %}model-traces mobile mobile-install selected models
+{% endif %}{% if not context.web %}mobile-service-worker mobile mobile-install selected -
+{% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-install selected -
+{% endif %}ios-check mobile mobile-install selected -
 android-build mobile mobile-install{% if context.backend %},openapi{% endif %} selected -
 android-boot mobile android-build selected android-e2e
 android-e2e mobile android-boot selected -

@@ -31,6 +31,26 @@ fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
         .output()?)
 }
 
+/// The steps whose installed packages, builds, reports or running emulators a later step uses.
+const STEPS_WITH_OUTPUT: [&str; 7] = [
+    "openapi",
+    "web-install",
+    "web-build",
+    "playwright",
+    "mobile-install",
+    "android-build",
+    "android-boot",
+];
+
+fn steps_after(steps: &str) -> impl Iterator<Item = (&str, &str)> {
+    steps
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter_map(|fields| Some((*fields.first()?, *fields.get(2)?)))
+        .flat_map(|(name, after)| after.split(',').map(move |earlier| (name, earlier)))
+        .filter(|(_, earlier)| *earlier != "-")
+}
+
 fn runs_after(steps: &str, name: &str, earlier: &str) -> bool {
     steps
         .lines()
@@ -81,6 +101,12 @@ fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() ->
             );
         }
         assert!(steps.lines().any(|line| line.starts_with("android-boot ")));
+        for (name, earlier) in steps_after(&steps) {
+            assert!(
+                STEPS_WITH_OUTPUT.contains(&earlier),
+                "{components:?} {auth:?}: {name} brings back {earlier}, which leaves nothing for it"
+            );
+        }
         for line in steps.lines().filter(|line| line.contains(" mobile ")) {
             let name = line.split_whitespace().next().unwrap_or_default();
             assert!(
