@@ -14,6 +14,8 @@ import {
   StorageError,
   type StoredRecord,
   type TransactionalStorageStore,
+  decodeRecordCursor,
+  encodeRecordCursor,
   normalizeStorageError,
 } from '@baukit/data-contracts';
 import {
@@ -60,8 +62,6 @@ interface SchemaRow extends SchemaMeta {
 interface Lifecycle {
   status: 'closed' | 'closing' | 'open';
 }
-
-const CURSOR_PREFIX = 'dexie1:';
 
 class BaukitDexieDatabase extends Dexie {
   public readonly keyValues: Table<KeyValueRow, string>;
@@ -176,14 +176,14 @@ export class DexieRecordStore<T extends StoredRecord> implements RecordStore<T> 
     this.assertAvailable();
     const limit = pageLimit(options.limit);
     const prefix = options.prefix ?? '';
-    const collection = this.idsFrom(prefix, decodeCursor(options.cursor, prefix));
+    const collection = this.idsFrom(prefix, decodeRecordCursor(options.cursor, prefix));
     const rows = await this.run(() => collection.limit(limit + 1).toArray());
     const hasNext = rows.length > limit;
     const pageRows = rows.slice(0, limit);
     const last = pageRows.at(-1);
     return {
       items: pageRows.map((row) => parseRecord(row.payload) as T),
-      nextCursor: hasNext && last !== undefined ? encodeCursor(last.id) : null,
+      nextCursor: hasNext && last !== undefined ? encodeRecordCursor(last.id) : null,
     };
   }
 
@@ -418,32 +418,6 @@ function pageLimit(requested: number | undefined): number {
     throw new RangeError(`Page limit must be an integer from 1 to ${String(MAX_PAGE_SIZE)}.`);
   }
   return limit;
-}
-
-function encodeCursor(id: string): string {
-  return `${CURSOR_PREFIX}${encodeURIComponent(id)}`;
-}
-
-function decodeCursor(cursor: string | null | undefined, prefix: string): string | undefined {
-  if (cursor === undefined || cursor === null) {
-    return undefined;
-  }
-  if (!cursor.startsWith(CURSOR_PREFIX)) {
-    throw new TypeError('Invalid record cursor.');
-  }
-  const id = decodeId(cursor.slice(CURSOR_PREFIX.length));
-  if (!id.startsWith(prefix)) {
-    throw new TypeError('The record cursor belongs to another prefix.');
-  }
-  return id;
-}
-
-function decodeId(encoded: string): string {
-  try {
-    return decodeURIComponent(encoded);
-  } catch (cause) {
-    throw new TypeError('Invalid record cursor.', { cause });
-  }
 }
 
 function serializeRecord(record: StoredRecord): string {

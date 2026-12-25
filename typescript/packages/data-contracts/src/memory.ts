@@ -15,9 +15,8 @@ import {
   type TransactionalStorageStore,
   normalizeStorageError,
 } from './contracts.js';
+import { decodeRecordCursor, encodeRecordCursor } from './record-cursor.js';
 import type { RefusedRow, RefusedRowStore } from './refused-rows.js';
-
-const CURSOR_PREFIX = 'bk1:';
 
 function cloneUnknown(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -49,29 +48,6 @@ function pageLimit(options?: PageOptions): number {
     throw new RangeError(`Page limit must be an integer from 1 to ${String(MAX_PAGE_SIZE)}.`);
   }
   return limit;
-}
-
-function encodeCursor(id: string): string {
-  return `${CURSOR_PREFIX}${encodeURIComponent(id)}`;
-}
-
-function decodeCursor(cursor: string, prefix: string): string {
-  if (!cursor.startsWith(CURSOR_PREFIX)) {
-    throw new TypeError('Invalid record cursor.');
-  }
-  const id = decodeId(cursor.slice(CURSOR_PREFIX.length));
-  if (!id.startsWith(prefix)) {
-    throw new TypeError('The record cursor belongs to another prefix.');
-  }
-  return id;
-}
-
-function decodeId(encoded: string): string {
-  try {
-    return decodeURIComponent(encoded);
-  } catch (cause) {
-    throw new TypeError('Invalid record cursor.', { cause });
-  }
 }
 
 function assertRecordId({ id }: StoredRecord): void {
@@ -246,10 +222,7 @@ export class InMemoryRecordStore<T extends StoredRecord> implements RecordStore<
       this.assertAvailable();
       const limit = pageLimit(options);
       const prefix = options?.prefix ?? '';
-      const afterId =
-        options?.cursor === undefined || options.cursor === null
-          ? undefined
-          : decodeCursor(options.cursor, prefix);
+      const afterId = decodeRecordCursor(options?.cursor, prefix);
       const ordered = [...this.state.values.values()]
         .filter((record) => record.id.startsWith(prefix))
         .filter((record) => afterId === undefined || compareIds(record.id, afterId) > 0)
@@ -259,7 +232,8 @@ export class InMemoryRecordStore<T extends StoredRecord> implements RecordStore<
 
       return {
         items: clone(pageItems),
-        nextCursor: ordered.length > limit && last !== undefined ? encodeCursor(last.id) : null,
+        nextCursor:
+          ordered.length > limit && last !== undefined ? encodeRecordCursor(last.id) : null,
       };
     });
   }

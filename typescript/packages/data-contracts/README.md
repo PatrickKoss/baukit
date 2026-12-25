@@ -694,7 +694,7 @@ if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
   cannot be read, or the store does not answer within 5 seconds, `selectSubject` rejects and opens nothing.
 - Partitions named by a custom `resolveStore` are not in the registry. The product cleans them up.
 
-`RecordStore.list` orders immutable string IDs ascending using JavaScript string comparison. Page sizes are limited to `1..MAX_PAGE_SIZE`, and continuation cursors must be opaque to callers. Adapters should implement keyset cursors based on the last returned ID, not numeric offsets, so insertion before a cursor cannot shift later pages.
+`RecordStore.list` orders immutable string IDs ascending using JavaScript string comparison. Page sizes are limited to `1..MAX_PAGE_SIZE`, and continuation cursors must be opaque to callers. Adapters should implement keyset cursors based on the last returned ID, not numeric offsets, so insertion before a cursor cannot shift later pages. `encodeRecordCursor` and `decodeRecordCursor` do that and check the prefix.
 
 ## Proving an adapter
 
