@@ -16,15 +16,16 @@ const SHELL = `<!doctype html><title>loading</title>
 <script type="module" src="/assets/app.js"></script>`;
 
 const APP = `
+  const read = async (address) => (await fetch(address)).text();
+  await Promise.all([
+    read('/runtime-config.json'),
+    read('/api/v1/notes'),
+    read('/private.json'),
+    read('/assets/chart.js?token=${TOKEN}'),
+  ]);
   BaukitPwa.reportLoadedFiles();
   void navigator.serviceWorker.register('/sw.js');
-  await (await fetch('/runtime-config.json')).json();
   if (location.pathname === '${SECOND_PAGE}') {
-    await Promise.allSettled([
-      fetch('/api/v1/notes'),
-      fetch('/private.json'),
-      fetch('/assets/chart.js?token=${TOKEN}'),
-    ]);
     await import('/assets/second.js');
   } else {
     document.title = 'first';
