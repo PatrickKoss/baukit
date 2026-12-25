@@ -55,7 +55,8 @@ baukit-auth, baukit-erasure and baukit-data-subject can depend on it without a c
 
 Every emitter names the account by its authentication subject, the key erasure forgets. API tokens
 only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditAccount`; the default
-`ApiTokenVerifier` gives the principal the same subject.
+`OwnerIdIsSubject` is for products whose owner id is the subject. `ApiTokenVerifier` gives the principal
+the same subject.
 | `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
 | `data_exported` | data-subject export worker | in the result transaction, once per subject |
 | `consent_changed` | `PostgresConsentStore` (baukit-data-subject) | in the transaction that appends the consent record |

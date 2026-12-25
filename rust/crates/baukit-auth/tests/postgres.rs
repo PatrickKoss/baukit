@@ -3,8 +3,9 @@ use std::{collections::BTreeSet, error::Error, num::NonZeroU32, sync::Arc};
 
 use baukit_auth::{
     ApiTokenError, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, ApiTokenVerifier,
-    AuthState, IdentityVerifier, MAX_LISTED_API_TOKENS, NewApiToken, PostgresApiTokenStore, Principal, VerificationError,
-    erase_owner_api_tokens, insert_api_token, purge_inactive_api_tokens,
+    AuthState, IdentityVerifier, MAX_LISTED_API_TOKENS, NewApiToken, PostgresApiTokenStore,
+    Principal, VerificationError, erase_owner_api_tokens, insert_api_token,
+    purge_inactive_api_tokens,
 };
 use baukit_test::PostgresTestContainer;
 use jiff::{SignedDuration, Timestamp};

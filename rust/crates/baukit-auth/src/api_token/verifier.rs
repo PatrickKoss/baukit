@@ -20,13 +20,7 @@ use crate::{IdentityVerifier, Principal, VerificationError};
 /// The produced [`Principal`] carries the subject that the service's [`ApiTokenAuditAccount`] resolves for
 /// the token owner, no issuer, and the verified token metadata returned by the store. Without
 /// [`ApiTokenService::with_audit_account`] the owner id is the subject.
-pub struct ApiTokenVerifier<
-    S,
-    F,
-    A = NoAuditEvents,
-    K = OwnerIdIsSubject,
-    C = SystemClock,
-> {
+pub struct ApiTokenVerifier<S, F, A = NoAuditEvents, K = OwnerIdIsSubject, C = SystemClock> {
     tokens: ApiTokenService<S, A, K, C>,
     fallback: F,
     store_failures: LineLimit<&'static str>,
@@ -111,8 +105,8 @@ impl<S, F, A, K, C> IdentityVerifier for ApiTokenVerifier<S, F, A, K, C>
 where
     S: ApiTokenStore,
     F: IdentityVerifier,
-    A: AuditEvents,
-    K: ApiTokenAuditAccount,
+    A: AuditEvents + 'static,
+    K: ApiTokenAuditAccount + 'static,
     C: Clock,
 {
     fn verify(

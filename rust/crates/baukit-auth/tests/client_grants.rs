@@ -13,8 +13,8 @@ use baukit_auth::{
     client_grant::{
         CLIENT_GRANT_LIFETIME, ClientGrant, ClientGrantChange, ClientGrantError,
         ClientGrantService, ClientGrantStore, ClientGrantStoreError, DefaultPermissionError,
-        MAX_CLIENT_GRANT_LIFETIME, MAX_CLIENT_ID_LENGTH, MAX_LISTED_CLIENT_GRANTS, PostgresClientGrantStore,
-        erase_owner_client_grants,
+        MAX_CLIENT_GRANT_LIFETIME, MAX_CLIENT_ID_LENGTH, MAX_LISTED_CLIENT_GRANTS,
+        PostgresClientGrantStore, erase_owner_client_grants,
     },
 };
 use baukit_core::clock::Clock;

@@ -4,8 +4,8 @@ use sqlx::{PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use super::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, MAX_LISTED_CLIENT_GRANTS, NewClientGrant,
-    ReplacementGrant,
+    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError,
+    MAX_LISTED_CLIENT_GRANTS, NewClientGrant, ReplacementGrant,
 };
 
 macro_rules! grant_columns {
