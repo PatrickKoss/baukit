@@ -1,0 +1,5 @@
+{"v":1,"model":"GrantRevoke","seq":1,"clock":1,"node":"owner","event":"Change","args":{"allowed":true},"state":{}}
+{"v":1,"model":"GrantRevoke","seq":2,"clock":2,"node":"r1","event":"Check","args":{"request":"r1"},"state":{"grant":1,"phase":"admitted"}}
+{"v":1,"model":"GrantRevoke","seq":3,"clock":3,"node":"r1","event":"Commit","args":{"request":"r1"},"state":{"phase":"queued"}}
+{"v":1,"model":"GrantRevoke","seq":4,"clock":4,"node":"owner","event":"Change","args":{"allowed":false},"state":{}}
+{"v":1,"model":"GrantRevoke","seq":5,"clock":5,"node":"r1","event":"RunJob","args":{"request":"r1"},"state":{"phase":"done"}}
