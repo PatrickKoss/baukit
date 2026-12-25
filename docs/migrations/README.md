@@ -29,6 +29,13 @@ crates and packages your product uses.
    their names.
 4. Products that spend credits: compare your worker and your error codes with "Settle first or run first" and "Repeats
    and answers to the client" in [platform-receiver.md](../platform/platform-receiver.md).
+5. Products that issue API tokens: pass the permissions and an expiry to `NewApiToken::new`. Permissions have the form
+   `<resource>:<action>` with the action `read`, `write`, `delete`, `send`, `spend` or `fetch`, and the expiry is at
+   most 365 days away. Offer 90 days as the default in your form. Delete the tokens of earlier versions and let people
+   create new ones. An old token without an expiry still signs in, and a permission in the old form matches no rule.
+6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
+   client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
+   counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list.
 
 ## Upgrading 0.51.4 to 0.52.0
 
