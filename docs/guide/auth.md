@@ -453,15 +453,15 @@ caches tokens per namespace and can take a token from the environment instead. S
 
 ## Say who may use each route
 
-A generated backend has these rules in `access.rs` of its `-api` crate. `protect_routes` puts the
-router and every router that is merged late behind them. `backend/permissions.json` lists the
-permissions, `make openapi` writes it, and `backend/tests/composed/access.rs` fails when a route has no
-rule or the file is stale. A backend without sign-in has no principal, so it has no rules.
-
 A session has the full rights of its user. An API token, a connected AI assistant and every other
 caller has only its permissions. `baukit_auth::access` holds the table that names each route once as
 public, for sessions only, or with the permissions it needs. A documented operation without a rule
 stops the start, and any other route without a rule answers 403.
+
+A generated backend has its rules in `access.rs` of its `-api` crate. `protect_routes` puts the
+router and every router that is merged late behind them. `backend/permissions.json` lists the
+permissions, `make openapi` writes it, and `backend/tests/composed/access.rs` fails when a route has no
+rule or the file is stale. A backend without sign-in has no principal, so it has no rules.
 
 With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clients`. Without the
 list every token counts as an agent's. In a generated backend that is `auth.first_party_clients`, or
@@ -474,6 +474,19 @@ In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls 
 table without the right it needs. It names each handler that sits outside the layer. The
 [permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
 the table, the layer order and the rules for each provider.
+
+## Let users limit and revoke AI assistants
+
+`ClientGrantService` keeps one grant for each OAuth client that an account connected. A new client
+gets the read permissions that the product names as defaults, for 90 days. The user can change,
+revoke and reconnect it, and the service reads the row on every request.
+
+No template generates the table or the routes. Copy
+`rust/crates/baukit-auth/migrations/0007_baukit_auth_client_grants.sql`, add the foreign key to the
+owner table, and allow the routes that list and change grants for sessions only. Every such route
+needs a test that a second principal is denied. The
+[README section](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the rules and
+the SQL.
 
 ## Accept personal access tokens
 

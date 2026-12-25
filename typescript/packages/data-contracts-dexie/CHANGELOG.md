@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `putMany`, `deleteMany` and `list({ prefix })` on the record store. A batch that fails in IndexedDB aborts the transaction it runs in, also when the callback or an `attempt` catches the error.
+
 ### Changed
 
 - **Breaking:** Schema version 2 adds the table for refused rows. An older app cannot open the database afterwards. `DexieRefusedRowStore`, `dexieRowTransaction`, `dexieRowRefusal` and `enableAttempts` are for apps with their own schema.

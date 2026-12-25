@@ -22,6 +22,7 @@ import {
   UNIQUE_VALUE_TYPE,
   UNKNOWN_TYPE,
 } from './conformance-fake-refused.js';
+import { fakeSwap, type FakeSwapDefect } from './conformance-fake-swap.js';
 
 /** A revision cursor plus the `horizonRevision` of the resync pass it belongs to. */
 export interface FakeCursor {
@@ -35,7 +36,7 @@ function revisionCursor(revision: number): FakeCursor {
   return { revision, horizonRevision: null };
 }
 
-interface FakeClient extends FakeRefusingDevice {
+export interface FakeClient extends FakeRefusingDevice {
   cursor: FakeCursor;
   outbox: SyncConformanceChange[];
   rejected: SyncConformanceRejection[];
@@ -121,6 +122,7 @@ function rowFromChange(change: SyncConformanceChange): SyncConformanceRow {
 
 export type FakeDefect =
   | FakeRefusedRowDefect
+  | FakeSwapDefect
   | 'answer settles every edit of the row'
   | 'refusal replaces a newer edit'
   | 'old page replaces a newer row'
@@ -434,6 +436,9 @@ export const fakeFullResync = (
     client.cursor = ZERO_CURSOR;
   },
   readResetCount: (client) => client.resetCount,
+  swap: fakeSwap(defects, (client, rows, remote) => {
+    applyPulledRow(client, rows, remote, defects);
+  }),
   purgeTombstones(server, rows) {
     for (const row of rows) {
       server.revision += 1;

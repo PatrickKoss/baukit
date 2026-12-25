@@ -28,10 +28,19 @@ export type SyncAttentionItem<
 /** How many pulled rows the app refused and kept aside, as `countRefusedRows` returns them. */
 export interface SyncRefusedRowCounts {
   readonly count: number;
+  /** Rows that a newer version of the app can read. */
+  readonly needsUpdate: number;
+  /** Rows that wait for another row. An update of the app does not help them. */
+  readonly waiting: number;
   readonly byType: readonly { readonly type: string; readonly count: number }[];
 }
 
-const NO_REFUSED_ROWS: SyncRefusedRowCounts = { count: 0, byType: [] };
+const NO_REFUSED_ROWS: SyncRefusedRowCounts = {
+  count: 0,
+  needsUpdate: 0,
+  waiting: 0,
+  byType: [],
+};
 
 export interface SyncStatusSnapshot<TAttention = SyncAttentionItem> {
   status: SyncStatus;

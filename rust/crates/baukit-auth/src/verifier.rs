@@ -145,6 +145,14 @@ impl Principal {
         self
     }
 
+    /// Names the OAuth client of a principal created by a trusted adapter, and the issuer of its token.
+    #[must_use]
+    pub fn with_client(mut self, issuer: impl Into<String>, client_id: impl Into<String>) -> Self {
+        self.issuer = Some(issuer.into());
+        self.client_id = Some(client_id.into());
+        self
+    }
+
     /// Returns whether the user's own session sent the request. An API token never is one.
     #[must_use]
     pub const fn is_session(&self) -> bool {
