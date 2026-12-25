@@ -167,10 +167,13 @@ function isOwnConfirmation(
 /** Keeps a report about a partition that is still selected, so it survives the end of the app. */
 function recordRefusal(entry: RegistryEntry, refused: RefusedOwner): boolean {
   if (refused.profileId === undefined || !isErased(entry, refused)) return false;
+  return storeRefusal(entry, refused.owner);
+}
+
+function storeRefusal(entry: RegistryEntry, owner: PartitionOwner): boolean {
   const recorded = readOwner(entry.refused);
-  const { id, tokenIssuedAt } = refused.owner;
-  if (recorded?.id === id && recorded.tokenIssuedAt >= tokenIssuedAt) return false;
-  entry.refused = refused.owner;
+  if (recorded?.id === owner.id && recorded.tokenIssuedAt >= owner.tokenIssuedAt) return false;
+  entry.refused = owner;
   return true;
 }
 
@@ -222,31 +225,57 @@ function erasureOutcome(
     : 'not-found';
 }
 
+interface OwnerReport extends RegistryScope {
+  readonly refused: RefusedOwner;
+  readonly confirmed: ConfirmedOwners;
+  readonly isSelected: (subject: string) => boolean;
+}
+
+/** The entries that a report is about, and those of them that it proves erased. */
+function matchReport(
+  subjects: readonly RegistryEntry[],
+  { refused, confirmed }: OwnerReport,
+): { readonly entries: readonly RegistryEntry[]; readonly matching: readonly RegistryEntry[] } {
+  const { profileId } = refused;
+  const entries = subjects.filter(
+    ({ subject }) => profileId === undefined || subject === profileId,
+  );
+  for (const entry of entries) confirmMissed(entry, confirmed);
+  const matching = entries.filter(
+    (entry) => isErased(entry, refused) || isOwnConfirmation(entry, refused, confirmed),
+  );
+  return { entries, matching };
+}
+
+/**
+ * Stores a report before its deletion can run and returns the subjects it proves erased. A newer token can
+ * still take it back. Without a profile ID it says nothing about the selected partition.
+ */
+export function recordOwnerReport(report: OwnerReport): Promise<readonly string[]> {
+  const { namespace, registry, refused, isSelected } = report;
+  return withRegistryLock(registry, () =>
+    updateRegistry(registry, (document) => {
+      const subjects = findNamespace(document, namespace)?.subjects ?? [];
+      const reported = matchReport(subjects, report).matching.filter(
+        ({ subject }) => refused.profileId !== undefined || !isSelected(subject),
+      );
+      const stored = reported.filter((entry) => storeRefusal(entry, refused.owner));
+      return { result: reported.map(({ subject }) => subject), changed: stored.length > 0 };
+    }),
+  );
+}
+
 /**
  * Marks every erased partition that is not selected in one write and returns them, so a crash cannot
  * lose one. The selected one keeps the report for `recordClosedRefusals`.
  */
-export function recordOwnerErasure({
-  namespace,
-  registry,
-  refused,
-  confirmed,
-  isSelected,
-}: RegistryScope & {
-  readonly refused: RefusedOwner;
-  readonly confirmed: ConfirmedOwners;
-  readonly isSelected: (subject: string) => boolean;
-}): Promise<OwnerErasure> {
+export function recordOwnerErasure(report: OwnerReport): Promise<OwnerErasure> {
+  const { namespace, registry, refused, isSelected } = report;
   return withRegistryLock(registry, () =>
     updateRegistry(registry, (document) => {
       const { profileId } = refused;
-      const entries = (findNamespace(document, namespace)?.subjects ?? []).filter(
-        ({ subject }) => profileId === undefined || subject === profileId,
-      );
-      for (const entry of entries) confirmMissed(entry, confirmed);
-      const matching = entries.filter(
-        (entry) => isErased(entry, refused) || isOwnConfirmation(entry, refused, confirmed),
-      );
+      const subjects = findNamespace(document, namespace)?.subjects ?? [];
+      const { entries, matching } = matchReport(subjects, report);
       const erased = matching.filter(({ subject }) => !isSelected(subject));
       const waiting = entries.filter(
         (entry) => isSelected(entry.subject) && recordRefusal(entry, refused),

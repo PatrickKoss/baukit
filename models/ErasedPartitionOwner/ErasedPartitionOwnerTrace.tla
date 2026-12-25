@@ -3,7 +3,7 @@
    typescript/packages/data-contracts plays the server and the identity
    provider and gives their answers to ScopedPersistenceLifecycle in random
    order, closes the open partition or ends the app without closing it.
-   TakeConfirm, TakeConfirmElsewhere, TakeRefusal, TakeNamedRefusal, Close and Restart log what the
+   TakeConfirm, TakeConfirmElsewhere, TakeRefusal, EndBeforeRefusal, TakeNamedRefusal, Close and Restart log what the
    code left in the registry; the other lines are steps of the test's server. Nothing is silent. *)
 EXTENDS ErasedPartitionOwner
 
@@ -18,6 +18,7 @@ TraceSchema ==
      TakeConfirm |-> [args |-> {"profile", "token"}, state |-> {"owners", "refused"}],
      TakeConfirmElsewhere |-> [args |-> {"profile", "token"}, state |-> {"owners", "refused"}],
      TakeRefusal |-> [args |-> {"token"}, state |-> {"owners", "refused"}],
+     EndBeforeRefusal |-> [args |-> {"token"}, state |-> {"owners", "refused"}],
      TakeNamedRefusal |-> [args |-> {"token"}, state |-> {"owners", "refused"}],
      Close |-> [args |-> {}, state |-> {"owners", "refused"}],
      Restart |-> [args |-> {}, state |-> {"owners", "refused"}]]
@@ -79,6 +80,11 @@ IsTakeRefusal ==
     /\ \E t \in refusals : t.id = logline.args.token /\ TakeRefusal(t)
     /\ RegistryMatches
 
+IsEndBeforeRefusal ==
+    /\ IsEvent("EndBeforeRefusal")
+    /\ \E t \in refusals : t.id = logline.args.token /\ EndBeforeRefusal(t)
+    /\ RegistryMatches
+
 IsTakeNamedRefusal ==
     /\ IsEvent("TakeNamedRefusal")
     /\ \E t \in refusals : t.id = logline.args.token /\ TakeNamedRefusal(t)
@@ -103,6 +109,7 @@ TraceNext ==
     \/ IsTakeConfirm
     \/ IsTakeConfirmElsewhere
     \/ IsTakeRefusal
+    \/ IsEndBeforeRefusal
     \/ IsTakeNamedRefusal
     \/ IsClose
     \/ IsRestart

@@ -114,6 +114,8 @@ type App = ScopedPersistenceLifecycle<{ close(): Promise<void> }>;
 class Device {
   private readonly registry = new InMemoryScopedPersistenceRegistryStore();
   public readonly partitions = new Set<string>();
+  private isHeld = false;
+  private readonly digests = new Map<string, string>();
   private readonly erased = new Set<string>();
   private app: App | undefined;
   private opened: Confirm | undefined;
@@ -131,8 +133,17 @@ class Device {
         this.erased.add(subject);
         return Promise.resolve();
       },
-      resetUserScopedState: () => undefined,
+      resetUserScopedState: () =>
+        this.isHeld ? new Promise<never>(() => undefined) : Promise.resolve(),
+      digest: (value) => Promise.resolve(this.digestOf(value)),
     });
+  }
+
+  /** Answers at once, so a call on the registry ends before the next timer. */
+  private digestOf(value: string): string {
+    const known = this.digests.get(value) ?? String(this.digests.size + 1).padStart(32, '0');
+    this.digests.set(value, known);
+    return known.repeat(2);
   }
 
   /** The session that opened the selected partition. */
@@ -186,6 +197,17 @@ class Device {
     await this.running().handleAccountErased({ account: accountOf(token) });
   }
 
+  /** Ends the app after the call, while the close before it still runs. */
+  public async refuseAndEnd(token: Token): Promise<void> {
+    const app = this.running();
+    this.isHeld = true;
+    void app.clear();
+    void app.handleAccountErased({ account: accountOf(token) });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    this.isHeld = false;
+    this.end();
+  }
+
   /** The numbers of the tokens recorded for each profile, 0 without one. */
   public async tokens(created: number): Promise<RegistryTokens> {
     const serialized = await this.registry.read();
@@ -226,6 +248,8 @@ const operation = fc.record({
       'take',
       'take',
       'elsewhere',
+      'cut-off',
+      'cut-off',
       'close',
       'end',
     ],
@@ -264,6 +288,14 @@ async function takeElsewhere(pick: number, { server, device, log }: Run): Promis
   await device.confirmElsewhere(answer);
   const state = await device.tokens(server.created);
   log('TakeConfirmElsewhere', { profile, token: token.id }, state);
+}
+
+async function takeCutOff(pick: number, { server, device, log }: Run): Promise<void> {
+  const token = pickFrom(server.refusals.values(), pick);
+  if (token === undefined) return;
+  server.refusals.delete(token.id);
+  await device.refuseAndEnd(token);
+  log('EndBeforeRefusal', { token: token.id }, await device.tokens(server.created));
 }
 
 async function takeAnswer(pick: number, run: Run): Promise<void> {
@@ -316,6 +348,7 @@ it('keeps the partition of the live profile, whatever order the answers arrive i
           if (kind === 'erase') server.erase();
           if (kind === 'take') await takeAnswer(pick, { server, device, log });
           if (kind === 'elsewhere') await takeElsewhere(pick, { server, device, log });
+          if (kind === 'cut-off') await takeCutOff(pick, { server, device, log });
           if (kind === 'close') await closePartition({ server, device, log });
           if (kind === 'end') await endApp({ server, device, log });
           const gone = [...before].filter((name) => !device.partitions.has(name));

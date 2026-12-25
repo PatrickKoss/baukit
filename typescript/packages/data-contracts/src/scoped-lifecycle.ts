@@ -114,6 +114,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     account?: TokenAccount,
   ): Promise<ScopedPersistencePartition<TPersistence> | undefined> {
     requiredIdentityPart(subject, 'Authenticated subject');
+    if (account !== undefined) this.registry.remember(subject, account);
     if (this.lifecycleState.status === 'ready' && this.activePartition?.subject === subject) {
       if (account !== undefined) {
         void this.enqueue(() => this.registry.confirmOpen(subject, this.now(), account));
@@ -158,10 +159,15 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   /**
    * Erases `subject`'s partition, also when its opening has not finished or an earlier process opened it.
    * Rejects when the data or its registry entry could not be deleted. While another subject is selected,
-   * that one stays open with its state, and a failure is in `failedErasures`.
+   * that one stays open with its state, and a failure is in `failedErasures`. The registry has the erasure
+   * before a running transition ends, so the next start finishes it when the app ends first.
    */
   public handleProfileErased(subject: string): Promise<void> {
     requiredIdentityPart(subject, 'Erased subject');
+    void ignoreFailure(
+      this.registry.markErased(subject),
+      'the deletion marks the partition again and reports the error',
+    );
     if (this.anotherSubjectSelected(subject)) {
       return this.enqueue(() => this.erasures.eraseUnselected(subject));
     }
@@ -196,9 +202,10 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
    */
   public handleAccountErased(erased: ErasedProfile): Promise<AccountErasure> {
     const revision = this.revision;
+    const reporting = this.erasures.reportAccount(erased, this.isRequested);
     return this.enqueue(async () => {
       try {
-        return await this.erasures.eraseAccount(erased);
+        return await this.erasures.eraseAccount(erased, reporting);
       } catch (cause) {
         const { status } = this.lifecycleState;
         const isAnotherSelected = status === 'ready' || status === 'initializing';
@@ -287,12 +294,14 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     };
   }
 
-  private readonly isSelected = (subject: string): boolean => {
+  private readonly isSelected = (subject: string): boolean =>
+    this.activePartition?.subject === subject || this.isRequested(subject);
+
+  /** Whether the app wants `subject` open. A partition that is still closing is not requested. */
+  private readonly isRequested = (subject: string): boolean => {
     const state = this.lifecycleState;
-    return (
-      this.activePartition?.subject === subject ||
-      (state.status === 'initializing' && state.subject === subject)
-    );
+    if (state.status === 'ready') return state.partition.subject === subject;
+    return state.status === 'initializing' && state.subject === subject;
   };
 
   private now(): number {

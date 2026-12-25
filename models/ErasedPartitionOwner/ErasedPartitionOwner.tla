@@ -11,6 +11,7 @@
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `~MemoryYields /\` -> `TRUE /\`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `(IsOwnConfirmation(p, o, t) \/` -> `(`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `mine' = Without(memory, erased)` -> `mine' = memory`
+\* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `IF StoresAtCall THEN` -> `IF FALSE THEN`
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::purgeSignedOutPartitions (deletes by time without use, not by a refused token)
 \* Synced: adbce35c60ad6caa9d0e3a5e29ecbed77c163875
 (* One account on one device. It signs in several times, the server erases its
@@ -30,9 +31,11 @@ CONSTANTS
     TokensNameSession, \* tokens carry `sid`
     ComparesTime,      \* the registry compares the tokens before it erases
     StoresReports,     \* the registry keeps the report about an open profile
+    StoresAtCall,      \* a report is stored when it arrives, not after the running transition
     MemoryYields       \* the token in memory replaces the registry's only when its second is later
 
-ASSUME {OldSessionsRenew, TokensNameSession, ComparesTime, StoresReports, MemoryYields} \subseteq BOOLEAN
+ASSUME {OldSessionsRenew, TokensNameSession, ComparesTime, StoresReports, StoresAtCall,
+        MemoryYields} \subseteq BOOLEAN
 
 Profiles == 1..MaxSessions
 NoToken == [id |-> 0, sid |-> 0, iat |-> 0]
@@ -213,6 +216,20 @@ TakeRefusal(t) ==
        /\ missed' = (missed \/ ~(due \subseteq erased))
        /\ UNCHANGED <<server, confirms, open>>
 
+\* The refusal arrives while the partition closes or another transition runs, and the app ends before it can
+\* erase anything.
+EndBeforeRefusal(t) ==
+    LET owners == WithMissed(owner, mine)
+        due == {p \in Profiles : owner[p] # NoToken /\ Matches(p, owners[p], t)}
+        Newest(held) == [p \in Profiles |->
+            IF p \in due /\ (held[p] = NoToken \/ t.iat > held[p].iat) THEN t ELSE held[p]]
+    IN /\ refusals' = refusals \ {t}
+       /\ refused' = IF StoresAtCall THEN Newest(refused) ELSE refused
+       /\ reported' = Newest(reported)
+       /\ open' = Nothing
+       /\ mine' = NoTokens
+       /\ UNCHANGED <<server, confirms, owner, badErase, missed, leftBehind, overruled>>
+
 \* The session that opened the partition is refused, so the report names its profile.
 TakeNamedRefusal(t) ==
     LET p == open.profile
@@ -233,7 +250,7 @@ Next ==
     \/ \E c \in confirms : TakeConfirm(c) \/ TakeConfirmElsewhere(c)
     \/ Close
     \/ Restart
-    \/ \E t \in refusals : TakeRefusal(t) \/ TakeNamedRefusal(t)
+    \/ \E t \in refusals : TakeRefusal(t) \/ TakeNamedRefusal(t) \/ EndBeforeRefusal(t)
 
 Spec == Init /\ [][Next]_vars
 

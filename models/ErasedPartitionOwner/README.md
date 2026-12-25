@@ -17,6 +17,7 @@ registry until the partition closes or the app starts again.
 | `refused` | the `refused` field of a registry entry |
 | `TakeNamedRefusal` | `recordRefusal`: `handleAccountErased` with the ID of the open profile |
 | `Restart` | the app ends without closing the partition and forgets `mine` |
+| `EndBeforeRefusal` | `recordOwnerReport`: `handleAccountErased` stores the report at the call, and the app ends before the running transition does |
 | `Close`, `Judge`, `Due` | `recordClosedRefusals` at every transition, and `recordPartitionUse` for the partition that opens |
 | `Matches` | `isErased`, `isOtherSession` and `isOwnConfirmation` |
 | `Renew` | the identity provider issues another token of a session, with the same `sid` |
@@ -25,6 +26,9 @@ registry until the partition closes or the app starts again.
 A second tab confirms only while no report waits. Its other steps are those of the first.
 
 A second tab confirms only while no report waits. Its other steps are those of the first.
+
+`handleProfileErased` names no token, so it is left out. It writes the `erasing` flag at the call, and
+`erasure-cut-off.test.ts` ends the app after that.
 
 A step marks and erases at once. A crash between the two is covered by the `erasing` flag and its tests. Other
 accounts are left out, because an entry with another owner digest never matches.
@@ -51,6 +55,7 @@ accounts are left out, because an entry with another owner digest never matches.
 | `ErasedPartitionOwner_unnamed_renewal_current.cfg` | violation of `KeepsLiveProfile`: tokens name no session and an old session renews |
 | `ErasedPartitionOwner_no_time_current.cfg` | violation of `KeepsLiveProfile`: every partition of the account is erased, whatever the token |
 | `ErasedPartitionOwner_memory_report_current.cfg` | violation of `ErasesReportedProfile`: the report is only in memory and the app ends |
+| `ErasedPartitionOwner_queued_report_current.cfg` | violation of `ErasesReportedProfile`: the report waits for the running transition, and the app ends first |
 | `ErasedPartitionOwner_older_memory_current.cfg` | violation of `ErasesAfterRestart`: the app's memory replaces a confirmation of the same second that another tab stored |
 
 Each config has two sign-ins, four tokens and three seconds.
@@ -68,7 +73,7 @@ of `ErasedPartitionOwner.cfg` and room for 64 seconds, sessions and tokens. Noth
 |---|---|---|
 | `TakeConfirm` | `profile`, `token` | `owners` and `refused`: the tokens the registry holds for each profile, 0 without one |
 | `TakeConfirmElsewhere` | `profile`, `token` | `owners`, `refused` |
-| `TakeRefusal`, `TakeNamedRefusal` | `token` | `owners`, `refused` |
+| `TakeRefusal`, `EndBeforeRefusal`, `TakeNamedRefusal` | `token` | `owners`, `refused` |
 | `Close`, `Restart` | none | `owners`, `refused` |
 | `SignIn`, `Renew`, `Tick`, `Ask`, `EraseOnServer` | steps of the test's server | `tokens`, `now` or `live` |
 
@@ -82,6 +87,10 @@ Of these only `Restart` and the steps of the test's server run no production cod
 | `report_survives_restart.ndjson` | accepted | the app ends after the report, and the next start erases the partition |
 | `report_lost_at_restart_rejected_at_9.ndjson` | rejected at 9 | a report that is only in memory |
 | `newer_confirm_takes_report_back.ndjson` | accepted | a newer token confirms the profile after the report, and the partition stays |
+| `second_tab_confirms_in_same_second.ndjson` | accepted | two tabs confirm the profile in one second, and the refusal of the last token erases it |
+| `memory_replaces_second_tab_rejected_at_9.ndjson` | rejected at 9 | `confirmMissed` without the comparison of `tokenIssuedAt` |
+| `report_survives_cut_off_transition.ndjson` | accepted | the app ends while a transition runs, and the next start erases the partition |
+| `report_waits_for_transition_rejected_at_8.ndjson` | rejected at 8 | a report that is stored only after the running transition |
 | `report_erases_newer_confirm_rejected_at_11.ndjson` | rejected at 11 | a waiting report without the comparison of `tokenIssuedAt` |
 
 ## The case that stays open
