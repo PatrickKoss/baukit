@@ -280,7 +280,13 @@ class IosCrashTests(IosQaTests):
     def setUp(self):
         super().setUp()
         self.environment["PATH"] = f"{self.tools}:{os.environ['PATH']}"
-        for name in ("run-maestro.sh", "ios-app-crashes.py", "maestro-tags.py", "maestro-waits.py"):
+        for name in (
+            "run-maestro.sh",
+            "ios-app-crashes.py",
+            "maestro-left-out.py",
+            "maestro-tags.py",
+            "maestro-waits.py",
+        ):
             self.template(name, backend=True)
         flow = self.mobile / ".maestro/smoke.yaml"
         flow.parent.mkdir()

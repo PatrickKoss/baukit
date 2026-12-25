@@ -125,6 +125,14 @@ The generated smoke flow signs in with the local test account when OIDC is enabl
 
 `.maestro/navigation-back.json` lists visits: where one starts, what the user presses, and the screens Back then shows. `pnpm run back-flow` writes `.maestro/navigation-back.yaml` from it, and `pnpm run typecheck` fails when the two differ. On Android the flow presses the system's Back button through each visit and expects the app to close at the end. `src/navigation-back.test.tsx` walks the same visits in Jest. Add a row for each new way through the app.
 
+`run-maestro.sh` prints the flows directly in `.maestro/` that a run leaves out, whether tags, `qa_maestro_flows` or `qa_maestro_shards` choose the flows. A flow that a running flow opens with `runFlow` counts as run. When a generated flow such as `navigation-back.yaml` is left out, the run stops before the first flow. Generated flows have the tags `android` and `ios`. If another gate step runs such a flow, name it in `scripts/qa/local.sh`:
+
+```sh
+qa_maestro_left_out=(.maestro/navigation-back.yaml)
+```
+
+To run one flow by hand, let `qa_maestro_flows` in `local.sh` print only that flow and set `BAUKIT_QA_MAESTRO_PARTIAL=1` for `make e2e-android-live`. Gate steps ignore the variable.
+
 For device smoke testing, open a custom-scheme deep link from a terminated app and verify valid, invalid, and unauthenticated route outcomes. With the software keyboard visible, check that focused controls remain visible, dismissal preserves input, and content and overlays respect top and bottom safe-area insets. Exact routes, OAuth callback URLs, screen wrappers, credentials, and journeys remain product-owned.
 
 The Baukit packages come from {{ context.baukit_typescript_dependency_description }}. Release-generated apps pin an exact npm version; local fixtures use `file:` dependencies. The app runs directly with Expo and does not require the Baukit CLI.

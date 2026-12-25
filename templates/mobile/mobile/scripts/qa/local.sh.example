@@ -20,7 +20,7 @@
 # release for an app with expo-dev-client and debug for others; BAUKIT_QA_IOS_CONFIGURATION, Release or Debug, has the
 # same default on iOS),
 # qa_emulator_args, qa_backend_bin_dir (default backend/target/debug, holds the migrate and api binaries),
-# qa_reverse_ports, qa_maestro_args, qa_maestro_shards, qa_gradle_args.
+# qa_reverse_ports, qa_maestro_args, qa_maestro_shards, qa_maestro_left_out, qa_gradle_args.
 # Environment: BAUKIT_QA_ANDROID_ACCEL (emulator -accel mode), BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE (default 2.0)
 # and BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS (default 600) hold emulator starts while the host is loaded, BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS
 # (default 120) bounds the first start of the keyboard before the flows, BAUKIT_QA_DEVICE_BROKER (lease emulators from
@@ -46,6 +46,12 @@
 # reports/run-smoke.xml or, on several devices, reports/run-shard-0-smoke.xml. No file reports/run.xml appears. A flow that
 # Maestro could not finish has no report, so trust the exit status of the run and delete old reports before it. --format
 # without --output is refused.
+#
+# The run prints the flows directly in .maestro that it leaves out, and stops when one of them is generated. Name the flows
+# that you leave out on purpose, for example because another gate step runs them:
+# qa_maestro_left_out=(.maestro/navigation-back.yaml)
+# An entry without a flow is an error. BAUKIT_QA_MAESTRO_PARTIAL=1 lets you run a single flow by hand without an entry. Gate
+# steps ignore it.
 {% if context.auth_enabled %}#
 # The bootstrapped session belongs to BAUKIT_QA_USERNAME (default test) on every device. Shards that need a user each
 # mint their own session in the hook, for realm users test and test-2. A flow that signs in with it gets a new token of that user:
