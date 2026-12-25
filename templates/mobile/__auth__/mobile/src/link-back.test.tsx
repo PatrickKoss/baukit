@@ -29,6 +29,11 @@ const ALL_OPEN = {
   sectionIsOpen: true,
 };
 
+type ScheduleUpdate =
+  typeof import("expo-router/build/react-navigation/core/useScheduleUpdate");
+type NavigationProvider =
+  typeof import("expo-router/build/react-navigation/core/NavigationProvider");
+
 let mockApp: AppState = { ...ALL_OPEN, session: RESTORING };
 let mockLink: string | null = null;
 const mockLinkListeners = new Set<(event: { url: string }) => void>();
@@ -55,6 +60,27 @@ jest.mock("expo-linking", () => ({
     return { remove: () => mockLinkListeners.delete(listener) };
   },
 }));
+let mockSectionWritesAreLost = false;
+let mockLostWrites = 0;
+/** Tabs that mount late store the state they drew first, without the pages of the section. */
+jest.mock("expo-router/build/react-navigation/core/useScheduleUpdate", () => {
+  const { useScheduleUpdate } = jest.requireActual<ScheduleUpdate>(
+    "expo-router/build/react-navigation/core/useScheduleUpdate",
+  );
+  const { NavigationRouteContext } = jest.requireActual<NavigationProvider>(
+    "expo-router/build/react-navigation/core/NavigationProvider",
+  );
+  const { use } = jest.requireActual<typeof import("react")>("react");
+  return {
+    useScheduleUpdate: (write: () => void) => {
+      const isSection = use(NavigationRouteContext)?.name === "workspace";
+      useScheduleUpdate(() => {
+        if (isSection && mockSectionWritesAreLost) mockLostWrites += 1;
+        else write();
+      });
+    },
+  };
+});
 jest.mock("./auth", () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
   useAuth: () => mockUse(() => mockApp.session),
@@ -298,6 +324,8 @@ beforeEach(async () => {
   nativeIntent.redirectSystemPath({ path: "/", initial: true });
   jest.replaceProperty(Platform, "OS", "android");
   mockApp = { ...ALL_OPEN, session: RESTORING };
+  mockSectionWritesAreLost = false;
+  mockLostWrites = 0;
   pressBack = installBackButton();
   await initializeI18n("en");
 });
@@ -392,5 +420,18 @@ describe.each(Object.entries(LAYOUTS))(
         );
       },
     );
+  },
+);
+
+it.each(LINKS.filter(({ back }) => back.length > 0))(
+  "$link goes back to $back after the section lost its state update",
+  async ({ link, page: linked, back }) => {
+    mockSectionWritesAreLost = true;
+    await startApp(link, IN_TIME_MS);
+    await change({ session: SIGNED_IN });
+    expect(mockLostWrites).toBeGreaterThan(0);
+    expect(shownPage()).toBe(linked);
+    mockSectionWritesAreLost = false;
+    expect(await backPath()).toEqual(back);
   },
 );

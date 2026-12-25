@@ -1249,7 +1249,9 @@ After the bump, run the steps that release branches often miss before you start 
     - The layout of each section needs `unstable_settings = { initialRouteName }`. A section without it has no start
       page below a linked page.
     - A copy of this fix with `withAnchor` can go. It adds `initial=false` to the address of the page, and Back passes
-      the first tab when the tabs mount after the link.
+      the first tab when the tabs mount after the link. Worse, with a loading page inside `(tabs)/_layout.tsx` the tabs
+      can store their own first state over the one of the section. The linked page is on the screen, but Back goes to
+      the first tab. `useOpenLink()` puts the pages of the section into that first state.
     - Check how your root layout declares `(auth)` and `(tabs)`. In the template `Stack.Protected` hides `(tabs)` while
       nobody is signed in, so the router ignores the `/` that `+native-intent.ts` returns for the sign-in callback. A
       layout that always declares both opens the first tab at the callback, and that tab or the sign-in page can stay
