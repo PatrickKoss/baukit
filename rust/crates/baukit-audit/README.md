@@ -211,3 +211,74 @@ let maintenance = Maintenance::new(pool, purges);
 
 The second login needs `SELECT`, `DELETE` and `UPDATE (payload)` on `baukit_audit_entries`, and `SELECT` and
 `UPDATE` on `baukit_audit_heads`.
+
+## The activity feed
+
+The audit log is for the operator. The feature `activity` adds a second log that the owner of an account
+reads: which app, token or person did what. It has its own tables, no hash chain and no payload. Copy
+`migrations/0002_baukit_activity.sql` after the first one, or take it from `POSTGRES_ACTIVITY_MIGRATION_SQL`.
+
+```rust,ignore
+#[derive(Clone, Copy)]
+enum NoteActivity { Updated, Deleted }
+
+impl ActivityAction for NoteActivity {
+    fn code(&self) -> &'static str {
+        match self { Self::Updated => "note.updated", Self::Deleted => "note.deleted" }
+    }
+    fn target_kind(&self) -> Option<&'static str> { Some("note") }
+    fn merges_repeats(&self) -> bool { matches!(self, Self::Updated) }
+}
+
+let activity = NewActivity {
+    owner: FeedOwner::Account(account),
+    actor: ActivityActor::Owner,
+    via: Via::ApiToken(token),
+    action: NoteActivity::Deleted,
+    target: Some(note),
+    count: NonZeroU32::MIN,
+    outcome: Outcome::Succeeded,
+};
+log.record_in(&mut transaction, activity, now).await?;
+```
+
+An entry holds codes, ids, a time and a count. The types take no text of a user, and the table has CHECKs
+for the codes. So a title, a name or an IP address has no place in it. Look up names when you show the
+feed.
+
+### Repeated edits
+
+An editor that saves every few seconds would fill the feed. When `merges_repeats` is `true`, a repeat within
+10 minutes of an entry raises the count of that entry. Owner, actor, credential, action, object and outcome
+must be the same. The entry keeps the time of its first edit, so a long session gets one entry per
+10 minutes. Answer `false` for actions whose order matters, such as delete and restore.
+
+A batch writes one entry with its count and no target. Such entries never merge. Do not record each object of
+a batch on its own: every merging record holds one advisory lock until the transaction ends.
+
+A repeat waits for an open transaction that recorded the same edit. Two edits of one object already wait
+for each other at the row of the object, if you record after the change. Other edits do not wait, with one
+exception. The first entry of an owner creates the feed, so a second first entry of that owner waits until
+the first transaction ends. The same holds for the feed of a member who acts for the first time.
+
+### Reading
+
+`ActivityLog::list` returns one page of one owner, newest first. A period has at most three months, a
+page 200 entries, a filter 32 actions. There is no total. A page that takes longer than 2 seconds fails. The
+query walks the primary key `(feed, id)` between two ids made from the period, so it needs no sort and no
+other index. A filter that matches little still reads the entries of the owner in the period.
+
+### Erasure, retention and rights
+
+`forget_in` deletes the feed of an account with all its entries, in the transaction of the erasure. The entries
+that the account left in the feed of an organization stay and show a former member. `record_in` creates a
+missing feed, so call it behind the erasure fence.
+
+`activity_purges(log)` deletes entries after 400 days. Merge it into the maintenance run.
+
+| Table | Rights |
+| --- | --- |
+| `baukit_activity_feeds` | `SELECT`, `INSERT`, `DELETE` |
+| `baukit_activity_entries` | `SELECT`, `INSERT`, `DELETE`, `UPDATE (item_count)` |
+
+The purge selects its batch with `FOR UPDATE`, which `UPDATE (item_count)` covers.
