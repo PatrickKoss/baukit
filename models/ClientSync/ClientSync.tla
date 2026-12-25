@@ -2,8 +2,10 @@
 \* M-11: a device that edits a row offline, pushes the edit and pulls pages.
 \* Guards: typescript/packages/sync-client/src/conformance-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-convergence-cases.ts
+\* Guards: typescript/packages/sync-client/src/conformance-refused-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-resync-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-trace.ts
+\* Guards: typescript/packages/data-contracts/src/refused-rows.ts
 \* Mutant: models/ClientSync/ClientSync.tla: `PendingSkips == {Design = "skip_pending"}` -> `PendingSkips == BOOLEAN`
 \* Synced: 4c903a941a9896eeb116984191c22fc87afd1ba6
 (* One device and one row. Other writers change the row at the server. The

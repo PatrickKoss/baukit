@@ -101,3 +101,5 @@ the name, and each has a counterpart of the same schedule without it:
 | `settle_by_row_drops_newer_edit_rejected_at_7.ndjson` | `settle_by_id_keeps_newer_edit.ndjson` |
 | `old_page_replaces_accepted_edit_rejected_at_7.ndjson` | `old_page_keeps_accepted_edit.ndjson` |
 | `late_refusal_replaces_newer_edit_rejected_at_8.ndjson` | `late_refusal_keeps_newer_edit.ndjson` |
+| `refused_answer_is_dropped_rejected_at_8.ndjson` | `refused_answer_is_kept.ndjson` |
+| `reset_leaves_refused_row_rejected_at_8.ndjson` | `reset_clears_refused_row.ndjson` |
