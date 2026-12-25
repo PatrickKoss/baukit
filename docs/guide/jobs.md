@@ -625,12 +625,14 @@ The exit status names the result, and the last line repeats it as `result=`:
 | 5 | not used | the scenario passed and collect accepted every trace |
 
 Each revert has the event its model rejects first. In `f05` the resumed process either renews its lost
-lease or completes the job first, whichever is due:
+lease or completes the job first, whichever is due. In `refresh-cancel` the request deadline also limits
+the IdP call of the inline refresh. If the call ends first, the next refresh sends the old token,
+otherwise it backs off:
 
 | Revert | Model | Event |
 |---|---|---|
 | `joblease-attempt` | JobLease | `Extend` or `Complete` |
-| `bff-inline-refresh` | BffSessionFamily | `BackOff` |
+| `bff-inline-refresh` | BffSessionFamily | `BackOff` or `IdpRefresh` |
 | `erasure-any-not-found` | ErasureSaga | `Inline` |
 | `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |
 | `membership-no-epoch` | MembershipCache | `FinishRead` |

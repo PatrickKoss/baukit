@@ -164,11 +164,13 @@ revert_suitelink_fresh_prepare() {
 }
 
 # Prints the scenario of a revert, its model, and the event that model rejects first. In f05 the resumed
-# process renews its lost lease or completes the job first, whichever is due.
+# process renews its lost lease or completes the job first, whichever is due. In refresh-cancel the request
+# deadline also limits the IdP call of the inline refresh. When the call ends first, it takes its reservation
+# along, and the next refresh sends the old token. Otherwise that refresh backs off.
 revert_target() {
   case $1 in
     joblease-attempt) echo "f05 JobLease Extend|Complete" ;;
-    bff-inline-refresh) echo "refresh-cancel BffSessionFamily BackOff" ;;
+    bff-inline-refresh) echo "refresh-cancel BffSessionFamily BackOff|IdpRefresh" ;;
     erasure-any-not-found) echo "delete-during-sync ErasureSaga Inline" ;;
     erasure-lock-free-guard) echo "delete-during-sync ErasureSaga RequestGuarded" ;;
     membership-no-epoch) echo "membership-cache MembershipCache FinishRead" ;;

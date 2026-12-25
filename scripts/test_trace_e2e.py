@@ -1049,6 +1049,22 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
                 )
                 self.assertEqual(code, expected, output)
 
+    def test_an_inline_refresh_is_rejected_at_the_back_off_or_at_the_old_token(self) -> None:
+        backend = self.fixture / "backend"
+        backend.mkdir()
+        (backend / "Cargo.toml").write_text(f'path = "{ROOT}/rust/crates/baukit-auth"\n')
+        dist = self.fixture / "web/dist"
+        dist.mkdir(parents=True)
+        (dist / "index.html").touch()
+        (self.tools.bin / "rsync").unlink()
+        for event, expected in (("BackOff", 0), ("IdpRefresh", 0), ("CommitStore", 4)):
+            with self.subTest(event=event):
+                collected = refused("BffSessionFamily", "rejected at line 2", event)
+                code, output = self.scenario(
+                    TRACED, collected, 1, "refresh-cancel", "bff-inline-refresh"
+                )
+                self.assertEqual(code, expected, output)
+
     def test_a_failed_scenario_keeps_the_service_logs_and_the_browser_report(self) -> None:
         report = self.fixture / "web/test-results/spec"
         report.mkdir(parents=True)
