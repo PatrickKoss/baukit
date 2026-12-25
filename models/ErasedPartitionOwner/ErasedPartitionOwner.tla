@@ -9,7 +9,7 @@
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `ReportHolds(o, t) == t.iat >= o.iat` -> `ReportHolds(o, t) == TRUE`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `refused' = IF StoresReports THEN refused ELSE` -> `refused' =`
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::purgeSignedOutPartitions (deletes by time without use, not by a refused token)
-\* Synced: 137528825912265d7f7d27b931a7bdbc9a9701d1
+\* Synced: adbce35c60ad6caa9d0e3a5e29ecbed77c163875
 (* One account on one device. It signs in several times, the server erases its
    profile and a later sign-in gets a new one. The registry keeps, per local
    partition, the token that confirmed its profile, and a refused token that
