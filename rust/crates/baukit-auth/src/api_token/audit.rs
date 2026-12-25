@@ -6,9 +6,10 @@ use uuid::Uuid;
 
 use super::{ApiTokenError, ApiTokenStoreError};
 
-/// Maps a token owner to the account key every audit emitter uses: the authentication subject
-/// that login, export and erasure record. Erasure forgets that key, so token entries must name
-/// it too.
+/// Maps a token owner to the authentication subject that login, export and erasure use.
+///
+/// [`ApiTokenVerifier`](super::ApiTokenVerifier) gives the principal this subject, and the audit entries of
+/// a token name it, so an erasure of the subject forgets them.
 pub trait ApiTokenAuditAccount: Send + Sync {
     /// # Errors
     ///
@@ -19,7 +20,7 @@ pub trait ApiTokenAuditAccount: Send + Sync {
     ) -> impl Future<Output = Result<String, ApiTokenStoreError>> + Send;
 }
 
-/// The owner id is the authentication subject, as [`super::ApiTokenVerifier`] assumes.
+/// The owner id is the authentication subject.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OwnerIdIsSubject;
 

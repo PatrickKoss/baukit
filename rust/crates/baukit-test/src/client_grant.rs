@@ -6,7 +6,7 @@ use std::{
 };
 
 use baukit_auth::client_grant::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, NewClientGrant,
+    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, MAX_LISTED_CLIENT_GRANTS, NewClientGrant,
     ReplacementGrant,
 };
 use jiff::Timestamp;
@@ -225,6 +225,7 @@ impl ClientGrantStore for InMemoryClientGrantStore {
     fn list_for_owner(
         &self,
         owner_id: Uuid,
+        now: Timestamp,
     ) -> impl Future<Output = Result<Vec<ClientGrant>, ClientGrantStoreError>> + Send {
         ready(self.answer(|state| {
             let mut owned: Vec<_> = state
@@ -233,7 +234,8 @@ impl ClientGrantStore for InMemoryClientGrantStore {
                 .filter(|grant| grant.owner_id == owner_id)
                 .cloned()
                 .collect();
-            owned.sort_by_key(|grant| Reverse((grant.created_at, grant.id)));
+            owned.sort_by_key(|grant| Reverse((grant.is_active_at(now), grant.created_at, grant.id)));
+            owned.truncate(MAX_LISTED_CLIENT_GRANTS);
             Ok(owned)
         }))
     }

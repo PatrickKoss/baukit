@@ -112,6 +112,7 @@ impl ApiTokenStore for MemoryStore {
     fn list_for_owner(
         &self,
         owner_id: Uuid,
+        now: Timestamp,
     ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send {
         if let Some(error) = self.failure.lock().expect("failure lock").clone() {
             return std::future::ready(Err(error));
@@ -124,7 +125,7 @@ impl ApiTokenStore for MemoryStore {
             .filter(|token| token.owner_id == owner_id)
             .cloned()
             .collect();
-        owned.sort_by_key(|token| std::cmp::Reverse(token.created_at));
+        owned.sort_by_key(|token| std::cmp::Reverse((token.is_active_at(now), token.created_at)));
         std::future::ready(Ok(owned))
     }
 }
@@ -781,6 +782,7 @@ async fn a_store_returning_a_mismatched_hash_does_not_authenticate() {
         async fn list_for_owner(
             &self,
             _owner_id: Uuid,
+            _now: Timestamp,
         ) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
             unreachable!("not used")
         }
@@ -982,6 +984,48 @@ async fn marked_credentials_never_reach_the_jwt_verifier() {
         Err(VerificationError::InvalidSignature)
     ));
     assert!(fallback.seen.lock().expect("seen lock").is_empty());
+}
+
+#[derive(Clone, Copy)]
+enum Accounts {
+    Known(&'static str),
+    Unreachable,
+}
+
+impl ApiTokenAuditAccount for Accounts {
+    async fn subject_of(&self, _owner_id: Uuid) -> Result<String, ApiTokenStoreError> {
+        match self {
+            Self::Known(subject) => Ok((*subject).to_owned()),
+            Self::Unreachable => Err(ApiTokenStoreError::internal("no connection")),
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_principal_has_the_subject_that_the_account_of_the_service_resolves() {
+    let (_store, service) = service();
+    let issued = service
+        .issue(Uuid::now_v7(), current_request("Automation"))
+        .await
+        .expect("issue token");
+    let verifier = |accounts| {
+        ApiTokenVerifier::new(
+            service.clone().with_audit_account(accounts),
+            Arc::new(RecordingFallback::default()),
+        )
+    };
+
+    let principal = verifier(Accounts::Known("alice"))
+        .verify(&issued.secret)
+        .await
+        .expect("verify token");
+    assert_eq!(principal.subject(), "alice");
+    assert_eq!(principal.api_token(), Some(&issued.token));
+
+    assert!(matches!(
+        verifier(Accounts::Unreachable).verify(&issued.secret).await,
+        Err(VerificationError::Unavailable)
+    ));
 }
 
 #[tokio::test]

@@ -372,11 +372,8 @@ prompt scopes. A PAT sees no tool whose scope it lacks. `baukit_auth::Principal:
 empty for API-token identities.
 
 `ApiTokenVerifier` uses the token owner's UUID as the subject and has no issuer or client ID. If the
-product's account checks need another subject, write an `IdentityVerifier` that calls
-`ApiTokenService::verify`, resolves the owner and calls
-`baukit_auth::Principal::from_api_token(resolved_subject, token)`. That constructor does not check
-the token, so the custom verifier must read the current store on each request and reject revoked or
-expired tokens. With `ApiTokenVerifier`, the next request sees a revocation.
+owner is an internal user id, give the service an `ApiTokenAuditAccount` that resolves the
+authentication subject, with `ApiTokenService::with_audit_account`. The next request sees a revocation.
 
 ## Choose an authentication policy
 

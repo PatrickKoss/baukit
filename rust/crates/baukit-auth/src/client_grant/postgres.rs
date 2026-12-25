@@ -4,7 +4,7 @@ use sqlx::{PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use super::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, NewClientGrant,
+    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, MAX_LISTED_CLIENT_GRANTS, NewClientGrant,
     ReplacementGrant,
 };
 
@@ -199,14 +199,19 @@ impl ClientGrantStore for PostgresClientGrantStore {
     async fn list_for_owner(
         &self,
         owner_id: Uuid,
+        now: Timestamp,
     ) -> Result<Vec<ClientGrant>, ClientGrantStoreError> {
+        let limit = i64::try_from(MAX_LISTED_CLIENT_GRANTS).map_err(ClientGrantStoreError::new)?;
         let rows = sqlx::query(concat!(
             "SELECT ",
             grant_columns!(),
             " FROM client_grants WHERE owner_id = $1 AND replaced_at IS NULL
-             ORDER BY created_at DESC, id DESC"
+             ORDER BY (revoked_at IS NULL AND expires_at > $2) DESC, created_at DESC, id DESC
+             LIMIT $3"
         ))
         .bind(owner_id)
+        .bind(now.to_sqlx())
+        .bind(limit)
         .fetch_all(&self.pool)
         .await
         .map_err(ClientGrantStoreError::new)?;

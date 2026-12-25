@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     ApiToken, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenStore, ApiTokenStoreError,
-    PreparedApiToken, StoredApiToken,
+    MAX_LISTED_API_TOKENS, PreparedApiToken, StoredApiToken,
 };
 
 macro_rules! token_columns {
@@ -161,13 +161,23 @@ impl PostgresApiTokenStore {
         Ok(revoked == 1)
     }
 
-    async fn list_tokens(&self, owner_id: Uuid) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
+    async fn list_tokens(
+        &self,
+        owner_id: Uuid,
+        now: Timestamp,
+    ) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
+        let limit = i64::try_from(MAX_LISTED_API_TOKENS).map_err(ApiTokenStoreError::internal)?;
         let rows = sqlx::query(concat!(
             "SELECT ",
             token_columns!(),
-            " FROM api_tokens WHERE owner_id = $1 ORDER BY created_at DESC, id DESC"
+            " FROM api_tokens WHERE owner_id = $1
+             ORDER BY (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)) DESC,
+                      created_at DESC, id DESC
+             LIMIT $3"
         ))
         .bind(owner_id)
+        .bind(now.to_sqlx())
+        .bind(limit)
         .fetch_all(&self.pool)
         .await
         .map_err(ApiTokenStoreError::internal)?;
@@ -212,8 +222,9 @@ impl ApiTokenStore for PostgresApiTokenStore {
     fn list_for_owner(
         &self,
         owner_id: Uuid,
+        now: Timestamp,
     ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send {
-        self.list_tokens(owner_id)
+        self.list_tokens(owner_id, now)
     }
 }
 

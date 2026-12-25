@@ -39,6 +39,8 @@ const MAX_NAME_LENGTH: usize = MAX_API_TOKEN_NAME_LENGTH;
 pub const MAX_API_TOKEN_LIFETIME: SignedDuration = SignedDuration::from_hours(365 * 24);
 /// Most permissions one API token may carry.
 pub const MAX_API_TOKEN_GRANTS: usize = 64;
+/// Most tokens that [`ApiTokenStore::list_for_owner`] returns.
+pub const MAX_LISTED_API_TOKENS: usize = 200;
 const MAX_POLICY_CODE_LENGTH: usize = 64;
 const MAX_POLICY_DETAIL_COUNT: usize = 8;
 const MAX_POLICY_DETAIL_NAME_LENGTH: usize = 64;
@@ -348,10 +350,12 @@ pub trait ApiTokenStore: Send + Sync + 'static {
         revoked_at: Timestamp,
     ) -> impl Future<Output = Result<bool, ApiTokenStoreError>> + Send;
 
-    /// Lists the tokens belonging to one owner, newest first.
+    /// Lists at most [`MAX_LISTED_API_TOKENS`] tokens of one owner: those that are active at `now`
+    /// first, then newest first.
     fn list_for_owner(
         &self,
         owner_id: Uuid,
+        now: Timestamp,
     ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send;
 }
 
@@ -492,8 +496,8 @@ impl<S, A, K, C> ApiTokenService<S, A, K, C> {
         }
     }
 
-    /// Names token audit entries by the subject `account` resolves. Set it when owner ids are
-    /// internal user ids rather than the authentication subject, so erasure unlinks them.
+    /// Resolves the authentication subject of an owner with `account`, for the principal of
+    /// [`ApiTokenVerifier`] and for token audit entries. Set it when owner ids are internal user ids.
     #[must_use]
     pub fn with_audit_account<J: ApiTokenAuditAccount>(
         self,
@@ -647,7 +651,8 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
         ))
     }
 
-    /// Lists the tokens belonging to one owner.
+    /// Lists at most [`MAX_LISTED_API_TOKENS`] tokens of one owner, active ones first, then newest
+    /// first.
     ///
     /// # Errors
     ///
@@ -655,7 +660,7 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
     /// [`ApiTokenError::PolicyRejected`] when store policy rejects the listing.
     pub async fn list_for_owner(&self, owner_id: Uuid) -> Result<Vec<ApiToken>, ApiTokenError> {
         self.store
-            .list_for_owner(owner_id)
+            .list_for_owner(owner_id, self.clock.now())
             .await
             .map_err(map_store_error)
     }

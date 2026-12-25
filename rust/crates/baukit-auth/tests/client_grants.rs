@@ -13,7 +13,7 @@ use baukit_auth::{
     client_grant::{
         CLIENT_GRANT_LIFETIME, ClientGrant, ClientGrantChange, ClientGrantError,
         ClientGrantService, ClientGrantStore, ClientGrantStoreError, DefaultPermissionError,
-        MAX_CLIENT_GRANT_LIFETIME, MAX_CLIENT_ID_LENGTH, PostgresClientGrantStore,
+        MAX_CLIENT_GRANT_LIFETIME, MAX_CLIENT_ID_LENGTH, MAX_LISTED_CLIENT_GRANTS, PostgresClientGrantStore,
         erase_owner_client_grants,
     },
 };
@@ -361,6 +361,30 @@ async fn an_expired_grant_stays_refused_until_the_user_reconnects() -> Result<()
     ));
     assert_ne!(later.reconnect(owner_id, first).await?.id, first);
     later.caller(owner_id, &assistant()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_list_is_bounded_and_begins_with_the_active_grants() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let owner_id = owner(&pool).await?;
+    let grants = postgres(&pool, instant());
+    let active = grant_id(&grants.caller(owner_id, &assistant()).await?);
+    sqlx::query(
+        "INSERT INTO client_grants
+             (id, owner_id, issuer, client_id, permissions, created_at, expires_at, revoked_at)
+         SELECT gen_random_uuid(), owner_id, issuer, 'old-' || slot, permissions,
+                created_at + INTERVAL '1 minute', expires_at, expires_at
+         FROM client_grants, generate_series(1, $1) AS slot",
+    )
+    .bind(i64::try_from(MAX_LISTED_CLIENT_GRANTS)?)
+    .execute(&pool)
+    .await?;
+
+    let listed = grants.list_for_owner(owner_id).await?;
+    assert_eq!(listed.len(), MAX_LISTED_CLIENT_GRANTS);
+    assert_eq!(listed[0].id, active);
     Ok(())
 }
 
