@@ -66,6 +66,7 @@ export function useServerProfile(
     account.current = session;
     return () => {
       session.stop();
+      setState({});
     };
   }, [startedAt, subject]);
   const confirm = useCallback(
