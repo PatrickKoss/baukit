@@ -24,6 +24,7 @@ use uuid::Uuid;
 /// ```
 /// use baukit_auth::{ApiTokenService, NewApiToken};
 /// use baukit_test::InMemoryApiTokenStore;
+/// use jiff::{SignedDuration, Timestamp};
 /// use std::sync::Arc;
 /// use uuid::Uuid;
 ///
@@ -31,8 +32,9 @@ use uuid::Uuid;
 /// let store = Arc::new(InMemoryApiTokenStore::new());
 /// let service = ApiTokenService::new(store.clone());
 /// let owner_id = Uuid::now_v7();
+/// let expires_at = Timestamp::now() + SignedDuration::from_hours(1);
 ///
-/// let issued = service.issue(owner_id, NewApiToken::new("CI")).await?;
+/// let issued = service.issue(owner_id, NewApiToken::new("CI", ["builds:read"], expires_at)).await?;
 /// assert_eq!(service.verify(&issued.secret).await?.owner_id, owner_id);
 /// assert!(!store.stored_hashes().contains(&issued.secret.into_bytes()));
 /// # Ok(())
@@ -169,7 +171,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
             display_prefix: record.display_prefix,
             grants: record.grants,
             created_at: record.created_at,
-            expires_at: record.expires_at,
+            expires_at: Some(record.expires_at),
             last_used_at: None,
             revoked_at: None,
         };
@@ -268,7 +270,7 @@ mod tests {
             display_prefix: "bk_".to_owned(),
             grants: std::collections::BTreeSet::new(),
             created_at,
-            expires_at: None,
+            expires_at: created_at + jiff::SignedDuration::from_hours(1),
         }
     }
 
@@ -399,7 +401,14 @@ mod tests {
         store.fail_with(ApiTokenStoreError::PolicyRejected(rejection.clone()));
 
         let error = service
-            .issue(Uuid::now_v7(), NewApiToken::new("Over limit"))
+            .issue(
+                Uuid::now_v7(),
+                NewApiToken::new(
+                    "Over limit",
+                    ["records:read"],
+                    Timestamp::now() + jiff::SignedDuration::from_hours(1),
+                ),
+            )
             .await
             .expect_err("scripted operation must fail");
 

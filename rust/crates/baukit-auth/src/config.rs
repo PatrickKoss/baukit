@@ -20,6 +20,13 @@ pub(crate) enum TokenProfile {
     },
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum SessionRule {
+    Never,
+    FirstPartyClients(BTreeSet<String>),
+    SessionId,
+}
+
 impl TokenProfile {
     /// Whether a token with an `aud` claim fails when no audience is configured, as RFC 7519
     /// section 4.1.3 requires of a recipient that the claim does not name.
@@ -245,6 +252,7 @@ pub struct OidcConfig {
     pub(crate) clock_skew: Duration,
     pub(crate) claim_mapping: PrincipalClaimMapping,
     pub(crate) token_profile: TokenProfile,
+    pub(crate) session_rule: SessionRule,
     pub(crate) egress_policy: Option<AddressPolicy>,
 }
 
@@ -286,6 +294,7 @@ impl OidcConfig {
             clock_skew: Duration::from_secs(60),
             claim_mapping: PrincipalClaimMapping::new(),
             token_profile: TokenProfile::Oidc,
+            session_rule: SessionRule::Never,
             egress_policy: None,
         })
     }
@@ -315,6 +324,7 @@ impl OidcConfig {
             request_timeout: Duration::from_secs(5),
             clock_skew: Duration::from_secs(5),
             claim_mapping: PrincipalClaimMapping::clerk(),
+            session_rule: SessionRule::SessionId,
             token_profile: TokenProfile::Clerk {
                 authorized_parties,
                 allow_missing_azp: false,
@@ -358,12 +368,18 @@ impl OidcConfig {
             request_timeout: Duration::from_secs(5),
             clock_skew: Duration::from_secs(60),
             claim_mapping: PrincipalClaimMapping::client_bound(),
+            session_rule: SessionRule::Never,
             token_profile: TokenProfile::ClientBound {
                 client_ids,
                 allow_unchecked_audience: false,
             },
             egress_policy: None,
         })
+    }
+
+    pub(crate) fn with_session_id_sessions(mut self) -> Self {
+        self.session_rule = SessionRule::SessionId;
+        self
     }
 
     pub(crate) fn allowing_unchecked_audience(mut self) -> Self {
@@ -402,6 +418,7 @@ impl OidcConfig {
             request_timeout: Duration::from_secs(5),
             clock_skew: Duration::ZERO,
             claim_mapping: PrincipalClaimMapping::client_bound(),
+            session_rule: SessionRule::Never,
             token_profile: TokenProfile::ScopeBound { required_scopes },
             egress_policy: None,
         })
@@ -486,6 +503,27 @@ impl OidcConfig {
         T: Into<String>,
     {
         self.allowed_clients = Some(nonempty_values("client ID", clients)?);
+        Ok(self)
+    }
+
+    /// Names the product's own apps, whose access tokens are the user's session.
+    ///
+    /// A token whose `azp` is one of these client IDs keeps the full rights of the user. Every other
+    /// token counts as an agent with only its scopes. Without this call every token is an agent's.
+    /// List the web app, the mobile app and the client of the browser session, and never a client
+    /// that a third party or an AI assistant uses. The list rejects no token:
+    /// [`Self::with_allowed_clients`] does that, and may name agents too.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OidcConfigError::EmptyValue`] when `clients` is empty or contains
+    /// an empty string.
+    pub fn with_first_party_clients<I, T>(mut self, clients: I) -> Result<Self, OidcConfigError>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        self.session_rule = SessionRule::FirstPartyClients(nonempty_values("client ID", clients)?);
         Ok(self)
     }
 

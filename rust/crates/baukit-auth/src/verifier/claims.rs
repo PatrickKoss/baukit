@@ -9,7 +9,7 @@ use super::{
 };
 use crate::OidcConfig;
 use crate::authorized_party::{validate_clerk_authorized_party, validate_client_id};
-use crate::config::{ClaimPath, TokenProfile};
+use crate::config::{ClaimPath, SessionRule, TokenProfile};
 use crate::kernels::{TimeError, claims_time_valid};
 
 /// Clerk machine ids, the subject of machine-to-machine tokens. Source:
@@ -46,6 +46,8 @@ impl JwtClaims {
             TimeError::Expired => VerificationError::Expired,
             TimeError::NotYetValid => VerificationError::NotYetValid,
         })?;
+        let session = matches!(verification, TokenVerification::Access)
+            && is_session(&self.extra, &config.session_rule);
         let mapped_time = self
             .extra
             .remove(config.claim_mapping.authenticated_at.as_ref());
@@ -66,7 +68,29 @@ impl JwtClaims {
             scopes,
             profile_claims,
             api_token: None,
+            session,
         })
+    }
+}
+
+/// `act` names somebody who acts for the user, so the user is not there. Source:
+/// <https://www.rfc-editor.org/rfc/rfc8693#section-4.1>.
+fn is_session(claims: &BTreeMap<String, Value>, rule: &SessionRule) -> bool {
+    if claims.contains_key("act") {
+        return false;
+    }
+    let claim = |name| {
+        claims
+            .get(name)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    match rule {
+        SessionRule::Never => false,
+        SessionRule::FirstPartyClients(clients) => {
+            claim("azp").is_some_and(|client| clients.contains(client))
+        }
+        SessionRule::SessionId => claim("sid").is_some(),
     }
 }
 

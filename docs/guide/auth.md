@@ -451,6 +451,18 @@ Command-line tools and local agents use the device flow in `@baukit/auth-node`.
 caches tokens per namespace and can take a token from the environment instead. See the
 [auth-node README](../../typescript/packages/auth-node/README.md#device-flow-client).
 
+## Say who may use each route
+
+A session has the full rights of its user. An API token, a connected AI assistant and every other
+caller has only its permissions. `baukit_auth::access` holds the table that names each route once as
+public, for sessions only, or with the permissions it needs. A documented operation without a rule
+stops the start, and any other route without a rule answers 403.
+
+With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clients`. Without the list
+every token counts as an agent's. Clerk and WorkOS session tokens carry a `sid` claim and need no
+list. The [permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
+the table, the layer order and the rules for each provider.
+
 ## Accept personal access tokens
 
 A cron job or a script cannot run an interactive login. `ApiTokenService` issues personal access
@@ -464,11 +476,15 @@ From the README doctest:
 let tokens = ApiTokenService::with_format(store, ApiTokenFormat::new("acme_")?);
 
 // Return the secret in the creation response; it cannot be recovered later.
-let issued = tokens.issue(owner_id, NewApiToken::new("CI deploy")).await?;
+let expires_at = Timestamp::now() + SignedDuration::from_hours(90 * 24);
+let request = NewApiToken::new("CI deploy", ["builds:write"], expires_at);
+let issued = tokens.issue(owner_id, request).await?;
 assert!(issued.secret.starts_with("acme_"));
 
 let _auth = AuthState::new(ApiTokenVerifier::new(tokens, oidc));
 ```
+
+Every token needs at least one permission such as `builds:write` and an expiry at most 365 days away.
 
 No template generates token routes. Add the table from
 `rust/crates/baukit-auth/migrations/0001_baukit_auth_api_tokens.sql`, use `PostgresApiTokenStore`

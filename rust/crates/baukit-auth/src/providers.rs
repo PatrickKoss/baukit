@@ -355,7 +355,7 @@ impl WorkOsVerifier {
         client_id: impl Into<String>,
         jwks_uri: impl AsRef<str>,
     ) -> Result<Self, ProviderVerifierError> {
-        let config = OidcConfig::client_bound(issuer, [client_id])?;
+        let config = OidcConfig::client_bound(issuer, [client_id])?.with_session_id_sessions();
         Ok(Self {
             inner: OidcVerifier::from_jwks_uri(config, jwks_uri)?,
         })

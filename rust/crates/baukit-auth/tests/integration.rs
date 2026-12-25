@@ -6,6 +6,7 @@ mod merged;
 mod adapter_vs_fake;
 mod api_token_activity;
 mod browser_session;
+mod callers;
 mod capture_erasure;
 mod client_auth;
 mod keycloak_client_auth;

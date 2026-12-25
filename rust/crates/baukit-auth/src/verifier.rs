@@ -45,6 +45,7 @@ pub struct Principal {
     scopes: BTreeSet<String>,
     profile_claims: BTreeMap<String, ProfileClaim>,
     api_token: Option<ApiToken>,
+    session: bool,
 }
 
 /// One verified profile claim selected with
@@ -79,6 +80,8 @@ impl ProfileClaim {
 
 impl Principal {
     /// Creates an internal principal without organization, tenant, or OAuth client context.
+    ///
+    /// It counts as an agent without scopes until [`Self::with_session`] or [`Self::with_scopes`].
     #[must_use]
     pub fn new(subject: impl Into<String>) -> Self {
         Self {
@@ -91,6 +94,7 @@ impl Principal {
             scopes: BTreeSet::new(),
             profile_claims: BTreeMap::new(),
             api_token: None,
+            session: false,
         }
     }
 
@@ -118,6 +122,33 @@ impl Principal {
     pub fn with_organization(mut self, organization: impl Into<String>) -> Self {
         self.organization = Some(organization.into());
         self
+    }
+
+    /// Marks the user's own session, which keeps the full rights of the user.
+    ///
+    /// Only an adapter that knows the credential came from one of the product's own apps calls this.
+    /// It has no effect on an API token.
+    #[must_use]
+    pub fn with_session(mut self) -> Self {
+        self.session = true;
+        self
+    }
+
+    /// Replaces the scopes of a principal created by a trusted adapter.
+    #[must_use]
+    pub fn with_scopes<I, T>(mut self, scopes: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        self.scopes = scopes.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Returns whether the user's own session sent the request. An API token never is one.
+    #[must_use]
+    pub const fn is_session(&self) -> bool {
+        self.session && self.api_token.is_none()
     }
 
     /// Adds the login time supplied by a trusted adapter.
