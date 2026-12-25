@@ -220,6 +220,9 @@ auth-native adapters do that with `clearSession({ reason: 'profile_erased', eras
 refused profile and account, so the device erases only that partition, also after an app restart. See
 [local data ownership](../platform/local-data-ownership-contract.md).
 
+A phone app that shares or picks files also has copies in its cache folder. Delete them with
+[`createExpoSharedFiles`](../../typescript/packages/data-contracts/README.md#copies-of-shared-and-picked-files).
+
 ## Mount the data subject API
 
 `baukit-data-subject` serves these routes:
