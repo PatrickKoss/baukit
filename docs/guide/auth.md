@@ -473,6 +473,16 @@ the table, the layer order and the rules for each provider.
 gets the read permissions that the product names as defaults, for 90 days. The user can change,
 revoke and reconnect it, and the service reads the row on every request.
 
+Three places use the grant:
+
+1. `check_client_grant` in front of `enforce_access` for REST.
+2. `baukit_mcp::ClientGrantPolicy` around the authentication policy of `/mcp`.
+3. `Caller::recheck` as the last step of each write transaction. Without it, a request that waited can
+   still write after the revoke. It also covers a revoked API token.
+
+A client without the needed grant gets `grant_required` with the address of the settings page, and does
+not sign in again.
+
 No template generates the table or the routes. Copy
 `rust/crates/baukit-auth/migrations/0007_baukit_auth_client_grants.sql`, add the foreign key to the
 owner table, and allow the routes that list and change grants for sessions only. Every such route
