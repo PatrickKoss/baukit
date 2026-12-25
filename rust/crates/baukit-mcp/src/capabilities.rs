@@ -1,34 +1,40 @@
 use std::{collections::BTreeSet, future::Future, sync::Arc};
 
+use baukit_auth::access::{Action, Permission};
 use rmcp::ErrorData;
 use serde_json::{Value, json};
 
-use crate::{CancellationToken, McpConfigError, Principal, ScopedTool, ToolService};
+use crate::{
+    CancellationToken, McpConfigError, Principal, ScopedTool, ToolService, server::scopes,
+};
 
 pub use rmcp::model::{
     GetPromptResult as PromptResult, Prompt, PromptArgument, PromptMessage, Resource,
     ResourceContents, ResourceTemplate, Role,
 };
 
-/// A resource and the grants required to list or read it.
+/// A resource and the permissions required to list or read it.
 #[derive(Clone, Debug)]
 pub struct ScopedResource {
     pub resource: Resource,
-    pub required_scopes: Vec<String>,
+    /// The caller needs all of them. Each one is also the OAuth scope of the same name.
+    pub permissions: &'static [Permission],
 }
 
-/// A URI template and the grants required to list or read its resources.
+/// A URI template and the permissions required to list or read its resources.
 #[derive(Clone, Debug)]
 pub struct ScopedResourceTemplate {
     pub template: ResourceTemplate,
-    pub required_scopes: Vec<String>,
+    /// The caller needs all of them. Each one is also the OAuth scope of the same name.
+    pub permissions: &'static [Permission],
 }
 
-/// A prompt and the grants required to list or get it.
+/// A prompt and the permissions required to list or get it.
 #[derive(Clone, Debug)]
 pub struct ScopedPrompt {
     pub prompt: Prompt,
-    pub required_scopes: Vec<String>,
+    /// The caller needs all of them. Each one is also the OAuth scope of the same name.
+    pub permissions: &'static [Permission],
 }
 
 /// Resource definitions are fixed at registration. Product reads enforce ownership.
@@ -157,7 +163,6 @@ pub struct McpServices<T, R = NoResources, P = NoPrompts> {
     pub(crate) server_info: crate::Implementation,
     pub(crate) instructions: Option<String>,
     pub(crate) success_text_prefix: Option<String>,
-    pub(crate) initial_scopes: Option<BTreeSet<String>>,
     pub(crate) tool_labels: Option<crate::ToolLabels>,
     pub(crate) resources: Option<R>,
     pub(crate) prompts: Option<P>,
@@ -170,7 +175,6 @@ impl<T> McpServices<T> {
             server_info: crate::Implementation::new("baukit-mcp", env!("CARGO_PKG_VERSION")),
             instructions: None,
             success_text_prefix: None,
-            initial_scopes: None,
             tool_labels: None,
             resources: None,
             prompts: None,
@@ -222,24 +226,6 @@ impl<T, R, P> McpServices<T, R, P> {
         self
     }
 
-    /// Replaces the scopes that the 401 challenge and `scopes_supported` name, which clients
-    /// request at first contact.
-    ///
-    /// By default these are the scopes of read-only tools, resources and prompts, or every scope
-    /// when the server offers only tools that write. A 403 for one tool, resource or prompt names
-    /// its own scopes, listed here or not. [`router`](crate::router) refuses a scope that no
-    /// registered tool, resource or prompt requires. An empty list names no scope.
-    /// [`McpConfig::required_scopes`](crate::McpConfig::required_scopes) are always named too,
-    /// because a token without them is rejected.
-    #[must_use]
-    pub fn with_initial_scopes(
-        mut self,
-        scopes: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
-        self.initial_scopes = Some(scopes.into_iter().map(Into::into).collect());
-        self
-    }
-
     #[must_use]
     pub fn with_resources<N: ResourceService>(self, resources: N) -> McpServices<T, N, P> {
         McpServices {
@@ -247,7 +233,6 @@ impl<T, R, P> McpServices<T, R, P> {
             server_info: self.server_info,
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
-            initial_scopes: self.initial_scopes,
             tool_labels: self.tool_labels,
             resources: Some(resources),
             prompts: self.prompts,
@@ -261,7 +246,6 @@ impl<T, R, P> McpServices<T, R, P> {
             server_info: self.server_info,
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
-            initial_scopes: self.initial_scopes,
             tool_labels: self.tool_labels,
             resources: self.resources,
             prompts: Some(prompts),
@@ -275,7 +259,6 @@ impl<T, R, P> McpServices<T, R, P> {
             server_info: self.server_info,
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
-            initial_scopes: self.initial_scopes,
             tool_labels: self.tool_labels,
             resources: self.resources,
             prompts: self.prompts,
@@ -283,14 +266,18 @@ impl<T, R, P> McpServices<T, R, P> {
     }
 }
 
-pub(crate) fn validate_scopes(scopes: &[String]) -> Result<(), McpConfigError> {
-    if scopes.is_empty()
-        || scopes
-            .iter()
-            .any(|scope| !crate::server::valid_scope(scope))
+pub(crate) fn validate_permissions(permissions: &[Permission]) -> Result<(), McpConfigError> {
+    if permissions.is_empty() || permissions.iter().any(|p| p.action().is_none()) {
+        return Err(McpConfigError::Invalid(
+            "each tool, resource and prompt requires permissions of the form <resource>:<read|write|delete|send|spend|fetch>",
+        ));
+    }
+    if permissions
+        .iter()
+        .any(|p| p.is_on_by_default() && p.action() != Some(Action::Read))
     {
         return Err(McpConfigError::Invalid(
-            "each definition requires nonempty OAuth scopes",
+            "only a read permission may be on by default",
         ));
     }
     Ok(())
@@ -318,7 +305,7 @@ pub(crate) fn validate_resources(
     unique(templates.iter().map(|r| r.template.uri_template.as_str()))?;
     unique(templates.iter().map(|r| r.template.name.as_str()))?;
     for resource in resources {
-        validate_scopes(&resource.required_scopes)?;
+        validate_permissions(resource.permissions)?;
         if url::Url::parse(&resource.resource.uri).is_err()
             || resource.resource.uri.contains(['{', '}'])
         {
@@ -328,7 +315,7 @@ pub(crate) fn validate_resources(
         }
     }
     for template in templates {
-        validate_scopes(&template.required_scopes)?;
+        validate_permissions(template.permissions)?;
         validate_template(&template.template.uri_template)?;
     }
     Ok(())
@@ -383,7 +370,7 @@ fn is_dot_segment(part: &str) -> bool {
 pub(crate) fn validate_prompts(prompts: &[ScopedPrompt]) -> Result<(), McpConfigError> {
     unique(prompts.iter().map(|p| p.prompt.name.as_str()))?;
     for prompt in prompts {
-        validate_scopes(&prompt.required_scopes)?;
+        validate_permissions(prompt.permissions)?;
         unique(
             prompt
                 .prompt
@@ -401,7 +388,7 @@ pub(crate) fn validate_prompts(prompts: &[ScopedPrompt]) -> Result<(), McpConfig
 /// # Errors
 ///
 /// [`McpConfigError::Invalid`] for a duplicate URI, template or name, a non-absolute or
-/// templated resource URI, a malformed template, or invalid required scopes.
+/// templated resource URI, a malformed template, or invalid permissions.
 pub fn resource_schema(
     resources: &[ScopedResource],
     templates: &[ScopedResourceTemplate],
@@ -410,8 +397,8 @@ pub fn resource_schema(
     Ok(json!({
         "resources": resources.iter().map(|r| &r.resource).collect::<Vec<_>>(),
         "templates": templates.iter().map(|r| &r.template).collect::<Vec<_>>(),
-        "scopes": resources.iter().map(|r| (&r.resource.uri, &r.required_scopes)).collect::<std::collections::BTreeMap<_, _>>(),
-        "templateScopes": templates.iter().map(|r| (&r.template.uri_template, &r.required_scopes)).collect::<std::collections::BTreeMap<_, _>>()
+        "scopes": resources.iter().map(|r| (&r.resource.uri, scopes(r.permissions))).collect::<std::collections::BTreeMap<_, _>>(),
+        "templateScopes": templates.iter().map(|r| (&r.template.uri_template, scopes(r.permissions))).collect::<std::collections::BTreeMap<_, _>>()
     }))
 }
 
@@ -419,13 +406,13 @@ pub fn resource_schema(
 ///
 /// # Errors
 ///
-/// [`McpConfigError::Invalid`] for a duplicate prompt name, invalid required scopes, or
+/// [`McpConfigError::Invalid`] for a duplicate prompt name, invalid permissions, or
 /// duplicate argument names within a prompt.
 pub fn prompt_schema(prompts: &[ScopedPrompt]) -> Result<Value, McpConfigError> {
     validate_prompts(prompts)?;
     Ok(json!({
         "prompts": prompts.iter().map(|p| &p.prompt).collect::<Vec<_>>(),
-        "scopes": prompts.iter().map(|p| (&p.prompt.name, &p.required_scopes)).collect::<std::collections::BTreeMap<_, _>>()
+        "scopes": prompts.iter().map(|p| (&p.prompt.name, scopes(p.permissions))).collect::<std::collections::BTreeMap<_, _>>()
     }))
 }
 
@@ -482,17 +469,21 @@ pub fn service_schema<T: ToolService, R: ResourceService, P: PromptService>(
 mod tests {
     use super::*;
 
+    const CONTENT_READ: Permission = Permission::new("content:read");
+    const ITEMS_READ: Permission = Permission::new("items:read");
+    const LEARNING_READ: Permission = Permission::new("learning:read");
+
     fn resource() -> ScopedResource {
         ScopedResource {
             resource: Resource::new("product://guide", "guide").with_mime_type("application/json"),
-            required_scopes: vec!["content:read".into()],
+            permissions: &[CONTENT_READ],
         }
     }
     fn template() -> ScopedResourceTemplate {
         ScopedResourceTemplate {
             template: ResourceTemplate::new("product://items/{id}", "item")
                 .with_title("Owned item"),
-            required_scopes: vec!["items:read".into()],
+            permissions: &[ITEMS_READ],
         }
     }
     fn prompt() -> ScopedPrompt {
@@ -502,7 +493,7 @@ mod tests {
                 Some("Practice"),
                 Some(vec![PromptArgument::new("language").with_required(true)]),
             ),
-            required_scopes: vec!["learning:read".into()],
+            permissions: &[LEARNING_READ],
         }
     }
 
@@ -541,22 +532,23 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_definitions_and_invalid_scopes_are_rejected() {
+    fn ambiguous_definitions_and_wrong_permissions_are_rejected() {
+        const REFUSED: [&[Permission]; 4] = [
+            &[],
+            &[Permission::new("items")],
+            &[Permission::new("items:nuke")],
+            &[Permission::new("items:fetch").on_by_default()],
+        ];
         assert!(resource_schema(&[resource(), resource()], &[]).is_err());
         assert!(resource_schema(&[], &[template(), template()]).is_err());
         assert!(prompt_schema(&[prompt(), prompt()]).is_err());
-        for scopes in [
-            vec![],
-            vec!["".into()],
-            vec!["read write".into()],
-            vec!["quote\"".into()],
-        ] {
+        for permissions in REFUSED {
             let mut resource = resource();
-            resource.required_scopes = scopes.clone();
+            resource.permissions = permissions;
             let mut template = template();
-            template.required_scopes = scopes.clone();
+            template.permissions = permissions;
             let mut prompt = prompt();
-            prompt.required_scopes = scopes;
+            prompt.permissions = permissions;
             assert!(resource_schema(&[resource], &[]).is_err());
             assert!(resource_schema(&[], &[template]).is_err());
             assert!(prompt_schema(&[prompt]).is_err());

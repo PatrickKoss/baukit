@@ -39,32 +39,55 @@ impl Action {
 /// The resource holds `a-z`, `0-9`, `.`, `_` and `-`. The action is one of [`Action`]. The same text
 /// is the OAuth scope and the stored permission of an API token.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Permission(&'static str);
+pub struct Permission {
+    name: &'static str,
+    on_by_default: bool,
+}
 
 impl Permission {
     /// Names a permission. [`AccessTable::new`](super::AccessTable::new) refuses one that is not
     /// `<resource>:<action>`.
     #[must_use]
     pub const fn new(permission: &'static str) -> Self {
-        Self(permission)
+        Self {
+            name: permission,
+            on_by_default: false,
+        }
+    }
+
+    /// Marks a permission that a new agent asks for at its first contact.
+    ///
+    /// Mark only reads that are harmless for every user, so not health, finance or a journal. Only a
+    /// [`Action::Read`] may carry the mark. [`AccessTable::new`](super::AccessTable::new) and the
+    /// MCP router refuse any other action.
+    #[must_use]
+    pub const fn on_by_default(mut self) -> Self {
+        self.on_by_default = true;
+        self
+    }
+
+    /// Returns whether the permission carries the mark of [`on_by_default`](Self::on_by_default).
+    #[must_use]
+    pub const fn is_on_by_default(self) -> bool {
+        self.on_by_default
     }
 
     /// Returns the text of the permission.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
-        self.0
+        self.name
     }
 
     /// Returns the action, or `None` when the text is not `<resource>:<action>`.
     #[must_use]
     pub fn action(self) -> Option<Action> {
-        action_of(self.0)
+        action_of(self.name)
     }
 }
 
 impl fmt::Display for Permission {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.0)
+        formatter.write_str(self.name)
     }
 }
 

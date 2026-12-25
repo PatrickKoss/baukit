@@ -13,7 +13,7 @@ import { useTheme } from '../../src/theme';
 
 export default function TabLayout(): ReactElement {
   const { theme } = useTheme();
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation(['settings', 'navigation']);
   const { profile, signInStopped, signOutFailed, signingOut } = useProfileMenu();
   const showsNotice = signingOut || signOutFailed || signInStopped;
   const failure = signOutFailed ? 'signOutFailed' : 'signInStopped';
@@ -50,8 +50,8 @@ export default function TabLayout(): ReactElement {
             tabBarPosition: getNavigationLayout(width) === 'rail' ? 'left' : 'bottom',
           }}
         >
-          <Tabs.Screen name="index" options={{ title: 'Today' }} />
-          <Tabs.Screen name="workspace" options={{ title: 'Workspace' }} />
+          <Tabs.Screen name="index" options={{ title: t('navigation:today') }} />
+          <Tabs.Screen name="workspace" options={{ title: t('navigation:workspace') }} />
           <Tabs.Screen name="profile" options={{ title: t('menu.profile') }} />
           <Tabs.Screen name="settings" options={{ title: t('menu.settings') }} />
         </Tabs>

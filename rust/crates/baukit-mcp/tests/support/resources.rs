@@ -1,9 +1,12 @@
 use baukit_mcp::{
-    CapabilityError, Principal, Resource, ResourceContents, ResourceService, ResourceTemplate,
-    ScopedResource, ScopedResourceTemplate,
+    CapabilityError, Permission, Principal, Resource, ResourceContents, ResourceService,
+    ResourceTemplate, ScopedResource, ScopedResourceTemplate,
 };
 use serde_json::json;
 use std::sync::Mutex;
+
+const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
+const PRIVATE_READ: Permission = Permission::new("private:read");
 
 #[derive(Default)]
 pub struct Catalog(pub Mutex<Vec<(String, String)>>);
@@ -16,11 +19,11 @@ impl ResourceService for Catalog {
                     .with_title("Guide")
                     .with_description("Account guide")
                     .with_mime_type("application/json"),
-                required_scopes: vec!["items:read".into()],
+                permissions: &[ITEMS_READ],
             },
             ScopedResource {
                 resource: Resource::new("product://private", "private"),
-                required_scopes: vec!["items:read".into(), "private:read".into()],
+                permissions: &[ITEMS_READ, PRIVATE_READ],
             },
         ]
     }
@@ -31,11 +34,11 @@ impl ResourceService for Catalog {
                     .with_title("Item")
                     .with_description("Owned item")
                     .with_mime_type("application/json"),
-                required_scopes: vec!["items:read".into()],
+                permissions: &[ITEMS_READ],
             },
             ScopedResourceTemplate {
                 template: ResourceTemplate::new("product://private/{id}", "private-item"),
-                required_scopes: vec!["private:read".into()],
+                permissions: &[PRIVATE_READ],
             },
         ]
     }

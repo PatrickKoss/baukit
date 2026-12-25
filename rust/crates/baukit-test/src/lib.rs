@@ -40,9 +40,11 @@
     reason = "test-support library: its assertion helpers and conformance scenarios fail the calling test by panicking, and print their reports through libtest's captured stdout"
 )]
 
+mod access_table;
 mod api_token;
 mod auth;
 mod auth_negative;
+mod client_grant;
 mod clock_skew;
 mod connector;
 mod container_labels;
@@ -110,6 +112,9 @@ mod trace_continuity;
 mod tracing;
 mod webhook;
 
+pub use access_table::{
+    AccessTableReport, AccessTableViolations, assert_access_table, check_access_table,
+};
 pub use api_token::InMemoryApiTokenStore;
 pub use auth::{
     AuthConformanceError, assert_auth_router_conformance, check_auth_router_conformance,
@@ -127,6 +132,7 @@ pub use baukit_openapi::{
 /// Captures spans and JSON log lines on the current thread for the observability helpers.
 #[cfg(feature = "observability")]
 pub use baukit_telemetry::testing::TraceCapture;
+pub use client_grant::InMemoryClientGrantStore;
 pub use clock_skew::{CLOCK_SKEW, ClockSkewError, SkewedClock, check_clock_skew};
 pub use connector::{
     FAKE_SIGNATURE_HEADER, FakeConnector, FakeConnectorResponse, FakeConnectorScenario,

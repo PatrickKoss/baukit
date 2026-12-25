@@ -198,7 +198,7 @@ it('says that the form could not open, and offers it again', async () => {
   await openApp();
 
   expect(screen.queryByText('Opening registration…')).toBeNull();
-  expect(alertText()).toEqual(['OIDC provider discovery failed.']);
+  expect(alertText()).toEqual([expect.stringMatching(/sign-in service did not answer/u)]);
   expect(hasButton('Create account')).toBe(true);
 });
 

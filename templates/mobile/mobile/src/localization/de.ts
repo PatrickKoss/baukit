@@ -19,6 +19,7 @@ export const germanCatalog = {
   home: {
     emptyItems: 'Noch keine Einträge.',
     itemsTitle: 'Einträge',
+    subtitle: 'Einträge aus der gemeinsamen Backend-API',
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
@@ -26,5 +27,6 @@ export const germanCatalog = {
     crashedDetail:
       'Die App hatte einen unerwarteten Fehler. Versuche es erneut, um diese Ansicht neu zu laden.',
     retry: 'Erneut versuchen',
+    itemsFailed: 'Die Einträge konnten nicht geladen werden.',
   },
 } as const;

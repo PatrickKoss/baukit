@@ -14,8 +14,8 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use baukit_mcp::{
-    Implementation, JwtOnlyPolicy, McpConfig, McpServices, PolicyDenial, Principal, ScopedTool,
-    ToolAnnotations, ToolError, ToolService, router,
+    Implementation, JwtOnlyPolicy, McpConfig, McpServices, Permission, PolicyDenial, Principal,
+    ScopedTool, ToolAnnotations, ToolError, ToolService, router,
 };
 use baukit_ratelimit::{
     InMemoryRateLimitStore, Quota, RateLimitDecision, RateLimitStore, RateLimitStoreError,
@@ -24,6 +24,11 @@ use baukit_test::{InMemoryApiTokenStore, MockOidcServer};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+const IDENTITY_READ: Permission = Permission::new("identity:read").on_by_default();
+const ACCOUNT_READ: Permission = Permission::new("account:read").on_by_default();
+const ACCOUNT_WRITE: Permission = Permission::new("account:write");
+const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
+const ITEMS_WRITE: Permission = Permission::new("items:write");
 const API_TOKEN_OWNER: &str = "00000000-0000-4000-8000-000000000001";
 
 struct IdentityTool;
@@ -34,8 +39,7 @@ impl ToolService for IdentityTool {
             description: "Read the verified identity".into(),
             input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
             output_schema: None,
-            required_scopes: vec!["identity:read".into(), "account:read".into()],
-            read_only: true,
+            permissions: &[IDENTITY_READ, ACCOUNT_READ],
             annotations: Default::default(),
         }]
     }
@@ -169,7 +173,7 @@ impl ToolService for ApiTokenTools {
         let mut tools = IdentityTool.tools();
         let mut write = tools[0].clone();
         write.name = "write".into();
-        write.required_scopes = vec!["account:write".into()];
+        write.permissions = &[ACCOUNT_WRITE];
         tools.push(write);
         tools
     }
@@ -802,8 +806,7 @@ impl ToolService for ConflictTool {
             description: "Save a revision".into(),
             input_schema: json!({"type":"object"}),
             output_schema: Some(conflict_schema()),
-            required_scopes: vec!["items:write".into()],
-            read_only: false,
+            permissions: &[ITEMS_WRITE],
             annotations: Default::default(),
         }]
     }

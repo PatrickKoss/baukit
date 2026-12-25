@@ -36,18 +36,33 @@ crates and packages your product uses.
 6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
    client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
    counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list.
-7. Mobile apps with sign-in: keep notices out of the status bar and translate sign-in failures.
+7. Web and mobile apps: show every page in the chosen language. Mobile apps with sign-in also keep notices out of the
+   status bar.
    - Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx`, `notice-inset.test.tsx` and `auth-feedback.ts` from the
      render, and merge `mobile/src/auth.ts`.
    - In `mobile/app/_layout.tsx` wrap `<Stack>` in `<BelowNotice shown={profileError !== undefined}>`. In
      `mobile/app/(tabs)/_layout.tsx` add `showsNotice`, wrap `<Tabs>` in `<BelowNotice shown={showsNotice}>` and set
      `paddingTop` of the scene to `showsNotice ? 0 : insets.top`.
    - Add `signInFailed`, `signInUnreachable` and `sessionNotRenewed` to both languages in
-     `mobile/src/settings/copy.ts`. Replace each `{auth.error}` with `{t(auth.error)}` from the namespace `settings`.
-     The compiler does not report a place you miss, and the page then shows the key. Find them with
-     `grep -rn "auth\.error" mobile/app mobile/src`.
+     `mobile/src/settings/copy.ts`. Replace each `{auth.error}` with
+     `{auth.error === undefined ? null : t(auth.error.text)}` and each `{auth.announcement}` the same way with
+     `t(auth.announcement.text)`, from the namespace `settings`. Showing the object itself does not compile.
    - Tests that render one of the two layouts need insets. Take the mocks from `authenticated-layout.test.tsx`,
      `account-erasure.test.tsx` and `tab-layout.test.tsx`.
+   - Mobile: copy the new keys in `mobile/src/settings/copy.ts` and `mobile/src/localization/{en,de}.ts`. Copy
+     `app/(tabs)/_layout.tsx`, `index.tsx` and `workspace/privacy.tsx`, and with sign-in also `sign-in-choice.tsx`,
+     `app/(auth)/sign-in.tsx` and `profile.tsx`, or replace the English texts in your own versions. A tab layout reads
+     its titles with `t('navigation:today')`.
+   - Web: copy `web/src/localization/catalog.ts`, the new keys in `localization/{en,de}.ts` and `settings/copy.ts`, and
+     `route-state-view.tsx`, `app-panels.tsx` and `App.tsx`. With sign-in also copy `fill-text.ts`,
+     `session-failure.ts`, `auth-session.ts`, `identity-panel.tsx`, `sign-in-choice.tsx`, `consent.ts` and
+     `consent-notice.tsx`.
+   - Web with sign-in: `AuthSession.authError` is an object. Show `settingsCopy[language][authError.text]`.
+     `SignInError` takes `error` instead of `message`. `consentNoticeText` is gone, use
+     `settingsCopy[language].analytics.notice`.
+   - Copy `page-languages.test.tsx`, for mobile `privacy-page.test.tsx` and `src/test/untranslated.ts`, and for web
+     `src/test-untranslated.ts`. Put your product's names into the list `NAMES`. The tests fail for a text that is the
+     same in German and English.
 8. Apps that sync rows: keep a row that the app cannot store, so that it no longer stops the sync. The section on
    pulling rows in [data-and-sync.md](../guide/data-and-sync.md) has the code.
    - Replace your loop over the pulled rows with `applyPulledRows`. Call it also for an empty last page and for rows in
@@ -66,6 +81,22 @@ crates and packages your product uses.
    CPUs per worker.
 10. Products whose gate sends steps to other hosts: follow "Temporary files on disk" in
     [gate-remote-steps.md](gate-remote-steps.md).
+11. Products with an MCP endpoint: tools, resources and prompts need `permissions` instead of scopes. [Permissions of a
+    tool](../guide/mcp.md#permissions-of-a-tool) has the table of actions and hints.
+    - Declare each permission once as a constant, for example `Permission::new("notes:write")`. Rename every scope that
+      is not `<resource>:<action>` with the action `read`, `write`, `delete`, `send`, `spend` or `fetch`, in the
+      identity provider too.
+    - Replace `required_scopes: vec![..]` with `permissions: &[..]` and remove `read_only`. Use the constants, because
+      `&[Permission::new(..)]` inside a function does not compile.
+    - Add `.on_by_default()` to reads that are harmless for every user, not to health, finance or journal data. Mark at
+      least one. Otherwise an assistant may sign in without scopes and see no tools.
+    - Remove `with_initial_scopes`, which the upgrade to 0.51.4 offered. An assistant asks for write
+      permissions later.
+    - Set `destructive(true)` in `annotations` on each `write` or `spend` tool that overwrites or ends something for
+      good. Before, every tool that writes had this hint, and assistants use it to ask the person first.
+    - Export `backend/mcp-tools.json` again and review the changed hints.
+12. Products with an `AccessTable`: add a test with `baukit_test::assert_access_table(&router, &table, &document)`. Pass
+    the router without its rate limiter, and use a test database.
 
 ## Upgrading 0.51.4 to 0.52.0
 

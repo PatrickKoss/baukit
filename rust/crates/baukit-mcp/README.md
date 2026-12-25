@@ -16,7 +16,7 @@ server in RFC 9728 metadata. HTTP is allowed only for loopback development.
 Host and Origin lists use exact values.
 
 Implement `ToolService` in a product adapter. Each `ScopedTool` declares its
-schema and required scopes. The transport checks scopes before execution,
+schema and the permissions a caller needs. The transport checks them before execution,
 returns HTTP 403 with an OAuth challenge, and passes the effective `Principal`
 to the service. `tools/list` lists only permitted tools. The stateless
 transport verifies each request and does not retain an authenticated session.
@@ -86,18 +86,42 @@ The prefix applies only to successful text content. Include a separator in the
 prefix if needed. Structured content and tool errors keep their original values.
 Without these builders, the server still reports `baukit-mcp` and the crate version.
 
-Set `ScopedTool::annotations` to `ToolAnnotations::default()` to keep the existing
-read/write defaults. `readOnlyHint` defaults to `read_only`, `destructiveHint` defaults
-to the inverse of the resolved `readOnlyHint`, and `openWorldHint` defaults to false. `idempotentHint` and `title`
-remain absent unless declared. Each supplied hint overrides its default:
+`ScopedTool::permissions` lists what the caller needs, and each permission is also the OAuth scope of
+the same name. Their actions decide the hints. `readOnlyHint` is true when every action is `read`,
+`destructiveHint` when one is `delete`, and `openWorldHint` when one is `send` or `fetch`. A tool that
+fetches an address is not read-only, because the address can carry private text out of the product.
+
+```rust
+use baukit_mcp::{Permission, ScopedTool};
+use serde_json::json;
+
+const NOTES_READ: Permission = Permission::new("notes:read").on_by_default();
+const NOTES_WRITE: Permission = Permission::new("notes:write");
+
+let tool = ScopedTool {
+    name: "duplicate_note".into(),
+    description: "Copy a note".into(),
+    input_schema: json!({"type": "object"}),
+    output_schema: None,
+    permissions: &[NOTES_READ, NOTES_WRITE],
+    annotations: Default::default(),
+};
+```
+
+A client asks for the permissions marked with `on_by_default` at its first contact. Mark only reads
+that are harmless for every user. The router refuses the mark on any other action. Without a mark
+the server names no scope, and the client chooses what to request.
+
+Set `ScopedTool::annotations` to replace a hint, or to add `idempotentHint` and `title`, which are
+absent otherwise. Set `destructive(true)` on a write that overwrites something the user cannot get
+back. The router refuses `read_only(true)` on a tool that does more than read.
 
 ```rust
 use baukit_mcp::ToolAnnotations;
 
-let annotations = ToolAnnotations::with_title("Duplicate item")
-    .destructive(false)
-    .idempotent(true)
-    .open_world(true);
+let annotations = ToolAnnotations::with_title("Replace note")
+    .destructive(true)
+    .idempotent(true);
 ```
 
 Review annotation changes in `service_schema` exports alongside schemas and scopes.

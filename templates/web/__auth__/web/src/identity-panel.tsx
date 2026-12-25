@@ -5,20 +5,29 @@ import { AppLink } from './app-link';
 import { LoadFailure } from './app-panels';
 import type { AuthSession } from './auth-session';
 import { deleteProfileCopy } from './delete-profile-copy';
+import { fillText } from './fill-text';
+import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
+import type { AuthError } from './session-failure';
 import { settingsCopy } from './settings/copy';
 import { SignInChoice } from './sign-in-choice';
 
 function SignedInIdentity({ session }: { readonly session: AuthSession }): ReactElement {
   const { user, localData, signInSession } = session;
+  const copy = useCatalog().account;
   return (
     <>
       <p className="muted">
-        Signed in as {user?.subject ?? 'confirming…'}; internal user ID {user?.id ?? 'confirming…'}.
-        Local data: {localData.state.status}.
+        {fillText(copy.signedInAs, {
+          subject: user?.subject ?? copy.confirming,
+          id: user?.id ?? copy.confirming,
+        })}{' '}
+        {copy.localData[localData.state.status]}
       </p>
       {signInSession?.organization === undefined ? null : (
-        <p className="muted">Organization {signInSession.organization.id}</p>
+        <p className="muted">
+          {fillText(copy.organization, { id: signInSession.organization.id })}
+        </p>
       )}
       <AppLink className="action secondary" href={DELETE_PROFILE_HREF}>
         {deleteProfileCopy(useLanguage()).title}
@@ -28,14 +37,15 @@ function SignedInIdentity({ session }: { readonly session: AuthSession }): React
 }
 
 export function SignInError({
-  message,
+  error,
 }: {
-  readonly message: string | undefined;
+  readonly error: AuthError | undefined;
 }): ReactElement | null {
-  if (message === undefined) return null;
+  const copy = settingsCopy[useLanguage()];
+  if (error === undefined) return null;
   return (
     <p className="error" role="alert">
-      {message}
+      {copy[error.text]}
     </p>
   );
 }
@@ -45,24 +55,22 @@ export function SessionUnavailable({
 }: {
   readonly session: AuthSession;
 }): ReactElement | null {
+  const { unreachable } = useCatalog().account;
   if (!session.sessionUnavailable) return null;
-  return (
-    <LoadFailure onRetry={session.retrySession}>
-      Could not reach sign-in. You are still signed in.
-    </LoadFailure>
-  );
+  return <LoadFailure onRetry={session.retrySession}>{unreachable}</LoadFailure>;
 }
 
 function LocalDataBlocked({
   localData: { state, retry },
 }: Pick<AuthSession, 'localData'>): ReactElement | null {
+  const copy = useCatalog().account;
   if (state.status !== 'blocked') return null;
   if (state.reason === 'initialization-failed') {
-    return <LoadFailure onRetry={retry}>Could not open your local account data.</LoadFailure>;
+    return <LoadFailure onRetry={retry}>{copy.localDataNotOpened}</LoadFailure>;
   }
   return (
     <p className="error" role="alert">
-      Local account data is blocked. Sign in again or contact support before continuing.
+      {copy.localDataBlocked}
     </p>
   );
 }
@@ -71,7 +79,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   return (
     <section className="panel" aria-labelledby="identity-title">
       <h2 id="identity-title">{settingsCopy[useLanguage()].menu.profile}</h2>
-      <SignInError message={session.authError} />
+      <SignInError error={session.authError} />
       <SessionUnavailable session={session} />
       <LocalDataBlocked localData={session.localData} />
       {session.authenticated ? <SignedInIdentity session={session} /> : null}

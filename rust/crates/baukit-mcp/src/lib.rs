@@ -14,6 +14,7 @@ mod tool_metrics;
 #[cfg(feature = "suite")]
 pub use suite::{SuiteLinksTool, SuiteOwnerResolver, WithSuiteLinks, suite_links_definition};
 
+pub use baukit_auth::access::{Action, Permission};
 pub use capabilities::{
     CapabilityError, McpServices, NoPrompts, NoResources, Prompt, PromptArgument, PromptMessage,
     PromptResult, PromptService, Resource, ResourceContents, ResourceService, ResourceTemplate,

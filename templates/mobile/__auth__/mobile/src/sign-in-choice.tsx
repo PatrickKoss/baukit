@@ -75,7 +75,9 @@ export function SignInChoice({
     <>
       <ActionButton
         disabled={!auth.ready}
-        label={auth.ready ? `Sign in with ${auth.providerLabel}` : 'Preparing sign in...'}
+        label={
+          auth.ready ? t('signInWith', { provider: auth.providerLabel }) : t('preparingSignIn')
+        }
         onPress={() => {
           onSignIn('login');
         }}

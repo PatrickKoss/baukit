@@ -1,5 +1,7 @@
 use super::*;
 
+const DRAFT_READ: Permission = Permission::new("draft:read");
+
 struct TextErrorTool;
 
 impl ToolService for TextErrorTool {
@@ -11,8 +13,7 @@ impl ToolService for TextErrorTool {
             output_schema: Some(
                 json!({"type":"object","properties":{"draft":{"type":"string"}},"required":["draft"],"additionalProperties":false}),
             ),
-            required_scopes: vec!["draft:read".into()],
-            read_only: true,
+            permissions: &[DRAFT_READ],
             annotations: Default::default(),
         }]
     }

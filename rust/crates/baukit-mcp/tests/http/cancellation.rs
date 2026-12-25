@@ -36,7 +36,7 @@ impl baukit_mcp::ResourceService for CancellableService {
     fn list(&self) -> Vec<baukit_mcp::ScopedResource> {
         vec![baukit_mcp::ScopedResource {
             resource: baukit_mcp::Resource::new("product://cancel", "cancel"),
-            required_scopes: vec!["identity:read".into(), "account:read".into()],
+            permissions: &[IDENTITY_READ, ACCOUNT_READ],
         }]
     }
 
