@@ -32,6 +32,7 @@
 {% endif %}{% if context.auth_oidc %}- The German sign-in pages of Keycloak say "du", like the apps, and the language menu has a name in German and English. The browser suite fails on a formal German text and on a text key that Keycloak does not know. Copy `keycloak/themes/baukit-accessible/login/messages/` and the scripts named in step 18 of the upgrade guide.
 {% endif %}{% if context.mobile %}- The app opens each SQLite database on a connection of its own. Before, two open handles of one file shared their transaction. Copy {% if context.auth_enabled %}`mobile/src/partition-storage.ts` and {% endif %}`mobile/src/record-store.ts`.
 {% endif %}{% if context.web and context.auth_enabled and (context.auth_oidc or context.backend) %}- The browser tests against Keycloak check after every sign-in, also in global setup, that the browser stores no token. The check comes from `@baukit/auth-node/session-testing`, and `web/e2e/stack/stored-tokens.ts` is gone. `savedSessionTest` in `web/e2e/stack/signed-in.ts` starts a test with only the cookies and the account hint of a new user. Follow step 21 of the upgrade guide.
+{% endif %}{% if context.web %}- The axe scan no longer fails on page text below an open menu or another open popup with a plain background. It measures that text with the popup transparent, so low contrast and text on a gradient still fail. Copy `web/e2e/tests/qa.ts` and the new `web/e2e/tests/qa-popup-contrast.spec.ts`. If you limited a scan to the open menu for this reason, remove the limit.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
