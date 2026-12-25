@@ -1047,7 +1047,7 @@ class TemporaryDirectoryTests(RemoteGateCase):
         own.mkdir()
         (own / "kept").touch()
         (self.root / "gate-hosts.toml").write_text(
-            f'[[host]]\nssh = "builder"\nenvironment = {{ TMPDIR = "{own}" }}\n'
+            f'[[host]]\nssh = "builder"\nenvironment.TMPDIR = "{own}"\n'
         )
         self.passing_run()
         self.assertEqual(self.folder(), own)

@@ -98,13 +98,17 @@ function workosProtocol(
   };
 }
 
-/** AuthKit public-client PKCE, without an API key in the application bundle. */
+/**
+ * AuthKit public-client PKCE, without an API key in the application bundle. It takes no `locale`,
+ * because the page of AuthKit follows the language of the device.
+ * https://workos.com/docs/authkit/hosted-ui/localization
+ */
 export function createWorkOsNativeClient(
-  config: NativeOidcConfig,
+  config: Omit<NativeOidcConfig, 'locale'>,
   environment: NativeOidcEnvironment,
 ): NativeOidcClient {
   return new NativeOidcClient(
-    { refreshOnRestore: true, ...config },
+    { refreshOnRestore: true, ...config, locale: () => undefined },
     {
       ...environment,
       protocol: workosProtocol(config, environment),

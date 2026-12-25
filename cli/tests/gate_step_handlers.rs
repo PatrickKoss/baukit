@@ -31,6 +31,26 @@ fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
         .output()?)
 }
 
+/// The steps whose installed packages, builds, reports or running emulators a later step uses.
+const STEPS_WITH_OUTPUT: [&str; 7] = [
+    "openapi",
+    "web-install",
+    "web-build",
+    "playwright",
+    "mobile-install",
+    "android-build",
+    "android-boot",
+];
+
+fn steps_after(steps: &str) -> impl Iterator<Item = (&str, &str)> {
+    steps
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter_map(|fields| Some((*fields.first()?, *fields.get(2)?)))
+        .flat_map(|(name, after)| after.split(',').map(move |earlier| (name, earlier)))
+        .filter(|(_, earlier)| *earlier != "-")
+}
+
 fn runs_after(steps: &str, name: &str, earlier: &str) -> bool {
     steps
         .lines()
@@ -81,6 +101,12 @@ fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() ->
             );
         }
         assert!(steps.lines().any(|line| line.starts_with("android-boot ")));
+        for (name, earlier) in steps_after(&steps) {
+            assert!(
+                STEPS_WITH_OUTPUT.contains(&earlier),
+                "{components:?} {auth:?}: {name} brings back {earlier}, which leaves nothing for it"
+            );
+        }
         for line in steps.lines().filter(|line| line.contains(" mobile ")) {
             let name = line.split_whitespace().next().unwrap_or_default();
             assert!(
@@ -88,6 +114,23 @@ fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() ->
                 "{components:?} {auth:?}: {name} can run before mobile-install"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_full_stack_step_starts_after_the_packages_of_the_web_app() -> anyhow::Result<()> {
+    for (component, after) in [(Component::Web, "web-install"), (Component::Backend, "-")] {
+        let parent = tempfile::tempdir()?;
+        let root = generate_new(&strict_options(parent.path(), &[component], None))?;
+        let manifest = std::fs::read_to_string(root.join("baukit.toml"))?;
+        std::fs::write(
+            root.join("baukit.toml"),
+            manifest.replace("full_stack_e2e = false", "full_stack_e2e = true"),
+        )?;
+        let listing = String::from_utf8(gate(&root, &["--list-steps"])?.stdout)?;
+        let row = format!("full-stack-e2e stack {after} selected -");
+        assert!(listing.lines().any(|line| line == row), "{listing}");
     }
     Ok(())
 }
@@ -201,6 +244,46 @@ fn the_model_traces_step_costs_nothing_without_a_model_and_fails_on_an_unpaired_
         String::from_utf8(unpaired.stdout)?
             .contains("Lease: models/verify.toml declares no paired test")
     );
+    Ok(())
+}
+
+#[test]
+fn the_model_mutants_step_installs_the_packages_its_paired_tests_name() -> anyhow::Result<()> {
+    let components = [Component::Backend, Component::Web, Component::Mobile];
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &components, None))?;
+    std::fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        "use_baukit_root() { :; }\nstart_test_postgres() { :; }\n\
+         step_web_install() { echo web >>calls; count checked 1 install; }\n\
+         step_mobile_install() { echo mobile >>calls; count checked 1 install; }\n\
+         run_baukit_cli() { echo \"$*\" >>calls; echo 'checked 1 mutant' >>\"$BAUKIT_GATE_COUNTS\"; }\n",
+    )?;
+    for (declaration, installs) in [
+        ("command = [\"cargo\", \"test\"] # not mobile\n", ""),
+        (
+            "command = [\"corepack\", \"pnpm\", \"--dir\", \"mobile\", \"exec\", \"jest\"]\n",
+            "mobile\n",
+        ),
+        (
+            "command = [\"sh\", \"-c\", \"cd web && corepack pnpm test\"]\n",
+            "web\n",
+        ),
+        (
+            "command = [\"sh\", \"paired.sh\"]\nmutant = { file = \"mobile/src/sync.ts\" }\n",
+            "mobile\n",
+        ),
+    ] {
+        std::fs::write(root.join("calls"), "")?;
+        std::fs::write(root.join("models/verify.toml"), declaration)?;
+        let run = gate(&root, &["--step", "model-mutants"])?;
+        assert!(run.status.success(), "{declaration}: {run:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("calls"))?,
+            format!("{installs}models verify --mutants\n"),
+            "{declaration}"
+        );
+    }
     Ok(())
 }
 

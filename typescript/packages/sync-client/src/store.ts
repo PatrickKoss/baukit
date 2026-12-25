@@ -191,7 +191,7 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
       lastAttemptAt: attemptAt,
       error: null,
       retryAt: null,
-      initialPullStatus: state.lastSuccessAt === null ? 'pulling' : 'settled',
+      initialPullStatus: state.initialPullStatus === 'settled' ? 'settled' : 'pulling',
     }));
   }
 
@@ -314,6 +314,7 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
       failure: null,
       retrying: false,
       retryAt: null,
+      initialPullStatus: state.lastSuccessAt === null ? 'uninitialized' : 'settled',
     }));
   }
 

@@ -118,6 +118,7 @@ async function authorizeWithAuthSession(
       ...(request.audience === undefined ? {} : { audience: request.audience }),
       ...(request.resource === undefined ? {} : { resource: request.resource }),
       ...(request.prompt === undefined ? {} : { prompt: request.prompt }),
+      ...(request.uiLocales === undefined ? {} : { ui_locales: request.uiLocales }),
     },
     ...(state === undefined ? {} : { state }),
   });

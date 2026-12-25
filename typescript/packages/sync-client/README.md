@@ -273,7 +273,8 @@ wrong:
   still reads `attention`;
 - unsent work outranks a bare error, so a failed run with pending changes reads `pending`,
   not `error`;
-- the first run is the initial pull; later runs are settled activity;
+- the first run is the initial pull; later runs are settled activity. A failed first run also ends the
+  initial pull, so a retry leaves the cached data on the screen;
 - a failure updates `lastAttemptAt` without changing `lastSuccessAt` or clearing `pendingCount`.
 
 Call `setSyncing(attemptAt)` when an attempt starts. `setIdle(successAt)` records a successful
@@ -293,6 +294,8 @@ changes before it failed. `hydrate` increments it too, and `reset` sets it to 0.
 how a cold start avoids flashing an empty state over data that is still arriving.
 `deriveInitialSyncState` maps a snapshot onto `unknown`, `syncing`, `offline-cached`,
 `sync-error-cached`, or `settled`. Only a first-run `network` failure maps to `offline-cached`.
+Both cached states stay through the retries that follow, until a run succeeds. Read `status` to show that
+a retry runs. When no run has succeeded yet, `resumeAfterAuth` sets the state back to `unknown`.
 
 The store is generic over its attention item and defaults to the existing
 `{ entityType, entityId }` shape. This keeps one store API while allowing a product to retain the

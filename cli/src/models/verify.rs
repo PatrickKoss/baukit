@@ -7,7 +7,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write as _,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, ExitStatus},
 };
 
 use anyhow::{Context, Result, bail};
@@ -109,7 +109,7 @@ fn check_fresh<F: Fetch>(
     let mut seen: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for (index, test) in paired.iter().enumerate() {
         let traces = scratch.path().join(format!("{index}-traces"));
-        if !run_test(root, test, &traces)? {
+        if !run_test(root, test, &traces)?.success() {
             report.fail(format!("{}: `{}` failed", test.model, test.shown()));
         }
         let parts = scratch.path().join(format!("{index}-parts"));
@@ -142,21 +142,20 @@ fn check_fresh<F: Fetch>(
     Ok(report)
 }
 
-/// Runs the paired test with an empty trace directory; true when it passed.
-pub(super) fn run_test(root: &Path, test: &PairedTest, traces: &Path) -> Result<bool> {
+/// Runs the paired test with an empty trace directory.
+pub(super) fn run_test(root: &Path, test: &PairedTest, traces: &Path) -> Result<ExitStatus> {
     fs::create_dir_all(traces).with_context(|| format!("create {}", traces.display()))?;
     let Some((program, arguments)) = test.command.split_first() else {
         bail!("the paired test of {} has no command", test.model);
     };
-    let status = Command::new(program)
+    Command::new(program)
         .args(arguments)
         .current_dir(root)
         .envs(&test.env)
         .env(TRACE_DIR_VARIABLE, traces)
         .env_remove(COUNTS_VARIABLE)
         .status()
-        .with_context(|| format!("could not run `{}`", test.shown()))?;
-    Ok(status.success())
+        .with_context(|| format!("could not run `{}`", test.shown()))
 }
 
 /// What one paired test wrote for its model.

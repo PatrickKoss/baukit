@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `deriveSwitchColors({ card, on, off, knob })` returns the track and the knob of a native Android switch for both states. Its knob is wider than its track and also lies on the card, so a knob that fits only the track can disappear, mostly in dark mode. Knob, track and card now reach 3:1 against each other. Use the returned track too, because some tracks allow no readable knob and come back darker or lighter.
+
 ## 0.52.0
 
 ### Changed

@@ -52,6 +52,7 @@ import { startSession, type SessionStart } from './session-start';
 } from './sign-in-refusal';
 {% if context.auth_oidc %}import { appScheme } from './app-scheme';
 import { authStorage } from './auth-storage';
+import { i18n } from './localization/i18n';
 import { decorateSignInClient } from './sign-in/client-hook';
 {% endif %}{% if context.auth_oidc and context.pwa and not context.web %}import { browserSignInClient } from './sign-in/browser-client';
 {% endif %}{% if context.auth_oidc %}import {
@@ -103,6 +104,7 @@ function nativeClient(): SignInClient {
       scopes,
       ...tokenBinding,
       offlineAccess,
+      locale: () => i18n.resolvedLanguage,
       storageKeyPrefix,
     },
     {
@@ -135,6 +137,7 @@ function browserClient(): SignInClient {
           scopes,
           ...tokenBinding,
           offlineAccess,
+          locale: () => i18n.resolvedLanguage,
           storageKeyPrefix: `${PRODUCT_NAME}:oidc`,
         },
         webSessionEnvironment(),
