@@ -143,6 +143,8 @@ Consent, identity and what may never leave the device are rules, not code choice
 
 The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts` and registers `createFetchListener({...})` as its `fetch` listener. The listener leaves every request that is not a GET to the browser. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
 
+On a slow first visit Chromium can leave a page without a worker until the next navigation, and its files are then missing offline. `reportLoadedFiles()` in the page and `createLoadedFilesListener({...})` as the worker's `message` listener close that gap. A product generated with `--pwa` already calls the first one. The [package README](../../typescript/packages/pwa-web/README.md#files-of-the-first-visit) shows the worker part.
+
 ## Content Security Policy with `@baukit/csp`
 
 `@baukit/csp` builds the policy that web builds and mobile web exports serve. The package owns the directives. The product only lists its origins. ADR [0006](../adr/0006-browser-token-handling.md) section 7 records why scripts never get `'unsafe-inline'`.
