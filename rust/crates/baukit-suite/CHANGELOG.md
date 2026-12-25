@@ -5,6 +5,8 @@
 ### Changed
 
 - **Breaking:** The CreditSpend trace spec requires `order` (`settle_first` or `run_first`) in `CreateJob` lines and `attempt` in `Settle` lines. With `run_first` it accepts one run while the settle is open, and a second delivery of a paid job without a new settle.
+- **Breaking:** `CreditsError::CoolingDown { retry_after }` is new. It says that the client sent nothing to the hub, and for how long that lasts. Before, a cooldown was `CreditsError::Unavailable`, which also covers a lost answer.
+- **Breaking:** `Credits::reserve` with the key of a finished hold tells whether the user paid. A settled hold answers `CreditsError::AlreadySettled { charged }`, whose text is now `credits_reservation_settled`. A released hold answers the new `CreditsError::AlreadyReleased` with the text `credits_reservation_released`. Before, both were `AlreadySettled` with the text `credits_reservation_finished`.
 - A suite route whose store is down or too slow, or whose rate limiter fails, writes one ERROR line, `request answered as unavailable` with the cause. The lines `Suite store unavailable` and `Suite request failed` are gone for these answers.
 
 ## [0.52.0] - 2026-12-25
