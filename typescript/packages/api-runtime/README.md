@@ -178,7 +178,7 @@ try {
 }
 ```
 
-- `ApiError`: a valid Baukit `{ error: { code, message, requestId, details } }` envelope.
+- `ApiError`: a valid Baukit `{ error: { code, message, requestId, details } }` envelope. For a `429` or `503` with a usable `Retry-After`, `retryAfterMs` is the whole wait the server named, also above `maxRetryAfterMs`. Without one the field is absent.
 - `HttpError`: an HTTP failure with a missing or malformed envelope, including non-JSON bodies.
 - `NetworkError`: no HTTP response, such as an offline, DNS, fetch, or CORS failure. Aborts set `aborted` to `true`. Also a request whose token could not be renewed, see [unauthorized recovery](#unauthorized-recovery).
 

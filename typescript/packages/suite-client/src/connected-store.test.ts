@@ -1,5 +1,11 @@
+import { createApiFetch, MockFetch } from '@baukit/api-runtime';
 import { describe, expect, it } from 'vitest';
-import { createSuiteOAuthStorage, SuiteFlowError, type SuiteRuntimeOptions } from './index.js';
+import {
+  createSuiteOAuthStorage,
+  SuiteFlowError,
+  suiteFetchTransport,
+  type SuiteRuntimeOptions,
+} from './index.js';
 import { FakeSuiteServer, link, runtimeFixture, settle } from './test-support/fixture.js';
 
 function fixture(options: Partial<SuiteRuntimeOptions> = {}) {
@@ -161,6 +167,32 @@ describe('SuiteConnectedAppsStore', () => {
     expect(read()).toMatchObject(failed);
     store.clearError();
     expect(read().error).toBeNull();
+  });
+
+  it.each([
+    {
+      what: 'the whole wait',
+      headers: { 'retry-after': '3600' },
+      wait: { retryAfterMs: 3_600_000 },
+    },
+    { what: 'no wait without the header', headers: {}, wait: {} },
+  ])('names $what of a limited load', async ({ headers, wait }) => {
+    const error = { code: 'rate_limited', message: '', requestId: 'request-1', details: {} };
+    const network = new MockFetch();
+    for (let request = 0; request < 2; request += 1) {
+      network.enqueue(Response.json({ error }, { status: 429, headers }));
+    }
+    const fetch = createApiFetch({
+      baseUrl: 'https://api.example',
+      environment: 'test',
+      fetch: network.fetch,
+      sessionSubject: () => 'account',
+    });
+    const { store, read } = fixture({ transport: suiteFetchTransport({ fetch, basePath: '' }) });
+
+    await store.load();
+
+    expect(read().error).toEqual({ source: 'load', code: 'rate_limited', details: {}, ...wait });
   });
 
   it('clears a load error with the next good load', async () => {

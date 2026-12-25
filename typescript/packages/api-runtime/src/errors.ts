@@ -1,6 +1,7 @@
 import { isRecord } from '@baukit/type-guards';
 
 import { REQUEST_ID_HEADER } from './headers.js';
+import { retryAfterDelayMs } from './retry-after.js';
 
 /** JSON values accepted in Baukit error details. */
 export type JsonValue =
@@ -23,14 +24,20 @@ export class ApiError<Code extends string = string> extends Error {
   readonly requestId: string;
   readonly details: Readonly<Record<string, JsonValue>>;
   readonly status: number;
+  /**
+   * How long the server asked to wait, counted from its answer: the whole `Retry-After` of a `429` or
+   * `503`, also above `maxRetryAfterMs`. Absent when the answer had no usable header.
+   */
+  declare readonly retryAfterMs?: number;
 
-  constructor(envelope: ApiErrorEnvelope<Code>, status: number) {
+  constructor(envelope: ApiErrorEnvelope<Code>, status: number, retryAfterMs?: number) {
     super(envelope.error.message);
     this.name = 'ApiError';
     this.code = envelope.error.code;
     this.requestId = envelope.error.requestId;
     this.details = envelope.error.details;
     this.status = status;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -117,8 +124,15 @@ export function isHttpError(value: unknown): value is HttpError {
   return value instanceof HttpError;
 }
 
-/** Parses the exact Baukit error envelope shape, returning null for any other value. */
-export function parseApiErrorEnvelope(value: unknown, status: number): ApiError | null {
+/**
+ * Parses the exact Baukit error envelope shape, returning null for any other value. `retryAfterMs` is
+ * the wait that the answer named, for `ApiError.retryAfterMs`.
+ */
+export function parseApiErrorEnvelope(
+  value: unknown,
+  status: number,
+  retryAfterMs?: number,
+): ApiError | null {
   if (!isRecord(value) || !isRecord(value['error'])) {
     return null;
   }
@@ -143,11 +157,19 @@ export function parseApiErrorEnvelope(value: unknown, status: number): ApiError 
       },
     },
     status,
+    retryAfterMs,
   );
 }
 
-/** Converts a non-success HTTP response into an ApiError or HttpError. */
-export async function normalizeResponseError(response: Response): Promise<ApiError | HttpError> {
+/**
+ * Converts a non-success HTTP response into an ApiError or HttpError. `now` is the time of the answer in
+ * epoch milliseconds, from which a `Retry-After` date counts.
+ */
+export async function normalizeResponseError(
+  response: Response,
+  now = Date.now(),
+): Promise<ApiError | HttpError> {
+  const retryAfterMs = retryAfterDelayMs(response, now) ?? undefined;
   let body: unknown;
   try {
     const text = await response.clone().text();
@@ -162,7 +184,9 @@ export async function normalizeResponseError(response: Response): Promise<ApiErr
     body = undefined;
   }
 
-  return parseApiErrorEnvelope(body, response.status) ?? new HttpError(response, body);
+  return (
+    parseApiErrorEnvelope(body, response.status, retryAfterMs) ?? new HttpError(response, body)
+  );
 }
 
 function isJsonObject(value: unknown): value is Readonly<Record<string, JsonValue>> {

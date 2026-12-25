@@ -1,6 +1,6 @@
 import type { SuiteClient } from './api.js';
-import type { SuiteErrorDetails, SuiteLink, SuitePeer } from './api.js';
-import { suiteFailure } from './failure.js';
+import type { SuiteLink, SuitePeer } from './api.js';
+import { suiteFailure, type SuiteFailure } from './failure.js';
 import type { SuiteConnectOptions, SuiteSession } from './session.js';
 export type ConnectedAppsState =
   | { readonly type: 'loading' }
@@ -12,12 +12,10 @@ export type ConnectedAppsState =
     }
   | { readonly type: 'connecting'; readonly peerApp: string }
   | { readonly type: 'denied' | 'cancelled' }
-  | {
+  | ({
       readonly type: 'failed';
-      readonly code: string;
-      readonly details?: SuiteErrorDetails;
       readonly completed?: { readonly peerApp: string; readonly requestId: string };
-    };
+    } & SuiteFailure);
 export function suiteConnectionState(
   link: SuiteLink | undefined,
 ): 'not_connected' | 'connected' | 'needs_attention' | 'disabled' {
