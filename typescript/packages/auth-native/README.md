@@ -180,7 +180,7 @@ import {
 const confirmation = new ServerProfileConfirmation(secureStorage, 'my-app.confirmed-profile');
 const profile = new ServerProfileSession({
   subject,
-  read: currentUser,
+  read: (request) => currentUser(request), // hands `request` to fetch as options
   confirmation,
   subjectMismatch: () => new Error('The profile belongs to another account.'),
   onChange: ({ profileId, profile, error }) => render(profileId, profile, error),
@@ -195,7 +195,7 @@ forgetConfirmation(confirmation);
 - `profileId` without `profile` comes from the device. It opens at once on a network failure, 429 or 5xx, and after 5 seconds without an answer. The session keeps asking.
 - Its fields are unknown, not empty. Do not read a missing field as "no" and do not write it over cached data.
 - A 401 or 403 erases the entry and reports the error without a `profileId`, also when it comes late. Close the local data then.
-- `ask(onConfirmed)` calls back before it reports the profile that the server confirmed. Call it again for each new token. The open profile stays open meanwhile.
+- `ask(onConfirmed)` calls back before it reports the profile that the server confirmed. Call it again for each new token. The open profile stays open meanwhile. For a press on "Try again" call `ask(onConfirmed, { passNetworkHold: true })`. Its first read then goes out although network failures hold the API, and the reads by timer still wait.
 
 ## Boundaries
 

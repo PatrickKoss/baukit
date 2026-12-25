@@ -1,8 +1,13 @@
 import { hasErrorCode } from '@baukit/type-guards';
 
-import { readConsents, storeConsent, type ConsentRecord } from './consent-api.js';
+import {
+  readConsents,
+  storeConsent,
+  type ConsentRecord,
+  type ConsentRequestInit,
+} from './consent-api.js';
 import { ConsentLedger, type AccountConsentStorage } from './consent-ledger.js';
-import type { FetchImplementation } from './index.js';
+import type { ApiRequestInit, FetchImplementation } from './index.js';
 
 export type { AccountConsentStorage } from './consent-ledger.js';
 
@@ -118,15 +123,21 @@ export class AccountConsent {
     return subject.status === 'account' ? this.#startSession(subject.id) : Promise.resolve();
   }
 
-  /** Reads the account's choice again, for example when the app returns to the foreground. */
-  public refresh(): Promise<void> {
+  /**
+   * Reads the account's choice again, for example when the app returns to the foreground. Pass
+   * `passNetworkHold: true` when a person pressed a button for it.
+   */
+  public refresh(options: Pick<ApiRequestInit, 'passNetworkHold'> = {}): Promise<void> {
     const session = this.#session;
-    return session === undefined
-      ? Promise.resolve()
-      : this.#enqueue(session, () => this.#load(session));
+    if (session === undefined) return Promise.resolve();
+    const init = { ...options, signal: session.abort.signal };
+    return this.#enqueue(session, () => this.#load(session, init));
   }
 
-  /** Any choice other than `granted` withdraws consent. Resolves once the API answered. */
+  /**
+   * Any choice other than `granted` withdraws consent. Resolves once the API answered. A person makes
+   * the choice, so its requests pass the hold after network failures.
+   */
   public choose(choice: AnalyticsConsent): Promise<void> {
     const session = this.#session;
     if (session === undefined) {
@@ -134,16 +145,17 @@ export class AccountConsent {
       return Promise.resolve();
     }
     session.choices += 1;
+    const init = { passNetworkHold: true, signal: session.abort.signal };
     if (choice === 'granted') {
       const { choices, policyVersion } = session;
-      return this.#enqueue(session, () => this.#grant(session, choices, policyVersion));
+      return this.#enqueue(session, () => this.#grant(session, init, choices, policyVersion));
     }
     this.#ledger.addWithdrawal({
       account: session.account,
       policyVersion: session.policyVersion,
     });
     this.#apply('denied');
-    return this.#enqueue(session, () => this.#load(session));
+    return this.#enqueue(session, () => this.#load(session, init));
   }
 
   /** Drops what the device keeps about an erased account. */
@@ -209,20 +221,25 @@ export class AccountConsent {
     return session.queue;
   }
 
-  async #load(session: AccountSession, refusal?: ConsentNotice): Promise<void> {
-    const state = await readConsents(this.#fetch, session.abort.signal);
+  async #load(
+    session: AccountSession,
+    init: ConsentRequestInit,
+    refusal?: ConsentNotice,
+  ): Promise<void> {
+    const state = await readConsents(this.#fetch, init);
     if (!this.#isCurrent(session)) return;
     session.policyVersion = state.policyVersion;
     const record = this.#record(state.consents);
     if (this.#ledger.withdrawal(session.account) === undefined) {
       this.#applyRecord(session, record, refusal);
     } else {
-      await this.#settleWithdrawal(session, state.policyVersion, record, refusal);
+      await this.#settleWithdrawal(session, init, state.policyVersion, record, refusal);
     }
   }
 
   async #settleWithdrawal(
     session: AccountSession,
+    init: ConsentRequestInit,
     policyVersion: string,
     record: ConsentRecord | undefined,
     refusal: ConsentNotice | undefined,
@@ -239,34 +256,35 @@ export class AccountConsent {
       return;
     }
     this.#ledger.addWithdrawal({ account, policyVersion });
-    await this.#store(session, 'withdrawn', policyVersion);
+    await this.#store(session, init, 'withdrawn', policyVersion);
   }
 
   async #grant(
     session: AccountSession,
+    init: ConsentRequestInit,
     choice: number,
     seenPolicyVersion: string | null,
   ): Promise<void> {
-    if (session.policyVersion === null) await this.#load(session);
+    if (session.policyVersion === null) await this.#load(session, init);
     const askAgain = seenPolicyVersion === null && this.#snapshot.notice !== undefined;
     const policyVersion = seenPolicyVersion ?? session.policyVersion;
     if (policyVersion === null || askAgain) return;
     if (choice !== session.choices || !this.#isCurrent(session)) return;
-    await this.#store(session, 'granted', policyVersion);
+    await this.#store(session, init, 'granted', policyVersion);
   }
 
   async #store(
     session: AccountSession,
+    init: ConsentRequestInit,
     decision: ConsentRecord['decision'],
     policyVersion: string,
   ): Promise<void> {
     const choice = session.choices;
     try {
-      const { signal } = session.abort;
       const records = await storeConsent(
         this.#fetch,
         { purpose: this.#purpose, decision, policyVersion },
-        signal,
+        init,
       );
       if (choice !== session.choices || !this.#isCurrent(session)) return;
       this.#ledger.removeWithdrawal(session.account);
@@ -274,7 +292,7 @@ export class AccountConsent {
     } catch (error) {
       const notice = refusalNotice(error);
       if (notice === undefined || !this.#isCurrent(session)) throw error;
-      await this.#load(session, notice);
+      await this.#load(session, init, notice);
     }
   }
 

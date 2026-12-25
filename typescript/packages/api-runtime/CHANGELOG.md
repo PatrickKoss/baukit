@@ -5,6 +5,7 @@
 ### Added
 
 - `passNetworkHold: true` as an option of one request sends it although network failures hold the origin, so a press on "Try again" reaches the server. A response ends the hold, a failure does not lengthen it, and a hold from `Retry-After` still rejects. Before, every press failed without a request for up to `maxCooldownMs` after the connection was back.
+- `AccountConsent.refresh({ passNetworkHold: true })` and `poll(id, { passNetworkHold: true })` of the profile erasure client, for a button that a person presses. Only the first read of a `poll` passes the hold. `choose` of `AccountConsent` and `erase` always pass it, because a person decides both.
 - `OriginCooldown.retryAfterUntil(origin, route?)` returns only the hold from `Retry-After`, and `OriginCooldown.reconnected(origin)` drops the network failures of one origin.
 - The type `ApiRequestInit`, the second parameter of `FetchImplementation`. A `fetch` of your own that takes a `RequestInit` still fits. Hand its `init` on, or the option gets lost.
 - `@baukit/api-runtime/ui-locales` with `uiLocales(locale)`, which both sign-in packages use to send the language of the app.
