@@ -49,6 +49,7 @@
 {% endif %}{% if context.web and context.backend and context.auth_enabled %}- A page at `/settings/permissions` lists the connected assistants and the API tokens of the account. A person can see what each may do, create a token, change an assistant, and revoke or reconnect access. The settings link to it.
 {% endif %}{% if context.mobile and context.auth_enabled %}- Someone who signs out and in again with the same account no longer sees the old profile or the old error until the server answers. After a deletion, that was the deleted profile. Copy `mobile/src/server-profile.ts` and `server-profile.test.tsx`.
 {% endif %}{% if context.quality_strict %}- The gate tries up to five times within about a minute to clone the baukit checkout it needs. Before, it tried twice, 5 seconds apart, so half a minute without GitHub failed the gate. Copy `scripts/quality-gate.sh`.
+{% endif %}{% if context.quality_strict %}- A gate that is stopped while it clones baukit, or while it waits for the next try, ends at once and removes its `v<version>.tmp.*` folder from `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/checkouts`. Folders of earlier runs stay, delete them once. Copy `scripts/quality-gate.sh`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
