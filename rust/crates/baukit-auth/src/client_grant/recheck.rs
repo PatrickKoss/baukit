@@ -8,11 +8,14 @@ use sqlx::PgConnection;
 use thiserror::Error;
 use uuid::Uuid;
 
+use self::postgres::{hold_api_token, hold_client_grant};
 use super::GrantRequired;
 use crate::{
     AuthRejection,
     access::{Caller, Permission},
 };
+
+mod postgres;
 
 /// Why [`recheck_credential`] refused. Roll the transaction back.
 #[derive(Debug, Error)]
@@ -197,37 +200,4 @@ impl Caller {
                 other => other,
             })
     }
-}
-
-async fn hold_client_grant(
-    connection: &mut PgConnection,
-    owner_id: Uuid,
-    id: Uuid,
-) -> Result<Option<Credential>, sqlx::Error> {
-    let row: Option<(Vec<String>, Option<SqlTimestamp>, bool)> = sqlx::query_as(
-        "SELECT permissions, expires_at,
-                revoked_at IS NOT NULL OR replaced_at IS NOT NULL OR resources <> '{}'::jsonb
-         FROM client_grants WHERE owner_id = $1 AND id = $2 FOR SHARE",
-    )
-    .bind(owner_id)
-    .bind(id)
-    .fetch_optional(connection)
-    .await?;
-    Ok(row.map(Credential::from))
-}
-
-async fn hold_api_token(
-    connection: &mut PgConnection,
-    owner_id: Uuid,
-    id: Uuid,
-) -> Result<Option<Credential>, sqlx::Error> {
-    let row: Option<(Vec<String>, Option<SqlTimestamp>, bool)> = sqlx::query_as(
-        "SELECT grants, expires_at, revoked_at IS NOT NULL
-         FROM api_tokens WHERE owner_id = $1 AND id = $2 FOR SHARE",
-    )
-    .bind(owner_id)
-    .bind(id)
-    .fetch_optional(connection)
-    .await?;
-    Ok(row.map(Credential::from))
 }
