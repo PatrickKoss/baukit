@@ -367,6 +367,17 @@ crates and packages your product uses.
       helps. A backend with few routes gains nothing.
     - Answers and the OpenAPI document stay the same. The guide [names the
       cost](../guide/backend.md#hide-the-type-of-each-handler).
+43. Mobile apps with a backend and sign-in: add the page that shows what happened in the account at
+    `/settings/activity`. It needs `GET /me/activity` in the backend.
+    - Copy `mobile/app/settings/activity.tsx`, `mobile/src/activity/`, `mobile/src/test/activity-api.ts`,
+      `mobile/src/test/permissions-api.ts`, `mobile/src/permissions/account-page.tsx` and
+      `mobile/src/permissions/permissions-page.tsx`.
+    - Merge the changes in `mobile/src/permissions/connections-settings.tsx`, `mobile/app/_layout.tsx`,
+      `mobile/src/routes.ts`, `mobile/src/localization/i18n.ts` and `mobile/.maestro/`.
+    - Give each code in `backend/activity-actions.json` a text in each language and a kind in
+      `mobile/src/activity/action-labels.ts`. A test compares the two files. A kind holds at most 32 codes.
+    - Add `settings/activity` to the page map of each test that renders the root layout.
+    - The page adds no native module. An app that has the permissions page can get it over the air.
 
 ## Upgrading 0.51.4 to 0.52.0
 
