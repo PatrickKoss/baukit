@@ -1,6 +1,6 @@
 -------------------------- MODULE CreditSpendTrace --------------------------
-(* Trace spec for CreditSpend with a fresh key per attempt. One line per call
-   to the credit client, job row write, run and expiry. Nothing is silent.
+(* Trace spec for CreditSpend with a fresh key per attempt. The CreateJob line
+   names the order the product follows. One line per call to the credit client, job row write, run and expiry. Nothing is silent.
    hold is the hub's status of the reservation after the line. The answer
    "unreached" is a request that failed before the hub saw it, and "lost" one
    whose answer did not arrive. See README.md. *)
@@ -10,10 +10,10 @@ VARIABLES l
 
 TraceSchema ==
     [Reserve |-> [args |-> {"attempt", "key", "answer"}, state |-> {"hold"}],
-     CreateJob |-> [args |-> {"attempt"}, state |-> {}],
+     CreateJob |-> [args |-> {"attempt", "order"}, state |-> {}],
      RejectJob |-> [args |-> {"attempt"}, state |-> {}],
      Release |-> [args |-> {"attempt", "answer"}, state |-> {"hold"}],
-     Settle |-> [args |-> {"answer"}, state |-> {"hold"}],
+     Settle |-> [args |-> {"attempt", "answer"}, state |-> {"hold"}],
      Run |-> [args |-> {}, state |-> {}],
      Redeliver |-> [args |-> {}, state |-> {}],
      DropJob |-> [args |-> {}, state |-> {}],
@@ -22,6 +22,15 @@ TraceSchema ==
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
 ASSUME TraceSchemaValid
+
+\* CreditSpendTrace.cfg substitutes it for Order.
+TraceOrder ==
+    IF \E i \in DOMAIN TraceLog :
+        /\ TraceLog[i].event = "CreateJob"
+        /\ "order" \in DOMAIN TraceLog[i].args
+        /\ TraceLog[i].args.order = "run_first"
+    THEN "run_first"
+    ELSE "settle_first"
 
 Unreached == logline.args.answer = "unreached" /\ UNCHANGED vars
 
@@ -38,6 +47,7 @@ IsReserve ==
 
 IsCreateJob ==
     /\ IsEvent("CreateJob")
+    /\ logline.args.order = Order
     /\ CreateJob(logline.args.attempt)
 
 IsRejectJob ==
@@ -54,9 +64,10 @@ IsRelease ==
 
 IsSettle ==
     /\ IsEvent("Settle")
+    /\ logline.args.attempt = job
     /\ \/ Unreached
        \/ /\ logline.args.answer \in {"settled", "expired", "lost"}
-          /\ Settle(Heard)
+          /\ Settle(logline.args.attempt, Heard)
           /\ Heard => hold'[KeyOf(job)] = logline.args.answer
     /\ Logged(logline.state, "hold", hold'[KeyOf(job)])
 
