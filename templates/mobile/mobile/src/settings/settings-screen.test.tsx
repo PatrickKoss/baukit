@@ -28,7 +28,7 @@ import { useAnalyticsConsent, useAppPreferences, type AnalyticsConsent } from '.
 import { SettingsScreen } from './settings-screen';
 
 /** What this app does. The test requires a group for each line that is true. */
-const APP: SettingsApp = { notifies: false, connects: false, syncs: false };
+const APP: SettingsApp = { notifies: false, connects: {% if context.backend and context.auth_enabled %}true{% else %}false{% endif %}, syncs: false };
 
 const save = jest.fn<Promise<AppPreferences>, [Partial<AppPreferences>]>();
 const setConsent = jest.fn(() => Promise.resolve());

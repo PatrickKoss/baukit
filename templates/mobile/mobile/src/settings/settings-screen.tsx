@@ -9,7 +9,8 @@ import { useTranslation } from 'react-i18next';
 import { useAppPreferences } from '../app-shell';
 import { APP_VERSION } from '../app-version';
 import type { LocalePreference } from '../localization/i18n';
-import { titledScreenStyles } from '../screen-styles';
+{% if context.backend and context.auth_enabled %}import { ConnectionsSettings } from '../permissions/connections-settings';
+{% endif %}import { titledScreenStyles } from '../screen-styles';
 import { useTheme, type AppTheme } from '../theme';
 import { AnalyticsChoice } from './analytics-choice';
 import { ACCENT_PRESETS } from './accent-presets';
@@ -32,7 +33,8 @@ interface SettingsSection {
 const SECTIONS: readonly SettingsSection[] = [
   { id: 'appearance', Content: AppearanceSettings },
   { id: 'language', Content: LanguageSettings },
-  { id: 'privacy', Content: AnalyticsChoice },
+{% if context.backend and context.auth_enabled %}  { id: 'connections', Content: ConnectionsSettings },
+{% endif %}  { id: 'privacy', Content: AnalyticsChoice },
   { id: 'about', Content: AboutSettings },
 ];
 
