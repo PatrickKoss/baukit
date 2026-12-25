@@ -1252,6 +1252,23 @@ After the bump, run the steps that release branches often miss before you start 
       and each platform you run. Then run the flows once, because a flow that never ran may fail.
     - If another gate step runs such a flow, name it: `qa_maestro_left_out=(.maestro/navigation-back.yaml)`.
     - To run a single flow by hand through `run-maestro.sh`, set `BAUKIT_QA_MAESTRO_PARTIAL=1`.
+87. Mobile apps with sign-in: on Android, Back from a page below a section, such as `/workspace/privacy`, closed the app
+    when the app itself had opened the page from a link. That happens after a sign-in, after the app restores a stored
+    session, and when Android names the link late. Back now shows the start page of the section first.
+    - Copy `mobile/src/sign-in-return.ts` and the new `mobile/src/link-back.test.tsx`. If you changed the first file,
+      replace `router.replace(route)` in `useSignInReturn` with `openLink(route)`, where `openLink` is `useOpenLink()`
+      from `@baukit/navigation/expo-router`. Do the same where your own code opens a link.
+    - The layout of each section needs `unstable_settings = { initialRouteName }`. A section without it has no start
+      page below a linked page.
+    - A copy of this fix with `withAnchor` can go. It adds `initial=false` to the address of the page, and Back passes
+      the first tab when the tabs mount after the link. Worse, with a loading page inside `(tabs)/_layout.tsx` the tabs
+      can store their own first state over the one of the section. The linked page is on the screen, but Back goes to
+      the first tab. `useOpenLink()` puts the pages of the section into that first state.
+    - Check how your root layout declares `(auth)` and `(tabs)`. In the template `Stack.Protected` hides `(tabs)` while
+      nobody is signed in, so the router ignores the `/` that `+native-intent.ts` returns for the sign-in callback. A
+      layout that always declares both opens the first tab at the callback, and that tab or the sign-in page can stay
+      below the linked page. There, return `null` for the callback when `initial` is false. Keep `/` when `initial` is
+      true, because then the callback starts the app.
 
 ## Upgrading to 0.51.4
 
