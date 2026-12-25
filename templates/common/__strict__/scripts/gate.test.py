@@ -2187,6 +2187,29 @@ class RunnerTests(unittest.TestCase):
         self.assertRegex(result.stdout, r"gate: queue time before steps ran, \d+ s in all")
         self.assertRegex(result.stdout, r"\n  b\s+1 s queued\n")
 
+    def test_a_quiet_step_waits_while_other_steps_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory)
+            (proc / "loadavg").write_text(f"{os.cpu_count() * 0.5} 1.00 1.00 1/100 1\n")
+            result, ran, _, _ = self.run_gate(
+                ["a fast - always -", "timing web - selected -", "b backend - selected -"],
+                [],
+                settings_text=(
+                    "[quality.admission]\npoll_seconds = 0.2\njitter_seconds = 0\n"
+                    "settle_seconds = 0\nmax_wait_seconds = 2\n"
+                    "[quality.admission.quiet_steps]\ntiming = 0.2\n"
+                ),
+                env={"BAUKIT_GATE_HOST_PROC": str(proc), "BAUKIT_GATE_ADMISSION": "on"},
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("admission: timing starts below 0.2 load per core", result.stdout)
+        self.assertIn("gate: [web] timing waits for the host: load 0.50 per core", result.stdout)
+        self.assertNotIn("b waits for the host", result.stdout)
+        self.assertLess(ran.index("ran b"), ran.index("ran timing"))
+        steps = json.loads(self.log_files["timings.json"])["steps"]
+        waits = {step["name"]: step["admission_wait_s"] for step in steps}
+        self.assertEqual(waits, {"a": 0, "b": 0, "timing": 2})
+
     def test_unknown_admission_keys_fail(self):
         result, ran, _, _ = self.run_gate(
             ["a fast - always -"], [], settings_text="[quality.admission]\nmax_load = 2\n"
