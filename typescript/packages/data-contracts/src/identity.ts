@@ -200,19 +200,19 @@ export function listScopedPersistenceRegistryEntries(
 }
 
 /** Records that `subject`'s partition was in use at `usedAt`. Never adds an account. */
-export function recordScopedPersistenceUse(
+export async function recordScopedPersistenceUse(
   options: RemoveScopedPersistenceRegistryEntryOptions & { readonly usedAt: number },
 ): Promise<void> {
-  return updateRegistryEntry(options, (entry) => {
+  await updateRegistryEntry(options, (entry) => {
     entry.lastUsedAt = options.usedAt;
   });
 }
 
 /** Records that the deletion of `subject`'s local data started. Never adds an account. */
-export function recordScopedPersistenceErasure(
+export async function recordScopedPersistenceErasure(
   options: RemoveScopedPersistenceRegistryEntryOptions,
 ): Promise<void> {
-  return updateRegistryEntry(options, (entry) => {
+  await updateRegistryEntry(options, (entry) => {
     entry.erasing = true;
   });
 }
