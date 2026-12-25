@@ -159,6 +159,11 @@ class FakeSqliteFile {
   }
 }
 
+/** SQLite orders text by its UTF-8 bytes. */
+function compareText(left: string, right: string): number {
+  return Buffer.compare(Buffer.from(left), Buffer.from(right));
+}
+
 class FakeSQLiteConnection {
   private readonly savepoints: FakeState[] = [];
 
@@ -179,7 +184,8 @@ class FakeSQLiteConnection {
     });
   }
 
-  public runAsync(source: string, ...params: unknown[]): Promise<SQLiteRunResult> {
+  public runAsync(source: string, ...values: unknown[]): Promise<SQLiteRunResult> {
+    const params = values.flat();
     return this.file.runStatement(this.role, () => {
       this.apply(source, params);
       return { changes: 1, lastInsertRowId: 0 };
@@ -190,7 +196,8 @@ class FakeSQLiteConnection {
     return this.file.runStatement(this.role, () => this.first(source, params) as T | null);
   }
 
-  public getAllAsync<T>(source: string, ...params: unknown[]): Promise<T[]> {
+  public getAllAsync<T>(source: string, ...values: unknown[]): Promise<T[]> {
+    const params = values.flat();
     const namespace = params[0] as string;
     if (source.includes('FROM baukit_refused_rows')) {
       const payloads = [...this.state.refusedRows.values()];
@@ -198,12 +205,15 @@ class FakeSQLiteConnection {
         payloads.map((payload): unknown => ({ payload })).map((row) => row as T),
       );
     }
-    const afterId = params[1] as string;
-    const limit = params[2] as number;
+    const lower = params[1] as string;
+    const upper = source.includes('id < ?') ? (params[2] as string) : undefined;
+    const limit = params.at(-1) as number;
     return this.file.runStatement(this.role, () =>
       [...this.state.records.values()]
-        .filter((row) => row.namespace === namespace && row.id > afterId)
-        .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+        .filter((row) => row.namespace === namespace)
+        .filter(({ id }) => compareText(id, lower) >= (source.includes('id >= ?') ? 0 : 1))
+        .filter(({ id }) => upper === undefined || compareText(id, upper) < 0)
+        .sort((left, right) => compareText(left.id, right.id))
         .slice(0, limit)
         .map((row) => pageRow(row) as T),
     );
@@ -231,14 +241,14 @@ class FakeSQLiteConnection {
     const namespace = params[0] as string;
     if (source.includes(' baukit_refused_rows')) this.applyRefusedRow(source, params);
     else if (source.startsWith('INSERT INTO baukit_records')) {
-      const id = params[1] as string;
-      this.state.records.set(`${namespace}\0${id}`, {
-        namespace,
-        id,
-        payload: params[2] as string,
-      });
+      for (let index = 0; index < params.length; index += 3) {
+        const [, id, payload] = params.slice(index, index + 3) as [string, string, string];
+        this.state.records.set(`${namespace}\0${id}`, { namespace, id, payload });
+      }
     } else if (source.startsWith('DELETE FROM baukit_records')) {
-      this.state.records.delete(`${namespace}\0${params[1] as string}`);
+      for (const id of params.slice(1) as string[]) {
+        this.state.records.delete(`${namespace}\0${id}`);
+      }
     } else if (source.startsWith('INSERT INTO baukit_key_values')) {
       this.state.keyValues.set(`${namespace}\0${params[1] as string}`, params[2] as string);
     } else if (source === 'DELETE FROM baukit_key_values WHERE namespace = ?') {

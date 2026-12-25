@@ -89,6 +89,10 @@ server-backed rows and refused rows and store cursor zero. Preserve pending muta
 and the local rows needed to send or repair them. Clear child rows before parents when the schema
 requires it, and include pull-only rows in the reset.
 
+When all rows fit in memory and the device already shows rows, prefer a swap: download all pages, then
+exchange the rows in one transaction with `list({ prefix })`, `deleteMany` and `putMany`. Read the outbox
+inside that transaction. Write the pages of a first load into an empty store as they arrive.
+
 After reset, reconcile pending work and pull from cursor zero. Keep a newer pending local edit over
 the rebuilt snapshot. If that cursor-zero request also returns `resync_required`, stop with a
 payload-compatibility failure. Never reset or retry in a loop.
@@ -108,8 +112,8 @@ unique column, so the suite swaps two values.
 
 For finite tombstone retention, also implement the optional `fullResync` callbacks. Map the wire
 error with `decodeStaleCursor`, route `isResetSafe` through the product policy, and make `reset`
-exercise the production transaction. The fake server must support `purgeTombstones` and one
-`rejectNextZeroCursor` fault. Omit `fullResync` for products that retain tombstones indefinitely.
+exercise the production transaction. Implement `swap` too when the product swaps the rows. The fake server
+must support `purgeTombstones` and one `rejectNextZeroCursor` fault. Omit `fullResync` for products that retain tombstones indefinitely.
 
 Return authoritative rejected rows from `wire.decodePush`. The atomic submitted-batch callback
 must handle accepted and rejected late responses. The pull callback must skip an older or equal

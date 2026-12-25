@@ -81,6 +81,8 @@ the answer to a push was lost" passes for both and fails when neither does it.
 - A device with a kept row has a cursor above zero when the tombstone is purged. A row that a push answer
   brought before the first pull ever, and that the server purged before that pull, is not modelled.
 - `ResyncPossible` looks at refused edits only. A hook that says no for another reason, for ever, is not modelled.
+- A full resync that swaps all rows in one transaction. The conformance cases check it, and their traces end at
+  a swap that commits. One that fails is a `Rollback`.
 - One row. Push order between rows is checked by the conformance cases.
 
 ## Trace validation

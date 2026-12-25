@@ -25,6 +25,10 @@ const REFUSED_ANSWER = 'the server row of a refused edit is kept when refused';
 const STORAGE_FAILURE = 'a storage failure is not a refused row';
 const SWAP = 'two rows swap a unique value on one page';
 const SWAP_OVER_PAGES = 'two rows swap a unique value over two pages';
+const RESYNC_SWAP = 'a full resync swap exchanges the rows of the server and keeps unsent changes';
+const RESYNC_SWAP_STOPS = 'a full resync swap that stops before its commit changes nothing';
+const RESYNC_SWAP_REFUSED =
+  'a full resync swap keeps only the refused rows that the server still has';
 const RESYNC_CLEARS = 'a full resync clears the refused rows';
 
 const REFUSED_ROW_CASES = [
@@ -39,6 +43,8 @@ const REFUSED_ROW_CASES = [
   SWAP,
   SWAP_OVER_PAGES,
   RESYNC_CLEARS,
+  RESYNC_SWAP_STOPS,
+  RESYNC_SWAP_REFUSED,
 ];
 const INTERRUPTED = 'an interrupted local transaction preserves data, cursor, and pending work';
 
@@ -132,6 +138,13 @@ describe('sync conformance harness', () => {
       [INTERRUPTED, STORAGE_FAILURE],
     ],
     ['keeps refused rows over a full resync', ['reset leaves the refused rows'], [RESYNC_CLEARS]],
+    [
+      'drops a row that was never sent in a swap',
+      ['swap drops rows that were never sent'],
+      [RESYNC_SWAP],
+    ],
+    ['commits a part of a swap', ['swap commits before it is complete'], [RESYNC_SWAP_STOPS]],
+    ['keeps refused rows over a swap', ['swap leaves the refused rows'], [RESYNC_SWAP_REFUSED]],
   ])('rejects an adapter that %s', async (_, defects, caseNames) => {
     expect(await failingCases(adapterWith(new Set(defects)))).toEqual(caseNames);
   });
@@ -170,6 +183,20 @@ describe('sync conformance harness', () => {
       'ServerWrite',
       'ServerWrite',
     ]);
+  });
+
+  it('ends the trace of a scenario at a swap that commits', async () => {
+    const events: string[] = [];
+    const recording = traceSyncConformance(adapter, () => ({
+      emit: ({ event }) => events.push(event),
+      finish: () => events.push('finish'),
+    }));
+    const cases = createSyncConformanceTests(recording);
+    await cases.find(({ name }) => name === RESYNC_SWAP_STOPS)?.run();
+    expect(events.slice(-2)).toEqual(['Rollback', 'finish']);
+    events.length = 0;
+    await cases.find(({ name }) => name === RESYNC_SWAP)?.run();
+    expect(events.slice(-2)).toEqual(['Edit', 'finish']);
   });
 
   it('keeps the full-resync callbacks optional for existing adapters', async () => {

@@ -34,6 +34,11 @@ export interface PageOptions {
   readonly cursor?: Cursor | null;
   /** Must be an integer between 1 and `MAX_PAGE_SIZE`, inclusive. */
   readonly limit?: number;
+  /**
+   * Reads only the records whose ID starts with this text, compared like `clearPrefix`. Pass the
+   * same prefix with every cursor. A cursor of another prefix is rejected.
+   */
+  readonly prefix?: string;
 }
 
 /** A cursor page. A null cursor means the page is terminal. */
@@ -43,7 +48,7 @@ export interface Page<T> {
 }
 
 export const DEFAULT_PAGE_SIZE = 50;
-export const MAX_PAGE_SIZE = 100;
+export const MAX_PAGE_SIZE = 1_000;
 
 /**
  * A record store ordered by immutable `id`, ascending by JavaScript string
@@ -57,6 +62,14 @@ export interface RecordStore<T extends StoredRecord> {
   get(id: string): Promise<T | undefined>;
   /** Deletes a record if present. Deleting a missing ID is a no-op. */
   delete(id: string): Promise<void>;
+  /**
+   * Inserts or replaces all records, or none when one of them fails. The last one wins when an ID
+   * comes twice. There is no limit on the number of records.
+   */
+  putMany(records: readonly T[]): Promise<void>;
+  /** Deletes all records with these IDs, or none when it fails. Missing IDs are ignored. */
+  deleteMany(ids: readonly string[]): Promise<void>;
+  /** Returns the records in the order of their IDs. */
   list(options?: PageOptions): Promise<Page<T>>;
 }
 
