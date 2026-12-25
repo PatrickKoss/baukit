@@ -247,7 +247,10 @@ function backgroundTools(tools: PointTools) {
     }
     return { reason: 'nothing behind it has a background color' };
   };
-  const backgroundOf = (text: SVGTextContentElement, matrix: DOMMatrix): Color | Problem => {
+  const backgroundsOf = (
+    text: SVGTextContentElement,
+    matrix: DOMMatrix,
+  ): readonly Color[] | Problem => {
     const points = pointsOf(text, matrix);
     const found = new Map<string, Color>();
     let visible = 0;
@@ -265,19 +268,15 @@ function backgroundTools(tools: PointTools) {
       if ('reason' in background) return background;
       found.set(hex(background), background);
     }
-    const [background] = found.values();
-    if (background === undefined || visible * 2 < points.length) return CUT_OFF;
-    return found.size === 1
-      ? background
-      : { reason: `it lies over several colors: ${[...found.keys()].join(', ')}` };
+    return visible * 2 < points.length ? CUT_OFF : [...found.values()];
   };
-  return { ...tools, backgroundOf, contentOf };
+  return { ...tools, backgroundsOf, contentOf };
 }
 
 type BackgroundTools = ReturnType<typeof backgroundTools>;
 
 function textTools(tools: BackgroundTools) {
-  const { backgroundOf, contentOf, contrast, effectOn, hex, paintOf, styleOf } = tools;
+  const { backgroundsOf, contentOf, contrast, effectOn, hex, paintOf, styleOf } = tools;
   const LARGE_TEXT_PX = 24;
   const LARGE_BOLD_TEXT_PX = 18.66;
   const BOLD = 700;
@@ -303,18 +302,23 @@ function textTools(tools: BackgroundTools) {
     if (isTurnedByLetter(text)) return { reason: 'its letters are turned one by one' };
     const matrix = text.getScreenCTM();
     if (matrix === null) return { reason: 'its place is unknown' };
-    const background = backgroundOf(text, matrix);
-    if ('reason' in background) return background;
+    const backgrounds = backgroundsOf(text, matrix);
+    if ('reason' in backgrounds) return backgrounds;
+    const [worst] = backgrounds
+      .map((background) => ({ background, ratio: contrast(color, background) }))
+      .sort((one, two) => one.ratio - two.ratio);
+    if (worst === undefined) return { reason: 'it has no letters to measure' };
     const { fontSize, fontWeight } = styleOf(text);
     const scale = Math.min(Math.hypot(matrix.a, matrix.b), Math.hypot(matrix.c, matrix.d));
     const size = Number.parseFloat(fontSize) * scale;
     const isBold = Number(fontWeight) >= BOLD;
     const needed = size >= (isBold ? LARGE_BOLD_TEXT_PX : LARGE_TEXT_PX) ? 3 : 4.5;
-    const ratio = contrast(color, background);
-    if (ratio >= needed) return undefined;
-    const shown = String(Math.floor(ratio * 100) / 100);
-    const pair = `${hex(color)} on ${hex(background)}, ${size.toFixed(1)}px`;
-    return { reason: `its contrast is ${shown} and has to be ${String(needed)} (${pair})` };
+    if (worst.ratio >= needed) return undefined;
+    const shown = String(Math.floor(worst.ratio * 100) / 100);
+    const pair = `${hex(color)} on ${hex(worst.background)}, ${size.toFixed(1)}px`;
+    const low = `its contrast is ${shown} and has to be ${String(needed)} (${pair})`;
+    if (backgrounds.length === 1) return { reason: low };
+    return { reason: `${low}, it lies over several colors: ${backgrounds.map(hex).join(', ')}` };
   };
   const modal = [...document.querySelectorAll('dialog:modal')].at(-1);
   const needsContrast = (text: SVGTextContentElement): boolean =>
@@ -388,7 +392,7 @@ async function measure(page: Page, targets: readonly string[]): Promise<Measurem
 
 /**
  * Measures the contrast of the text in SVG images, which axe leaves open. Text fails with a reason
- * when its contrast is too low or has no single true value. `withoutPopups` runs an action while
+ * when its contrast is too low or can't be known. Over several plain colors the lowest one counts. `withoutPopups` runs an action while
  * the open popups are transparent, for the text that they cover.
  */
 export async function measureSvgText(

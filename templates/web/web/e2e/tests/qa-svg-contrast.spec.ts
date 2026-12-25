@@ -52,7 +52,10 @@ async function findings(page: Page): Promise<string[]> {
   ];
 }
 
-const LINE = '<path d="M0 31 H200" stroke="#cccccc" stroke-width="1" fill="none" />';
+const halfBar = (color: string): string => `<rect width="40" height="60" fill="${color}" />`;
+const line = (color: string): string =>
+  `<path d="M0 31 H200" stroke="${color}" stroke-width="1" fill="none" />`;
+const dot = (color: string): string => `<circle cx="42" cy="30" r="3" fill="${color}" />`;
 
 const OUTSIDE = 'width="200" height="20" style="overflow: visible; margin-bottom: 40px;';
 
@@ -71,6 +74,9 @@ const PASSES: Record<string, string> = {
   'text on two shapes of one color': chart(
     `<rect width="45" height="60" fill="#1d4ed8" /><rect x="45" width="155" height="60" fill="#1d4ed8" />${label('style="fill: #ffffff"')}`,
   ),
+  'dark text half on a light bar': chart(halfBar('#dbeafe') + label()),
+  'dark text on a light line of one pixel': chart(line('#cccccc') + label()),
+  'dark text on a light dot smaller than a letter': chart(dot('#dbeafe') + label()),
   'turned text beside a bar': chart(
     `<rect x="60" y="100" width="60" height="40" fill="#1d4ed8" /><text x="20" y="20" transform="rotate(45 20 20)" fill="#111111">Turned label</text>`,
     'width="200" height="160"',
@@ -111,14 +117,21 @@ const FAILS: Record<string, readonly [body: string, reason: RegExp]> = {
     chart(label('style="fill: #bbbbbb"'), `${OUTSIDE} color: #111111"`),
     /its contrast is 1\.91/u,
   ],
-  'text half on a bar': [
-    chart(`<rect width="40" height="60" fill="#dbeafe" />${label()}`),
-    /it lies over several colors: #dbeafe, #ffffff/u,
+  'dark text half on a dark bar': [
+    chart(halfBar('#1d4ed8') + label()),
+    /contrast is 2\.\d+ .*#111111 on #1d4ed8, 16\.0px\), it lies over several colors: #1d4ed8, #ffffff$/u,
   ],
-  'text on a line of one pixel': [chart(LINE + label()), /several colors: .*#cccccc/u],
-  'text on a dot smaller than a letter': [
-    chart(`<circle cx="42" cy="30" r="3" fill="#dbeafe" />${label()}`),
-    /it lies over several colors/u,
+  'dark text on a dark line of one pixel': [
+    chart(line('#1d4ed8') + label()),
+    /#111111 on #1d4ed8, .* several colors: /u,
+  ],
+  'dark text on a dark dot smaller than a letter': [
+    chart(dot('#1d4ed8') + label()),
+    /#111111 on #1d4ed8, .* several colors: /u,
+  ],
+  'white text on the page and half on a dark bar': [
+    chart(halfBar('#1d4ed8') + label('style="fill: #ffffff"')),
+    /contrast is 1 .*#ffffff on #ffffff, .* several colors: /u,
   ],
   'text on a gradient': [
     chart(`<rect width="200" height="60" fill="url(#fade)" />${label()}`),
@@ -148,7 +161,7 @@ const FAILS: Record<string, readonly [body: string, reason: RegExp]> = {
   ],
   'text on the border of a box': [
     `<div style="margin-top: 20px; border-top: 30px solid #1d4ed8"><div style="margin-top: -40px">${chart(label())}</div></div>`,
-    /#111111 on #1d4ed8|several colors: .*#1d4ed8/u,
+    /#111111 on #1d4ed8/u,
   ],
   'text on a box with a painted ::before': [
     `<div class="striped">${chart(label())}</div>`,
