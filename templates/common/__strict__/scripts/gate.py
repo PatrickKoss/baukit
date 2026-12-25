@@ -35,7 +35,13 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from gate_admission import Admission, admission_error, admission_limits
+from gate_admission import (
+    Admission,
+    admission_error,
+    admission_limits,
+    quiet_steps,
+    quiet_steps_error,
+)
 from gate_compiler import (
     DEFAULT_NEXTEST_THREADS,
     choose_wrapper,
@@ -813,7 +819,7 @@ class CoreBudget:
                 usable = pool.available() - self.debt - held
                 self.order.report(ticket, usable >= minimum)
                 if usable >= minimum and self.order.turn(ticket):
-                    if held:
+                    if held or self.debt:
                         want = min(want, usable)
                     break
                 self.condition.wait(POOL_POLL_SECONDS)
@@ -1569,7 +1575,7 @@ class Runner:
                 f"gate: [{lane}] {step.name} waits for the host: {', '.join(reasons)}", flush=True
             )
 
-        admitted = self.admission.admit(announce, self.reserved_memory(step))
+        admitted = self.admission.admit(announce, self.reserved_memory(step), step.name)
         if admitted.forced:
             print(
                 f"gate: [{lane}] {step.name} starts after {admitted.waited:.0f} s, past the "
@@ -2504,7 +2510,7 @@ def lease_lines(
     return lines
 
 
-def admission_lines(admission: Admission | None) -> list[str]:
+def admission_lines(admission: Admission | None, planned: list[PlannedStep]) -> list[str]:
     if admission is None:
         return ["admission: off"]
     limits = admission.limits
@@ -2513,7 +2519,12 @@ def admission_lines(admission: Admission | None) -> list[str]:
         f"{limits.max_runnable_per_core:g} runnable per core, above "
         f"{limits.min_mem_available_percent:g}% MemAvailable and below "
         f"{limits.max_psi_some_avg10:g} PSI, each tightened by a band of {limits.band:g}; "
-        f"{limits.settle_seconds:g} s settle, at most {limits.max_wait_seconds:g} s wait"
+        f"{limits.settle_seconds:g} s settle, at most {limits.max_wait_seconds:g} s wait",
+        *(
+            f"admission: {name} starts below {admission.quiet_steps[name]:g} load per core"
+            for name in (item.step.name for item in planned)
+            if name in admission.quiet_steps
+        ),
     ]
 
 
@@ -2535,7 +2546,9 @@ def host_sharing(
         HostSampler.from_environment(environment, log_directory / HOST_LOG),
         SlotLeases.from_environment(environment),
         counted_map(settings, environment),
-        Admission.from_environment(environment, admission_limits(settings), log_directory),
+        Admission.from_environment(
+            environment, admission_limits(settings), log_directory, quiet_steps(settings)
+        ),
         emulator_span(
             [item.step for item in planned], settings, environment, command, log_directory
         ),
@@ -2544,7 +2557,7 @@ def host_sharing(
 
 def sharing_lines(planned: list[PlannedStep], sharing: HostSharing, settings: dict) -> list[str]:
     return [
-        *admission_lines(sharing.admission),
+        *admission_lines(sharing.admission, planned),
         *lock_lines(planned, sharing),
         *lease_lines(planned, sharing, light_settings(settings)),
         *wait_lines(sharing.waits),
@@ -2910,6 +2923,11 @@ def validate_gate_settings(
         or step_costs_error(settings, {step.name for step in steps}, set(light))
         or jobserver_error(settings)
         or admission_error(settings)
+        or quiet_steps_error(
+            settings,
+            {step.name for step in steps},
+            {step.name for step in steps if is_light(step, light)},
+        )
         or cache_settings_error(settings, [step.name for step in steps])
         or lane_budget_error(settings)
         or tiers_error(settings, steps)

@@ -1,6 +1,6 @@
 # baukit-audit
 
-A tamper-evident audit log on PostgreSQL. Each tenant has its own hash chain: every entry stores the
+A tamper-evident audit log on PostgreSQL. Each tenant has hash chains of its own: every entry stores the
 hash of the entry before it, so an edited, removed or reordered row no longer links up and the daily
 verification reports it.
 
@@ -19,13 +19,15 @@ with the change it records.
 
 ## Events
 
-`AuditEvent` is a typed enum, schema version 1 (`EVENT_VERSION`):
+`AuditEvent` is a typed enum, schema version 2 (`EVENT_VERSION`):
 
 | Event | Data class |
 |---|---|
 | `login` | security |
-| `api_token_created`, `api_token_revoked`, `confidential_read` | security |
-| `data_exported`, `subject_erased`, `consent_changed` | privacy |
+| `api_token_created`, `api_token_revoked`, `client_grant_changed`, `confidential_read` | security |
+| `data_exported`, `subject_erased` | privacy |
+| `billing_changed` | billing |
+| `consent_changed` | consent |
 | `role_changed`, `admin_action`, `config_changed` | administration |
 
 Events hold pseudonymous subject ids (`SubjectRef`), opaque ids (token id, request id) and codes.
@@ -33,6 +35,70 @@ A `Code` accepts only `a-z`, `0-9` and `._:-`, up to 64 bytes, so a name, an ema
 token cannot go into a role, action or config key. There is no field for IP addresses or user
 agents. A new field in an existing event bumps `EVENT_VERSION`. A new event type starts at the
 current version, because no stored entry of that type exists yet.
+
+An entry says in `event_version` which version wrote it, and entries of version 1 still verify. Version 2
+added `permissions` to `api_token_created` and `given_at` to `consent_changed`. In an entry of version 1 they
+are `None`, and the payload digest leaves them out. Version 1 stored `consent_changed` in the privacy class.
+Such an entry keeps that class and follows the retention of consent.
+
+`client_grant_changed` records what an OAuth client may do for an account. Its `change` is `created`,
+`changed`, `revoked` or `reconnected`, and `permissions` holds what the client may do after it. That is
+nothing after a revoke.
+
+`consent_changed` records a grant or a withdrawal. A withdrawal has the time the consent was given in
+`given_at`, unless there was no consent before it.
+
+`billing_changed` records that an account bought, renewed, changed, cancelled or got back the money for
+something. The app that sells writes it, with the number of the invoice or the id of the purchase as
+`reference`. The entry does not replace the invoice. A `BillingReference` takes letters, digits and `._:/#-`,
+up to 128 bytes.
+
+```rust,ignore
+let sale = AuditAction::BillingChanged(ChangedBilling {
+    account,
+    change: BillingChange::Purchased,
+    reference: &BillingReference::new("INV-2026-0042")?,
+});
+audit_events.record_in(&mut transaction, sale, now).await?;
+```
+
+Record it behind the erasure fence. After an erasure `record_in` would give the account a new pseudonym. A
+refund that arrives after the erasure goes in with `append_in_transaction` and a new random `SubjectRef`.
+
+## Three chains per tenant
+
+A chain only shrinks from its start, so an entry that stays for years holds back every entry after it. The
+entries that stay long have chains of their own:
+
+| `AuditChain` | Entries | `tenant_id` in the tables |
+|---|---|---|
+| `Main` | security, privacy and administration | the tenant |
+| `Consent` | consent, and a copy of `subject_erased` for an account that has consent entries | the tenant and `#consent` |
+| `Billing` | billing | the tenant and `#billing` |
+
+`append` picks the chain from the data class. Verification, retention, `tenants` and the maintenance job take
+the tenant and cover all three. `entries` and `head` read one chain, so they ask for it. A tenant has one
+pseudonym per account for all chains.
+
+An SQL query of your own on these tables that compares `tenant_id` with the tenant sees the main chain only.
+Read `tenant_id IN ($1, $1 || '#consent', $1 || '#billing')` for all of them.
+
+A `TenantId` has at most 120 bytes and does not end with `#consent` or `#billing`.
+
+A consent entry of version 1 lies in the main chain. It stays there and still holds back the entries after it
+until it goes.
+
+An erasure of an account with consent entries appends to the consent chain and to the main chain, in one
+transaction. The entry in the main chain goes after 400 days, and the consent chain still knows when the
+consents ended.
+
+### Lock order
+
+A transaction that writes to more than one chain does so in the order billing, consent, main. Each append locks
+the head of its chain until the transaction ends, so two transactions with different orders can block each
+other. PostgreSQL then ends one with 40P01. Rows of the product come before the first append, and the subject
+lock of an erasure comes before those: subject lock, rows such as client grants, then the heads.
+`withdraw_and_erase_consents` followed by `subject_erased` keeps the order. Record a sale before both.
 
 ## Pseudonymous subjects and erasure
 
@@ -52,16 +118,19 @@ baukit-auth, baukit-erasure and baukit-data-subject can depend on it without a c
 |---|---|---|
 | `login` | `BrowserSessionState` (baukit-auth) | after the exchange commits the session |
 | `api_token_created`, `api_token_revoked` | `ApiTokenService` (baukit-auth) | after the store write |
+| `client_grant_changed` | `PostgresClientGrantStore` (baukit-auth) | in the transaction of the change |
+| `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
+| `data_exported` | data-subject export worker | in the result transaction, once per subject |
+| `consent_changed` | `PostgresConsentStore` (baukit-data-subject) | in the transaction that appends the consent record |
+| `consent_changed` | `withdraw_and_erase_consents` (baukit-data-subject) | in the erasure transaction, a withdrawal for each active consent |
+| `billing_changed` | the app that sells | in the transaction that stores the sale |
+| `config_changed` | `audited_log_level_router` (baukit-ops) | before `PUT /ops/log-level` changes the filter; a failed record leaves the filter and answers 503 |
+| `config_changed` | `audited_rotate_keys_router` (baukit-ops) | before `POST /admin/keys/rotate` asks for a rotation, with the key `rotate_keys:<ring>`; a failed record requests nothing and answers 503 |
 
 Every emitter names the account by its authentication subject, the key erasure forgets. API tokens
 only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditAccount`; the default
 `OwnerIdIsSubject` is for products whose owner id is the subject. `ApiTokenVerifier` gives the principal
-the same subject.
-| `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
-| `data_exported` | data-subject export worker | in the result transaction, once per subject |
-| `consent_changed` | `PostgresConsentStore` (baukit-data-subject) | in the transaction that appends the consent record |
-| `config_changed` | `audited_log_level_router` (baukit-ops) | before `PUT /ops/log-level` changes the filter; a failed record leaves the filter and answers 503 |
-| `config_changed` | `audited_rotate_keys_router` (baukit-ops) | before `POST /admin/keys/rotate` asks for a rotation, with the key `rotate_keys:<ring>`; a failed record requests nothing and answers 503 |
+the same subject. Client grants do the same.
 
 Crates that already hold a PostgreSQL transaction call `TransactionalAuditEvents::record_in` (the
 `postgres` feature), so the entry commits or rolls back with the action. `PostgresAuditEvents`
@@ -107,28 +176,34 @@ then for each field, in the order of the table below:
 |---|---|
 | `login` | `subject`, `method`, `outcome` |
 | `role_changed` | `actor`, `subject`, `role`, `change` |
-| `api_token_created`, `api_token_revoked` | `actor`, `subject`, `token_id` |
+| `api_token_created` | `actor`, `subject`, `token_id`, and from version 2 `permissions` |
+| `api_token_revoked` | `actor`, `subject`, `token_id` |
+| `client_grant_changed` | `actor`, `subject`, `grant_id`, `change`, `permissions` |
 | `data_exported`, `subject_erased` | `actor`, `subject`, `request_id` |
 | `admin_action` | `actor`, `action`, `target` |
 | `config_changed` | `actor`, `key` |
 | `confidential_read` | `actor`, `table`, `record_id`, `purpose` |
-| `consent_changed` | `subject`, `purpose`, `policy_version`, `change` |
+| `consent_changed` | `subject`, `purpose`, `policy_version`, `change`, and `given_at` when the entry has it |
+| `billing_changed` | `subject`, `change`, `reference` |
 
-UUIDs are lowercase hyphenated text. `actor` is absent for the system and the subject UUID otherwise.
-Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`, `withdrawn`).
+UUIDs are lowercase hyphenated text. `permissions` is the sorted codes joined with a comma, and empty text when there
+is none. `given_at` is the text in the JSON payload, RFC 3339 in UTC. `actor` is absent for the system and the subject
+UUID otherwise. Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`,
+`withdrawn`).
 
 The entry bytes are:
 
 ```text
-lp("baukit-audit/entry/v1") lp(tenant_id) u64(seq) i64(occurred_at, microseconds since 1970)
+lp("baukit-audit/entry/v1") lp(chain key) u64(seq) i64(occurred_at, microseconds since 1970)
 lp(data_class) lp(event_type) u32(event_version)
 0x00, or 0x01 followed by the 16 subject UUID bytes
 payload_digest (32 bytes)
 ```
 
-and `hash = SHA-256(prev_hash || entry bytes)`. The first entry of a tenant has a `prev_hash` of 32
-zero bytes. `fixtures/audit/chain-v1.json` holds three chained entries with their bytes and hashes,
-computed by a separate reference encoder. `tests/vectors.rs` replays them.
+and `hash = SHA-256(prev_hash || entry bytes)`. The chain key is what the column `tenant_id` holds, so an entry that
+moves into another chain no longer matches its hash. The first entry of a chain has a `prev_hash` of 32 zero bytes.
+`fixtures/audit` holds a chain of each event version with its bytes and hashes, computed by a separate reference
+encoder. `tests/vectors.rs` replays them.
 
 ## Database guards
 
@@ -141,14 +216,18 @@ The triggers raise SQLSTATE `42501` for:
 
 - any `UPDATE` of an entry, except setting a present payload to `NULL` with every other column
   unchanged (retention redaction; the digest stays, so the chain still verifies);
-- any `DELETE` of an entry at or above the tenant's anchor, and any `TRUNCATE`;
+- any `DELETE` of an entry at or above the anchor of its chain, and any `TRUNCATE`;
 - moving a head backwards, changing a hash without a new entry, or deleting a head.
 
-Appends lock the tenant's head row with `SELECT ... FOR UPDATE`, so parallel appends for one tenant
+Appends lock the head row of the chain with `SELECT ... FOR UPDATE`, so parallel appends to one chain
 queue up and the `(tenant_id, seq)` primary key never sees a fork.
 
 The triggers stop the application role. A database owner can drop them. The chain is what detects
 that kind of change afterwards.
+
+It does not detect everything. An owner who deletes all entries of a chain together with its head leaves no
+break. That holds for each of the three chains, so all sales or all consents of a tenant can go this way while
+its main chain still verifies. Keep backups that this person cannot change.
 
 So do not let the API and the worker log in as the owner of the tables. Their login needs these rights:
 
@@ -162,31 +241,52 @@ neither `DELETE` nor `UPDATE (payload)`. See [Retention](#retention) for a purge
 
 ## Retention
 
-`RetentionPolicy` sets a period per data class (defaults: security 400 days, privacy 3 years,
-administration 400 days). `AuditLog::retain_batch` does two things, each in its own transaction and
-for at most `limit` rows:
+`RetentionPolicy` says how long the entries of a data class stay:
+
+| Data class | Default | Counts from |
+|---|---|---|
+| security, privacy, administration | 400 days | the entry |
+| consent | 3 years | the end of the consent |
+| billing | 10 years, fixed | the end of the calendar year of the entry |
+
+`RetentionPolicy::with_days` changes a period, but not the one of billing. The end of a year is midnight in UTC.
+A sale in the last 14 hours of a year counts for the next year, because it is New Year already in some time
+zones.
+
+A consent ends with the next `consent_changed` of the same account and purpose, or with the erasure of the
+account. Until then its entry stays, however old it is. A withdrawal counts from its own time.
+
+Retention works on one chain after the other, main, consent, billing. In each chain it does two things:
 
 1. It redacts the payload of expired entries. The row and its digest stay. Appends go on meanwhile.
-2. It moves the tenant's anchor towards the first entry that has not expired, records the
+2. It moves the anchor of the chain towards the first entry that has not expired, records the
    `prev_hash` of the entry at the new anchor as `anchor_prev_hash`, and deletes every row below it.
-   Appends of the tenant wait for this transaction.
+   Appends to the chain wait for this transaction.
 
-`AuditLog::apply_retention` repeats this until nothing expired is left.
+`AuditLog::retain_batch` does one step for at most `limit` rows in a transaction of its own. It takes a
+`RetentionCursor` and returns the one for the next batch, or `None` when all chains are done. A redaction goes
+on after the last entry it redacted, so no batch looks at the active consents before it again.
+`AuditLog::apply_retention` runs all batches from `RetentionCursor::START`.
 
 The verifier starts at the anchor with `anchor_prev_hash`, so the rest of the chain still verifies.
-An entry of a longer-lived class holds back deletion of the rows after it, but those rows lose their
-payload on time.
+An entry that stays longer holds back deletion of the rows after it in its chain, but those rows lose their
+payload on time. What stays of them is the time, the type and the pseudonym. In the consent chain an active
+consent does that to the consents after it, and each verification reads them. No login or other entry of the
+main chain waits for a consent or a sale.
 
 ## Verification and the recurring job
 
-`ChainVerification::verify_all` walks every tenant from its anchor to the head it read first. It
-then checks up to 500 entries appended during the walk, so an append is never a break. If retention
-moves the anchor past the walk, the walk starts again from the new anchor. It records:
+`ChainVerification::verify_all` walks the three chains of every tenant, each from its anchor to the head it read
+first. It then checks up to 500 entries appended during the walk, so an append is never a break. If retention moves
+the anchor past the walk, the walk starts again from the new anchor. It records:
 
 | Metric | Type | Labels |
 |---|---|---|
 | `audit_chain_verifications_total` | counter | `outcome`: `intact`, `broken`, `error` |
 | `audit_chain_broken_tenants` | gauge | none |
+
+Both count tenants. A tenant with a break in any chain counts once as `broken`, and the log line names the
+chain.
 
 It returns an error when it could not read a chain. It verifies the others first, and the gauge does
 not fall to zero in that case.
@@ -268,6 +368,27 @@ the first transaction ends. The same holds for the feed of a member who acts for
 page 200 entries, a filter 32 actions. There is no total. A page that takes longer than 2 seconds fails. The
 query walks the primary key `(feed, id)` between two ids made from the period, so it needs no sort and no
 other index. A filter that matches little still reads the entries of the owner in the period.
+
+### Security events
+
+A user wants to see sign-ins, tokens and connected apps next to the changes of notes. `FeedAuditEvents` of
+baukit-erasure, with the feature `activity`, takes the place of `PostgresAuditEvents`. It writes the audit entry
+and a copy in the feed in one transaction.
+
+| Action | Code in the feed | Object |
+|---|---|---|
+| `login` | `account.login` | |
+| `role_changed` | `role.granted`, `role.revoked` | |
+| `api_token_created`, `api_token_revoked` | `api_token.created`, `api_token.revoked` | the token |
+| `client_grant_changed` | `client_grant.created`, `.changed`, `.revoked`, `.reconnected` | the grant |
+| `data_exported` | `data.exported` | |
+| `consent_changed` | `consent.granted`, `consent.withdrawn` | |
+| `confidential_read` by someone else | `data.opened` | |
+
+`SecurityActivity::ALL` lists the values, so a product can test that each code has a label. The other events
+stay out of the feed. The name of a role and the purpose of a consent are not in it either.
+
+An action of someone else shows as support, without the person and without the credential.
 
 ### Erasure, retention and rights
 

@@ -17,6 +17,8 @@ workspace = true
 
 [features]
 default = ["keycloak", "api-providers"]
+# `FeedAuditEvents`, which copies security events into the activity feed.
+activity = ["baukit-audit/activity"]
 api-providers = ["dep:baukit-egress", "dep:url"]
 keycloak = ["dep:baukit-auth", "dep:baukit-egress", "dep:url"]
 # Emits ErasureSaga trace events into baukit_trace_events (see src/trace.rs).
@@ -60,7 +62,7 @@ uuid.workspace = true
 baukit-erasure = { path = ".", features = ["test-support"] }
 baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "maintenance", "test-support"] }
 metrics-util.workspace = true
-baukit-auth = { path = "../baukit-auth" }
+baukit-auth = { path = "../baukit-auth", features = ["sqlx-postgres"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-test = { path = "../baukit-test" }

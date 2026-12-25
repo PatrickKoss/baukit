@@ -443,6 +443,17 @@ ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
 revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
 the default permissions again.
 
+`with_audit_events` records a `client_grant_changed` entry for each created, changed, revoked and
+reconnected grant, in the transaction of the change. If the entry cannot be written, the change does not
+stay. The first request of a client then fails too. Entries name the account by its owner id. Set
+`with_audit_account` when that is not the authentication subject, as for API tokens:
+
+```rust,ignore
+let store = PostgresClientGrantStore::new(pool.clone())
+    .with_audit_events(PostgresAuditEvents::new(pool, tenant))
+    .with_audit_account(accounts);
+```
+
 ### Check the grant on every request
 
 `check_client_grant` puts the `Caller` with its stored grant into the request extensions, before
@@ -549,6 +560,8 @@ async fn delete_note(
 # }
 ```
 
+- With a security feed, begin the transaction with `TransactionalAuditEvents::begin` or
+  `begin_fenced_write` instead of `pool.begin()`. See the README of `baukit-erasure`.
 - Call it after the product's own statements and before the transaction records an audit entry, then
   commit. A revoke locks the grant first and the audit chain second, so the other order can deadlock.
 - A revoke waits until the transaction ends, so keep that time short, and never call another service
@@ -751,6 +764,13 @@ let _tokens = ApiTokenService::new(Arc::new(store));
 # Ok(())
 # }
 ```
+
+### Record a token in its own transaction
+
+`issue` stores the token first and records it afterwards. To commit both together, insert the prepared token
+with `insert_api_token` as shown below, then call
+`tokens.record_created_in(&mut transaction, subject, &token)` and commit. `subject` is the authentication
+subject of the owner.
 
 ### Insert in a caller-owned transaction
 

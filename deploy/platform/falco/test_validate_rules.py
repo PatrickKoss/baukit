@@ -60,6 +60,14 @@ def validate(*rules_files: Path) -> subprocess.CompletedProcess[str]:
 
 REFUSING_REGISTRY_DOCKER = """#!/usr/bin/env bash
 case "$*" in
+"image inspect "*) exit 1 ;;
+"pull "*)
+  printf 'pull\\n' >>"$FAKE_DOCKER_DIR/pulls"
+  (($(wc -l <"$FAKE_DOCKER_DIR/pulls") > 1)) || {
+    echo "$PULL_FAILURE" >&2
+    exit 1
+  }
+  ;;
 *falcoctl@*)
   printf 'attempt\\n' >>"$FAKE_DOCKER_DIR/attempts"
   (($(wc -l <"$FAKE_DOCKER_DIR/attempts") > REFUSED_DOWNLOADS)) || {
@@ -76,7 +84,9 @@ esac
 
 
 class PluginDownloadTest(unittest.TestCase):
-    def validate_with_refusals(self, refused: int) -> tuple[subprocess.CompletedProcess[str], int]:
+    def validate_with_refusals(
+        self, refused: int, pull_failure: str = "read: connection reset by peer"
+    ) -> tuple[subprocess.CompletedProcess[str], int]:
         with tempfile.TemporaryDirectory() as directory:
             docker = Path(directory) / "docker"
             docker.write_text(REFUSING_REGISTRY_DOCKER, encoding="utf-8")
@@ -90,13 +100,23 @@ class PluginDownloadTest(unittest.TestCase):
                     "PATH": f"{directory}:{os.environ['PATH']}",
                     "XDG_CACHE_HOME": f"{directory}/cache",
                     "FAKE_DOCKER_DIR": directory,
+                    "PULL_FAILURE": pull_failure,
+                    "DOCKER_RETRY_DELAY_SECONDS": "0",
                     "REFUSED_DOWNLOADS": str(refused),
                     "BAUKIT_FALCO_PLUGIN_ATTEMPTS": "3",
                     "BAUKIT_FALCO_PLUGIN_BACKOFF_SECONDS": "0",
                 },
             )
-            attempts = len((Path(directory) / "attempts").read_text(encoding="utf-8").splitlines())
-            return result, attempts
+            attempts = Path(directory) / "attempts"
+            if not attempts.exists():
+                return result, 0
+            return result, len(attempts.read_text(encoding="utf-8").splitlines())
+
+    def test_a_missing_falco_image_ends_the_check(self) -> None:
+        result, attempts = self.validate_with_refusals(0, "manifest unknown: manifest unknown")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((attempts, "attempt 1 of" in result.stderr), (0, False), result.stderr)
 
     def test_a_refused_download_is_tried_again(self) -> None:
         result, attempts = self.validate_with_refusals(2)

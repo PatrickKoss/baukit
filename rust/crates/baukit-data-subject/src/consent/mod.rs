@@ -5,6 +5,8 @@
 
 mod domain;
 #[cfg(feature = "consent")]
+mod erasure;
+#[cfg(feature = "consent")]
 mod http;
 mod memory;
 mod policy;
@@ -16,6 +18,8 @@ pub use domain::{
     ConsentChange, ConsentDecision, ConsentError, ConsentRecord, ConsentSource, PolicyVersion,
     Purpose, current_consents,
 };
+#[cfg(feature = "consent")]
+pub use erasure::withdraw_and_erase_consents;
 #[cfg(feature = "consent")]
 pub use http::{
     ConsentOpenApi, ConsentRecordDto, GPC_HEADER, consent_routes, consent_routes_with_clock,

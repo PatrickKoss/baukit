@@ -53,7 +53,10 @@ say. That includes the functions that replace a template step. `count` and `coun
 files to find none. Take the count from the tool's report. A number parsed out of the printed text breaks
 when the tool words it differently.
 
-`scripts/full-stack-e2e.sh` runs with `BAUKIT_GATE_COUNTS` set to a file. Append a line to it, for example:
+The `full-stack-e2e` step counts the tests of the Playwright report that `scripts/full-stack-e2e.sh`
+writes, so start Playwright there with the `json` reporter, for example `--reporter=line,json`. The report
+holds only the last run. A script with several Playwright runs, or with tests of another kind, appends its
+own line to the file in `BAUKIT_GATE_COUNTS`, and the step then leaves the report alone:
 
 ```sh
 echo "checked $flow_count stack flows" >>"$BAUKIT_GATE_COUNTS"

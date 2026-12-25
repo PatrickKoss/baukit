@@ -13,6 +13,9 @@ steps that start together there cannot push it past a limit.
 Past `max_wait_seconds` a step starts although the host is over its limits, and the result says
 why. Such steps still claim the stamp, so steps that reach the limit together start one per
 settle window.
+
+`[quality.admission.quiet_steps]` gives a step a lower load limit of its own. The other limits,
+the band and the maximum wait stay the same, and only that step waits for the lower load.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ import os
 import secrets
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 from gate_host import PROC_ROOT_ENV, HostProbe, HostSample, read_text
@@ -33,6 +36,7 @@ STAMP_DIR_ENVS = ("BAUKIT_HEAVY_SLOT_DIR", "BAUKIT_GATE_LOCK_DIR")
 LOCK_MODE = 0o666
 PERCENT = 100.0
 SWITCH_KEY = "enabled"
+QUIET_STEPS_KEY = "quiet_steps"
 QUIET_SCALE = 0.5
 
 
@@ -68,12 +72,16 @@ def switch_error(value: object) -> str | None:
     return f"gate: quality.admission.{SWITCH_KEY} must be true or false, got {value!r}"
 
 
+def is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def value_error(key: str, value: object) -> str | None:
     if key == SWITCH_KEY:
         return switch_error(value)
     if key not in LIMIT_KEYS:
         return f"gate: quality.admission names unknown key {key}"
-    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+    if not is_number(value) or value < 0:
         return f"gate: quality.admission.{key} must be a number of at least 0, got {value!r}"
     if key == "band" and value >= 1:
         return "gate: quality.admission.band must be below 1"
@@ -86,11 +94,36 @@ def admission_error(settings: Mapping) -> str | None:
     table = admission_table(settings)
     if not isinstance(table, dict):
         return "gate: quality.admission must be a table"
-    return next((error for key, value in table.items() if (error := value_error(key, value))), None)
+    values = {key: value for key, value in table.items() if key != QUIET_STEPS_KEY}
+    return next(
+        (error for key, value in values.items() if (error := value_error(key, value))), None
+    )
+
+
+def quiet_steps(settings: Mapping) -> dict[str, float]:
+    """The highest load per core each declared step starts at."""
+    return admission_table(settings).get(QUIET_STEPS_KEY, {})
+
+
+def quiet_steps_error(settings: Mapping, steps: set[str], light: set[str]) -> str | None:
+    table = quiet_steps(settings)
+    if not isinstance(table, dict):
+        return "gate: quality.admission.quiet_steps must be a table of step names to load per core"
+    general = admission_table(settings).get("max_load_per_core", AdmissionLimits.max_load_per_core)
+    for name, load in table.items():
+        if name not in steps:
+            return f"gate: quality.admission.quiet_steps names unknown step {name}"
+        key = f"quality.admission.quiet_steps.{name}"
+        if name in light:
+            return f"gate: {key} is a light step, which skips admission"
+        if not is_number(load) or not 0 < load < general:
+            return f"gate: {key} must be above 0 and below {general:g}, got {load!r}"
+    return None
 
 
 def admission_limits(settings: Mapping) -> AdmissionLimits | None:
     table = dict(admission_table(settings))
+    table.pop(QUIET_STEPS_KEY, None)
     if not table.pop(SWITCH_KEY, True):
         return None
     return AdmissionLimits(**{key: float(value) for key, value in table.items()})
@@ -179,9 +212,11 @@ class Admission:
         limits: AdmissionLimits,
         stamp: SettleStamp,
         pacing: Pacing | None = None,
+        quiet: Mapping[str, float] | None = None,
     ):
         self.probe = probe
         self.limits = limits
+        self.quiet_steps = quiet or {}
         self.stamp = stamp
         pacing = pacing or Pacing()
         self.clock = pacing.clock
@@ -192,38 +227,49 @@ class Admission:
 
     @classmethod
     def from_environment(
-        cls, environment: Mapping[str, str], limits: AdmissionLimits | None, fallback: Path
+        cls,
+        environment: Mapping[str, str],
+        limits: AdmissionLimits | None,
+        fallback: Path,
+        quiet: Mapping[str, float] | None = None,
     ) -> Admission | None:
         if limits is None or environment.get(ADMISSION_ENV) == "off":
             return None
         root = Path(environment.get(PROC_ROOT_ENV) or "/proc")
         directory = next((environment[n] for n in STAMP_DIR_ENVS if environment.get(n)), None)
         stamp = SettleStamp(Path(directory or fallback) / STAMP_NAME)
-        return cls(HostProbe(root), limits, stamp)
+        return cls(HostProbe(root), limits, stamp, quiet=quiet)
 
-    def pressure(self, reserved_kib: int = 0) -> tuple[list[str], bool]:
+    def limits_of(self, step: str) -> AdmissionLimits:
+        load = self.quiet_steps.get(step)
+        return self.limits if load is None else replace(self.limits, max_load_per_core=load)
+
+    def pressure(self, reserved_kib: int = 0, step: str = "") -> tuple[list[str], bool]:
         """Return the values over their limit and whether the host is quiet."""
+        limits = self.limits_of(step)
         try:
             sample = self.probe.sample()
         except (OSError, ValueError, IndexError):
             return [], True
         if sample is None:
             return [], True
-        reasons = pressure_reasons(sample, self.mem_total_kib, self.limits, 1.0, reserved_kib)
-        quiet = not pressure_reasons(
-            sample, self.mem_total_kib, self.limits, QUIET_SCALE, reserved_kib
-        )
+        reasons = pressure_reasons(sample, self.mem_total_kib, limits, 1.0, reserved_kib)
+        quiet = not pressure_reasons(sample, self.mem_total_kib, limits, QUIET_SCALE, reserved_kib)
         return reasons, quiet
 
     def admit(
-        self, on_wait: Callable[[list[str]], None] = lambda reasons: None, reserved_kib: int = 0
+        self,
+        on_wait: Callable[[list[str]], None] = lambda reasons: None,
+        reserved_kib: int = 0,
+        step: str = "",
     ) -> Admitted:
-        """Wait for room; `reserved_kib` counts as already taken from MemAvailable."""
+        """Wait for room; `reserved_kib` counts as already taken from MemAvailable, and a quiet
+        `step` waits for its own load limit."""
         started = self.clock()
         deadline = started + self.limits.max_wait_seconds
         announced = False
         while True:
-            reasons, quiet = self.pressure(reserved_kib)
+            reasons, quiet = self.pressure(reserved_kib, step)
             overdue = self.clock() >= deadline
             settle = 0.0 if quiet else self.limits.settle_seconds
             left = self.stamp.claim(settle) if overdue or not reasons else 0.0

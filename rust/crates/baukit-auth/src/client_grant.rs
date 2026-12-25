@@ -44,6 +44,8 @@ use crate::{
     access::{Action, Caller, Permission, action_of},
 };
 
+#[cfg(feature = "sqlx-postgres")]
+mod audit;
 mod check;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;

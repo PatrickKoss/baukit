@@ -241,6 +241,17 @@ crates and packages your product uses.
 27. Phone apps with sign-in: `error instanceof OidcError` also works in Jest with `@babel/runtime` 7.29.14 or older. If
     you added a `transform` with `engine: 'hermes'` to `mobile/jest.config.cjs` for this reason, remove it, and copy
     `mobile/src/error-classes.test.ts`.
+28. Copy the scripts that ask a registry again after a reset connection, each with its test. The new gate settings are in
+    `docs/gate-shared-host.md` of the product.
+    - Strict gate: `scripts/quality-gate.sh`, `scripts/gate.py`, `scripts/gate_admission.py`, `scripts/baukit_cli.py`,
+      `docs/quality-gate.md` and the new `docs/gate-shared-host.md`, and link the new document from `docs/README.md`.
+      `baukit check` fails while it is missing.
+    - Backends: `scripts/release.sh`, `scripts/release-dry-run.test.py` and `scripts/backend-image-smoke.sh`. With
+      sign-in also `scripts/test-keycloak-theme-patches.sh`.
+    - Web products: `web/scripts/playwright-image.sh`.
+    - If the result of a gate step depends on the load of the host, give the step a limit under
+      `[quality.admission.quiet_steps]`.
+    - If a gate cannot write to the shared CLI folder, delete `~/.cache/baukit/cli-target/v<version>` once.
 
 ## Upgrading 0.51.4 to 0.52.0
 

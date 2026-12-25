@@ -20,6 +20,13 @@ CHECKER = REPO_ROOT / "deploy" / "smoke" / "admitted_latency.py"
 MANIFEST = REPO_ROOT / "deploy" / "tools.toml"
 FAKE_TOKEN = "not-a-real-token"
 FAKE_DOCKER = """#!/bin/sh
+case $1 in
+  image) exit 1 ;;
+  pull)
+    echo pull >>"$DOCKER_ARGS.pulls"
+    [ "$(wc -l <"$DOCKER_ARGS.pulls")" -gt 1 ] || { echo "$DOCKER_PULL_FAILURE" >&2; exit 1; }
+    exit 0 ;;
+esac
 printf '%s\\n' "$@" >"$DOCKER_ARGS"
 env | sort >"$DOCKER_ENV"
 for arg in "$@"; do
@@ -28,6 +35,7 @@ done
 [ -n "${DOCKER_SAMPLES:-}" ] && cp "$DOCKER_SAMPLES" "$out/samples.csv.gz"
 exit "${DOCKER_EXIT:-0}"
 """
+RESET = "read tcp 10.0.0.2:4->10.0.0.3:443: read: connection reset by peer"
 CSV_HEADER = "metric_name,timestamp,metric_value,scenario\n"
 
 
@@ -60,6 +68,8 @@ class LoadSmokeRunnerTest(unittest.TestCase):
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "HOME": str(self.work),
+            "DOCKER_PULL_FAILURE": RESET,
+            "DOCKER_RETRY_DELAY_SECONDS": "0",
             "DOCKER_ARGS": str(self.args_file),
             "DOCKER_ENV": str(self.work / "env"),
             "DOCKER_SAMPLES": str(
@@ -92,6 +102,13 @@ class LoadSmokeRunnerTest(unittest.TestCase):
         self.assertEqual(
             args[-5:], ["run", "--quiet", "--out", "csv=/out/samples.csv.gz", "/smoke/api-load.js"]
         )
+
+    def test_a_missing_image_fails_at_the_first_pull(self) -> None:
+        result = self.run_runner(DOCKER_PULL_FAILURE="manifest unknown: manifest unknown")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(Path(f"{self.args_file}.pulls").read_text(encoding="utf-8"), "pull\n")
+        self.assertFalse(self.args_file.exists())
 
     def test_passes_only_the_settings_that_are_set(self) -> None:
         self.run_runner(API_URL="http://127.0.0.1:18080", SMOKE_TOKEN=FAKE_TOKEN)

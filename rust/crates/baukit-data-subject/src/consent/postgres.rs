@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::lent::warn_of;
 use baukit_audit::{
-    AuditAction, Code, ConsentChange as AuditConsentChange, NoAuditEvents, TransactionalAuditEvents,
+    AuditAction, ChangedConsent, Code, ConsentChange as AuditConsentChange, NoAuditEvents,
+    TransactionalAuditEvents,
 };
 use baukit_core::savepoint::{lend_transaction, require_lent_transaction};
 use baukit_erasure::begin_fenced_write;
@@ -57,12 +58,26 @@ impl<A> PostgresConsentStore<A> {
     }
 }
 
-fn store_error(error: impl std::error::Error + Send + Sync + 'static) -> ConsentError {
+pub(super) fn store_error(error: impl std::error::Error + Send + Sync + 'static) -> ConsentError {
     ConsentError::Store(Box::new(error))
 }
 
-fn code(value: &str) -> Result<Code, ConsentError> {
+pub(super) fn code(value: &str) -> Result<Code, ConsentError> {
     Code::new(value).map_err(store_error)
+}
+
+/// Serializes the consent writes of one account until the transaction ends.
+pub(super) async fn lock_consents(
+    connection: &mut PgConnection,
+    account: &str,
+) -> Result<(), ConsentError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, $2))")
+        .bind(account)
+        .bind(CONSENT_LOCK_SEED)
+        .execute(connection)
+        .await
+        .map_err(store_error)?;
+    Ok(())
 }
 
 const fn audit_change(decision: ConsentDecision) -> AuditConsentChange {
@@ -94,18 +109,13 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
         at: Timestamp,
     ) -> Result<usize, ConsentError> {
         let mut transaction = begin_fenced_write(&self.pool).await.map_err(store_error)?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, $2))")
-            .bind(account)
-            .bind(CONSENT_LOCK_SEED)
-            .execute(&mut *transaction)
-            .await
-            .map_err(store_error)?;
+        lock_consents(&mut transaction, account).await?;
         lend_transaction(&mut transaction)
             .await
             .map_err(store_error)?;
         let mut appended = 0;
         for change in changes {
-            let inserted = sqlx::query(
+            let inserted = sqlx::query_scalar::<_, Option<SqlxTimestamp>>(
                 "INSERT INTO consent_records \
                  (account, purpose, decision, policy_version, source, recorded_at) \
                  SELECT $1, $2, $3, $4, $5, $6 \
@@ -113,7 +123,11 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
                         FROM consent_records AS latest \
                         WHERE latest.account = $1 AND latest.purpose = $2 \
                         ORDER BY latest.id DESC LIMIT 1) \
-                       IS DISTINCT FROM ($3::text, $4::text)",
+                       IS DISTINCT FROM ($3::text, $4::text) \
+                 RETURNING (SELECT latest.recorded_at FROM ( \
+                     SELECT decision, recorded_at FROM consent_records \
+                     WHERE account = $1 AND purpose = $2 ORDER BY id DESC LIMIT 1) AS latest \
+                   WHERE $3::text = 'withdrawn' AND latest.decision = 'granted')",
             )
             .bind(account)
             .bind(change.purpose.as_str())
@@ -121,22 +135,22 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
             .bind(change.policy_version.as_str())
             .bind(change.source.as_str())
             .bind(at.to_sqlx())
-            .execute(&mut *transaction)
+            .fetch_optional(&mut *transaction)
             .await
-            .map_err(store_error)?
-            .rows_affected();
-            if inserted == 0 {
+            .map_err(store_error)?;
+            let Some(given_at) = inserted else {
                 continue;
-            }
+            };
             appended += 1;
             let purpose = code(change.purpose.as_str())?;
             let policy_version = code(change.policy_version.as_str())?;
-            let action = AuditAction::ConsentChanged {
+            let action = AuditAction::ConsentChanged(ChangedConsent {
                 account,
                 purpose: &purpose,
                 policy_version: &policy_version,
                 change: audit_change(change.decision),
-            };
+                given_at: given_at.map(SqlxTimestamp::to_jiff),
+            });
             self.audit
                 .record_in(&mut transaction, action, at)
                 .await
@@ -254,8 +268,32 @@ fn permitted_subjects<K: Clone + Ord>(
         .collect()
 }
 
-/// Deletes every consent record of `account`. Call it from the product's erasure transaction;
-/// the audit chain keeps the pseudonymous `consent_changed` entries.
+/// Reads the purpose, the policy version and the time of each consent of `account` that is active.
+pub(super) async fn active_consents(
+    connection: &mut PgConnection,
+    account: &str,
+) -> Result<Vec<(String, String, Timestamp)>, ConsentError> {
+    let rows: Vec<(String, String, SqlxTimestamp)> = sqlx::query_as(
+        "SELECT purpose, policy_version, recorded_at FROM ( \
+           SELECT DISTINCT ON (purpose) purpose, policy_version, recorded_at, decision \
+           FROM consent_records WHERE account = $1 ORDER BY purpose, id DESC) AS latest \
+         WHERE decision = 'granted' ORDER BY purpose",
+    )
+    .bind(account)
+    .fetch_all(connection)
+    .await
+    .map_err(store_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|(purpose, policy_version, given_at)| (purpose, policy_version, given_at.to_jiff()))
+        .collect())
+}
+
+/// Deletes every consent record of `account`. The audit chain keeps the pseudonymous `consent_changed`
+/// entries.
+///
+/// A product with an audit log calls [`super::withdraw_and_erase_consents`] in its erasure transaction
+/// instead, which also records the end of each consent.
 ///
 /// # Errors
 ///
