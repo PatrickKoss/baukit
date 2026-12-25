@@ -1,3 +1,4 @@
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { webcrypto } from 'node:crypto';
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
@@ -51,12 +52,7 @@ const FRESH_REGISTRY_TIMEOUT_MS = 30_000;
 
 jest.setTimeout(FRESH_REGISTRY_TIMEOUT_MS);
 
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `eyJhbGciOiJub25lIn0.${encoded.replace(/=+$/u, '')}.signature`;
-}
-
-const accessToken = unsignedJwt({
+const accessToken = fakeAccessToken({
   sub: 'web-user',
   sid: 'web-session',
   exp: Math.floor(Date.now() / 1000) + 300,

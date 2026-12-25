@@ -84,7 +84,7 @@ const ACCOUNT_CLAIMS = [
   'permissions',
 ] as const;
 
-function base64UrlJson(value: unknown): string {
+export function base64UrlJson(value: unknown): string {
   const ascii = JSON.stringify(value).replace(
     /[\u0080-\uffff]/gu,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,

@@ -293,6 +293,7 @@ function NavigationSection<Route extends string>({
           {...common}
           type="button"
           aria-expanded={open}
+          aria-current={active ? 'true' : undefined}
           aria-controls={groupId}
           onClick={() => {
             state.toggleGroup(item.id);

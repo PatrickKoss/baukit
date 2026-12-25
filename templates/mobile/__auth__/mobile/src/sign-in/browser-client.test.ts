@@ -1,4 +1,5 @@
-{% if context.pwa and not context.web %}import { safeAuthErrorMessage } from '@baukit/auth-native';
+{% if context.pwa and not context.web %}import { fakeAccessToken } from '@baukit/api-runtime/testing';
+import { safeAuthErrorMessage } from '@baukit/auth-native';
 import { OidcError } from '@baukit/auth-web';
 import { describe, expect, it } from '@jest/globals';
 
@@ -7,12 +8,7 @@ import { refusalReason } from '../sign-in-refusal';
 import { browserSignInClient, type BrowserProviderClient } from './browser-client';
 import { SessionUnconfirmedError, SignInStoppedError, type SignInClient } from './port';
 
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature`;
-}
-
-const tokenOf = (sub: string) => unsignedJwt({ sub, exp: Math.floor(Date.now() / 1000) + 300 });
+const tokenOf = (sub: string) => fakeAccessToken({ sub });
 const token = tokenOf('user_1');
 
 const flush = () =>
