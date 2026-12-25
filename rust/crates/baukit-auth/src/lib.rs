@@ -105,6 +105,8 @@ mod provider_verifier;
 mod providers;
 mod secret;
 mod startup;
+#[cfg(feature = "sqlx-postgres")]
+mod store_audit;
 #[cfg(test)]
 mod test_discovery;
 mod verifier;

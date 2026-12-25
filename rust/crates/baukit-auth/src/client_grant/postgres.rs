@@ -1,23 +1,34 @@
 use std::collections::BTreeSet;
 
-use baukit_audit::{GrantChange, NoAuditEvents, TransactionalAuditEvents};
+use baukit_audit::{
+    AuditAction, ChangedClientGrant, GrantChange, NoAuditEvents, TransactionalAuditEvents,
+};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Row as _, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 use super::{
     ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError,
     MAX_LISTED_CLIENT_GRANTS, NewClientGrant, ReplacementGrant,
-    audit::{ChangedGrant, GrantAudit},
 };
-use crate::{ApiTokenAuditAccount, OwnerIdIsSubject};
+use crate::{
+    ApiTokenAuditAccount, OwnerIdIsSubject, api_token::permission_codes, store_audit::StoreAudit,
+};
 
 macro_rules! grant_columns {
     () => {
         "id, owner_id, issuer, client_id, label, permissions, resources <> '{}'::jsonb AS narrowed,
          created_at, expires_at, last_used_at, revoked_at"
     };
+}
+
+/// A stored change that has no entry yet.
+struct ChangedGrant<'a> {
+    id: Uuid,
+    change: GrantChange,
+    permissions: &'a BTreeSet<String>,
+    at: Timestamp,
 }
 
 /// PostgreSQL [`ClientGrantStore`] over the table in
@@ -32,7 +43,7 @@ macro_rules! grant_columns {
 #[derive(Clone, Debug)]
 pub struct PostgresClientGrantStore<A = NoAuditEvents, K = OwnerIdIsSubject> {
     pool: PgPool,
-    audit: GrantAudit<A, K>,
+    audit: StoreAudit<A, K>,
 }
 
 impl PostgresClientGrantStore {
@@ -41,10 +52,7 @@ impl PostgresClientGrantStore {
     pub const fn new(pool: PgPool) -> Self {
         Self {
             pool,
-            audit: GrantAudit {
-                events: NoAuditEvents,
-                account: OwnerIdIsSubject,
-            },
+            audit: StoreAudit::NONE,
         }
     }
 }
@@ -56,10 +64,7 @@ impl<A, K> PostgresClientGrantStore<A, K> {
     pub fn with_audit_events<B>(self, audit: B) -> PostgresClientGrantStore<B, K> {
         PostgresClientGrantStore {
             pool: self.pool,
-            audit: GrantAudit {
-                events: audit,
-                account: self.audit.account,
-            },
+            audit: self.audit.with_events(audit),
         }
     }
 
@@ -69,15 +74,46 @@ impl<A, K> PostgresClientGrantStore<A, K> {
     pub fn with_audit_account<J>(self, account: J) -> PostgresClientGrantStore<A, J> {
         PostgresClientGrantStore {
             pool: self.pool,
-            audit: GrantAudit {
-                events: self.audit.events,
-                account,
-            },
+            audit: self.audit.with_account(account),
         }
     }
 }
 
 impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresClientGrantStore<A, K> {
+    async fn account_of(&self, owner_id: Uuid) -> Result<String, ClientGrantStoreError> {
+        self.audit
+            .account_of(owner_id)
+            .await
+            .map_err(ClientGrantStoreError::new)
+    }
+
+    async fn begin(&self) -> Result<Transaction<'static, Postgres>, ClientGrantStoreError> {
+        self.audit
+            .begin(&self.pool)
+            .await
+            .map_err(ClientGrantStoreError::new)
+    }
+
+    async fn commit_recorded(
+        &self,
+        transaction: Transaction<'_, Postgres>,
+        account: &str,
+        changed: ChangedGrant<'_>,
+    ) -> Result<(), ClientGrantStoreError> {
+        let permissions =
+            permission_codes(changed.permissions).map_err(ClientGrantStoreError::new)?;
+        let action = AuditAction::ClientGrantChanged(ChangedClientGrant {
+            account,
+            grant_id: changed.id,
+            change: changed.change,
+            permissions: &permissions,
+        });
+        self.audit
+            .commit_recorded(transaction, action, changed.at)
+            .await
+            .map_err(ClientGrantStoreError::new)
+    }
+
     async fn current(&self, client: &NewClientGrant) -> Result<Option<ClientGrant>, sqlx::Error> {
         let row = sqlx::query(concat!(
             "SELECT ",
@@ -97,8 +133,8 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresClientGrantSt
         &self,
         first: &NewClientGrant,
     ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
-        let account = self.audit.account_of(first.owner_id).await?;
-        let mut transaction = self.audit.begin(&self.pool).await?;
+        let account = self.account_of(first.owner_id).await?;
+        let mut transaction = self.begin().await?;
         let inserted = insert_first(&mut transaction, first)
             .await
             .map_err(ClientGrantStoreError::new)?;
@@ -111,9 +147,7 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresClientGrantSt
             permissions: &grant.permissions,
             at: first.created_at,
         };
-        self.audit
-            .commit_recorded(transaction, &account, created)
-            .await?;
+        self.commit_recorded(transaction, &account, created).await?;
         Ok(Some(grant))
     }
 
@@ -180,8 +214,8 @@ where
         change: ClientGrantChange,
         now: Timestamp,
     ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
-        let account = self.audit.account_of(owner_id).await?;
-        let mut transaction = self.audit.begin(&self.pool).await?;
+        let account = self.account_of(owner_id).await?;
+        let mut transaction = self.begin().await?;
         let row = sqlx::query(concat!(
             "UPDATE client_grants SET label = $3, permissions = $4, expires_at = $5
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
@@ -208,9 +242,7 @@ where
             permissions: &grant.permissions,
             at: now,
         };
-        self.audit
-            .commit_recorded(transaction, &account, changed)
-            .await?;
+        self.commit_recorded(transaction, &account, changed).await?;
         Ok(Some(grant))
     }
 
@@ -220,8 +252,8 @@ where
         grant_id: Uuid,
         revoked_at: Timestamp,
     ) -> Result<bool, ClientGrantStoreError> {
-        let account = self.audit.account_of(owner_id).await?;
-        let mut transaction = self.audit.begin(&self.pool).await?;
+        let account = self.account_of(owner_id).await?;
+        let mut transaction = self.begin().await?;
         let revoked = sqlx::query(
             "UPDATE client_grants SET revoked_at = $3
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL AND revoked_at IS NULL",
@@ -242,9 +274,7 @@ where
             permissions: &BTreeSet::new(),
             at: revoked_at,
         };
-        self.audit
-            .commit_recorded(transaction, &account, changed)
-            .await?;
+        self.commit_recorded(transaction, &account, changed).await?;
         Ok(true)
     }
 
@@ -254,8 +284,8 @@ where
         grant_id: Uuid,
         replacement: ReplacementGrant,
     ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
-        let account = self.audit.account_of(owner_id).await?;
-        let mut transaction = self.audit.begin(&self.pool).await?;
+        let account = self.account_of(owner_id).await?;
+        let mut transaction = self.begin().await?;
         let row = sqlx::query(concat!(
             "WITH replaced AS (
                  UPDATE client_grants SET replaced_at = $5
@@ -288,9 +318,7 @@ where
             permissions: &grant.permissions,
             at: replacement.created_at,
         };
-        self.audit
-            .commit_recorded(transaction, &account, changed)
-            .await?;
+        self.commit_recorded(transaction, &account, changed).await?;
         Ok(Some(grant))
     }
 

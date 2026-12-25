@@ -484,7 +484,9 @@ impl<S, A, K, C> ApiTokenService<S, A, K, C> {
     }
 
     /// Records token creation and revocation through `audit`. A failed audit write fails the
-    /// call after the store write; the caller sees an error and no secret.
+    /// call after the store write; the caller sees an error and no secret. With
+    /// `PostgresApiTokenStore`, give the audit events to the store instead: its entry commits with
+    /// the change.
     #[must_use]
     pub fn with_audit_events<B: AuditEvents>(self, audit: B) -> ApiTokenService<S, B, K, C> {
         ApiTokenService {
