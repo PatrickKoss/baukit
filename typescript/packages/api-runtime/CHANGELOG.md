@@ -11,6 +11,7 @@
 - `OriginCooldown.retryAfterUntil(origin, route?)` returns only the hold from `Retry-After`, and `OriginCooldown.reconnected(origin)` drops the network failures of one origin.
 - The type `ApiRequestInit`, the second parameter of `FetchImplementation`. A `fetch` of your own that takes a `RequestInit` still fits. Hand its `init` on, or the option gets lost.
 - `@baukit/api-runtime/ui-locales` with `uiLocales(locale)`, which both sign-in packages use to send the language of the app.
+- `@baukit/api-runtime/permissions`, the form model for a page about API tokens and connected assistants. `createPermissionsClient(fetch)` reads and changes them and checks every answer. The other functions build the forms, name invalid fields, group the permissions, list the risky ones that a change adds, and say whether access is active, expired or revoked. `permissionFailure(error)` returns a code for a translated text. Its code `no_answer` also covers a 502, a 504 and an answer to a change that cannot be read, because the server may have made the change.
 
 ### Fixed
 
