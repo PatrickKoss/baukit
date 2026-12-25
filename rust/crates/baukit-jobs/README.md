@@ -567,8 +567,8 @@ counts a lease expiry. `job_timeout`
 no longer has to be shorter than the lease.
 
 On shutdown the runner stops claiming and cancels every attempt's
-`JobCancellation`. It waits for attempts until `release_reserve` (default 5 s)
-before the `ShutdownToken` deadline. Then it drops the handlers still running
+`JobCancellation`. It waits for attempts until `release_reserve` (default 5 s, at most
+half of the drain timeout) before the `ShutdownToken` deadline. Then it drops the handlers still running
 and calls `JobStore::release(.., ReleaseReason::Shutdown, ..)` for each, so another
 worker claims them at once with the same attempt count. An attempt that ends in
 a retryable error after shutdown began is released the same way, so a job on
