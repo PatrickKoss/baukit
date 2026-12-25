@@ -7,7 +7,7 @@
 \* Guards: typescript/packages/sync-client/src/conformance-trace.ts
 \* Guards: typescript/packages/data-contracts/src/refused-rows.ts
 \* Mutant: models/ClientSync/ClientSync.tla: `PendingSkips == {Design = "skip_pending"}` -> `PendingSkips == BOOLEAN`
-\* Synced: 4c903a941a9896eeb116984191c22fc87afd1ba6
+\* Synced: 5bb25a6cec541aa4a91fcf5a46445c6a5cca4e5e
 (* One device and one row. Other writers change the row at the server. The
    device shows its own edit at once, keeps it in the outbox until an answer
    settles it, and pulls pages in between. Answers can be late, lost or
