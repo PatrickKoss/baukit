@@ -389,9 +389,10 @@ async fn a_caller_owned_transaction_can_roll_back_a_prepared_token() -> Result<(
         (invalid_grants, ApiTokenError::InvalidGrants),
         (invalid_expiry, ApiTokenError::InvalidExpiry),
     ] {
+        let refused = store.create(invalid).await.expect_err("invalid token");
         assert_eq!(
-            store.create(invalid).await.expect_err("invalid token"),
-            baukit_auth::ApiTokenStoreError::internal(expected),
+            refused.source().map(ToString::to_string),
+            Some(expected.to_string())
         );
     }
     assert_eq!(token_count(&pool).await?, 0);

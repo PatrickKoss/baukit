@@ -5,6 +5,7 @@ mod merged;
 
 mod adapter_vs_fake;
 mod api_token_activity;
+mod api_token_store_errors;
 mod browser_session;
 mod callers;
 mod capture_erasure;

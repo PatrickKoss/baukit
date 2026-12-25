@@ -268,11 +268,15 @@ impl Product {
                 self.phases[attempt] = Phase::Held(hold.id);
                 "held"
             }
-            Err(CreditsError::AlreadySettled | CreditsError::ReservationExpired) => {
+            Err(
+                CreditsError::AlreadySettled { .. }
+                | CreditsError::AlreadyReleased
+                | CreditsError::ReservationExpired,
+            ) => {
                 self.phases[attempt] = Phase::Over;
                 "refused"
             }
-            Err(CreditsError::Unavailable) => unanswered(fault),
+            Err(CreditsError::Unavailable | CreditsError::CoolingDown { .. }) => unanswered(fault),
             other => return Err(format!("{}: reserve answered {other:?}", self.run).into()),
         };
         trace_event!(self.sink, model: MODEL, node: ATTEMPTS[attempt], event: "Reserve",
@@ -311,7 +315,7 @@ impl Product {
         let answer = match self.hub.credits.release(reservation).await {
             Ok(hold) if hold.status == ReservationStatus::Expired => "expired",
             Ok(_) => "released",
-            Err(CreditsError::Unavailable) => unanswered(fault),
+            Err(CreditsError::Unavailable | CreditsError::CoolingDown { .. }) => unanswered(fault),
             other => return Err(format!("{}: release answered {other:?}", self.run).into()),
         };
         if matches!(answer, "released" | "expired") {
@@ -333,7 +337,7 @@ impl Product {
                 job.paid = true;
                 "settled"
             }
-            Err(CreditsError::Unavailable) => unanswered(fault),
+            Err(CreditsError::Unavailable | CreditsError::CoolingDown { .. }) => unanswered(fault),
             Err(CreditsError::ReservationExpired) => "expired",
             other => return Err(format!("{}: settle answered {other:?}", self.run).into()),
         };

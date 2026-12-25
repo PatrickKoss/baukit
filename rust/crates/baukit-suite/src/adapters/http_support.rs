@@ -72,6 +72,7 @@ impl HttpError {
         Self::internal_response(error)
     }
 }
+#[track_caller]
 fn unavailable(code: &str) -> ApiError {
     ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -87,8 +88,7 @@ impl From<SuiteServiceError> for HttpError {
         use SuiteStoreError as S;
         let code = error.code();
         if error.is_database_outage() {
-            tracing::error!(%error, "Suite store unavailable");
-            return unavailable(code).service_wide().into();
+            return unavailable(code).service_wide().with_cause(error).into();
         }
         let status = match &error {
             E::Protocol(P::NotFound) | E::Store(S::NotFound) => StatusCode::NOT_FOUND,
@@ -98,8 +98,7 @@ impl From<SuiteServiceError> for HttpError {
                 StatusCode::CONFLICT
             }
             E::RateLimiter | E::Store(S::Timeout) => {
-                tracing::error!(%error, "Suite request failed");
-                return unavailable(code).into();
+                return unavailable(code).with_cause(error).into();
             }
             E::SignatureInvalid => StatusCode::UNAUTHORIZED,
             E::LinkRevoked | E::Store(S::LinkRevoked) => StatusCode::GONE,
