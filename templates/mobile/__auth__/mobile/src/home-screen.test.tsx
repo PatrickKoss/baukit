@@ -96,7 +96,7 @@ it.each([
   ['de', 'Deine Sitzung wurde nicht verlängert. Prüfe deine Verbindung oder melde dich erneut an.'],
 ] as const)('says in %s that the session was not renewed', async (language, text) => {
   await initializeI18n(language);
-  mockAuthError = 'sessionNotRenewed';
+  mockAuthError = { text: 'sessionNotRenewed' };
   await render(<TodayScreen />);
   expect(screen.getByText(text)).toBeOnTheScreen();
 });

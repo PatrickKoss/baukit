@@ -9,8 +9,8 @@ use std::{
 };
 
 use baukit_mcp::{
-    KeycloakIntrospectionConfig, KeycloakIntrospectionPolicy, McpConfig, McpServices, Principal,
-    ScopedTool, ToolError, ToolService,
+    KeycloakIntrospectionConfig, KeycloakIntrospectionPolicy, McpConfig, McpServices, Permission,
+    Principal, ScopedTool, ToolError, ToolService,
 };
 use baukit_ratelimit::InMemoryRateLimitStore;
 use reqwest::Client;
@@ -25,6 +25,8 @@ use rmcp::{
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
+
 struct Subject;
 impl ToolService for Subject {
     fn tools(&self) -> Vec<ScopedTool> {
@@ -33,8 +35,7 @@ impl ToolService for Subject {
             description: "Read verified subject".into(),
             input_schema: json!({"type":"object","properties":{}}),
             output_schema: None,
-            required_scopes: vec!["items:read".into()],
-            read_only: true,
+            permissions: &[ITEMS_READ],
             annotations: Default::default(),
         }]
     }

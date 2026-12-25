@@ -1,6 +1,6 @@
 use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_telemetry::MetricLabel;
-use std::sync::Arc;
+use std::{borrow::Borrow, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -72,8 +72,7 @@ impl<V, S, A> Clone for Security<V, S, A> {
 /// # Errors
 ///
 /// The errors of [`McpConfig::validate`], [`McpConfigError::Invalid`] for duplicate or invalid
-/// service definitions or for initial scopes that no definition requires, and
-/// [`McpConfigError::Quota`] for an invalid rate-limit quota.
+/// service definitions, and [`McpConfigError::Quota`] for an invalid rate-limit quota.
 pub async fn router<V, S, A, T, R, P>(
     config: McpConfig,
     verifier: V,
@@ -95,7 +94,7 @@ where
     config.validate()?;
     register_request_families();
     let services = Arc::new(RegisteredServices::new(services)?);
-    let initial_scopes = services.catalog.initial_scopes(&config)?;
+    let initial_scopes = services.catalog.initial_scopes(&config);
     let metadata = config.metadata(initial_scopes.clone());
     let mut transport = StreamableHttpServerConfig::default();
     transport.legacy_session_mode = false;
@@ -560,7 +559,7 @@ fn challenge<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
     state: &Security<V, S, A>,
     status: StatusCode,
     code: &str,
-    scopes: &[String],
+    scopes: &[impl Borrow<str>],
 ) -> Response {
     let scope = if scopes.is_empty() {
         String::new()

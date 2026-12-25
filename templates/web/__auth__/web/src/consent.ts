@@ -4,7 +4,6 @@ import {
   AccountConsent,
   consentSubject,
   type AccountConsentSnapshot,
-  type ConsentNotice,
 } from '@baukit/api-runtime/consent';
 
 import { analytics } from './analytics';
@@ -22,12 +21,6 @@ export const accountConsent = new AccountConsent({
   },
   storageKey: `${PRODUCT_NAME}:account-consent:v1`,
 });
-
-export const consentNoticeText: Readonly<Record<ConsentNotice, string>> = {
-  policy_changed: 'The privacy policy changed. Please choose again.',
-  global_privacy_control: 'Your browser asks sites not to track you, so analytics is off.',
-  not_saved: 'We could not confirm your choice with the server.',
-};
 
 export interface Consent extends AccountConsentSnapshot {
   readonly choose: (next: ConsentState) => void;

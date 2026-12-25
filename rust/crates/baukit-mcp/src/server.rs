@@ -1,6 +1,7 @@
 use baukit_core::clock::{Clock as _, SystemClock};
 use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc};
 
+use baukit_auth::access::{Action, Permission};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -14,8 +15,8 @@ use serde_json::{Value, json};
 use tracing::Instrument as _;
 
 use crate::capabilities::{
-    ScopedPrompt, ScopedResource, ScopedResourceTemplate, template_matches, validate_prompts,
-    validate_resources,
+    ScopedPrompt, ScopedResource, ScopedResourceTemplate, template_matches, validate_permissions,
+    validate_prompts, validate_resources,
 };
 use crate::tool_metrics::{self, ToolOutcome};
 use crate::{
@@ -25,16 +26,20 @@ use crate::{
 
 const MAX_TOOL_NAME_BYTES: usize = 128;
 
-/// A product tool and the OAuth grants required to call it.
+/// A product tool and the permissions a caller needs for it.
 #[derive(Clone, Debug)]
 pub struct ScopedTool {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
     pub output_schema: Option<Value>,
-    pub required_scopes: Vec<String>,
-    pub read_only: bool,
-    /// Optional hints override the defaults derived from `read_only`.
+    /// The caller needs all of them. Each one is also the OAuth scope of the same name.
+    pub permissions: &'static [Permission],
+    /// Hints that replace the ones from the actions of `permissions`.
+    ///
+    /// Without them, `readOnlyHint` is true when every action is `read`, `destructiveHint` when one
+    /// is `delete`, and `openWorldHint` when one is `send` or `fetch`. The router refuses
+    /// `readOnlyHint` true on a tool with any action but `read`.
     pub annotations: ToolAnnotations,
 }
 
@@ -126,7 +131,6 @@ pub(crate) struct Catalog {
     pub server_info: Implementation,
     pub instructions: Option<String>,
     pub success_text_prefix: Option<String>,
-    pub initial_scopes: Option<BTreeSet<String>>,
     pub definitions: Vec<ScopedTool>,
     pub protocol_tools: Vec<Tool>,
     pub resource_definitions: Vec<ScopedResource>,
@@ -148,7 +152,6 @@ impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T,
             server_info,
             instructions,
             success_text_prefix,
-            initial_scopes,
             tool_labels,
             resources,
             prompts,
@@ -166,7 +169,6 @@ impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T,
             server_info,
             instructions,
             success_text_prefix,
-            initial_scopes,
             resource_definitions,
             templates,
             prompt_definitions,
@@ -184,74 +186,58 @@ impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T,
 
 impl Catalog {
     /// The scopes a client learns about before it has a token.
-    pub fn initial_scopes(&self, config: &McpConfig) -> Result<Vec<String>, McpConfigError> {
-        let all = self.scopes(|_| true);
-        let mut initial = match &self.initial_scopes {
-            Some(configured) if configured.is_subset(&all) => configured.clone(),
-            Some(_) => {
-                return Err(McpConfigError::Invalid(
-                    "initial scopes must belong to registered tools, resources or prompts",
-                ));
-            }
-            None => match self.scopes(is_read_only) {
-                read if read.is_empty() => all,
-                read => read,
-            },
-        };
-        initial.extend(
-            config
-                .required_scopes
-                .iter()
-                .filter(|scope| valid_scope(scope))
-                .cloned(),
-        );
-        Ok(initial.into_iter().collect())
-    }
-
-    fn scopes(&self, include_tool: impl Fn(&ScopedTool) -> bool) -> BTreeSet<String> {
-        self.definitions
-            .iter()
-            .filter(|tool| include_tool(tool))
-            .map(|tool| &tool.required_scopes)
-            .chain(self.resource_definitions.iter().map(|r| &r.required_scopes))
-            .chain(self.templates.iter().map(|r| &r.required_scopes))
-            .chain(self.prompt_definitions.iter().map(|p| &p.required_scopes))
+    pub fn initial_scopes(&self, config: &McpConfig) -> Vec<String> {
+        let tools = self.definitions.iter().map(|tool| tool.permissions);
+        let resources = self.resource_definitions.iter().map(|r| r.permissions);
+        let templates = self.templates.iter().map(|t| t.permissions);
+        let prompts = self.prompt_definitions.iter().map(|p| p.permissions);
+        let on_by_default = tools
+            .chain(resources)
+            .chain(templates)
+            .chain(prompts)
             .flatten()
-            .cloned()
-            .collect()
+            .filter(|permission| permission.is_on_by_default())
+            .map(|permission| permission.as_str());
+        let required = config
+            .required_scopes
+            .iter()
+            .map(String::as_str)
+            .filter(|scope| valid_scope(scope));
+        let initial: BTreeSet<_> = on_by_default.chain(required).collect();
+        initial.into_iter().map(str::to_owned).collect()
     }
 
-    pub fn required_scopes(&self, message: &Value) -> Option<Vec<String>> {
+    pub fn required_scopes(&self, message: &Value) -> Option<Vec<&'static str>> {
         match message.get("method")?.as_str()? {
             "tools/call" => self
                 .tool(message.pointer("/params/name")?.as_str()?)
-                .map(|tool| tool.required_scopes.clone()),
+                .map(|tool| scopes(tool.permissions)),
             "resources/read" => self.resource_scopes(message.pointer("/params/uri")?.as_str()?),
             "prompts/get" => {
                 let name = message.pointer("/params/name")?.as_str()?;
                 self.prompt_definitions
                     .iter()
                     .find(|definition| definition.prompt.name == name)
-                    .map(|definition| definition.required_scopes.clone())
+                    .map(|definition| scopes(definition.permissions))
             }
             _ => None,
         }
     }
 
-    fn resource_scopes(&self, uri: &str) -> Option<Vec<String>> {
+    fn resource_scopes(&self, uri: &str) -> Option<Vec<&'static str>> {
         let scopes = self
             .resource_definitions
             .iter()
             .filter(|resource| resource.resource.uri == uri)
-            .map(|resource| &resource.required_scopes)
+            .map(|resource| resource.permissions)
             .chain(
                 self.templates
                     .iter()
                     .filter(|template| template_matches(&template.template.uri_template, uri))
-                    .map(|template| &template.required_scopes),
+                    .map(|template| template.permissions),
             )
             .flatten()
-            .cloned()
+            .map(|permission| permission.as_str())
             .collect::<BTreeSet<_>>();
         (!scopes.is_empty()).then(|| scopes.into_iter().collect())
     }
@@ -283,14 +269,10 @@ fn compile_tools(
                 "tool names must be nonempty, unique, and at most 128 bytes",
             ));
         }
-        if definition.required_scopes.is_empty()
-            || definition
-                .required_scopes
-                .iter()
-                .any(|scope| !valid_scope(scope))
-        {
+        validate_permissions(definition.permissions)?;
+        if definition.annotations.read_only_hint == Some(true) && !only_reads(definition) {
             return Err(McpConfigError::Invalid(
-                "each tool requires nonempty OAuth scopes",
+                "a tool with a permission other than read cannot have readOnlyHint true",
             ));
         }
         let schema = definition
@@ -319,23 +301,42 @@ fn compile_tools(
     Ok(protocol_tools)
 }
 
-fn is_read_only(definition: &ScopedTool) -> bool {
+fn only_reads(definition: &ScopedTool) -> bool {
     definition
-        .annotations
-        .read_only_hint
-        .unwrap_or(definition.read_only)
+        .permissions
+        .iter()
+        .all(|permission| permission.action() == Some(Action::Read))
 }
 
 fn tool_annotations(definition: &ScopedTool) -> ToolAnnotations {
+    let has = |action| {
+        definition
+            .permissions
+            .iter()
+            .any(|permission| permission.action() == Some(action))
+    };
     let mut annotations = definition.annotations.clone();
-    let read_only = is_read_only(definition);
-    annotations.read_only_hint = Some(read_only);
-    annotations.destructive_hint.get_or_insert(!read_only);
-    annotations.open_world_hint.get_or_insert(false);
+    annotations
+        .read_only_hint
+        .get_or_insert_with(|| only_reads(definition));
+    annotations
+        .destructive_hint
+        .get_or_insert_with(|| has(Action::Delete));
+    annotations
+        .open_world_hint
+        .get_or_insert_with(|| has(Action::Send) || has(Action::Fetch));
     annotations
 }
 
-/// Exports protocol schemas and required scopes for drift checks.
+/// Names the permissions as OAuth scopes.
+pub(crate) fn scopes(permissions: &[Permission]) -> Vec<&'static str> {
+    permissions
+        .iter()
+        .map(|permission| permission.as_str())
+        .collect()
+}
+
+/// Exports protocol schemas and permissions for drift checks.
 ///
 /// It cannot know the labels of [`McpServices::with_tool_labels`].
 /// [`service_schema`](crate::service_schema) exports them.
@@ -343,7 +344,8 @@ fn tool_annotations(definition: &ScopedTool) -> ToolAnnotations {
 /// # Errors
 ///
 /// [`McpConfigError::Invalid`] when a tool name is empty, duplicated or over 128 bytes, its
-/// required scopes are empty or invalid, or its input or output schema is not a JSON object.
+/// permissions are empty, malformed or wrongly on by default, `readOnlyHint` is true on a tool that
+/// does more than read, or its input or output schema is not a JSON object.
 pub fn tool_schema(definitions: &[ScopedTool]) -> Result<Value, McpConfigError> {
     labelled_tool_schema(definitions, None)
 }
@@ -353,7 +355,7 @@ pub(crate) fn labelled_tool_schema(
     labels: Option<&crate::ToolLabels>,
 ) -> Result<Value, McpConfigError> {
     Ok(
-        json!({"tools": compile_tools(definitions, labels)?, "scopes": definitions.iter().map(|tool| (&tool.name, &tool.required_scopes)).collect::<std::collections::BTreeMap<_, _>>()}),
+        json!({"tools": compile_tools(definitions, labels)?, "scopes": definitions.iter().map(|tool| (&tool.name, scopes(tool.permissions))).collect::<std::collections::BTreeMap<_, _>>()}),
     )
 }
 
@@ -403,7 +405,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             .catalog
             .templates
             .iter()
-            .filter(|r| permitted_scopes(principal, &r.required_scopes))
+            .filter(|r| permitted(principal, r.permissions))
             .map(|r| r.template.clone())
             .collect();
         Ok(rmcp::model::ListResourceTemplatesResult::with_all_items(
@@ -453,7 +455,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             .catalog
             .prompt_definitions
             .iter()
-            .filter(|p| permitted_scopes(principal, &p.required_scopes))
+            .filter(|p| permitted(principal, p.permissions))
             .map(|p| p.prompt.clone())
             .collect();
         Ok(rmcp::model::ListPromptsResult::with_all_items(prompts)
@@ -479,7 +481,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             .iter()
             .find(|p| p.prompt.name == request.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown prompt", None))?;
-        require_scopes(principal, &definition.required_scopes)?;
+        require_scopes(principal, &scopes(definition.permissions))?;
         let arguments = request.arguments.unwrap_or_default();
         let declared = definition.prompt.arguments.as_deref().unwrap_or_default();
         if arguments
@@ -533,7 +535,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             .protocol_tools
             .iter()
             .zip(&self.0.catalog.definitions)
-            .filter(|(_, definition)| permitted(principal, definition))
+            .filter(|(_, definition)| permitted(principal, definition.permissions))
             .map(|(tool, _)| tool.clone())
             .collect();
         Ok(ListToolsResult::with_all_items(tools)
@@ -561,7 +563,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             return Err(ErrorData::invalid_params("Unknown tool", None));
         };
         let span = tracing::info_span!("mcp tool", tool = definition.name.as_str());
-        if !permitted(principal, definition) {
+        if !permitted(principal, definition.permissions) {
             span.in_scope(|| tool_metrics::record(definition, ToolOutcome::Denied, None));
             return Err(ErrorData::invalid_request("insufficient_scope", None));
         }
@@ -627,17 +629,17 @@ fn principal(context: &RequestContext<RoleServer>) -> Result<&Principal, ErrorDa
         .ok_or_else(|| ErrorData::invalid_request("Authentication required", None))
 }
 
-pub(crate) fn permitted(principal: &Principal, tool: &ScopedTool) -> bool {
-    permitted_scopes(principal, &tool.required_scopes)
+pub(crate) fn permitted(principal: &Principal, permissions: &[Permission]) -> bool {
+    permitted_scopes(principal, &scopes(permissions))
 }
 
-pub(crate) fn permitted_scopes(principal: &Principal, scopes: &[String]) -> bool {
+pub(crate) fn permitted_scopes(principal: &Principal, scopes: &[&str]) -> bool {
     scopes
         .iter()
-        .all(|scope| principal.scopes().contains(scope))
+        .all(|scope| principal.scopes().contains(*scope))
 }
 
-fn require_scopes(principal: &Principal, scopes: &[String]) -> Result<(), ErrorData> {
+fn require_scopes(principal: &Principal, scopes: &[&str]) -> Result<(), ErrorData> {
     if permitted_scopes(principal, scopes) {
         return Ok(());
     }
@@ -648,14 +650,15 @@ fn require_scopes(principal: &Principal, scopes: &[String]) -> Result<(), ErrorD
 mod tests {
     use super::*;
 
+    const ACCOUNT_READ: Permission = Permission::new("account:read");
+
     fn definition() -> ScopedTool {
         ScopedTool {
             name: "read_account".into(),
             description: "Read the account".into(),
             input_schema: json!({"type": "object", "additionalProperties": false}),
             output_schema: Some(json!({"type": "object", "required": ["id"]})),
-            required_scopes: vec!["account:read".into()],
-            read_only: true,
+            permissions: &[ACCOUNT_READ],
             annotations: Default::default(),
         }
     }
@@ -680,15 +683,15 @@ mod tests {
         let principal = Principal::from(verifier.verify(&token).await.expect("principal"));
         assert!(permitted_scopes(
             &principal,
-            &["items:read".into(), "learning:read".into()]
+            &["items:read", "learning:read"]
         ));
         assert!(!permitted_scopes(
             &principal,
-            &["items:read".into(), "private:read".into()]
+            &["items:read", "private:read"]
         ));
         let effective = principal.with_scopes(["items:read".into()]);
-        assert!(permitted_scopes(&effective, &["items:read".into()]));
-        assert!(!permitted_scopes(&effective, &["learning:read".into()]));
+        assert!(permitted_scopes(&effective, &["items:read"]));
+        assert!(!permitted_scopes(&effective, &["learning:read"]));
     }
 
     #[test]
@@ -740,59 +743,84 @@ mod tests {
         assert_eq!(contract["tools"][0]["annotations"]["openWorldHint"], false);
     }
 
-    #[test]
-    fn annotations_merge_each_hint_with_the_read_write_defaults() {
-        let read = definition();
-        let mut write = read.clone();
-        write.name = "create_account".into();
-        write.read_only = false;
-        let contract = tool_schema(&[read, write.clone()]).expect("contract");
-        assert_eq!(
-            contract["tools"][0]["annotations"],
-            json!({
-                "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false
-            })
-        );
-        assert_eq!(
-            contract["tools"][1]["annotations"],
-            json!({
-                "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false
-            })
-        );
-        write.annotations = ToolAnnotations::new().open_world(true);
-        let contract = tool_schema(&[write.clone()]).expect("contract");
-        assert_eq!(
-            contract["tools"][0]["annotations"],
-            json!({
-                "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true
-            })
-        );
-        write.annotations = ToolAnnotations::with_title("Create account")
-            .read_only(false)
-            .destructive(false)
-            .idempotent(true)
-            .open_world(true);
-        let contract = tool_schema(&[write.clone()]).expect("contract");
-        assert_eq!(
-            contract["tools"][0]["annotations"],
-            json!({
-                "title": "Create account", "readOnlyHint": false, "destructiveHint": false,
-                "idempotentHint": true, "openWorldHint": true
-            })
-        );
-        write.annotations = ToolAnnotations::new().read_only(true).idempotent(false);
-        let contract = tool_schema(&[write]).expect("contract");
-        assert_eq!(
-            contract["tools"][0]["annotations"],
-            json!({
-                "readOnlyHint": true, "destructiveHint": false,
-                "idempotentHint": false, "openWorldHint": false
-            })
-        );
+    fn with(permissions: &'static [Permission], annotations: ToolAnnotations) -> ScopedTool {
+        ScopedTool {
+            permissions,
+            annotations,
+            ..definition()
+        }
     }
 
     #[test]
-    fn ambiguous_tools_invalid_schemas_and_unsafe_scopes_are_rejected() {
+    fn hints_follow_the_actions_of_the_permissions() {
+        const WRITE: Permission = Permission::new("notes:write");
+        const DELETE: Permission = Permission::new("notes:delete");
+        const SEND: Permission = Permission::new("invites:send");
+        const SPEND: Permission = Permission::new("credits:spend");
+        const FETCH: Permission = Permission::new("pages:fetch");
+        let cases: [(&'static [Permission], [bool; 3]); 8] = [
+            (&[ACCOUNT_READ], [true, false, false]),
+            (&[WRITE], [false, false, false]),
+            (&[DELETE], [false, true, false]),
+            (&[SEND], [false, false, true]),
+            (&[SPEND], [false, false, false]),
+            (&[FETCH], [false, false, true]),
+            (&[ACCOUNT_READ, FETCH], [false, false, true]),
+            (&[FETCH, WRITE, DELETE], [false, true, true]),
+        ];
+        for (permissions, [read_only, destructive, open_world]) in cases {
+            let tool = with(permissions, ToolAnnotations::default());
+            let contract = tool_schema(&[tool]).expect("contract");
+            assert_eq!(
+                contract["tools"][0]["annotations"],
+                json!({
+                    "readOnlyHint": read_only,
+                    "destructiveHint": destructive,
+                    "openWorldHint": open_world
+                }),
+                "{permissions:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tool_can_replace_each_hint_but_not_claim_to_only_read() {
+        const WRITE: &[Permission] = &[Permission::new("account:write")];
+        const FETCH: &[Permission] = &[ACCOUNT_READ, Permission::new("pages:fetch")];
+        let overwrite = ToolAnnotations::with_title("Replace account")
+            .destructive(true)
+            .idempotent(true)
+            .open_world(true);
+        let contract = tool_schema(&[with(WRITE, overwrite)]).expect("contract");
+        assert_eq!(
+            contract["tools"][0]["annotations"],
+            json!({
+                "title": "Replace account", "readOnlyHint": false, "destructiveHint": true,
+                "idempotentHint": true, "openWorldHint": true
+            })
+        );
+        let cautious = with(&[ACCOUNT_READ], ToolAnnotations::new().read_only(false));
+        let contract = tool_schema(&[cautious]).expect("contract");
+        assert_eq!(
+            contract["tools"][0]["annotations"],
+            json!({"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false})
+        );
+        for permissions in [WRITE, FETCH] {
+            let claim = with(permissions, ToolAnnotations::new().read_only(true));
+            let error = tool_schema(&[claim]).expect_err("false claim");
+            assert!(error.to_string().contains("readOnlyHint"), "{error}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_tools_invalid_schemas_and_wrong_permissions_are_rejected() {
+        const REFUSED: [&[Permission]; 5] = [
+            &[],
+            &[Permission::new("")],
+            &[Permission::new("account")],
+            &[ACCOUNT_READ, Permission::new("account:nuke")],
+            &[Permission::new("account:write").on_by_default()],
+        ];
         let tool = definition();
         assert!(tool_schema(&[tool.clone(), tool.clone()]).is_err());
         for name in [String::new(), "x".repeat(MAX_TOOL_NAME_BYTES + 1)] {
@@ -804,20 +832,8 @@ mod tests {
                 .is_err()
             );
         }
-        for scopes in [
-            vec![],
-            vec!["".into()],
-            vec!["account:read other".into()],
-            vec!["quote\"".into()],
-            vec!["slash\\".into()],
-        ] {
-            assert!(
-                tool_schema(&[ScopedTool {
-                    required_scopes: scopes,
-                    ..tool.clone()
-                }])
-                .is_err()
-            );
+        for permissions in REFUSED {
+            assert!(tool_schema(&[with(permissions, ToolAnnotations::default())]).is_err());
         }
         assert!(
             tool_schema(&[ScopedTool {

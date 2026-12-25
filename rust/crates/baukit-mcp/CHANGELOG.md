@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `permissions` replaces `required_scopes` on `ScopedTool`, `ScopedResource`, `ScopedResourceTemplate` and `ScopedPrompt`. Each is a `Permission` of the form `<resource>:<action>`, and its name is the OAuth scope.
+- **Breaking:** the actions of the permissions decide the hints of a tool. Only `read` is read-only, `delete` is destructive, `send` and `fetch` are open world. A `write` tool is no longer destructive unless its `annotations` say so. The router refuses `readOnlyHint` true on a tool that does more than read.
+- **Breaking:** the first `401` challenge and `scopes_supported` name the permissions marked with `Permission::on_by_default`, plus `McpConfig::required_scopes`. A server with neither names no scope.
+
+### Removed
+
+- **Breaking:** `ScopedTool::read_only` and `McpServices::with_initial_scopes`.
+
 ## [0.52.0] - 2026-12-25
 
 ### Added

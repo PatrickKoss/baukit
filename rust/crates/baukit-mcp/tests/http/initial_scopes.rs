@@ -1,5 +1,7 @@
 use super::*;
 
+const JOURNAL_READ: Permission = Permission::new("journal:read");
+const PAGES_FETCH: Permission = Permission::new("pages:fetch");
 const METADATA: &str =
     "resource_metadata=\"https://mcp.example/.well-known/oauth-protected-resource\"";
 
@@ -21,37 +23,29 @@ impl ToolService for ItemTools {
     }
 }
 
-fn tool(name: &str, scope: &str, read_only: bool) -> ScopedTool {
+fn tool(name: &str, permissions: &'static [Permission]) -> ScopedTool {
     ScopedTool {
         name: name.into(),
         description: name.into(),
         input_schema: json!({"type":"object"}),
         output_schema: None,
-        required_scopes: vec![scope.into()],
-        read_only,
+        permissions,
         annotations: ToolAnnotations::default(),
     }
 }
 
 fn read_and_write() -> Vec<ScopedTool> {
     vec![
-        tool("list_items", "items:read", true),
-        tool("create_item", "items:write", false),
+        tool("list_items", &[ITEMS_READ]),
+        tool("create_item", &[ITEMS_WRITE]),
     ]
 }
 
 async fn items_app(config: &McpConfig, tools: Vec<ScopedTool>) -> Result<Router, Box<dyn Error>> {
-    services_app(config, McpServices::new(ItemTools(tools))).await
-}
-
-async fn services_app(
-    config: &McpConfig,
-    services: McpServices<ItemTools>,
-) -> Result<Router, Box<dyn Error>> {
     Ok(router(
         config.clone(),
         verifier(config).await?,
-        services,
+        McpServices::new(ItemTools(tools)),
         InMemoryRateLimitStore::default(),
         JwtOnlyPolicy,
     )
@@ -112,38 +106,46 @@ async fn first_contact_asks_for_read_scopes_and_a_write_call_names_its_own()
 }
 
 #[tokio::test]
-async fn a_read_only_hint_decides_over_the_read_only_field() -> Result<(), Box<dyn Error>> {
+async fn first_contact_names_only_permissions_that_are_on_by_default() -> Result<(), Box<dyn Error>>
+{
     let issuer = MockOidcServer::start().await?;
-    let mut fetch = tool("fetch_page", "pages:fetch", true);
-    fetch.annotations = ToolAnnotations::new().read_only(false);
-    let app = items_app(
-        &config(&issuer),
-        vec![tool("list_items", "items:read", true), fetch],
-    )
-    .await?;
+    let tools = vec![
+        tool("list_items", &[ITEMS_READ]),
+        tool("read_journal", &[JOURNAL_READ]),
+        tool("fetch_page", &[ITEMS_READ, PAGES_FETCH]),
+    ];
+    let app = items_app(&config(&issuer), tools).await?;
     assert_first_contact(&app, &["items:read"]).await
 }
 
 #[tokio::test]
-async fn a_server_with_only_write_tools_names_their_scopes() -> Result<(), Box<dyn Error>> {
+async fn first_contact_collects_the_permissions_of_resources_and_prompts()
+-> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
-    let write = tool("create_item", "items:write", false);
-    let app = items_app(&config(&issuer), vec![write]).await?;
-    assert_first_contact(&app, &["items:write"]).await
+    let services = McpServices::new(ItemTools(vec![tool("create_item", &[ITEMS_WRITE])]))
+        .with_resources(support::Catalog::default())
+        .with_prompts(support::Recommendations::default());
+    let config = config(&issuer);
+    let app = router(
+        config.clone(),
+        verifier(&config).await?,
+        services,
+        InMemoryRateLimitStore::default(),
+        JwtOnlyPolicy,
+    )
+    .await?;
+    assert_first_contact(&app, &["items:read", "learning:read"]).await
 }
 
 #[tokio::test]
-async fn configured_initial_scopes_replace_the_default() -> Result<(), Box<dyn Error>> {
+async fn first_contact_names_no_scope_when_nothing_is_on_by_default() -> Result<(), Box<dyn Error>>
+{
     let issuer = MockOidcServer::start().await?;
-    let config = config(&issuer);
-    let services =
-        McpServices::new(ItemTools(read_and_write())).with_initial_scopes(["items:write"]);
-    let app = services_app(&config, services).await?;
-    assert_first_contact(&app, &["items:write"]).await?;
-
-    let services =
-        McpServices::new(ItemTools(read_and_write())).with_initial_scopes(Vec::<String>::new());
-    let app = services_app(&config, services).await?;
+    let tools = vec![
+        tool("read_journal", &[JOURNAL_READ]),
+        tool("create_item", &[ITEMS_WRITE]),
+    ];
+    let app = items_app(&config(&issuer), tools).await?;
     let (challenge, metadata) = first_contact(&app).await?;
     assert_eq!(
         challenge,
@@ -154,14 +156,13 @@ async fn configured_initial_scopes_replace_the_default() -> Result<(), Box<dyn E
 }
 
 #[tokio::test]
-async fn an_initial_scope_that_nothing_uses_fails_at_startup() -> Result<(), Box<dyn Error>> {
+async fn a_write_permission_that_is_on_by_default_fails_at_startup() -> Result<(), Box<dyn Error>> {
+    const EAGER: Permission = Permission::new("items:write").on_by_default();
     let issuer = MockOidcServer::start().await?;
-    let services =
-        McpServices::new(ItemTools(read_and_write())).with_initial_scopes(["items:raed"]);
-    let error = services_app(&config(&issuer), services)
+    let error = items_app(&config(&issuer), vec![tool("create_item", &[EAGER])])
         .await
-        .expect_err("unused scope");
-    assert!(error.to_string().contains("initial scopes"), "{error}");
+        .expect_err("write on by default");
+    assert!(error.to_string().contains("on by default"), "{error}");
     Ok(())
 }
 
