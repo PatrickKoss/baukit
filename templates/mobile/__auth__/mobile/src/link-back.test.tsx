@@ -1,98 +1,166 @@
-import type { ComponentType, PropsWithChildren } from 'react';
-import { BackHandler, Linking, Platform, Text } from 'react-native';
-import { act, screen } from '@testing-library/react-native';
-import { useGlobalSearchParams, usePathname } from 'expo-router';
-import { renderRouter } from 'expo-router/testing-library';
+import { useEffect, type ComponentType, type PropsWithChildren } from "react";
+import { BackHandler, Linking, Platform, Text } from "react-native";
+import { act, screen } from "@testing-library/react-native";
+import { useGlobalSearchParams, useNavigationContainerRef } from "expo-router";
+import { renderRouter } from "expo-router/testing-library";
 
-import type { ProductAuth } from './auth';
+import type { ProductAuth } from "./auth";
 
-type Session = Pick<ProductAuth, 'accessToken' | 'ready' | 'subject'>;
+type Session = Pick<ProductAuth, "accessToken" | "ready" | "subject">;
 
 interface AppState {
   readonly session: Session;
   readonly localDataIsOpen: boolean;
-  readonly tabsWait: boolean;
+  readonly tabsAreOpen: boolean;
+  readonly sectionIsOpen: boolean;
 }
 
 const RESTORING: Session = { ready: false };
 const SIGNED_OUT: Session = { ready: true };
-const SIGNED_IN: Session = { ready: true, accessToken: 'token', subject: 'subject' };
+const SIGNED_IN: Session = {
+  ready: true,
+  accessToken: "token",
+  subject: "subject",
+};
+const RENEWED: Session = { ...SIGNED_IN, accessToken: "renewed token" };
+const ALL_OPEN = {
+  localDataIsOpen: true,
+  tabsAreOpen: true,
+  sectionIsOpen: true,
+};
 
-let mockApp: AppState = { session: { ready: false }, localDataIsOpen: false, tabsWait: false };
+let mockApp: AppState = { ...ALL_OPEN, session: RESTORING };
 let mockLink: string | null = null;
+const mockLinkListeners = new Set<(event: { url: string }) => void>();
 const mockListeners = new Set<() => void>();
 function mockUse<Value>(read: () => Value): Value {
-  return jest.requireActual<typeof import('react')>('react').useSyncExternalStore((listener) => {
-    mockListeners.add(listener);
-    return () => mockListeners.delete(listener);
-  }, read);
+  return jest
+    .requireActual<typeof import("react")>("react")
+    .useSyncExternalStore((listener) => {
+      mockListeners.add(listener);
+      return () => mockListeners.delete(listener);
+    }, read);
 }
 
-jest.mock('expo-linking', () => ({
-  ...jest.requireActual<typeof import('expo-linking')>('expo-linking'),
+jest.mock("expo-linking", () => ({
+  ...jest.requireActual<typeof import("expo-linking")>("expo-linking"),
   createURL: (path: string) =>
-    `${jest.requireActual<typeof import('./product')>('./product').PRODUCT_NAME}://${path}`,
+    `${jest.requireActual<typeof import("./product")>("./product").PRODUCT_NAME}://${path}`,
   getLinkingURL: () => mockLink,
-  addEventListener: () => ({ remove: () => undefined }),
+  addEventListener: (
+    _type: "url",
+    listener: (event: { url: string }) => void,
+  ) => {
+    mockLinkListeners.add(listener);
+    return { remove: () => mockLinkListeners.delete(listener) };
+  },
 }));
-jest.mock('./auth', () => ({
+jest.mock("./auth", () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
   useAuth: () => mockUse(() => mockApp.session),
 }));
-jest.mock('./api', () => ({
+jest.mock("./api", () => ({
   currentUser: () => new Promise(() => undefined),
   telemetry: { captureError: jest.fn() },
 }));
-jest.mock('./consent', () => ({ useAccountConsent: jest.fn() }));
-jest.mock('./local-data', () => ({
-  AuthenticatedLocalDataProvider: ({ children }: PropsWithChildren) => children,
+jest.mock("./consent", () => ({ useAccountConsent: jest.fn() }));
+jest.mock("./local-data", () => ({
+  AuthenticatedLocalDataProvider: ({ children }: PropsWithChildren) =>
+    mockUse(
+      () =>
+        mockApp.localDataIsOpen || mockApp.session.accessToken === undefined,
+    )
+      ? children
+      : null,
 }));
-jest.mock('./app-shell', () => ({
+jest.mock("./app-shell", () => ({
   AppShell: ({ children }: PropsWithChildren) => children,
   useAppPreferences: () => ({ resetPreferenceIdentity: jest.fn() }),
 }));
-jest.mock('./theme', () => {
-  const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+jest.mock("./theme", () => {
+  const theme = jest.requireActual<typeof import("./theme")>("./theme");
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme("light") }) };
 });
 
-import RootLayout from '../app/_layout';
-import * as nativeIntent from '../app/+native-intent';
-import SignInLayout from '../app/(auth)/_layout';
-import TabLayout from '../app/(tabs)/_layout';
-import * as workspace from '../app/(tabs)/workspace/_layout';
-import { initializeI18n } from './localization/i18n';
-import { PRODUCT_NAME } from './product';
+jest.mock("./routes", () => {
+  const routes = jest.requireActual<typeof import("./routes")>("./routes");
+  const navigation =
+    jest.requireActual<typeof import("@baukit/navigation")>(
+      "@baukit/navigation",
+    );
+  const isRecord = navigation.createRouteGuard(["/workspace/record/[id]"]);
+  return {
+    ...routes,
+    parseAppRoute: (value: unknown) =>
+      routes.parseAppRoute(value) ?? isRecord(value),
+  };
+});
+
+import RootLayout from "../app/_layout";
+import * as nativeIntent from "../app/+native-intent";
+import SignInLayout from "../app/(auth)/_layout";
+import TabLayout from "../app/(tabs)/_layout";
+import * as workspace from "../app/(tabs)/workspace/_layout";
+import { initializeI18n } from "./localization/i18n";
+import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from "./product";
 
 const IN_TIME_MS = 20;
 /** Expo Router waits 150 ms for the link that starts the app. */
 const LATE_MS = 400;
 const STEP_MS = 10;
+const TOKEN_REQUEST_MS = 1200;
+const LOADING_MS = 1000;
 
-const Path = () => <Text testID="path">{usePathname()}</Text>;
-const Query = () => <Text testID="query">{JSON.stringify(useGlobalSearchParams())}</Text>;
-const Page = () => (
-  <>
-    <Path />
-    <Query />
-  </>
-);
-const tabsAreOpen = () => !mockApp.tabsWait || mockApp.localDataIsOpen;
-/** An app may show its tabs only once the local data of the account is there. */
-const Sections = () => (mockUse(tabsAreOpen) ? <TabLayout /> : null);
+const Query = () => {
+  const { id, code } = useGlobalSearchParams();
+  return <Text testID="query">{JSON.stringify({ id, code })}</Text>;
+};
+/** The name is fixed, so it says which page is on the screen and not what the router reports. */
+const page = (name: string) =>
+  function Page() {
+    return (
+      <>
+        <Text testID="page">{name}</Text>
+        <Query />
+      </>
+    );
+  };
 
-const app: Record<string, ComponentType | (object & { readonly default: ComponentType })> = {
-  _layout: RootLayout,
-  '(auth)/_layout': SignInLayout,
-  '(auth)/sign-in': Page,
-  '(tabs)/_layout': Sections,
-  '(tabs)/index': Page,
-  '(tabs)/profile': Page,
-  '(tabs)/settings': Page,
-  '(tabs)/workspace/_layout': workspace,
-  '(tabs)/workspace/items': Page,
-  '(tabs)/workspace/privacy': Page,
-  'delete-profile': Page,
+type Container = ReturnType<typeof useNavigationContainerRef>;
+let container: Container;
+const Root = () => {
+  const current = useNavigationContainerRef();
+  useEffect(() => {
+    container = current;
+  }, [current]);
+  return <RootLayout />;
+};
+const Tabs = () =>
+  mockUse(() => mockApp.tabsAreOpen) ? <TabLayout /> : <Text>Loading</Text>;
+const SectionLayout = workspace.default;
+const Section = () =>
+  mockUse(() => mockApp.sectionIsOpen) ? (
+    <SectionLayout />
+  ) : (
+    <Text>Loading</Text>
+  );
+
+const app: Record<
+  string,
+  ComponentType | (object & { readonly default: ComponentType })
+> = {
+  _layout: Root,
+  "(auth)/_layout": SignInLayout,
+  "(auth)/sign-in": page("sign-in"),
+  "(tabs)/_layout": Tabs,
+  "(tabs)/index": page("index"),
+  "(tabs)/profile": page("profile"),
+  "(tabs)/settings": page("settings"),
+  "(tabs)/workspace/_layout": { ...workspace, default: Section },
+  "(tabs)/workspace/items": page("items"),
+  "(tabs)/workspace/privacy": page("privacy"),
+  "(tabs)/workspace/record/[id]": page("record/[id]"),
+  "delete-profile": page("delete-profile"),
 };
 
 async function pass(milliseconds: number): Promise<void> {
@@ -116,7 +184,7 @@ let router: ReturnType<typeof renderRouter>;
 async function startApp(path: string, answerMs: number): Promise<void> {
   const link = `${PRODUCT_NAME}:/${path}`;
   mockLink = link;
-  jest.spyOn(Linking, 'getInitialURL').mockImplementation(
+  jest.spyOn(Linking, "getInitialURL").mockImplementation(
     () =>
       new Promise((resolve) => {
         setTimeout(() => {
@@ -124,25 +192,62 @@ async function startApp(path: string, answerMs: number): Promise<void> {
         }, answerMs);
       }),
   );
-  router = renderRouter({ ...app, '+native-intent': nativeIntent }, { initialUrl: null });
+  router = renderRouter(
+    { ...app, "+native-intent": nativeIntent },
+    { initialUrl: null },
+  );
   await router;
   await pass(200);
+}
+
+/** Android sends the answer of the sign-in as a link. */
+async function answerSignIn(): Promise<void> {
+  await act(() => {
+    for (const listener of mockLinkListeners) {
+      listener({
+        url: `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}?code=code&state=state`,
+      });
+    }
+  });
+  await pass(STEP_MS);
+}
+
+type State = NonNullable<ReturnType<Container["getRootState"]>>;
+
+function openRoute(
+  state: State | State["routes"][number]["state"],
+): string | undefined {
+  const route = state?.routes[state.index ?? state.routes.length - 1];
+  return route?.state === undefined ? route?.name : openRoute(route.state);
+}
+
+/** The one page on the screen. The navigation has to be on the same page. */
+function shownPage(): string {
+  const shown = screen
+    .getAllByTestId("page")
+    .map((element) => String(element.props["children"]));
+  expect(shown).toEqual([openRoute(container.getRootState())]);
+  return shown.join();
 }
 
 type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
 
 /** Stands in for the Back button of Android. The newest listener decides first. */
 function installBackButton(): () => Promise<boolean> {
-  const event = { type: 'hardwareBackPress', timeStamp: 0 };
+  const event = { type: "hardwareBackPress", timeStamp: 0 };
   const listeners = new Set<BackListener>();
-  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, listener) => {
-    listeners.add(listener);
-    return { remove: () => listeners.delete(listener) };
-  });
+  jest
+    .spyOn(BackHandler, "addEventListener")
+    .mockImplementation((_event, listener) => {
+      listeners.add(listener);
+      return { remove: () => listeners.delete(listener) };
+    });
   return async () => {
     let handled = false;
     await act(() => {
-      handled = [...listeners].reverse().some((listener) => listener(event) === true);
+      handled = [...listeners]
+        .reverse()
+        .some((listener) => listener(event) === true);
     });
     return handled;
   };
@@ -150,31 +255,38 @@ function installBackButton(): () => Promise<boolean> {
 
 let pressBack: () => Promise<boolean>;
 
-/** The screens that Back shows until it closes the app. */
+/** The pages that Back shows until it closes the app. */
 async function backPath(): Promise<string[]> {
   const shown: string[] = [];
   while (shown.length < 5 && (await pressBack())) {
-    shown.push(String(screen.getByTestId('path').props['children']));
+    shown.push(shownPage());
   }
   return shown;
 }
 
 const WAYS: Readonly<Record<string, (path: string) => Promise<void>>> = {
-  'the app restores the session late': async (path) => {
+  "the app restores the session late": async (path) => {
     await startApp(path, IN_TIME_MS);
     await change({ session: SIGNED_IN });
   },
-  'somebody signs in': async (path) => {
+  "somebody signs in": async (path) => {
     await startApp(path, IN_TIME_MS);
     await change({ session: SIGNED_OUT });
     await change({ session: SIGNED_IN });
   },
-  'Android names the link after the session': async (path) => {
+  "the answer of the sign-in comes before the session": async (path) => {
+    await startApp(path, IN_TIME_MS);
+    await change({ session: SIGNED_OUT });
+    await answerSignIn();
+    await pass(TOKEN_REQUEST_MS);
+    await change({ session: SIGNED_IN });
+  },
+  "Android names the link after the session": async (path) => {
     await startApp(path, LATE_MS);
     await change({ session: SIGNED_IN });
     await pass(LATE_MS);
   },
-  'Android names the link before the session': async (path) => {
+  "Android names the link before the session": async (path) => {
     await startApp(path, LATE_MS);
     await pass(LATE_MS);
     await change({ session: SIGNED_IN });
@@ -182,41 +294,103 @@ const WAYS: Readonly<Record<string, (path: string) => Promise<void>>> = {
 };
 
 beforeEach(async () => {
-  jest.replaceProperty(Platform, 'OS', 'ios');
-  nativeIntent.redirectSystemPath({ path: '/', initial: true });
-  jest.replaceProperty(Platform, 'OS', 'android');
-  mockApp = { session: RESTORING, localDataIsOpen: false, tabsWait: false };
+  jest.replaceProperty(Platform, "OS", "ios");
+  nativeIntent.redirectSystemPath({ path: "/", initial: true });
+  jest.replaceProperty(Platform, "OS", "android");
+  mockApp = { ...ALL_OPEN, session: RESTORING };
   pressBack = installBackButton();
-  await initializeI18n('en');
+  await initializeI18n("en");
 });
 
 afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe.each([
-  { tabs: 'with the session', tabsWait: false },
-  { tabs: 'after the local data', tabsWait: true },
-])('when the tabs open $tabs', ({ tabsWait }) => {
-  describe.each(Object.entries(WAYS))('a link that opens when %s', (_when, open) => {
-    it.each([
-      { link: '/workspace/privacy', back: ['/workspace/items'] },
-      { link: '/workspace/privacy?code=one', back: ['/workspace/items'] },
-      { link: '/workspace/items', back: [] },
-      { link: '/settings', back: [] },
-      { link: '/profile?code=one', back: [] },
-      { link: '/delete-profile?code=one', back: [] },
-    ])('$link goes back to $back', async ({ link, back }) => {
-      mockApp = { ...mockApp, tabsWait };
-      await open(link);
-      await change({ localDataIsOpen: true });
-      const [path = '', query] = link.split('?');
-      expect(screen.getByTestId('path')).toHaveTextContent(path);
-      expect(router.getPathnameWithParams()).toBe(link);
-      expect(screen.getByTestId('query')).toHaveTextContent(
-        query === undefined ? '{}' : '{"code":"one"}',
-      );
-      expect(await backPath()).toEqual(back);
-    });
-  });
-});
+type Gates = Partial<Omit<AppState, "session">>;
+
+/** What is still closed when the session comes, and then what opens after it. */
+const LAYOUTS: Readonly<Record<string, readonly Gates[]>> = {
+  "at once": [],
+  "after the local data": [
+    { localDataIsOpen: false },
+    { localDataIsOpen: true },
+  ],
+  "after a loading text in the layout of the tabs": [
+    { tabsAreOpen: false },
+    { tabsAreOpen: true },
+  ],
+  "before the layout of the section": [
+    { sectionIsOpen: false },
+    { sectionIsOpen: true },
+  ],
+  "one layout after the other": [
+    { localDataIsOpen: false, tabsAreOpen: false, sectionIsOpen: false },
+    { localDataIsOpen: true },
+    { tabsAreOpen: true },
+    { sectionIsOpen: true },
+  ],
+};
+
+const LINKS = [
+  {
+    link: "/workspace/record/42",
+    page: "record/[id]",
+    query: { id: "42" },
+    back: ["items"],
+  },
+  {
+    link: "/workspace/privacy?code=one",
+    page: "privacy",
+    query: { code: "one" },
+    back: ["items"],
+  },
+  { link: "/workspace/items", page: "items", query: {}, back: [] },
+  { link: "/settings", page: "settings", query: {}, back: [] },
+  {
+    link: "/profile?code=one",
+    page: "profile",
+    query: { code: "one" },
+    back: [],
+  },
+];
+/** It is open before the session, so it goes when an app takes its root stack away. */
+const PUBLIC_LINK = {
+  link: "/delete-profile?code=one",
+  page: "delete-profile",
+  query: { code: "one" },
+  back: [],
+};
+
+describe.each(Object.entries(LAYOUTS))(
+  "when the tabs open %s",
+  (_order, [closed, ...opening]) => {
+    const links =
+      closed?.localDataIsOpen === false ? LINKS : [...LINKS, PUBLIC_LINK];
+    describe.each(Object.entries(WAYS))(
+      "a link that opens when %s",
+      (_when, open) => {
+        it.each(links)(
+          "$link goes back to $back",
+          async ({ link, page: linked, query, back }) => {
+            mockApp = { ...mockApp, ...closed };
+            await open(link);
+            for (const next of opening) {
+              await pass(LOADING_MS);
+              await change({ session: RENEWED });
+              await change(next);
+            }
+            expect(shownPage()).toBe(linked);
+            expect(screen.getByTestId("query")).toHaveTextContent(
+              JSON.stringify(query),
+            );
+            expect(router.getSearchParams()).not.toHaveProperty(
+              "initial",
+              false,
+            );
+            expect(await backPath()).toEqual(back);
+          },
+        );
+      },
+    );
+  },
+);
