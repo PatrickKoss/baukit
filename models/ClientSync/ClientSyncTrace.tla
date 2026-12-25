@@ -10,7 +10,7 @@ VARIABLES l
 
 AnySkip == BOOLEAN
 
-LocalState == {"local", "local_time", "pending"}
+LocalState == {"kept", "local", "local_time", "pending"}
 
 TraceSchema ==
     [Edit |-> [args |-> {"change", "time", "value"}, state |-> LocalState],
@@ -28,12 +28,13 @@ ASSUME TraceSchemaValid
 
 Elements(list) == {list[i] : i \in DOMAIN list}
 
-\* The row and the outbox read back from the device after the call.
+\* The row, the outbox and whether the row is kept aside, read back from the device after the call.
 DeviceShows ==
     /\ Logged(logline.state, "local", local'.value)
     /\ Logged(logline.state, "local_time", local'.time)
     /\ "pending" \in DOMAIN logline.state =>
            Elements(logline.state.pending) = Ids(outbox')
+    /\ Logged(logline.state, "kept", IF kept' = NothingKept THEN 0 ELSE 1)
 
 IsEdit ==
     /\ IsEvent("Edit")
@@ -56,16 +57,16 @@ IsSubmit ==
 
 IsSettle ==
     /\ IsEvent("Settle")
-    /\ \E answer \in answers, skip \in PendingSkips :
+    /\ \E answer \in answers, skip \in PendingSkips, refuse \in BOOLEAN :
            /\ answer.ids = Elements(logline.args.changes)
-           /\ Settle(answer, skip)
+           /\ Settle(answer, skip, refuse)
     /\ DeviceShows
 
 SilentFetch == \E complete \in BOOLEAN : Silent(Fetch(complete))
 
 IsApplyPage ==
     /\ IsEvent("ApplyPage")
-    /\ \/ \E skip \in PendingSkips : ApplyPage(skip)
+    /\ \/ \E skip \in PendingSkips, refuse \in BOOLEAN : ApplyPage(skip, refuse)
        \/ page = NoPage /\ cursor = 0 /\ UNCHANGED vars
     /\ DeviceShows
 

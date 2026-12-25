@@ -15,6 +15,7 @@ import {
   type TransactionalStorageStore,
   normalizeStorageError,
 } from './contracts.js';
+import type { RefusedRow, RefusedRowStore } from './refused-rows.js';
 
 const CURSOR_PREFIX = 'bk1:';
 
@@ -77,10 +78,15 @@ interface MetadataState {
   value: SchemaMeta | undefined;
 }
 
+interface RefusedRowState {
+  values: Map<string, RefusedRow>;
+}
+
 interface MemoryState<T extends StoredRecord> {
   keyValues: KeyValueState;
   records: RecordState<T>;
   schemaMetadata: MetadataState;
+  refusedRows: RefusedRowState;
 }
 
 interface MemoryLifecycle {
@@ -98,6 +104,7 @@ function emptyState<T extends StoredRecord>(): MemoryState<T> {
     keyValues: { values: new Map() },
     records: { values: new Map() },
     schemaMetadata: { value: undefined },
+    refusedRows: { values: new Map() },
   };
 }
 
@@ -113,7 +120,18 @@ function copyState<T extends StoredRecord>(state: MemoryState<T>): MemoryState<T
       value:
         state.schemaMetadata.value === undefined ? undefined : clone(state.schemaMetadata.value),
     },
+    refusedRows: { values: new Map(state.refusedRows.values) },
   };
+}
+
+function replaceState<T extends StoredRecord>(
+  target: MemoryState<T>,
+  source: MemoryState<T>,
+): void {
+  target.keyValues.values = source.keyValues.values;
+  target.records.values = source.records.values;
+  target.schemaMetadata.value = source.schemaMetadata.value;
+  target.refusedRows.values = source.refusedRows.values;
 }
 
 /** Dependency-free reference key/value adapter. */
@@ -246,11 +264,53 @@ export class InMemorySchemaMetadataStore implements SchemaMetadataStore {
   }
 }
 
+/** Dependency-free reference store for the pulled rows that the app refused. */
+export class InMemoryRefusedRowStore implements RefusedRowStore {
+  public constructor(
+    private readonly state: RefusedRowState = { values: new Map() },
+    private readonly assertAvailable: () => void = () => undefined,
+  ) {}
+
+  public get(type: string, id: string): Promise<RefusedRow | undefined> {
+    return this.run((rows) => clone(rows.get(refusedRowKey(type, id))));
+  }
+
+  public put(row: RefusedRow): Promise<void> {
+    return this.run((rows) => void rows.set(refusedRowKey(row.type, row.id), clone(row)));
+  }
+
+  public delete(type: string, id: string): Promise<void> {
+    return this.run((rows) => void rows.delete(refusedRowKey(type, id)));
+  }
+
+  public list(): Promise<readonly RefusedRow[]> {
+    return this.run((rows) => clone([...rows.values()]));
+  }
+
+  public clear(): Promise<void> {
+    return this.run((rows) => {
+      rows.clear();
+    });
+  }
+
+  private run<TResult>(operation: (rows: Map<string, RefusedRow>) => TResult): Promise<TResult> {
+    return Promise.resolve().then(() => {
+      this.assertAvailable();
+      return operation(this.state.values);
+    });
+  }
+}
+
+function refusedRowKey(type: string, id: string): string {
+  return JSON.stringify([type, id]);
+}
+
 /** A transaction-scoped in-memory view. It must not be retained after the callback. */
 export class InMemoryTransaction<T extends StoredRecord> implements ReentrantStorageTransaction<T> {
   public readonly keyValues: InMemoryKeyValueStore;
   public readonly records: InMemoryRecordStore<T>;
   public readonly schemaMetadata: InMemorySchemaMetadataStore;
+  public readonly refusedRows: InMemoryRefusedRowStore;
 
   private active = true;
 
@@ -271,6 +331,19 @@ export class InMemoryTransaction<T extends StoredRecord> implements ReentrantSto
       state.schemaMetadata,
       assertTransactionActive,
     );
+    this.refusedRows = new InMemoryRefusedRowStore(state.refusedRows, assertTransactionActive);
+  }
+
+  public async attempt<TResult>(
+    work: (context: ReentrantStorageTransaction<T>) => Promise<TResult> | TResult,
+  ): Promise<TResult> {
+    const before = copyState(this.state);
+    try {
+      return await this.withTransaction(work);
+    } catch (cause) {
+      replaceState(this.state, before);
+      throw cause;
+    }
   }
 
   public withTransaction<TResult>(
@@ -322,9 +395,7 @@ export class InMemoryStore<T extends StoredRecord>
       const pending = copyState(this.state);
       transaction = new InMemoryTransaction(pending);
       const result = await operation(transaction);
-      this.state.keyValues.values = pending.keyValues.values;
-      this.state.records.values = pending.records.values;
-      this.state.schemaMetadata.value = pending.schemaMetadata.value;
+      replaceState(this.state, pending);
       return result;
     } catch (cause) {
       throw normalizeStorageError(cause);
@@ -332,6 +403,12 @@ export class InMemoryStore<T extends StoredRecord>
       transaction?.finish();
       release();
     }
+  }
+
+  public override attempt<TResult>(
+    work: (context: ReentrantStorageTransaction<T>) => Promise<TResult> | TResult,
+  ): Promise<TResult> {
+    return this.withTransaction(work);
   }
 
   public async close(): Promise<void> {

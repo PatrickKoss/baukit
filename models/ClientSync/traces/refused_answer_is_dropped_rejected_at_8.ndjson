@@ -1,0 +1,9 @@
+{"v":1,"model":"ClientSync","seq":1,"clock":1,"node":"a","event":"ServerWrite","args":{"client":"a","row":"record.answered","time":10,"value":"first"},"state":{}}
+{"v":1,"model":"ClientSync","seq":2,"clock":2,"node":"b","event":"ServerWrite","args":{"client":"b","row":"record.answered","time":10,"value":"first"},"state":{}}
+{"v":1,"model":"ClientSync","seq":3,"clock":3,"node":"a","event":"ApplyPage","args":{"client":"a","row":"record.answered"},"state":{"kept":0,"local":"first","local_time":10,"pending":[]}}
+{"v":1,"model":"ClientSync","seq":4,"clock":4,"node":"a","event":"ServerWrite","args":{"client":"a","row":"record.answered","time":20,"value":"other"},"state":{}}
+{"v":1,"model":"ClientSync","seq":5,"clock":5,"node":"b","event":"ServerWrite","args":{"client":"b","row":"record.answered","time":20,"value":"other"},"state":{}}
+{"v":1,"model":"ClientSync","seq":6,"clock":6,"node":"a","event":"Edit","args":{"change":"change-behind","client":"a","row":"record.answered","time":15,"value":"behind"},"state":{"kept":0,"local":"behind","local_time":15,"pending":["change-behind"]}}
+{"v":1,"model":"ClientSync","seq":7,"clock":7,"node":"a","event":"Submit","args":{"changes":["change-behind"],"client":"a","row":"record.answered"},"state":{"server":"other","server_time":20}}
+{"v":1,"model":"ClientSync","seq":8,"clock":8,"node":"a","event":"Settle","args":{"changes":["change-behind"],"client":"a","row":"record.answered"},"state":{"kept":0,"local":"behind","local_time":15,"pending":[]}}
+{"v":1,"model":"ClientSync","seq":9,"clock":9,"node":"a","event":"ApplyPage","args":{"client":"a","row":"record.answered"},"state":{"kept":0,"local":"behind","local_time":15,"pending":[]}}

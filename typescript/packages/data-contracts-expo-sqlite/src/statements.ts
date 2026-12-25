@@ -52,11 +52,14 @@ const CREATE_KEY_VALUES_TABLE =
   'CREATE TABLE IF NOT EXISTS baukit_key_values (namespace TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, key));';
 const CREATE_SCHEMA_METADATA_TABLE =
   'CREATE TABLE IF NOT EXISTS baukit_schema_metadata (namespace TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL);';
+export const CREATE_REFUSED_ROWS_TABLE =
+  'CREATE TABLE IF NOT EXISTS baukit_refused_rows (namespace TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, type, id));';
 
 export const CREATE_ADAPTER_TABLES = [
   CREATE_KEY_VALUES_TABLE,
   CREATE_RECORDS_TABLE,
   CREATE_SCHEMA_METADATA_TABLE,
+  CREATE_REFUSED_ROWS_TABLE,
 ].join(' ');
 
 export async function write<TResult>(operation: () => Promise<TResult>): Promise<TResult> {

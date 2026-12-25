@@ -17,7 +17,7 @@ interleaving of a small instance.
 | M-08 | [MembershipCache](MembershipCache/README.md) | `rust/crates/baukit-suite/src/platform/plan_organization.rs` | F-39 | P-15 |
 | M-09 | [KeyRotation](KeyRotation/README.md) | `rust/crates/baukit-credential-vault/src/managed` | none | credential vault tests |
 | M-10 | [SendOnce](SendOnce/README.md) | `rust/crates/baukit-push/src/delivery_claim.rs`, `rust/crates/baukit-push/src/postgres.rs`, `rust/crates/baukit-push/src/memory.rs` | none | `send_once_trace.rs` |
-| M-11 | [ClientSync](ClientSync/README.md) | `typescript/packages/sync-client/src/conformance*.ts` | none | sync conformance cases |
+| M-11 | [ClientSync](ClientSync/README.md) | `typescript/packages/sync-client/src/conformance*.ts`, `typescript/packages/data-contracts/src/refused-rows.ts` | none | sync conformance cases |
 | M-12 | [EntitlementReconcile](EntitlementReconcile/README.md) | `rust/crates/baukit-suite/src/platform/cache.rs` | none | `entitlement_reconcile_trace.rs` |
 | M-13 | [CreditSpend](CreditSpend/README.md) | `rust/crates/baukit-suite/src/platform/credits.rs` | none | `credit_spend_trace.rs` |
 | M-14 | [JwksFlight](JwksFlight/README.md) | `rust/crates/baukit-auth/src/key_flight.rs` | F-03 | P-03, `verifier/trace_tests.rs` |

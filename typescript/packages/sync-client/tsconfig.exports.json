@@ -16,6 +16,9 @@
       "path": "../async"
     },
     {
+      "path": "../localization-core"
+    },
+    {
       "path": "../type-guards"
     }
   ]

@@ -8,6 +8,7 @@ import { identityCases } from './identity-cases';
 import { keyValueCases } from './key-value-cases';
 import { queueCases } from './queue-cases';
 import { recordCases } from './record-cases';
+import { refusedRowCases } from './refused-row-cases';
 import { storageCases } from './storage-cases';
 import { transactionCases } from './transaction-cases';
 import type { Case, CaseContext, ContractRecord } from './harness';
@@ -23,6 +24,7 @@ const cases: readonly Case[] = [
   ...transactionCases,
   ...queueCases,
   ...connectionCases,
+  ...refusedRowCases,
   ...storageCases,
   ...identityCases,
   ...differentialCases,

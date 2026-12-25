@@ -36,7 +36,7 @@ export type StorageCommand =
   | { readonly kind: 'schema.set'; readonly version: number }
   | { readonly kind: 'schema.get' }
   | {
-      readonly kind: 'transaction';
+      readonly kind: 'attempt' | 'transaction';
       readonly commands: readonly StorageCommand[];
       readonly rollback: boolean;
     };
@@ -155,14 +155,28 @@ function generateSimple(random: SeededRandom): StorageCommand {
   }
 }
 
-function generateCommand(random: SeededRandom): StorageCommand {
-  if (random.below(8) !== 0) return generateSimple(random);
+function generateGroup(
+  random: SeededRandom,
+  kind: 'attempt' | 'transaction',
+  generate: (random: SeededRandom) => StorageCommand,
+): StorageCommand {
   const length = random.below(4) + 1;
   return {
-    kind: 'transaction',
-    commands: Array.from({ length }, () => generateSimple(random)),
+    kind,
+    commands: Array.from({ length }, () => generate(random)),
     rollback: random.below(3) === 0,
   };
+}
+
+function generateInTransaction(random: SeededRandom): StorageCommand {
+  return random.below(3) === 0
+    ? generateGroup(random, 'attempt', generateSimple)
+    : generateSimple(random);
+}
+
+function generateCommand(random: SeededRandom): StorageCommand {
+  if (random.below(8) !== 0) return generateSimple(random);
+  return generateGroup(random, 'transaction', generateInTransaction);
 }
 
 /** The list cursor a client keeps; cursors are opaque, so each store keeps its own. */
@@ -207,8 +221,41 @@ async function runSimple(
       return view.schemaMetadata.setSchemaMeta({ name: SCHEMA_NAME, version: command.version });
     case 'schema.get':
       return view.schemaMetadata.getSchemaMeta();
+    case 'attempt':
     case 'transaction':
       return 'nested transactions are not generated';
+  }
+}
+
+async function runGroup(
+  context: ReentrantStorageTransaction<DifferentialRecord>,
+  { commands, rollback }: Extract<StorageCommand, { readonly rollback: boolean }>,
+  client: Client,
+): Promise<unknown[]> {
+  const results: unknown[] = [];
+  for (const step of commands) {
+    const result = await (step.kind === 'attempt'
+      ? runAttempt(context, step, client)
+      : runSimple(context, step, client));
+    results.push(result ?? null);
+  }
+  if (rollback) throw ROLLBACK;
+  return results;
+}
+
+/** Reports a rolled back attempt as a result, so that its transaction goes on. */
+async function runAttempt(
+  transaction: ReentrantStorageTransaction<DifferentialRecord>,
+  command: Extract<StorageCommand, { readonly rollback: boolean }>,
+  client: Client,
+): Promise<unknown> {
+  const before = client.cursor;
+  try {
+    return await transaction.attempt((context) => runGroup(context, command, client));
+  } catch (cause) {
+    if (cause !== ROLLBACK) throw cause;
+    client.cursor = before;
+    return failure(cause);
   }
 }
 
@@ -219,18 +266,12 @@ async function runCommand(
 ): Promise<string> {
   const before = client.cursor;
   try {
-    if (command.kind !== 'transaction') {
+    if (command.kind !== 'transaction' && command.kind !== 'attempt') {
       return JSON.stringify((await runSimple(store, command, client)) ?? null);
     }
-    const results = await store.withTransaction(
-      async (transaction: ReentrantStorageTransaction<DifferentialRecord>) => {
-        const inner: unknown[] = [];
-        for (const step of command.commands) inner.push(await runSimple(transaction, step, client));
-        if (command.rollback) throw ROLLBACK;
-        return inner;
-      },
+    return JSON.stringify(
+      await store.withTransaction((transaction) => runGroup(transaction, command, client)),
     );
-    return JSON.stringify(results.map((result) => result ?? null));
   } catch (cause) {
     client.cursor = before;
     return failure(cause);

@@ -36,6 +36,32 @@ crates and packages your product uses.
 6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
    client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
    counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list.
+7. Mobile apps with sign-in: keep notices out of the status bar and translate sign-in failures.
+   - Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx`, `notice-inset.test.tsx` and `auth-feedback.ts` from the
+     render, and merge `mobile/src/auth.ts`.
+   - In `mobile/app/_layout.tsx` wrap `<Stack>` in `<BelowNotice shown={profileError !== undefined}>`. In
+     `mobile/app/(tabs)/_layout.tsx` add `showsNotice`, wrap `<Tabs>` in `<BelowNotice shown={showsNotice}>` and set
+     `paddingTop` of the scene to `showsNotice ? 0 : insets.top`.
+   - Add `signInFailed`, `signInUnreachable` and `sessionNotRenewed` to both languages in
+     `mobile/src/settings/copy.ts`. Replace each `{auth.error}` with `{t(auth.error)}` from the namespace `settings`.
+     The compiler does not report a place you miss, and the page then shows the key. Find them with
+     `grep -rn "auth\.error" mobile/app mobile/src`.
+   - Tests that render one of the two layouts need insets. Take the mocks from `authenticated-layout.test.tsx`,
+     `account-erasure.test.tsx` and `tab-layout.test.tsx`.
+8. Apps that sync rows: keep a row that the app cannot store, so that it no longer stops the sync. The section on
+   pulling rows in [data-and-sync.md](../guide/data-and-sync.md) has the code.
+   - Replace your loop over the pulled rows with `applyPulledRows`. Call it also for an empty last page and for rows in
+     a push answer. Store the cursor afterwards in the same transaction.
+   - Pass `sqliteRowRefusal` or `dexieRowRefusal` as `refusalOf`. Throw `RowRefusedError` for an unknown type or content
+     that the app cannot parse. Pass `releaseUniqueValues` for tables with unique columns.
+   - Own Dexie schema: add a table with `DEXIE_REFUSED_ROWS_SCHEMA`, raise the version, and call `enableAttempts` before
+     the database opens. Own Expo connection: call `SqliteRefusedRowStore.initialize()`.
+   - Clear the refused rows in the transaction that resets the cursor. At the start of a sync run call
+     `hasExpiredRefusedRows` and start a full resync when it is true.
+   - After a run call `setRefusedRows(await countRefusedRows(store))` and show the text from
+     `@baukit/sync-client/messages`.
+   - Implement `refusedRows` in your conformance adapter.
+   - The sync no longer needs `foreignKeys: false`. Declare no deferred foreign keys between synced tables.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -250,8 +276,15 @@ After the bump, run the steps that release branches often miss before you start 
     `/suite/authorize`, name `client`, `state`, `code_challenge`, `hint` and `hint_domain`. Code that builds a
     `SuiteLinkedMachine` itself passes `platform`.
 21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
-    a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
-    storage adapter of your own has to pass the new cases of the transaction contract suite in
+    a transaction callback. This is what happens to work that the callback starts and does not await:
+    - A statement that already runs when the callback ends is waited for and committed with the rest. If it fails, the
+      transaction rolls back and rejects.
+    - A nested `transaction()` that is still open when the callback ends makes the outer transaction roll back and
+      reject.
+    - A statement that starts after the callback has ended is refused with `storage_closed`, but everything before it is
+      saved. Half of the work is then stored, and if nobody handles the rejected promise, nobody hears of it.
+
+    A storage adapter of your own has to pass the new cases of the transaction contract suite in
     `@baukit/data-contracts/vitest`. A fake of `ExpoSqliteDatabase` that you wrote for tests needs
     `isInTransactionAsync()`.
 22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
