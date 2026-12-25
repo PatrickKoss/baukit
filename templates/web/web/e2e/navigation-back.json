@@ -15,6 +15,12 @@
     "steps": [{ "press": "Manage assistants and API tokens", "screen": "/settings/permissions" }],
     "back": ["/?page=settings"]
   },
+  {
+    "name": "from the activity below the settings",
+    "start": "/?page=settings",
+    "steps": [{ "press": "Show activity", "screen": "/settings/activity" }],
+    "back": ["/?page=settings"]
+  },
 {% endif %}  {
     "name": "between two screens of a section after a reload",
     "start": "/",

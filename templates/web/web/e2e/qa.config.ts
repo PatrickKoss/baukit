@@ -2,12 +2,12 @@ import type { Page } from '@playwright/test';
 
 import { PRODUCT_NAME } from '../src/product.ts';
 {% if context.backend and context.auth_enabled %}import {
-  assistantStubs,
-  PERMISSION_API_STUBS,
-  PERMISSION_OVERLAYS,
-  PERMISSION_ROUTE,
-  PROTECTED_PERMISSIONS,
-} from './qa-permissions.ts';
+  ACCOUNT_API_STUBS,
+  ACCOUNT_ROUTES,
+  accountStubs,
+  PROTECTED_ACCOUNT_ROUTES,
+} from './qa-account-pages.ts';
+import { PERMISSION_OVERLAYS } from './qa-permissions.ts';
 {% endif %}
 /**
  * Product-owned input for the shared `qa-*` specs. Each spec iterates over this
@@ -255,7 +255,7 @@ export const qaConfig: QaConfig = {
 {% if context.auth_enabled %}      authenticated: true,
 {% else %}      loadsNothing: 'The app has no accounts, so every choice is stored in this browser.',
 {% endif %}    },
-{% if context.backend and context.auth_enabled %}    PERMISSION_ROUTE,
+{% if context.backend and context.auth_enabled %}    ...ACCOUNT_ROUTES,
 {% endif %}  ],
   overlays: [
     {
@@ -316,14 +316,14 @@ export const qaConfig: QaConfig = {
 {% endif %}      privateText: 'Owner item',
 {% if context.auth_enabled %}      authenticated: true,
 {% endif %}    },
-{% if context.backend and context.auth_enabled %}    PROTECTED_PERMISSIONS,
+{% if context.backend and context.auth_enabled %}    ...PROTECTED_ACCOUNT_ROUTES,
 {% endif %}  ],
   accounts: [
     {
       name: 'owner',
 {% if context.auth_enabled %}      apiStubs: [
         { url: '**/items', status: 200, body: OWNER_ITEMS },
-{% if context.backend %}        ...assistantStubs('Owner item'),
+{% if context.backend %}        ...accountStubs('Owner item'),
 {% endif %}        {
           url: '**/me',
           status: 200,
@@ -337,7 +337,7 @@ export const qaConfig: QaConfig = {
       name: 'other',
 {% if context.auth_enabled %}      apiStubs: [
         { url: '**/items', status: 200, body: OTHER_ITEMS },
-{% if context.backend %}        ...assistantStubs('Other item'),
+{% if context.backend %}        ...accountStubs('Other item'),
 {% endif %}        {
           url: '**/me',
           status: 200,
@@ -411,7 +411,7 @@ export const qaConfig: QaConfig = {
   },
 {% if context.auth_enabled %}  apiStubs: [
     ...ITEM_API_STUBS,
-{% if context.backend %}    ...PERMISSION_API_STUBS,
+{% if context.backend %}    ...ACCOUNT_API_STUBS,
 {% endif %}    TELEMETRY_API_STUB,
     {
       url: '**/me',
