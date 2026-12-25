@@ -12,6 +12,9 @@ jest.mock('expo-router', () => ({
   ),
 }));
 jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<typeof import('react-native-safe-area-context')>(
+    'react-native-safe-area-context',
+  ),
   useSafeAreaInsets: jest.fn(),
 }));
 jest.mock('./theme', () => ({

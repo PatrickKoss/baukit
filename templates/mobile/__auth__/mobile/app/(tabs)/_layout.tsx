@@ -6,6 +6,7 @@ import { getNavigationLayout } from '@baukit/navigation';
 import { fullTabHistory, pageOfOneRecord } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { BelowNotice } from '../../src/below-notice';
 import { NavigationBar } from '../../src/navigation-shell';
 import { useProfileMenu } from '../../src/profile-menu';
 import { useTheme } from '../../src/theme';
@@ -14,12 +15,13 @@ export default function TabLayout(): ReactElement {
   const { theme } = useTheme();
   const { t } = useTranslation('settings');
   const { profile, signInStopped, signOutFailed, signingOut } = useProfileMenu();
+  const showsNotice = signingOut || signOutFailed || signInStopped;
   const failure = signOutFailed ? 'signOutFailed' : 'signInStopped';
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   return (
     <>
-      {signingOut || signOutFailed || signInStopped ? (
+      {showsNotice ? (
         <Text
           accessibilityRole={signingOut ? undefined : 'alert'}
           accessibilityLiveRegion="polite"
@@ -33,22 +35,27 @@ export default function TabLayout(): ReactElement {
           {t(signingOut ? 'signingOut' : failure)}
         </Text>
       ) : null}
-      <Tabs
-        backBehavior="fullHistory"
-        UNSTABLE_router={fullTabHistory}
-        screenLayout={pageOfOneRecord}
-        tabBar={(tabs) => <NavigationBar tabs={tabs} profile={profile} />}
-        screenOptions={{
-          headerShown: false,
-          sceneStyle: { backgroundColor: theme.color.background, paddingTop: insets.top },
-          tabBarPosition: getNavigationLayout(width) === 'rail' ? 'left' : 'bottom',
-        }}
-      >
-        <Tabs.Screen name="index" options={{ title: 'Today' }} />
-        <Tabs.Screen name="workspace" options={{ title: 'Workspace' }} />
-        <Tabs.Screen name="profile" options={{ title: t('menu.profile') }} />
-        <Tabs.Screen name="settings" options={{ title: t('menu.settings') }} />
-      </Tabs>
+      <BelowNotice shown={showsNotice}>
+        <Tabs
+          backBehavior="fullHistory"
+          UNSTABLE_router={fullTabHistory}
+          screenLayout={pageOfOneRecord}
+          tabBar={(tabs) => <NavigationBar tabs={tabs} profile={profile} />}
+          screenOptions={{
+            headerShown: false,
+            sceneStyle: {
+              backgroundColor: theme.color.background,
+              paddingTop: showsNotice ? 0 : insets.top,
+            },
+            tabBarPosition: getNavigationLayout(width) === 'rail' ? 'left' : 'bottom',
+          }}
+        >
+          <Tabs.Screen name="index" options={{ title: 'Today' }} />
+          <Tabs.Screen name="workspace" options={{ title: 'Workspace' }} />
+          <Tabs.Screen name="profile" options={{ title: t('menu.profile') }} />
+          <Tabs.Screen name="settings" options={{ title: t('menu.settings') }} />
+        </Tabs>
+      </BelowNotice>
     </>
   );
 }
