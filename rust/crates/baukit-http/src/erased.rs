@@ -43,7 +43,8 @@ impl<S: Send + Sync + 'static> Handler<(), S> for ErasedHandler<S> {
     }
 }
 
-/// Hides the type of a route handler, so that a crate with many generic handlers compiles faster.
+/// Hides the type of a route handler, so that a crate with many deep generic handlers
+/// can compile faster.
 ///
 /// axum wraps each handler in a chain of types, and the compiler proves for each of them that the
 /// handler's whole future is [`Send`], with every service and database future inside. Handlers that

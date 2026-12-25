@@ -285,7 +285,8 @@ test passes on a time that its author didn't expect.
 
 ### Hide the type of each handler
 
-Register every handler that is generic over the ports through `baukit_http::erased`:
+In a backend with many routes, deep services and several port sets, register each handler that is generic over the
+ports through `baukit_http::erased`:
 
 ```rust
 use axum::routing::get;
@@ -299,10 +300,11 @@ axum wraps a handler in a chain of types, and rustc proves for each of them that
 port set. With `erased` all handlers of one state type reach axum as the same type, so rustc proves the chain once
 per state type.
 
-The gain grows with the depth of the code behind a handler. In an example with 50 routes, the slowest phase of the
-compiler went from 26.5 s to 6.5 s with 255 nested async functions behind each handler. With no functions behind them
-it went from 0.23 s to 0.15 s. A handler without type parameters is compiled once in its own crate, so it gains
-little.
+The gain depends on the number of routes and port sets and on the depth of the code behind a handler. A freshly
+generated backend with 10 such handlers gains nothing, its test build after a changed function takes 7 s either way.
+Time that build in your backend before and after, and keep `erased` if it helps. Each request pays for one more
+allocation of a few bytes and one more dynamic call, 14 to 22 ns when measured on an 8-core workstation. A handler
+without type parameters is compiled once in its own crate, so leave it as it is.
 
 `erased` doesn't change extractors, answers, layers or the OpenAPI document. It also doesn't replace the two rules
 above, because rustc still compiles each handler once for every port set.
