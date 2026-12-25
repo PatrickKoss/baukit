@@ -5,6 +5,7 @@
 - `baukit doctor` looks for `permissions:` in the MCP tool definitions. Before, it looked for `required_scopes:`.
 - `baukit check maintenance` asks for `baukit_audit::activity_purges` when a product has the table `baukit_activity_entries`.
 - `baukit models verify --mutants` runs a paired test that left no trace once more without the mutant. When it writes no trace then either, the message says so instead of blaming the mutant.
+- `baukit doctor` fails when `[quality] mutants_first` names a path that is no file under `backend/`. Before, only `scripts/mutants.py` did, hours later in the weekly run.
 
 ## [0.52.0] - 2026-12-25
 
