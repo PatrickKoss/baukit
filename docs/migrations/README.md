@@ -352,6 +352,14 @@ crates and packages your product uses.
     - Give each permission in `backend/permissions.json` a text in `web/src/permissions/permission-labels.ts`, in each
       language. A test compares the two files.
     - The settings page has a new section. Record its screenshots again with `web/scripts/screenshots.sh --update`.
+41. Mobile apps with accounts that plan local notifications: use `createAccountReminders` from
+    `@baukit/notifications-core` with `removeExpoNotifications` from `@baukit/notifications-expo`. Without it the
+    reminders of an account stay on the phone after a sign-out, and the next account sees them.
+    - Connect it as the section "Reminders of one account" in the README of `@baukit/notifications-core` shows, and
+      delete your own module for this.
+    - Call `removeAll()` before the sign-out deletes the session, and plan every reminder inside
+      `startRefresh().plan(...)`.
+    - With a new storage key the first start removes all reminders once. Refresh them after the account opens.
 
 ## Upgrading 0.51.4 to 0.52.0
 
