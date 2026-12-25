@@ -41,7 +41,8 @@ hooks itself.
 ## Refused rows
 
 `openDexieStore` keeps [refused rows](../data-contracts/README.md#refused-rows) in schema version 2. An
-older app version cannot open the database afterwards.
+older app version still opens the database afterwards and doesn't see that table. Don't delete a database because
+its version differs, see [the guide](../../../docs/guide/data-and-sync.md#never-delete-a-store-because-of-its-version).
 
 A product with its own Dexie schema adds a table and calls `enableAttempts` before the database opens:
 

@@ -12,6 +12,10 @@ All notable changes to `baukit-ops` are documented here.
 
 - The admin routes for failed jobs and key rotation, and a change that the audit log could not record, write one ERROR line, `request answered as unavailable` with the cause. The lines `failed-job requeue failed`, `key rotation request failed` and `operator change not audited; nothing changed` are gone.
 
+### Fixed
+
+- `audited_rotate_keys_router` and `audited_log_level_router` send `Retry-After: 5` with `503 audit_unavailable`. The header was missing.
+
 ## [0.52.0] - 2026-12-25
 
 ### Changed

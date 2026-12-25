@@ -9,7 +9,7 @@ use std::{
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{Request, StatusCode},
+    http::{HeaderMap, Request, StatusCode, header::RETRY_AFTER},
 };
 use baukit_audit::{AuditAction, AuditError, AuditEvents, RecordedAction, RecordingAuditEvents};
 use baukit_config::{ConfigLoader, Environment, LiveSecret, PollOutcome, Secret};
@@ -115,6 +115,15 @@ impl Harness {
         authorization: Option<&str>,
         body: String,
     ) -> TestResult<(StatusCode, String)> {
+        let (status, _, body) = self.put_for_headers(authorization, body).await?;
+        Ok((status, body))
+    }
+
+    async fn put_for_headers(
+        &self,
+        authorization: Option<&str>,
+        body: String,
+    ) -> TestResult<(StatusCode, HeaderMap, String)> {
         let mut request = Request::put(LOG_LEVEL_PATH).header("content-type", "application/json");
         if let Some(authorization) = authorization {
             request = request.header("authorization", authorization);
@@ -122,8 +131,13 @@ impl Harness {
         let request = request.body(Body::from(body))?;
         let response = self.router.clone().oneshot(request).await?;
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), RESPONSE_LIMIT).await?;
-        Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+        Ok((
+            status,
+            headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        ))
     }
 
     async fn raise(&self, filter: &str, ttl_seconds: u64) -> TestResult<(StatusCode, String)> {
@@ -342,8 +356,14 @@ async fn a_failing_audit_log_answers_503_and_keeps_the_filter() -> TestResult {
         audited_log_level_router(control, fixed_token(), FailingAuditEvents)
     })?;
 
-    let (status, body) = harness.raise("orders=debug", 60).await?;
+    let (status, headers, body) = harness
+        .put_for_headers(
+            Some(&format!("Bearer {TOKEN}")),
+            r#"{"filter":"orders=debug","ttlSeconds":60}"#.to_owned(),
+        )
+        .await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(headers[RETRY_AFTER], "5");
     assert!(body.contains("audit_unavailable"), "{body}");
     let logs = harness.logs.take();
     assert!(!logs.contains("log level raised"), "{logs}");

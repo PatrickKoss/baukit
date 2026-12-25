@@ -369,6 +369,8 @@ page 200 entries, a filter 32 actions. There is no total. A page that takes long
 query walks the primary key `(feed, id)` between two ids made from the period, so it needs no sort and no
 other index. A filter that matches little still reads the entries of the owner in the period.
 
+[baukit-data-subject](../baukit-data-subject/README.md#activity) has the route `GET /me/activity` on top of it.
+
 ### Security events
 
 A user wants to see sign-ins, tokens and connected apps next to the changes of notes. `FeedAuditEvents` of

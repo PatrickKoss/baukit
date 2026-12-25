@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import receiptVectors from '../../../../fixtures/erasure/receipts-v1.json' with { type: 'json' };
 
-import { ApiError, createApiRuntime, MockFetch } from './index.js';
+import { ApiError, createApiRuntime, MockFetch, OriginCooldown } from './index.js';
 import { type IdempotencyKeyStorage, type StoredIdempotencyKey } from './idempotency.js';
 import {
   AmbiguousProfileErasureError,
@@ -57,13 +57,19 @@ function storage(): IdempotencyKeyStorage & {
   };
 }
 
-function setup(persisted = storage(), account = 'subject-a', routes?: ProfileErasureRoutes) {
+function setup(
+  persisted = storage(),
+  account = 'subject-a',
+  routes?: ProfileErasureRoutes,
+  cooldown = new OriginCooldown({}, Date.now),
+) {
   const transport = new MockFetch();
   const runtime = createApiRuntime({
     baseUrl: 'https://api.example.test',
     environment: 'test',
     fetch: transport.fetch,
     retry: false,
+    cooldown,
   });
   const client = createProfileErasureClient({
     fetch: runtime.fetch,
@@ -269,6 +275,46 @@ describe('profile erasure transport', () => {
     });
     await expect(client.erase()).rejects.toThrow('Invalid erasure idempotency key.');
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('while network failures hold the API', () => {
+  function setupHeld() {
+    const cooldown = new OriginCooldown({ networkFailureThreshold: 1 }, Date.now);
+    cooldown.recordNetworkFailure('https://api.example.test');
+    return setup(storage(), 'subject-a', undefined, cooldown);
+  }
+
+  it('sends the confirmed deletion', async () => {
+    const { client, transport } = setupHeld();
+    transport.enqueueJson(completed);
+
+    await expect(client.erase()).resolves.toEqual(completed);
+  });
+
+  it('reads the status only for a press', async () => {
+    const { client, transport } = setupHeld();
+    transport.enqueueJson(completed);
+    await expect(client.poll(operationId)).rejects.toMatchObject({ name: 'ApiUnavailableError' });
+    expect(transport.requests).toHaveLength(0);
+
+    await expect(client.poll(operationId, { passNetworkHold: true })).resolves.toEqual(completed);
+  });
+
+  it('leaves the later reads of a press to the hold', async () => {
+    const asked: unknown[] = [];
+    const client = createProfileErasureClient({
+      fetch: (_input, init) => {
+        asked.push(init?.passNetworkHold);
+        return Promise.resolve(Response.json(pending));
+      },
+      account: 'subject-a',
+      storage: storage(),
+    });
+
+    await client.poll(operationId, { passNetworkHold: true, maxAttempts: 2, initialDelayMs: 1 });
+
+    expect(asked).toEqual([true, false]);
   });
 });
 

@@ -36,6 +36,10 @@ All notable changes to `baukit-auth` are documented here.
 
 - **Breaking:** `NewApiToken::with_grants`, `NewApiToken::expiring_at` and `MAX_API_TOKEN_GRANT_LENGTH`.
 
+### Fixed
+
+- A sign-in whose audit event cannot be written answers `503 audit_unavailable` with `Retry-After: 5`. The header was missing.
+
 ## [0.52.0] - 2026-12-25
 
 ### Added

@@ -150,6 +150,7 @@ it('says that the account did not load and loads it again on request', async () 
     expect(mockProvider).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: 'late' }));
   });
   expect(screen.queryByText('Could not load your account. You are still signed in.')).toBeNull();
+  expect(currentUser).toHaveBeenLastCalledWith({ passNetworkHold: true });
 });
 
 it('selects a new profile after re-onboarding with the same auth subject', async () => {

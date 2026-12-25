@@ -1,5 +1,5 @@
 import { createApiRuntime } from '@baukit/api-runtime';
-import type { FetchImplementation } from '@baukit/api-runtime';
+import type { ApiRequestInit, FetchImplementation } from '@baukit/api-runtime';
 import { isRecord } from '@baukit/type-guards';
 
 import { apiAvailability, trackApiAvailability } from './api-availability';
@@ -22,8 +22,11 @@ const api = createApiRuntime({
 });
 const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
 
-export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
-  const response = await fetch('/items');
+export async function listItems(
+  init: ApiRequestInit = {},
+  fetch: FetchImplementation = apiFetch,
+): Promise<readonly Item[]> {
+  const response = await fetch('/items', init);
   return parseItems(await response.json());
 }
 

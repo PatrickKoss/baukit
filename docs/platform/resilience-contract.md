@@ -13,7 +13,8 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 
 1. A request that cannot succeed right now answers `503` with `Retry-After`. A `500` means a bug.
 2. Whoever receives a `Retry-After` waits at least that long before calling the same route again, or the
-   same origin when the `503` says that it applies to the whole service.
+   same origin when the `503` says that it applies to the whole service. Each client bounds that wait,
+   see [who honours Retry-After](#who-honours-retry-after).
 3. A call path has exactly one retry layer. Everything below it fails fast and reports why.
 4. Every retry is bounded and uses full jitter.
 5. Outbound calls go through `baukit_egress::GuardedClient`, which holds a circuit breaker per
@@ -31,8 +32,10 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 | Rate-limit store down, fail mode `closed`, in `baukit_ratelimit::layers` | `503`, `Retry-After: 1` | service | `baukit-ratelimit/src/axum_layer.rs` `STORE_UNAVAILABLE_RETRY_AFTER` |
 | The same in an `authenticated_route_group`, which has its own fail mode, or in the browser-session limiter | `503`, `Retry-After: 1` | route | `baukit-ratelimit/src/axum_layer.rs` and `src/browser_session.rs` `STORE_UNAVAILABLE_RETRY_AFTER` |
 | Identity verification unavailable (JWKS gone past the stale window, issuer down) | `503`, `Retry-After: 5` | service | `baukit-auth/src/axum_integration.rs` `UNAVAILABLE_RETRY_AFTER_SECONDS` |
+| Rate-limit store down on `/mcp` | `503 rate_limit_unavailable`, `Retry-After: 1` | route | `baukit-mcp/src/security.rs` `RATE_LIMIT_UNAVAILABLE_RETRY_AFTER_SECONDS` |
 | MCP token introspection unavailable or its circuit open | `503`, `Retry-After: 5` | route | `baukit-mcp/src/security.rs` `IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS` |
 | Browser-session IdP unavailable or its circuit open | `503 idp_unavailable`, `Retry-After` from the open circuit or full bulkhead, else 5; session kept | route | `baukit-auth/src/browser_session/router.rs` `IDP_UNAVAILABLE_RETRY_AFTER` |
+| Browser-session sign-in whose audit event cannot be written | `503 audit_unavailable`, `Retry-After: 5`; no session cookie | route | `baukit-auth/src/browser_session/router.rs` `STORE_RETRY_AFTER` |
 | Browser-session refresh without a turn within 1 s, because the limit on refreshes is reached | `503`, `Retry-After: 1`; session kept | route | `baukit-auth/src/browser_session/router.rs` `NO_TURN_RETRY_AFTER`; wait `connection_limits.rs` `QUEUE_TIMEOUT` |
 | Browser-session sign-in or sign-out that has to wait for a refresh or an erasure, without a turn within 1 s | `503`, `Retry-After: 1`; session and cookie kept | route | the same |
 | Entitlements past `grace_until` while the hub fails | `503`, `Retry-After` from the open breaker or the remaining cooldown (10 s) | route | `baukit-suite/src/platform/cache.rs` `ENTITLEMENT_FAILURE_COOLDOWN` |
@@ -44,10 +47,12 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 | MCP authentication policy unavailable | `503`, `Retry-After: 5` | route | `baukit-mcp/src/security.rs` `IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS` |
 | Failed-job requeue store error on the ops port | `503`, `Retry-After: 5` | route | `baukit-ops/src/jobs_admin.rs` `STORE_RETRY_AFTER` |
 | Key rotation request store error on the ops port | `503`, `Retry-After: 5` | route | `baukit-ops/src/keys_admin.rs` `STORE_RETRY_AFTER` |
+| Key rotation or log level change on the ops port whose audit event cannot be written | `503 audit_unavailable`, `Retry-After: 5`; nothing changed | route | `baukit-ops/src/operator_audit.rs` `AUDIT_RETRY_AFTER_SECONDS` |
 | Check for an erased profile before every signed-in route: database or pool cannot serve | `503`, `Retry-After: 5` | service | `baukit-erasure/src/model.rs` `DATABASE_RETRY_AFTER` |
 | Erasure whose subjects another transaction changed meanwhile | `503`, `Retry-After: 1` | route | `baukit-erasure/src/model.rs` `SUBJECTS_RETRY_AFTER` |
 | Data subject route: database or pool cannot serve | `503`, `Retry-After: 5` | service | `baukit-data-subject/src/server/router.rs` `DATABASE_RETRY_AFTER` |
 | Consent store error | `503`, `Retry-After: 5` | route | `baukit-data-subject/src/consent/http.rs` `STORE_RETRY_AFTER` |
+| Activity feed, account or label store error | `503`, `Retry-After: 5` | route | `baukit-data-subject/src/activity/http.rs` `STORE_RETRY_AFTER` |
 | Browser-session route: database or pool cannot serve | `503`, `Retry-After: 5`; session kept | route | `baukit-auth/src/browser_session/router.rs` `STORE_RETRY_AFTER` |
 | Generated API: database or pool cannot serve | `503`, `Retry-After: 5` | service | `templates/backend/backend/crates/__app__-api/src/lib.rs` `REPOSITORY_RETRY_AFTER` |
 | Generated API: profile export cannot be read | `503`, `Retry-After: 5` | route | `templates/backend/__auth__/backend/crates/__app__-api/src/export.rs` `RETRY_AFTER` |
@@ -71,14 +76,16 @@ only tighten it for one route. A real rate limit still answers `429` with the li
 
 Two limits apply to a long `Retry-After`. One says how long a single call may wait for its retry, the other
 how long the server's answer keeps later calls away. A caller that would have to wait longer than the first
-limit fails at once. It never asks earlier than the server said.
+limit fails at once. It never asks earlier than the server said, with one exception. The `@baukit/sync-client`
+scheduler cuts a longer wait to 60 s and asks again, so a wrong date or a device clock that jumped cannot
+stop the sync. Its retry budget bounds how often it asks early.
 
 | Caller | What it does | Bound |
 |---|---|---|
 | `GuardedClient` (Rust, outbound) | Classifies `429` and `5xx` with `Retry-After` as `RetryClass::RetryAfter`. The breaker then holds the circuit open for exactly that delay, without counting a failure. | `baukit-egress/src/options.rs` `DEFAULT_MAX_RETRY_AFTER` (300 s); a longer hint counts as 300 s. `EgressOptions::with_max_retry_after` sets another limit, and `open_max` of the breaker (300 s) caps the hold of the circuit. |
 | `WorkerRunner` (Rust, jobs) | `JobError::retryable_after` sets `run_after` to the hint. An open circuit becomes `JobError::deferred` through `egress_job_error`. | `max_attempts`, and `WorkerConfig::max_deferrals` (100) for deferrals |
-| `@baukit/api-runtime` | Retries a `GET` or `HEAD` answered `429` or `503` with `Retry-After` after the delay, and blocks the route in the cooldown until then, or the origin for a service-wide `503`. | `api-runtime/src/retry.ts` `DEFAULT_MAX_RETRY_AFTER_MS` (30 s) for a retry, a longer one is not retried; `api-runtime/src/cooldown.ts` `DEFAULT_MAX_RETRY_AFTER_HOLD_MS` (3600 s) for the hold |
-| `@baukit/sync-client` | The default retry policy waits until `SyncRateLimitError.retryAt`. A `429` without a readable `Retry-After` waits 60 s (`sync-client/src/transport.ts` `DEFAULT_RETRY_AFTER_FALLBACK_MS`). | No limit on the wait; `sync-client/src/scheduler-policy.ts` `DEFAULT_SYNC_MAX_RETRIES` (5) retries |
+| `@baukit/api-runtime` | Retries a `GET` or `HEAD` answered `429` or `503` with `Retry-After` after the delay, and blocks the route in the cooldown until then, or the origin for a service-wide `503`. | `api-runtime/src/retry.ts` `DEFAULT_MAX_RETRY_AFTER_MS` (30 s) for a retry, a longer one is not retried; `api-runtime/src/cooldown.ts` `DEFAULT_MAX_RETRY_AFTER_HOLD_MS` (3600 s) for the hold, counted anew when the device clock was set back |
+| `@baukit/sync-client` | The default retry policy waits until `SyncRateLimitError.retryAt`, at most 60 s. A `429` without a readable `Retry-After` waits 60 s (`sync-client/src/transport.ts` `DEFAULT_RETRY_AFTER_FALLBACK_MS`). | `sync-client/src/scheduler-policy.ts` `DEFAULT_MAX_DELAY_MS` (60 s) for one wait and `DEFAULT_SYNC_MAX_RETRIES` (5) retries |
 | Sign-out in `@baukit/auth-web` | Repeats a `429` or `5xx` after the delay, or after 1 s without one (`auth-web/src/logout-request.ts` `DEFAULT_RETRY_DELAY_MS`). | `auth-web/src/logout-request.ts`: a delay above `MAX_RETRY_DELAY_MS` (5 s) is not waited for; `LOGOUT_ATTEMPTS` (3) and `LOGOUT_TIMEOUT_MS` (45 s) for all attempts together |
 | Profile lookup of the mobile sign-in (`@baukit/auth-native`) | Asks again at `ApiUnavailableError.retryAt` when that is later than its own backoff. | The hold of `@baukit/api-runtime` |
 | Token renewal of `baukit-integrations` | Leaves the connection alone until the provider's delay has passed, or for its own pause when that is longer. | `baukit-integrations/src/token_renewal/service.rs` `LONGEST_RETRY_AFTER` (24 h); a longer hint counts as 24 h |
