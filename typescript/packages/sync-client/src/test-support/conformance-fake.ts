@@ -10,20 +10,32 @@ import type {
 import { SyncNetworkError, SyncServerError } from '../error.js';
 import { checkPassCursor, pagePassHorizon } from '../pull-pass.js';
 import { validatePushOutcomeCoverage } from '../push-batch.js';
+import {
+  FakeAppVersion,
+  type FakeRefusedRowDefect,
+  type FakeRefusingDevice,
+  type FakeRows,
+  type FakeStoredRow,
+  fakeRefusedRows,
+  rowKey as key,
+  StagedRows,
+  UNIQUE_VALUE_TYPE,
+  UNKNOWN_TYPE,
+} from './conformance-fake-refused.js';
 
 /** A revision cursor plus the `horizonRevision` of the resync pass it belongs to. */
-interface FakeCursor {
+export interface FakeCursor {
   revision: number;
   horizonRevision: number | null;
 }
 
-const ZERO_CURSOR: FakeCursor = { revision: 0, horizonRevision: null };
+export const ZERO_CURSOR: FakeCursor = { revision: 0, horizonRevision: null };
 
 function revisionCursor(revision: number): FakeCursor {
   return { revision, horizonRevision: null };
 }
 
-interface FakeClient {
+interface FakeClient extends FakeRefusingDevice {
   cursor: FakeCursor;
   outbox: SyncConformanceChange[];
   rejected: SyncConformanceRejection[];
@@ -32,15 +44,7 @@ interface FakeClient {
   rows: FakeRows;
 }
 
-/** A row with the revision of the server state it is based on. */
-interface FakeStoredRow {
-  row: SyncConformanceRow;
-  revision: number;
-}
-
-type FakeRows = Map<string, FakeStoredRow>;
-
-interface FakeServer {
+export interface FakeServer {
   appliedChangeIds: Set<string>;
   nextPullFault: SyncConformancePullFault | null;
   nextPushFailure: SyncConformancePushFailure | null;
@@ -51,7 +55,7 @@ interface FakeServer {
   rows: FakeRows;
 }
 
-interface FakePushRequest {
+export interface FakePushRequest {
   changes: readonly SyncConformanceChange[];
 }
 
@@ -63,20 +67,16 @@ interface FakePushOutcome {
   serverRow?: FakeStoredRow;
 }
 
-interface FakePushResponse {
+export interface FakePushResponse {
   outcomes: readonly FakePushOutcome[];
 }
 
-type FakePullResponse = SyncConformancePullPage<FakeStoredRow, FakeCursor>;
+export type FakePullResponse = SyncConformancePullPage<FakeStoredRow, FakeCursor>;
 
 class FakeStaleCursorError extends Error {
   constructor(readonly horizon: number) {
     super('resync_required');
   }
-}
-
-function key(value: { entityType: string; entityId: string }): string {
-  return `${value.entityType}:${value.entityId}`;
 }
 
 function clone<T>(value: T): T {
@@ -91,10 +91,12 @@ function createClient(): FakeClient {
     resetCount: 0,
     resetSafe: true,
     rows: new Map(),
+    app: new FakeAppVersion(),
+    refused: new Map(),
   };
 }
 
-function createServer(): FakeServer {
+export function createServer(): FakeServer {
   return {
     appliedChangeIds: new Set(),
     nextPullFault: null,
@@ -118,6 +120,7 @@ function rowFromChange(change: SyncConformanceChange): SyncConformanceRow {
 }
 
 export type FakeDefect =
+  | FakeRefusedRowDefect
   | 'answer settles every edit of the row'
   | 'refusal replaces a newer edit'
   | 'old page replaces a newer row'
@@ -160,6 +163,20 @@ function applyRefusedRow(
   if (skipsRefusedRow(rows.get(key(remote.row)), remote, defects)) return;
   if (defects.has('refusal replaces a newer edit')) rows.set(key(remote.row), clone(remote));
   else mergeServerRow(rows, remote, pending);
+}
+
+function applyPulledRow(
+  client: FakeClient,
+  rows: FakeRows,
+  remote: FakeStoredRow,
+  defects: ReadonlySet<FakeDefect>,
+): void {
+  const hasPending = client.outbox.some((pending) => key(pending) === key(remote.row));
+  if (defects.has('old page replaces a newer row') && !hasPending) {
+    rows.set(key(remote.row), clone(remote));
+  } else if (!defects.has('pending edit hides a newer row') || !hasPending) {
+    mergeServerRow(rows, remote, hasPending);
+  }
 }
 
 function dependencyOrder(changes: readonly SyncConformanceChange[]): SyncConformanceChange[] {
@@ -232,21 +249,25 @@ const fakeOutbox = (blindChangeIds: Set<string>): FakeAdapter['outbox'] => ({
 const fakeLocal = (defects: ReadonlySet<FakeDefect>): FakeAdapter['local'] => ({
   readCursor: (client) => client.cursor,
   applyPullPage(client, page, options) {
-    const staged = new Map([...client.rows].map(([rowKey, row]) => [rowKey, clone(row)]));
+    const staged = new StagedRows(client, client.app, defects);
+    const merge = (rows: FakeRows, remote: FakeStoredRow): void => {
+      applyPulledRow(client, rows, remote, defects);
+    };
     let applied = 0;
     for (const remote of page.changes) {
-      const hasPending = client.outbox.some((pending) => key(pending) === key(remote.row));
-      if (defects.has('old page replaces a newer row') && !hasPending) {
-        staged.set(key(remote.row), clone(remote));
-      } else if (!defects.has('pending edit hides a newer row') || !hasPending) {
-        mergeServerRow(staged, remote, hasPending);
-      }
+      staged.take(remote, (rows) => {
+        merge(rows, remote);
+      });
       applied += 1;
-      if (applied === options?.failAfterChanges) {
+      if (applied !== options?.failAfterChanges) continue;
+      if (!defects.has('storage failure counts as a refusal')) {
         throw new Error('injected local transaction failure');
       }
+      staged.keep(remote);
     }
-    client.rows = staged;
+    if (!page.hasMore) staged.retry(merge);
+    client.rows = staged.rows;
+    client.refused = staged.refused;
     client.cursor = page.nextCursor;
   },
   snapshot: (client) => clone([...client.rows.values()].map(({ row }) => row)),
@@ -263,18 +284,21 @@ const fakeLocal = (defects: ReadonlySet<FakeDefect>): FakeAdapter['local'] => ({
         : !acknowledged.has(pending.changeId),
     );
     const rejected = [...client.rejected, ...clone(outcome.rejected)];
-    const rows = new Map([...client.rows].map(([rowKey, row]) => [rowKey, clone(row)]));
+    const staged = new StagedRows(client, client.app, defects);
     for (const remote of outcome.rejectedRows ?? []) {
       const hasPending = outbox.some((pending) => key(pending) === key(remote.row));
-      applyRefusedRow(rows, remote, hasPending, defects);
+      staged.take(remote, (rows) => {
+        applyRefusedRow(rows, remote, hasPending, defects);
+      });
     }
     client.outbox = outbox;
     client.rejected = rejected;
-    client.rows = rows;
+    client.rows = staged.rows;
+    client.refused = staged.refused;
   },
 });
 
-const fakeWire: FakeAdapter['wire'] = {
+export const fakeWire: FakeAdapter['wire'] = {
   encodePush: (pending) => ({ changes: dependencyOrder(pending) }),
   decodePush(response, submitted) {
     validatePushOutcomeCoverage(submitted, response.outcomes, {
@@ -301,7 +325,7 @@ const fakeWire: FakeAdapter['wire'] = {
   compareCursors: (left, right) => left.revision - right.revision,
 };
 
-const fakeServer = (
+export const fakeServer = (
   checksRevisions: boolean,
   blindChangeIds: ReadonlySet<string>,
 ): FakeAdapter['server'] => ({
@@ -374,7 +398,7 @@ const fakeServer = (
   },
 });
 
-const fakeFullResync = (
+export const fakeFullResync = (
   defects: ReadonlySet<FakeDefect>,
 ): NonNullable<FakeAdapter['fullResync']> => ({
   zeroCursor: ZERO_CURSOR,
@@ -406,6 +430,7 @@ const fakeFullResync = (
       }
     }
     client.rows = rows;
+    if (!defects.has('reset leaves the refused rows')) client.refused = new Map();
     client.cursor = ZERO_CURSOR;
   },
   readResetCount: (client) => client.resetCount,
@@ -434,6 +459,11 @@ export function adapterWith(
     local: fakeLocal(defects),
     wire: fakeWire,
     server: fakeServer(checksRevisions, blindChangeIds),
+    refusedRows: {
+      ...fakeRefusedRows,
+      unknownType: UNKNOWN_TYPE,
+      uniqueValueType: UNIQUE_VALUE_TYPE,
+    },
     fullResync: fakeFullResync(defects),
   };
 }
