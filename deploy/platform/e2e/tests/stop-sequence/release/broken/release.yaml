@@ -1,0 +1,21 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: echo
+spec:
+  timeout: 20s
+  upgrade:
+    remediation:
+      retries: 0
+  values:
+    api:
+      image:
+        tag: next
+      command: [nginx, -c, /missing.conf]
+    worker:
+      image:
+        tag: next
+      command: [nginx, -c, /missing.conf]
+    migration:
+      image:
+        tag: next

@@ -1,0 +1,16 @@
+# A role whose rights the app logins have only after SET ROLE, as a platform repository declares it.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: e2e-roles-reader
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  connectionLimit: -1
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: delete
+  login: false
+  name: e2e_roles_reader
+  superuser: false

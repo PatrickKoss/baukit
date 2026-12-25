@@ -1,7 +1,9 @@
 """Drops the named Flux Kustomizations from a stream of JSON objects and from every dependsOn list.
 
-Usage: without.py NAME... < objects.json > list.json. The input is what `kubectl create -o json`
-prints, one object after another; the output is a v1 List. Exits 2 when a NAME is not in the input.
+Usage: without.py NAME... < objects.json > kept.json. The input is what `kubectl create -o json`
+prints, one object after another, and so is the output: for a v1 List kubectl downloads the whole
+OpenAPI v2 document, which a busy API server may not finish within kubectl's 32 s limit. Exits 2
+when a NAME is not in the input.
 """
 
 import json
@@ -42,19 +44,20 @@ def without(items, names):
                 if dependency["name"] not in names
             ]
         kept.append(item)
-    return {"apiVersion": "v1", "kind": "List", "items": kept}
+    return kept
 
 
 def main():
     try:
-        result = without(read_objects(sys.stdin.read()), set(sys.argv[1:]))
+        kept = without(read_objects(sys.stdin.read()), set(sys.argv[1:]))
     except KeyError as error:
         print(
             f"ERROR: --without names no Kustomization in the overlay: {error.args[0]}",
             file=sys.stderr,
         )
         return 2
-    json.dump(result, sys.stdout)
+    for item in kept:
+        print(json.dumps(item))
     return 0
 
 

@@ -659,7 +659,8 @@ After the bump, run the steps that release branches often miss before you start 
       its own rights on the tables, because the grants of 0031 do not apply after the switch.
       - With `owner_create_role = true` a migration creates the role and runs `GRANT <role> TO <product>_app`. Add
         `WITH INHERIT FALSE` when the login must have these rights only after the switch. Don't list such a role in
-        `inRoles`. CNPG grants without that option, so the login could then use the rights all the time.
+        `inRoles`. CNPG grants without that option, so the login could then use the rights all the time. The setting
+        works only when the cluster is created. On an existing cluster, a superuser runs `ALTER ROLE app CREATEROLE`.
       - CNPG keeps a membership that the owner granted, although `inRoles` does not list it. PostgreSQL 16 and newer
         store who granted a membership, and the operator's `REVOKE` covers only grants of a superuser. The log then
         repeats the warning `has not been granted membership`, and the `Cluster` status keeps the role under
@@ -667,7 +668,8 @@ After the bump, run the steps that release branches often miss before you start 
       - On shared PostgreSQL the owner cannot create roles. Add the role as a `DatabaseRole` with `login: false` in the
         platform repository, and list it under `inRoles` of the group `<product>_app`. For `INHERIT FALSE` a superuser
         then runs `GRANT <role> TO <product>_app WITH INHERIT FALSE` once. CNPG leaves that option alone while the
-        membership exists.
+        membership exists. Until that `GRANT`, the login has the rights of the role all the time, so run it before a
+        migration gives the role any rights.
       - Check the result. One line with `inherit_option` true is enough to give the login the rights:
 
         ```sql

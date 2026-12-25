@@ -1,0 +1,18 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: echo
+spec:
+  upgrade:
+    remediation:
+      retries: 0
+  values:
+    api:
+      image:
+        tag: next
+    worker:
+      image:
+        tag: next
+    migration:
+      image:
+        tag: next

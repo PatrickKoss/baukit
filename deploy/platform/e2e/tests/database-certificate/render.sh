@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: render.sh a|b cnpg|access|certificate-placeholder. Prints a part of the two components of a
-# tenant as a JSON List: the CNPG objects, everything else, or the empty Secret for the certificate.
+# tenant as a stream of JSON objects: the CNPG objects, everything else, or the empty Secret for the
+# certificate. For a v1 List kubectl downloads the whole OpenAPI v2 document.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 case "$2" in
@@ -12,4 +13,4 @@ esac
 kubectl kustomize "databases/$1" |
   sed 's/ReclaimPolicy: retain/ReclaimPolicy: delete/' |
   kubectl create --dry-run=client --validate=false -o json -f - |
-  jq --slurp "{apiVersion: \"v1\", kind: \"List\", items: map(select($part))}"
+  jq "select($part)"

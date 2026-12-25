@@ -49,7 +49,9 @@ pin_context() {
 }
 
 admit_echo_registry() {
-  flux suspend kustomization -n flux-system "$allowlist_kustomization"
+  # With --override-manager=flux, Flux removes a suspend that the flux CLI or plain kubectl wrote.
+  kubectl -n flux-system patch kustomization "$allowlist_kustomization" --field-manager=persistent-e2e \
+    --type merge -p '{"spec":{"suspend":true}}'
   local registries
   registries=$(kubectl -n kyverno get configmap "$allowlist_configmap" -o jsonpath='{.data.registries}')
   kubectl -n kyverno patch configmap "$allowlist_configmap" --type merge \

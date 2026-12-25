@@ -53,10 +53,10 @@ def kustomization(name, depends_on=()):
     }
 
 
-def run_without(document, *names):
+def run_without(items, *names):
     return process_runner.run_process(
         [sys.executable, str(E2E / "without.py"), *names],
-        input="\n".join(json.dumps(item) for item in document["items"]),
+        input="\n".join(json.dumps(item) for item in items),
         capture_output=True,
         text=True,
         check=False,
@@ -84,25 +84,26 @@ def referenced_bases():
     }
 
 
+def json_lines(text):
+    return [json.loads(line) for line in text.splitlines()]
+
+
 class WithoutTests(unittest.TestCase):
     def test_drops_the_kustomization_and_its_dependency_edges(self):
-        document = {
-            "kind": "List",
-            "items": [kustomization("e2e-a"), kustomization("e2e-b", ["e2e-a", "e2e-c"])],
-        }
-        result = run_without(document, "e2e-a")
+        items = [kustomization("e2e-a"), kustomization("e2e-b", ["e2e-a", "e2e-c"])]
+        result = run_without(items, "e2e-a")
         self.assertEqual(result.returncode, 0, result.stderr)
-        items = json.loads(result.stdout)["items"]
-        self.assertEqual([item["metadata"]["name"] for item in items], ["e2e-b"])
-        self.assertEqual(items[0]["spec"]["dependsOn"], [{"name": "e2e-c"}])
+        kept = json_lines(result.stdout)
+        self.assertEqual([item["metadata"]["name"] for item in kept], ["e2e-b"])
+        self.assertEqual(kept[0]["spec"]["dependsOn"], [{"name": "e2e-c"}])
 
     def test_keeps_everything_without_names(self):
-        document = {"apiVersion": "v1", "kind": "List", "items": [kustomization("e2e-a")]}
-        result = run_without(document)
-        self.assertEqual(json.loads(result.stdout), document)
+        items = [kustomization("e2e-a"), kustomization("e2e-b")]
+        result = run_without(items)
+        self.assertEqual(json_lines(result.stdout), items)
 
     def test_unknown_name_exits_2(self):
-        result = run_without({"kind": "List", "items": [kustomization("e2e-a")]}, "e2e-x")
+        result = run_without([kustomization("e2e-a")], "e2e-x")
         self.assertEqual(result.returncode, 2)
         self.assertIn("e2e-x", result.stderr)
 

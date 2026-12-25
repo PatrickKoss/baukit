@@ -225,6 +225,10 @@ These cases show that requests and jobs survive disruptions of the pods and node
 - `tests/secret-reload` installs the API image of the trace fixture without a database and with its
   ops admin token in a mounted Secret. It patches the Secret and waits until `PUT /ops/log-level`
   accepts the new token. The old token must then get 401, from the same pod with no restart.
+- `tests/stop-sequence` runs "Stop the old release before the new one starts" of
+  `docs/migrations/release-order.md` on a tenant's HelmRelease with a worker, a migrate Job, a canary and an HPA.
+  The HelmRelease stays suspended while Flux applies the next release. The first release after the stop never gets
+  ready, the second one works. A watch records all pods, and none may have the old image.
 - `tests/database-rotation` stamps `../components/tenant-database` for a tenant. The app pod waits with
   an event that names the empty Secret and starts once Kyverno fills it. After CNPG rotates the other
   login, a probe moves to it without a failed login, directly and through the pooler. A placeholder that is deleted and created again is filled
@@ -239,6 +243,8 @@ These cases show that requests and jobs survive disruptions of the pods and node
   component as it was. The chart's migrate Job runs at each step. The app login must then fail to create,
   alter, drop and truncate a table, to take the owner's role and to read `_sqlx_migrations`. Two later releases
   each add a table, the second after a rotation of the migration login, and the app login uses both.
+  The group of the app logins also joins two roles `WITH INHERIT FALSE`, one listed in `inRoles` and one that
+  another role granted. CNPG must keep that option, and the logins have the rights only after `SET ROLE`.
   The SQL runs as a superuser that lives for this suite, from a pod in its own namespace, so that the
   suite execs into no pod of `postgres`.
 

@@ -1,0 +1,64 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: echo
+spec:
+  serviceAccountName: flux-reconciler
+  releaseName: echo
+  interval: 10m
+  timeout: 4m
+  chart:
+    spec:
+      chart: ./deploy/chart/baukit-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: baukit
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    fullnameOverride: echo
+    product: e2e-stop-sequence
+    deploymentEnvironment: local
+    api:
+      image: &image
+        repository: localhost/baukit-e2e/echo
+        tag: local
+        pullPolicy: IfNotPresent
+      command: &serve
+        - nginx
+        - -g
+        - daemon off;
+    worker:
+      enabled: true
+      replicas: 1
+      image: *image
+      command: *serve
+    migration:
+      enabled: true
+      image: *image
+      command: [nginx, -t]
+    networkPolicy:
+      dns:
+        k3sCompatible: true
+    route:
+      enabled: true
+      parentRef:
+        name: ${NAMESPACE}
+      hosts:
+        - host: stop-sequence.localhost
+          paths:
+            - path: /
+              pathType: Exact
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 2
+    canary:
+      enabled: true
+      analysis:
+        interval: 10s

@@ -10,7 +10,8 @@ spec:
     changes the schema at every step. After the move the app login may not create, alter, drop or
     truncate a table, take the owner's role or read _sqlx_migrations. Two later releases each add a table
     with the migration login, the second after CNPG rotated its password, and the app login reads and
-    writes both without another grant.
+    writes both without another grant. A role that the group joined WITH INHERIT FALSE gives its rights
+    only after SET ROLE, and CNPG keeps that option when it reconciles the group.
   timeouts:
     exec: 10m
   catch:
@@ -26,7 +27,7 @@ spec:
         - script:
             timeout: 30m
             content: |
-              kubectl -n postgres wait database/e2e-roles databaserole/e2e-roles-database databaserole/e2e-roles-schema databaserole/e2e-roles-app-group databaserole/e2e-roles-app-a databaserole/e2e-roles-app-b databaserole/e2e-roles-migrate databaserole/e2e-roles-owner-a databaserole/e2e-roles-owner-b databaserole/e2e-roles-superuser --for=delete --timeout=29m
+              kubectl -n postgres wait database/e2e-roles databaserole/e2e-roles-database databaserole/e2e-roles-schema databaserole/e2e-roles-app-group databaserole/e2e-roles-app-a databaserole/e2e-roles-app-b databaserole/e2e-roles-migrate databaserole/e2e-roles-owner-a databaserole/e2e-roles-owner-b databaserole/e2e-roles-superuser databaserole/e2e-roles-reader --for=delete --timeout=29m
     - name: a-product-whose-logins-own-the-schema
       try:
         - script:
@@ -69,7 +70,7 @@ spec:
               kubectl delete namespace e2e-roles --ignore-not-found --wait=true --timeout=3m
               ../../end-sessions.sh e2e_roles
               kubectl -n postgres delete database e2e-roles --ignore-not-found --wait=true --timeout=2m
-              kubectl -n postgres delete databaserole e2e-roles-database e2e-roles-schema e2e-roles-app-group e2e-roles-app-a e2e-roles-app-b e2e-roles-migrate e2e-roles-owner-a e2e-roles-owner-b e2e-roles-superuser --ignore-not-found --wait=true --timeout=2m
+              kubectl -n postgres delete databaserole e2e-roles-database e2e-roles-schema e2e-roles-app-group e2e-roles-app-a e2e-roles-app-b e2e-roles-migrate e2e-roles-owner-a e2e-roles-owner-b e2e-roles-superuser e2e-roles-reader --ignore-not-found --wait=true --timeout=2m
               kubectl -n postgres delete role,rolebinding e2e-roles-owner-password e2e-roles-database-passwords --ignore-not-found
               kubectl -n postgres delete configmap platform-db-e2e-roles-owner platform-db-e2e-roles-app platform-db-e2e-roles-migrate --ignore-not-found
     - name: a-superuser-session-in-the-namespace-of-the-suite
@@ -134,6 +135,18 @@ spec:
               [ -z "$(acting)" ] || { echo "these logins still act as the owner: $(acting)" >&2; exit 1; }
               ./probe-job.sh 3
               echo "PASS: the app login works and cannot change the schema"
+    - name: rights-that-need-set-role
+      try:
+        - script:
+            timeout: 5m
+            content: ./set-role.sh
+      cleanup:
+        - script:
+            timeout: 2m
+            content: |
+              set -eu
+              ./superuser.sh -c 'drop role if exists e2e_roles_auditor'
+              ./superuser.sh -c 'drop role if exists e2e_roles_granter'
     - name: a-rotated-migration-login-adds-a-table
       try:
         - script:

@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: stop-sequence
+spec:
+  description: >-
+    Runs "Stop the old release before the new one starts" of docs/migrations/release-order.md on a
+    tenant's HelmRelease with a worker, a migrate Job, a canary and an HPA. The suspended HelmRelease
+    stays suspended while Flux applies the next release. After the stop neither the HPA nor Flagger
+    starts a pod. With upgrade.remediation.retries at 0 a release that never gets ready brings no old
+    pod back. The next one runs the migrate Job, then the worker and the API, and Flagger promotes it
+    without an analysis. A watch sees every pod after the stop, and none has the old image.
+  timeouts:
+    exec: 5m
+  catch:
+    - script:
+        content: |
+          kubectl -n "$NAMESPACE" get kustomizations.kustomize.toolkit.fluxcd.io,helmrelease,canary,hpa,deployment,pods -o wide
+          kubectl -n "$NAMESPACE" get helmrelease echo -o jsonpath='{.status.conditions}'
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp
+  steps:
+    - name: the-old-release-runs
+      cleanup:
+        - script:
+            timeout: 3m
+            content: |
+              set -eu
+              kubectl -n "$NAMESPACE" delete kustomization.kustomize.toolkit.fluxcd.io release --ignore-not-found --timeout=1m
+              kubectl -n "$NAMESPACE" delete helmrelease echo --ignore-not-found --timeout=2m
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
+      try:
+        - script:
+            content: |
+              set -eu
+              ./tenant.sh "$NAMESPACE"
+              kubectl -n "$NAMESPACE" wait helmrelease/echo --for=create --timeout=1m
+              kubectl -n "$NAMESPACE" wait helmrelease/echo --for=condition=Ready --timeout=3m
+              kubectl -n "$NAMESPACE" wait canary/echo-api --for=jsonpath='{.status.phase}'=Initialized --timeout=2m
+              kubectl -n "$NAMESPACE" wait hpa/echo-api-primary --for=jsonpath='{.spec.minReplicas}'=2 --timeout=1m
+              kubectl -n "$NAMESPACE" wait deployment/echo-api-primary --for=jsonpath='{.status.readyReplicas}'=2 --timeout=1m
+    - name: the-push-arrives-at-a-suspended-release
+      try:
+        - script:
+            content: |
+              set -eu
+              kubectl -n "$NAMESPACE" patch helmrelease echo --field-manager=release-stop --type merge -p '{"spec":{"suspend":true}}'
+              ./push.sh "$NAMESPACE" broken
+              seen=$(kubectl -n "$NAMESPACE" get helmrelease echo -o jsonpath='{.spec.suspend} {.spec.values.worker.image.tag} {.spec.upgrade.remediation.retries}')
+              [ "$seen" = 'true next 0' ] || { echo "suspend, tag and retries are: $seen" >&2; exit 1; }
+    - name: every-old-process-stops
+      try:
+        - script:
+            content: |
+              set -eu
+              pods='baukit.dev/workload in (echo-worker,echo-api-primary,echo-api)'
+              kubectl -n "$NAMESPACE" scale --replicas=0 deployment/echo-worker deployment/echo-api-primary deployment/echo-api
+              kubectl -n "$NAMESPACE" wait --for=delete pod --timeout=2m -l "$pods"
+              left=$(kubectl -n "$NAMESPACE" get pods -l "$pods" -o name)
+              [ -z "$left" ] || { echo "still there: $left" >&2; exit 1; }
+    - name: only-new-pods-start
+      try:
+        - script:
+            content: ./only-new-pods.sh "$NAMESPACE"
