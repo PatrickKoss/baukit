@@ -52,10 +52,13 @@ export interface ProfileErasurePollingOptions {
   readonly maxAttempts?: number;
   readonly initialDelayMs?: number;
   readonly maxDelayMs?: number;
+  /** For a press on "Check again". Only the first read passes the hold after network failures. */
+  readonly passNetworkHold?: boolean;
 }
 
 export interface ProfileErasureClient {
   /**
+   * Call it when a person confirmed the deletion. The request passes the hold after network failures.
    * Rejects with a `NetworkError` with `aborted` when the signal aborts before the request is sent.
    * An abort after that leaves the outcome unknown and rejects with `AmbiguousProfileErasureError`.
    */
@@ -136,6 +139,7 @@ export function createProfileErasureClient(
       try {
         const response = await options.fetch(routes.erasePath, {
           method: routes.eraseMethod,
+          passNetworkHold: true,
           headers: { 'Idempotency-Key': key },
           ...(signal === undefined ? {} : { signal }),
         });
@@ -173,7 +177,7 @@ export function createProfileErasureClient(
           options.fetch,
           routes.statusPath.replaceAll(OPERATION_ID_PLACEHOLDER, encodeURIComponent(operationId)),
           operationId,
-          polling.signal,
+          { ...polling, passNetworkHold: polling.passNetworkHold === true && attempt === 0 },
         );
         if (operation.status !== 'pending' || attempt === maxAttempts - 1) return operation;
         await retryDelay(delayMs, abortableSleep, polling.signal);
@@ -196,11 +200,12 @@ async function readOperation(
   fetch: FetchImplementation,
   path: string,
   operationId: string,
-  signal: AbortSignal | undefined,
+  { signal, passNetworkHold = false }: ProfileErasurePollingOptions,
 ): Promise<ProfileErasureOperation> {
   try {
     const response = await fetch(path, {
       method: 'GET',
+      passNetworkHold,
       ...(signal === undefined ? {} : { signal }),
     });
     throwIfAborted(signal);

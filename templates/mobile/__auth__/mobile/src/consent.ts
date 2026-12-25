@@ -32,7 +32,7 @@ const subscribeToNothing = () => (): void => undefined;
 
 export interface AccountAnalyticsConsent extends AccountConsentSnapshot {
   readonly setConsent: (consent: ConsentState) => Promise<void>;
-  /** Reads the account's choice again. Missing while the profile has to load first. */
+  /** Asks the server again, for a press. Missing while the profile has to load first. */
   readonly refresh: (() => void) | undefined;
 }
 
@@ -66,6 +66,10 @@ export function useAccountConsent(
   return useMemo(() => {
     if (storageFailed) return { ...UNREAD, setConsent, refresh: reload };
     if (profileFailed && snapshot.loading) return { ...UNREAD, setConsent, refresh: undefined };
-    return { ...snapshot, setConsent, refresh: () => void accountConsent?.refresh() };
+    return {
+      ...snapshot,
+      setConsent,
+      refresh: () => void accountConsent?.refresh({ passNetworkHold: true }),
+    };
   }, [accountConsent, profileFailed, reload, snapshot, storageFailed]);
 }

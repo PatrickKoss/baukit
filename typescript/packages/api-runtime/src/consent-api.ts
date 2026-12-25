@@ -1,6 +1,8 @@
 import { isOneOf, isRecord, isStringArray } from '@baukit/type-guards';
 
-import type { FetchImplementation } from './index.js';
+import type { ApiRequestInit, FetchImplementation } from './index.js';
+
+export type ConsentRequestInit = Pick<ApiRequestInit, 'signal' | 'passNetworkHold'>;
 
 export interface ConsentRecord {
   readonly purpose: string;
@@ -20,9 +22,9 @@ const isSource = isOneOf(['user', 'global_privacy_control']);
 /** The current policy version and the caller's latest decision per purpose. */
 export async function readConsents(
   fetch: FetchImplementation,
-  signal: AbortSignal,
+  init: ConsentRequestInit,
 ): Promise<ConsentState> {
-  const response = await fetch('/me/consents', { signal });
+  const response = await fetch('/me/consents', init);
   const value: unknown = await response.json();
   if (!isConsentState(value)) throw invalidResponse();
   return value;
@@ -32,13 +34,13 @@ export async function readConsents(
 export async function storeConsent(
   fetch: FetchImplementation,
   { purpose, decision, policyVersion }: Omit<ConsentRecord, 'source'>,
-  signal: AbortSignal,
+  init: ConsentRequestInit,
 ): Promise<readonly ConsentRecord[]> {
   const response = await fetch(`/me/consents/${encodeURIComponent(purpose)}`, {
+    ...init,
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ decision, policyVersion }),
-    signal,
   });
   const value: unknown = await response.json();
   if (!isConsentRecords(value)) throw invalidResponse();

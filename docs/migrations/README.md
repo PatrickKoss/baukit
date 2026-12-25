@@ -276,6 +276,18 @@ crates and packages your product uses.
     `with_security_feed`. Begin a transaction that calls `record_in` with `TransactionalAuditEvents::begin` or
     `begin_fenced_write`, also before `Caller::recheck`. After a plain `pool.begin()`, the write and an erasure of the
     same account can block each other, and PostgreSQL ends one of them with 40P01.
+32. Web and mobile apps: "Try again" reaches the server while network failures hold the API, and on Android
+    a sign-in with OIDC or WorkOS survives the end of the app.
+    - `@baukit/auth-native` has the new peer dependencies `expo-linking` and `react-native`. Generated apps have both.
+    - `initialize()` rejects once when it cannot finish an interrupted sign-in. Show the error and the sign-in button.
+    - A `BrowserFlowPort` of your own awaits `beforeOpen` before it opens the page. Set `startLink` when the platform can
+      end the app during a sign-in.
+    - `ServerProfileSession` calls `read` with request options. Pass them on to `fetch`. The functions `currentUser` and
+      `listItems` of the template take `(init, fetch)` in this order.
+    - The delete-profile page calls `poll(operationId, options)`. Pass `options` on to the request.
+    - Give `refresh`, `ask` and `fetch` the option `{ passNetworkHold: true }` when a person presses a button, and never
+      in an automatic retry.
+    - Web: copy `web/src/pressed-load.ts` and use `usePressedLoad` on the pages that load data.
 
 ## Upgrading 0.51.4 to 0.52.0
 

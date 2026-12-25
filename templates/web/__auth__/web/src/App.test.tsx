@@ -71,6 +71,7 @@ vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
 import { App } from './App';
 import { apiSessionSubject } from './api-session';
 import { profileErasureMarker } from './erasure-marker';
+import { createAppQueryClient } from './query-client';
 
 let expired: ((event: SessionExpiredEvent) => void) | undefined;
 beforeEach(() => {
@@ -496,6 +497,27 @@ it('loads the user again when the first attempt failed', async () => {
 
   await screen.findByText(/Signed in as late-subject/u);
   expect(screen.queryByText('Could not reach sign-in. You are still signed in.')).toBeNull();
+  expect(mocks.currentUser.mock.calls).toEqual([[{}], [{ passNetworkHold: true }]]);
+});
+
+it('asks for the items again past the network hold when a person presses the button', async () => {
+  mocks.currentUser.mockResolvedValue({ id: 'items-profile', subject: 'items-subject' });
+  mocks.listItems.mockClear();
+  mocks.listItems.mockRejectedValueOnce(new Error('offline'));
+  render(
+    <QueryClientProvider client={createAppQueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+  await waitFor(() => {
+    expect(mocks.listItems.mock.calls).toEqual([
+      [{ passNetworkHold: false }],
+      [{ passNetworkHold: true }],
+    ]);
+  });
 });
 
 it('reports a session failure that retrying cannot fix', async () => {

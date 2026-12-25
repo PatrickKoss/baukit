@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AccountConsent, consentSubject, type AnalyticsConsent } from './consent.js';
-import { ApiError, NetworkError } from './index.js';
+import { ApiError, ApiUnavailableError, NetworkError, type ApiRequestInit } from './index.js';
 
 const ALICE = consentSubject(true, 'alice');
 const BOB = consentSubject(true, 'bob');
@@ -26,15 +26,15 @@ class FakeConsentApi {
   policyVersion = '1';
   globalPrivacyControl = false;
   offline = false;
+  /** Rejects like a runtime whose origin network failures hold. */
+  held = false;
   beforeStore: (() => void) | undefined;
   readonly sent: Sent[] = [];
   readonly records = new Map<string, StoredDecision>();
 
-  readonly fetch = async (_input: unknown, init?: RequestInit): Promise<Response> => {
+  readonly fetch = async (_input: unknown, init?: ApiRequestInit): Promise<Response> => {
     await Promise.resolve();
-    if (this.offline || init?.signal?.aborted === true) {
-      throw new NetworkError('offline', 'request', undefined);
-    }
+    this.#reach(init);
     if (this.globalPrivacyControl && this.records.get(this.account)?.decision !== 'withdrawn') {
       this.record('withdrawn', 'global_privacy_control');
     }
@@ -59,6 +59,13 @@ class FakeConsentApi {
 
   record(decision: string, source = 'user', policyVersion = this.policyVersion): void {
     this.records.set(this.account, { decision, policyVersion, source });
+  }
+
+  #reach(init: ApiRequestInit | undefined): void {
+    if (this.held && init?.passNetworkHold !== true) throw new ApiUnavailableError('request', 0);
+    if (this.offline || init?.signal?.aborted === true) {
+      throw new NetworkError('offline', 'request', undefined);
+    }
   }
 
   #consents(): readonly object[] {
@@ -508,6 +515,40 @@ describe('a reload that looks signed out until the session has loaded', () => {
     expect(api.sent).toEqual([]);
     expect(analytics.identify).not.toHaveBeenCalled();
     expect(analytics.consent).toBe('unknown');
+  });
+});
+
+describe('while network failures hold the API', () => {
+  it('reads the choice for a press, not for a return to the app', async () => {
+    api.record('granted');
+    api.held = true;
+    const consent = start();
+    await consent.follow(ALICE);
+    await consent.refresh();
+    expect(consent.getSnapshot().notice).toBe('not_saved');
+
+    await consent.refresh({ passNetworkHold: true });
+
+    expect(consent.getSnapshot()).toEqual({
+      consent: 'granted',
+      notice: undefined,
+      loading: false,
+    });
+  });
+
+  it.each([
+    ['granted', 'granted'],
+    ['denied', 'withdrawn'],
+  ] as const)('stores the choice %s', async (choice, decision) => {
+    api.held = true;
+    const consent = start();
+    await consent.follow(ALICE);
+    await consent.refresh({ passNetworkHold: true });
+
+    await consent.choose(choice);
+
+    expect(api.sent).toEqual([{ account: 'alice', decision, policyVersion: '1' }]);
+    expect(consent.getSnapshot()).toMatchObject({ consent: choice, notice: undefined });
   });
 });
 

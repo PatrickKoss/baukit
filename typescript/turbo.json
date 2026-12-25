@@ -26,7 +26,7 @@
       "outputs": []
     },
     "lint": {
-      "dependsOn": ["@baukit/ui-tokens#build"],
+      "dependsOn": ["build", "@baukit/ui-tokens#build"],
       "outputs": []
     },
     "format:check": {

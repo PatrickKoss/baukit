@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- `read` of `ServerProfileSession` gets the options for the request as its argument. Hand them to `fetch`. A function with another first parameter no longer compiles.
+- `@baukit/auth-native/expo` needs the peer dependencies `expo-linking` and `react-native`.
+
 ### Added
 
+- On Android, `initialize()` finishes a sign-in when the system ended the app while the sign-in page was open. Before, the answer reached a process without the PKCE verifier, and the person had to sign in again. The state and the verifier wait in the secure store for at most ten minutes and work once. `initialize()` can now reject with the error of that sign-in, and a start can wait for the provider.
+- `NativeOidcEnvironment.startLink`, `AuthorizationRequest.beforeOpen` and the type `StartedAuthorization`, for a `BrowserFlowPort` of your own. Without `startLink` the client stores nothing.
+- `ask(onConfirmed, { passNetworkHold: true })` of `ServerProfileSession` for a press on "Try again". Its first read goes out while network failures hold the API.
 - `locale: () => string | undefined` in the configuration of `NativeOidcClient` and `createExpoOidcClient`. Each sign-in calls it and sends the answer as `ui_locales`, so the sign-in page opens in the language of the app. Before, it opened in the language of the browser. A function that throws or returns no language tag never stops a sign-in. Keycloak needs `internationalizationEnabled` and the language in `supportedLocales`.
 - `AuthorizationRequest.uiLocales`. A `BrowserFlowPort` of your own must send it as `ui_locales`, or the page keeps the language of the browser.
 
