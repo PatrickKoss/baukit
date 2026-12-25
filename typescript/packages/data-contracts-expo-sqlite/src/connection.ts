@@ -3,25 +3,10 @@ import type { SQLiteBindParams, SQLiteRunResult, SQLiteVariadicBindParams } from
 import { type ExpoSqliteDatabase, QueuedDatabase } from './queued-database.js';
 import type { SQLiteConnection, StatementScope } from './statements.js';
 import { TransactionConnection } from './transaction-connection.js';
+import { ROOT_BOUNDARY, runInBoundary, TransactionLevel } from './transaction-level.js';
 import { TransactionScope } from './transaction-scope.js';
 
 type BindArguments = [SQLiteBindParams] | SQLiteVariadicBindParams;
-
-const ROOT_DEPTH = 0;
-const SAVEPOINT_PREFIX = 'baukit_nested_';
-
-/** The statements that open, commit, and roll back one transaction level. */
-interface Boundary {
-  readonly begin: string;
-  readonly commit: string;
-  readonly rollback: string;
-}
-
-const ROOT_BOUNDARY: Boundary = {
-  begin: 'BEGIN IMMEDIATE',
-  commit: 'COMMIT',
-  rollback: 'ROLLBACK',
-};
 
 type TransactionWork<TResult> = (transaction: SqliteTransaction) => Promise<TResult> | TResult;
 
@@ -65,7 +50,7 @@ export interface ExpoSqliteConnectionOptions {
   readonly foreignKeys?: boolean;
 }
 
-class ScopedStatements implements SqliteStatements {
+export class ScopedStatements implements SqliteStatements {
   public constructor(protected readonly scope: StatementScope) {}
 
   public async exec(source: string): Promise<void> {
@@ -100,65 +85,13 @@ class ScopedStatements implements SqliteStatements {
   }
 }
 
-/** One open transaction or savepoint. Only the innermost open level accepts work. */
-class TransactionLevel implements StatementScope {
-  private nestedOpen = false;
-
-  public constructor(
-    private readonly scope: TransactionScope,
-    private readonly depth: number,
-  ) {}
-
-  public assertAvailable(): void {
-    this.scope.assertAvailable();
-    this.assertNoNestedOpen();
-  }
-
-  public run<TResult>(
-    statement: (connection: SQLiteConnection) => Promise<TResult>,
-  ): Promise<TResult> {
-    return this.scope.run(statement);
-  }
-
-  public async nest<TResult>(work: TransactionWork<TResult>): Promise<TResult> {
-    this.assertAvailable();
-    this.nestedOpen = true;
-    try {
-      await this.scope.settled();
-      const nested = new TransactionLevel(this.scope.nested(), this.depth + 1);
-      return await runLevel(nested, savepointAt(nested.depth), work, async (source) => {
-        this.scope.assertAvailable();
-        await this.scope.run((connection) => connection.execAsync(source));
-      });
-    } finally {
-      this.nestedOpen = false;
-    }
-  }
-
-  public complete<TResult>(work: TransactionWork<TResult>): Promise<TResult> {
-    return this.scope.complete(async () => {
-      const result = await work(new ConnectionTransaction(this));
-      this.assertNoNestedOpen();
-      return result;
-    });
-  }
-
-  private assertNoNestedOpen(): void {
-    if (this.nestedOpen) {
-      throw new TypeError(
-        'A nested SQLite transaction is open. Use the nested transaction until it settles.',
-      );
-    }
-  }
-}
-
 class ConnectionTransaction extends ScopedStatements implements SqliteTransaction {
   public constructor(private readonly level: TransactionLevel) {
     super(level);
   }
 
   public transaction<TResult>(work: TransactionWork<TResult>): Promise<TResult> {
-    return this.level.nest(work);
+    return this.level.nest((nested) => work(new ConnectionTransaction(nested)));
   }
 }
 
@@ -226,52 +159,18 @@ export class ExpoSqliteConnection extends ScopedStatements {
     return this.root.run((connection) => {
       const level = new TransactionLevel(
         new TransactionScope(new TransactionConnection(this.root.queued.database)),
-        ROOT_DEPTH,
       );
-      return runLevel(level, ROOT_BOUNDARY, work, (source) => connection.execAsync(source));
+      return runInBoundary(
+        ROOT_BOUNDARY,
+        (source) => connection.execAsync(source),
+        () => level.complete((opened) => work(new ConnectionTransaction(opened))),
+      );
     });
   }
 
   /** Rejects new work, waits for accepted work, and settles every caller with one result. */
   public close(): Promise<void> {
     return this.root.queued.close();
-  }
-}
-
-function savepointAt(depth: number): Boundary {
-  const name = `${SAVEPOINT_PREFIX}${String(depth)}`;
-  return {
-    begin: `SAVEPOINT ${name}`,
-    commit: `RELEASE ${name}`,
-    rollback: `ROLLBACK TO ${name}; RELEASE ${name}`,
-  };
-}
-
-type Execute = (source: string) => Promise<void>;
-
-async function runLevel<TResult>(
-  level: TransactionLevel,
-  boundary: Boundary,
-  work: TransactionWork<TResult>,
-  execute: Execute,
-): Promise<TResult> {
-  await execute(boundary.begin);
-  try {
-    const result = await level.complete(work);
-    await execute(boundary.commit);
-    return result;
-  } catch (cause) {
-    await rollback(boundary, execute);
-    throw cause;
-  }
-}
-
-/** Keeps the original failure when SQLite has already rolled the transaction back. */
-async function rollback(boundary: Boundary, execute: Execute): Promise<void> {
-  try {
-    await execute(boundary.rollback);
-  } catch {
-    return;
   }
 }
 
