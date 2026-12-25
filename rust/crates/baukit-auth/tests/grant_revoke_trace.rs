@@ -15,8 +15,8 @@ use baukit_audit::Via;
 use baukit_auth::{
     access::Caller,
     client_grant::{
-        ClientGrantChange, ClientGrantService, PostgresClientGrantStore, RecheckError,
-        recheck_credential,
+        ClientGrantChange, ClientGrantError, ClientGrantService, PostgresClientGrantStore,
+        RecheckError, recheck_credential,
     },
 };
 use baukit_core::clock::Clock;
@@ -52,6 +52,15 @@ impl Clock for MovedClock {
 
     fn instant(&self) -> Instant {
         Instant::now()
+    }
+}
+
+/// Returns `None` for a change that the current state of the grant does not allow.
+fn if_allowed<T>(outcome: Result<T, ClientGrantError>) -> Result<Option<T>, ClientGrantError> {
+    match outcome {
+        Ok(value) => Ok(Some(value)),
+        Err(ClientGrantError::NotFound) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -101,7 +110,11 @@ impl World {
     async fn check(&mut self) -> Result<(), TestError> {
         self.named += 1;
         let name = format!("r{}", self.named);
-        let caller = self.grants.caller(self.owner_id, &assistant()).await.ok();
+        let caller = match self.grants.caller(self.owner_id, &assistant()).await {
+            Ok(caller) => Some(caller),
+            Err(ClientGrantError::Revoked | ClientGrantError::Expired) => None,
+            Err(error) => return Err(error.into()),
+        };
         let used = caller.as_ref().map_or(self.current, client_id_of);
         let admitted = caller.filter(|caller| caller.may(NOTES_WRITE));
         let phase = if admitted.is_some() {
@@ -191,19 +204,20 @@ impl World {
             .grants
             .change(self.owner_id, self.current, change)
             .await;
-        if changed.is_ok() {
+        if if_allowed(changed)?.is_some() {
             trace_event!(self.sink, model: MODEL, node: USER_NODE, event: "Change",
                 args: { allowed: allowed }, state: {});
         }
         Ok(())
     }
 
-    async fn revoke(&self) {
+    async fn revoke(&self) -> Result<(), TestError> {
         let revoked = self.grants.revoke(self.owner_id, self.current).await;
-        if revoked.is_ok() {
+        if if_allowed(revoked)?.is_some() {
             trace_event!(self.sink, model: MODEL, node: USER_NODE, event: "Revoke",
                 args: {}, state: {});
         }
+        Ok(())
     }
 
     async fn expire(&self) -> Result<(), TestError> {
@@ -217,15 +231,16 @@ impl World {
         Ok(())
     }
 
-    async fn reconnect(&mut self) {
+    async fn reconnect(&mut self) -> Result<(), TestError> {
         let reconnected = self.grants.reconnect(self.owner_id, self.current).await;
-        if let Ok(grant) = reconnected {
+        if let Some(grant) = if_allowed(reconnected)? {
             let number = self.numbers[&self.current] + 1;
             self.numbers.insert(grant.id, number);
             self.current = grant.id;
             trace_event!(self.sink, model: MODEL, node: USER_NODE, event: "Reconnect",
                 args: {}, state: { grant: number });
         }
+        Ok(())
     }
 
     async fn step(&mut self) -> Result<(), TestError> {
@@ -233,9 +248,9 @@ impl World {
             0..=4 => self.check().await?,
             5..=9 => self.advance().await?,
             10..=12 => self.change().await?,
-            13 => self.revoke().await,
+            13 => self.revoke().await?,
             14 => self.expire().await?,
-            _ => self.reconnect().await,
+            _ => self.reconnect().await?,
         }
         Ok(())
     }
