@@ -194,8 +194,10 @@ fn lists(array: &str, binding: &str) -> bool {
 fn bound_array_lists(caller: &str, name: &str, binding: &str) -> bool {
     identifier(name)
         && top_level_parts(caller, ';').any(|statement| {
-            let pushed = statement.strip_prefix(&format!("{name}.push("));
-            pushed == Some(&format!("{binding})"))
+            let pushed = statement
+                .strip_suffix(&format!("{name}.push({binding})"))
+                .is_some_and(|before| before.is_empty() || before.ends_with('}'));
+            pushed
                 || ["let", "letmut"].iter().any(|keyword| {
                     statement
                         .strip_prefix(&format!("{keyword}{name}="))
@@ -232,12 +234,15 @@ mod tests {
             "fnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(api,vec![mcp])}",
             &looped
         ));
-        assert!(router_merged(
+        for caller in [
             "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);late.push(mcp);merge_rate_limited(core,api,late)}",
-            &fold
-        ));
+            "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);ifenabled{paths.push(route);}late.push(mcp);merge_rate_limited(core,api,late)}",
+        ] {
+            assert!(router_merged(caller, &fold), "{caller}");
+        }
         for caller in [
             "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);other.push(mcp);merge_rate_limited(core,api,late)}",
+            "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);stale.push(mcp);merge_rate_limited(core,api,late)}",
             "asyncfnrun(){letmutlate=vec![platform];letmcp=baukit_mcp::router(config);late.push(mcp.reset());merge_rate_limited(core,api,late)}",
             "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,api,[platform])}",
             "asyncfnrun(){letmcp=baukit_mcp::router(config);letlate=[platform];merge_rate_limited(core,api,late.into_iter().chain(browser))}",
