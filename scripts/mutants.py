@@ -169,7 +169,7 @@ STRYKER_SECONDS = {
     "preferences-core": 127,
     "purchases-core": 421,
     "purchases-revenuecat": 13,
-    "pwa-web": 95,
+    "pwa-web": 172,
     "suite-client": 1132,
     "sync-client": 415,
     "telemetry-native": 41,
