@@ -15,9 +15,8 @@ import {
   type TransactionalStorageStore,
   normalizeStorageError,
 } from './contracts.js';
+import { decodeRecordCursor, encodeRecordCursor } from './record-cursor.js';
 import type { RefusedRow, RefusedRowStore } from './refused-rows.js';
-
-const CURSOR_PREFIX = 'bk1:';
 
 function cloneUnknown(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -51,18 +50,9 @@ function pageLimit(options?: PageOptions): number {
   return limit;
 }
 
-function encodeCursor(id: string): string {
-  return `${CURSOR_PREFIX}${encodeURIComponent(id)}`;
-}
-
-function decodeCursor(cursor: string): string {
-  if (!cursor.startsWith(CURSOR_PREFIX)) {
-    throw new TypeError('Invalid record cursor.');
-  }
-  try {
-    return decodeURIComponent(cursor.slice(CURSOR_PREFIX.length));
-  } catch (cause) {
-    throw new TypeError('Invalid record cursor.', { cause });
+function assertRecordId({ id }: StoredRecord): void {
+  if (id.length === 0) {
+    throw new TypeError('Record id must not be empty.');
   }
 }
 
@@ -192,10 +182,23 @@ export class InMemoryRecordStore<T extends StoredRecord> implements RecordStore<
   public put(record: T): Promise<void> {
     return Promise.resolve().then(() => {
       this.assertAvailable();
-      if (record.id.length === 0) {
-        throw new TypeError('Record id must not be empty.');
-      }
+      assertRecordId(record);
       this.state.values.set(record.id, clone(record));
+    });
+  }
+
+  public putMany(records: readonly T[]): Promise<void> {
+    return Promise.resolve().then(() => {
+      this.assertAvailable();
+      records.forEach(assertRecordId);
+      for (const record of records) this.state.values.set(record.id, clone(record));
+    });
+  }
+
+  public deleteMany(ids: readonly string[]): Promise<void> {
+    return Promise.resolve().then(() => {
+      this.assertAvailable();
+      for (const id of ids) this.state.values.delete(id);
     });
   }
 
@@ -218,11 +221,10 @@ export class InMemoryRecordStore<T extends StoredRecord> implements RecordStore<
     return Promise.resolve().then(() => {
       this.assertAvailable();
       const limit = pageLimit(options);
-      const afterId =
-        options?.cursor === undefined || options.cursor === null
-          ? undefined
-          : decodeCursor(options.cursor);
+      const prefix = options?.prefix ?? '';
+      const afterId = decodeRecordCursor(options?.cursor, prefix);
       const ordered = [...this.state.values.values()]
+        .filter((record) => record.id.startsWith(prefix))
         .filter((record) => afterId === undefined || compareIds(record.id, afterId) > 0)
         .sort((left, right) => compareIds(left.id, right.id));
       const pageItems = ordered.slice(0, limit);
@@ -230,7 +232,8 @@ export class InMemoryRecordStore<T extends StoredRecord> implements RecordStore<
 
       return {
         items: clone(pageItems),
-        nextCursor: ordered.length > limit && last !== undefined ? encodeCursor(last.id) : null,
+        nextCursor:
+          ordered.length > limit && last !== undefined ? encodeRecordCursor(last.id) : null,
       };
     });
   }

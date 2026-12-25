@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `baukit doctor` looks for `permissions:` in the MCP tool definitions. Before, it looked for `required_scopes:`.
+- `baukit check maintenance` asks for `baukit_audit::activity_purges` when a product has the table `baukit_activity_entries`.
 
 ## [0.52.0] - 2026-12-25
 

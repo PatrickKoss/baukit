@@ -1,6 +1,7 @@
 import {
   StorageError,
   type JsonValue,
+  type RecordStore,
   type ReentrantStorageTransaction,
   type StorageTransaction,
   type StoredRecord,
@@ -31,8 +32,15 @@ export type StorageCommand =
   | { readonly kind: 'kv.clearPrefix'; readonly prefix: string }
   | { readonly kind: 'kv.clear' }
   | { readonly kind: 'record.put'; readonly record: DifferentialRecord }
+  | { readonly kind: 'record.putMany'; readonly records: readonly DifferentialRecord[] }
   | { readonly kind: 'record.get' | 'record.delete'; readonly id: string }
-  | { readonly kind: 'record.list'; readonly limit: number; readonly restart: boolean }
+  | { readonly kind: 'record.deleteMany'; readonly ids: readonly string[] }
+  | {
+      readonly kind: 'record.list';
+      readonly limit: number;
+      readonly restart: boolean;
+      readonly prefix?: string;
+    }
   | { readonly kind: 'schema.set'; readonly version: number }
   | { readonly kind: 'schema.get' }
   | {
@@ -53,7 +61,8 @@ const DEFAULT_STEPS = 40;
 const MAX_SHRINK_RUNS = 200;
 const KEYS = ['a', 'a/1', 'a/2', 'b', 'b/1'] as const;
 const PREFIXES = ['a', 'a/', 'b', 'c'] as const;
-const IDS = ['r1', 'r2', 'r3', 'r4', 'r5'] as const;
+const IDS = ['r1', 'r2', 'r3', 's4', 's5'] as const;
+const ID_PREFIXES = ['r', 's', 's5'] as const;
 const SCHEMA_NAME = 'differential';
 const UINT32 = 0x1_0000_0000;
 const ROLLBACK = new Error('differential rollback');
@@ -123,6 +132,33 @@ function generateValue(random: SeededRandom): JsonValue {
   return random.pick(values);
 }
 
+function generateRecord(random: SeededRandom): DifferentialRecord {
+  const id = random.pick(IDS);
+  return { id, label: `${id}-${String(random.below(10))}`, payload: generateValue(random) };
+}
+
+function generateMany<T>(random: SeededRandom, generate: (random: SeededRandom) => T): T[] {
+  return Array.from({ length: random.below(4) }, () => generate(random));
+}
+
+function generateReadOrDelete(random: SeededRandom): StorageCommand {
+  const pickId = (): string => random.pick(IDS);
+  switch (random.below(3)) {
+    case 0:
+      return { kind: 'record.get', id: pickId() };
+    case 1:
+      return { kind: 'record.delete', id: pickId() };
+    default:
+      return { kind: 'record.deleteMany', ids: generateMany(random, pickId) };
+  }
+}
+
+function generateList(random: SeededRandom): StorageCommand {
+  const limit = random.below(3) + 1;
+  if (random.below(4) !== 0) return { kind: 'record.list', limit, restart: random.below(3) === 0 };
+  return { kind: 'record.list', limit, restart: true, prefix: random.pick(ID_PREFIXES) };
+}
+
 function generateSimple(random: SeededRandom): StorageCommand {
   switch (random.below(11)) {
     case 0:
@@ -137,17 +173,13 @@ function generateSimple(random: SeededRandom): StorageCommand {
         ? { kind: 'kv.clear' }
         : { kind: 'kv.clearPrefix', prefix: random.pick(PREFIXES) };
     case 5:
-    case 6: {
-      const id = random.pick(IDS);
-      return {
-        kind: 'record.put',
-        record: { id, label: `${id}-${String(random.below(10))}`, payload: generateValue(random) },
-      };
-    }
+      return { kind: 'record.put', record: generateRecord(random) };
+    case 6:
+      return { kind: 'record.putMany', records: generateMany(random, generateRecord) };
     case 7:
-      return { kind: random.below(2) === 0 ? 'record.get' : 'record.delete', id: random.pick(IDS) };
+      return generateReadOrDelete(random);
     case 8:
-      return { kind: 'record.list', limit: random.below(3) + 1, restart: random.below(3) === 0 };
+      return generateList(random);
     case 9:
       return { kind: 'schema.set', version: random.below(5) };
     default:
@@ -189,11 +221,48 @@ function failure(cause: unknown): string {
   return cause === ROLLBACK ? 'rolled back' : 'error';
 }
 
+type RecordCommand = Extract<StorageCommand, { readonly kind: `record.${string}` }>;
+
+function isRecordCommand(command: StorageCommand): command is RecordCommand {
+  return command.kind.startsWith('record.');
+}
+
+async function runOnRecords(
+  records: RecordStore<DifferentialRecord>,
+  command: RecordCommand,
+  client: Client,
+): Promise<unknown> {
+  switch (command.kind) {
+    case 'record.put':
+      return records.put(command.record);
+    case 'record.putMany':
+      return records.putMany(command.records);
+    case 'record.get':
+      return records.get(command.id);
+    case 'record.delete':
+      return records.delete(command.id);
+    case 'record.deleteMany':
+      return records.deleteMany(command.ids);
+    case 'record.list': {
+      const { limit, prefix, restart } = command;
+      const cursor = restart ? null : client.cursor;
+      const page = await records.list({
+        cursor,
+        limit,
+        ...(prefix === undefined ? {} : { prefix }),
+      });
+      client.cursor = page.nextCursor;
+      return { items: page.items, terminal: page.nextCursor === null };
+    }
+  }
+}
+
 async function runSimple(
   view: StorageTransaction<DifferentialRecord>,
   command: StorageCommand,
   client: Client,
 ): Promise<unknown> {
+  if (isRecordCommand(command)) return runOnRecords(view.records, command, client);
   switch (command.kind) {
     case 'kv.set':
       return view.keyValues.set(command.key, command.value);
@@ -205,18 +274,6 @@ async function runSimple(
       return view.keyValues.clearPrefix(command.prefix);
     case 'kv.clear':
       return view.keyValues.clear();
-    case 'record.put':
-      return view.records.put(command.record);
-    case 'record.get':
-      return view.records.get(command.id);
-    case 'record.delete':
-      return view.records.delete(command.id);
-    case 'record.list': {
-      const cursor = command.restart ? null : client.cursor;
-      const page = await view.records.list({ cursor, limit: command.limit });
-      client.cursor = page.nextCursor;
-      return { items: page.items, terminal: page.nextCursor === null };
-    }
     case 'schema.set':
       return view.schemaMetadata.setSchemaMeta({ name: SCHEMA_NAME, version: command.version });
     case 'schema.get':

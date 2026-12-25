@@ -54,8 +54,8 @@ writes are undone, the error reaches the caller and the transaction goes on. Use
 ## Refused rows
 
 A pull can bring a row that the app cannot store: its type or value is newer than the app, its parent is
-missing, or another row still holds its unique value. `applyPulledRows` applies a page row by row and
-keeps such rows in `refusedRows` of the transaction, so that one of them does not stop the pull.
+missing, or another row still holds its unique value. `applyPulledRows` keeps such rows in `refusedRows`
+of the transaction, so that one of them does not stop the pull.
 
 ```ts
 const reports = await store.withTransaction(async (transaction) => {
@@ -74,6 +74,10 @@ const reports = await store.withTransaction(async (transaction) => {
 });
 ```
 
+It first tries the whole page in one attempt. When a row is refused, it undoes that attempt and goes row by
+row. So `applyRow` can get the same row more than once in a call, and must change nothing outside the
+context it gets.
+
 Rows refused with `missing_reference` or `conflict` get another try at the end of every pull, rows
 refused with `unknown_type` or `invalid` only with another `appVersion`. A newer revision replaces a kept
 row, an older one does not. `releaseUniqueValues` lets rows swap unique values: it frees the unique columns
@@ -86,7 +90,69 @@ A kept row is personal data. It lives in the partition's database, so account er
 `purgeSignedOutPartitions` delete it. `hasExpiredRefusedRows` tells when a row is older than 90 days.
 Start a full resync then, which calls `refusedRows.clear()` in the transaction that resets the cursor.
 `applyPulledRows` returns only types, reasons and counts, and `countRefusedRows` gives the numbers for
-`SyncStatusStore.setRefusedRows`.
+`SyncStatusStore.setRefusedRows`. `needsUpdate` counts the rows of an unknown type or with an unreadable
+value, `waiting` the rows that a later pull can store.
+
+## Many records at once
+
+`RecordStore.putMany(records)` and `deleteMany(ids)` store all of the call or nothing, also outside a
+transaction. When an ID comes twice, the last record wins. A missing ID of `deleteMany` is no error, and
+there is no limit on the length. `list({ prefix })` returns only IDs that start with exactly that text, in
+the order of all IDs, with up to `MAX_PAGE_SIZE` (1,000) records per page. A cursor belongs to its prefix.
+
+### First load and full resync
+
+A first load into an empty store writes each page in its own transaction, together with the cursor, the
+same way as any other pull. The app shows the first rows early, and a load that stops goes on at the
+last cursor.
+
+After `resync_required` there are two ways to rebuild a store that has rows:
+
+- Reset, then pull. One transaction clears the server's rows and sets the cursor to zero, and the pages
+  come in as in a first load. The app shows an incomplete list until the last page, also after a restart
+  without a network. It needs no memory for more than one page.
+- Swap. Download all pages first, then exchange the rows in one transaction. The old rows stay visible
+  until the commit, and only rows that differ are written. The download is held in memory, and one that
+  stops starts again from zero.
+
+Take the swap when the device already has rows that the person uses and all rows fit in memory. In an empty
+store it only delays the first row. It needs no other path for a resync that changes nearly every row,
+because `putMany` writes those in batches too.
+
+```ts
+await store.withTransaction(async ({ records, refusedRows, keyValues }) => {
+  const unsent = await readUnsentIds(keyValues);
+  const incoming = new Map(
+    downloaded.filter(({ id }) => !unsent.has(id)).map((note) => [note.id, note]),
+  );
+  const gone: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await records.list({ cursor, limit: MAX_PAGE_SIZE, prefix: 'note:' });
+    for (const local of page.items) {
+      const remote = incoming.get(local.id);
+      if (remote === undefined) {
+        if (!unsent.has(local.id)) gone.push(local.id);
+      } else if (isSameNote(remote, local)) {
+        incoming.delete(local.id);
+      }
+    }
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+
+  await refusedRows.clear();
+  await records.deleteMany(gone);
+  await records.putMany([...incoming.values()]);
+  await keyValues.set('cursor', lastCursor);
+});
+```
+
+Read the unsent changes and the local rows inside that transaction, because the person can edit during the
+download. `readUnsentIds` returns the ID of every row with an unsent change or a rejection record, also of a
+deleted one. When the server's row can be newer than the unsent change, apply your conflict rule as in a pull.
+Give rows that the app cannot read to `applyPulledRows` with `pullCompleted: true` in the same transaction. The
+`swap` callback of `@baukit/sync-client/conformance` checks the unsent changes, the refused rows, the cursor
+and a failure before the commit.
 
 ## Resource-budget measurements
 
@@ -628,7 +694,7 @@ if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
   cannot be read, or the store does not answer within 5 seconds, `selectSubject` rejects and opens nothing.
 - Partitions named by a custom `resolveStore` are not in the registry. The product cleans them up.
 
-`RecordStore.list` orders immutable string IDs ascending using JavaScript string comparison. Page sizes are limited to `1..MAX_PAGE_SIZE`, and continuation cursors must be opaque to callers. Adapters should implement keyset cursors based on the last returned ID, not numeric offsets, so insertion before a cursor cannot shift later pages.
+`RecordStore.list` orders immutable string IDs ascending using JavaScript string comparison. Page sizes are limited to `1..MAX_PAGE_SIZE`, and continuation cursors must be opaque to callers. Adapters should implement keyset cursors based on the last returned ID, not numeric offsets, so insertion before a cursor cannot shift later pages. `encodeRecordCursor` and `decodeRecordCursor` do that and check the prefix.
 
 ## Proving an adapter
 
@@ -680,7 +746,7 @@ files, a write-free preview, field filtering, rollback after a halfway failure, 
 state changes after commit.
 
 `describeStorageDifferentialContract(makeDatabase)` runs seeded command streams of key/value,
-record, schema and transaction calls against `InMemoryStore` and the adapter, and fails with the
+record, batch, schema and transaction calls against `InMemoryStore` and the adapter, and fails with the
 shortest stream on which they disagree. `checkStorageDifferential` from
 `@baukit/data-contracts/differential` is the same check without Vitest, for a device app.
 

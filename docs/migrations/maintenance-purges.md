@@ -22,6 +22,7 @@ reasons.
    | `oauth_states`, `oauth_states_used` | `baukit_integrations::oauth_state::postgres::purges(pool)` | at its `expires_at` |
    | `platform_inbound_receipts` | `baukit_suite::platform::purges(pool)` | 30 days after it was received |
    | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, privacy entries after 3 years, with `RetentionPolicy::default()` |
+   | `baukit_activity_entries` | `baukit_audit::activity_purges(PostgresActivityLog::new(pool))` | after 400 days |
    | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` | after `retention`, which the template sets to 90 days |
 
    Before you purge the tombstones of synced tables, make every client rebuild on a 409 `resync_required`, as

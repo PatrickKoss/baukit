@@ -357,6 +357,10 @@ mod tests {
                 "use baukit_audit::AuditMaintenanceJob;\nfn p() { AuditMaintenanceJob::new(log); }",
             ),
             (
+                "baukit_activity_entries",
+                "fn p() { baukit_audit::activity_purges(log); }",
+            ),
+            (
                 "notes",
                 "const N: TombstoneTable = TombstoneTable::new(\n    \"notes\", a, b);\nfn p() { baukit_sync::purge::tombstone_purges(pool, &[N], d); }",
             ),
@@ -383,6 +387,10 @@ mod tests {
             (
                 "api_tokens",
                 "#[cfg(test)]\nmod tests { fn p() { baukit_auth::purges(pool); } }",
+            ),
+            (
+                "baukit_activity_entries",
+                "fn p() { baukit_audit::purges(log, policy); }",
             ),
             ("job_outbox", "fn p() { cache.purges(); }"),
             ("push_pending_receipts", "fn p() { cache.purge(now); }"),
