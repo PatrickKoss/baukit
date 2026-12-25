@@ -31,7 +31,11 @@ tags:
     file: shared/open-screen.yaml
     env:
       SCREEN: /settings
-- runFlow:
+{% if context.backend and context.auth_enabled %}- runFlow:
+    file: shared/open-screen.yaml
+    env:
+      SCREEN: /settings/permissions
+{% endif %}- runFlow:
     file: shared/open-screen.yaml
     env:
       SCREEN: /workspace/items

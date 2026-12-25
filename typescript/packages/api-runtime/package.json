@@ -62,6 +62,11 @@
       "import": "./dist/backoff.js",
       "default": "./dist/backoff.js"
     },
+    "./permissions": {
+      "types": "./dist/permissions.d.ts",
+      "import": "./dist/permissions.js",
+      "default": "./dist/permissions.js"
+    },
     "./idempotency": {
       "types": "./dist/idempotency.d.ts",
       "import": "./dist/idempotency.js",

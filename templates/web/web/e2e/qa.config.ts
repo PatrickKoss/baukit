@@ -1,7 +1,14 @@
 import type { Page } from '@playwright/test';
 
 import { PRODUCT_NAME } from '../src/product.ts';
-
+{% if context.backend and context.auth_enabled %}import {
+  assistantStubs,
+  PERMISSION_API_STUBS,
+  PERMISSION_OVERLAYS,
+  PERMISSION_ROUTE,
+  PROTECTED_PERMISSIONS,
+} from './qa-permissions.ts';
+{% endif %}
 /**
  * Product-owned input for the shared `qa-*` specs. Each spec iterates over this
  * file and nothing else, so a product changes its browser quality gate by
@@ -23,10 +30,10 @@ export interface QaRoute {
   /** Accessible name of the level-1 heading the route must render. */
   readonly heading: string | RegExp;
   /**
-   * Accessible name of a control on this route that is inert when activated:
-   * it must not navigate, open an overlay, or submit. The focus-ring check
-   * clicks it and then tabs back to it, so a control with a side effect would
-   * move focus somewhere the test can never return from.
+   * Accessible name of a control on this route that is inert when activated, or that opens a
+   * dialog which Escape closes. It must not navigate or submit. The focus-ring check clicks it and
+   * then tabs back to it, so another side effect would move focus somewhere the test can never
+   * return from.
    */
   readonly focusRingControl: string;
   readonly focusRingRole?: Parameters<Page['getByRole']>[0];
@@ -37,6 +44,8 @@ export interface QaRoute {
    * expects the settled page anyway. A page that loads anything leaves this unset.
    */
   readonly loadsNothing?: string;
+  /** API calls that may fail without a message on this route only, each with the reason. */
+  readonly silentCalls?: readonly QaException[];
   readonly checkScroll?: boolean;
   /** Set to false for a page without the elements that `geometry` names. */
   readonly checkGeometry?: boolean;
@@ -246,7 +255,8 @@ export const qaConfig: QaConfig = {
 {% if context.auth_enabled %}      authenticated: true,
 {% else %}      loadsNothing: 'The app has no accounts, so every choice is stored in this browser.',
 {% endif %}    },
-  ],
+{% if context.backend and context.auth_enabled %}    PERMISSION_ROUTE,
+{% endif %}  ],
   overlays: [
     {
       name: 'accessible-dialog',
@@ -258,7 +268,8 @@ export const qaConfig: QaConfig = {
       apiStubs: ITEM_API_STUBS,
 {% if context.auth_enabled %}      authenticated: true,
 {% endif %}    },
-  ],
+{% if context.backend and context.auth_enabled %}    ...PERMISSION_OVERLAYS,
+{% endif %}  ],
   submits: [
     {
       name: 'dialog-example',
@@ -305,13 +316,15 @@ export const qaConfig: QaConfig = {
 {% endif %}      privateText: 'Owner item',
 {% if context.auth_enabled %}      authenticated: true,
 {% endif %}    },
-  ],
+{% if context.backend and context.auth_enabled %}    PROTECTED_PERMISSIONS,
+{% endif %}  ],
   accounts: [
     {
       name: 'owner',
 {% if context.auth_enabled %}      apiStubs: [
         { url: '**/items', status: 200, body: OWNER_ITEMS },
-        {
+{% if context.backend %}        ...assistantStubs('Owner item'),
+{% endif %}        {
           url: '**/me',
           status: 200,
           body: { id: '00000000-0000-4000-8000-000000000001', subject: 'qa-owner' },
@@ -324,7 +337,8 @@ export const qaConfig: QaConfig = {
       name: 'other',
 {% if context.auth_enabled %}      apiStubs: [
         { url: '**/items', status: 200, body: OTHER_ITEMS },
-        {
+{% if context.backend %}        ...assistantStubs('Other item'),
+{% endif %}        {
           url: '**/me',
           status: 200,
           body: { id: '00000000-0000-4000-8000-000000000002', subject: 'qa-other' },
@@ -397,7 +411,8 @@ export const qaConfig: QaConfig = {
   },
 {% if context.auth_enabled %}  apiStubs: [
     ...ITEM_API_STUBS,
-    TELEMETRY_API_STUB,
+{% if context.backend %}    ...PERMISSION_API_STUBS,
+{% endif %}    TELEMETRY_API_STUB,
     {
       url: '**/me',
       status: 200,

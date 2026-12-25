@@ -83,7 +83,8 @@ const app = {
   '(tabs)/_layout': Slot,
   '(tabs)/index': () => <Text>Start screen</Text>,
   '(tabs)/workspace/privacy': RedeemScreen,
-  'delete-profile': RedeemScreen,
+{% if context.backend %}  'settings/permissions': () => null,
+{% endif %}  'delete-profile': RedeemScreen,
 };
 
 async function pass(milliseconds: number): Promise<void> {

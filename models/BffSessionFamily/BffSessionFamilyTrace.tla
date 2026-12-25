@@ -37,7 +37,7 @@ ASSUME TraceSchemaValid
 \* A tab outside Tabs is the service's overflow sentinel: every tab was in use.
 IsBegin ==
     /\ IsEvent("Begin")
-    /\ logline.args.tab \in Tabs
+    /\ LoggedIn(logline.args, "tab", Tabs)
     /\ Begin(logline.args.tab)
     /\ Logged(logline.state, "cookie", cookie)
     /\ Logged(logline.state, "nrows", nrows)
@@ -74,7 +74,7 @@ IsIdpRefresh ==
 IsCommitStore ==
     /\ IsEvent("CommitStore")
     /\ \E delivered \in BOOLEAN :
-        /\ Logged(logline.state, "delivered", delivered)
+        /\ Chosen(logline.state, "delivered", delivered)
         /\ CommitStore(logline.args.tab, delivered)
     /\ Logged(logline.state, "nrows", nrows')
     /\ Logged(logline.state, "cookie", cookie')
@@ -105,10 +105,10 @@ IsGraceLapse ==
 \* has, and whoever copied an older one presents that.
 IsLogout ==
     /\ IsEvent("Logout")
-    /\ logline.args.tab \in Tabs
+    /\ LoggedIn(logline.args, "tab", Tabs)
     /\ pc[logline.args.tab] = "idle"
     /\ \E inCap \in BOOLEAN :
-       \/ /\ Logged(logline.state, "cookie", cookie)
+       \/ /\ Chosen(logline.state, "cookie", cookie)
           /\ Logout(logline.args.tab, inCap)
        \/ /\ "cookie" \in DOMAIN logline.state
           /\ CopiedCookieLogout(logline.state.cookie, inCap)
@@ -117,7 +117,7 @@ IsLogout ==
 
 IsSignIn ==
     /\ IsEvent("SignIn")
-    /\ logline.args.tab \in Tabs
+    /\ LoggedIn(logline.args, "tab", Tabs)
     /\ Logged(logline.state, "cookie", cookie)
     /\ SignIn(logline.args.tab)
     /\ Logged(logline.state, "revoked", famRevoked')

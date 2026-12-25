@@ -66,7 +66,8 @@ const modules: Record<string, object & { readonly default: ComponentType }> = {
   './(tabs)/settings.tsx': { default: Path },
 {% if context.auth_enabled %}  './(tabs)/profile.tsx': { default: Profile },
   './delete-profile.tsx': { default: Path },
-{% endif %}};
+{% if context.backend %}  './settings/permissions.tsx': { default: Path },
+{% endif %}{% endif %}};
 const context = Object.assign((id: string) => modules[id], {
   keys: () => Object.keys(modules),
   resolve: (id: string) => id,
