@@ -24,6 +24,7 @@ describe('SyncStatusStore', () => {
       retryAt: null,
       attention: [],
       pendingCount: 0,
+      refusedRows: { count: 0, byType: [] },
       initialPullStatus: 'uninitialized',
       refreshRevision: 0,
       securityBlock: null,
@@ -55,6 +56,32 @@ describe('SyncStatusStore', () => {
       pendingCount: 0,
       error: null,
     });
+  });
+
+  it('reports refused rows without a failed sync or unsent changes', () => {
+    const store = new SyncStatusStore();
+    const refusedRows = { count: 3, byType: [{ type: 'note', count: 3 }] };
+
+    store.setRefusedRows(refusedRows);
+    store.setIdle(firstSuccessAt);
+
+    expect(store.getSnapshot()).toMatchObject({
+      status: 'idle',
+      error: null,
+      failure: null,
+      attention: [],
+      pendingCount: 0,
+      refusedRows,
+    });
+    store.reset();
+    expect(store.getSnapshot().refusedRows.count).toBe(0);
+  });
+
+  it('restores the count of refused rows on a cold start', () => {
+    const store = new SyncStatusStore();
+    const refusedRows = { count: 1, byType: [{ type: 'note', count: 1 }] };
+    store.hydrate({ lastAttemptAt: null, lastSuccessAt: firstSuccessAt, refusedRows });
+    expect(store.getSnapshot()).toMatchObject({ status: 'idle', refusedRows });
   });
 
   it('reports pending when work remains but nothing is actionable', () => {

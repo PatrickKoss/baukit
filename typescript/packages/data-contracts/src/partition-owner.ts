@@ -19,7 +19,7 @@ import type {
 const OWNER_ID_HEX_CHARACTERS = 32;
 
 /** The account that confirmed a partition's profile, and the token it did that with. */
-interface PartitionOwner {
+export interface PartitionOwner {
   /** Shortened digest of the namespace, the issuer and the subject. */
   readonly id: string;
   readonly tokenIssuedAt: number;
@@ -58,8 +58,7 @@ function isNamed({ issuer, subject, tokenIssuedAt, tokenId }: TokenAccount): boo
   );
 }
 
-function readOwner(entry: RegistryEntry): PartitionOwner | undefined {
-  const owner = entry.owner;
+function readOwner(owner: unknown): PartitionOwner | undefined {
   if (typeof owner !== 'object' || owner === null) return undefined;
   const id: unknown = Reflect.get(owner, 'id');
   const tokenIssuedAt: unknown = Reflect.get(owner, 'tokenIssuedAt');
@@ -70,25 +69,53 @@ function readOwner(entry: RegistryEntry): PartitionOwner | undefined {
   return typeof tokenIssuedAt === 'number' ? { id, tokenIssuedAt, tokenId, sessionId } : undefined;
 }
 
-/** Records a use and, when known, the owner. An answer to an older token never replaces a newer one. */
-export function recordPartitionUse(
+/** An answer to an older token never replaces a newer one. */
+function confirmOwner(entry: RegistryEntry, owner: PartitionOwner | undefined): void {
+  const recorded = readOwner(entry.owner);
+  if (owner === undefined) return;
+  if (recorded?.id === owner.id && recorded.tokenIssuedAt > owner.tokenIssuedAt) return;
+  entry.owner = owner;
+}
+
+/** The newest confirmations of this process, by subject. The registry may have missed them. */
+export type ConfirmedOwners = ReadonlyMap<string, PartitionOwner>;
+
+function confirmMissed(entry: RegistryEntry, confirmed: ConfirmedOwners): void {
+  const owner = confirmed.get(entry.subject);
+  if (owner !== undefined && readOwner(entry.owner)?.id === owner.id) confirmOwner(entry, owner);
+}
+
+/** What `recordPartitionUse` found. Another tab may have deleted the entry in the meantime. */
+type PartitionUse = 'recorded' | 'erased' | 'missing';
+
+/**
+ * Records a use, the owner when known, and the reports that wait for this partition. An opening with an
+ * erasure already on record, which a newer token takes back, marks the partition and returns `erased`.
+ */
+export async function recordPartitionUse(
   options: RegistryScope & {
     readonly subject: string;
     readonly usedAt: number;
     readonly owner: PartitionOwner | undefined;
+    readonly confirmed: ConfirmedOwners;
+    readonly reports: readonly RefusedOwner[];
+    readonly isOpening: boolean;
   },
-): Promise<void> {
-  return updateRegistryEntry(options, (entry) => {
+): Promise<PartitionUse> {
+  const use = await updateRegistryEntry(options, (entry): PartitionUse => {
     entry.lastUsedAt = options.usedAt;
-    const recorded = readOwner(entry);
-    const { owner } = options;
-    if (owner === undefined) return;
-    if (recorded?.id === owner.id && recorded.tokenIssuedAt > owner.tokenIssuedAt) return;
-    entry.owner = owner;
+    confirmOwner(entry, options.owner);
+    confirmMissed(entry, options.confirmed);
+    const isRefused = settleRefusal(entry);
+    for (const refused of options.reports) recordRefusal(entry, refused);
+    if (!options.isOpening || (!isRefused && entry.erasing !== true)) return 'recorded';
+    entry.erasing = true;
+    return 'erased';
   });
+  return use ?? 'missing';
 }
 
-interface RefusedOwner {
+export interface RefusedOwner {
   readonly owner: PartitionOwner;
   readonly profileId: string | undefined;
 }
@@ -107,7 +134,7 @@ export interface OwnerErasure {
  */
 function isErased(entry: RegistryEntry, { owner, profileId }: RefusedOwner): boolean {
   const isProfileKnown = profileId !== undefined;
-  const confirmed = readOwner(entry);
+  const confirmed = readOwner(entry.owner);
   if (confirmed?.id !== owner.id) return false;
   if (!isProfileKnown && isOtherSession(owner, confirmed)) return false;
   if (owner.tokenIssuedAt !== confirmed.tokenIssuedAt) {
@@ -122,6 +149,51 @@ function isOtherSession(refused: PartitionOwner, confirmed: PartitionOwner): boo
   return sessionId !== refused.sessionId;
 }
 
+/** Keeps a report about a partition that is still selected, so it survives the end of the app. */
+function recordRefusal(entry: RegistryEntry, refused: RefusedOwner): boolean {
+  if (refused.profileId === undefined || !isErased(entry, refused)) return false;
+  const recorded = readOwner(entry.refused);
+  const { id, tokenIssuedAt } = refused.owner;
+  if (recorded?.id === id && recorded.tokenIssuedAt >= tokenIssuedAt) return false;
+  entry.refused = refused.owner;
+  return true;
+}
+
+/** Whether the recorded report still holds. Forgets one that a newer token took back. */
+function settleRefusal(entry: RegistryEntry): boolean {
+  if (entry.refused === undefined) return false;
+  const owner = readOwner(entry.refused);
+  if (owner !== undefined && isErased(entry, { owner, profileId: entry.subject })) return true;
+  delete entry.refused;
+  return false;
+}
+
+/** Marks and returns every partition that is not selected and whose recorded report still holds. */
+export function recordClosedRefusals({
+  namespace,
+  registry,
+  confirmed,
+  isSelected,
+}: RegistryScope & {
+  readonly confirmed: ConfirmedOwners;
+  readonly isSelected: (subject: string) => boolean;
+}): Promise<readonly OpenScopedPersistenceContext[]> {
+  return withRegistryLock(registry, () =>
+    updateRegistry(registry, (document) => {
+      const closed = (findNamespace(document, namespace)?.subjects ?? []).filter(
+        (entry) => entry.refused !== undefined && !isSelected(entry.subject),
+      );
+      for (const entry of closed) confirmMissed(entry, confirmed);
+      const erased = closed.filter(settleRefusal);
+      for (const entry of erased) entry.erasing = true;
+      return {
+        result: erased.map(({ subject, storeName }) => ({ subject, storeName })),
+        changed: closed.length > 0,
+      };
+    }),
+  );
+}
+
 function erasureOutcome(
   entries: readonly RegistryEntry[],
   refused: RefusedOwner,
@@ -130,20 +202,24 @@ function erasureOutcome(
   const erased = entries.filter((entry) => isErased(entry, refused));
   if (erased.some(({ subject }) => !isSelected(subject))) return 'erased';
   if (erased.length > 0 && refused.profileId !== undefined) return 'waits-for-close';
-  return entries.some((entry) => readOwner(entry)?.id === refused.owner.id) ? 'kept' : 'not-found';
+  return entries.some((entry) => readOwner(entry.owner)?.id === refused.owner.id)
+    ? 'kept'
+    : 'not-found';
 }
 
 /**
  * Marks every erased partition that is not selected in one write and returns them, so a crash cannot
- * lose one.
+ * lose one. The selected one keeps the report for `recordClosedRefusals`.
  */
 export function recordOwnerErasure({
   namespace,
   registry,
   refused,
+  confirmed,
   isSelected,
 }: RegistryScope & {
   readonly refused: RefusedOwner;
+  readonly confirmed: ConfirmedOwners;
   readonly isSelected: (subject: string) => boolean;
 }): Promise<OwnerErasure> {
   return withRegistryLock(registry, () =>
@@ -152,10 +228,14 @@ export function recordOwnerErasure({
       const entries = (findNamespace(document, namespace)?.subjects ?? []).filter(
         ({ subject }) => profileId === undefined || subject === profileId,
       );
+      for (const entry of entries) confirmMissed(entry, confirmed);
       const erased = entries.filter(
         (entry) => !isSelected(entry.subject) && isErased(entry, refused),
       );
-      const changed = erased.some((entry) => entry.erasing !== true);
+      const waiting = entries.filter(
+        (entry) => isSelected(entry.subject) && recordRefusal(entry, refused),
+      );
+      const changed = waiting.length > 0 || erased.some((entry) => entry.erasing !== true);
       for (const entry of erased) entry.erasing = true;
       const result = {
         outcome: erasureOutcome(entries, refused, isSelected),

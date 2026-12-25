@@ -4,6 +4,21 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- The module `access` has permissions, the `Caller`, the `AccessTable` of all routes and the `enforce_access` layer. A route without a rule answers 403, and an API operation without one stops the start.
+- `OidcConfig::with_first_party_clients` names the product's own apps, whose tokens are the user's session. `Principal` has `is_session`, `with_session` and `with_scopes`.
+- `Permission::on_by_default` marks a read that is harmless for every user. `AccessTable::new` refuses the mark on any other action with `AccessTableError::OnByDefault`.
+- `AccessTable::rules` lists the rules.
+
+### Changed
+
+- **Breaking:** `NewApiToken::new` takes the permissions and the expiry. A token needs 1 to 64 permissions of the form `<resource>:<action>` and expires within 365 days (`MAX_API_TOKEN_LIFETIME`). `expires_at` of `NewApiToken` and `ApiTokenRecord` is a `Timestamp`.
+
+### Removed
+
+- **Breaking:** `NewApiToken::with_grants`, `NewApiToken::expiring_at` and `MAX_API_TOKEN_GRANT_LENGTH`.
+
 ## [0.52.0] - 2026-12-25
 
 ### Added

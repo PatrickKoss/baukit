@@ -40,6 +40,7 @@
     reason = "test-support library: its assertion helpers and conformance scenarios fail the calling test by panicking, and print their reports through libtest's captured stdout"
 )]
 
+mod access_table;
 mod api_token;
 mod auth;
 mod auth_negative;
@@ -110,6 +111,9 @@ mod trace_continuity;
 mod tracing;
 mod webhook;
 
+pub use access_table::{
+    AccessTableReport, AccessTableViolations, assert_access_table, check_access_table,
+};
 pub use api_token::InMemoryApiTokenStore;
 pub use auth::{
     AuthConformanceError, assert_auth_router_conformance, check_auth_router_conformance,

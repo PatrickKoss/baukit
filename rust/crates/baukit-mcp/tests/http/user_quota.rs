@@ -155,7 +155,7 @@ async fn oauth_clients_of_one_subject_get_own_buckets_and_share_the_user_bucket(
 #[tokio::test]
 async fn api_tokens_of_one_user_get_own_buckets_and_share_the_user_bucket()
 -> Result<(), Box<dyn Error>> {
-    use baukit_auth::{ApiTokenService, ApiTokenVerifier, NewApiToken};
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier};
 
     let issuer = MockOidcServer::start().await?;
     let mut config = config(&issuer);
@@ -167,7 +167,7 @@ async fn api_tokens_of_one_user_get_own_buckets_and_share_the_user_bucket()
         let issued = tokens
             .issue(
                 API_TOKEN_OWNER.parse()?,
-                NewApiToken::new(name).with_grants(["identity:read"]),
+                api_token_request(name, &["identity:read"]),
             )
             .await?;
         secrets.push(issued.secret);

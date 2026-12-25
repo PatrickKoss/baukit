@@ -115,6 +115,9 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   ): Promise<ScopedPersistencePartition<TPersistence> | undefined> {
     requiredIdentityPart(subject, 'Authenticated subject');
     if (this.lifecycleState.status === 'ready' && this.activePartition?.subject === subject) {
+      if (account !== undefined) {
+        void this.enqueue(() => this.registry.confirmOpen(subject, this.now(), account));
+      }
       return Promise.resolve(this.activePartition);
     }
     const revision = ++this.revision;
@@ -296,8 +299,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.options.now?.() ?? Date.now();
   }
 
-  private recordUse(subject: string, account?: TokenAccount): Promise<void> {
-    return this.registry.recordUse(subject, this.now(), account);
+  private recordUse(subject: string): Promise<void> {
+    return this.registry.recordUse(subject, this.now());
   }
 
   private anotherSubjectSelected(subject: string): boolean {
@@ -356,7 +359,10 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       };
       this.lastSelectedPartition = context;
       if (await this.finishMarkedErasure(context, revision)) return undefined;
-      await this.recordUse(subject, account);
+      if (await this.registry.recordOpening(subject, this.now(), account)) {
+        await this.finishErasure(context, revision);
+        return undefined;
+      }
       if (revision !== this.revision) return undefined;
       const persistence = await this.options.open(context);
       if (revision !== this.revision) {
@@ -389,11 +395,18 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   ): Promise<boolean> {
     const unfinished = this.erasures.isUnfinished(context.subject);
     if (!unfinished && !(await this.registry.isMarkedErased(context.subject))) return false;
+    await this.finishErasure(context, revision);
+    return true;
+  }
+
+  private async finishErasure(
+    context: OpenScopedPersistenceContext,
+    revision: number,
+  ): Promise<void> {
     const erase = this.options.erase;
     if (erase === undefined) throw missingEraseHook();
     const erased = await this.erasures.finish(context, erase);
     if (revision === this.revision) this.blockErasedProfile(erased);
-    return true;
   }
 
   /** Returns whether this device had a partition of `subject`. */

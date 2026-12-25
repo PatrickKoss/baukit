@@ -4,6 +4,10 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `Via` names the credential behind a change: a session, an API token, an OAuth client or the system.
+
 ## [0.52.0] - 2026-12-25
 
 ### Changed

@@ -6,7 +6,7 @@ emulator or Simulator session. On Android the same build also shows the keyboard
 
 - **Real Expo SQLite conformance (`@baukit/data-contracts-expo-sqlite`).** Mirrors every case
   registered by `@baukit/data-contracts/vitest` (key/value, record CRUD, transactions, per-file
-  operation queues, `ExpoSqliteConnection` savepoints and foreign keys, storage redaction and
+  operation queues, `ExpoSqliteConnection` savepoints and foreign keys, rows that a constraint refuses, storage redaction and
   schema metadata, account-identity partition isolation with `expo-crypto` SHA-256, differential
   checks, and database reopening).
 - **Shared Hermes vectors (`@baukit/localization-core/vectors`, `@baukit/notifications-core/vectors`).**

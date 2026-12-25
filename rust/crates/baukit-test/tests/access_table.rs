@@ -1,0 +1,187 @@
+use axum::{
+    Router,
+    extract::Request,
+    http::{Method, StatusCode},
+    middleware::{self, Next},
+    routing::get,
+};
+use baukit_auth::{
+    AuthState, IdentityVerifier, Principal, VerificationError,
+    access::{Access, AccessTable, Permission, Route, enforce_access},
+    establish_principal,
+};
+use baukit_test::{AccessTableReport, AccessTableViolations, check_access_table};
+use serde_json::json;
+use utoipa::openapi::OpenApi;
+
+const NOTES_READ: Permission = Permission::new("notes:read");
+const NOTES_WRITE: Permission = Permission::new("notes:write");
+const PAGES_FETCH: Permission = Permission::new("pages:fetch");
+const NOTE: &str = "/v1/notes/{noteId}";
+const EXPORT: &str = "/v1/me/export";
+const FILES: &str = "/files/{*path}";
+const HEALTH: &str = "/healthz";
+const ROUTES: &[Route] = &[
+    (Method::GET, NOTE, Access::Granted(&[NOTES_READ])),
+    (
+        Method::PUT,
+        NOTE,
+        Access::Granted(&[NOTES_WRITE, PAGES_FETCH]),
+    ),
+    (Method::GET, EXPORT, Access::SessionOnly),
+    (Method::GET, FILES, Access::Granted(&[NOTES_READ])),
+    (Method::GET, HEALTH, Access::Public),
+];
+
+async fn answer() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+fn document() -> OpenApi {
+    serde_json::from_value(json!({
+        "openapi": "3.1.0",
+        "info": {"title": "Notes", "version": "1.0.0"},
+        "paths": {
+            NOTE: {"get": {"responses": {}}, "put": {"responses": {}}},
+            EXPORT: {"get": {"responses": {}}},
+        },
+    }))
+    .expect("document")
+}
+
+fn table(routes: &[Route]) -> AccessTable {
+    AccessTable::new(routes, &document()).expect("access table")
+}
+
+struct RejectingVerifier;
+
+impl IdentityVerifier for RejectingVerifier {
+    async fn verify(&self, _token: &str) -> Result<Principal, VerificationError> {
+        Err(VerificationError::InvalidJwk)
+    }
+}
+
+fn guarded(routes: Router) -> Router {
+    routes
+        .route_layer(middleware::from_fn_with_state(
+            table(ROUTES),
+            enforce_access,
+        ))
+        .layer(middleware::from_fn_with_state(
+            AuthState::new(RejectingVerifier),
+            establish_principal,
+        ))
+}
+
+fn routes() -> Router {
+    Router::new()
+        .route(NOTE, get(answer).put(answer))
+        .route(EXPORT, get(answer))
+        .route(FILES, get(answer))
+        .route(HEALTH, get(answer))
+}
+
+async fn check(
+    router: Router,
+    rules: &[Route],
+) -> Result<AccessTableReport, AccessTableViolations> {
+    check_access_table(&router, &table(rules), &document()).await
+}
+
+async fn violations(router: Router, rules: &[Route]) -> Vec<String> {
+    check(router, rules)
+        .await
+        .expect_err("a violation")
+        .violations()
+        .to_vec()
+}
+
+#[tokio::test]
+async fn a_router_with_every_route_inside_the_layer_passes() {
+    let report = check(guarded(routes()), ROUTES).await.expect("report");
+    assert_eq!(
+        report,
+        AccessTableReport {
+            guarded: vec![
+                "GET /files/{*path}".to_owned(),
+                "GET /v1/me/export".to_owned(),
+                "GET /v1/notes/{noteId}".to_owned(),
+                "PUT /v1/notes/{noteId}".to_owned(),
+            ],
+            public: vec!["GET /healthz".to_owned()],
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_handler_outside_the_layer_is_named() {
+    let inside = Router::new()
+        .route(EXPORT, get(answer))
+        .route(FILES, get(answer))
+        .route(HEALTH, get(answer));
+    let router = guarded(inside).route(NOTE, get(answer).put(answer));
+    assert_eq!(
+        violations(router, ROUTES).await,
+        [
+            "GET /v1/notes/{noteId}: without a credential: expected 401, got 204",
+            "GET /v1/notes/{noteId}: an agent without notes:read: expected 403 permission_denied, got 204",
+            "PUT /v1/notes/{noteId}: without a credential: expected 401, got 204",
+            "PUT /v1/notes/{noteId}: an agent without notes:write: expected 403 permission_denied, got 204",
+            "PUT /v1/notes/{noteId}: an agent without pages:fetch: expected 403 permission_denied, got 204",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_router_that_enforces_a_weaker_rule_is_named() {
+    const STRICT: &[Route] = &[
+        (Method::GET, NOTE, Access::Granted(&[NOTES_READ])),
+        (
+            Method::PUT,
+            NOTE,
+            Access::Granted(&[NOTES_WRITE, PAGES_FETCH, NOTES_READ]),
+        ),
+        (Method::GET, EXPORT, Access::SessionOnly),
+        (Method::GET, FILES, Access::SessionOnly),
+    ];
+    assert_eq!(
+        violations(guarded(routes()), STRICT).await,
+        [
+            "GET /files/{*path}: an agent with every permission: expected 403 permission_denied, got 204",
+            "PUT /v1/notes/{noteId}: an agent without notes:read: expected 403 permission_denied, got 204",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_403_from_something_else_does_not_count() {
+    let router = routes().layer(middleware::from_fn(async |_: Request, _: Next| {
+        StatusCode::FORBIDDEN
+    }));
+    let violations = violations(router, ROUTES).await;
+    assert!(
+        violations.contains(
+            &"GET /v1/me/export: an agent with every permission: expected 403 permission_denied, got 403"
+                .to_owned()
+        ),
+        "{violations:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_route_the_router_lacks_and_an_operation_without_a_rule_are_named() {
+    const OTHER: &[Route] = &[(Method::GET, "/v1/missing", Access::Granted(&[NOTES_READ]))];
+    let empty = AccessTable::new(OTHER, &OpenApi::default()).expect("table");
+    let error = check_access_table(&guarded(routes()), &empty, &document())
+        .await
+        .expect_err("violations");
+    let text = error.to_string();
+    assert!(
+        text.contains("PUT /v1/notes/{noteId}: the document has it, the table does not"),
+        "{text}"
+    );
+    assert!(
+        text.contains("GET /v1/missing: without a credential: expected 401, got 404"),
+        "{text}"
+    );
+}

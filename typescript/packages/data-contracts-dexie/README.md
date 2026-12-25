@@ -23,7 +23,7 @@ await storage.withTransaction(async (transaction) => {
 await storage.close();
 ```
 
-The package owns three generic IndexedDB object stores. It does not define
+The package owns four generic IndexedDB object stores. It does not define
 product tables, entity relationships, soft-delete behavior, revisions, sync
 protocols, or database naming policy.
 
@@ -37,6 +37,35 @@ in addition to the transaction contract.
 data of [signed-out accounts](../data-contracts/README.md#data-of-signed-out-accounts). Pass `databaseName`
 when the `open` hook does not use `storeName` as it is. A product with its own Dexie schema writes the two
 hooks itself.
+
+## Refused rows
+
+`openDexieStore` keeps [refused rows](../data-contracts/README.md#refused-rows) in schema version 2. An
+older app version cannot open the database afterwards.
+
+A product with its own Dexie schema adds a table and calls `enableAttempts` before the database opens:
+
+```ts
+const database = new Dexie(storeName);
+database.version(2).stores({ tags: 'id, &slug', refused: DEXIE_REFUSED_ROWS_SCHEMA });
+enableAttempts(database);
+
+await database.transaction('rw', database.tables, async (transaction) => {
+  await applyPulledRows({
+    transaction: dexieRowTransaction(transaction, 'refused'),
+    refusalOf: dexieRowRefusal,
+    applyRow: (context, row) => writeTag(context, row),
+    rows: page.rows,
+    pullCompleted: !page.hasMore,
+    appVersion,
+  });
+  await transaction.table('meta').put(page.cursor, 'cursor');
+});
+```
+
+IndexedDB has no savepoints. `enableAttempts` records what an attempt overwrites and writes it back when
+the attempt rejects. IndexedDB checks unique indexes only, so `applyRow` itself looks for a missing parent
+and throws `new RowRefusedError('missing_reference')`.
 
 ## Transaction model
 

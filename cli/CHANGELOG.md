@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit doctor` looks for `permissions:` in the MCP tool definitions. Before, it looked for `required_scopes:`.
+
 ## [0.52.0] - 2026-12-25
 
 - `baukit new` with a web or mobile app writes a `mise.toml` that pins Node 26.15.1 and corepack 0.37.0, and its workflows and web image use the same Node. Before, `mise.toml` pinned neither, the workflows used Node 26.10.0 and the image 26.14.0.

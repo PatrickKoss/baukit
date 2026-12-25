@@ -88,7 +88,8 @@ With `erased`, the hook erases the named profile, also when the app was restarte
 profile. `handleAccountErased(erased)` on the lifecycle decides which partition that is:
 
 - It never touches the partition that is selected. When the `profileId` names it, that partition goes
-  as soon as it closes, unless a newer token confirmed it. It never touches one whose owner is unknown or
+  as soon as it closes, unless a newer token confirmed it. The registry entry keeps the refused token's
+  account digest, time and ID until then. When the app ends first, the next start applies the same rule. It never touches one whose owner is unknown or
   another account. An older refused token never erases the partition of a newer confirmation.
 - When the request started with a confirmed profile, it looks only at the partition of that profile.
 - When no profile was confirmed, the refused token must be newer than the confirming one, or be the same
@@ -114,8 +115,8 @@ The erased data then stays on the device.
 
 Pass an `ErasedProfileReports` as `otherErasures`, and report to it from `onOtherProfileErased` of
 `@baukit/api-runtime`. The hook then deletes the data of an account whose refusal arrives after it left. The
-session and the open partition stay. A report that waits for the hook or for a partition to close is only in
-memory, so the end of the app loses it.
+session and the open partition stay. A report that waits for the hook is only in memory, so the end of the
+app loses it. One that waits for a partition to close is in the registry entry.
 
 Without `erased`, `profile_erased` erases the last profile that was confirmed while the app runs, whoever
 the refused request belonged to. That is the behaviour of products that don't pass it yet.
@@ -139,6 +140,9 @@ registry retains entries for other IDs. The product calls
 `purgeSignedOutPartitions({ unusedForMs })` on the lifecycle with its own age, or
 `deleteSignedOutPartition(subject)` when a person asks for it. Removing a registry
 entry alone does not delete its database.
+
+Refused rows from a pull are personal data. They live in the partition's own database, so erasure and purge
+delete them with it. They don't count as unsent changes and keep no partition alive.
 
 Data of a signed-out account with unsent changes is never deleted without asking
 the person. `deleteSignedOutPartition` refuses until the caller passes

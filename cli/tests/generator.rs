@@ -5816,7 +5816,7 @@ fn assert_each_missing_mcp_wiring_is_reported(root: &Path) -> anyhow::Result<()>
         ),
         (
             "backend/crates/redemut-shaped-mcp/src/definitions.rs",
-            "required_scopes:",
+            "permissions:",
             "scope enforcement",
         ),
         (
@@ -6154,7 +6154,7 @@ fn doctor_follows_mcp_definitions_and_configuration_from_library_entry_points() 
     doctor(&root)?;
     for (file, symbol, finding) in [
         ("lib.rs", "mod definitions;", "scope enforcement"),
-        ("definitions.rs", "required_scopes:", "scope enforcement"),
+        ("definitions.rs", "permissions:", "scope enforcement"),
         ("lib.rs", "mod config;", "resource configuration"),
         (
             "config.rs",

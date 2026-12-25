@@ -11,7 +11,8 @@ use std::{
 use axum::{Router, body::Body};
 use baukit_auth::{OidcConfig, OidcVerifier};
 use baukit_mcp::{
-    JwtOnlyPolicy, McpConfig, McpServices, Principal, ScopedTool, ToolError, ToolService, router,
+    JwtOnlyPolicy, McpConfig, McpServices, Permission, Principal, ScopedTool, ToolError,
+    ToolService, router,
 };
 use baukit_ratelimit::InMemoryRateLimitStore;
 use baukit_test::MockOidcServer;
@@ -25,7 +26,7 @@ const RESOURCE_URL: &str = "https://mcp.example/mcp";
 const HOST: &str = "mcp.example";
 const REQUESTS_PER_MINUTE: u64 = 1_000_000_000;
 const TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
-const PROBE_SCOPE: &str = "probe:read";
+const PROBE_READ: Permission = Permission::new("probe:read");
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
 /// Set while a request that must never reach a tool is in flight.
@@ -58,8 +59,7 @@ impl ToolService for ProbeTool {
             description: "Records that a call reached a tool".into(),
             input_schema: json!({"type":"object"}),
             output_schema: None,
-            required_scopes: vec![PROBE_SCOPE.into()],
-            read_only: true,
+            permissions: &[PROBE_READ],
             annotations: Default::default(),
         }]
     }
@@ -115,7 +115,7 @@ fn harness() -> &'static Harness {
             let claims = server
                 .claims("fuzz-subject", RESOURCE_URL, TOKEN_LIFETIME)
                 .expect("claims")
-                .claim("scope", PROBE_SCOPE);
+                .claim("scope", PROBE_READ.as_str());
             let token = server.mint(&claims).expect("token");
             let unscoped = server
                 .claims("fuzz-subject", RESOURCE_URL, TOKEN_LIFETIME)

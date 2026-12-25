@@ -561,7 +561,7 @@ pub(super) fn validate_wiring(
         failures,
     );
     require(
-        tools.contains("required_scopes:"),
+        tools.contains("permissions:"),
         "scope enforcement",
         failures,
     );

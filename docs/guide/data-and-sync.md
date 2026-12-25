@@ -227,9 +227,8 @@ boundary. The wrong account must not read another account's local data before sy
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
   `handleProfileErased` handle the terminal cases. `handleAccountErased` erases the partition of an
   account when no profile is confirmed, such as after a restart. It resolves `waits-for-close` when that
-  partition is still selected. That report is only in memory. If the app ends before the partition
-  closes, the data of the deleted person stays on the device until `purgeSignedOutPartitions` removes it,
-  after the unused time you pass there. Without a `countUnsentChanges` hook the purge removes nothing.
+  partition is still selected. The registry keeps that report, so the partition goes when it closes or
+  at the next start of the app, unless a newer token confirms the profile.
 - `listSignedOutPartitions`, `deleteSignedOutPartition` and `purgeSignedOutPartitions` on the lifecycle
   clean up after signed-out accounts. They never drop unsent changes without an explicit confirmation.
 - `recheckServerSubjectBeforeSyncAdoption` runs right before an outbox push.
@@ -300,19 +299,64 @@ resolves. A failed local apply then cannot skip remote changes.
 Rows come by revision, not parents first. A parent that somebody changed later has a higher revision
 than its child, so the child comes earlier, maybe a page earlier. One page therefore can hold a row
 whose target is missing. A local foreign key between synced tables, or a check of your own that the
-target exists, fails on that page. The page rolls back, every retry gets the same rows, and the
-device stops syncing. So:
+target exists, refuses that row. An old app also meets types and values that it does not know, and two
+rows can swap a unique value. If such a row rolled the page back, every retry would get the same rows and
+the device would stop syncing. If the app dropped it, the cursor would move past it, and the server
+would not send it again.
 
-- Declare no local foreign keys between synced tables, or open the database with
-  `new ExpoSqliteConnection(database, { foreignKeys: false })`. The default enforces them. Without
-  enforcement `ON DELETE` does nothing, so the app deletes the children itself.
-- Store a row whose target is missing, and show it as incomplete until the target comes. Do not
-  drop it: the cursor moves past it, and the server does not send it again.
+`applyPulledRows` from `@baukit/data-contracts` keeps such rows aside. It applies the rows one by one,
+undoes the writes of a refused row, and stores that row as the server sent it. Store the cursor in the
+same transaction afterwards:
 
-On a 409 `resync_required`, clear server-backed rows and write the zero cursor in one local
-transaction, keep pending writes and rejection records, and pull from zero. Store each page's
+```ts
+import { applyPulledRows, RowRefusedError } from '@baukit/data-contracts';
+import { sqliteRowRefusal, sqliteRowTransaction } from '@baukit/data-contracts-expo-sqlite';
+
+const refused = await connection.transaction(async (transaction) => {
+  const reports = await applyPulledRows({
+    transaction: sqliteRowTransaction(transaction, 'product'),
+    rows: page.rows,
+    pullCompleted: !page.hasMore,
+    appVersion,
+    refusalOf: sqliteRowRefusal,
+    applyRow: async (context, row) => {
+      const table = tables.get(row.type);
+      if (table === undefined) throw new RowRefusedError('unknown_type');
+      await table.write(context, row);
+    },
+  });
+  await writeCursor(transaction, page.cursor);
+  return reports;
+});
+```
+
+- `applyRow` parses the row with a guard and throws `new RowRefusedError('invalid')` when it cannot read
+  it. It writes only through the context it gets, and leaves a newer local row or edit as it is.
+- Call it for every page, also for an empty last one. The kept rows get their next try when
+  `pullCompleted` is true. A row that waits for a parent or a unique value gets one in every pull. A row
+  of an unknown type or with an unreadable value gets one after `appVersion` changed.
+- Pass `releaseUniqueValues` when a synced table has a unique column. Without it two rows that swap
+  their values stay refused.
+- Use it for the server's rows in a push answer as well.
+- Any other error, such as a full disk, rejects the call and rolls back the page and the cursor.
+- The result has type, reason and count of the rows refused for the first time, and is safe to log. The
+  kept rows themselves hold personal data. Never log or push them, and don't count them as unsent changes.
+
+A web app does the same with `dexieRowTransaction` and `dexieRowRefusal`. See
+[refused rows](../../typescript/packages/data-contracts/README.md#refused-rows).
+
+With `new ExpoSqliteConnection(database, { foreignKeys: false })` SQLite accepts a child without its
+parent, so the app shows it as incomplete instead of keeping it aside. `ON DELETE` then does nothing,
+and the app deletes the children itself. A `DEFERRABLE INITIALLY DEFERRED` foreign key fails only at the
+commit and stops the pull, so declare none between synced tables.
+
+On a 409 `resync_required`, clear server-backed rows and the refused rows and write the zero cursor in
+one local transaction, keep pending writes and rejection records, and pull from zero. Store each page's
 `horizonRevision` with its cursor, send it with the next pull, and clear it on reset. The
 `@baukit/sync-client` README section on resync passes has the rule.
+
+Start the same reset when `hasExpiredRefusedRows` is true. A row has then been refused for more than 90
+days, and the server may have deleted it since. The check belongs at the start of a run.
 
 The generated pull route also takes `deviceId`, a UUID the client creates once per install and
 keeps across sign-ins. Send it with every pull. A cursor belongs to one device, and a trace build
@@ -341,7 +385,10 @@ transaction, also when it already has the revision of that row.
 `setAttention` from the engine. It applies the contract's ranking: an actionable rejection
 outranks a transport failure, and unsent work outranks a bare error. `deriveInitialSyncState`
 maps a snapshot to `unknown`, `syncing`, `offline-cached`, `sync-error-cached` or `settled`, so a
-cold start does not flash an empty screen. Persist both timestamps and restore them with
+cold start does not flash an empty screen. After each pull call
+`setRefusedRows(await countRefusedRows(store.refusedRows))`. The run still succeeds. While
+`refusedRows.count` is above zero, show "Some entries need an update" from
+`@baukit/sync-client/messages`, which has the text in English, German and Spanish. Persist both timestamps and restore them with
 `status.hydrate`.
 
 ### Show synced preferences
@@ -389,7 +436,7 @@ On the client side, `createSyncConformanceTests` from `@baukit/sync-client/confo
 plain async cases for any test runner. Your adapter supplies two isolated clients, a fake server, and the wire and
 local-storage callbacks. The cases cover replay, rollback, cursor paging, stale pulls over pending
 writes, a page pulled before an accepted push, a push whose answer was lost, refused edits of a pulled
-row, dependency order and two-client convergence with a tombstone. Set the optional
+row, rows that the app refuses, dependency order and two-client convergence with a tombstone. Set the optional
 `fullResync` field once you purge tombstones, and extra cases cover the horizon, the reset and a resync with an
 unresolved refused edit.
 The [conformance section](../../typescript/packages/sync-client/README.md#conformance-harness)

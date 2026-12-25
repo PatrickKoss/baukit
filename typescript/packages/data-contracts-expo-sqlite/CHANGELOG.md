@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** The table `baukit_refused_rows` holds refused rows, and `attempt` undoes one row through a savepoint. New: `SqliteRefusedRowStore`, `sqliteRowTransaction` and `sqliteRowRefusal`.
+
 ## 0.52.0
 
 ### Added

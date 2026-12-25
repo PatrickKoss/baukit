@@ -4,6 +4,10 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `repair_invalid_indexes` rebuilds the indexes of the current schema that an interrupted `CREATE INDEX CONCURRENTLY` left invalid, and drops what an interrupted `REINDEX CONCURRENTLY` left. It leaves an index alone while another session builds it, and fails with the names of the indexes that stay invalid.
+
 ## [0.52.0] - 2026-12-25
 
 ### Changed

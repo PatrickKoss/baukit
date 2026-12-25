@@ -38,6 +38,7 @@ REF_ROOT = "refs/baukit-gate"
 DEPENDENCY_DIRECTORY = "git-dependencies"
 CACHES_DIRECTORY = "caches"
 SHARED_CACHES_DIRECTORY = "shared-caches"
+TEMPORARY_DIRECTORY = "tmp"
 MUTANTS_TARGET_DIRECTORY = "mutants-target"
 MUTANTS_TARGET_VARIABLE = "BAUKIT_MUTANTS_TARGET_DIR"
 STAMP_FILE = ".stamp"
@@ -505,6 +506,19 @@ def clean_removed(directory: Path) -> None:
         shutil.rmtree(left, ignore_errors=True)
 
 
+def empty_temporary_directory(root: Path) -> None:
+    """Gives the next step an empty `TMPDIR`. A container can write files there that belong to
+    another user. This program can move them aside but not delete them, so it names them."""
+    temporary = root / TEMPORARY_DIRECTORY
+    if temporary.exists():
+        remove_tree(temporary)
+    temporary.mkdir()
+    clean_removed(root)
+    with contextlib.suppress(OSError):
+        for left in root.glob(f"{REMOVED_PREFIX}*"):
+            print(f"gate: delete {left} on this host by hand, the gate may not", flush=True)
+
+
 def directory_bytes(path: Path) -> int:
     total = 0
     for root_dir, _, files in os.walk(path):
@@ -747,6 +761,7 @@ class StepRun:
         self.env = {
             **shared_cache_defaults(root),
             MUTANTS_TARGET_VARIABLE: str(mutants_target),
+            "TMPDIR": str(root / TEMPORARY_DIRECTORY),
             **environment(request["host"], self.repository.checkout),
             **dependency_variables(self.directory, request.get("git_dependencies", {})),
             **worker_variables(request),
@@ -839,6 +854,7 @@ def refusal(request: dict, root: Path, env: dict[str, str], link: Link) -> str |
         kept = f" and {reserve} GiB must stay free" if reserve else ""
         return f"{free:.1f} GiB free, the step may take {limit} GiB{kept}"
     remove_abandoned_containers(root, env)
+    empty_temporary_directory(root)
     return disk_shortage(root, request["disk_floor_gb"], env, link, request["repository"])
 
 
@@ -888,6 +904,7 @@ def run_started(request: dict, step_run: StepRun, link: Link) -> int:
         return code
     finally:
         containers.remove()
+        empty_temporary_directory(step_run.root)
 
 
 def main(argv: list[str]) -> int:

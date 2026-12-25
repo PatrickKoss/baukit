@@ -17,4 +17,5 @@ export type {
 } from './signed-out-partitions.js';
 export * from './import-envelope.js';
 export * from './memory.js';
+export * from './refused-rows.js';
 export * from './web-storage.js';

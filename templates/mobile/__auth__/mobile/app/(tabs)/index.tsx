@@ -135,10 +135,11 @@ function IdentityCard({
   readonly styles: Styles;
 }): ReactElement {
   const auth = useAuth();
+  const { t } = useTranslation('settings');
   return (
     <View style={styles.card}>
       <Text style={styles.sectionTitle}>Identity</Text>
-      {auth.error === undefined ? null : <Text style={styles.error}>{auth.error}</Text>}
+      {auth.error === undefined ? null : <Text style={styles.error}>{t(auth.error)}</Text>}
       <LocalDataBlocked localData={localData} styles={styles} />
       {auth.announcement === undefined ? null : (
         <Text accessibilityLiveRegion="polite" style={styles.muted}>

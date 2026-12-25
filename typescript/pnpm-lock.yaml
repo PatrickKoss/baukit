@@ -1006,6 +1006,18 @@ importers:
         specifier: ^0.52.0
         version: link:../async
     devDependencies:
+      '@baukit/data-contracts':
+        specifier: workspace:*
+        version: link:../data-contracts
+      '@baukit/data-contracts-dexie':
+        specifier: workspace:*
+        version: link:../data-contracts-dexie
+      '@baukit/data-contracts-expo-sqlite':
+        specifier: workspace:*
+        version: link:../data-contracts-expo-sqlite
+      '@baukit/localization-core':
+        specifier: workspace:*
+        version: link:../localization-core
       '@baukit/trace-validation':
         specifier: ^0.52.0
         version: link:../trace-validation

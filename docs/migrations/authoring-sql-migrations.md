@@ -24,6 +24,14 @@ the rest.
    transaction block, so the file holds only the `CREATE INDEX` and no `SET`. Suppress squawk's
    timeout rules there with a reason. An index on a table created in the same file is exempt.
 
+   A build that a timeout, a cancel or a lost connection stops leaves an index with
+   `indisvalid = false`. PostgreSQL never reads that index. The next run finds the name, `IF NOT EXISTS`
+   skips the build, and sqlx records the migration as applied. So the migrate program calls
+   `baukit_ops::repair_invalid_indexes` after every `Migrator::run`, also after one that failed. It
+   rebuilds the index with `REINDEX INDEX CONCURRENTLY`, or fails and names it. A unique index over
+   duplicate rows fails on every run until a job or an operator has removed the duplicates. A
+   migration that needs the index, for example to drop an older one, checks `pg_index.indisvalid` first.
+
 4. **Add constraints `NOT VALID`, then `VALIDATE`.** `ALTER TABLE ... ADD CONSTRAINT ... NOT VALID`
    takes a short lock and checks only new rows. A later statement or file runs
    `ALTER TABLE ... VALIDATE CONSTRAINT ...`, which scans without blocking writes. This applies to

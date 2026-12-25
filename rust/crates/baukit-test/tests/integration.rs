@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod access_table;
 #[cfg(feature = "sqlx-postgres")]
 mod clock_skew_postgres;
 mod concurrent_start;

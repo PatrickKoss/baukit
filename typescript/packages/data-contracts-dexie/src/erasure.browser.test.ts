@@ -1,5 +1,6 @@
 import {
   ScopedPersistenceLifecycle,
+  type TokenAccount,
   WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
 import type { ContractTestRecord } from '@baukit/data-contracts/vitest';
@@ -22,8 +23,8 @@ function openTab(namespace: string) {
   });
 }
 
-async function select(tab: ReturnType<typeof openTab>, subject: string) {
-  const partition = await tab.selectSubject(subject);
+async function select(tab: ReturnType<typeof openTab>, subject: string, account?: TokenAccount) {
+  const partition = await tab.selectSubject(subject, account);
   if (partition === undefined) throw new Error(`The partition of ${subject} did not open`);
   return partition;
 }
@@ -55,4 +56,41 @@ it('deletes the database of a deleted profile while another profile is selected'
     await expect(tab.current()?.persistence.records.get(RECORD.id)).resolves.toMatchObject(RECORD);
   }
   await Promise.all([reporting.clear(), other.clear()]);
+});
+
+function token(tokenIssuedAt: number): TokenAccount {
+  const tokenId = `token-${String(tokenIssuedAt)}`;
+  return { issuer: 'https://issuer.example.test', subject: 'account', tokenIssuedAt, tokenId };
+}
+
+it('deletes the database of a profile that was erased while it was open in a tab that ended', async () => {
+  const namespace = `baukit-erasure-${crypto.randomUUID()}`;
+  const ended = openTab(namespace);
+  const deleted = await select(ended, DELETED_PROFILE, token(1));
+  await deleted.persistence.records.put(RECORD);
+  const report = { profileId: DELETED_PROFILE, account: token(2) };
+  await expect(ended.handleAccountErased(report)).resolves.toBe('waits-for-close');
+  expect(await databaseNames()).toContain(deleted.storeName);
+
+  const tabs = [openTab(namespace), openTab(namespace)];
+  await Promise.all(tabs.map((tab) => select(tab, SELECTED_PROFILE)));
+
+  expect(await databaseNames()).not.toContain(deleted.storeName);
+  expect(localStorage.getItem(namespace)).not.toContain(DELETED_PROFILE);
+  await Promise.all(tabs.map((tab) => tab.clear()));
+});
+
+it('keeps the database of a reported profile that a newer token confirms', async () => {
+  const namespace = `baukit-erasure-${crypto.randomUUID()}`;
+  const ended = openTab(namespace);
+  const reported = await select(ended, DELETED_PROFILE, token(1));
+  await reported.persistence.records.put(RECORD);
+  await ended.handleAccountErased({ profileId: DELETED_PROFILE, account: token(2) });
+
+  const next = openTab(namespace);
+  const kept = await select(next, DELETED_PROFILE, token(3));
+  await expect(kept.persistence.records.get(RECORD.id)).resolves.toMatchObject(RECORD);
+  await next.clear();
+
+  expect(await databaseNames()).toContain(reported.storeName);
 });

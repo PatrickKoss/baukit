@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `fullTabHistory` keeps the start page below a link that arrives while the app still shows its own loading page. Before, Back closed the app.
+- The bar and the rail on the web keep their height while an icon font loads. The icon box of an entry is 26 px high.
+
 ## 0.52.0
 
 - New: `useOpenLink` in `@baukit/navigation/expo-router`, for a link that the app opens itself, for example after a sign-in. In a section whose layout names its `initialRouteName`, Back then shows the start page of the section, as after a cold start with the link. `router.replace` opens the page alone, so Back on Android closes the app. The address of the page stays the one of the link. In a browser the hook is `router.replace`.

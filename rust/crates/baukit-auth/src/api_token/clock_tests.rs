@@ -14,10 +14,11 @@ async fn verify_reads_expiry_against_the_service_clock() {
     let service = ApiTokenService::new(Arc::new(MemoryStore::default())).with_clock(clock);
     assert!(format!("{service:?}").contains("ApiTokenService"));
     let owner_id = Uuid::now_v7();
+    let expires_at = clock.now() + SignedDuration::from_mins(1);
     let issued = service
         .issue(
             owner_id,
-            NewApiToken::new("Automation").expiring_at(clock.now() + SignedDuration::from_mins(1)),
+            NewApiToken::new("Automation", ["records:read"], expires_at),
         )
         .await
         .expect("issue token");
@@ -25,7 +26,10 @@ async fn verify_reads_expiry_against_the_service_clock() {
     service.verify(&issued.secret).await.expect("fresh token");
 
     let revocable = service
-        .issue(owner_id, NewApiToken::new("Revocable"))
+        .issue(
+            owner_id,
+            NewApiToken::new("Revocable", ["records:read"], expires_at),
+        )
         .await
         .expect("issue revocable");
     service

@@ -47,6 +47,47 @@ await drafts.clearPrefix('note:');
 The older `StorageTransaction` and `Transaction` interfaces remain available
 for adapters that implement only the original surface.
 
+`ReentrantStorageTransaction.attempt(work)` runs `work` inside the open transaction. When `work` rejects, its
+writes are undone, the error reaches the caller and the transaction goes on. Use the context that
+`work` gets, and run attempts one after another.
+
+## Refused rows
+
+A pull can bring a row that the app cannot store: its type or value is newer than the app, its parent is
+missing, or another row still holds its unique value. `applyPulledRows` applies a page row by row and
+keeps such rows in `refusedRows` of the transaction, so that one of them does not stop the pull.
+
+```ts
+const reports = await store.withTransaction(async (transaction) => {
+  const refused = await applyPulledRows({
+    transaction,
+    rows: page.rows,
+    pullCompleted: !page.hasMore,
+    appVersion,
+    applyRow: async ({ records }, row) => {
+      if (!isNote(row.content)) throw new RowRefusedError('invalid');
+      await records.put(row.content);
+    },
+  });
+  await transaction.keyValues.set('cursor', page.cursor);
+  return refused;
+});
+```
+
+Rows refused with `missing_reference` or `conflict` get another try at the end of every pull, rows
+refused with `unknown_type` or `invalid` only with another `appVersion`. A newer revision replaces a kept
+row, an older one does not. `releaseUniqueValues` lets rows swap unique values: it frees the unique columns
+of all rows that wait for each other, and then `applyRow` writes them. It must change nothing else.
+
+An error that is neither a `RowRefusedError` nor known to `refusalOf` rejects the call, so a full disk
+rolls back the page.
+
+A kept row is personal data. It lives in the partition's database, so account erasure and
+`purgeSignedOutPartitions` delete it. `hasExpiredRefusedRows` tells when a row is older than 90 days.
+Start a full resync then, which calls `refusedRows.clear()` in the transaction that resets the cursor.
+`applyPulledRows` returns only types, reasons and counts, and `countRefusedRows` gives the numbers for
+`SyncStatusStore.setRefusedRows`.
+
 ## Resource-budget measurements
 
 Import production measurements from the `/limits` subpath. Checks return the measured and allowed
@@ -505,15 +546,17 @@ A report has these limits:
 - A profile that is still selected goes when its partition closes, but only if the report has a `profileId`.
   A report with an account alone is not repeated, because the same token can have confirmed a new profile
   by then.
-- A report that waits for a hook, for the partition to close or for a registry that could not be written is
-  only in memory. When the app ends before that, it is gone and the data stays. It goes when the
-  same account is refused again on this device, or with `purgeSignedOutPartitions`. Once the registry entry
-  is marked, the next start finishes the deletion.
+- A report that waits for the partition to close is in the registry entry. When the app ends before that,
+  the next start deletes the partition instead of opening it. A newer token that confirms the profile
+  takes the report back.
+- A report that waits for a hook or for a registry that could not be written is only in memory. When the
+  app ends before that, it is gone and the data stays. It goes when the same account is refused again on
+  this device, or with `purgeSignedOutPartitions`.
 
 `handleAccountErased` resolves with what it found, so a test in your app can prove that the ID is right:
 
 - `erased`: At least one partition is deleted.
-- `waits-for-close`: The partition of `profileId` is still selected and goes when it closes.
+- `waits-for-close`: The partition of `profileId` is still selected and goes when it closes, or at the next start.
 - `kept`: The account has a partition, but the report does not prove that it is erased, for example because a
   newer token confirmed it.
 - `not-found`: Nothing here matches. The report has another profile ID or no readable account, or no owner is
@@ -631,7 +674,7 @@ erase hook, and `remaining(storeName)` returns the names of the files or
 databases that still exist, for example from `readdirSync` or
 `indexedDB.databases()`. The
 included `InMemoryStore` exposes `keyValues`,
-`records`, and `schemaMetadata` namespaces and is itself tested by every suite.
+`records`, `schemaMetadata`, and `refusedRows` namespaces and is itself tested by every suite.
 The import-envelope suite uses caller-supplied fixtures and a fresh harness. It checks malformed
 files, a write-free preview, field filtering, rollback after a halfway failure, and cursor or sync
 state changes after commit.

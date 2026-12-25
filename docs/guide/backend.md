@@ -204,6 +204,9 @@ On shared Postgres only the migration login of a tenant database is a member, an
 the worker cannot change tables. Run
 migrations on a direct connection and not through the pooler.
 
+After the migrations the binary calls `repair_invalid_indexes`. It rebuilds indexes that an interrupted
+`CREATE INDEX CONCURRENTLY` left invalid, and exits with an error that names an index it cannot rebuild.
+
 ## Add a resource
 
 Follow the items resource. Each step names the template file to copy from.

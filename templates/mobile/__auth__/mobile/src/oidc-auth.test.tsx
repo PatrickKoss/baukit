@@ -171,12 +171,12 @@ describe('useAuth', () => {
     });
   });
 
-  it('reports a safe message when initialization fails', async () => {
+  it('reports that the sign-in service did not answer when initialization fails', async () => {
     client.initialize.mockRejectedValue(new OidcError('discovery_failed'));
 
     const { result } = await renderAuth();
 
-    expect(result.current.error).toBe('OIDC provider discovery failed.');
+    expect(result.current.error).toBe('signInUnreachable');
     expect(result.current.subject).toBeUndefined();
   });
 
@@ -264,7 +264,7 @@ describe('useAuth', () => {
     await act(() => jest.advanceTimersByTimeAsync(0));
 
     expect(client.accessToken.mock.calls).toHaveLength(1);
-    expect(result.current.error).toBe('OIDC token refresh failed.');
+    expect(result.current.error).toBe('sessionNotRenewed');
   });
 
   it('reports a terminal renewal failure before expiry and stops renewing', async () => {
@@ -275,7 +275,7 @@ describe('useAuth', () => {
     const { result } = await renderAuth();
 
     await act(() => jest.advanceTimersByTimeAsync(expiresInMs - REFRESH_LEAD_MS));
-    expect(result.current.error).toBe('OIDC token refresh failed.');
+    expect(result.current.error).toBe('sessionNotRenewed');
 
     await act(() => jest.advanceTimersByTimeAsync(10 * 60_000));
     expect(client.accessToken.mock.calls).toHaveLength(1);
@@ -316,7 +316,7 @@ describe('useAuth', () => {
     const outcome = await act(() => result.current.signIn());
 
     expect(outcome).toBeUndefined();
-    expect(result.current.error).toBe('OIDC login failed.');
+    expect(result.current.error).toBe('signInFailed');
   });
 
   it('returns the sign-out result and reports a failed sign-out', async () => {
@@ -329,7 +329,7 @@ describe('useAuth', () => {
 
     expect(completed).toEqual({ providerLogout: 'completed' });
     expect(failed).toBeUndefined();
-    expect(result.current.error).toBe('OIDC login failed.');
+    expect(result.current.error).toBe('signOutFailed');
   });
 
   it('tells a failed provider logout apart from an account that is still signed in', async () => {

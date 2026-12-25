@@ -64,6 +64,7 @@ export type {
   LocalStoreReadinessInput,
   SyncAttentionItem,
   SyncFailureUpdate,
+  SyncRefusedRowCounts,
   SyncStatus,
   SyncStatusHydration,
   SyncStatusSink,
