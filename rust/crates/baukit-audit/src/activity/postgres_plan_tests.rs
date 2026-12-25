@@ -8,7 +8,11 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgPool, Row as _};
 use uuid::Uuid;
 
-use super::{ActivityFilter, FeedOwner, filter::PageQuery, postgres::page_statement};
+use super::{
+    ActivityFilter, FeedOwner,
+    filter::PageQuery,
+    postgres::{BEGIN_LIST, page_statement},
+};
 use crate::Code;
 
 const START_SECOND: i64 = 1_800_000_000;
@@ -146,7 +150,7 @@ async fn a_page_walks_the_primary_key_also_with_a_generic_plan() -> Result<(), B
             let arguments = arguments(owner, &query)?;
             for mode in ["auto", "force_generic_plan"] {
                 let prepare = format!(
-                    "SET plan_cache_mode = {mode}; PREPARE page AS {}",
+                    "{BEGIN_LIST}; SET LOCAL plan_cache_mode = {mode}; PREPARE page AS {}",
                     statement.sql().as_str()
                 );
                 sqlx::raw_sql(AssertSqlSafe(prepare))
@@ -162,7 +166,7 @@ async fn a_page_walks_the_primary_key_also_with_a_generic_plan() -> Result<(), B
                     let case = format!("{owner:?} {name} {mode} run {run}");
                     assert_walks_the_primary_key(&plan[0]["Plan"], &case);
                 }
-                sqlx::raw_sql("DEALLOCATE page")
+                sqlx::raw_sql("COMMIT; DEALLOCATE page")
                     .execute(&mut *connection)
                     .await?;
             }

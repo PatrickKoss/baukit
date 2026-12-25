@@ -224,46 +224,11 @@ async fn writers_at_once_leave_one_entry_with_every_edit() -> Result<(), TestErr
         writer.await??;
     }
 
-    let edits = u32::try_from(WRITERS * EDITS_PER_WRITER)?;
+    let edits = u64::try_from(WRITERS * EDITS_PER_WRITER)?;
     assert_eq!(
         counts(&entries(&log, owner).await?),
         [("note.updated", edits)]
     );
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_full_count_starts_a_new_entry() -> Result<(), TestError> {
-    let (_container, pool) = fixture().await?;
-    let log = PostgresActivityLog::new(pool);
-    let most = NonZeroU32::new(i32::MAX.unsigned_abs()).ok_or("zero")?;
-    let edit = note(account(1), Note::Updated, 7);
-    log.record(
-        NewActivity {
-            count: most,
-            ..edit
-        },
-        start(),
-    )
-    .await?;
-    log.record(edit, start()).await?;
-
-    let mut stored: Vec<_> = entries(&log, account(1))
-        .await?
-        .iter()
-        .map(|entry| entry.count.get())
-        .collect();
-    stored.sort_unstable();
-    assert_eq!(stored, [1, most.get()]);
-    let too_many = NewActivity {
-        count: NonZeroU32::MAX,
-        ..edit
-    };
-    assert!(matches!(
-        log.record(too_many, start()).await,
-        Err(ActivityError::InvalidInput(_))
-    ));
     Ok(())
 }
 

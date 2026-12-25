@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS baukit_activity_entries (
     via_id uuid NULL,
     target_kind text NULL CHECK (target_kind ~ '^[a-z0-9._:-]{1,64}$'),
     target_id uuid NULL,
-    item_count integer NOT NULL CHECK (item_count > 0),
+    item_count bigint NOT NULL CHECK (item_count > 0),
     PRIMARY KEY (feed, id),
     CHECK ((actor_kind = 'member') = (actor_feed IS NOT NULL)),
     CHECK ((via IN ('api_token', 'oauth_client')) = (via_id IS NOT NULL)),

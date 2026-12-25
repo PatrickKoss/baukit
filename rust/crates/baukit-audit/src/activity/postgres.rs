@@ -1,4 +1,4 @@
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use baukit_core::{
     maintenance::cutoff,
@@ -20,7 +20,11 @@ use crate::{Code, Outcome, Via};
 
 const LOCK_DOMAIN: &[u8] = b"baukit-audit/activity-merge/v1";
 /// A page that takes longer than 2 s fails instead of holding a connection.
-const BEGIN_LIST: &str = "BEGIN READ ONLY; SET LOCAL statement_timeout = '2s'";
+///
+/// For a filter that matches little, the planner prefers to collect every match and sort. Without
+/// that choice it walks the primary key and stops at a full page, whatever the statistics say.
+pub(super) const BEGIN_LIST: &str =
+    "BEGIN READ ONLY; SET LOCAL statement_timeout = '2s'; SET LOCAL enable_sort = off";
 
 /// [`ActivityLog`] on the `baukit_activity_*` tables.
 #[derive(Clone, Debug)]
@@ -198,7 +202,7 @@ async fn count_repeat(
            WHERE feed = $1 AND id >= $2 AND id < $3 AND target_id = $5 AND target_kind = $6 \
              AND action = $7 AND outcome = $8 AND actor_kind = $9 \
              AND actor_feed IS NOT DISTINCT FROM $10 AND via = $11 \
-             AND via_id IS NOT DISTINCT FROM $12 AND item_count <= $13 \
+             AND via_id IS NOT DISTINCT FROM $12\
            ORDER BY id DESC LIMIT 1)",
     )
     .bind(feed)
@@ -213,7 +217,6 @@ async fn count_repeat(
     .bind(actor_feed)
     .bind(via)
     .bind(via_id)
-    .bind(i32::MAX.saturating_sub(draft.count))
     .execute(&mut *connection)
     .await?
     .rows_affected();
@@ -293,7 +296,7 @@ pub(super) fn page_statement(
 
 fn entry_from_row(row: &PgRow) -> Result<ActivityEntry, ActivityError> {
     let occurred_at: SqlxTimestamp = row.try_get("occurred_at")?;
-    let count: i32 = row.try_get("item_count")?;
+    let count: i64 = row.try_get("item_count")?;
     Ok(ActivityEntry {
         id: row.try_get("id")?,
         occurred_at: occurred_at.to_jiff(),
@@ -323,9 +326,9 @@ fn entry_from_row(row: &PgRow) -> Result<ActivityEntry, ActivityError> {
             .map(stored_code)
             .transpose()?,
         target_id: row.try_get("target_id")?,
-        count: u32::try_from(count)
+        count: u64::try_from(count)
             .ok()
-            .and_then(NonZeroU32::new)
+            .and_then(NonZeroU64::new)
             .ok_or(ActivityError::Corrupt("count is not positive"))?,
     })
 }

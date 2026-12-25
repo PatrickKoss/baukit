@@ -79,7 +79,7 @@ pub async fn entries<L: ActivityLog>(
     Ok(page.items)
 }
 
-pub fn counts(entries: &[ActivityEntry]) -> Vec<(&str, u32)> {
+pub fn counts(entries: &[ActivityEntry]) -> Vec<(&str, u64)> {
     entries
         .iter()
         .map(|entry| (entry.action.as_str(), entry.count.get()))

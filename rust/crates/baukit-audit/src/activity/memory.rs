@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashSet},
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroU64},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -42,7 +42,7 @@ struct Stored {
     subject: Subject,
     member_erased: bool,
     occurred_at: Timestamp,
-    count: i32,
+    count: i64,
 }
 
 impl MemoryActivityLog {
@@ -72,7 +72,6 @@ impl State {
                     entry.owner == draft.owner
                         && entry.subject == draft.subject
                         && !entry.member_erased
-                        && entry.count.checked_add(draft.count).is_some()
                 })
         });
         if let Some(entry) = repeated {
@@ -120,7 +119,7 @@ impl State {
 
 impl Stored {
     fn shown(&self, id: Uuid) -> Result<ActivityEntry, ActivityError> {
-        let count = u32::try_from(self.count).ok().and_then(NonZeroU32::new);
+        let count = u64::try_from(self.count).ok().and_then(NonZeroU64::new);
         Ok(ActivityEntry {
             id,
             occurred_at: self.occurred_at,

@@ -1,4 +1,4 @@
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -102,7 +102,7 @@ pub struct ActivityEntry {
     pub via: Via,
     pub target_kind: Option<Code>,
     pub target_id: Option<Uuid>,
-    pub count: NonZeroU32,
+    pub count: NonZeroU64,
 }
 
 /// What two entries have in common when the later one only raises the count of the earlier one.
@@ -123,7 +123,7 @@ pub(super) struct Draft {
     pub(super) subject: Subject,
     pub(super) id: Uuid,
     pub(super) occurred_at: Timestamp,
-    pub(super) count: i32,
+    pub(super) count: i64,
     pub(super) merges: Option<MergeRange>,
 }
 
@@ -157,8 +157,6 @@ impl Draft {
                 "an action with a target needs a target kind",
             ));
         }
-        let count = i32::try_from(activity.count.get())
-            .map_err(|_| ActivityError::InvalidInput("count out of range"))?;
         let (occurred_at, id) = stamp(at)?;
         let merges = action.merges_repeats() && activity.target.is_some();
         Ok(Self {
@@ -173,7 +171,7 @@ impl Draft {
             },
             id,
             occurred_at,
-            count,
+            count: i64::from(activity.count.get()),
             merges: merges.then(|| MergeRange::around(occurred_at)),
         })
     }
