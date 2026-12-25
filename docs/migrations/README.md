@@ -307,6 +307,23 @@ crates and packages your product uses.
       tool.
     - Call `forget_in` for the account in your `ProductErasure`.
     - A crate that sets `default-features = false` for `baukit-data-subject` adds `activity` to its features.
+35. Backend products: a 503 now writes one log line with its cause. Change log searches, alerts and tests that look for
+    `failed-job requeue failed`, `key rotation request failed`, `operator change not audited; nothing changed`,
+    `Suite store unavailable`, or `Suite request failed` of an unavailable answer. They need the text
+    `request answered as unavailable`.
+    - In your own handlers use `ApiError::unavailable(delay).with_cause(error)` instead of dropping the error or logging
+      it yourself. The line has the error chain, the SQLSTATE, the table and the constraint, and no row values.
+    - `ApiTokenStoreError::Internal` holds the adapter's error instead of a `String`, and the enum has no `PartialEq` and
+      no `Eq`. Compare with `matches!`, and pass an error, a `String` or a `&str` to `ApiTokenStoreError::internal`.
+36. Products that sell for credits through the hub: `CreditsError` has the new variants `CoolingDown { retry_after }`,
+    `AlreadySettled { charged }` and `AlreadyReleased`.
+    - Handle `CoolingDown` where you handle `Unavailable`. Nothing was sent to the hub.
+    - `Credits::reserve` with the key of a finished hold answers `AlreadySettled` when the user paid and
+      `AlreadyReleased` when not. The code `credits_reservation_finished` is gone. It is `credits_reservation_settled` or
+      `credits_reservation_released` now.
+37. Products with traces: `baukit models trace` and `baukit models verify` check a folder `models/<Name>/traces` that has
+    no trace spec of its own against the spec that baukit ships. They skipped such a folder before, so they can fail
+    now. When baukit ships no spec with that name either, add the `<Name>Trace.tla` or remove the folder.
 
 ## Upgrading 0.51.4 to 0.52.0
 
