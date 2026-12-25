@@ -642,6 +642,13 @@ let _tokens = ApiTokenService::new(Arc::new(store));
 # }
 ```
 
+### Record a token in its own transaction
+
+`issue` stores the token first and records it afterwards. To commit both together, insert the prepared token
+with `insert_api_token` as shown below, then call
+`tokens.record_created_in(&mut transaction, subject, &token)` and commit. `subject` is the authentication
+subject of the owner.
+
 ### Insert in a caller-owned transaction
 
 Use `ApiTokenService::prepare` to validate a request and generate a

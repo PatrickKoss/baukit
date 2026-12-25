@@ -5,7 +5,7 @@ use baukit_audit::{
 };
 use baukit_core::savepoint::{lend_transaction, take_back_transaction};
 use jiff::Timestamp;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::ClientGrantStoreError;
@@ -31,6 +31,16 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> GrantAudit<A, K> {
     pub(super) async fn account_of(&self, owner_id: Uuid) -> Result<String, ClientGrantStoreError> {
         self.account
             .subject_of(owner_id)
+            .await
+            .map_err(ClientGrantStoreError::new)
+    }
+
+    pub(super) async fn begin(
+        &self,
+        pool: &PgPool,
+    ) -> Result<Transaction<'static, Postgres>, ClientGrantStoreError> {
+        self.events
+            .begin(pool)
             .await
             .map_err(ClientGrantStoreError::new)
     }

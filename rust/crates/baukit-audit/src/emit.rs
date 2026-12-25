@@ -147,7 +147,7 @@ impl AuditEvents for NoAuditEvents {
 #[cfg(feature = "postgres")]
 mod transactional {
     use jiff::Timestamp;
-    use sqlx::PgConnection;
+    use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
     use super::{AuditAction, AuditEvents, NoAuditEvents};
     use crate::AuditError;
@@ -155,6 +155,17 @@ mod transactional {
     /// [`AuditEvents`] for services that already hold a PostgreSQL transaction: the entry
     /// commits or rolls back with the change it records.
     pub trait TransactionalAuditEvents: AuditEvents {
+        /// Begins the transaction of a change that [`Self::record_in`] records afterwards. A store that
+        /// opens its own transaction calls it before its first statement, so an implementation can take
+        /// a lock that must come before the rows of the change. The default only begins.
+        fn begin(
+            &self,
+            pool: &PgPool,
+        ) -> impl Future<Output = Result<Transaction<'static, Postgres>, AuditError>> + Send
+        {
+            async { Ok(pool.begin().await?) }
+        }
+
         fn record_in(
             &self,
             connection: &mut PgConnection,

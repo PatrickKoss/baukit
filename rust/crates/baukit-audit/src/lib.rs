@@ -35,8 +35,8 @@ pub use activity::MemoryActivityLog;
 #[cfg(feature = "activity")]
 pub use activity::{
     ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityEntry, ActivityError,
-    ActivityFilter, ActivityLog, FeedOwner, MAX_ACTIVITY_ACTIONS, MAX_ACTIVITY_PERIOD, NewActivity,
-    RecordedActor, activity_purges,
+    ActivityFilter, ActivityLog, AffectedAccount, FeedOwner, MAX_ACTIVITY_ACTIONS,
+    MAX_ACTIVITY_PERIOD, NewActivity, RecordedActor, SecurityActivity, activity_purges,
 };
 #[cfg(all(feature = "activity", feature = "postgres"))]
 pub use activity::{PostgresActivityLog, TransactionalActivityLog};

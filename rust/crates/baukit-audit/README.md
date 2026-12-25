@@ -322,6 +322,27 @@ page 200 entries, a filter 32 actions. There is no total. A page that takes long
 query walks the primary key `(feed, id)` between two ids made from the period, so it needs no sort and no
 other index. A filter that matches little still reads the entries of the owner in the period.
 
+### Security events
+
+A user wants to see sign-ins, tokens and connected apps next to the changes of notes. `FeedAuditEvents` of
+baukit-erasure, with the feature `activity`, takes the place of `PostgresAuditEvents`. It writes the audit entry
+and a copy in the feed in one transaction.
+
+| Action | Code in the feed | Object |
+|---|---|---|
+| `login` | `account.login` | |
+| `role_changed` | `role.granted`, `role.revoked` | |
+| `api_token_created`, `api_token_revoked` | `api_token.created`, `api_token.revoked` | the token |
+| `client_grant_changed` | `client_grant.created`, `.changed`, `.revoked`, `.reconnected` | the grant |
+| `data_exported` | `data.exported` | |
+| `consent_changed` | `consent.granted`, `consent.withdrawn` | |
+| `confidential_read` by someone else | `data.opened` | |
+
+`SecurityActivity::ALL` lists the values, so a product can test that each code has a label. The other events
+stay out of the feed. The name of a role and the purpose of a consent are not in it either.
+
+An action of someone else shows as support, without the person and without the credential.
+
 ### Erasure, retention and rights
 
 `forget_in` deletes the feed of an account with all its entries, in the transaction of the erasure. The entries

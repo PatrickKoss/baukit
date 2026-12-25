@@ -98,11 +98,7 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresClientGrantSt
         first: &NewClientGrant,
     ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
         let account = self.audit.account_of(first.owner_id).await?;
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(ClientGrantStoreError::new)?;
+        let mut transaction = self.audit.begin(&self.pool).await?;
         let inserted = insert_first(&mut transaction, first)
             .await
             .map_err(ClientGrantStoreError::new)?;
@@ -185,11 +181,7 @@ where
         now: Timestamp,
     ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
         let account = self.audit.account_of(owner_id).await?;
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(ClientGrantStoreError::new)?;
+        let mut transaction = self.audit.begin(&self.pool).await?;
         let row = sqlx::query(concat!(
             "UPDATE client_grants SET label = $3, permissions = $4, expires_at = $5
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
@@ -229,11 +221,7 @@ where
         revoked_at: Timestamp,
     ) -> Result<bool, ClientGrantStoreError> {
         let account = self.audit.account_of(owner_id).await?;
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(ClientGrantStoreError::new)?;
+        let mut transaction = self.audit.begin(&self.pool).await?;
         let revoked = sqlx::query(
             "UPDATE client_grants SET revoked_at = $3
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL AND revoked_at IS NULL",
@@ -267,11 +255,7 @@ where
         replacement: ReplacementGrant,
     ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
         let account = self.audit.account_of(owner_id).await?;
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(ClientGrantStoreError::new)?;
+        let mut transaction = self.audit.begin(&self.pool).await?;
         let row = sqlx::query(concat!(
             "WITH replaced AS (
                  UPDATE client_grants SET replaced_at = $5
