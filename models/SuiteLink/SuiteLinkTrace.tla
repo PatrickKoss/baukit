@@ -38,7 +38,7 @@ IsCompletePrepare ==
 IsExchangeAtA ==
     /\ IsEvent("ExchangeAtA")
     /\ \E delivered \in BOOLEAN :
-          /\ Logged(logline.state, "delivered", delivered)
+          /\ Chosen(logline.state, "delivered", delivered)
           /\ ExchangeAtA(logline.args.c, delivered)
     /\ Logged(logline.state, "link", LinkI)
     /\ Logged(logline.state, "ok", pc'[logline.args.c] # "done")

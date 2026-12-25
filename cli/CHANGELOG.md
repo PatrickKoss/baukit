@@ -4,6 +4,9 @@
 
 - `baukit doctor` knows `[quality.admission.quiet_steps]`, the load limit of a single gate step, and fails on an unknown step, a light step and a value that is not above 0 and below `max_load_per_core`.
 - `baukit check template-files` expects `docs/gate-shared-host.md` in a product with the strict profile.
+- `baukit models trace` and `baukit models verify` say why a line was rejected when a logged value or a missing key kept the model from taking the step: `rejected at line 2: hi is 7 in the trace, the model expects 1`. Before, the line ended after the number.
+- `baukit models trace` and `baukit models verify` report a schema error with a long message as `invalid at line N` with the message. Before, TLC broke the message into several lines and the verdict was `error`.
+- The `SyncPull` trace spec rejects a `Begin` whose `isolation` is neither `RC` nor `RR`. Before, it read any other value as `RC`.
 - `baukit new` with sign-in writes the access rules of the API into `access.rs` of the API crate and lists the permissions in `backend/permissions.json`. A route without a rule answers 403.
 - `baukit doctor` accepts an MCP router that the backend adds with `late.push(mcp)`.
 - `baukit doctor` looks for `permissions:` in the MCP tool definitions. Before, it looked for `required_scopes:`.
