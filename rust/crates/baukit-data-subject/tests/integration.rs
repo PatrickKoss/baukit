@@ -7,6 +7,8 @@ mod fixture;
 #[path = "consent/memory.rs"]
 mod memory;
 
+#[cfg(feature = "activity")]
+mod activity;
 #[cfg(feature = "consent")]
 mod adapter_vs_fake;
 #[cfg(feature = "consent")]

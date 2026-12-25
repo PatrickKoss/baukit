@@ -1,6 +1,7 @@
 //! Says when an entry may go. It reads no clock and no store.
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::Offset};
 
+#[cfg(any(test, feature = "test-support"))]
 use crate::{DataClass, RetentionPolicy};
 
 const BILLING_YEARS: i16 = 10;
