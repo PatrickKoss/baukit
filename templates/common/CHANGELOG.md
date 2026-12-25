@@ -27,6 +27,7 @@
 {% endif %}{% if context.pwa %}- The app tells its service worker which files the first page loaded, so a page that opened before the worker had control also opens offline. {% if context.web %}`web/src/main.tsx`{% else %}`mobile/app/_layout.tsx`{% endif %} calls `reportLoadedFiles()`. Your worker needs the matching listener, see step 17 of the upgrade guide.
 {% endif %}{% if context.auth_oidc %}- The German sign-in pages of Keycloak say "du", like the apps, and the language menu has a name in German and English. The browser suite fails on a formal German text and on a text key that Keycloak does not know. Copy `keycloak/themes/baukit-accessible/login/messages/` and the scripts named in step 18 of the upgrade guide.
 {% endif %}{% if context.mobile %}- The app opens each SQLite database on a connection of its own. Before, two open handles of one file shared their transaction. Copy {% if context.auth_enabled %}`mobile/src/partition-storage.ts` and {% endif %}`mobile/src/record-store.ts`.
+{% endif %}{% if context.mobile and context.auth_enabled %}- A link that arrives while the app deletes the profile no longer closes the page, so the person sees the result. If the deletion failed or was not confirmed, the last link opens when the person leaves the page. If the profile is gone, the app drops the link. Copy `mobile/src/link-during-deletion.ts` and its test, and take over the changes in `mobile/app/+native-intent.ts`, `mobile/app/delete-profile.tsx` and `rememberLaterLink` in `mobile/src/opened-link.ts`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
