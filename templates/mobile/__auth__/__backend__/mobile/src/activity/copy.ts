@@ -7,6 +7,9 @@
   },
   filters: {
     title: 'Filters',
+    show: 'Show filters',
+    showActive: 'Show filters, {{count}} active',
+    hide: 'Hide filters',
     period: 'Period',
     kind: 'Kind of action',
     doneBy: 'Done by',
@@ -91,6 +94,9 @@ export const germanActivity: typeof englishActivity = {
   },
   filters: {
     title: 'Filter',
+    show: 'Filter anzeigen',
+    showActive: 'Filter anzeigen, {{count}} aktiv',
+    hide: 'Filter ausblenden',
     period: 'Zeitraum',
     kind: 'Art der Aktion',
     doneBy: 'Ausgeführt von',

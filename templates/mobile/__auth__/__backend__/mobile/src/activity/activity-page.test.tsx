@@ -103,6 +103,9 @@ async function showPage() {
 async function openPage() {
   const page = await showPage();
   await screen.findByTestId('activity-mine');
+  await fireEvent.press(
+    screen.getByRole('button', { name: /^(?:Show filters|Filter anzeigen)$/u }),
+  );
   await screen.findByRole('radio', { name: TOKEN.name });
   return page;
 }
@@ -270,11 +273,13 @@ it('asks to choose when several names match', async () => {
     body: [AGENT, { ...AGENT, id: 'grant-9', label: 'HELPER TWO' }],
   });
   await openPage();
+  await press('Hide filters');
   await type('helper');
   expect(await screen.findByText(/^Several names match: HELPER, HELPER TWO\./u)).toBeOnTheScreen();
   expect(shown()).toEqual([]);
   await choose('HELPER TWO');
   expect(await screen.findByText('Done by: HELPER TWO')).toBeOnTheScreen();
+  expect(screen.getByRole('radio', { name: 'HELPER TWO' })).toBeChecked();
 });
 
 it('asks the server nothing when no kind and no name matches', async () => {
@@ -286,6 +291,16 @@ it('asks the server nothing when no kind and no name matches', async () => {
   expect(screen.getByText(/It does not search titles/u)).toBeOnTheScreen();
 });
 
+it('says how many filters are active while they are hidden', async () => {
+  await openPage();
+  await choose('Items');
+  await choose('Me directly');
+  await press('Hide filters');
+  expect(screen.queryByRole('radio')).toBeNull();
+  await press('Show filters, 2 active');
+  expect(screen.getByRole('radio', { name: 'Items' })).toBeChecked();
+});
+
 it('still shows the entries when the names of tokens do not load', async () => {
   api.set('GET /api-tokens', refusal(500, 'internal'));
   await showPage();
@@ -293,6 +308,7 @@ it('still shows the entries when the names of tokens do not load', async () => {
   expect(await screen.findByText(/^Could not load the names/u)).toBeOnTheScreen();
   api.set('GET /api-tokens', { status: 200, body: [TOKEN] });
   await press('Try again');
+  await press('Show filters');
   expect(await screen.findByRole('radio', { name: TOKEN.name })).toBeOnTheScreen();
 });
 
@@ -317,6 +333,7 @@ it('drops the entries, the filters and late answers of the account before', asyn
     await Promise.resolve();
   });
   expect(shown()).toEqual(['bobs']);
+  await press('Show filters');
   expect(screen.getByRole('radio', { name: 'All' })).toBeChecked();
 });
 

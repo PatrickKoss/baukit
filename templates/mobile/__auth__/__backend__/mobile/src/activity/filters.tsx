@@ -1,4 +1,4 @@
-import { useRef, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { Text, View, type TextInput } from 'react-native';
 import {
   ACTIVITY_PERIODS,
@@ -7,6 +7,7 @@ import {
   type ActivityPlan,
 } from '@baukit/api-runtime/activity';
 
+import { ActionButton } from '../action-button';
 import { LoadFailure } from '../permissions/credential-list';
 import { TextField } from '../permissions/form-fields';
 import { Notice } from '../permissions/notice';
@@ -106,6 +107,12 @@ function matchText(plan: ActivityPlan, t: ActivityTexts['t']): string | undefine
     : t('match.actions', { names: plan.match.actions.map(({ label }) => label).join(', ') });
 }
 
+function shownLabel({ period, kind, doneBy }: ActivityForm, t: ActivityTexts['t']): string {
+  const count = [period !== 'all', kind !== undefined, doneBy !== undefined].filter(Boolean).length;
+  return count === 0 ? t('filters.show') : t('filters.showActive', { count });
+}
+
+/** The search field, and the choices behind a button so that the entries stay near the top. */
 export function Filters({
   credentials,
   plan,
@@ -118,6 +125,8 @@ export function Filters({
   const { t } = texts;
   const styles = usePermissionStyles();
   const input = useRef<TextInput>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const mustChoose = plan.status === 'several_credentials';
   return (
     <View style={styles.section}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -134,9 +143,33 @@ export function Filters({
         value={form.text}
       />
       <Notice text={matchText(plan, t)} tone="muted" />
-      <PeriodField {...filter} />
-      <KindField {...filter} />
-      <DoneByField {...filter} credentials={credentials.latest ?? []} />
+      {mustChoose ? null : (
+        <View style={styles.actions}>
+          <ActionButton
+            label={isOpen ? t('filters.hide') : shownLabel(form, t)}
+            onPress={() => {
+              setIsOpen(!isOpen);
+            }}
+            secondary
+          />
+        </View>
+      )}
+      {isOpen ? (
+        <>
+          <PeriodField {...filter} />
+          <KindField {...filter} />
+        </>
+      ) : null}
+      {isOpen || mustChoose ? (
+        <DoneByField
+          {...filter}
+          credentials={credentials.latest ?? []}
+          onChange={(change) => {
+            setIsOpen(true);
+            onChange(change);
+          }}
+        />
+      ) : null}
       {credentials.state.status === 'failed' ? (
         <LoadFailure onRetry={credentials.retry} text={t('filters.credentialsFailed')} />
       ) : null}
