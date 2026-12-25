@@ -354,6 +354,11 @@ assistant for these permissions first. `AccessTable::new` refuses the mark on an
 `baukit_test::check_access_table` calls every route of the table without its right and names each
 handler that sits outside the layer. `AccessTable::rules` lists the rules for a check of your own.
 
+`document_access` writes the rules into the OpenAPI document: `x-access` on every operation, and the
+permissions of a granted one as the scopes of its bearer scheme. `permissions_schema` turns
+`AccessTable::permissions` and the permissions of your MCP tools into the content of a committed
+`permissions.json`, so a test shows a new permission or a changed default to the reviewer.
+
 The table knows nothing about rows, so every query still names the owner. A handler reads the caller
 with `Extension<Caller>` and asks `caller.may(NOTES_READ)` where the answer depends on the request.
 `Caller::with_user_permissions` limits a caller to the role of its user. Put the result into the

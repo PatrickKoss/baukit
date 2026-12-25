@@ -21,6 +21,19 @@ pub enum Action {
 }
 
 impl Action {
+    /// Returns the text of the action, as it stands in a [`Permission`].
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Delete => "delete",
+            Self::Send => "send",
+            Self::Spend => "spend",
+            Self::Fetch => "fetch",
+        }
+    }
+
     fn parse(value: &str) -> Option<Self> {
         match value {
             "read" => Some(Self::Read),
@@ -116,6 +129,7 @@ mod tests {
             ("web-page.v2_x:fetch", Action::Fetch),
         ] {
             assert_eq!(Permission::new(permission).action(), Some(action));
+            assert!(permission.ends_with(&format!(":{}", action.as_str())));
             assert!(baukit_audit::Code::new(permission).is_ok());
         }
         for invalid in [
