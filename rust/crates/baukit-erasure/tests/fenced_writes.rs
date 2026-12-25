@@ -1,8 +1,8 @@
 use crate::postgres_database;
 
 use baukit_erasure::{
-    ErasureError, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
-    ProductErasure, WriteFence, begin_fenced_write,
+    ErasedSubject, ErasureError, ErasureService, IdentityRetention, NoAccountDeleter,
+    PostgresErasureStore, ProductErasure, WriteFence, begin_fenced_write,
     internals::REJECTED_SESSION_SQL,
     kernel::{FenceRow, fence_rejects},
     reject_fenced_subject, with_write_fence,
@@ -183,6 +183,38 @@ async fn erase_waits_for_a_guarded_write_and_then_deletes_its_rows() -> Result<(
     write.commit().await?;
     erase.await??;
     assert_eq!(notes(&pool, "alice").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_write_about_several_people_learns_who_was_erased() -> Result<(), Box<dyn Error>> {
+    let (_container, pool, store) = postgres_database::database().await?;
+    sqlx::raw_sql(NOTES_TABLE).execute(&pool).await?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
+    let now = Timestamp::now();
+    let before = now.checked_sub(SignedDuration::from_mins(5))?;
+    let after = now.checked_add(SignedDuration::from_mins(5))?;
+    for (subject, key) in [
+        ("alice", "several-people-01"),
+        ("carol", "several-people-02"),
+    ] {
+        service
+            .erase(subject, Some(before), key, &NotesProduct)
+            .await?;
+    }
+    for (known_at, outdated) in [(before, true), (after, false)] {
+        let mut transaction = pool.begin().await?;
+        let erased = store
+            .lock_and_find_erased(&mut transaction, &["carol", "bob", "alice"], known_at)
+            .await?;
+        transaction.rollback().await?;
+        assert_eq!(
+            erased,
+            ["carol", "alice"].map(|subject| ErasedSubject { subject, outdated })
+        );
+    }
     Ok(())
 }
 
