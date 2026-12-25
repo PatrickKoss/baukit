@@ -168,7 +168,9 @@ async fn a_bad_query_is_refused_before_the_store() -> TestResult {
         (with("limit=0"), "limit"),
         (with("limit=201"), "limit"),
         (with("viaId=laptop"), "query"),
-        (with("via=laptop"), "query"),
+        (with("via=laptop"), "via"),
+        (with("via="), "via"),
+        (with(&format!("via=session&viaId={TOKEN}")), "via"),
         (window("yesterday", "2026-12-01T00:00:00Z"), "query"),
         ("/me/activity".to_owned(), "query"),
     ] {
@@ -319,12 +321,20 @@ fn openapi_documents_the_route() -> TestResult {
             ("from", "query", true),
             ("to", "query", true),
             ("action", "query", false),
+            ("via", "query", false),
             ("viaId", "query", false),
             ("targetId", "query", false),
             ("limit", "query", false),
             ("cursor", "query", false),
         ]
     );
+    let via = operation["parameters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|parameter| parameter["name"] == "via")
+        .ok_or("via")?;
+    assert!(via["schema"].to_string().contains(r#""enum":["session"]"#));
     assert_eq!(operation["operationId"], "list_activity");
     let schemas = &document["components"]["schemas"];
     assert_eq!(
