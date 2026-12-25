@@ -20,14 +20,10 @@ pub(crate) enum TokenProfile {
     },
 }
 
-/// Which verified access tokens are the user's own session. Every other token is an agent's.
 #[derive(Clone, Debug)]
 pub(crate) enum SessionRule {
-    /// The provider issues no session tokens to this verifier.
     Never,
-    /// The token was issued to one of these clients.
     FirstPartyClients(BTreeSet<String>),
-    /// The token names a provider session in `sid`, which OAuth and machine tokens do not have.
     SessionId,
 }
 

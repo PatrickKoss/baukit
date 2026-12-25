@@ -73,7 +73,8 @@ impl JwtClaims {
     }
 }
 
-/// `act` names somebody who acts for the user (RFC 8693 section 4.1), so the user is not there.
+/// `act` names somebody who acts for the user, so the user is not there. Source:
+/// <https://www.rfc-editor.org/rfc/rfc8693#section-4.1>.
 fn is_session(claims: &BTreeMap<String, Value>, rule: &SessionRule) -> bool {
     if claims.contains_key("act") {
         return false;
