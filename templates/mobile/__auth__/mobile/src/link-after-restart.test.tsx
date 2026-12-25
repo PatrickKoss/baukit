@@ -106,7 +106,8 @@ const app = {
   '(tabs)/profile': showing('Profile screen'),
   '(tabs)/settings': showing('Settings screen'),
   '(tabs)/workspace/privacy': showing('Privacy screen'),
-  'delete-profile': showing('Delete profile screen'),
+{% if context.backend %}  'settings/permissions': () => null,
+{% endif %}  'delete-profile': showing('Delete profile screen'),
 };
 
 async function pass(milliseconds: number): Promise<void> {
