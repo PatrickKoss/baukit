@@ -178,6 +178,17 @@ crates and packages your product uses.
       profile.
     - Tests and styles that select `[aria-current]` in the web navigation: the button of the closed section with the
       open page and the button of the profile menu now match too. Select `[aria-current="page"]` for the page itself.
+21. Use the shared parts for sign-in tests and for files that an app shares or picks.
+    - Web apps with browser tests against Keycloak: in `web/e2e/stack/`, delete `stored-tokens.ts` and
+      `stored-tokens.test.ts`. Take `session.ts`, `session.spec.ts`, `sign-in.spec.ts`, `signed-in.ts`,
+      `signed-in.spec.ts` and `sync.spec.ts` from a fresh render.
+    - Your own browser tests: replace `expectNoToken(await persistedBrowserState(page), tokens)` with
+      `await expectNoStoredToken(page, tokens)`, and `recordIssuedTokens(context)` with
+      `recordIssuedTokens(context, apiUrl)`. Both come from `@baukit/auth-node/session-testing`.
+    - Mobile apps that share or pick files: replace your own helper with `createExpoSharedFiles` from
+      `@baukit/data-contracts/shared-files-expo`, and connect the calls that its
+      [README](../../typescript/packages/data-contracts/README.md) names. Name the exports that earlier versions left in
+      the cache folder with `isOldExport`. Call `removeAll()` where the app signs out, not whenever it has no account.
 
 ## Upgrading 0.51.4 to 0.52.0
 
