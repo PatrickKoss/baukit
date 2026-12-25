@@ -186,10 +186,53 @@ async fn a_scope_that_only_the_token_lacks_still_asks_for_a_new_sign_in()
     let world = World::new().await?;
     let app = world.own_app().await?;
     let narrow = world.token("identity:read", Some("assistant"))?;
-    send(&app, Some(&narrow), list()).await?;
+    let (_, _, body) = send(&app, Some(&narrow), call()).await?;
+    assert_eq!(
+        body["result"]["structuredContent"]["missing"],
+        json!(["account:read"])
+    );
     world.allow(&[IDENTITY_READ, ACCOUNT_READ]).await?;
     let (status, headers, body) = send(&app, Some(&narrow), call()).await?;
     assert_insufficient_scope(status, &headers, &body, "account:read")
+}
+
+#[tokio::test]
+async fn a_scope_that_the_inner_policy_takes_away_is_gone_for_the_caller_too()
+-> Result<(), Box<dyn Error>> {
+    let world = World::new().await?;
+    let account = Ok(Some(world.owner_id));
+    let token = world.token(EVERY_SCOPE, Some("assistant"))?;
+    send(&world.own_app().await?, Some(&token), list()).await?;
+    world.allow(&[IDENTITY_READ, ACCOUNT_READ]).await?;
+
+    let inner = || ProductPolicy {
+        denial: None,
+        scopes: vec!["identity:read".into()],
+        calls: Default::default(),
+    };
+    let app = world.app(world.policy(inner(), account.clone())).await?;
+    let (status, headers, body) = send(&app, Some(&token), call()).await?;
+    assert_insufficient_scope(status, &headers, &body, "account:read")?;
+
+    let verified = baukit_mcp::VerifiedPrincipal::new("alice")
+        .with_client(world.issuer.issuer(), "assistant")
+        .with_scopes(["identity:read", "account:read"]);
+    let narrowed = world
+        .policy(inner(), account.clone())
+        .authenticate(&verified, "token")
+        .await?;
+    let narrowed_later = world
+        .policy(JwtOnlyPolicy, account)
+        .authenticate(&verified, "token")
+        .await?
+        .with_scopes(["identity:read".to_owned()]);
+    for principal in [narrowed, narrowed_later] {
+        let caller = principal.caller().ok_or("caller")?;
+        assert!(caller.may(IDENTITY_READ));
+        assert!(!caller.may(ACCOUNT_READ));
+        assert_eq!(caller.grant_required(&[ACCOUNT_READ]), None);
+    }
+    Ok(())
 }
 
 #[tokio::test]

@@ -48,13 +48,18 @@ impl Principal {
             .into_iter()
             .filter(|scope| self.scopes.contains(scope))
             .collect();
+        self.caller = self
+            .caller
+            .map(|caller| caller.with_token_permissions(self.scopes.iter().cloned()));
         self
     }
 
     /// Keeps `caller` and restricts the effective scopes to what it may use.
+    /// The caller loses what a policy took away from the token, so a handler can rely on it for writes.
     /// [`ClientGrantPolicy`](crate::ClientGrantPolicy) calls it.
     #[must_use]
     pub fn with_caller(mut self, caller: Caller) -> Self {
+        let caller = caller.with_token_permissions(self.scopes.iter().cloned());
         self.scopes.retain(|scope| caller.may_use(scope));
         self.caller = Some(caller);
         self

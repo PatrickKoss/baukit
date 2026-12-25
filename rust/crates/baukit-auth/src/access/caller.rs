@@ -21,6 +21,18 @@ impl Rights {
             Self::Only(permissions) => permissions.contains(permission),
         }
     }
+
+    fn limit_to<I, T>(&mut self, permissions: I)
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        let limit: BTreeSet<String> = permissions.into_iter().map(Into::into).collect();
+        match self {
+            Self::All => *self = Self::Only(limit),
+            Self::Only(held) => held.retain(|permission| limit.contains(permission)),
+        }
+    }
 }
 
 fn permitted(user: &Rights, grant: &Rights, token: &Rights, permission: &str) -> bool {
@@ -94,7 +106,7 @@ impl Caller {
 
     /// Limits the caller to what the product lets this user do, for example by role.
     ///
-    /// It never adds a right. Without this call only the grant and the token limit an agent, and the
+    /// It never adds a right, also when an earlier call set a limit. Without this call only the grant and the token limit an agent, and the
     /// product checks the user itself.
     #[must_use]
     pub fn with_user_permissions<I, T>(mut self, permissions: I) -> Self
@@ -102,7 +114,21 @@ impl Caller {
         I: IntoIterator<Item = T>,
         T: Into<String>,
     {
-        self.user = Rights::Only(permissions.into_iter().map(Into::into).collect());
+        self.user.limit_to(permissions);
+        self
+    }
+
+    /// Limits the caller to what a policy leaves of its token, for example after introspection.
+    ///
+    /// It never adds a right. A permission that only this limit takes away counts as one that the
+    /// token lacks, so [`grant_required`](Self::grant_required) does not name it.
+    #[must_use]
+    pub fn with_token_permissions<I, T>(mut self, permissions: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        self.token.limit_to(permissions);
         self
     }
 
@@ -238,9 +264,10 @@ mod tests {
 
     proptest! {
         /// P-53: a caller may do exactly what the user, the grant and the token all allow, so never
-        /// more than any of the three. An OAuth client with a stored grant is no session, and a
+        /// more than any of the three. A limit on the user or the token only takes rights away. An OAuth client with a stored grant is no session, and a
         /// principal that no verifier marked as one gets the rights of an agent.
         /// Guards: baukit_auth::access::caller::permitted
+        /// Guards: baukit_auth::access::caller::Rights::limit_to
         /// Guards: baukit_auth::access::caller::Caller::from_principal
         /// Guards: baukit_auth::access::caller::Caller::from_client_grant
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `user.hold(permission) && grant` -> `user.hold(permission) || grant`
@@ -248,12 +275,14 @@ mod tests {
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `if principal.is_session()` -> `if !principal.is_session()`
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `Rights::Only(grant.permissions.clone())` -> `Rights::All`
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `Rights::Only(principal.scopes().clone())` -> `Rights::All`
+        /// Mutant: crates/baukit-auth/src/access/caller.rs: `held.retain(|permission| limit.contains(permission))` -> `*held = limit`
         #[test]
         fn a_caller_has_the_intersection_and_an_unknown_one_is_an_agent(
             user in rights(),
             grant in rights(),
             token in rights(),
             scopes in permissions(),
+            limit in permissions(),
         ) {
             let caller = Caller {
                 via: None,
@@ -268,6 +297,14 @@ mod tests {
             let expected: BTreeSet<_> = both.intersection(&token).cloned().collect();
             prop_assert_eq!(&result, &expected);
             prop_assert!([&user, &grant, &token].iter().all(|wider| result.is_subset(wider)));
+            let limited: BTreeSet<_> = result.intersection(&limit).cloned().collect();
+            for twice in [
+                caller.clone().with_user_permissions(limit.clone()),
+                caller.with_token_permissions(limit),
+            ] {
+                prop_assert_eq!(&allowed(&twice.clone().with_user_permissions(universe())), &limited);
+                prop_assert_eq!(&allowed(&twice.with_token_permissions(universe())), &limited);
+            }
 
             let client = Caller::from_client_grant(
                 &Principal::new("alice").with_scopes(token),
@@ -321,6 +358,13 @@ mod tests {
         assert!(!client.may(write));
         assert_eq!(
             missing(&client, &[read, write, delete]),
+            Some(vec!["notes:delete".to_owned()])
+        );
+        let introspected = client.clone().with_token_permissions(["notes:delete"]);
+        assert!(!introspected.may(read));
+        assert_eq!(missing(&introspected, &[read]), None);
+        assert_eq!(
+            missing(&introspected, &[read, delete]),
             Some(vec!["notes:delete".to_owned()])
         );
         let reader = client.with_user_permissions(["notes:read"]);
