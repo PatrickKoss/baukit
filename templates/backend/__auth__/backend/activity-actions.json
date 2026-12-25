@@ -1,0 +1,21 @@
+{
+  "actions": [
+    "account.login",
+    "api_token.created",
+    "api_token.revoked",
+    "client_grant.changed",
+    "client_grant.created",
+    "client_grant.reconnected",
+    "client_grant.revoked",
+    "consent.granted",
+    "consent.withdrawn",
+    "data.exported",
+    "data.opened",
+    "item.created",
+    "item.deleted",
+    "item.updated",
+    "role.granted",
+    "role.revoked"
+  ],
+  "version": 1
+}
