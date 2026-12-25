@@ -3,6 +3,7 @@ import {
   type MaybePromise,
   type OpenScopedPersistenceContext,
   type RecordStore,
+  type RefusedRowStore,
   type ReentrantStorageTransaction,
   type SchemaMetadataStore,
   type ScopedPartitionStorage,
@@ -11,6 +12,7 @@ import {
   normalizeStorageError,
 } from '@baukit/data-contracts';
 
+import { ScopedStatements } from './connection.js';
 import { deleteExpoSqliteDatabase, type ExpoSqliteFiles } from './database-files.js';
 import {
   type ExpoSqliteDatabase,
@@ -18,16 +20,17 @@ import {
   type SQLiteFileConnection,
   fileScope,
 } from './queued-database.js';
+import { RefusedRowStatements } from './refused-rows.js';
 import {
   CREATE_ADAPTER_TABLES,
   KeyValueStatements,
   RecordStatements,
-  type SQLiteTransactionConnection,
   SchemaMetadataStatements,
   type StatementScope,
   write,
 } from './statements.js';
 import { TransactionConnection } from './transaction-connection.js';
+import { TransactionLevel } from './transaction-level.js';
 import { TransactionScope } from './transaction-scope.js';
 
 export type { ExpoSqliteDatabase } from './queued-database.js';
@@ -38,6 +41,7 @@ export {
   type SqliteStatements,
   type SqliteTransaction,
 } from './connection.js';
+export { sqliteRowRefusal, sqliteRowTransaction } from './refused-rows.js';
 
 const alwaysAvailable = (): void => undefined;
 
@@ -65,23 +69,33 @@ export class SqliteSchemaMetadataStore extends SchemaMetadataStatements {
   }
 }
 
+/** Namespaced store of refused rows, ordered with every adapter store on the same database file. */
+export class SqliteRefusedRowStore extends RefusedRowStatements {
+  public constructor(database: SQLiteFileConnection, namespace: string) {
+    super(new ScopedStatements(fileScope(database, alwaysAvailable)), namespace);
+  }
+}
+
 class ExpoSqliteTransaction<T extends StoredRecord> implements ReentrantStorageTransaction<T> {
   public readonly keyValues: KeyValueStatements;
   public readonly records: RecordStatements<T>;
   public readonly schemaMetadata: SchemaMetadataStatements;
-  private readonly scope: TransactionScope;
+  public readonly refusedRows: RefusedRowStatements;
 
-  public constructor(connection: SQLiteTransactionConnection, namespace: string) {
-    this.scope = new TransactionScope(new TransactionConnection(connection));
-    this.keyValues = new KeyValueStatements(this.scope, namespace);
-    this.records = new RecordStatements<T>(this.scope, namespace);
-    this.schemaMetadata = new SchemaMetadataStatements(this.scope, namespace);
+  public constructor(
+    private readonly level: TransactionLevel,
+    private readonly namespace: string,
+  ) {
+    this.keyValues = new KeyValueStatements(level, namespace);
+    this.records = new RecordStatements<T>(level, namespace);
+    this.schemaMetadata = new SchemaMetadataStatements(level, namespace);
+    this.refusedRows = new RefusedRowStatements(new ScopedStatements(level), namespace);
   }
 
   public async withTransaction<TResult>(
     operation: (context: ReentrantStorageTransaction<T>) => Promise<TResult> | TResult,
   ): Promise<TResult> {
-    this.scope.assertAvailable();
+    this.level.assertAvailable();
     try {
       return await operation(this);
     } catch (cause) {
@@ -89,10 +103,10 @@ class ExpoSqliteTransaction<T extends StoredRecord> implements ReentrantStorageT
     }
   }
 
-  public complete<TResult>(
-    operation: (context: ReentrantStorageTransaction<T>) => MaybePromise<TResult>,
+  public attempt<TResult>(
+    work: (context: ReentrantStorageTransaction<T>) => MaybePromise<TResult>,
   ): Promise<TResult> {
-    return this.scope.complete(() => operation(this));
+    return this.level.nest((nested) => work(new ExpoSqliteTransaction<T>(nested, this.namespace)));
   }
 }
 
@@ -110,6 +124,7 @@ export class ExpoSqliteStore<T extends StoredRecord> implements TransactionalSto
   public readonly keyValues: KeyValueStore;
   public readonly records: RecordStore<T>;
   public readonly schemaMetadata: SchemaMetadataStore;
+  public readonly refusedRows: RefusedRowStore;
   private readonly root: StatementScope;
   private readonly queued: QueuedDatabase;
 
@@ -128,6 +143,7 @@ export class ExpoSqliteStore<T extends StoredRecord> implements TransactionalSto
     this.keyValues = new KeyValueStatements(this.root, namespace);
     this.records = new RecordStatements<T>(this.root, namespace);
     this.schemaMetadata = new SchemaMetadataStatements(this.root, namespace);
+    this.refusedRows = new RefusedRowStatements(new ScopedStatements(this.root), namespace);
   }
 
   public async initialize(): Promise<void> {
@@ -157,8 +173,13 @@ export class ExpoSqliteStore<T extends StoredRecord> implements TransactionalSto
     let outcome: PromiseSettledResult<TResult> | undefined;
     try {
       await this.queued.database.withExclusiveTransactionAsync(async (connection) => {
-        const transaction = new ExpoSqliteTransaction<T>(connection, this.namespace);
-        [outcome] = await Promise.allSettled([transaction.complete(operation)]);
+        const root = new TransactionLevel(
+          new TransactionScope(new TransactionConnection(connection)),
+        );
+        const work = root.complete((level) =>
+          operation(new ExpoSqliteTransaction<T>(level, this.namespace)),
+        );
+        [outcome] = await Promise.allSettled([work]);
         if (outcome.status === 'rejected') {
           throw outcome.reason;
         }

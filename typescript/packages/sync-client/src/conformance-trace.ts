@@ -48,6 +48,7 @@ interface TracedPush<T> {
 interface DeviceReader<TClient> {
   rows(client: TClient): Promise<readonly SyncConformanceRow[]>;
   pendingIds(client: TClient): Promise<readonly string[]>;
+  refused(client: TClient): Promise<readonly SyncConformanceEntityRef[]>;
 }
 
 const rowName = (ref: SyncConformanceEntityRef): string => `${ref.entityType}.${ref.entityId}`;
@@ -164,9 +165,15 @@ class ScenarioTrace<TClient> {
   ): Promise<void> {
     const shown = tracedRows(await this.device.rows(client));
     const pending = this.byRow(await this.device.pendingIds(client));
+    const refused = new Set((await this.device.refused(client)).map(rowName));
     for (const [row, args] of lines) {
       const { time, value } = shown.get(row) ?? NO_ROW;
-      const state = { local: value, local_time: time, pending: pending.get(row) ?? [] };
+      const state = {
+        kept: refused.has(row) ? 1 : 0,
+        local: value,
+        local_time: time,
+        pending: pending.get(row) ?? [],
+      };
       this.line({ client: this.nameOf(client), row }, event, args, state);
     }
   }
@@ -333,12 +340,13 @@ export function traceSyncConformance<
   TRemoteChange,
   TCursor
 > {
-  const { outbox, local, wire, server, fullResync } = adapter;
+  const { outbox, local, wire, server, refusedRows, fullResync } = adapter;
   const ids = (pending: readonly TPending[]): string[] =>
     pending.map((item) => outbox.pendingId(item));
   const traces = new ScenarioTraces<TClient, TServer>(openSink, {
     rows: async (client) => local.snapshot(client),
     pendingIds: async (client) => ids(await outbox.listPending(client)),
+    refused: async (client) => refusedRows.list(client),
   });
   return {
     createScenario: async () => {
@@ -376,6 +384,7 @@ export function traceSyncConformance<
       compareCursors: (left, right) => wire.compareCursors(left, right),
     },
     server: traceServer(server, traces),
+    refusedRows,
     ...(fullResync === undefined ? {} : { fullResync: traceResync(fullResync, traces) }),
   };
 }

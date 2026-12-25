@@ -23,6 +23,23 @@ import {
   type Transaction as DexieDatabaseTransaction,
 } from 'dexie';
 
+import { attemptIn, enableAttempts } from './attempts.js';
+import { insideTransaction, outsideZone, type RunOperation, write } from './operations.js';
+import {
+  DEXIE_REFUSED_ROWS_SCHEMA,
+  DexieRefusedRowStore,
+  type RefusedRowRecord,
+} from './refused-rows.js';
+
+export { enableAttempts } from './attempts.js';
+export {
+  DEXIE_REFUSED_ROWS_SCHEMA,
+  DexieRefusedRowStore,
+  dexieRowRefusal,
+  dexieRowTransaction,
+  type RefusedRowRecord,
+} from './refused-rows.js';
+
 interface KeyValueRow {
   readonly key: string;
   readonly payload: string;
@@ -47,6 +64,7 @@ class BaukitDexieDatabase extends Dexie {
   public readonly keyValues: Table<KeyValueRow, string>;
   public readonly records: Table<RecordRow, string>;
   public readonly schemaMetadata: Table<SchemaRow, string>;
+  public readonly refusedRows: Table<RefusedRowRecord, [string, string]>;
 
   public constructor(name: string, options?: DexieOptions) {
     super(name, options);
@@ -55,53 +73,18 @@ class BaukitDexieDatabase extends Dexie {
       records: 'id',
       schemaMetadata: 'key',
     });
+    this.version(2).stores({ refusedRows: DEXIE_REFUSED_ROWS_SCHEMA });
     this.keyValues = this.table('keyValues');
     this.records = this.table('records');
     this.schemaMetadata = this.table('schemaMetadata');
+    this.refusedRows = this.table('refusedRows');
+    enableAttempts(this);
   }
 }
 
 function assertOpen(lifecycle: Lifecycle): void {
   if (lifecycle.status !== 'open') {
     throw new StorageError('storage_closed', 'The storage adapter is closed.');
-  }
-}
-
-/** Runs one table operation of a store. */
-type RunOperation = <TResult>(operation: () => PromiseLike<TResult>) => PromiseLike<TResult>;
-
-/**
- * Starts the operation outside Dexie's promise zone. Code that awaited a call of a transaction can
- * still be in that transaction's zone, where an unbound table would join it. A table bound to a
- * transaction stays in it.
- */
-function outsideZone<TResult>(operation: () => PromiseLike<TResult>): PromiseLike<TResult> {
-  return Dexie.ignoreTransaction(operation);
-}
-
-async function insideTransaction<TResult>(operation: () => PromiseLike<TResult>): Promise<TResult> {
-  try {
-    return await outsideZone(operation);
-  } catch (cause) {
-    if (cause instanceof Dexie.TransactionInactiveError) {
-      throw new StorageError(
-        'storage_closed',
-        'IndexedDB refused the call because the transaction was not active. Call the context only from its own callback, and await nothing but calls of the context there.',
-        { cause },
-      );
-    }
-    throw cause;
-  }
-}
-
-async function write<TResult>(
-  run: RunOperation,
-  operation: () => PromiseLike<TResult>,
-): Promise<TResult> {
-  try {
-    return await run(operation);
-  } catch (cause) {
-    throw normalizeStorageError(cause);
   }
 }
 
@@ -234,9 +217,10 @@ class DexieTransaction<T extends StoredRecord> implements ReentrantStorageTransa
   public readonly keyValues: DexieKeyValueStore;
   public readonly records: DexieRecordStore<T>;
   public readonly schemaMetadata: DexieSchemaMetadataStore;
+  public readonly refusedRows: DexieRefusedRowStore;
   private active = true;
 
-  public constructor(transaction: DexieDatabaseTransaction) {
+  public constructor(private readonly transaction: DexieDatabaseTransaction) {
     const assertActive = (): void => {
       if (!this.active) {
         throw new StorageError('storage_closed', 'The transaction context is no longer active.');
@@ -257,6 +241,11 @@ class DexieTransaction<T extends StoredRecord> implements ReentrantStorageTransa
       assertActive,
       insideTransaction,
     );
+    this.refusedRows = new DexieRefusedRowStore(
+      transaction.table<RefusedRowRecord, [string, string]>('refusedRows'),
+      assertActive,
+      insideTransaction,
+    );
   }
 
   public async withTransaction<TResult>(
@@ -270,6 +259,12 @@ class DexieTransaction<T extends StoredRecord> implements ReentrantStorageTransa
     } catch (cause) {
       throw normalizeStorageError(cause);
     }
+  }
+
+  public attempt<TResult>(
+    work: (context: ReentrantStorageTransaction<T>) => Promise<TResult> | TResult,
+  ): Promise<TResult> {
+    return attemptIn(this.transaction, () => this.withTransaction(work));
   }
 
   public finish(): void {
@@ -294,6 +289,7 @@ export class DexieStore<T extends StoredRecord> implements TransactionalStorageS
   public readonly keyValues: DexieKeyValueStore;
   public readonly records: DexieRecordStore<T>;
   public readonly schemaMetadata: DexieSchemaMetadataStore;
+  public readonly refusedRows: DexieRefusedRowStore;
   private readonly lifecycle: Lifecycle = { status: 'open' };
   private transactionTail: Promise<void> = Promise.resolve();
 
@@ -304,6 +300,7 @@ export class DexieStore<T extends StoredRecord> implements TransactionalStorageS
     this.keyValues = new DexieKeyValueStore(database.keyValues, assertAvailable);
     this.records = new DexieRecordStore<T>(database.records, assertAvailable);
     this.schemaMetadata = new DexieSchemaMetadataStore(database.schemaMetadata, assertAvailable);
+    this.refusedRows = new DexieRefusedRowStore(database.refusedRows, assertAvailable);
   }
 
   public static async open<TRecord extends StoredRecord>(
@@ -336,18 +333,14 @@ export class DexieStore<T extends StoredRecord> implements TransactionalStorageS
 
     try {
       assertOpen(this.lifecycle);
-      return await this.database.transaction(
-        'rw!',
-        [this.database.keyValues, this.database.records, this.database.schemaMetadata],
-        async (transaction) => {
-          const context = new DexieTransaction<T>(transaction);
-          try {
-            return await operation(context);
-          } finally {
-            context.finish();
-          }
-        },
-      );
+      return await this.database.transaction('rw!', this.database.tables, async (transaction) => {
+        const context = new DexieTransaction<T>(transaction);
+        try {
+          return await operation(context);
+        } finally {
+          context.finish();
+        }
+      });
     } catch (cause) {
       throw normalizeStorageError(cause);
     } finally {

@@ -15,6 +15,33 @@ const SAME_REVISION = 'a refused edit takes the server row at the revision the c
 const OLDER_REJECTION = 'an older rejected submission cannot replace a newer pending value';
 const LOST_ANSWER = 'a newer server row arrives when the answer to a push was lost';
 
+const REFUSED = 'a refused row is kept and the rows after it arrive';
+const UNKNOWN_TYPE = 'a row of an unknown type is kept until the app knows it';
+const CHILD_FIRST = 'a child that arrives before its parent is applied';
+const PARENT_LATER = 'a parent arrives on a later page than its children';
+const NEWER_REVISION = 'a newer revision replaces a refused row';
+const NEWER_EDIT = 'a refused row does not replace a newer local edit';
+const REFUSED_ANSWER = 'the server row of a refused edit is kept when refused';
+const STORAGE_FAILURE = 'a storage failure is not a refused row';
+const SWAP = 'two rows swap a unique value on one page';
+const SWAP_OVER_PAGES = 'two rows swap a unique value over two pages';
+const RESYNC_CLEARS = 'a full resync clears the refused rows';
+
+const REFUSED_ROW_CASES = [
+  REFUSED,
+  UNKNOWN_TYPE,
+  CHILD_FIRST,
+  PARENT_LATER,
+  NEWER_REVISION,
+  NEWER_EDIT,
+  REFUSED_ANSWER,
+  STORAGE_FAILURE,
+  SWAP,
+  SWAP_OVER_PAGES,
+  RESYNC_CLEARS,
+];
+const INTERRUPTED = 'an interrupted local transaction preserves data, cursor, and pending work';
+
 const adapter = adapterWith();
 
 async function failingCases(tested: FakeAdapter): Promise<string[]> {
@@ -82,6 +109,29 @@ describe('sync conformance harness', () => {
       ['recorded refusal blocks the reset'],
       ['an unresolved refused edit does not block a full resync'],
     ],
+    ['stops the pull at a row the app refuses', ['refused row stops the page'], REFUSED_ROW_CASES],
+    [
+      'moves the cursor past a refused row without keeping it',
+      ['cursor moves past a refused row'],
+      REFUSED_ROW_CASES.filter((name) => name !== NEWER_EDIT),
+    ],
+    [
+      'never tries a refused row again',
+      ['refused rows are never tried again'],
+      [REFUSED, UNKNOWN_TYPE, CHILD_FIRST, PARENT_LATER, REFUSED_ANSWER, SWAP, SWAP_OVER_PAGES],
+    ],
+    [
+      'replaces a newer edit with a refused row',
+      ['refused row replaces a newer row'],
+      [NEWER_EDIT],
+    ],
+    ['cannot swap unique values', ['unique values are not released'], [SWAP, SWAP_OVER_PAGES]],
+    [
+      'takes a storage failure for a refused row',
+      ['storage failure counts as a refusal'],
+      [INTERRUPTED, STORAGE_FAILURE],
+    ],
+    ['keeps refused rows over a full resync', ['reset leaves the refused rows'], [RESYNC_CLEARS]],
   ])('rejects an adapter that %s', async (_, defects, caseNames) => {
     expect(await failingCases(adapterWith(new Set(defects)))).toEqual(caseNames);
   });
@@ -127,7 +177,7 @@ describe('sync conformance harness', () => {
     delete existingAdapter.fullResync;
     const existingCases = createSyncConformanceTests(existingAdapter);
 
-    expect(existingCases).toHaveLength(21);
+    expect(existingCases).toHaveLength(31);
     for (const testCase of existingCases) await testCase.run();
   });
 });

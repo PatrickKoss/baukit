@@ -141,6 +141,9 @@ registry retains entries for other IDs. The product calls
 `deleteSignedOutPartition(subject)` when a person asks for it. Removing a registry
 entry alone does not delete its database.
 
+Refused rows from a pull are personal data. They live in the partition's own database, so erasure and purge
+delete them with it. They don't count as unsent changes and keep no partition alive.
+
 Data of a signed-out account with unsent changes is never deleted without asking
 the person. `deleteSignedOutPartition` refuses until the caller passes
 `discardUnsentChanges: true`, and the purge always keeps such a partition. Both

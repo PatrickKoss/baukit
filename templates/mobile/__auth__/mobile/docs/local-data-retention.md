@@ -32,6 +32,8 @@ A refusal can also arrive after its account signed out or the next one signed in
 
 A device that never receives `profile_erased` keeps the old database on disk. It cannot reopen it under the new profile ID. To remove it, add a `countUnsentChanges` hook to the lifecycle in `src/local-data.ts` and call `purgeSignedOutPartitions({ unusedForMs })` with an age you choose. The generated lifecycle has no such hook, because only the product knows its outbox and drafts. Until you add it, the purge keeps every partition. `listSignedOutPartitions` and `deleteSignedOutPartition` let a person delete one account's data, and refuse to drop unsent changes without `discardUnsentChanges: true`. `LocalDataRetention` names logout policies; it does not implement cleanup.
 
+A sync keeps pulled rows that this app version cannot store in the same database, see `applyPulledRows` in `@baukit/data-contracts`. They are personal data and go with the database. Do not count them in `countUnsentChanges`.
+
 If logout changes to `delete`, close first, delete the database and active registry entry, and report deletion failures. For `quarantine`, keep the partition out of normal mounting until an explicit recovery or deletion flow exists. Add product tests for the selected policy.
 
 `src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle finishes the wipe on the next start, whoever signs in or nobody. It wipes unsent changes too, because the person deleted the account. A crash after the marker but before the server call has the same effect on this device, while the account still exists on the server. Pass `profileId` to `deleteProfile` so the marker is set.

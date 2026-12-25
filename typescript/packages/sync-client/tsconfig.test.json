@@ -13,6 +13,18 @@
       "path": "../async"
     },
     {
+      "path": "../data-contracts"
+    },
+    {
+      "path": "../data-contracts-dexie"
+    },
+    {
+      "path": "../data-contracts-expo-sqlite"
+    },
+    {
+      "path": "../localization-core"
+    },
+    {
       "path": "../trace-validation"
     },
     {
