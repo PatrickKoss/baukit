@@ -51,9 +51,15 @@ For QA files generated before this template version, `field` and `value` still w
 
 {% else %}Vitest covers both sign-in adapters against the port: the local adapter with a mocked discovery and token endpoint, and the production adapter with the provider SDK mocked. The browser gate stubs the API and runs the local adapter, since `pnpm test:e2e` builds with `--mode e2e`.
 
-{% endif %}`qa-api-failure` fails each API call a route sends, with a 500 and with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must recover. `qa-navigation` checks that internal links keep the document and that a route change closes an open overlay. `qa-sign-in` checks that a sign-in that cannot start shows a message. `qa-signed-out` checks that a detail link offers sign-in to a signed-out visitor. List exceptions with a reason in `silentCalls` and `reloadingLinks` of `e2e/qa.config.ts`. A route that loads nothing from the API says why in `loadsNothing`, and the specs check that it sends no call.
+{% endif %}`qa-api-failure` fails each API call a route sends, with a 500 and with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must recover. `qa-navigation` checks that internal links keep the document and that a route change closes an open overlay. `qa-sign-in` checks that a sign-in that cannot start shows a message. `qa-signed-out` checks that a detail link offers sign-in to a signed-out visitor. List exceptions with a reason in `silentCalls` and `reloadingLinks` of `e2e/qa.config.ts`, or in `silentCalls` of one route. A route that loads nothing from the API says why in `loadsNothing`, and the specs check that it sends no call.
 
-## Random exploration
+{% if context.backend %}## Permissions page
+
+`/settings/permissions` shows the connected assistants and the API tokens of the account, what each may do, and how to change or revoke it. The settings page links to it, and the API sends people there with `manageUrl` when an assistant lacks a permission. The rules are in `@baukit/api-runtime/permissions`, the texts in `src/permissions/copy.ts`.
+
+When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files. The page shows the secret of a new token once and keeps it only in component state. Do not store it, log it or send it to analytics.
+
+{% endif %}## Random exploration
 
 `make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. A dialog that stays open on Escape because it needs an answer goes into `dialogsThatStayOpen` of `e2e/qa.config.ts`, with a reason. It has to show a button that works, and a test of the app has to name it. Add your own properties to `e2e/explore/spec.ts`. Baukit owns the other files in `e2e/explore`.
 

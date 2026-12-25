@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import table from '../navigation-back.json' with { type: 'json' };
 import { qaConfig } from '../qa.config';
@@ -83,14 +83,30 @@ async function settledScrollY(page: Page): Promise<number> {
   return top;
 }
 
-/** Scrolls a little and remembers the screen as the user leaves it. */
-async function leave(page: Page, screen: string, scrolls: boolean): Promise<Visit> {
+function controlNamed(page: Page, name: string): Locator {
+  const named = { name, exact: true } as const;
+  return page
+    .getByRole('link', named)
+    .or(page.getByRole('button', named))
+    .or(page.getByRole('menuitem', named))
+    .first();
+}
+
+/** Scrolls a little, or down to the control to press, and remembers the screen as the user leaves it. */
+async function leave(
+  page: Page,
+  screen: string,
+  scrolls: boolean,
+  presses?: string | readonly string[],
+): Promise<Visit> {
   await expectScreen(page, screen);
   const headings = await settledHeadings(page);
   const before = await scrollY(page);
   await page.evaluate((top) => {
     window.scrollBy(0, top);
   }, SCROLL_BY);
+  const [first] = [presses ?? []].flat();
+  if (first !== undefined) await controlNamed(page, first).scrollIntoViewIfNeeded();
   const after = await settledScrollY(page);
   if (scrolls) expect(after, `${screen} scrolls the window`).toBeGreaterThan(before);
   return { screen, headings, scrollY: after };
@@ -108,12 +124,7 @@ async function expectVisit(page: Page, visit: Visit): Promise<void> {
 
 async function press(page: Page, names: string | readonly string[]): Promise<void> {
   for (const name of [names].flat()) {
-    const named = { name, exact: true } as const;
-    const control = page
-      .getByRole('link', named)
-      .or(page.getByRole('button', named))
-      .or(page.getByRole('menuitem', named));
-    await control.first().click();
+    await controlNamed(page, name).click();
   }
 }
 
@@ -125,7 +136,7 @@ async function walk(page: Page, row: BackRow): Promise<readonly Visit[]> {
   const visits = [];
   let screen = row.start;
   for (const step of row.steps) {
-    visits.push(await leave(page, screen, scrolls));
+    visits.push(await leave(page, screen, scrolls, step.press));
     if (step.press !== undefined) await press(page, step.press);
     else await page.goto(step.open ?? step.screen);
     screen = step.screen;
