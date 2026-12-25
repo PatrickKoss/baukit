@@ -4,6 +4,10 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `erased(handler)` returns an `ErasedHandler<S>`, a route handler without the type of the function behind it. The compiler then checks axum's wrapping once per state type and not once per handler, which shortens the build of a backend whose handlers are generic over their ports. Extractors, answers and cancellation do not change. Each request pays for one more allocation and one more dynamic call.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking
