@@ -23,6 +23,17 @@ pub(crate) async fn user_id(
         .await
 }
 
+/// The account row of a caller whose token or grant hangs on it.
+async fn credential_owner(
+    connection: &mut PgConnection,
+    subject: &str,
+) -> Result<Uuid, RepositoryError> {
+    user_id(connection, subject)
+        .await
+        .map_err(RepositoryError::unavailable)?
+        .ok_or(RepositoryError::PermissionDenied)
+}
+
 /// Checks that the caller still may use `needed`, and holds its token or grant until the
 /// transaction ends.
 ///
@@ -37,10 +48,7 @@ pub(crate) async fn recheck(
     if caller.is_session() {
         return Ok(());
     }
-    let user_id = user_id(&mut *connection, subject)
-        .await
-        .map_err(RepositoryError::unavailable)?
-        .ok_or(RepositoryError::PermissionDenied)?;
+    let user_id = credential_owner(&mut *connection, subject).await?;
     caller
         .recheck(connection, user_id, needed, &SystemClock)
         .await
@@ -52,7 +60,7 @@ pub(crate) async fn recheck(
         })
 }
 
-{% if context.worker %}/// Names the credential that a job acts for.
+{% if context.worker %}/// Names the credential that a job acts for. Only a session has no `user_id`.
 pub(crate) async fn requester(
     connection: &mut PgConnection,
     caller: &Caller,
@@ -62,9 +70,7 @@ pub(crate) async fn requester(
     let user_id = if caller.is_session() {
         None
     } else {
-        user_id(connection, subject)
-            .await
-            .map_err(RepositoryError::unavailable)?
+        Some(credential_owner(connection, subject).await?)
     };
     Ok(Requester { user_id, via })
 }
