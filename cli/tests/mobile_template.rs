@@ -1,4 +1,5 @@
 #![cfg(all(test, unix))]
+use anyhow::Context as _;
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -340,6 +341,25 @@ fn mobile_qa_port_overrides_win_over_the_derived_defaults() -> anyhow::Result<()
             "21000 21001"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn mobile_qa_api_signs_in_and_deletes_accounts_at_the_same_keycloak() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let options = mobile_options(parent.path(), "qa-erasure", Some(AuthProvider::Oidc));
+    let root = generate_new(&options)?;
+    let services = fs::read_to_string(root.join("mobile/scripts/qa/services.sh"))?;
+    let address = |setting: &str| {
+        services
+            .lines()
+            .find_map(|line| line.split_once(setting))
+            .map(|(_, value)| value.trim_matches(['=', '"']).to_owned())
+    };
+    let issuer = address("__AUTH__ISSUER").context("no issuer")?;
+    let admin = address("__AUTH__IDENTITY_ADMIN_BASE_URL").context("no admin address")?;
+    assert_eq!(admin, "http://localhost:${keycloak_port}");
+    assert_eq!(issuer, format!("{admin}/realms/qa-erasure"));
     Ok(())
 }
 
