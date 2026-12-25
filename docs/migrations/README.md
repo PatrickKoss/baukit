@@ -189,6 +189,18 @@ crates and packages your product uses.
       `@baukit/data-contracts/shared-files-expo`, and connect the calls that its
       [README](../../typescript/packages/data-contracts/README.md) names. Name the exports that earlier versions left in
       the cache folder with `isOldExport`. Call `removeAll()` where the app signs out, not whenever it has no account.
+22. Products that store the grants of OAuth clients (step 13): check them on each request, and again before each write.
+    [Connected OAuth clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the code.
+    - Implement `GrantOwner`, which finds the ID of the owner row for a principal. Add the layer `check_client_grant` in
+      front of `enforce_access`, and wrap the authentication policy of `/mcp` in `ClientGrantPolicy`.
+    - `ManageUrl` is the absolute address of the settings page where a person changes the grant. Read it from the
+      configuration, so a wrong one stops the start.
+    - Call `Caller::recheck` in every write transaction, after your own statements and before an audit entry. Store
+      `Caller::via` with a job and call `recheck_credential` in the transaction in which the job writes. API tokens need
+      this too, because a user can revoke them.
+    - An account erasure locks the owner row with `FOR UPDATE` first, then deletes your own rows, then the grants and API
+      tokens, and writes audit entries last. In another order an erasure and a write can end in a deadlock.
+    - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
