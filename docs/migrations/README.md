@@ -252,6 +252,30 @@ crates and packages your product uses.
     - If the result of a gate step depends on the load of the host, give the step a limit under
       `[quality.admission.quiet_steps]`.
     - If a gate cannot write to the shared CLI folder, delete `~/.cache/baukit/cli-target/v<version>` once.
+29. Products with `baukit-audit`: consents and sales have chains of their own next to the main chain of a tenant. Entries
+    about consents stay 3 years after the consent ends, entries about sales 10 years after the end of their calendar
+    year, and everything else 400 days, also privacy entries, which stayed 3 years before. No migration is needed.
+    - `tenant_id` holds the tenant, the tenant with `#consent`, or the tenant with `#billing`. Let SQL of your own read
+      all three. A join of `baukit_audit_entries` with `baukit_audit_subjects` on `tenant_id` finds only the main chain.
+    - `TenantId` allows 1 to 120 bytes and refuses names that end with `#consent` or `#billing`.
+    - `DataClass` has the new values `Consent` and `Billing`. Call `RetentionPolicy::cutoff` instead of `period`. No
+      setting changes the period of billing entries.
+    - `AuditAction::ConsentChanged` takes a `ChangedConsent`. Set `given_at` for a withdrawal. Record a sale with
+      `AuditAction::BillingChanged`.
+    - `ApiTokenCreated` needs `permissions`. `EVENT_VERSION` is 2, and old entries still verify.
+    - `AuditLog::entries`, `AuditLog::head` and `ChainVerifier::new` take an `AuditChain`. `ChainBreak::Chain` replaces
+      `ChainBreak::Tenant`.
+    - `retain_batch` takes a `RetentionCursor`. Begin with `RetentionCursor::START` and pass `next` until it is `None`.
+      `apply_retention` has not changed.
+    - In a transaction, write billing entries first, then consent entries, then the others. An erasure calls
+      `withdraw_and_erase_consents` before it records `subject_erased`.
+30. Products that store the grants of OAuth clients (step 13): `PostgresClientGrantStore` records each change of a grant
+    with `with_audit_events`. Add `with_audit_account` if the owner of a grant is not the subject of the sign-in.
+31. Products with an activity feed (step 14): to show sign-ins, tokens and other security events in it, turn on the
+    feature `activity` of `baukit-erasure`, wrap your audit events in `FeedAuditEvents` and run each request in
+    `with_security_feed`. Begin a transaction that calls `record_in` with `TransactionalAuditEvents::begin` or
+    `begin_fenced_write`, also before `Caller::recheck`. After a plain `pool.begin()`, the write and an erasure of the
+    same account can block each other, and PostgreSQL ends one of them with 40P01.
 
 ## Upgrading 0.51.4 to 0.52.0
 
