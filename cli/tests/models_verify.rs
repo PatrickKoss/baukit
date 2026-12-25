@@ -1,10 +1,11 @@
 #![cfg(all(test, unix))]
 //! `baukit models verify` on a small product: a lease whose paired test writes one trace per run.
-//! A stand-in `trace-check.sh` plays TLC and refuses a second `Grab` without a `Drop`, so the
-//! tests run without Java; the `model-traces` gate step runs the real one.
+//! A stand-in `trace-check.sh` plays TLC. It rejects a second `Grab` without a `Drop` and calls a
+//! line with an empty state invalid, so the tests run without Java; the `model-traces` gate step
+//! runs the real one.
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
@@ -21,6 +22,8 @@ for dir in "$@"; do
     for file in "$dir"/*.ndjson; do
         line=$(awk '/"event":"Grab"/ { if (held) { print NR; exit } held = 1 } /"event":"Drop"/ { held = 0 }' "$file")
         got="${line:+rejected at line $line}"
+        damaged=$(awk '/"state":{}/ { print NR; exit }' "$file")
+        [ -z "$damaged" ] || { line=$damaged; got="invalid at line $line: missing state keys"; }
         got=${got:-accepted}
         want=accepted
         case $file in *_rejected_at_*) want="rejected at line ${file##*_}"; want=${want%.ndjson} ;; esac
@@ -40,6 +43,7 @@ const SPEC: &str = "---- MODULE LeaseTrace ----\nIsGrab ==\n    /\\ IsEvent(\"Gr
 
 const LEASE: &str = r#"const MODEL: &str = "Lease";
 const CHECKS_HOLDER: bool = true;
+const RECORDS_HOLDER: bool = true;
 pub fn grab() {
     trace_event!(sink, model: MODEL, node: "n", event: "Grab", args: {}, state: {});
 }
@@ -55,10 +59,12 @@ event() { sed -n "s/.*event: \"\($1[A-Za-z]*\)\".*/\1/p" "$source"; }
 mkdir -p "$BAUKIT_TRACE_DIR/Lease"
 out=$BAUKIT_TRACE_DIR/Lease/two-holders-1.ndjson
 seq=0
+state='{"held":1}'
+if grep -q 'RECORDS_HOLDER: bool = false' "$source"; then state='{}'; fi
 emit() {
     seq=$((seq + 1))
-    printf '{"v":1,"model":"Lease","seq":%s,"clock":%s,"node":"n","event":"%s","args":{},"state":{}}\n' \
-        "$seq" "$seq" "$1" >>"$out"
+    printf '{"v":1,"model":"Lease","seq":%s,"clock":%s,"node":"n","event":"%s","args":{},"state":%s}\n' \
+        "$seq" "$seq" "$1" "$state" >>"$out"
 }
 emit "$(event G)"
 grep -q 'CHECKS_HOLDER: bool = false' "$source" && emit "$(event G)"
@@ -132,6 +138,16 @@ impl Product {
         let text = fs::read_to_string(self.path().join(path))?;
         ensure!(text.contains(old), "{path} does not hold {old}");
         self.write(path, &text.replace(old, new))
+    }
+
+    /// Makes the paired test add a line to the returned file on each run.
+    fn record_runs(&self) -> Result<PathBuf> {
+        let runs = self.path().join("runs");
+        self.write(
+            PAIRED_TEST,
+            &format!("echo run >>'{}'\n{PAIRED}", runs.display()),
+        )?;
+        Ok(runs)
     }
 
     fn verify(&self, arguments: &[&str]) -> Result<Output> {
@@ -279,7 +295,7 @@ fn files_of_one_directory_merge_when_they_are_one_run() -> Result<()> {
     let product = Product::with_lease()?;
     let line = |seq: u32, event: &str| {
         format!(
-            "{{\"v\":1,\"model\":\"Lease\",\"seq\":{seq},\"clock\":{seq},\"node\":\"n\",\"event\":\"{event}\",\"args\":{{}},\"state\":{{}}}}"
+            "{{\"v\":1,\"model\":\"Lease\",\"seq\":{seq},\"clock\":{seq},\"node\":\"n\",\"event\":\"{event}\",\"args\":{{}},\"state\":{{\"held\":1}}}}"
         )
     };
     let paired = format!(
@@ -329,6 +345,70 @@ fn a_mutant_the_model_accepts_survives() -> Result<()> {
 }
 
 #[test]
+fn a_recorder_without_a_key_fails_once_before_any_mutant() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.replace(
+        SOURCE,
+        "RECORDS_HOLDER: bool = true",
+        "RECORDS_HOLDER: bool = false",
+    )?;
+    product.write(DECLARATION_PATH, &format!("{DECLARATION}{DECLARATION}"))?;
+    let runs = product.record_runs()?;
+    let output = product.verify(&["--mutants"])?;
+    assert_outcome(
+        &output,
+        FINDINGS_EXIT,
+        "Lease: the traces of `sh crates/lease/tests/paired.sh` are invalid without a mutant, so its mutants were not judged\n",
+    );
+    assert_outcome(&output, FINDINGS_EXIT, "got invalid at line 1");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(text.matches("ERROR").count(), 1, "{text}");
+    assert!(!text.contains("(rejected)"), "{text}");
+    assert_eq!(fs::read_to_string(runs)?, "run\n");
+    assert_eq!(product.counts()?, "checked 0 model mutants\n");
+    Ok(())
+}
+
+#[test]
+fn a_paired_test_with_two_mutants_runs_once_without_one() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.write(DECLARATION_PATH, &format!("{DECLARATION}{DECLARATION}"))?;
+    let runs = product.record_runs()?;
+    assert_outcome(&product.verify(&["--mutants"])?, CLEAN_EXIT, "(rejected)");
+    assert_eq!(fs::read_to_string(runs)?, "run\nrun\nrun\n");
+    Ok(())
+}
+
+#[test]
+fn a_mutant_that_damages_the_recording_is_no_rejection() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.write(
+        DECLARATION_PATH,
+        &DECLARATION.replace("CHECKS_HOLDER", "RECORDS_HOLDER"),
+    )?;
+    let output = product.verify(&["--mutants"])?;
+    assert_outcome(&output, FINDINGS_EXIT, "the mutant damaged the recording");
+    assert_outcome(&output, FINDINGS_EXIT, "got invalid at line 1");
+    Ok(())
+}
+
+#[test]
+fn a_rejected_trace_next_to_an_invalid_one_is_no_rejection() -> Result<()> {
+    let product = Product::with_lease()?;
+    let damaged = r#"if grep -q 'CHECKS_HOLDER: bool = false' "$source"; then
+    state='{}'
+    out=$BAUKIT_TRACE_DIR/Lease/two-holders-2.ndjson
+    emit "$(event G)"
+fi
+"#;
+    product.write(PAIRED_TEST, &format!("{PAIRED}{damaged}"))?;
+    let output = product.verify(&["--mutants"])?;
+    assert_outcome(&output, FINDINGS_EXIT, "got rejected at line 2");
+    assert_outcome(&output, FINDINGS_EXIT, "the mutant damaged the recording");
+    Ok(())
+}
+
+#[test]
 fn a_mutant_whose_text_moved_on_is_an_error() -> Result<()> {
     let product = Product::with_lease()?;
     product.replace(SOURCE, "CHECKS_HOLDER", "CHECKS_OWNER")?;
@@ -362,7 +442,7 @@ fn a_paired_test_that_never_starts_is_not_blamed_on_the_mutant() -> Result<()> {
     assert_outcome(
         &product.verify(&["--mutants"])?,
         FINDINGS_EXIT,
-        "writes no trace without the mutant either; `sh crates/lease/tests/paired.sh` ended with exit status: 127",
+        "`sh crates/lease/tests/paired.sh` writes no trace without a mutant and ended with exit status: 127",
     );
     Ok(())
 }
@@ -377,7 +457,7 @@ fn a_trace_check_that_breaks_down_is_no_rejection_of_the_mutant() -> Result<()> 
     assert_outcome(
         &product.verify(&["--mutants"])?,
         USAGE_EXIT,
-        "Lease: no verdict on the mutant's traces",
+        "Lease: no verdict on the traces",
     );
     Ok(())
 }

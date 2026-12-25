@@ -11,7 +11,8 @@
 - `baukit doctor` accepts an MCP router that the backend adds with `late.push(mcp)`.
 - `baukit doctor` looks for `permissions:` in the MCP tool definitions. Before, it looked for `required_scopes:`.
 - `baukit check maintenance` asks for `baukit_audit::activity_purges` when a product has the table `baukit_activity_entries`.
-- `baukit models verify --mutants` runs a paired test that left no trace once more without the mutant. When it writes no trace then either, the message says so instead of blaming the mutant.
+- `baukit models verify --mutants` runs each paired test once without a mutant and judges its mutants only when the model accepts those traces. Otherwise one error names the test and its verdict. Before, a recorder that left out a state key made every mutant look caught.
+- `baukit models verify --mutants` counts only a rejected trace as a catch. An `invalid` trace is an error, also next to a rejected one, because the mutant damaged the recording. Such a mutant needs a bug that leaves the logged lines complete.
 - `baukit models trace` and `baukit models verify` check the golden traces in `models/<Name>/traces` against the spec that baukit ships when that folder has no spec. A trace folder for which nobody has a spec fails. Before, both commands skipped these folders without a message.
 
 ## [0.52.0] - 2026-12-25
