@@ -216,8 +216,15 @@ After the bump, run the steps that release branches often miss before you start 
     `/suite/authorize`, name `client`, `state`, `code_challenge`, `hint` and `hint_domain`. Code that builds a
     `SuiteLinkedMachine` itself passes `platform`.
 21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
-    a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
-    storage adapter of your own has to pass the new cases of the transaction contract suite in
+    a transaction callback. This is what happens to work that the callback starts and does not await:
+    - A statement that already runs when the callback ends is waited for and committed with the rest. If it fails, the
+      transaction rolls back and rejects.
+    - A nested `transaction()` that is still open when the callback ends makes the outer transaction roll back and
+      reject.
+    - A statement that starts after the callback has ended is refused with `storage_closed`, but everything before it is
+      saved. Half of the work is then stored, and if nobody handles the rejected promise, nobody hears of it.
+
+    A storage adapter of your own has to pass the new cases of the transaction contract suite in
     `@baukit/data-contracts/vitest`. A fake of `ExpoSqliteDatabase` that you wrote for tests needs
     `isInTransactionAsync()`.
 22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
