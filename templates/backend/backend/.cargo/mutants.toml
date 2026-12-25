@@ -4,6 +4,9 @@
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 2.0
+# A mutated body leaves its parameters and imports unused. With `warnings = "deny"` such a mutant
+# would not build, and no test would show whether it is caught. Only the builds of mutants get this.
+cap_lints = true
 # A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
 # the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone. `--workspace`

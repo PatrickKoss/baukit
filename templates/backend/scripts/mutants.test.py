@@ -639,6 +639,8 @@ plan = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
 if "nextest" in sys.argv:
     chosen = [os.environ.get(name) for name in ("RUSTC_WRAPPER", "CARGO_INCREMENTAL")]
     Path(os.environ["FAKE_BUILDS"]).with_name("compiler").write_text(json.dumps(chosen))
+    flags = os.environ.get("CARGO_ENCODED_RUSTFLAGS", "none")
+    Path(os.environ["FAKE_BUILDS"]).with_name("flags").write_text(flags)
 first_build = "--no-run" in sys.argv and "start" not in Path(os.environ["FAKE_CALLS"]).read_text()
 if first_build:
     with open(os.environ["FAKE_BUILDS"], "a") as builds:
@@ -1659,6 +1661,29 @@ class DiffStepTest(unittest.TestCase):
         self.environment["RUSTC_WRAPPER"] = ""
         self.assertEqual(self.step()[0], 0)
         self.assertFalse(built.exists())
+
+    def test_a_build_without_a_mutant_has_the_compiler_flags_of_cargo_mutants(self) -> None:
+        self.plan(planned("a"))
+        settings = self.root / "backend/.cargo/mutants.toml"
+        settings.parent.mkdir(parents=True)
+        capped = "cap_lints = true\n"
+        for text, given, expected in (
+            ("", {}, "none"),
+            (capped, {}, "--cap-lints=warn"),
+            (capped, {"RUSTFLAGS": "-C  debuginfo=0"}, "-C\x1fdebuginfo=0\x1f--cap-lints=warn"),
+            (
+                capped,
+                {"RUSTFLAGS": "-Dwarnings", "CARGO_ENCODED_RUSTFLAGS": "-C\x1flto=no"},
+                "-C\x1flto=no\x1f--cap-lints=warn",
+            ),
+        ):
+            with self.subTest(settings=text, given=given):
+                settings.write_text(text)
+                for name in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+                    self.environment.pop(name, None)
+                self.environment |= given
+                self.assertEqual(self.step("build")[0], 0)
+                self.assertEqual((self.base / "flags").read_text(), expected)
 
     def test_a_run_without_a_wrapper_in_the_environment_takes_the_one_of_the_gate(self) -> None:
         self.plan(planned("a"))
