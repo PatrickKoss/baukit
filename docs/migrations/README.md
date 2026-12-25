@@ -1555,7 +1555,8 @@ After the bump, run the steps that release branches often miss before you start 
     `web/scripts/playwright-image.sh`, and run `corepack pnpm install`. The script refuses an image whose version differs
     from the installed package. Chromium moves from 160 to 161 and WebKit to a newer build of 27.2, so compare your
     screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
-    your own to the same version.
+    your own to the same version. If the suite stops at `--list` with "needs an import attribute", a workspace
+    package that your specs load imports a JSON file. Write that import with `with { type: 'json' }`.
 86. Mobile apps: a Maestro run now names the flows of `mobile/.maestro` that it leaves out, and stops when a generated one
     is among them. Before, a tag filter such as `--include-tags=android` or a fixed list could skip
     `navigation-back.yaml` or `screens.yaml`, and the gate stayed green.
