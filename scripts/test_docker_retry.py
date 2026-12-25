@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,9 +16,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/docker-retry.sh"
 FAKE_DOCKER = """#!/bin/sh
 case "$1 $*" in
-  "run "* | *" up "*)
-    echo pull >> "$CALLS"
-    if [ "$(wc -l < "$CALLS")" -le "$FAILURES" ]; then
+  "image "*) exit 1 ;;
+  "run "* | *" up "* | "build "* | "pull "*)
+    number=$(flock "$CALLS.lock" sh -c 'echo pull >> "$CALLS"; wc -l < "$CALLS"')
+    if [ "$number" -le "$FAILURES" ]; then
       echo "$FAILURE_TEXT" >&2
       exit 125
     fi
@@ -82,6 +84,40 @@ def load(name: str) -> ModuleType:
     return module
 
 
+PLATFORM = ROOT / "deploy/platform"
+IMAGE_BUILDERS = (
+    ("e2e/run.sh", "build_echo_images", 4),
+    ("e2e/run.sh", "prepare_snapshot", 1),
+    ("e2e/persistent.sh", "install_echo", 1),
+    ("platform-lifecycle.sh", "build_snapshot", 1),
+)
+PLATFORM_STUBS = """
+set -euo pipefail
+repo_root=$PWD platform_dir=$PWD/deploy/platform e2e_dir=$PWD/deploy/platform/e2e
+baukit_checkout=$WORK context=k3d-demo echo_namespace=e2e cluster_name=demo
+state_dir=$WORK/state git_root=$WORK/git
+echo_image=e echo_next_image=n echo_faulty_image=f echo_fading_image=d web_image=w
+snapshot_image=s snapshot_container=c git_port=1
+mkdir -p "$WORK/.git" "$WORK/deploy/platform"
+git() { [ "$1" != clone ] || mkdir -p "${!#}"; }
+snapshot_tree() { :; }
+remove_snapshot() { :; }
+k3d_gateway() { :; }
+run_snapshot_container() { :; }
+wait_for_snapshot() { :; }
+k3d() { :; }
+helm() { :; }
+kustomize() { echo "kind: Skipped"; }
+kubectl() { cat >/dev/null; }
+"""
+
+
+def shell_function(script: Path, name: str) -> str:
+    match = re.search(rf"^{name}\(\) {{\n.*?^}}\n", script.read_text(), re.MULTILINE | re.DOTALL)
+    assert match is not None, f"{script} has no function {name}"
+    return match.group(0)
+
+
 class DockerRetryTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -90,7 +126,11 @@ class DockerRetryTest(unittest.TestCase):
         self.calls = self.root / "calls"
         programs = self.root / "bin"
         programs.mkdir()
-        for name, text in (("docker", FAKE_DOCKER), ("curl", "#!/bin/sh\n")):
+        for name, text in (
+            ("docker", FAKE_DOCKER),
+            ("curl", "#!/bin/sh\n"),
+            ("node", "#!/bin/sh\n"),
+        ):
             (programs / name).write_text(text)
             (programs / name).chmod(0o755)
         self.environment = {
@@ -98,6 +138,8 @@ class DockerRetryTest(unittest.TestCase):
             "PATH": f"{programs}:{os.environ['PATH']}",
             "CALLS": str(self.calls),
             "DOCKER_RETRY_DELAY_SECONDS": "0",
+            "WORK": str(self.root),
+            "KUBECONFIG": str(self.root / "no-cluster"),
         }
 
     def run_failing(
@@ -196,6 +238,40 @@ class DockerRetryTest(unittest.TestCase):
         with patch.dict(os.environ, environment):
             stack.run_stack_exec(["docker", "compose"], self.root, self.root, ports)
         self.assertEqual(len(self.calls.read_text().splitlines()), 2)
+
+    def test_the_platform_images_survive_one_bad_answer_of_the_registry(self) -> None:
+        for script, function, builds in IMAGE_BUILDERS:
+            body = shell_function(PLATFORM / script, function)
+            command = ["bash", "-c", f"{PLATFORM_STUBS}\n{body}\n{function}"]
+            with self.subTest(function):
+                result, calls = self.run_failing(command, 1, BAD_GATEWAY)
+                self.assertEqual((result.returncode, calls), (0, builds + 1), result.stderr)
+                result, calls = self.run_failing(command, 1, LASTING_FAILURES[0])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, builds, result.stderr)
+
+    def test_the_second_tab_check_survives_one_bad_answer_of_the_registry(self) -> None:
+        command = ["bash", "scripts/keycloak-second-tab.sh"]
+        _, calls = self.run_failing(command, 1, BAD_GATEWAY)
+        self.assertEqual(calls, 3)
+        result, calls = self.run_failing(command, 1, LASTING_FAILURES[0])
+        self.assertEqual((result.returncode, calls), (125, 1), result.stderr)
+
+    def test_the_wal_measurement_survives_one_bad_answer_of_the_registry(self) -> None:
+        create = "import runpy; runpy.run_path('scripts/measure-postgres-wal.py')['Server']"
+        command = [sys.executable, "-c", f"{create}('v', 'postgres:18', {{}}).create()"]
+        _, calls = self.run_failing(command, 1, BAD_GATEWAY)
+        self.assertEqual(calls, 2)
+        result, calls = self.run_failing(command, 1, LASTING_FAILURES[0])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, 1)
+
+    def test_the_media_grant_check_survives_one_bad_answer_of_the_registry(self) -> None:
+        command = ["make", "media-grants-njs-test"]
+        result, calls = self.run_failing(command, 1, BAD_GATEWAY)
+        self.assertEqual((result.returncode, calls), (0, 4), result.stderr)
+        result, calls = self.run_failing(command, 1, LASTING_FAILURES[0])
+        self.assertEqual((result.returncode, calls), (2, 1), result.stderr)
 
 
 if __name__ == "__main__":

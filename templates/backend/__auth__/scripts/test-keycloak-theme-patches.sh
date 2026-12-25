@@ -183,12 +183,12 @@ free_other_host_ports
 
 active_versions="26.7.5 26.8.4"
 
-spawn_pgrp env KEYCLOAK_IMAGE="$image_26_7_5" docker compose \
+spawn_pgrp env KEYCLOAK_IMAGE="$image_26_7_5" bash scripts/docker-retry.sh docker compose \
   -f compose.yaml -f "$theme_compose" -p "$project_26_7_5" \
   up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
 pid_up_7=$!
 child_pids=$pid_up_7
-spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_4" docker compose \
+spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_4" bash scripts/docker-retry.sh docker compose \
   -f compose.yaml -f "$theme_compose" -p "$project_26_8_4" \
   up -d --wait keycloak >"$work_dir/up-26-8-4.log" 2>&1 &
 pid_up_8=$!

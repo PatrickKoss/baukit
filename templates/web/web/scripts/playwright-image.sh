@@ -140,4 +140,6 @@ while [ "$arguments" -gt 0 ]; do
   shift
   arguments=$((arguments - 1))
 done
+docker image inspect "$image" >/dev/null 2>&1 ||
+  bash "$root/scripts/docker-retry.sh" docker pull --quiet --platform linux/amd64 "$image" >/dev/null
 exec docker run "$@"

@@ -224,7 +224,7 @@ build_snapshot() {
   mv -- "$snapshot_tmp" "$state_dir/git-snapshot"
   mv -- "$git_tmp" "$git_root"
 
-  docker build -q -f "$platform_dir/local-git-http.Dockerfile" \
+  bash "$repo_root/scripts/docker-retry.sh" docker build -q -f "$platform_dir/local-git-http.Dockerfile" \
     -t "$snapshot_image" "$platform_dir" >/dev/null
   local gateway
   gateway=$(k3d_gateway "$cluster_name")
