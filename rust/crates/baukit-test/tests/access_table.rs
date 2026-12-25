@@ -169,6 +169,19 @@ async fn a_403_from_something_else_does_not_count() {
 }
 
 #[tokio::test]
+async fn a_router_with_its_client_grant_check_gets_a_hint() {
+    let router = routes().layer(middleware::from_fn(async |_: Request, _: Next| {
+        let body = json!({"error": {"code": "grant_required"}});
+        (StatusCode::FORBIDDEN, body.to_string())
+    }));
+    let violations = violations(router, ROUTES).await;
+    assert!(
+        violations[0].ends_with("(pass the router without its client grant check)"),
+        "{violations:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_route_the_router_lacks_and_an_operation_without_a_rule_are_named() {
     const OTHER: &[Route] = &[(Method::GET, "/v1/missing", Access::Granted(&[NOTES_READ]))];
     let empty = AccessTable::new(OTHER, &OpenApi::default()).expect("table");
