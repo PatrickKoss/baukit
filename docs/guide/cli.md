@@ -826,8 +826,8 @@ or `failed`.
 | `mutant` | A bug to plant in `file`: `old` occurs once and becomes `new`. Only `--mutants` reads it. |
 
 `--mutants` copies the repository into `.tools/model-mutants`, and first runs each paired test once without a
-mutant. TLC must accept these traces. Otherwise one error names the test and the verdict, and its mutants are
-not judged. Then the command plants each `mutant`, runs its paired test and expects TLC to reject a trace. A
+mutant. The test must pass and TLC must accept its traces. Otherwise one error names the test and the reason,
+and its mutants are not judged. Then the command plants each `mutant`, runs its paired test and expects TLC to reject a trace. A
 mutant whose traces all pass is reported as `SURVIVED`. A mutant that does not compile or leaves no trace is an
 error, not a catch.
 

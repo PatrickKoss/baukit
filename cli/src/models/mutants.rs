@@ -100,8 +100,8 @@ pub(super) fn run<F: Fetch>(
     Ok(report)
 }
 
-/// Why the paired test cannot judge a mutant, or `None` when the model accepts its traces of the
-/// unchanged code.
+/// Why the paired test cannot judge a mutant, or `None` when it passes on the unchanged code and
+/// the model accepts its traces.
 fn refusal_without_mutant(
     workspace: &Workspace,
     tree: &Path,
@@ -117,7 +117,12 @@ fn refusal_without_mutant(
         )
     };
     Ok(match verdict {
-        Verdict::Accepted => None,
+        Verdict::Accepted if status.success() => None,
+        Verdict::Accepted => Some(format!(
+            "ERROR  {}: `{}` fails without a mutant and ended with {status}, so its mutants were not judged. Its output above has the reason",
+            test.model,
+            test.shown()
+        )),
         Verdict::Rejected(lines) => Some(refused("rejected", &lines)),
         Verdict::Invalid(lines) => Some(refused("invalid", &lines)),
         Verdict::NoTrace => Some(format!(

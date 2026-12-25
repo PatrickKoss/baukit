@@ -370,6 +370,20 @@ fn a_recorder_without_a_key_fails_once_before_any_mutant() -> Result<()> {
 }
 
 #[test]
+fn a_paired_test_that_fails_after_an_accepted_trace_judges_no_mutant() -> Result<()> {
+    let product = Product::with_lease()?;
+    product.write(PAIRED_TEST, &format!("{PAIRED}exit 3\n"))?;
+    let output = product.verify(&["--mutants"])?;
+    assert_outcome(
+        &output,
+        FINDINGS_EXIT,
+        "`sh crates/lease/tests/paired.sh` fails without a mutant and ended with exit status: 3, so its mutants were not judged",
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("(rejected)"));
+    Ok(())
+}
+
+#[test]
 fn a_paired_test_with_two_mutants_runs_once_without_one() -> Result<()> {
     let product = Product::with_lease()?;
     product.write(DECLARATION_PATH, &format!("{DECLARATION}{DECLARATION}"))?;
