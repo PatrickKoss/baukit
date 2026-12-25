@@ -4,6 +4,11 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+
+### Changed
+
+- `database_error_without_values` also names the table: `SQLSTATE 23505, table people, constraint one_per_email`. The function moved to `baukit_core::error_text`, and `baukit_jobs` still exports it.
+
 ## [0.52.0] - 2026-12-25
 
 ### Changed
