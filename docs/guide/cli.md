@@ -761,8 +761,9 @@ built into the CLI, so a product needs no copies. A `models` directory with its 
 
 ## `baukit models trace`
 
-Without `--collect` it checks the golden traces in `models/<Name>/traces`. A product's traces of a Baukit
-protocol, such as JobLease, are checked against the specs in the CLI.
+Without `--collect` it checks the golden traces in `models/<Name>/traces` against the spec in `models/<Name>`. When
+that folder holds no spec and `<Name>` is a Baukit protocol, such as JobLease, it takes the spec in the CLI. A trace
+folder without either spec fails the command. `--collect` and `baukit models verify` follow the same rule.
 
 
 `baukit models trace --collect DIR` merges the TLA+ trace files that every process wrote under `DIR`,
