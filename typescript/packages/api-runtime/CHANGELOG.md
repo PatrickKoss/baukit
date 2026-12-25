@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `fakeAccessToken` from `@baukit/api-runtime/testing` builds a sign-in token for tests with `iss`, `iat`, `exp` and a signature as long as a real one. A short token without `iss` and `iat` names no account, so a test with it never reached the code that finds the data of an erased profile.
+
 ## 0.52.0
 
 ### Changed

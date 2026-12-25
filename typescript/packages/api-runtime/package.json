@@ -66,6 +66,11 @@
       "types": "./dist/build-variant.d.ts",
       "import": "./dist/build-variant.js",
       "default": "./dist/build-variant.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
     }
   },
   "files": [
