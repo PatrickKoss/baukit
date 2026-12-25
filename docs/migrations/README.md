@@ -1240,6 +1240,18 @@ After the bump, run the steps that release branches often miss before you start 
     from the installed package. Chromium moves from 160 to 161 and WebKit to a newer build of 27.2, so compare your
     screenshot baselines and record the changed ones again. Move the Playwright image of a compose service or workflow of
     your own to the same version.
+86. Mobile apps: a Maestro run now names the flows of `mobile/.maestro` that it leaves out, and stops when a generated one
+    is among them. Before, a tag filter such as `--include-tags=android` or a fixed list could skip
+    `navigation-back.yaml` or `screens.yaml`, and the gate stayed green.
+    - From `mobile/scripts/qa/`, copy `run-maestro.sh`, `maestro-tags.py`, `maestro-waits.py`, `local.sh.example` and the
+      new `maestro-left-out.py`. From `mobile/scripts/`, copy `back-flow.mjs`, `screens-flow.mjs` and their tests.
+    - Run `pnpm run back-flow` and `pnpm run screens` in `mobile/`, and commit both flows. They now have the tags
+      `android` and `ios`.
+    - Check `mobile/scripts/qa/local.sh`. A tag filter in `qa_maestro_args` or in a Maestro config file must admit
+      these tags. A list in `qa_maestro_flows` or `qa_maestro_shards` must name both flows, for each number of devices
+      and each platform you run. Then run the flows once, because a flow that never ran may fail.
+    - If another gate step runs such a flow, name it: `qa_maestro_left_out=(.maestro/navigation-back.yaml)`.
+    - To run a single flow by hand through `run-maestro.sh`, set `BAUKIT_QA_MAESTRO_PARTIAL=1`.
 
 ## Upgrading to 0.51.4
 

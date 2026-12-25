@@ -15,6 +15,7 @@ api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 [[ -d "$mobile_dir/.maestro" ]] || { echo "qa: mobile/.maestro is missing" >&2; exit 1; }
 qa_maestro_args=()
 qa_maestro_shards=()
+qa_maestro_left_out=()
 qa_maestro_env() { :; }
 qa_maestro_flows() { :; }
 qa_warm_keyboard() { python3 "$mobile_dir/scripts/qa/android-adb.py" --warm-keyboard "$adb" "$1"; }
@@ -102,6 +103,62 @@ else
   devices=("${devices[0]}")
 fi
 cd "$mobile_dir"
+
+count() { echo "$#"; }
+
+# Maestro 2.8.0 ignores --include-tags and --exclude-tags for a single flow file.
+select_tagged_flows() {
+  python3 "$mobile_dir/scripts/qa/maestro-tags.py" "$@" -- "${qa_maestro_args[@]}"
+}
+
+hooked_flows() {
+  local index
+  for index in "${!devices[@]}"; do qa_maestro_flows "$index" "$(count "${devices[@]}")"; done
+}
+
+# Maestro applies the tags to the flows of a folder, but not to a shard that is one file.
+shard_flows() {
+  local shard shard_count device_count
+  shard_count="$(count "${qa_maestro_shards[@]}")"
+  device_count="$(count "${devices[@]}")"
+  if ((shard_count > device_count)); then
+    echo "qa: $shard_count Maestro shards but only $device_count devices" >&2
+    return 1
+  fi
+  for shard in "${qa_maestro_shards[@]}"; do
+    if [[ -d "$shard" ]]; then select_tagged_flows "$shard" || return; else echo "$shard"; fi
+  done
+}
+
+planned_flows() {
+  if [[ -n "${hooked[*]:-}" ]]; then
+    [[ -z "${qa_maestro_shards[*]:-}" ]] || {
+      echo "qa: set qa_maestro_flows or qa_maestro_shards, not both" >&2
+      return 1
+    }
+    select_tagged_flows "${hooked[@]}"
+  elif [[ -n "${qa_maestro_shards[*]:-}" ]]; then
+    shard_flows
+  else
+    select_tagged_flows "${flows[@]}"
+  fi
+}
+
+check_left_out_flows() {
+  local -a running options=()
+  mapfile -t running <<<"$1"
+  [[ "${BAUKIT_QA_MAESTRO_PARTIAL:-0}" != 1 || -n "${BAUKIT_GATE_STEP:-}" ]] || options=(--partial)
+  python3 "$mobile_dir/scripts/qa/maestro-left-out.py" "${options[@]}" "${running[@]}" -- "${qa_maestro_left_out[@]}"
+}
+
+mapfile -t hooked < <(hooked_flows | grep -v '^$')
+mapfile -t flows < <(find .maestro -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) ! -name 'config.y*ml' | sort)
+[[ -n "${flows[*]:-}" || -n "${hooked[*]:-}${qa_maestro_shards[*]:-}" ]] || {
+  echo "qa: mobile/.maestro has no flows" >&2
+  exit 1
+}
+planned="$(planned_flows)" || exit
+check_left_out_flows "$planned" || exit
 
 evidence_dir=""
 logcat_start_seconds=10
@@ -490,8 +547,6 @@ set_shard_env() {
   shard_env=(--env "BAUKIT_QA_SHARD_ID=$(($1 + 1))" --env "BAUKIT_QA_SHARD_INDEX=$1")
 }
 
-count() { echo "$#"; }
-
 # Tells the gate how many flows ran. Outside a gate step it does nothing.
 note_flows() { [[ -z "${BAUKIT_GATE_COUNTS:-}" ]] || echo "checked $1 Maestro flows" >>"$BAUKIT_GATE_COUNTS"; }
 
@@ -757,13 +812,7 @@ run_declared_shard() {
 }
 
 run_declared_shards() {
-  local index pid status=0 pids=() shard_count device_count
-  shard_count="$(count "${qa_maestro_shards[@]}")"
-  device_count="$(count "${devices[@]}")"
-  if ((shard_count > device_count)); then
-    echo "qa: $shard_count Maestro shards but only $device_count devices" >&2
-    return 1
-  fi
+  local index pid status=0 pids=()
   for index in "${!qa_maestro_shards[@]}"; do
     run_shard run_declared_shard "$index" "$debug_dir" &
     pids+=("$!")
@@ -771,18 +820,8 @@ run_declared_shards() {
   for pid in "${pids[@]}"; do
     wait "$pid" || status=$?
   done
-  note_flows "$shard_count"
+  note_flows "$(count "${qa_maestro_shards[@]}")"
   return "$status"
-}
-
-# Maestro 2.8.0 ignores --include-tags and --exclude-tags for a single flow file.
-select_tagged_flows() {
-  python3 "$mobile_dir/scripts/qa/maestro-tags.py" "$@" -- "${qa_maestro_args[@]}"
-}
-
-hooked_flows() {
-  local index
-  for index in "${!devices[@]}"; do qa_maestro_flows "$index" "$(count "${devices[@]}")"; done
 }
 
 run_device_flows() {
@@ -817,9 +856,7 @@ run_device_flows() {
 }
 
 run_hooked_flows() {
-  local index pid status=0 pids=() all_flows
-  mapfile -t all_flows < <(hooked_flows)
-  select_tagged_flows "${all_flows[@]}" > /dev/null || return "$?"
+  local index pid status=0 pids=()
   for index in "${!devices[@]}"; do
     run_shard run_device_flows "$index" "$debug_dir" &
     pids+=("$!")
@@ -830,20 +867,8 @@ run_hooked_flows() {
   return "$status"
 }
 
-hooked_flows_declared() {
-  local index
-  for index in "${!devices[@]}"; do
-    [[ -z "$(qa_maestro_flows "$index" "$(count "${devices[@]}")")" ]] || return 0
-  done
-  return 1
-}
-
 {% if context.auth_enabled %}prepare_qa_session_bootstrap
-{% endif %}if hooked_flows_declared; then
-  [[ -z "${qa_maestro_shards[*]:-}" ]] || {
-    echo "qa: set qa_maestro_flows or qa_maestro_shards, not both" >&2
-    exit 1
-  }
+{% endif %}if [[ -n "${hooked[*]:-}" ]]; then
   run_hooked_flows
   exit $?
 fi
@@ -855,10 +880,8 @@ set_shard_env 0
 qa_maestro_env 0
 mkdir -p "$debug_dir"
 cd "$mobile_dir"
-mapfile -t flows < <(find .maestro -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) ! -name 'config.y*ml' | sort)
-[[ -n "${flows[*]:-}" ]] || { echo "qa: mobile/.maestro has no flows" >&2; exit 1; }
-
 selected="$(select_tagged_flows "${flows[@]}")" || exit
+[[ "$selected" == "$planned" ]] || check_left_out_flows "$selected" || exit
 mapfile -t flows <<<"$selected"
 flow_count="$(count "${flows[@]}")"
 shards="$(count "${devices[@]}")"

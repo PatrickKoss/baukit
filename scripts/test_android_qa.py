@@ -176,6 +176,7 @@ class AndroidQaTests(unittest.TestCase):
             "android-app-log.py",
             "default-build-variant.py",
             "ios-app-crashes.py",
+            "maestro-left-out.py",
             "maestro-tags.py",
             "maestro-waits.py",
             "run-maestro.sh",
