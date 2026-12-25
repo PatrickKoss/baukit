@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `@baukit/auth-node/session-testing` for Playwright tests. `expectNoStoredToken` fails when `localStorage`, `sessionStorage` or IndexedDB holds a token and names only the places. `recordIssuedTokens` collects the access tokens the API hands out, for tokens that are no JWT. `savedSession` keeps the cookies and the account hint of a signed-in browser and drops the rest.
+
 ## 0.52.0
 
 ### Fixed
