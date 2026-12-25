@@ -34,10 +34,7 @@ class FakeConsentApi {
 
   readonly fetch = async (_input: unknown, init?: ApiRequestInit): Promise<Response> => {
     await Promise.resolve();
-    if (this.held && init?.passNetworkHold !== true) throw new ApiUnavailableError('request', 0);
-    if (this.offline || init?.signal?.aborted === true) {
-      throw new NetworkError('offline', 'request', undefined);
-    }
+    this.#reach(init);
     if (this.globalPrivacyControl && this.records.get(this.account)?.decision !== 'withdrawn') {
       this.record('withdrawn', 'global_privacy_control');
     }
@@ -62,6 +59,13 @@ class FakeConsentApi {
 
   record(decision: string, source = 'user', policyVersion = this.policyVersion): void {
     this.records.set(this.account, { decision, policyVersion, source });
+  }
+
+  #reach(init: ApiRequestInit | undefined): void {
+    if (this.held && init?.passNetworkHold !== true) throw new ApiUnavailableError('request', 0);
+    if (this.offline || init?.signal?.aborted === true) {
+      throw new NetworkError('offline', 'request', undefined);
+    }
   }
 
   #consents(): readonly object[] {

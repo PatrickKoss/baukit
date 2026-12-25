@@ -230,10 +230,11 @@ export class AccountConsent {
     if (!this.#isCurrent(session)) return;
     session.policyVersion = state.policyVersion;
     const record = this.#record(state.consents);
+    if (record?.decision === 'withdrawn') this.#ledger.removeWithdrawal(session.account);
     if (this.#ledger.withdrawal(session.account) === undefined) {
       this.#applyRecord(session, record, refusal);
     } else {
-      await this.#settleWithdrawal(session, init, state.policyVersion, record, refusal);
+      await this.#settleWithdrawal(session, init, state.policyVersion, refusal);
     }
   }
 
@@ -241,15 +242,9 @@ export class AccountConsent {
     session: AccountSession,
     init: ConsentRequestInit,
     policyVersion: string,
-    record: ConsentRecord | undefined,
     refusal: ConsentNotice | undefined,
   ): Promise<void> {
     const { account } = session;
-    if (record?.decision === 'withdrawn') {
-      this.#ledger.removeWithdrawal(account);
-      this.#applyRecord(session, record, refusal);
-      return;
-    }
     const seen = this.#ledger.withdrawal(account)?.policyVersion ?? policyVersion;
     if (refusal !== undefined || seen !== policyVersion) {
       this.#apply('denied', refusal ?? 'policy_changed');
