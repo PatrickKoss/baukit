@@ -24,9 +24,7 @@ export function App(): ReactElement {
   const searchParams = new URLSearchParams(search);
   const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
   const { queryFn, press } = usePressedLoad(listItems);
-  const items = useQuery(
-    queryOptions({ queryKey: ['items'], queryFn, enabled: !settingsOpen }),
-  );
+  const items = useQuery(queryOptions({ queryKey: ['items'], queryFn, enabled: !settingsOpen }));
   useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
   const copy = useCatalog();
