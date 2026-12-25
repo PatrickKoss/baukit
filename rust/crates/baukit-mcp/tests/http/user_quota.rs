@@ -256,6 +256,7 @@ async fn user_bucket_store_failure_fails_closed() -> Result<(), Box<dyn Error>> 
         send(&app, Some(&mint(&issuer, &config, "alice-web")?), list()).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers[header::RETRY_AFTER], "1");
     assert_eq!(body, json!({"error": "rate_limit_unavailable"}));
     Ok(())
 }

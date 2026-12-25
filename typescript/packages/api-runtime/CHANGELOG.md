@@ -6,6 +6,7 @@
 
 - `fakeAccessToken` from `@baukit/api-runtime/testing` builds a sign-in token for tests with `iss`, `iat`, `exp` and a signature as long as a real one. A short token without `iss` and `iat` names no account, so a test with it never reached the code that finds the data of an erased profile.
 - `passNetworkHold: true` as an option of one request sends it although network failures hold the origin, so a press on "Try again" reaches the server. A response ends the hold, a failure does not lengthen it, and a hold from `Retry-After` still rejects. Before, every press failed without a request for up to `maxCooldownMs` after the connection was back.
+- `AccountConsent.refresh({ passNetworkHold: true })` and `poll(id, { passNetworkHold: true })` of the profile erasure client, for a button that a person presses. Only the first read of a `poll` passes the hold. `choose` of `AccountConsent` and `erase` always pass it, because a person decides both.
 - `OriginCooldown.retryAfterUntil(origin, route?)` returns only the hold from `Retry-After`, and `OriginCooldown.reconnected(origin)` drops the network failures of one origin.
 - The type `ApiRequestInit`, the second parameter of `FetchImplementation`. A `fetch` of your own that takes a `RequestInit` still fits. Hand its `init` on, or the option gets lost.
 - `@baukit/api-runtime/ui-locales` with `uiLocales(locale)`, which both sign-in packages use to send the language of the app.
@@ -13,6 +14,7 @@
 ### Fixed
 
 - `new OidcError(...)` works in code that Babel compiles to ES5 classes, as Jest does with `jest-expo`. With `@babel/runtime` 7.29.14 or older it threw `TypeError: Cannot call a class as a function`, so `instanceof OidcError` was false for the caught error. Remove a `transform` with `engine: 'hermes'` from your Jest configuration if you added it for this.
+- A device clock that is set back no longer keeps an origin or a route blocked for the size of the jump. The next call cuts each hold to `maxRetryAfterHoldMs` or `maxCooldownMs` from the new time.
 
 ## 0.52.0
 

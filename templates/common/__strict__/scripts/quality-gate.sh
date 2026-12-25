@@ -950,6 +950,8 @@ step_openapi() {
       cp "$consumer" "$consumer_snapshot/$consumer"
     done
   fi
+  echo "quality gate: this step checks the clients against $(manifest_value openapi.schema)," \
+    "and the backend test openapi_drift checks that file against the Rust code"
   sh scripts/openapi-client.sh
   manifest_value openapi.consumers | while IFS= read -r consumer; do
     if [ "$has_git_history" = true ]; then

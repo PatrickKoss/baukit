@@ -10,6 +10,7 @@ import {
 
 const INTERVAL_MS = 10_000;
 const NOW = Date.UTC(2026, 0, 1);
+const YEAR_MS = 365 * 24 * 60 * 60 * 1_000;
 
 interface Timers extends SyncSchedulerEnvironment {
   goOnline(): void;
@@ -108,6 +109,44 @@ describe('SyncScheduler defaults', () => {
     await settle();
     expect(env.pending()).toEqual([7_000]);
     env.fire(7_000);
+    await done;
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again after 60 s when retryAt lies 100 years ahead', async () => {
+    const env = environment(false);
+    const retryAt = new Date(Date.UTC(2126, 0, 1)).toISOString();
+    const run = failing(new SyncRateLimitError('slow down', retryAt, null));
+    const scheduler = new SyncScheduler(run, env, { now: () => NOW });
+
+    const done = scheduler.trigger();
+    await settle();
+    expect(env.pending()).toEqual([60_000]);
+    env.fire(60_000);
+    await done;
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['back', -YEAR_MS, 60_000],
+    ['ahead', YEAR_MS, 0],
+  ])('waits at most 60 s after the device clock jumped %s by a year', async (_, jump, wait) => {
+    const env = environment(false);
+    let clock = NOW;
+    const run = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(() => {
+        const retryAt = new Date(clock + 7_000).toISOString();
+        clock += jump;
+        return Promise.reject(new SyncRateLimitError('slow down', retryAt, '7'));
+      })
+      .mockResolvedValue();
+    const scheduler = new SyncScheduler(run, env, { now: () => clock });
+
+    const done = scheduler.trigger();
+    await settle();
+    expect(env.pending()).toEqual([wait]);
+    env.fire(wait);
     await done;
     expect(run).toHaveBeenCalledTimes(2);
   });

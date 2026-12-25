@@ -258,7 +258,8 @@ at 14:05". Do not set the option for a call that a timer or a loop makes, or the
 wrapper or an `openapi-fetch` middleware builds a new `Request`, hand the option on in the `init`, because a new
 `Request` does not carry it.
 
-Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Retry-After` dates.
+Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Retry-After` dates. After the
+device clock was set back, the next call cuts each hold to its limit from the new time.
 
 Each runtime keeps its own cooldown. To share one between runtimes that call the same API, for
 example an app runtime and a separate erasure runtime with different auth handling, create one
@@ -396,6 +397,9 @@ if (receipt.status === 'pending' && receipt.operationId !== null) {
 }
 ```
 
+Call `erase` only when a person confirmed the deletion. It passes the hold after network failures. Pass
+`passNetworkHold: true` to `poll` for a press on "Check again"; only its first read passes the hold.
+
 `erase` sends `DELETE /me` with `Idempotency-Key`, and `poll` reads `GET /me/erasures/{operationId}`. Pass `routes: { eraseMethod, erasePath, statusPath }` for other routes, for example `{ eraseMethod: 'POST', erasePath: '/v1/me/erasure', statusPath: '/v1/me/erasure/{operationId}' }`; `templateProfileErasureRoutes` holds the defaults. It validates the 200 completed
 and 202 pending bodies. A network drop, abort after sending, malformed success
 body, or uncertain server error throws `AmbiguousProfileErasureError`. Its code
@@ -451,7 +455,7 @@ const { consent: state, notice, loading } = consent.getSnapshot();
 - An app that also stores the choice in its own settings calls `choose` for a refusal first and saves after. If the app closes in between, a refusal that waits for the save is lost. A grant can come after the save.
 
 `notice` tells the UI why to say something: `policy_changed`, `global_privacy_control` or `not_saved`.
-`loading` is true until the first read of a signed-in account's choice ends. Show a loading text instead of `state` until then, and a retry that calls `refresh()` for `not_saved`.
+`loading` is true until the first read of a signed-in account's choice ends. Show a loading text instead of `state` until then, and for `not_saved` a button that calls `refresh({ passNetworkHold: true })`. Call `refresh()` without it when no person asked. `choose` always passes the hold after network failures.
 
 ## API tokens and connected agents
 

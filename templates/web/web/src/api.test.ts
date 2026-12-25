@@ -15,7 +15,7 @@ describe('listItems', () => {
       requestIdFactory: () => '00000000-0000-4000-8000-000000000001',
     });
 
-    await expect(listItems(runtime.fetch)).resolves.toEqual([
+    await expect(listItems({}, runtime.fetch)).resolves.toEqual([
       { id: '018f0000-0000-7000-8000-000000000001', name: 'First item' },
     ]);
     mock.assertRequest(0, {
