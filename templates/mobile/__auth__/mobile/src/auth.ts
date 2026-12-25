@@ -38,6 +38,7 @@ import {
   authFailure,
   shouldReportRenewalError,
   signInFeedback,
+  type AuthAnnouncement,
   type AuthFailure,
 } from './auth-feedback';
 import { useNextAccount } from './next-account';
@@ -174,9 +175,10 @@ export interface ProductAuth {
   readonly retrySession?: () => void;
   /** Why the provider refused the last sign-in, until the next one starts. */
   readonly signInRefusal?: SignInRefusal | undefined;
-  /** Show it with `t(error)` from the namespace `settings`. */
+  /** Show it with `t(error.text)` from the namespace `settings`. */
   readonly error?: AuthFailure;
-  readonly announcement?: string;
+  /** Show it with `t(announcement.text)` from the namespace `settings`. */
+  readonly announcement?: AuthAnnouncement;
   readonly sessionExpired: boolean;
   readonly sessionExpiredReason?: SessionExpiredReason;
   /** What the server said about the profile when the reason is `profile_erased`. */
@@ -220,7 +222,7 @@ type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'signInStopped'> & {
   readonly refusedFor?: AuthorizationFailureReason | undefined;
 };
 
-const EXPIRED_ANNOUNCEMENT = 'Your session expired. Sign in again to continue.';
+const SESSION_EXPIRED: AuthAnnouncement = { text: 'sessionExpired' };
 
 function onlyError({ error }: Notice): Notice {
   return error === undefined ? {} : { error };
@@ -393,7 +395,7 @@ function useAuthState(): ProductAuth {
   const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
     setNotice({});
     const outcome = await runSignOut();
-    if (outcome.status === 'failed') setNotice({ error: 'signOutFailed' });
+    if (outcome.status === 'failed') setNotice({ error: { text: 'signOutFailed' } });
     return outcome.status === 'done' ? outcome.value : undefined;
   }, [runSignOut, setNotice]);
 
@@ -408,7 +410,7 @@ function useAuthState(): ProductAuth {
     ...(ended === undefined
       ? {}
       : {
-          announcement: EXPIRED_ANNOUNCEMENT,
+          announcement: SESSION_EXPIRED,
           sessionExpiredReason: ended.reason,
           erased: ended.erased,
         }),

@@ -176,7 +176,7 @@ describe('useAuth', () => {
 
     const { result } = await renderAuth();
 
-    expect(result.current.error).toBe('signInUnreachable');
+    expect(result.current.error).toEqual({ text: 'signInUnreachable' });
     expect(result.current.subject).toBeUndefined();
   });
 
@@ -205,7 +205,7 @@ describe('useAuth', () => {
 
       expect(result.current.sessionExpired).toBe(true);
       expect(result.current.sessionExpiredReason).toBe(reason);
-      expect(result.current.announcement).toBe('Your session expired. Sign in again to continue.');
+      expect(result.current.announcement).toEqual({ text: 'sessionExpired' });
     },
   );
 
@@ -237,7 +237,7 @@ describe('useAuth', () => {
       sessionExpired: true,
       sessionExpiredReason: 'refresh_rejected',
     });
-    expect(result.current.announcement).toMatch(/expired/u);
+    expect(result.current.announcement).toEqual({ text: 'sessionExpired' });
   });
 
   it('keeps a transient renewal failure silent while the token is still valid', async () => {
@@ -264,7 +264,7 @@ describe('useAuth', () => {
     await act(() => jest.advanceTimersByTimeAsync(0));
 
     expect(client.accessToken.mock.calls).toHaveLength(1);
-    expect(result.current.error).toBe('sessionNotRenewed');
+    expect(result.current.error).toEqual({ text: 'sessionNotRenewed' });
   });
 
   it('reports a terminal renewal failure before expiry and stops renewing', async () => {
@@ -275,7 +275,7 @@ describe('useAuth', () => {
     const { result } = await renderAuth();
 
     await act(() => jest.advanceTimersByTimeAsync(expiresInMs - REFRESH_LEAD_MS));
-    expect(result.current.error).toBe('sessionNotRenewed');
+    expect(result.current.error).toEqual({ text: 'sessionNotRenewed' });
 
     await act(() => jest.advanceTimersByTimeAsync(10 * 60_000));
     expect(client.accessToken.mock.calls).toHaveLength(1);
@@ -306,7 +306,7 @@ describe('useAuth', () => {
     await act(() => result.current.signIn());
 
     expect(client.signIn.mock.calls).toEqual([[{}]]);
-    expect(result.current.announcement).toBe('Sign in cancelled. You can try again.');
+    expect(result.current.announcement).toEqual({ text: 'signInCancelled' });
   });
 
   it('reports a failed sign-in', async () => {
@@ -316,7 +316,7 @@ describe('useAuth', () => {
     const outcome = await act(() => result.current.signIn());
 
     expect(outcome).toBeUndefined();
-    expect(result.current.error).toBe('signInFailed');
+    expect(result.current.error).toEqual({ text: 'signInFailed' });
   });
 
   it('returns the sign-out result and reports a failed sign-out', async () => {
@@ -329,7 +329,7 @@ describe('useAuth', () => {
 
     expect(completed).toEqual({ providerLogout: 'completed' });
     expect(failed).toBeUndefined();
-    expect(result.current.error).toBe('signOutFailed');
+    expect(result.current.error).toEqual({ text: 'signOutFailed' });
   });
 
   it('tells a failed provider logout apart from an account that is still signed in', async () => {

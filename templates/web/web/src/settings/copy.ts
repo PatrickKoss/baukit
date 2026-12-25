@@ -13,6 +13,11 @@ const english = {
   finishingSignIn: 'Finishing sign-in…',
   openingRegistration: 'Opening registration…',
   signInStopped: 'Sign-in did not finish. Sign in again.',
+  signInNotOpened: 'Could not open sign-in. Try again.',
+  signInFailed: 'Signing in did not work. Try again.',
+  signInUnreachable: 'The sign-in service did not answer. Check your connection, then try again.',
+  sessionNotRenewed: 'Your session could not be renewed. Check your connection, or sign in again.',
+  localDataNotClosed: 'Could not close local account data.',
   createAccount: 'Create account',
   signInRefusal: {
     already_signed_in: {
@@ -57,6 +62,13 @@ const german = {
   finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
   openingRegistration: 'Registrierung wird geöffnet…',
   signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
+  signInNotOpened: 'Die Anmeldung konnte nicht geöffnet werden. Versuche es erneut.',
+  signInFailed: 'Anmelden hat nicht geklappt. Versuche es erneut.',
+  signInUnreachable:
+    'Der Anmeldedienst hat nicht geantwortet. Prüfe deine Verbindung und versuche es erneut.',
+  sessionNotRenewed:
+    'Deine Sitzung wurde nicht verlängert. Prüfe deine Verbindung oder melde dich erneut an.',
+  localDataNotClosed: 'Die lokalen Daten deines Kontos konnten nicht geschlossen werden.',
   createAccount: 'Konto erstellen',
   signInRefusal: {
     already_signed_in: {

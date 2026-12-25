@@ -33,10 +33,11 @@ async function loadItems(): Promise<readonly Item[]> {
 }
 
 function useItems(): ItemsState {
+  const { t } = useTranslation('status');
   const { state, latest = [] } = useAsyncData(loadItems);
   return {
     items: latest,
-    error: state.status === 'failed' ? 'Could not load items.' : undefined,
+    error: state.status === 'failed' ? t('itemsFailed') : undefined,
     loading: state.status === 'running',
   };
 }
@@ -79,6 +80,7 @@ export default function TodayScreen(): ReactElement {
   const { theme } = useTheme();
   const styles = createStyles(theme);
   const itemsState = useItems();
+  const { t } = useTranslation('home');
   const headingRef = useRef<Text>(null);
   const { analytics, consent, notice } = useAnalyticsConsent();
   const { items, loading } = itemsState;
@@ -103,7 +105,7 @@ export default function TodayScreen(): ReactElement {
         >
           {PRODUCT_NAME}
         </Text>
-        <Text style={styles.subtitle}>Items from the shared backend API</Text>
+        <Text style={styles.subtitle}>{t('subtitle')}</Text>
 
         <ItemsCard state={itemsState} styles={styles} accent={theme.color.accentControl} />
 

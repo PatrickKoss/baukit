@@ -40,14 +40,10 @@ interface AuthenticatedData {
 
 const NO_ITEMS: readonly Item[] = [];
 
-function loadErrorMessage(cause: unknown, accountChanged: string): string {
-  if (isAccountChangedError(cause)) return accountChanged;
-  if (isPersistenceIdentityMismatchError(cause)) {
-    return 'The server account does not match this local data partition.';
-  }
-  return hasErrorCode(cause, 'local_data_not_closed')
-    ? 'Could not safely close local account data.'
-    : 'Could not load authenticated data.';
+function loadFailure(cause: unknown) {
+  if (isAccountChangedError(cause)) return 'accountChanged';
+  if (isPersistenceIdentityMismatchError(cause)) return 'localDataMismatch';
+  return hasErrorCode(cause, 'local_data_not_closed') ? 'localDataNotClosed' : 'dataFailed';
 }
 
 async function loadAuthenticatedData(
@@ -97,8 +93,7 @@ function useAuthenticatedItems(
   return {
     items: latest?.items ?? NO_ITEMS,
     user: latest?.user,
-    error:
-      state.status === 'failed' ? loadErrorMessage(state.error, t('accountChanged')) : undefined,
+    error: state.status === 'failed' ? t(loadFailure(state.error)) : undefined,
     loading: state.status === 'running',
   };
 }
@@ -116,9 +111,7 @@ function LocalDataBlocked({
   return (
     <>
       <Text accessibilityLiveRegion="assertive" style={styles.error}>
-        {canRetry
-          ? 'Could not open your local data.'
-          : 'Local data is blocked. Sign in again or contact support before continuing.'}
+        {t(canRetry ? 'localDataNotOpened' : 'localDataBlocked')}
       </Text>
       {canRetry ? <ActionButton label={t('retry')} onPress={retry} secondary /> : null}
     </>
@@ -135,22 +128,28 @@ function IdentityCard({
   readonly styles: Styles;
 }): ReactElement {
   const auth = useAuth();
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation(['home', 'settings']);
+  const loading = t('identityLoading');
   return (
     <View style={styles.card}>
-      <Text style={styles.sectionTitle}>Identity</Text>
-      {auth.error === undefined ? null : <Text style={styles.error}>{t(auth.error)}</Text>}
+      <Text style={styles.sectionTitle}>{t('identityTitle')}</Text>
+      {auth.error === undefined ? null : (
+        <Text style={styles.error}>{t(auth.error.text, { ns: 'settings' })}</Text>
+      )}
       <LocalDataBlocked localData={localData} styles={styles} />
       {auth.announcement === undefined ? null : (
         <Text accessibilityLiveRegion="polite" style={styles.muted}>
-          {auth.announcement}
+          {t(auth.announcement.text, { ns: 'settings' })}
         </Text>
       )}
       <Text style={styles.muted}>
-        OIDC subject {auth.subject}; backend subject {user?.subject ?? 'loading…'}; internal user ID{' '}
-        {user?.id ?? 'loading…'}.
+        {t('identity', {
+          subject: auth.subject,
+          backendSubject: user?.subject ?? loading,
+          userId: user?.id ?? loading,
+        })}
       </Text>
-      <Text style={styles.muted}>Local data: {localData.state.status}.</Text>
+      <Text style={styles.muted}>{t(`localData.${localData.state.status}`)}</Text>
     </View>
   );
 }
@@ -175,8 +174,8 @@ function ItemsCard({
       {loading || localStatus === 'initializing' ? (
         <View style={styles.loading}>
           <ActivityIndicator
-            accessibilityHint="Wait until the authenticated local partition is ready"
-            accessibilityLabel="Preparing local data"
+            accessibilityHint={t('localDataOpeningHint', { ns: 'home' })}
+            accessibilityLabel={t('localDataOpening', { ns: 'home' })}
             color={accent}
           />
           <Text style={styles.muted}>{t('loadingItems', { ns: 'bootstrap' })}</Text>
@@ -197,6 +196,7 @@ function ItemsCard({
 export default function TodayScreen(): ReactElement {
   const { theme } = useTheme();
   const styles = createStyles(theme);
+  const { t } = useTranslation('home');
   const auth = useAuth();
   const localData = useAuthenticatedLocalData();
   const partition =
@@ -217,7 +217,7 @@ export default function TodayScreen(): ReactElement {
       <ScrollView contentContainerStyle={styles.page}>
         <Text style={styles.eyebrow}>BAUKIT MOBILE</Text>
         <Text style={styles.title}>{PRODUCT_NAME}</Text>
-        <Text style={styles.subtitle}>Standard OIDC discovery + authorization code PKCE</Text>
+        <Text style={styles.subtitle}>{t('subtitle')}</Text>
 
         <IdentityCard localData={localData} user={data.user} styles={styles} />
         <ItemsCard
