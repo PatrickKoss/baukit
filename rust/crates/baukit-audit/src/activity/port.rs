@@ -60,9 +60,10 @@ pub trait TransactionalActivityLog: ActivityLog {
     /// The first activity of an owner creates the feed. Call it behind the erasure fence, or a late
     /// write gives an erased account a new feed.
     ///
-    /// A second transaction that records the same repeat waits until this one ends. Other
-    /// activities never wait for it, also not those of the same owner. Record right after the
-    /// change itself, whose row lock makes the same two transactions wait anyway.
+    /// Two kinds of transactions wait until this one ends. One records the same repeat. Record right
+    /// after the change itself, whose row lock makes the same two transactions wait anyway. The other
+    /// needs a feed that this transaction creates, for the first activity of its owner or of the
+    /// acting member. Once the feed is committed, different activities of one owner do not wait.
     fn record_in<A: ActivityAction>(
         &self,
         connection: &mut PgConnection,

@@ -257,7 +257,9 @@ A batch writes one entry with its count and no target. Such entries never merge.
 a batch on its own: every merging record holds one advisory lock until the transaction ends.
 
 A repeat waits for an open transaction that recorded the same edit. Two edits of one object already wait
-for each other at the row of the object, if you record after the change. Other edits do not wait.
+for each other at the row of the object, if you record after the change. Other edits do not wait, with one
+exception. The first entry of an owner creates the feed, so a second first entry of that owner waits until
+the first transaction ends. The same holds for the feed of a member who acts for the first time.
 
 ### Reading
 

@@ -202,7 +202,7 @@ async fn count_repeat(
            WHERE feed = $1 AND id >= $2 AND id < $3 AND target_id = $5 AND target_kind = $6 \
              AND action = $7 AND outcome = $8 AND actor_kind = $9 \
              AND actor_feed IS NOT DISTINCT FROM $10 AND via = $11 \
-             AND via_id IS NOT DISTINCT FROM $12\
+             AND via_id IS NOT DISTINCT FROM $12 \
            ORDER BY id DESC LIMIT 1)",
     )
     .bind(feed)
