@@ -3,7 +3,7 @@ import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 
 import { ApiError, createApiFetch, isApiError } from './index.js';
-import { createPermissionsClient } from './permissions.js';
+import { createPermissionsClient, permissionFailure } from './permissions.js';
 
 const TOKEN = {
   id: 'token-1',
@@ -132,7 +132,26 @@ describe('permissions client', () => {
     const error: unknown = await client
       .createApiToken({ name: 'Backup', permissions: ['items:read'], expiresInDays: 90 })
       .catch((reason: unknown) => reason);
-    expect(error).toBeInstanceOf(TypeError);
+    expect(permissionFailure(error)).toEqual({ code: 'no_answer' });
     expect(inspect(error)).not.toContain('bk_secret');
+  });
+
+  it('reports a change whose answer breaks off as one that may have worked', async () => {
+    const client = createPermissionsClient(() => {
+      const body = new ReadableStream({
+        start: (controller) => {
+          controller.error(new TypeError('terminated'));
+        },
+      });
+      return Promise.resolve(new Response(body));
+    });
+    const change = { label: null, permissions: ['items:read'], expiresAt: GRANT.expiresAt };
+    for (const answer of [
+      client.changeAgentGrant('grant-1', change),
+      client.reconnectAgentGrant('grant-1'),
+    ]) {
+      const error: unknown = await answer.catch((reason: unknown) => reason);
+      expect(permissionFailure(error)).toEqual({ code: 'no_answer' });
+    }
   });
 });

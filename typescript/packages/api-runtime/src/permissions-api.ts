@@ -63,17 +63,17 @@ export interface AgentGrantChange {
 }
 
 export interface PermissionsClient {
-  permissions(init?: ApiRequestInit): Promise<readonly Permission[]>;
-  apiTokens(init?: ApiRequestInit): Promise<readonly ApiToken[]>;
-  createApiToken(token: NewApiToken): Promise<CreatedApiToken>;
+  readonly permissions: (init?: ApiRequestInit) => Promise<readonly Permission[]>;
+  readonly apiTokens: (init?: ApiRequestInit) => Promise<readonly ApiToken[]>;
+  readonly createApiToken: (token: NewApiToken) => Promise<CreatedApiToken>;
   /** Also resolves when the token was revoked before. */
-  revokeApiToken(id: string): Promise<void>;
-  agentGrants(init?: ApiRequestInit): Promise<readonly AgentGrant[]>;
-  changeAgentGrant(id: string, change: AgentGrantChange): Promise<AgentGrant>;
+  readonly revokeApiToken: (id: string) => Promise<void>;
+  readonly agentGrants: (init?: ApiRequestInit) => Promise<readonly AgentGrant[]>;
+  readonly changeAgentGrant: (id: string, change: AgentGrantChange) => Promise<AgentGrant>;
   /** Also resolves when the grant was revoked before. */
-  revokeAgentGrant(id: string): Promise<void>;
+  readonly revokeAgentGrant: (id: string) => Promise<void>;
   /** Connects a revoked or expired agent again, with the default permissions and a new ID. */
-  reconnectAgentGrant(id: string): Promise<AgentGrant>;
+  readonly reconnectAgentGrant: (id: string) => Promise<AgentGrant>;
 }
 
 const isAction = isOneOf(PERMISSION_ACTIONS);
@@ -148,6 +148,26 @@ async function parsed<T>(
   return value;
 }
 
+/** The server accepted a change, but its answer is cut off or invalid. Holds no part of the answer. */
+export class UnreadableChangeError extends TypeError {
+  constructor() {
+    super('The API accepted a permissions change, but its answer is unreadable.');
+    this.name = 'UnreadableChangeError';
+  }
+}
+
+async function parsedChange<T>(
+  answer: Promise<Response>,
+  guard: (value: unknown) => value is T,
+): Promise<T> {
+  const response = await answer;
+  try {
+    return await parsed(Promise.resolve(response), guard);
+  } catch {
+    throw new UnreadableChangeError();
+  }
+}
+
 function json(method: string, body: unknown): ApiRequestInit {
   return {
     method,
@@ -175,13 +195,15 @@ export function createPermissionsClient(fetch: FetchImplementation): Permissions
     permissions: async (init) =>
       (await parsed(fetch('/permissions', init), isPermissionList)).permissions,
     apiTokens: (init) => parsed(fetch('/api-tokens', init), isListOf(isApiToken)),
-    createApiToken: (body) => parsed(fetch('/api-tokens', json('POST', body)), isCreatedApiToken),
+    createApiToken: (body) =>
+      parsedChange(fetch('/api-tokens', json('POST', body)), isCreatedApiToken),
     revokeApiToken: (id) => revoke(fetch(token(id), { method: 'DELETE' }), 'api_token_not_found'),
     agentGrants: (init) => parsed(fetch('/agent-grants', init), isListOf(isAgentGrant)),
-    changeAgentGrant: (id, change) => parsed(fetch(grant(id), json('PATCH', change)), isAgentGrant),
+    changeAgentGrant: (id, change) =>
+      parsedChange(fetch(grant(id), json('PATCH', change)), isAgentGrant),
     revokeAgentGrant: (id) =>
       revoke(fetch(grant(id), { method: 'DELETE' }), 'agent_grant_not_found'),
     reconnectAgentGrant: (id) =>
-      parsed(fetch(`${grant(id)}/reconnect`, { method: 'POST' }), isAgentGrant),
+      parsedChange(fetch(`${grant(id)}/reconnect`, { method: 'POST' }), isAgentGrant),
   };
 }

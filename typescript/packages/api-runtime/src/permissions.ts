@@ -10,6 +10,7 @@ import {
 } from './index.js';
 import {
   PERMISSION_ACTIONS,
+  UnreadableChangeError,
   type AgentGrant,
   type AgentGrantChange,
   type ApiToken,
@@ -46,7 +47,9 @@ const CLOCK_MARGIN_MS = 300_000;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
 const HTTP_TOO_MANY_REQUESTS = 429;
+const HTTP_BAD_GATEWAY = 502;
 const HTTP_UNAVAILABLE = 503;
+const HTTP_GATEWAY_TIMEOUT = 504;
 
 const isRiskyAction = isOneOf(['delete', 'send', 'spend', 'fetch']);
 
@@ -219,7 +222,7 @@ export function credentialState(
  * Why a call failed, for a translated text.
  *
  * - `not_found`: revoked, replaced or expired in the meantime. Load the list again.
- * - `no_answer`: the server may have done it. Load the list again before another try.
+ * - `no_answer`: the server may have done it, or it did and its answer was unreadable. Load the list again before another try.
  * - `unavailable`: the server did not do it. `retryAt` is in epoch milliseconds, if known.
  * - `not_allowed`: the session may not manage permissions.
  */
@@ -275,6 +278,9 @@ function statusFailure(status: number): PermissionFailure {
       return { code: 'not_allowed' };
     case HTTP_TOO_MANY_REQUESTS:
       return { code: 'too_many_requests' };
+    case HTTP_BAD_GATEWAY:
+    case HTTP_GATEWAY_TIMEOUT:
+      return { code: 'no_answer' };
     case HTTP_UNAVAILABLE:
       return { code: 'unavailable', retryAt: undefined };
     default:
@@ -286,7 +292,7 @@ function statusFailure(status: number): PermissionFailure {
 export function permissionFailure(error: unknown): PermissionFailure {
   if (isAccountChangedError(error)) return { code: 'account_changed' };
   if (isApiUnavailableError(error)) return { code: 'unavailable', retryAt: error.retryAt };
-  if (isNetworkError(error)) return { code: 'no_answer' };
+  if (isNetworkError(error) || error instanceof UnreadableChangeError) return { code: 'no_answer' };
   if (isApiError(error)) return apiFailure(error) ?? statusFailure(error.status);
   return isHttpError(error) ? statusFailure(error.status) : { code: 'unexpected' };
 }
