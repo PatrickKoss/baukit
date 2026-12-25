@@ -879,6 +879,7 @@ async fn platform_routes_sit_inside_the_rate_limiter() -> Result<(), Box<dyn Err
         Router::new(),
         [services.router],
         baukit_auth::AuthState::new(verifier),
+        &{{ context.app_crate }}_api::access::access_table()?,
         Some(&limits),
     )?;
 {% else %}    let app = rate_limited(services.router, Some(&limits));

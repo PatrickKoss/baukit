@@ -37,7 +37,7 @@ export function DeleteProfileRoute({
         if (subject === undefined || profileId === undefined) {
           throw new Error('No confirmed profile.');
         }
-        client.current = await createDeleteProfileClient(subject);
+        client.current = await createDeleteProfileClient(profileId);
         return deleteProfile({
           profileId,
           client: client.current,

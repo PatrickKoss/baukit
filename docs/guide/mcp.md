@@ -173,10 +173,11 @@ This follows [MCP authorization 2026-07-28](https://modelcontextprotocol.io/spec
 ### Permissions of a tool
 
 A tool, a resource, a resource template and a prompt each have a list `permissions`, and the caller
-needs all of them. They are the same `Permission` constants that the
-[access table of the routes](auth.md#say-who-may-use-each-route) uses, such as `notes:read`. The name
-of the permission is also the OAuth scope. The router does not start when a list is empty or a name
-is not `<resource>:<action>`.
+needs all of them. They are the same `Permission` constants that the [access table of the
+routes](auth.md#say-who-may-use-each-route) uses, such as `notes:read`. In a generated product they
+are in `access.rs` of the `-api` crate, which the MCP crate depends on. The name of the permission
+is also the OAuth scope. The router does not start when a list is empty or a name is not
+`<resource>:<action>`.
 
 The actions decide the hints that a client reads before it runs a tool:
 
@@ -227,6 +228,33 @@ not see the other tools, and it gets the 403 that names their scope only when it
 
 A client may request a scope that `scopes_supported` does not list. The authorization server still has
 to offer it: in Keycloak, add each write scope to the MCP client's optional client scopes.
+
+### Let the user decide per client
+
+`ClientGrantPolicy` wraps the product's `AuthenticationPolicy` and adds the stored grant of the client
+to the decision. A client then has only the scopes that the token carries and the user allows:
+
+```rust
+use baukit_auth::client_grant::{ClientGrantStore, GrantCheck, GrantOwner};
+use baukit_mcp::{AuthenticationPolicy, ClientGrantPolicy};
+
+fn policy(
+    selected: impl AuthenticationPolicy,
+    check: GrantCheck<impl ClientGrantStore, impl GrantOwner>,
+) -> impl AuthenticationPolicy {
+    ClientGrantPolicy::new(selected, check)
+}
+```
+
+- A tool that the grant does not allow answers a tool error with the code `grant_required`. Its text
+  names the permission and the settings page, so the model can tell the user. Resources and prompts
+  answer a JSON-RPC error with the same data.
+- A revoked, expired or unnamed client gets HTTP 403 `{"error":"grant_required"}` with `message` and
+  `manageUrl`. Neither answer has a `WWW-Authenticate` header, because a new sign-in does not help.
+- A scope that only the token lacks still answers 403 `insufficient_scope`.
+
+`Principal::caller` returns the caller for `Caller::recheck`, which a tool calls before its write
+commits. See [connected OAuth clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients).
 
 ### Failures and quotas
 

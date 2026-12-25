@@ -468,9 +468,17 @@ caller has only its permissions. `baukit_auth::access` holds the table that name
 public, for sessions only, or with the permissions it needs. A documented operation without a rule
 stops the start, and any other route without a rule answers 403.
 
-With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clients`. Without the list
-every token counts as an agent's. Clerk and WorkOS session tokens carry a `sid` claim and need no
-list.
+A generated backend has its rules in `access.rs` of its `-api` crate. `protect_routes` puts the
+router and every router that is merged late behind them. `backend/permissions.json` lists the
+permissions, `make openapi` writes it, and `backend/tests/composed/access.rs` fails when a route has no
+rule or the file is stale. A backend without sign-in has no principal, so it has no rules.
+
+With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clients`. Without the
+list every token counts as an agent's. In a generated backend that is `auth.first_party_clients`, or
+`<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array. It defaults to the web and mobile clients of
+the generated realm, and the client of an enabled browser session always counts. When your own app
+gets 403 `permission_denied`, compare the `azp` of its token with this list. Clerk and WorkOS
+session tokens carry a `sid` claim and need no list.
 
 In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls every route of the
 table without the right it needs. It names each handler that sits outside the layer. The
@@ -482,6 +490,17 @@ the table, the layer order and the rules for each provider.
 `ClientGrantService` keeps one grant for each OAuth client that an account connected. A new client
 gets the read permissions that the product names as defaults, for 90 days. The user can change,
 revoke and reconnect it, and the service reads the row on every request.
+
+Three places use the grant:
+
+1. `check_client_grant` in front of `enforce_access` for REST.
+2. `baukit_mcp::ClientGrantPolicy` around the authentication policy of `/mcp`.
+3. `Caller::recheck` in each write transaction, after its own statements and before it records an audit
+   entry. Without it, a request that waited can still write after the revoke. It also covers a revoked
+   API token.
+
+A client without the needed grant gets `grant_required` with the address of the settings page, and does
+not sign in again.
 
 No template generates the table or the routes. Copy
 `rust/crates/baukit-auth/migrations/0007_baukit_auth_client_grants.sql`, add the foreign key to the

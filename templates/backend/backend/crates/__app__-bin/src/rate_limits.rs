@@ -1,7 +1,10 @@
 {% if context.auth_enabled %}use std::{error::Error, time::Duration};
 
 use axum::{Router, extract::Request, http::Method, middleware};
-use baukit_auth::{AuthState, IdentityVerifier, Principal};
+use baukit_auth::{
+    AuthState, IdentityVerifier, Principal,
+    access::{AccessTable, enforce_access},
+};
 use baukit_ratelimit::{
     AuthenticatedRouteGroupOptions, Quota, RateLimitOptions, SharedRateLimitStore,
 };
@@ -29,13 +32,14 @@ pub fn rate_limited(router: Router, limits: Option<&RateLimits>) -> Router {
     }
 }{% if context.auth_enabled %}
 
-/// Authenticates and limits `items`, then merges each router in `late` behind its own limiter.
+/// Authenticates and limits `items`, then merges each router in `late` behind its own limiter. Every
+/// route also follows its rule in `access`, so each router of the public API goes through here.
 ///
 /// The IP limiter runs before `establish_principal`, so junk bearers are throttled per client
 /// before any token verification. The identity limiter runs after it.
 ///
 /// Routers in `late` verify callers themselves (MCP, browser sessions, signed webhooks), so
-/// they skip `establish_principal` and fall into the IP bucket.
+/// they skip `establish_principal` and fall into the IP bucket. Their rules are `Public`.
 ///
 /// # Errors
 ///
@@ -44,8 +48,10 @@ pub fn protect_routes(
     items: Router,
     late: impl IntoIterator<Item = Router>,
     auth: AuthState<impl IdentityVerifier>,
+    access: &AccessTable,
     limits: Option<&RateLimits>,
 ) -> Result<Router, Box<dyn Error>> {
+    let items = guarded(items, access);
     let items = match limits {
         Some(limits) => baukit_ratelimit::authenticated_route_group(
             items,
@@ -64,9 +70,22 @@ pub fn protect_routes(
         baukit_auth::establish_principal,
     ));
     let items = rate_limited(items, ip.as_ref());
-    Ok(late.into_iter().fold(items, |router, late| {
-        router.merge(rate_limited(late, limits))
+    Ok(late.into_iter().fold(items, |api, router| {
+        let router = guarded(router, access);
+        api.merge(rate_limited(router, limits))
     }))
+}
+
+/// `Router::route_layer` panics on a router without routes, such as the one of a disabled MCP.
+fn guarded(router: Router, access: &AccessTable) -> Router {
+    if router.has_routes() {
+        router.route_layer(middleware::from_fn_with_state(
+            access.clone(),
+            enforce_access,
+        ))
+    } else {
+        router
+    }
 }
 
 #[derive(Clone, Copy)]

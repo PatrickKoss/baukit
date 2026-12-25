@@ -46,7 +46,7 @@ describe('delete profile service', () => {
             };
       const fetch = new MockFetch().enqueueJson(body, { status });
       vi.stubGlobal('fetch', fetch.fetch);
-      const client = await createDeleteProfileClient('private-subject');
+      const client = await createDeleteProfileClient('profile-a');
       const result = await deleteProfile({
         profileId: 'profile-a',
         client,
@@ -70,7 +70,7 @@ describe('delete profile service', () => {
       throw new Error('Storage unavailable');
     });
     const eraseLocalPartition = vi.fn(() => Promise.resolve());
-    const client = await createDeleteProfileClient('private-subject');
+    const client = await createDeleteProfileClient('profile-a');
     await expect(
       deleteProfile({
         profileId: 'profile-a',
@@ -94,7 +94,7 @@ describe('delete profile service', () => {
     vi.stubGlobal('fetch', fetch.fetch);
     const eraseLocalPartition = vi.fn(() => Promise.resolve());
     const onSignedOut = vi.fn();
-    const first = await createDeleteProfileClient('private-subject');
+    const first = await createDeleteProfileClient('profile-a');
     const result = await deleteProfile({
       profileId: 'profile-a',
       client: first,
@@ -104,9 +104,9 @@ describe('delete profile service', () => {
     expect(result.status).toBe('ambiguous');
     expect(eraseLocalPartition).not.toHaveBeenCalled();
     expect(authClient.clearSession).not.toHaveBeenCalled();
-    expect(JSON.stringify(localStorage)).not.toContain('private-subject');
+    expect(JSON.stringify(localStorage)).not.toContain('profile-a');
 
-    const second = await createDeleteProfileClient('private-subject');
+    const second = await createDeleteProfileClient('profile-a');
     await expect(
       deleteProfile({
         profileId: 'profile-a',
@@ -129,7 +129,7 @@ describe('delete profile service', () => {
       .enqueueJson({ status: 'pending', operationId }, { status: 202 })
       .enqueueJson({ status: 'completed', operationId });
     vi.stubGlobal('fetch', fetch.fetch);
-    const client = await createDeleteProfileClient('subject');
+    const client = await createDeleteProfileClient('profile-a');
     await deleteProfile({
       profileId: 'profile-a',
       client,
@@ -153,7 +153,7 @@ describe('delete profile service', () => {
       Object.keys(localStorage).filter((key) => key.includes('profile-erasure-marker'));
     const failed = await deleteProfile({
       profileId: 'profile-a',
-      client: await createDeleteProfileClient('private-subject'),
+      client: await createDeleteProfileClient('profile-a'),
       eraseLocalPartition: () => Promise.reject(new Error('disk')),
       onSignedOut: () => undefined,
     });
@@ -162,7 +162,7 @@ describe('delete profile service', () => {
 
     await deleteProfile({
       profileId: 'profile-a',
-      client: await createDeleteProfileClient('private-subject'),
+      client: await createDeleteProfileClient('profile-a'),
       eraseLocalPartition: () => Promise.resolve(),
       onSignedOut: () => undefined,
     });

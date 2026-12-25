@@ -976,6 +976,39 @@ it.each([
   },
 );
 
+it.each([
+  { width: 320, collapsed: false },
+  { width: 1024, collapsed: false },
+  { width: 1024, collapsed: true },
+])(
+  'keeps the initials in a visible circle on the open profile at $width px, collapsed=$collapsed',
+  async ({ width, collapsed }) => {
+    const navigation = (pathname: string) => (
+      <AppNavigation
+        {...labels}
+        items={items}
+        profile={profile}
+        width={width}
+        collapsed={collapsed}
+        pathname={pathname}
+        theme={theme}
+        onNavigate={jest.fn()}
+      />
+    );
+    const circle = () => screen.getByText('AB', { includeHiddenElements: true }).parent;
+    const { rerender } = await render(navigation('/profile'));
+    expect(screen.getByRole('link', { name: 'Account' })).toHaveStyle({
+      backgroundColor: theme.activeBackground,
+    });
+    expect(circle()).toHaveStyle({ backgroundColor: theme.background });
+    await rerender(navigation('/'));
+    expect(screen.getByRole('link', { name: 'Account' })).toHaveStyle({
+      backgroundColor: theme.background,
+    });
+    expect(circle()).toHaveStyle({ backgroundColor: theme.activeBackground });
+  },
+);
+
 function ReservedHeight({
   theme,
   slotHeight = 0,

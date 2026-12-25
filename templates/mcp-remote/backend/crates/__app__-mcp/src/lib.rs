@@ -3,11 +3,12 @@
 use std::{future::Future, sync::Arc};
 
 use baukit_mcp::{
-    JwtOnlyPolicy, McpServices, Permission, Principal, ScopedTool, ToolError, ToolLabel,
-    ToolLabels, ToolService,
+    JwtOnlyPolicy, McpServices, Principal, ScopedTool, ToolError, ToolLabel, ToolLabels,
+    ToolService,
 };
 use serde_json::{Value, json};
 
+use {{ context.app_crate }}_api::access::ITEMS_READ;
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_ports::{Clock, ItemRepository, SecretRng};
 use {{ context.app_crate }}_services::{ItemService, ServiceError};
@@ -27,8 +28,6 @@ pub fn services<S: ItemReadService>(items: Arc<S>) -> McpServices<ItemTools<S>> 
         .with_tool_labels(tool_labels())
 }
 
-/// A new AI assistant asks for this permission first.
-pub const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
 const MAX_ITEMS: usize = 20;
 
 pub trait ItemReadService: Send + Sync + 'static {

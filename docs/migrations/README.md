@@ -35,7 +35,8 @@ crates and packages your product uses.
    create new ones. An old token without an expiry still signs in, and a permission in the old form matches no rule.
 6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
    client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
-   counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list.
+   counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list. A generated backend sets the list
+   in its configuration, see step 23.
 7. Web and mobile apps: show every page in the chosen language. Mobile apps with sign-in also keep notices out of the
    status bar.
    - Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx`, `notice-inset.test.tsx` and `auth-feedback.ts` from the
@@ -104,7 +105,7 @@ crates and packages your product uses.
       good. Before, every tool that writes had this hint, and assistants use it to ask the person first.
     - Export `backend/mcp-tools.json` again and review the changed hints.
 12. Products with an `AccessTable`: add a test with `baukit_test::assert_access_table(&router, &table, &document)`. Pass
-    the router without its rate limiter, and use a test database.
+    the router without its rate limiter, and use a test database. A generated backend has this test, see step 23.
 13. Products that let OAuth clients connect, such as AI assistants, can store what each client may do, so that a user
     sees, changes and revokes it. The section [connected OAuth
     clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the code.
@@ -160,6 +161,63 @@ crates and packages your product uses.
     - Remove a `languages` text of your own, also from `localizationTexts` of the realm.
 19. Mobile apps: pass `{ useNewConnection: true }` as the second argument of `openDatabaseAsync`. The
     [README](../../typescript/packages/data-contracts-expo-sqlite/README.md) says why.
+20. Web and mobile apps: take the fixes for deleted profiles, the keyboard and storage that does not open.
+    - With sign-in: a deleted profile leaves no key of its deletion request on the device. Copy `src/erasure-request.ts`
+      and `src/delete-profile.ts`, and call `forgetErasureRequest` as the last step of the local erase in
+      `src/local-data.ts`. `createDeleteProfileClient` takes the profile ID on web, so change
+      `src/delete-profile-route.tsx`. On mobile it takes `{ subject, profileId }`, so change `app/delete-profile.tsx`.
+    - With sign-in: to find other leftovers, copy `web/src/account-erasure.test.tsx` and
+      `mobile/src/device-after-erasure.test.tsx`, and add your own stores. List a key in `DEVICE_KEYS` only when it
+      belongs to the device. Otherwise delete it with the account.
+    - Mobile: copy `src/failure-report.ts`, `src/spoken-hint.tsx`, `src/settings/choice-group.tsx` and
+      `src/preferences-not-opened.test.tsx`, and merge `src/app-shell.tsx` and `app/(tabs)/workspace/items.tsx`. With
+      sign-in, also copy `src/local-data-failure.ts` and merge the hint in `app/(tabs)/index.tsx`.
+    - Mobile with a web build and no separate web app: also copy `src/settings/choice-group.web.test.tsx`, and add the
+      dev dependencies `jest-environment-jsdom` and `@types/react-dom`.
+    - Tests that put a sign-in token together: use `fakeAccessToken` from `@baukit/api-runtime/testing`. A token without
+      `iss` and `iat` names no account, so a test with it does not reach the code that deletes the data of an erased
+      profile.
+    - Tests and styles that select `[aria-current]` in the web navigation: the button of the closed section with the
+      open page and the button of the profile menu now match too. Select `[aria-current="page"]` for the page itself.
+21. Use the shared parts for sign-in tests and for files that an app shares or picks.
+    - Web apps with browser tests against Keycloak: in `web/e2e/stack/`, delete `stored-tokens.ts` and
+      `stored-tokens.test.ts`. Take `session.ts`, `session.spec.ts`, `sign-in.spec.ts`, `signed-in.ts`,
+      `signed-in.spec.ts` and `sync.spec.ts` from a fresh render.
+    - Your own browser tests: replace `expectNoToken(await persistedBrowserState(page), tokens)` with
+      `await expectNoStoredToken(page, tokens)`, and `recordIssuedTokens(context)` with
+      `recordIssuedTokens(context, apiUrl)`. Both come from `@baukit/auth-node/session-testing`.
+    - Mobile apps that share or pick files: replace your own helper with `createExpoSharedFiles` from
+      `@baukit/data-contracts/shared-files-expo`, and connect the calls that its
+      [README](../../typescript/packages/data-contracts/README.md) names. Name the exports that earlier versions left in
+      the cache folder with `isOldExport`. Call `removeAll()` where the app signs out, not whenever it has no account.
+22. Products that store the grants of OAuth clients (step 13): check them on each request, and again before each write.
+    [Connected OAuth clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the code.
+    - Implement `GrantOwner`, which finds the ID of the owner row for a principal. Add the layer `check_client_grant` in
+      front of `enforce_access`, and wrap the authentication policy of `/mcp` in `ClientGrantPolicy`.
+    - `ManageUrl` is the absolute address of the settings page where a person changes the grant. Read it from the
+      configuration, so a wrong one stops the start.
+    - Call `Caller::recheck` in every write transaction, after your own statements and before an audit entry. Store
+      `Caller::via` with a job and call `recheck_credential` in the transaction in which the job writes. API tokens need
+      this too, because a user can revoke them.
+    - An account erasure locks the owner row with `FOR UPDATE` first, then deletes your own rows, then the grants and API
+      tokens, and writes audit entries last. In another order an erasure and a write can end in a deadlock.
+    - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
+23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
+    OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
+    - Copy `access.rs` from a fresh render into your API crate and write one line per route: `Granted(&[..])` with a
+      permission, `SessionOnly` for the account, consents, the export and everything else that only the person may do,
+      or `Public`. Use `Public` also for a route that checks its caller itself, such as a webhook with a signature.
+    - Copy `permissions.rs` and `rate_limits.rs` into the `-bin` crate, and merge `compose.rs`, `lib.rs` and
+      `src/bin/openapi.rs`. Pass every router that you merge late through `protect_routes`, and add its routes to
+      `late_routes`. A router merged after it has no access check.
+    - With `OidcVerifier`: merge `config.rs`, `lib.rs` and `identity.rs`. Set `auth.first_party_clients`, or
+      `<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array, to the client IDs of your own web and mobile apps in every
+      environment. The client of an enabled browser session counts without an entry. When your app gets 403
+      `permission_denied` on `/me`, compare the claim `azp` of its token with the list.
+    - With an MCP endpoint: use the permission constants of the API crate in the MCP crate.
+    - Copy `backend/tests/composed/access.rs` and `backend/tests/support/sessions.rs`, and add your late routes.
+    - Run `make openapi`. Commit `backend/openapi.json`, `backend/permissions.json` and the new `openapi.d.ts`.
+    - Change tests and clients that expect 405 for a method that a path does not have. They get 403.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -815,6 +873,10 @@ After the bump, run the steps that release branches often miss before you start 
       such as a restore drill, has to create `<product>_app` before it migrates, and only the owner can read
       `_sqlx_migrations` now. A seed that calls the migrator has to stop doing that, because it uses the login of the
       processes. The migrate Job runs before it.
+    - Your tests that read every table need a pool of the owner. That is `baukit_test::assert_subject_erased`, and a
+      conformance probe that looks for the rows of another tenant. With the login of the processes they fail with
+      `42501` on `_sqlx_migrations`. Copy `owner_pool` from the template's `backend/tests/support/database.rs` and
+      pass that pool only to the scan. The code under test keeps the restricted login.
     - `CREATE TEMP TABLE` still works for `<product>_app`. PostgreSQL gives `TEMPORARY` on a database to `PUBLIC`, and
       neither the migration nor compose, the test databases, a dedicated cluster or `components/tenant-database` take
       it away. If you revoked it yourself, grant it. This must return `t`:

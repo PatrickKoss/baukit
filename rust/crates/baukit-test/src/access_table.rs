@@ -8,6 +8,7 @@ use axum::{
 use baukit_auth::{
     Principal,
     access::{Access, AccessTable},
+    client_grant::GRANT_REQUIRED_CODE,
 };
 use serde_json::Value;
 use tower::ServiceExt as _;
@@ -72,7 +73,9 @@ impl std::error::Error for AccessTableViolations {}
 /// Calls every route of `table` without the right it needs and expects a refusal.
 ///
 /// Pass the router the product serves, with [`enforce_access`](baukit_auth::access::enforce_access)
-/// and the authentication layer, and without its rate limiter. The check covers the rules of routes
+/// and the authentication layer, and without its rate limiter and its
+/// [`check_client_grant`](baukit_auth::client_grant::check_client_grant) layer, because the callers
+/// of this check have no stored grant. The check covers the rules of routes
 /// that `document` leaves out, too.
 ///
 /// - Without a credential each route answers 401, unless it is public.
@@ -244,6 +247,9 @@ impl fmt::Display for Answer {
             }
             StatusCode::TOO_MANY_REQUESTS => {
                 formatter.write_str(" (pass the router without its rate limiter)")
+            }
+            StatusCode::FORBIDDEN if self.code.as_deref() == Some(GRANT_REQUIRED_CODE) => {
+                formatter.write_str(" (pass the router without its client grant check)")
             }
             _ => Ok(()),
         }

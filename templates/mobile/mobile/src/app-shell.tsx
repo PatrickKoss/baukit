@@ -17,6 +17,7 @@ import type { TelemetryClient } from '@baukit/telemetry-native';
 
 import { loadAnalytics } from './analytics';
 import { ApiUnavailableBanner, ThemedErrorBoundary } from './app-status';
+import { reportStorageFailure } from './failure-report';
 import { AppFlags } from './flags';
 import type { ProductEvent } from './analytics-client';
 import {
@@ -68,7 +69,9 @@ interface AppShellProps extends PropsWithChildren {
 
 const AppPreferencesContext = createContext<AppPreferencesContextValue | undefined>(undefined);
 
-function usePreferenceServices(): PreferenceServices {
+function usePreferenceServices(
+  telemetry: Pick<TelemetryClient, 'captureError'>,
+): PreferenceServices {
   const [recordStore, setRecordStore] = useState<RecordStore<AppPreferenceRecord>>();
   const [analytics, setAnalytics] = useState<AnalyticsClient<ProductEvent>>();
 
@@ -80,7 +83,14 @@ function usePreferenceServices(): PreferenceServices {
         opened = store;
         return store.records;
       },
-      () => new InMemoryRecordStore<AppPreferenceRecord>(),
+      (error: unknown) => {
+        reportStorageFailure(telemetry, {
+          message: 'The preferences did not open. The app keeps them until it ends.',
+          error,
+          componentName: 'preferences',
+        });
+        return new InMemoryRecordStore<AppPreferenceRecord>();
+      },
     );
     void Promise.all([openRecordStore, loadAnalytics()]).then(([store, client]) => {
       if (active) {
@@ -94,7 +104,7 @@ function usePreferenceServices(): PreferenceServices {
       active = false;
       void opened?.close();
     };
-  }, []);
+  }, [telemetry]);
 
   return { recordStore, analytics };
 }
@@ -109,7 +119,7 @@ export function AppShell({
   const subjectId =
     preferenceSubjectId === undefined ? DEVICE_PREFERENCE_SUBJECT : preferenceSubjectId;
   const purchases = purchaseFlow();
-  const services = usePreferenceServices();
+  const services = usePreferenceServices(telemetry);
   const systemScheme = useColorScheme();
   const [lastUsed] = useState(() => createDeviceAppearance(telemetry));
   const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined, lastUsed);

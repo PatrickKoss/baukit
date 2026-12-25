@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { recordIssuedTokens } from '@baukit/auth-node/session-testing';
 import { isBoolean, isNonNegativeSafeInteger, isRecord, isString } from '@baukit/type-guards';
 import {
   expect,
@@ -9,7 +10,7 @@ import {
   type Page,
 } from '@playwright/test';
 
-import { apiUrl, recordIssuedTokens, signInNewUser } from './session';
+import { apiUrl, signInNewUser } from './session';
 
 /** One page a row, so every catch-up crosses page boundaries. */
 const PAGE_SIZE = '1';
@@ -92,7 +93,7 @@ function bearer(token: string): Record<string, string> {
 
 /** Signs a new user in, whose account holds no items yet, and returns their access token. */
 async function signInForToken(context: BrowserContext, page: Page): Promise<string> {
-  const issuedTokens = recordIssuedTokens(context);
+  const issuedTokens = recordIssuedTokens(context, apiUrl);
   await signInNewUser(page);
   const token = (await issuedTokens()).at(-1);
   if (token === undefined) throw new Error('the sign-in issued no access token');

@@ -18,6 +18,7 @@ use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 {% endif %}{% if context.auth_enabled or context.platform %}use sqlx::PgPool;
 {% endif %}
 {% if not context.auth_enabled %}use {{ context.app_crate }}_api::finalize_api;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::access::access_table;
 {% endif %}{% if context.auth_enabled and context.platform %}use {{ context.app_crate }}_api::account_layers;
 {% endif %}use {{ context.app_crate }}_api::routes;
 use {{ context.app_crate }}_api::{ApiItemService, ApiPorts, ApiState};
@@ -32,10 +33,11 @@ use crate::{
     BrowserSessionDependencies, BrowserSessionKeys, browser_session_router, protect_routes,
 };
 {% endif %}{% if not context.auth_enabled and not context.platform %}use crate::ItemStore;
-{% endif %}use crate::{
+{% endif %}{% if context.auth_enabled %}use crate::{ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, security_txt_router};
+{% else %}use crate::{
     ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, rate_limited, security_txt_router,
 };
-{% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
+{% endif %}{% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
 {% endif %}{% if context.auth_enabled %}
 const HSTS_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 {% endif %}{% if context.auth_enabled %}const BROWSER_SESSION_ROUTES: [&str; 3] = [
@@ -103,8 +105,8 @@ pub struct ComposedApi {
 ///
 /// # Errors
 ///
-/// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid
-/// or a backing service cannot be reached.
+/// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid,
+/// a route of the OpenAPI document has no access rule or a backing service cannot be reached.
 pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     config: &BaukitConfig<ProductConfig>,
     deps: &ApiDependencies<P, V>,
@@ -119,7 +121,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     };
     let limits = rate_limits(deps, &rate_limit_options, redis.as_ref());
     let mut http = public_http_options(config)?;
-    let mut late = Vec::new();
+    let access = access_table()?;
+    let mut late = vec![security_txt_router(), client_telemetry()];
     let mut late_routes = vec![
         (Method::GET, SECURITY_TXT_ROUTE),
         (Method::POST, CLIENT_TELEMETRY_ROUTE),
@@ -139,22 +142,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     if !config.product.platform.standalone() {
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
-{% endif %}    let api = protect_routes(
-        routes(deps.api_state.clone()),
-        late,
-        deps.auth.clone(),
-        limits.as_ref(),
-    )?;
-    let api = api
-        .merge(rate_limited(security_txt_router(), limits.as_ref()))
-        .merge(rate_limited(client_telemetry(), limits.as_ref()));
-{% if context.platform %}    let organizations = account_layers(platform.organization_routes, &deps.api_state);
-    let api = api.merge(protect_routes(
-        organizations,
-        [],
-        deps.auth.clone(),
-        limits.as_ref(),
-    )?);
+    late.push(platform.router);
 {% endif %}{% if context.mcp %}    let item_reads = Arc::new(deps.item_service.clone());
     let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
     // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
@@ -170,9 +158,23 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         late_routes.extend(MCP_POST_ROUTES.map(|path| (Method::POST, path)));
         late_routes.extend(MCP_GET_ROUTES.map(|path| (Method::GET, path)));
     }
-    let api = api.merge(rate_limited(mcp, limits.as_ref()));
-{% endif %}{% if context.platform %}    let api = api
-        .merge(rate_limited(platform.router, limits.as_ref()))
+    late.push(mcp);
+{% endif %}    let api = protect_routes(
+        routes(deps.api_state.clone()),
+        late,
+        deps.auth.clone(),
+        &access,
+        limits.as_ref(),
+    )?;
+{% if context.platform %}    let organizations = account_layers(platform.organization_routes, &deps.api_state);
+    let api = api
+        .merge(protect_routes(
+            organizations,
+            [],
+            deps.auth.clone(),
+            &access,
+            limits.as_ref(),
+        )?)
         .layer(axum::Extension(platform.entitlements));
 {% endif %}    let api = api.layer(axum::Extension(Arc::new(feature_flags(
         &config.product.flags,

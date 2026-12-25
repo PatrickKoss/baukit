@@ -37,7 +37,7 @@ it('keeps the banner closed for a 503 of the deletion status alone', async () =>
     new Response(null, { status: 503, headers: { 'retry-after': String(RETRY_AFTER_SECONDS) } }),
   );
   vi.stubGlobal('fetch', fetch.fetch);
-  const client = await createDeleteProfileClient('private-subject');
+  const client = await createDeleteProfileClient('profile-a');
 
   await expect(client.poll(OPERATION_ID)).rejects.toBeInstanceOf(HttpError);
 
@@ -57,7 +57,7 @@ it('puts a service-wide delete 503 into the app-wide cooldown and the banner', a
     }),
   );
   vi.stubGlobal('fetch', fetch.fetch);
-  const client = await createDeleteProfileClient('private-subject');
+  const client = await createDeleteProfileClient('profile-a');
 
   await expect(client.erase()).rejects.toBeDefined();
 

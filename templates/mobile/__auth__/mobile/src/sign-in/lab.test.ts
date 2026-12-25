@@ -78,17 +78,13 @@ jest.mock('@baukit/auth-native/expo', () => {
 });
 
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import Constants from 'expo-constants';
 
 import { OIDC_REDIRECT_PATH } from '../product';
 import { signInAdapter } from './lab';
 
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature`;
-}
-
-const accessToken = unsignedJwt({
+const accessToken = fakeAccessToken({
 {% if context.auth_clerk %}  sub: 'local-user',
   sid: 'local-session',
   v: 2,

@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     AuthenticationPolicy, McpConfig, McpConfigError, McpServices, PolicyDenial, Principal,
     PromptService, ResourceService, ToolService, VerifiedPrincipal,
+    client_grant::grant_required,
     server::{Catalog, ProductServer, RegisteredServices, permitted_scopes, valid_scope},
 };
 
@@ -434,6 +435,7 @@ async fn apply_policy<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationP
         Ok(_) => "allowed",
         Err(PolicyDenial::Inactive) => "inactive",
         Err(PolicyDenial::InsufficientScope(_)) => "insufficient_scope",
+        Err(PolicyDenial::GrantRequired(_)) => "grant_required",
         Err(PolicyDenial::Unavailable) => "unavailable",
         Err(PolicyDenial::RateLimited(_)) => "limited",
     };
@@ -488,6 +490,7 @@ async fn screen_post_body<V: IdentityVerifier, S: RateLimitStore, A: Authenticat
     }
     if let Some(scopes) = state.services.required_scopes(&message)
         && !permitted_scopes(principal, &scopes)
+        && grant_required(principal, &scopes).is_none()
     {
         return Err(Box::new(challenge(
             state,
@@ -534,6 +537,12 @@ fn policy_denial<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
             }
             challenge(state, StatusCode::FORBIDDEN, "insufficient_scope", &scopes)
         }
+        PolicyDenial::GrantRequired(denial) => (
+            StatusCode::FORBIDDEN,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(crate::client_grant::denial_content(&denial, "error")),
+        )
+            .into_response(),
         PolicyDenial::Unavailable => {
             let mut response = error(
                 StatusCode::SERVICE_UNAVAILABLE,
