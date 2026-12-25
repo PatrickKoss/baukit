@@ -39,7 +39,7 @@ export default function SignInScreen(): ReactElement {
               {t('signInStopped')}
             </Text>
           ) : null}
-          {auth.error === undefined ? null : <Text style={styles.error}>{auth.error}</Text>}
+          {auth.error === undefined ? null : <Text style={styles.error}>{t(auth.error)}</Text>}
           {auth.announcement === undefined ? null : (
             <Text accessibilityLiveRegion="polite" style={styles.muted}>
               {auth.announcement}
