@@ -51,6 +51,7 @@
 {% endif %}{% if context.quality_strict %}- The gate tries up to five times within about a minute to clone the baukit checkout it needs. Before, it tried twice, 5 seconds apart, so half a minute without GitHub failed the gate. Copy `scripts/quality-gate.sh`.
 {% endif %}{% if context.quality_strict %}- The gate fails at once and names the tag when baukit has no tag for its version. Before, it reported an unreachable remote. Copy `scripts/quality-gate.sh`.
 {% endif %}{% if context.quality_strict %}- A gate that is stopped while it clones baukit, or while it waits for the next try, ends at once and removes its `v<version>.tmp.*` folder from `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/checkouts`. Folders of earlier runs stay, delete them once. Copy `scripts/quality-gate.sh`.
+{% endif %}{% if context.web and context.auth_enabled %}- When another tab signs in as someone else, the web app drops the notice that the session cannot be loaded, and the organization, of the account before at once. Before, both stayed until the server answered for the next account. Copy `web/src/auth-session.ts` and `App.test.tsx`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
