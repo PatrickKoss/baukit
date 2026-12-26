@@ -91,6 +91,29 @@ describe('@baukit/eslint-config', () => {
   });
 });
 
+describe('localized option', () => {
+  it('enables localization rules only when localized is configured', async () => {
+    const rulesFor = async (localized) => {
+      const eslint = new ESLint({
+        cwd: import.meta.dirname,
+        overrideConfigFile: true,
+        overrideConfig: entry.webApp({ root: import.meta.dirname, localized }),
+      });
+      const config = await eslint.calculateConfigForFile('src/App.tsx');
+      return {
+        copy: config.rules['baukit/no-unlocalized-copy'],
+        locale: config.rules['baukit/no-implicit-locale-format'],
+      };
+    };
+    assert.deepEqual(await rulesFor(undefined), { copy: undefined, locale: undefined });
+    assert.deepEqual(await rulesFor(true), { copy: [2], locale: [2] });
+    assert.deepEqual(await rulesFor({ allowedText: ['Redemut'], allowedLocales: ['en-US'] }), {
+      copy: [2, { allowedText: ['Redemut'] }],
+      locale: [2, { allowedLocales: ['en-US'] }],
+    });
+  });
+});
+
 describe('ignored paths', () => {
   it('ignores the output of test tools at any depth', async () => {
     const eslint = new ESLint({

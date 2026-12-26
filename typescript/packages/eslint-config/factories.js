@@ -119,11 +119,36 @@ const guardRules = {
   rules: { 'baukit/no-local-type-guard': 'error' },
 };
 
+function localizedRules(localized) {
+  if (!localized) return [];
+  const options = typeof localized === 'object' ? localized : {};
+  const copyOptions = {
+    ...(options.allowedText === undefined ? {} : { allowedText: options.allowedText }),
+    ...(options.copyProps === undefined ? {} : { copyProps: options.copyProps }),
+    ...(options.ignoredComponents === undefined
+      ? {}
+      : { ignoredComponents: options.ignoredComponents }),
+  };
+  const hasCopyOptions = Object.keys(copyOptions).length > 0;
+  return [
+    {
+      ...productionFiles,
+      rules: {
+        'baukit/no-unlocalized-copy': hasCopyOptions ? ['error', copyOptions] : 'error',
+        'baukit/no-implicit-locale-format':
+          options.allowedLocales === undefined
+            ? 'error'
+            : ['error', { allowedLocales: options.allowedLocales }],
+      },
+    },
+  ];
+}
+
 /**
  * A tool may print the text of an exception, an app may not show it. A generic library has to assert
  * its type parameters, an app can check its data.
  */
-const appRules = ({ root, stableQueryDeps }) => [
+const appRules = ({ root, stableQueryDeps, localized }) => [
   {
     ...productionFiles,
     rules: {
@@ -131,6 +156,7 @@ const appRules = ({ root, stableQueryDeps }) => [
       '@typescript-eslint/no-unsafe-type-assertion': 'error',
     },
   },
+  ...localizedRules(localized),
   ...reactQueryRules(root, stableQueryDeps).map((config) => ({ ...productionFiles, ...config })),
 ];
 

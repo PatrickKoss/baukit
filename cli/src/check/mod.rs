@@ -18,6 +18,7 @@ mod flags;
 mod fuzz_lockfile;
 mod hash_comments;
 mod lints;
+mod localization;
 mod login_theme;
 mod maintenance;
 mod markup_comments;
@@ -153,6 +154,7 @@ trait Rule {
 fn all_rules() -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(lints::Lints),
+        Box::new(localization::Localization),
         Box::new(file_size::FileSize),
         Box::new(portable_paths::PortablePaths),
         Box::new(suppressions::Suppressions),

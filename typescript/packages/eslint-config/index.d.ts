@@ -30,7 +30,23 @@ export interface ProjectOptions {
   readonly stableQueryDeps?: { readonly variables?: string[]; readonly types?: string[] };
 }
 
-export interface AppOptions extends ProjectOptions {
+export interface LocalizedOptions {
+  /** Exact trimmed strings allowed in JSX without translation, such as brand names. */
+  readonly allowedText?: string[];
+  /** Additional JSX prop names that hold user-visible copy. */
+  readonly copyProps?: string[];
+  /** JSX component names whose children and props are skipped by `no-unlocalized-copy`. */
+  readonly ignoredComponents?: string[];
+  /** Hardcoded locale strings explicitly allowed in `Intl` formatters. */
+  readonly allowedLocales?: string[];
+}
+
+export interface ExtensionOptions extends ProjectOptions {
+  /** Enable `baukit/no-unlocalized-copy` and `baukit/no-implicit-locale-format`. */
+  readonly localized?: boolean | LocalizedOptions;
+}
+
+export interface AppOptions extends ExtensionOptions {
   /** Paths of the files that may hold raw colors. */
   readonly tokenFiles?: string[];
 }
@@ -54,5 +70,5 @@ export interface LibraryOptions extends ProjectOptions {
 
 export declare function webApp(options: WebAppOptions): Linter.Config[];
 export declare function mobileApp(options: AppOptions): Linter.Config[];
-export declare function extension(options: ProjectOptions): Linter.Config[];
+export declare function extension(options: ExtensionOptions): Linter.Config[];
 export declare function library(options: LibraryOptions): Linter.Config[];

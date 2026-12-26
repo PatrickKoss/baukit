@@ -7,6 +7,7 @@ import noEmptyExpect from './rules/no-empty-expect.js';
 import noErrorMessageText from './rules/no-error-message-text.js';
 import noHiddenParameterTab from './rules/no-hidden-parameter-tab.js';
 import noHookResultProp from './rules/no-hook-result-prop.js';
+import noImplicitLocaleFormat from './rules/no-implicit-locale-format.js';
 import noLocalTypeGuard from './rules/no-local-type-guard.js';
 import noMissingDeviceCrypto from './rules/no-missing-device-crypto.js';
 import noMissingHermesApi from './rules/no-missing-hermes-api.js';
@@ -19,6 +20,7 @@ import noStickyRejection from './rules/no-sticky-rejection.js';
 import noTestBranch from './rules/no-test-branch.js';
 import noTextInstantOrder from './rules/no-text-instant-order.js';
 import noUncheckedFixture from './rules/no-unchecked-fixture.js';
+import noUnlocalizedCopy from './rules/no-unlocalized-copy.js';
 import noUpdaterSideEffect from './rules/no-updater-side-effect.js';
 import noUtcDay from './rules/no-utc-day.js';
 import preferAsyncAction from './rules/prefer-async-action.js';
@@ -41,6 +43,7 @@ export const baukitPlugin = {
     'no-error-message-text': noErrorMessageText,
     'no-hidden-parameter-tab': noHiddenParameterTab,
     'no-hook-result-prop': noHookResultProp,
+    'no-implicit-locale-format': noImplicitLocaleFormat,
     'no-local-type-guard': noLocalTypeGuard,
     'no-missing-device-crypto': noMissingDeviceCrypto,
     'no-missing-hermes-api': noMissingHermesApi,
@@ -53,6 +56,7 @@ export const baukitPlugin = {
     'no-test-branch': noTestBranch,
     'no-text-instant-order': noTextInstantOrder,
     'no-unchecked-fixture': noUncheckedFixture,
+    'no-unlocalized-copy': noUnlocalizedCopy,
     'no-updater-side-effect': noUpdaterSideEffect,
     'no-utc-day': noUtcDay,
     'prefer-async-action': preferAsyncAction,
