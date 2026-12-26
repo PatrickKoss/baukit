@@ -73,8 +73,27 @@ fn a_directory_becomes_nested_entries_with_paths_from_its_root() -> Result<()> {
 #[test]
 fn the_templates_are_the_files_git_does_not_ignore() -> Result<()> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let fallback_git_dir = if repository.join(".git").exists() {
+        None
+    } else {
+        let dir = tempfile::tempdir()?;
+        let init = Command::new("git")
+            .args(["init", "--bare", "-q"])
+            .arg(dir.path())
+            .output()?;
+        ensure!(init.status.success(), "git init --bare failed");
+        Some(dir)
+    };
     for directory in ["templates/common", "templates/web", "templates/mobile"] {
-        let listed = Command::new("git")
+        let mut command = Command::new("git");
+        if let Some(git_dir) = &fallback_git_dir {
+            command
+                .arg("--git-dir")
+                .arg(git_dir.path())
+                .arg("--work-tree")
+                .arg(&repository);
+        }
+        let listed = command
             .args(["-c", "core.excludesFile=/dev/null", "ls-files", "-z"])
             .args(["--cached", "--others", "--exclude-per-directory=.gitignore"])
             .current_dir(repository.join(directory))
