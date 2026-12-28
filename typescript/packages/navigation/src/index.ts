@@ -10,7 +10,7 @@ export {
   type RouteStorage,
 } from './route-guard.js';
 export * from './route-state.js';
-export { startScrollHistory } from './scroll-history.js';
+export { startScrollHistory, stopScrollRestore } from './scroll-history.js';
 export {
   createSignInReturn,
   type SignInReturn,
