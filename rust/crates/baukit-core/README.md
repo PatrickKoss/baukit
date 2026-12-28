@@ -285,6 +285,7 @@ verification results for other runtimes.
 PostgreSQL puts rejected values into its messages and details. `baukit_core::error_text::error_without_values`
 joins the messages of an error and its sources for a log line and shows a database error as
 `SQLSTATE 23505, table people, constraint one_per_email`, also where a wrapping error repeats its text.
+A refused login, a missing database and a missing table keep the message of PostgreSQL, which names no value.
 It needs the feature `sqlx-postgres` to recognize an error of sqlx. A value that your own error type writes into
 its message stays in the text.
 
