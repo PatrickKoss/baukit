@@ -16,7 +16,7 @@ import re
 import sys
 import tomllib
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 
@@ -43,10 +43,21 @@ TEST_NAME = re.compile(
 )
 RUST_TEST = re.compile(r"#\[(\w+::)*test\b|^\s*proptest!", re.MULTILINE)
 RUST_IGNORED = re.compile(r"^\s*#\[ignore\b", re.MULTILINE)
-RUST_MODULE = re.compile(
-    r"(?P<attributes>(?:#\[(?:[^\[\]]|\[[^\]]*\])*\]\s*)*)"
-    r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>\w+)\s*;"
+RUST_MODULE = re.compile(r"\bmod\s+(?:r#)?\w+\s*;")
+RUST_TOKEN = re.compile(
+    r"""
+      //[^\n]*
+    | \b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)
+    | "(?:[^"\\]|\\.)*"
+    | '(?:[^'\\]|\\.[^']*)'
+    | (?P<comment>/\*)
+    | (?P<attribute>\#!?\[)
+    | \bmod\s+(?:r\#)?(?P<module>\w+)\s*(?P<end>[;{])
+    | (?P<mark>[;{}\[\]])
+    """,
+    re.VERBOSE | re.DOTALL,
 )
+COMMENT_EDGE = re.compile(r"/\*|\*/")
 RUST_PATH = re.compile(r'\bpath\s*=\s*"([^"]+)"')
 DIRECTORY_BELOW = re.compile(r"\{dir:([^}]+)\}")
 CFG = re.compile(r"#!?\[cfg\((.*?)\)\]", re.DOTALL)
@@ -396,25 +407,117 @@ class Workspace:
 
 
 @dataclass(frozen=True)
+class SourceFile:
+    """A file as one `mod` line or target loads it."""
+
+    path: str
+    owns_directory: bool
+    """Its modules lie beside it, as for `mod.rs`, a target's root and a `#[path]` file. Those of
+    any other `name.rs` lie in `name/`."""
+
+
+@dataclass(frozen=True)
 class Module:
-    """A `mod name;` line."""
+    """A `mod name;` line, with the attributes of the inline modules around it."""
 
     declared_in: str
-    name: str
-    path: str | None
+    file: SourceFile
     attributes: str
 
-    def declares(self, file: str) -> bool:
-        target = PurePosixPath(file)
-        if self.path is not None:
-            parent = Path(self.declared_in).parent.resolve()
-            return (parent / self.path).resolve() == Path(file).resolve()
-        name = target.parent.name if target.name == "mod.rs" else target.stem
-        return name == self.name and target.is_relative_to(PurePosixPath(self.declared_in).parent)
+
+@dataclass(frozen=True)
+class Scope:
+    """Where the `mod` lines in one block point, see
+    https://doc.rust-lang.org/reference/items/modules.html#the-path-attribute"""
+
+    modules: str
+    paths: str
+    attributes: str = ""
+
+    @classmethod
+    def of(cls, source: SourceFile) -> Scope:
+        parent = os.path.dirname(source.path)
+        return cls(parent if source.owns_directory else source.path.removesuffix(".rs"), parent)
+
+    def inline(self, name: str, attributes: str) -> Scope:
+        path = RUST_PATH.search(attributes)
+        directory = os.path.join(self.paths, path[1]) if path else os.path.join(self.modules, name)
+        return Scope(directory, directory, self.attributes + attributes)
+
+    def files(self, name: str, attributes: str) -> list[SourceFile]:
+        paths = RUST_PATH.findall(attributes)
+        named = [SourceFile(os.path.normpath(os.path.join(self.paths, p)), True) for p in paths]
+        if named and "cfg_attr" not in attributes:
+            return named
+        below = os.path.normpath(os.path.join(self.modules, name))
+        return [*named, SourceFile(f"{below}.rs", False), SourceFile(f"{below}/mod.rs", True)]
+
+
+def comment_end(text: str, start: int) -> int:
+    """The end of the block comment that opens at `start`; Rust nests them."""
+    depth = 0
+    for edge in COMMENT_EDGE.finditer(text, start):
+        depth += 1 if edge[0] == "/*" else -1
+        if depth == 0:
+            return edge.end()
+    return len(text)
+
+
+def rust_tokens(text: str, position: int = 0) -> Iterator[re.Match[str]]:
+    """The attributes, `mod` lines, braces, brackets and semicolons outside comments and strings."""
+    while token := RUST_TOKEN.search(text, position):
+        position = token.end()
+        if token["comment"]:
+            position = comment_end(text, token.start())
+        elif token["attribute"]:
+            position = attribute_end(text, token.end())
+        if token["attribute"] or token["module"] or token["mark"]:
+            yield token
+
+
+def attribute_end(text: str, start: int) -> int:
+    """The end of the attribute whose content starts at `start`."""
+    depth = 1
+    for token in rust_tokens(text, start):
+        depth += {"[": 1, "]": -1}.get(token[0], 0)
+        if depth == 0:
+            return token.end()
+    return len(text)
+
+
+def modules_of(source: SourceFile, text: str) -> Iterator[Module]:
+    """The files that the `mod` lines of a source file name, also in inline modules."""
+    scopes = [Scope.of(source)]
+    attributes = ""
+    for token in rust_tokens(text):
+        if token["attribute"]:
+            attribute = text[token.start() : attribute_end(text, token.end())]
+            if attribute.startswith("#!"):
+                scopes[-1] = replace(scopes[-1], attributes=scopes[-1].attributes + attribute)
+            else:
+                attributes += attribute
+            continue
+        scope = scopes[-1]
+        if token["end"] == ";":
+            for file in scope.files(token["module"], attributes):
+                yield Module(source.path, file, scope.attributes + attributes)
+        elif token["module"]:
+            if RUST_PATH.search(attributes) and "cfg_attr" in attributes:
+                raise ConfigError(
+                    f"{source.path}: cannot tell where the files of `mod {token['module']}` lie, "
+                    "because `cfg_attr` sets its path"
+                )
+            scopes.append(scope.inline(token["module"], attributes))
+        elif token["mark"] == "{":
+            scopes.append(scope)
+        elif token["mark"] == "}" and len(scopes) > 1:
+            scopes.pop()
+        if token["mark"] not in ("[", "]"):
+            attributes = ""
 
 
 class RustFiles:
-    """Follows `mod` lines from a test file up to the target that compiles it."""
+    """Follows `mod` lines from the targets to every file they compile."""
 
     def __init__(self, files: Iterable[str]) -> None:
         self.texts = {
@@ -422,21 +525,21 @@ class RustFiles:
             for path in files
             if path.endswith(".rs") and "{" not in path
         }
-        self.modules: dict[str, list[Module]] = {}
-        for path, text in self.texts.items():
-            for match in RUST_MODULE.finditer(text):
-                explicit = RUST_PATH.search(match["attributes"])
-                module = Module(
-                    path, match["name"], explicit[1] if explicit else None, match["attributes"]
-                )
-                key = PurePosixPath(module.path).name if module.path else module.name
-                self.modules.setdefault(key, []).append(module)
+        self.declarations: dict[str, list[Module]] = {}
 
-    def declarations(self, file: str) -> list[Module]:
-        path = PurePosixPath(file)
-        key = path.parent.name if path.name == "mod.rs" else path.stem
-        candidates = self.modules.get(key, []) + self.modules.get(path.name, [])
-        return [module for module in candidates if module.declares(file)]
+    def follow(self, roots: Iterable[str]) -> None:
+        pending = [SourceFile(root, True) for root in roots]
+        seen: set[SourceFile] = set()
+        while pending:
+            source = pending.pop()
+            text = self.texts.get(source.path, "")
+            if source in seen or not RUST_MODULE.search(text):
+                continue
+            seen.add(source)
+            for module in modules_of(source, text):
+                if module.file.path in self.texts:
+                    self.declarations.setdefault(module.file.path, []).append(module)
+                    pending.append(module.file)
 
 
 def target_of(package: str, manifest: dict, file: str) -> dict | None:
@@ -470,6 +573,19 @@ class RustInventory:
     def __init__(self, workspaces: list[Workspace], rust: RustFiles) -> None:
         self.workspaces = workspaces
         self.rust = rust
+        rust.follow(filter(self.is_target, rust.texts))
+
+    def is_target(self, file: str) -> bool:
+        manifest = nearest(file, "Cargo.toml")
+        package = PurePosixPath(manifest).parent.as_posix() if manifest else ""
+        return any(
+            file in workspace.named_targets
+            or (
+                package in workspace.packages
+                and target_of(package, workspace.packages[package], file) is not None
+            )
+            for workspace in self.workspaces
+        )
 
     def owners(self, file: str, seen: frozenset[str] = frozenset()) -> list[Owner]:
         """Every workspace entry that can compile the file, with the file's package there."""
@@ -485,8 +601,8 @@ class RustInventory:
             for workspace in self.workspaces
             if package in workspace.packages and file not in workspace.named_targets
         ]
-        for module in self.rust.declarations(file):
-            if module.declared_in in seen | {file} or (owners and module.path is None):
+        for module in self.rust.declarations.get(file, []):
+            if module.declared_in in seen | {file}:
                 continue
             known = [workspace for workspace, _ in owners]
             found = self.owners(module.declared_in, seen | {file})
@@ -514,7 +630,7 @@ class RustInventory:
             ]
             return f"the run leaves off its required feature `{missing[0]}`" if missing else None
         reasons = []
-        for module in self.rust.declarations(file):
+        for module in self.rust.declarations.get(file, []):
             if module.declared_in in seen or module.declared_in == file:
                 continue
             reason = next(
