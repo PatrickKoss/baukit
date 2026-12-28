@@ -53,6 +53,9 @@ function permissionStubs(agents: readonly unknown[]): readonly QaApiStub[] {
     { url: PERMISSION_LIST_URL, status: 200, body: PERMISSION_LIST },
     { url: AGENT_GRANTS_URL, status: 200, body: agents },
     { url: API_TOKENS_URL, status: 200, body: [ACTIVE_TOKEN] },
+    { url: `${AGENT_GRANTS_URL}/*`, status: 200, body: ACTIVE_AGENT },
+    { url: `${AGENT_GRANTS_URL}/*/reconnect`, status: 200, body: ACTIVE_AGENT },
+    { url: `${API_TOKENS_URL}/*`, status: 200, body: {} },
   ];
 }
 

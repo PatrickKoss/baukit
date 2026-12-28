@@ -114,7 +114,7 @@ async function startServer(): Promise<void> {
   if (address === null || typeof address === 'string') {
     throw new Error('the test server has no port');
   }
-  app = `http://localhost:${String(address.port)}`;
+  app = `http://127.0.0.1:${String(address.port)}`;
 }
 
 async function stopServer(): Promise<void> {
