@@ -57,7 +57,9 @@ const line = (color: string): string =>
   `<path d="M0 31 H200" stroke="${color}" stroke-width="1" fill="none" />`;
 const dot = (color: string): string => `<circle cx="42" cy="30" r="3" fill="${color}" />`;
 
-const OUTSIDE = 'width="200" height="20" style="overflow: visible; margin-bottom: 40px;';
+/** WebKit finds text outside an SVG only where a box around the SVG has room for it. */
+const outside = (text: string, color: string): string =>
+  `<div style="padding-bottom: 40px">${chart(text, `width="200" height="20" style="overflow: visible; color: ${color}"`)}</div>`;
 
 const PASSES: Record<string, string> = {
   'dark text on the page': chart(label()),
@@ -87,7 +89,7 @@ const PASSES: Record<string, string> = {
   'text below a transparent hover area': chart(
     `${label()}<rect width="200" height="60" fill="transparent" />`,
   ),
-  'text outside its SVG with another CSS color': chart(label(), `${OUTSIDE} color: #eeeeee"`),
+  'text outside its SVG with another CSS color': outside(label(), '#eeeeee'),
   'low contrast that is not displayed': chart(label('style="fill: #dddddd; display: none"')),
   'low contrast that is hidden': chart(label('style="fill: #dddddd; visibility: hidden"')),
   'text without letters': chart(label('style="fill: #dddddd"', ' ')),
@@ -114,7 +116,7 @@ const FAILS: Record<string, readonly [body: string, reason: RegExp]> = {
     /contrast is 1\.\d+ .*#ffffff on #eeeeee/u,
   ],
   'light text outside its SVG with another CSS color': [
-    chart(label('style="fill: #bbbbbb"'), `${OUTSIDE} color: #111111"`),
+    outside(label('style="fill: #bbbbbb"'), '#111111'),
     /its contrast is 1\.91/u,
   ],
   'dark text half on a dark bar': [
