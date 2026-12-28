@@ -29,24 +29,24 @@ function ringsOnPage() {
     const lengths = shadow.replace(/[a-z-]+\([^)]*\)/u, '').match(/-?[\d.]+(?=px)/gu) ?? [];
     return !isTransparent(shadow) && lengths.some((length) => Number(length) !== 0);
   };
+  const outlineOf = ({ outlineStyle, outlineWidth, outlineColor }) => {
+    if (outlineStyle === 'none' || Number.parseFloat(outlineWidth) === 0) return '';
+    if (outlineStyle === 'auto') return 'auto';
+    return isTransparent(outlineColor) ? '' : `${outlineWidth} ${outlineColor}`;
+  };
+  const shadowOf = ({ boxShadow }) =>
+    boxShadow.split(/,(?![^(]*\))/u).some(isShadowVisible) ? boxShadow : '';
   const rings = [];
   for (const [index, element] of [...document.querySelectorAll('body *')].entries()) {
     for (const pseudo of ['', '::before', '::after']) {
       const style = getComputedStyle(element, pseudo);
       if (pseudo && style.content === 'none') continue;
       const name = `${element.localName}${element.id ? `#${element.id}` : ''}${pseudo}`;
-      const { outlineStyle, outlineWidth, outlineColor, boxShadow } = style;
       const add = (kind, look) => rings.push({ key: `${index}${pseudo} ${look}`, kind, name });
-      const hasOutline = outlineStyle !== 'none' && Number.parseFloat(outlineWidth) > 0;
-      if (hasOutline && outlineStyle === 'auto') add("the browser's", 'auto');
-      const outline = hasOutline && outlineStyle !== 'auto' && !isTransparent(outlineColor);
-      const shadow = boxShadow !== 'none' && boxShadow.split(/,(?![^(]*\))/u).some(isShadowVisible);
-      if (outline || shadow) {
-        add(
-          "the theme's",
-          `${outline && `${outlineWidth} ${outlineColor}`} ${shadow && boxShadow}`,
-        );
-      }
+      const outline = outlineOf(style);
+      const shadow = shadowOf(style);
+      if (outline === 'auto') add("the browser's", outline);
+      if (shadow || (outline && outline !== 'auto')) add("the theme's", `${outline} ${shadow}`);
     }
   }
   return rings;

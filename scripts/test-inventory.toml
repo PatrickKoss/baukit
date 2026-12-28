@@ -362,6 +362,14 @@ evidence = [
 
 [[run]]
 step = "keycloak-browser"
+files = ["templates/backend/__auth__/scripts/keycloak-theme-focus.browser.mjs"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "templates/backend/__auth__/scripts/keycloak-theme.browser.mjs", text = "from './{name}'" },
+]
+
+[[run]]
+step = "keycloak-browser"
 files = ["typescript/packages/auth-node/scripts/keycloak-conformance.mjs"]
 evidence = [
   "scripts/keycloak-browser.sh",
