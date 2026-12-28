@@ -8,6 +8,7 @@ in a network namespace of its own, where outgoing connections use ports from 110
 from __future__ import annotations
 
 import argparse
+import errno
 import random
 import socket
 import sys
@@ -17,6 +18,10 @@ from process_runner import run_process
 # Outside the outgoing ports of a rootless Docker daemon, the ephemeral ports of the host, and
 # 20000 to 24999, which the test cluster of baukit uses.
 HOST_PORTS = range(25000, 28000)
+
+
+# A host without IPv6 has no `::1`, so nothing can hold a port there.
+NO_SUCH_ADDRESS = {errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT}
 
 
 class PortError(Exception):
@@ -39,13 +44,18 @@ def container_port(service: str, port: int) -> int:
     return int(published)
 
 
+def can_bind(family: socket.AddressFamily, host: str, port: int) -> bool:
+    try:
+        with socket.socket(family) as probe:
+            probe.bind((host, port))
+    except OSError as error:
+        return error.errno in NO_SUCH_ADDRESS
+    return True
+
+
 def is_free(port: int) -> bool:
-    with socket.socket() as probe:
-        try:
-            probe.bind(("", port))
-        except OSError:
-            return False
-        return True
+    """Whether no other program answers on the port. Browsers ask `::1` first for `localhost`."""
+    return can_bind(socket.AF_INET, "", port) and can_bind(socket.AF_INET6, "::1", port)
 
 
 def free_ports(count: int, candidates: range = HOST_PORTS) -> list[int]:

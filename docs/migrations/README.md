@@ -348,9 +348,9 @@ crates and packages your product uses.
       `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
 40. Web apps with a backend and sign-in: add the page for connected assistants and API tokens at
     `/settings/permissions`.
-    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts` and
-      `web/e2e/tests/permissions.spec.ts`. If you still have the dialog example, its `ValidatedField` in
-      `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
+    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts`,
+      `web/e2e/explore/permission-stubs.test.ts` and `web/e2e/tests/permissions.spec.ts`. If you still have the dialog
+      example, its `ValidatedField` in `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
     - Merge the changes in `web/src/App.tsx`, `web/src/app-hooks.ts` (`useLocationSearch` also returns the path),
       `web/src/routes.ts` and its test, `web/src/settings/settings-page.tsx` and its test, `web/e2e/qa.config.ts`,
       `web/e2e/navigation-back.json`, and the specs `qa-api-failure`, `qa-keyboard` and `qa-back`.
@@ -672,6 +672,38 @@ crates and packages your product uses.
     - Where a route takes other credentials than a Bearer token, set its own challenge with
       `.with_header(WWW_AUTHENTICATE, ...)`.
     - Update tests that expect a 401 of these constructors without the header.
+77. Web and mobile apps: tests that open a server of their own on a random port.
+    - Copy `web/scripts/ui-explore.mjs` and `web/scripts/ui-explore.test.mjs`.
+    - Search your tests for `listen(0`. A server that listens on `127.0.0.1` needs `http://127.0.0.1:PORT` as its URL. With
+      `localhost` the browser asks `::1` first, where another program can hold the same port. `listen(0, 'localhost')` has
+      the same fault. Service workers also run on `http://127.0.0.1`.
+    - Mobile apps with sign-in: don't open a Maestro flow that signs in with `runFlow` behind long flows. All flows of one
+      file share a session token that lasts 300 seconds. Let `run-maestro.sh` start it as a file of its own.
+78. Mobile apps: copy `mobile/.maestro/shared/open-screen.yaml` and keep the app scheme in `openLink`.
+    - Search your own flows for `assertNotVisible` and `notVisible` with a text. Maestro compares the pattern with the whole
+      text of an element, so `assertNotVisible: Something went wrong` passes while the screen shows "Something went wrong.
+      Try again.". Write `.*Something went wrong.*`. The dot also matches a line break.
+    - A flow that fails after this change has found an error text that the old check missed.
+79. Web and mobile apps: set `node-forge@1: 1.5.0` under `overrides` in `web/pnpm-workspace.yaml` and
+    `mobile/pnpm-workspace.yaml`, then run `corepack pnpm install` in both folders. `osv` reports GHSA-4f24-j528-49r3 for
+    every older version. If your own code calls node-forge, read its changelog first: 1.5.0 rejects malformed PEM text that
+    1.4.4 skipped.
+80. Backend: copy `backend/scripts/mutants.py` and `backend/scripts/mutants.test.py`. The builds of cargo-mutants now keep
+    to `CARGO_BUILD_JOBS`.
+    - Strict, with `[gate.remote]`: copy `scripts/gate.py`, `scripts/gate_remote.py`, `scripts/gate_remote_host.py`,
+      `scripts/gate_timing.py`, `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. A build that the kernel stops
+      for its memory runs again with half the cargo jobs.
+    - Remove `workers = 5` from `[gate.remote.STEP]` when no crate of the product is large. `memory-gib = 8` gives 5 jobs
+      anyway.
+    - Run the gate and look for "ran again" at its end. Measure the build of a step named there as "Memory of a build" in
+      `docs/gate-remote-hosts.md` describes, and set `workers` and `memory-gib`. The `mutants` build of a crate whose
+      `rustc` needs 7 GiB passed with `workers = 2` and `memory-gib = 10`.
+81. Web apps: copy `web/e2e/tests/qa-back.spec.ts`. The test waits until a page has no running `fetch`, XHR or script
+    request before it notes the headings.
+    - If it fails with "the page waits for no request" or with a list of addresses that grew, the page has a request that
+      never ends, or one that repeats more often than every 500 ms.
+    - Give a stream or a long poll a stub in `apiStubs` of `web/e2e/qa.config.ts` that ends, and let a page poll less
+      often. An `EventSource` doesn't count.
 
 ## Upgrading 0.51.4 to 0.52.0
 

@@ -58,7 +58,7 @@ environment = { DOCKER_HOST = "unix:///run/user/1000/docker.sock" }
 `workers = N` in `[gate.remote.STEP]` caps the workers of that step on a host. Without it the host's cores
 and `memory-gib` set them.
 
-A step over its memory limit fails, so start high and lower the limit after you watched the step in
+A step whose tests go over its memory limit fails, so start high and lower the limit after you watched the step in
 `systemd-cgtop` on the host. `sh scripts/quality-gate.sh --plan` prints the steps that may leave and
 contacts no host.
 
@@ -100,7 +100,8 @@ Copy `scripts/gate*.py` with their tests, and then:
    host, which then needs no credentials for it.
 4. Copy `scripts/quality-gate.sh` and `scripts/test-inventory.toml`. `rust-tests` builds its test binaries
    before it starts PostgreSQL, and on a host each cargo job gets 1.5 GiB of `memory-gib`, so 8 GiB build
-   with 5 jobs. If you changed the evidence of the `rust-tests` entry in your `scripts/test-inventory.toml`,
+   with 5 jobs. When the kernel stops the build for its memory, the host runs the step again with half the
+   jobs, see "Memory of a build" in `docs/gate-remote-hosts.md`. If you changed the evidence of the `rust-tests` entry in your `scripts/test-inventory.toml`,
    name `cargo nextest run` there in place of `cargo llvm-cov nextest`.
 
 ## Preferring remote workstations and warm caches
