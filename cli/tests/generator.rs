@@ -5435,8 +5435,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/tests/tool_drift.rs",
-            "services(Arc",
-            "product_services(Arc",
+            "exported_services",
+            "exported_product_services",
         ),
         (
             "backend/crates/product-tools-mcp/src/bin/mcp-tools.rs",
@@ -5445,8 +5445,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/crates/product-tools-mcp/src/lib.rs",
-            "&services(",
-            "&product_services(",
+            "exported_services",
+            "exported_product_services",
         ),
     ] {
         let path = root.join(relative);
