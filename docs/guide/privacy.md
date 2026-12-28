@@ -97,6 +97,11 @@ starts after the erasure stores nothing:
 | `PostgresConsentStore::record` | 401 `profile_erased` |
 | suite link, exchange and revoke | 404. The next request gets 401 `profile_erased` from the fence |
 | `PostgresEntitlementCache` in a read | the read returns the entitlements it pulled and stores no new row |
+| API token and client grant stores with `FeedAuditEvents` | the store's error has `ErasureError::ProfileErased` as a source, and the template's routes answer 401 `profile_erased` |
+
+A route of your own that calls such a store asks `baukit_erasure::is_profile_erased(&error)` before
+it maps the error, and answers with `ErasureError::ProfileErased.into()`. Otherwise the client gets
+503 and tries again.
 
 They open a transaction of their own and hold the subject lock until it commits. Do not call the
 consent store or the suite services while a fenced write of the same request is open. The second

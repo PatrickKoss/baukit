@@ -17,7 +17,7 @@ use baukit_auth::{
 use baukit_core::pagination::PageParams;
 use baukit_erasure::{
     ErasureService, FeedAuditEvents, FeedScope, IdentityRetention, NoAccountDeleter, PgUnitOfWork,
-    PostgresErasureStore, ProductErasure, WriteFence, with_security_feed,
+    PostgresErasureStore, ProductErasure, WriteFence, is_profile_erased, with_security_feed,
 };
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
@@ -335,7 +335,18 @@ async fn a_client_grant_shows_in_the_feed_and_a_late_one_is_refused() -> TestRes
         grants.find_or_create(first("client-b")),
     )
     .await;
-    assert!(late.is_err());
+    let late = late.err().ok_or("the erased account got a grant")?;
+    assert!(is_profile_erased(&late), "{late:?}");
+    let tokens = ApiTokenService::new(Arc::new(
+        PostgresApiTokenStore::new(fixture.pool.clone()).with_audit_events(fixture.events.clone()),
+    ));
+    let late = with_security_feed(
+        fixture.scope(Via::Session),
+        tokens.revoke(fixture.account, Uuid::from_u128(1)),
+    )
+    .await;
+    let late = late.err().ok_or("the erased account revoked a token")?;
+    assert!(is_profile_erased(&late), "{late:?}");
     assert_eq!(fixture.feeds().await?, 0);
     Ok(())
 }

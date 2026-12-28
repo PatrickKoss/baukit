@@ -10,7 +10,7 @@ use axum::{
 };
 use baukit_auth::{HasAuthState, Principal};
 use baukit_core::clock::{Clock, SystemClock};
-use baukit_erasure::ErasureError;
+use baukit_erasure::{ErasureError, is_profile_erased};
 use baukit_http::{ApiError, ApiJson, ApiPath, ErrorEnvelope};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -189,10 +189,6 @@ fn has_signal(headers: &HeaderMap) -> bool {
     global_privacy_control(headers.get(GPC_HEADER).map(|value| value.as_bytes()))
 }
 
-fn profile_erased(error: &(dyn std::error::Error + 'static)) -> bool {
-    matches!(error.downcast_ref(), Some(ErasureError::ProfileErased))
-}
-
 fn api_error(error: ConsentError) -> ApiError {
     match error {
         ConsentError::InvalidPurpose | ConsentError::UnknownPurpose => ApiError::new(
@@ -215,7 +211,7 @@ fn api_error(error: ConsentError) -> ApiError {
             "consent_global_privacy_control_conflict",
             "The request opts out of this purpose with Global Privacy Control",
         ),
-        ConsentError::Store(error) if profile_erased(error.as_ref()) => {
+        ConsentError::Store(error) if is_profile_erased(error.as_ref()) => {
             tracing::info!("consent refused for a session of an erased profile");
             ErasureError::ProfileErased.into()
         }

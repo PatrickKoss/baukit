@@ -40,7 +40,8 @@ pub use keycloak::{KeycloakAccountDeleter, KeycloakDeletionConfig};
 pub use memory::{ErasureSnapshot, MemoryErasureService, MemoryErasureStore, MemoryUnitOfWork};
 pub use metrics::ERASURE_STEPS_TOTAL;
 pub use model::{
-    DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureState, ProductErasure,
+    DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureState,
+    ProductErasure, is_profile_erased,
 };
 pub use port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
 pub use postgres::{
