@@ -65,6 +65,13 @@ pub enum SuiteServiceError {
     #[error("suite rate limiter is unavailable")]
     RateLimiter,
 }
+fn limiter_failed(error: &(dyn std::error::Error + 'static)) -> SuiteServiceError {
+    tracing::warn!(
+        error = baukit_core::error_text::error_without_values(error),
+        "suite rate limiter failed"
+    );
+    SuiteServiceError::RateLimiter
+}
 impl SuiteServiceError {
     pub fn code(&self) -> &'static str {
         self.error_code().as_str()
@@ -267,12 +274,12 @@ impl<P: SuitePorts> SuiteContext<P> {
             Duration::from_secs(SUITE_RATE_WINDOW_SECONDS),
             0,
         )
-        .map_err(|_| SuiteServiceError::RateLimiter)?;
+        .map_err(|error| limiter_failed(&error))?;
         let decision = self
             .limiter
             .check_and_consume(key, quota)
             .await
-            .map_err(|_| SuiteServiceError::RateLimiter)?;
+            .map_err(|error| limiter_failed(&error))?;
         if decision.allowed {
             Ok(())
         } else {

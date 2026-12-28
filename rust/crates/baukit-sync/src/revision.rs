@@ -1,3 +1,4 @@
+use baukit_core::error_text::sqlx_error_without_values;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -14,7 +15,8 @@ use uuid::Uuid;
 /// # Errors
 ///
 /// Returns [`sqlx::Error::RowNotFound`] when the owner has no counter row, and
-/// any other database error unchanged.
+/// any other database error through
+/// [`sqlx_error_without_values`].
 #[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn next_revision(
     transaction: &mut Transaction<'_, Postgres>,
@@ -29,6 +31,7 @@ pub async fn next_revision(
     .bind(owner_id)
     .fetch_one(&mut **transaction)
     .await
+    .map_err(sqlx_error_without_values)
 }
 
 /// Creates the owner's revision counter if it does not exist yet.
@@ -38,7 +41,7 @@ pub async fn next_revision(
 ///
 /// # Errors
 ///
-/// Returns any database error unchanged.
+/// Returns any database error through [`sqlx_error_without_values`].
 #[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn ensure_owner(
     transaction: &mut Transaction<'_, Postgres>,
@@ -53,6 +56,7 @@ pub async fn ensure_owner(
     .execute(&mut **transaction)
     .await
     .map(|_| ())
+    .map_err(sqlx_error_without_values)
 }
 
 /// Reads the owner's current revision without allocating a new one.
@@ -63,7 +67,7 @@ pub async fn ensure_owner(
 ///
 /// # Errors
 ///
-/// Returns any database error unchanged. An owner without a counter row reads
+/// Returns any database error through [`sqlx_error_without_values`]. An owner without a counter row reads
 /// as `None`.
 #[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn current_revision(
@@ -74,6 +78,7 @@ pub async fn current_revision(
         .bind(owner_id)
         .fetch_optional(&mut **transaction)
         .await
+        .map_err(sqlx_error_without_values)
 }
 
 /// Reads and locks the owner's current revision without allocating a new one.
@@ -85,7 +90,7 @@ pub async fn current_revision(
 ///
 /// # Errors
 ///
-/// Returns any database error unchanged. An owner without a counter row reads
+/// Returns any database error through [`sqlx_error_without_values`]. An owner without a counter row reads
 /// as `None` and no row is locked.
 #[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn current_revision_for_update(
@@ -96,4 +101,5 @@ pub async fn current_revision_for_update(
         .bind(owner_id)
         .fetch_optional(&mut **transaction)
         .await
+        .map_err(sqlx_error_without_values)
 }

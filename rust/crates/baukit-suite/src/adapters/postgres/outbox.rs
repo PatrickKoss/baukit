@@ -452,6 +452,7 @@ fn ensure_active(link: &SuiteLink) -> Result<(), SuiteStoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use baukit_jobs::StoreError;
     use baukit_test::{TraceCapture, assert_failure_logged_once, rejected_value_error};
 
     const VALUE: &str = "a private note";
@@ -492,5 +493,17 @@ mod tests {
             "{line}"
         );
         assert!(!line.contains(VALUE), "{line}");
+    }
+
+    #[test]
+    fn a_job_row_that_does_not_parse_is_invalid_data_without_its_text() {
+        for unreadable in [
+            StoreError::InvalidData(VALUE.to_owned()),
+            StoreError::Database(sqlx::Error::Decode(VALUE.into())),
+        ] {
+            let error = storage(unreadable);
+            assert!(matches!(error, SuiteStoreError::InvalidData(_)), "{error}");
+            assert!(!format!("{error} {error:?}").contains(VALUE), "{error:?}");
+        }
     }
 }

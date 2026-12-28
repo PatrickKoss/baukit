@@ -46,7 +46,9 @@ async fn stamp_link(
     let Some(link_id) = link_id else {
         return Ok(());
     };
-    let link_id: Uuid = link_id.parse().map_err(invalid)?;
+    let link_id: Uuid = link_id
+        .parse()
+        .map_err(|_| invalid(format_args!("payload field link_id of job {job_id}")))?;
     let owner: Option<Uuid> = sqlx::query_scalar("SELECT user_id FROM suite_links WHERE id=$1")
         .bind(link_id)
         .fetch_optional(&mut **tx)

@@ -4,9 +4,10 @@ use std::error::Error;
 
 use baukit_core::error_text::{
     database_cause, database_error_without_values, error_without_values, into_sqlx_error,
+    sqlx_error_without_values,
 };
 use baukit_test::PostgresTestOptions;
-use sqlx::postgres::PgConnectOptions;
+use sqlx::postgres::{PgConnectOptions, PgDatabaseError};
 
 const VALUE: &str = "marker@example.invalid";
 
@@ -113,6 +114,7 @@ async fn a_rejected_row_is_named_by_sqlstate_table_and_constraint() -> Result<()
             .err()
             .ok_or(statement)?;
         assert_eq!(database_error_without_values(&error), expected);
+        let error = assert_only_the_value_is_left_out(error, expected)?;
         let error = ServiceError(StoreError(error));
         assert_eq!(database_cause(&error).as_deref(), Some(expected));
         assert_eq!(
@@ -148,4 +150,81 @@ async fn a_refused_connect_names_the_role_or_the_database() -> Result<(), Box<dy
         assert!(text.starts_with(code) && text.contains(name), "{text}");
     }
     Ok(())
+}
+
+fn assert_only_the_value_is_left_out(
+    error: sqlx::Error,
+    expected: &str,
+) -> Result<sqlx::Error, Box<dyn Error>> {
+    let matched_on = |error: &sqlx::Error| {
+        let error = error.as_database_error()?;
+        Some((
+            error.code()?.into_owned(),
+            error.table().map(str::to_owned),
+            error.constraint().map(str::to_owned),
+            format!("{:?}", error.kind()),
+        ))
+    };
+    let before = matched_on(&error).ok_or("no error of the server")?;
+
+    let error = sqlx_error_without_values(error);
+
+    assert_eq!(matched_on(&error), Some(before));
+    assert_eq!(database_error_without_values(&error), expected);
+    assert!(error.to_string().contains(expected), "{error}");
+    let database = error.as_database_error().ok_or("no error of the server")?;
+    assert!(
+        !format!("{error} {error:?} {database} {}", database.message()).contains(VALUE),
+        "{error:?}"
+    );
+    assert!(database.try_downcast_ref::<PgDatabaseError>().is_some());
+    Ok(error)
+}
+
+#[test]
+fn an_error_of_the_client_keeps_its_variant_and_loses_the_value() {
+    use sqlx::Error as E;
+    let decode = || E::ColumnDecode {
+        index: "age".to_owned(),
+        source: VALUE.into(),
+    };
+    for error in [
+        E::Decode(VALUE.into()),
+        E::Encode(VALUE.into()),
+        E::Configuration(VALUE.into()),
+        E::AnyDriverError(VALUE.into()),
+        E::Protocol(VALUE.to_owned()),
+        E::InvalidArgument(VALUE.to_owned()),
+        decode(),
+    ] {
+        let variant = std::mem::discriminant(&error);
+        assert!(error.to_string().contains(VALUE));
+        let error = sqlx_error_without_values(error);
+        assert_eq!(std::mem::discriminant(&error), variant, "{error}");
+        assert!(!format!("{error} {error:?}").contains(VALUE), "{error:?}");
+    }
+    assert!(
+        sqlx_error_without_values(decode())
+            .to_string()
+            .contains("column age")
+    );
+}
+
+#[test]
+fn an_error_without_a_value_stays_as_it_is() {
+    use sqlx::Error as E;
+    let ended = || E::Protocol(baukit_core::savepoint::TRANSACTION_ENDED.to_owned());
+    let carried = || into_sqlx_error(ServiceError(StoreError(E::PoolTimedOut)));
+    let refused = || E::Io(std::io::ErrorKind::ConnectionRefused.into());
+    let errors: [fn() -> E; 3] = [|| E::RowNotFound, || E::PoolTimedOut, || E::PoolClosed];
+    for (before, after) in errors.iter().map(|error| (error(), error())).chain([
+        (ended(), ended()),
+        (carried(), carried()),
+        (refused(), refused()),
+    ]) {
+        assert_eq!(
+            sqlx_error_without_values(after).to_string(),
+            before.to_string()
+        );
+    }
 }

@@ -458,7 +458,8 @@ async fn accepted_timestamps_round_trip_through_a_bigint_column() -> Result<(), 
     Ok(())
 }
 
-async fn fixture() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
+pub(crate) async fn fixture() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>>
+{
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
@@ -479,7 +480,7 @@ async fn fixture() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<d
     Ok((fixture, pool))
 }
 
-async fn owner(pool: &PgPool) -> Result<Uuid, sqlx::Error> {
+pub(crate) async fn owner(pool: &PgPool) -> Result<Uuid, sqlx::Error> {
     let owner_id = Uuid::new_v4();
     let mut transaction = pool.begin().await?;
     baukit_sync::ensure_owner(&mut transaction, owner_id).await?;

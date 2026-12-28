@@ -2,7 +2,7 @@ use baukit_audit::{
     FeedOwner, PostgresActivityLog, PostgresAuditEvents, TransactionalActivityLog as _,
 };
 use baukit_auth::{client_grant::erase_owner_client_grants, erase_owner_api_tokens};
-use baukit_core::error_text::into_sqlx_error;
+use baukit_core::error_text::{into_sqlx_error, sqlx_error_without_values};
 use baukit_data_subject::consent::withdraw_and_erase_consents;
 use baukit_sync::trace::SyncTrace;
 use jiff::Timestamp;
@@ -50,13 +50,10 @@ impl PostgresProfileErasure {
             .as_ref()
             .map(|domain| format!("{domain}|{subject}"))
     }
-{% endif %}}
-
-impl baukit_erasure::ProductErasure for PostgresProfileErasure {
+{% endif %}
     /// Takes its locks in the order of the writes, or an erasure and a write can deadlock: the sync
     /// counter and the items, the credentials, the feed, the account row, the audit log.
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn erase(
+    async fn erase_account(
         &self,
         work: &mut baukit_erasure::PgUnitOfWork,
         subject: &str,
@@ -100,6 +97,19 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
             .await
             .map_err(into_sqlx_error)?;
         Ok(())
+    }
+}
+
+impl baukit_erasure::ProductErasure for PostgresProfileErasure {
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn erase(
+        &self,
+        work: &mut baukit_erasure::PgUnitOfWork,
+        subject: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.erase_account(work, subject)
+            .await
+            .map_err(sqlx_error_without_values)
     }
 {% if context.platform %}
     #[tracing::instrument(skip_all, err(level = "warn"))]

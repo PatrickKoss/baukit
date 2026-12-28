@@ -137,17 +137,17 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
                 | sqlx::Error::ColumnNotFound(_)
                 | sqlx::Error::ColumnIndexOutOfBounds { .. }
         )
-    ) || matches!(
-        error.downcast_ref::<baukit_jobs::StoreError>(),
-        Some(baukit_jobs::StoreError::InvalidData(_))
     ) {
         return invalid(text);
     }
-    if let Some(baukit_jobs::StoreError::Database(
-        sqlx::Error::Decode(_) | sqlx::Error::ColumnDecode { .. },
-    )) = error.downcast_ref::<baukit_jobs::StoreError>()
+    if let Some(
+        error @ (baukit_jobs::StoreError::InvalidData(_)
+        | baukit_jobs::StoreError::Database(
+            sqlx::Error::Decode(_) | sqlx::Error::ColumnDecode { .. },
+        )),
+    ) = error.downcast_ref::<baukit_jobs::StoreError>()
     {
-        return invalid(text);
+        return invalid(error.without_values());
     }
     SuiteStoreError::Storage(text)
 }
