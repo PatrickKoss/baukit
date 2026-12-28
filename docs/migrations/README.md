@@ -698,6 +698,12 @@ crates and packages your product uses.
     - Run the gate and look for "ran again" at its end. Measure the build of a step named there as "Memory of a build" in
       `docs/gate-remote-hosts.md` describes, and set `workers` and `memory-gib`. The `mutants` build of a crate whose
       `rustc` needs 7 GiB passed with `workers = 2` and `memory-gib = 10`.
+81. Web apps: copy `web/e2e/tests/qa-back.spec.ts`. The test waits until a page has no running `fetch`, XHR or script
+    request before it notes the headings.
+    - If it fails with "the page waits for no request" or with a list of addresses that grew, the page has a request that
+      never ends, or one that repeats more often than every 500 ms.
+    - Give a stream or a long poll a stub in `apiStubs` of `web/e2e/qa.config.ts` that ends, and let a page poll less
+      often. An `EventSource` doesn't count.
 
 ## Upgrading 0.51.4 to 0.52.0
 
