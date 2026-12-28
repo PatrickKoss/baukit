@@ -255,7 +255,7 @@ mutants took 62 seconds before the whole suite started, and `first_run` is over 
 slower computer or in a larger workspace, set `build` to twice the time of `python3 scripts/mutants.py
 build` in an empty folder, and `first_run` to at least four times the seconds of one mutant.
 
-`scripts/mutants.py` rejects an unknown key and a value below 1.
+`baukit doctor` and `scripts/mutants.py` reject an unknown key and a value that is no integer above 0.
 
 ### `mutants_first` under `[quality]`
 
@@ -282,6 +282,9 @@ keycloak = ["python3", "backend/tests/support/fixtures.py", "keycloak"]
 The command runs from the repository root before the first test run. It prints `NAME=VALUE` lines
 and then an empty line, keeps its server until its stdin closes, and then removes it. Every test run
 gets those variables. The server start counts against the step's budget.
+
+`baukit doctor` rejects an entry that is no array of strings or names no program. It does not run the
+command and does not look for the program on `PATH`.
 
 ### `[quality.lane_budget_seconds]`
 
