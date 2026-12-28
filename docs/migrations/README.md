@@ -636,6 +636,16 @@ crates and packages your product uses.
       `web/src/activity/action-labels.ts`. `action-labels.test.ts` fails when one is missing.
     - Record the screenshots of the settings page again.
     - Do not store the entries, put the filters into the address, or send either to analytics.
+74. Backends with sign-in: a change of an API token or a client grant that waited behind `DELETE /me` answered 503, so
+    the client tried again. It has to answer 401 `profile_erased`.
+    - In `credentials.rs` of the `-api` crate, `token_error` and `grant_error` start with
+      `if is_profile_erased(&error) { return ErasureError::ProfileErased.into(); }`. A route of your own that calls
+      these stores asks `baukit_erasure::is_profile_erased` too.
+    - In `credentials.rs` of the `-postgres` crate, `subject_of` uses `fetch_optional` and returns
+      `ApiTokenStoreError::internal(ErasureError::ProfileErased)` when the account row is missing.
+    - In `erasure.rs` of the `-postgres` crate, replace `.map_err(|error| sqlx::Error::Protocol(error.to_string()))` with
+      `.map_err(into_sqlx_error)` from `baukit_core::error_text`, so that the log names why an erasure failed. Search
+      your own code for `Protocol(error.to_string())` and replace it the same way.
 
 ## Upgrading 0.51.4 to 0.52.0
 

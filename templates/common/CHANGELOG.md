@@ -83,6 +83,8 @@
 {% endif %}{% if context.mobile %}- A mobile QA run that is stopped right after Maestro started lets Maestro finish. Before, the stop could end the process that writes Maestro's log, and Maestro then died at its next line of output, before it had closed its session. Copy `mobile/scripts/qa/run-maestro.sh`.
 {% endif %}{% if context.backend and context.auth_enabled %}- `GET /me/activity` shows users their sign-ins, changes to API tokens and connected clients, exports and changes to their items. `/me/export` has the category `activity`. Entries go after 400 days, and the feed goes with the account. Follow step 70 of the upgrade guide.
 {% endif %}{% if context.mcp %}- MCP tool calls run behind the erasure fence. A tool that writes with `begin_fenced_write` during an erasure stores nothing, and an erased account gets `profile_erased`. Follow step 70 of the upgrade guide.
+{% endif %}{% if context.backend and context.auth_enabled %}- Creating, changing, revoking or reconnecting an API token or a connected assistant answers 401 `profile_erased` when the account was deleted in the meantime. Before, it answered 503, and the client tried again. Copy `token_error` and `grant_error` from `credentials.rs` of the `-api` crate and `subject_of` from `credentials.rs` of the `-postgres` crate.
+{% endif %}{% if context.backend and context.auth_enabled %}- A failed deletion of an account names its cause in the log. Before, the log said only that the database client rejected a query or a row. Replace `sqlx::Error::Protocol(error.to_string())` in `erasure.rs` of the `-postgres` crate with `into_sqlx_error` from `baukit_core::error_text`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
