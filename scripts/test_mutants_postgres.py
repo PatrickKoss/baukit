@@ -27,6 +27,9 @@ COPIED = (
     "process_runner.py",
     "shared-postgres.sh",
     "nextest-postgres.sh",
+    "nextest-redis.sh",
+    "nextest-keycloak.sh",
+    "pull-test-images.sh",
     "own-session.sh",
     "docker-retry.sh",
     "step_count.py",
@@ -107,6 +110,15 @@ case $1 in
       exit 1
     fi ;;
   port) echo 127.0.0.1:{PORT} ;;
+  image) [ ! -f missing-images ] ;;
+  pull)
+    echo "pull $3" >> docker-calls
+    if [ -f bad-gateway ]; then
+      rm bad-gateway
+      echo "unexpected status from GET request to https://auth.docker.io/token: 502 Bad Gateway" >&2
+      exit 1
+    fi
+    rm missing-images ;;
   ps) if [ -f leftovers.json ]; then echo ids; fi ;;
   inspect) cat leftovers.json ;;
   rm)
@@ -486,6 +498,21 @@ class SharedServerTest(MutationRun):
         )
         self.assertEqual(self.docker_calls().count("run"), 1)
         self.assertEqual(self.servers(), [])
+
+    def test_an_image_the_tests_start_is_pulled_before_them_also_after_a_bad_gateway(self) -> None:
+        settings = self.root / "scripts/nextest-redis.sh"
+        text = settings.read_text()
+        settings.write_text(text.replace("baukit-ratelimit", "store"))
+        (self.state / "missing-images").touch()
+        (self.state / "bad-gateway").touch()
+        self.environment["DOCKER_RETRY_DELAY_SECONDS"] = "0"
+        status, output = self.step()
+        self.assertEqual((status, len(self.runs())), (0, 2), output)
+        pulls = [call for call in self.docker_calls() if call.startswith("pull ")]
+        self.assertEqual(len(pulls), 2, output)
+        self.assertRegex(pulls[0], r"^pull redis:\S+@sha256:")
+        self.assertEqual(pulls[1], pulls[0])
+        self.assertFalse((self.state / "missing-images").exists())
 
     def test_the_budgeted_diff_shares_one_server_and_removes_it(self) -> None:
         status, output = self.step()
