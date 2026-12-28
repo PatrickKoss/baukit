@@ -386,6 +386,8 @@ crates and packages your product uses.
 45. Optional, for apps in more than one language: let the gate find texts that nobody translated.
     - Add `[localization]` with `locales` and `catalogs` to `baukit-check.toml`. The
       [check settings](../guide/check-settings.md#localization) have an example. Run `baukit check localization`.
+      Each language needs the plural forms of its own. Spanish, French, Italian and Portuguese need `_many` beside
+      `_one` and `_other`, and Japanese has only `_other`.
     - Pass `localized: true` to `webApp`, `mobileApp` or `extension` in `eslint.config.js`, then run the lint. Put brand
       names into `allowedText`.
 46. Backend products: database errors no longer show values of a row in the log lines of `baukit-auth`,
@@ -488,6 +490,11 @@ crates and packages your product uses.
     - In the `Cargo.toml` of the bin crate, add `"baukit-test/trace-validation"` to the feature `trace-validation`. A
       traced test with an app role then finds the table `baukit_trace_events`. Remove code in your tests that creates
       the table or grants `CREATE` for it.
+60. Database errors in the lines of the worker, the audit check and the rate limiter show the SQLSTATE, table and
+    constraint, and no longer PostgreSQL's message:
+    - Log searches and alerts that match the message must match the SQLSTATE, for example `SQLSTATE 22P02`.
+    - Code that compares the text of `StoreError::Database` matches its source instead.
+    - If you have a rate-limit store of your own on PostgreSQL, turn on the feature `sqlx-postgres` of `baukit-core`.
 
 ## Upgrading 0.51.4 to 0.52.0
 

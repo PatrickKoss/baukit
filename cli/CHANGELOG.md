@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages.
+- `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages. Plural keys need exactly the forms of their language, `_many` in Spanish for example, and a catalog file that only a translation has is a finding.
 - `baukit doctor` knows `[quality.admission.quiet_steps]`, the load limit of a single gate step, and fails on an unknown step, a light step and a value that is not above 0 and below `max_load_per_core`.
 - `baukit check template-files` expects `docs/gate-shared-host.md` in a product with the strict profile.
 - `baukit models trace` and `baukit models verify` say why a line was rejected when a logged value or a missing key kept the model from taking the step: `rejected at line 2: hi is 7 in the trace, the model expects 1`. Before, the line ended after the number.
@@ -15,7 +15,6 @@
 - `baukit check maintenance` asks for `baukit_audit::activity_purges` when a product has the table `baukit_activity_entries`.
 - `baukit models verify --mutants` runs a paired test that left no trace once more without the mutant. When it writes no trace then either, the message says so instead of blaming the mutant.
 - `baukit models trace` and `baukit models verify` check the golden traces in `models/<Name>/traces` against the spec that baukit ships when that folder has no spec. A trace folder for which nobody has a spec fails. Before, both commands skipped these folders without a message.
-
 ## [0.52.0] - 2026-12-25
 
 - `baukit new` with a web or mobile app writes a `mise.toml` that pins Node 26.15.1 and corepack 0.37.0, and its workflows and web image use the same Node. Before, `mise.toml` pinned neither, the workflows used Node 26.10.0 and the image 26.14.0.
