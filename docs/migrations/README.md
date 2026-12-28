@@ -431,6 +431,12 @@ crates and packages your product uses.
     - The test leaves the languages of the realm as they were. A dev realm on which the old test ran keeps
       `defaultLocale` `en` and `supportedLocales` `en` and `de`. Remove them once if the realm has no languages of its
       own.
+55. Mobile apps: the Maestro flows launch with `stopApp: false` next to `clearState: true`, because `clearState` already
+    ends the app. On iOS the second stop could wait 60 seconds for a process that was gone and then fail the flow.
+    - Copy `back-flow.mjs`, `back-flow.test.mjs`, `screens-flow.mjs` and `qa/maestro-lint.py` in `mobile/scripts/`, then
+      run `pnpm run back-flow` and `pnpm run screens` in `mobile/`.
+    - Add `stopApp: false` to each of your own flows that launches with `clearState: true`. `maestro-lint.sh` reports a
+      flow without it.
 
 ## Upgrading 0.51.4 to 0.52.0
 
