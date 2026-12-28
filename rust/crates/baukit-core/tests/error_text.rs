@@ -6,6 +6,7 @@ use baukit_core::error_text::{
     database_cause, database_error_without_values, error_without_values,
 };
 use baukit_test::PostgresTestOptions;
+use sqlx::postgres::PgConnectOptions;
 
 const VALUE: &str = "marker@example.invalid";
 
@@ -96,6 +97,33 @@ async fn a_rejected_row_is_named_by_sqlstate_table_and_constraint() -> Result<()
             error_without_values(&error),
             format!("saving the profile failed: the profile store failed: {expected}")
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_refused_connect_names_the_role_or_the_database() -> Result<(), Box<dyn Error>> {
+    let database = PostgresTestOptions::new().start().await?;
+    let options: PgConnectOptions = database.connection_url().parse()?;
+    for (refused, code, name) in [
+        (
+            options.clone().username("nobody").password("wrong"),
+            "SQLSTATE 28P01: ",
+            "\"nobody\"",
+        ),
+        (
+            options.database("missing"),
+            "SQLSTATE 3D000: ",
+            "\"missing\"",
+        ),
+    ] {
+        let error = sqlx::PgPool::connect_with(refused)
+            .await
+            .err()
+            .ok_or(code)?;
+        let text = database_error_without_values(&error);
+        assert!(text.starts_with(code) && text.contains(name), "{text}");
     }
     Ok(())
 }
