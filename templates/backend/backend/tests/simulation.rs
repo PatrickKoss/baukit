@@ -11,7 +11,9 @@ use baukit_sim::{
 use baukit_test::SeededSecretRng;
 use uuid::Uuid;
 
-use {{ context.app_crate }}_bin::InMemoryItemRepository;
+{% if context.auth_enabled %}use crate::support::sessions;
+
+{% endif %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_services::ItemService;
@@ -92,14 +94,14 @@ impl ItemSync {
             (1, Some(id)) => {
                 let item = self
                     .service
-                    .update(owner, id, name)
+                    .update({% if context.auth_enabled %}&sessions::caller(), {% endif %}owner, id, name)
                     .await
                     .map_err(|error| violation("update", &error))?;
                 expected.insert(id, item.name);
             }
             (2, Some(id)) => {
                 self.service
-                    .delete(owner, id)
+                    .delete({% if context.auth_enabled %}&sessions::caller(), {% endif %}owner, id)
                     .await
                     .map_err(|error| violation("delete", &error))?;
                 expected.remove(&id);
@@ -107,7 +109,7 @@ impl ItemSync {
             _ => {
                 let item = self
                     .service
-                    .create(owner, name)
+                    .create({% if context.auth_enabled %}&sessions::caller(), {% endif %}owner, name)
                     .await
                     .map_err(|error| violation("create", &error))?;
                 expected.insert(item.id, item.name);

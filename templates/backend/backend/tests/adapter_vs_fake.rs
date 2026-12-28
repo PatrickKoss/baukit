@@ -7,8 +7,9 @@ use std::{collections::BTreeMap, error::Error, num::NonZeroUsize};
 use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
 use uuid::Uuid;
 
-use crate::support::database;
-
+{% if context.auth_enabled %}use crate::support::{database, sessions};
+{% else %}use crate::support::database;
+{% endif %}
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemChange;
@@ -170,18 +171,25 @@ impl<R: ItemRepository> DifferentialSubject<Command> for Subject<R> {
         let repository = &self.repository;
         match *command {
             Command::Create { owner, item, name } => match named_item(owner, item, name) {
-                Ok(item) => observe(repository.create(item).await, |item| {
+                Ok(item) => observe(repository.create({% if context.auth_enabled %}&sessions::caller(), {% endif %}item).await, |item| {
                     Observed::Item(Some(item))
                 }),
                 Err(refused) => refused,
             },
             Command::Update { owner, item, name } => match named_item(owner, item, name) {
-                Ok(item) => observe(repository.update(item).await, Observed::Item),
-                Err(refused) => refused,
+{% if context.auth_enabled %}                Ok(item) => observe(
+                    repository.update(&sessions::caller(), item).await,
+                    Observed::Item,
+                ),
+{% else %}                Ok(item) => observe(repository.update(item).await, Observed::Item),
+{% endif %}                Err(refused) => refused,
             },
             Command::Delete { owner, item } => observe(
-                repository.delete(&owner_key(owner), item_id(item)).await,
-                Observed::Deleted,
+{% if context.auth_enabled %}                repository
+                    .delete(&sessions::caller(), &owner_key(owner), item_id(item))
+                    .await,
+{% else %}                repository.delete(&owner_key(owner), item_id(item)).await,
+{% endif %}                Observed::Deleted,
             ),
             Command::Get { owner, item } => observe(
                 repository.get(&owner_key(owner), item_id(item)).await,

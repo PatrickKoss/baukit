@@ -2,7 +2,9 @@ use std::error::Error;
 
 use uuid::Uuid;
 
-use {{ context.app_crate }}_domain::DEFAULT_PULL_LIMIT;
+{% if context.auth_enabled %}use crate::support::sessions;
+
+{% endif %}use {{ context.app_crate }}_domain::DEFAULT_PULL_LIMIT;
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::SyncCursor;
@@ -20,18 +22,31 @@ pub async fn assert_items_are_owner_scoped(
     repository: &impl ItemRepository,
 ) -> Result<(), Box<dyn Error>> {
     let item = repository
-        .create(Item::new(
+{% if context.auth_enabled %}        .create(
+            &sessions::caller(),
+            Item::new(Uuid::now_v7(), "first-owner", "first owner's item")?,
+        )
+{% else %}        .create(Item::new(
             Uuid::now_v7(),
             "first-owner",
             "first owner's item",
         )?)
-        .await?;
+{% endif %}        .await?;
     assert_eq!(repository.get("second-owner", item.id).await?, None);
     assert!(repository.list("second-owner").await?.is_empty());
     let overwrite = Item::new(item.id, "second-owner", "overwrite")?;
-    assert_eq!(repository.update(overwrite).await?, None);
+{% if context.auth_enabled %}    assert_eq!(
+        repository.update(&sessions::caller(), overwrite).await?,
+        None
+    );
+    assert!(
+        !repository
+            .delete(&sessions::caller(), "second-owner", item.id)
+            .await?
+    );
+{% else %}    assert_eq!(repository.update(overwrite).await?, None);
     assert!(!repository.delete("second-owner", item.id).await?);
-    assert_eq!(
+{% endif %}    assert_eq!(
         repository.get("first-owner", item.id).await?,
         Some(item.clone())
     );
@@ -46,16 +61,36 @@ pub async fn assert_a_foreign_id_acts_like_an_unused_one(
 ) -> Result<(), Box<dyn Error>> {
     let (first, second) = ("shared-id-first", "shared-id-second");
     let id = Uuid::now_v7();
-    let item = repository.create(Item::new(id, first, "first")?).await?;
-    for unknown in [id, Uuid::now_v7()] {
+{% if context.auth_enabled %}    let item = repository
+        .create(&sessions::caller(), Item::new(id, first, "first")?)
+        .await?;
+{% else %}    let item = repository.create(Item::new(id, first, "first")?).await?;
+{% endif %}    for unknown in [id, Uuid::now_v7()] {
         let update = Item::new(unknown, second, "second")?;
         assert_eq!(repository.get(second, unknown).await?, None);
-        assert_eq!(repository.update(update.clone()).await?, None);
+{% if context.auth_enabled %}        assert_eq!(
+            repository
+                .update(&sessions::caller(), update.clone())
+                .await?,
+            None
+        );
+        assert!(
+            !repository
+                .delete(&sessions::caller(), second, unknown)
+                .await?
+        );
+        assert_eq!(
+            repository
+                .create(&sessions::caller(), update.clone())
+                .await?,
+            update
+        );
+{% else %}        assert_eq!(repository.update(update.clone()).await?, None);
         assert!(!repository.delete(second, unknown).await?);
         assert_eq!(repository.create(update.clone()).await?, update);
-        assert_eq!(repository.get(second, unknown).await?, Some(update));
+{% endif %}        assert_eq!(repository.get(second, unknown).await?, Some(update));
     }
-    assert!(repository.delete(second, id).await?);
+    assert!(repository.delete({% if context.auth_enabled %}&sessions::caller(), {% endif %}second, id).await?);
     assert_eq!(repository.get(first, id).await?, Some(item));
     Ok(())
 }
@@ -66,10 +101,19 @@ async fn assert_pulls_are_owner_scoped(
     item: &Item,
 ) -> Result<(), Box<dyn Error>> {
     let deleted = repository
-        .create(Item::new(Uuid::now_v7(), "first-owner", "deleted item")?)
-        .await?;
-    assert!(repository.delete("first-owner", deleted.id).await?);
-    let first = repository.pull("first-owner", FROM_ZERO).await?;
+{% if context.auth_enabled %}        .create(
+            &sessions::caller(),
+            Item::new(Uuid::now_v7(), "first-owner", "deleted item")?,
+        )
+{% else %}        .create(Item::new(Uuid::now_v7(), "first-owner", "deleted item")?)
+{% endif %}        .await?;
+{% if context.auth_enabled %}    assert!(
+        repository
+            .delete(&sessions::caller(), "first-owner", deleted.id)
+            .await?
+    );
+{% else %}    assert!(repository.delete("first-owner", deleted.id).await?);
+{% endif %}    let first = repository.pull("first-owner", FROM_ZERO).await?;
     let ids: Vec<Uuid> = first.changes.iter().map(|change| change.id).collect();
     assert_eq!(ids, vec![item.id, deleted.id]);
     assert_eq!(

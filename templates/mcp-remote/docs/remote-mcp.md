@@ -46,7 +46,9 @@ service query to the verified issuer and subject.
 
 Add a `ScopedTool` to `tool_definitions` with its input and output schemas and
 its permissions. Add its dispatch in `call`.
-The HTTP layer requires all declared permissions before execution. `tools/list`
+The HTTP layer requires all declared permissions before execution. The user grants them to each client under
+`/agent-grants`, and a call without them answers `grant_required` with the address of the settings page.
+Pass the `Caller` to every write method, which checks the grant again before it commits. `tools/list`
 omits tools the principal cannot call. Product authorization still belongs
 in the service. Add the scope to Keycloak and test the service and HTTP call.
 

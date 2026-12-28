@@ -33,7 +33,11 @@ impl ApiTokenStore for OneToken {
         Ok(false)
     }
 
-    async fn list_for_owner(&self, _: Uuid) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
+    async fn list_for_owner(
+        &self,
+        _: Uuid,
+        _: Timestamp,
+    ) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
         Ok(Vec::new())
     }
 }
