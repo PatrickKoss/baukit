@@ -7,6 +7,7 @@ minimumReleaseAgeStrict: true
 overrides:
   '@baukit/api-runtime': file:../../typescript/packages/api-runtime
   '@baukit/async': file:../../typescript/packages/async
+  '@baukit/localization-core': file:../../typescript/packages/localization-core
   '@baukit/type-guards': file:../../typescript/packages/type-guards
   glob@^13: ^14.0.7
   minimatch@^10: ^11.0.10

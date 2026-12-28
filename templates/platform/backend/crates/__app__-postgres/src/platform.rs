@@ -1,4 +1,5 @@
-{% if not context.auth_enabled %}use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered_on};
+{% if not context.auth_enabled %}use baukit_core::error_text::database_error_without_values;
+use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered_on};
 use baukit_suite::platform::{ErasureRequested, PlatformEventKind, PostgresEntitlementCache};
 {% endif %}use baukit_suite::platform::{
     EventContext, PlatformError, PlatformEvent, PlatformEventHandler, Unprepared,
@@ -90,7 +91,10 @@ async fn erased_in(subject: &str, connection: &mut PgConnection) -> Result<bool,
 }
 
 fn storage(error: &sqlx::Error) -> PlatformError {
-    tracing::warn!(error = %error, message = "platform erasure storage failed");
+    tracing::warn!(
+        error = database_error_without_values(error),
+        message = "platform erasure storage failed"
+    );
     PlatformError::Unavailable
 }
 

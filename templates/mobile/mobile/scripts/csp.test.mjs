@@ -36,6 +36,7 @@ test('the export policy allows runtime styles but never inline scripts', async (
 
     assert.deepEqual(directive(policy, 'style-src'), ["'self'", "'unsafe-inline'"]);
     assert.deepEqual(directive(policy, 'script-src'), ["'self'"]);
+    assert.deepEqual(directive(policy, 'worker-src'), ["'self'"{% if context.auth_clerk %}, 'blob:'{% endif %}]);
     assert.deepEqual(directive(policy, 'connect-src').slice(0, 2), [
       "'self'",
       'https://api.example.test',

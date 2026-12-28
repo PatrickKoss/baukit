@@ -323,8 +323,9 @@ function useTokenRenewal(
     if (session === undefined) {
       return;
     }
-    const { expiresAt } = session;
+    const { issuedAt, expiresAt } = session;
     return scheduleTokenRenewal({
+      issuedAt,
       expiresAt,
       renew: () => authClient.accessToken({ forceRefresh: true }),
       onError: (cause) => {

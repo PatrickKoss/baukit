@@ -145,6 +145,17 @@ async fn retries_log_the_source_chain_and_the_budget_keeps_the_first_error() {
     );
 }
 
+#[test]
+fn a_database_error_in_the_chain_shows_no_value_of_a_row() {
+    const VALUE: &str = "a private note";
+    let failed = StartupError::Permanent(baukit_test::rejected_value_error(VALUE));
+    assert!(failed.to_string().contains(VALUE));
+    assert_eq!(
+        ErrorChain(&failed).to_string(),
+        "startup connect failed: SQLSTATE 22P02"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn attempts_after_the_grace_leave_it_and_a_retried_success_is_reported() {
     let calls = AtomicU32::new(0);

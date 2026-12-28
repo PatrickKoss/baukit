@@ -3,6 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::{
+    components::Components,
     doctor_frontend::web_renders_expo_routes,
     manifest::{AuthProvider, Manifest},
 };
@@ -26,6 +27,60 @@ pub(crate) fn validate_auth_provider(
     if failures.len() == before {
         successes.push(format!(
             "auth provider `{name}` matches config and frontend SDK wiring"
+        ));
+    }
+    Ok(())
+}
+
+/// The custom scheme Clerk's hosted sign-in returns through on Android.
+/// <https://github.com/clerk/javascript/blob/main/packages/expo/app.plugin.js>
+const CLERK_CALLBACK_SCHEME: &str = "clerk";
+
+/// Says why a mobile app with Clerk sign-in cannot use `scheme` for its own links.
+pub(crate) fn clerk_scheme_conflict(
+    scheme: &str,
+    components: Components,
+    auth: Option<AuthProvider>,
+) -> Option<String> {
+    let conflict =
+        components.mobile() && auth == Some(AuthProvider::Clerk) && scheme == CLERK_CALLBACK_SCHEME;
+    conflict.then(|| {
+        format!(
+            "a mobile app with Clerk sign-in cannot use the scheme `{scheme}`: Clerk returns from sign-in on Android through `{scheme}://`, so the app would take its own links for that return"
+        )
+    })
+}
+
+/// Reports an `app.config.ts` whose scheme, which the template takes from the product name, is the
+/// one Clerk returns through.
+pub(crate) fn validate_mobile_scheme(
+    root: &Path,
+    manifest: &Manifest,
+    failures: &mut Vec<String>,
+) -> Result<()> {
+    let config_path = root.join("mobile/app.config.ts");
+    if !config_path.is_file() {
+        return Ok(());
+    }
+    let config = crate::doctor_layout::read_text(config_path)?;
+    let Some(value) = config
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("scheme:"))
+    else {
+        return Ok(());
+    };
+    let value = value.trim().trim_end_matches(',');
+    let scheme = if value == "PRODUCT_NAME" {
+        manifest.app.name.as_str()
+    } else {
+        value.trim_matches(['\'', '"'])
+    };
+    let capabilities = &manifest.capabilities;
+    if let Some(conflict) =
+        clerk_scheme_conflict(scheme, capabilities.components, capabilities.auth)
+    {
+        failures.push(format!(
+            "{conflict}; set another `scheme` in mobile/app.config.ts"
         ));
     }
     Ok(())

@@ -125,7 +125,7 @@ command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "
 mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
 ```
 
-`baukit models verify` then runs the test and checks its traces, the golden traces and the event names. `baukit models verify --mutants` plants the bug in a copy of the repository and expects a rejected trace.
+`baukit models verify` then runs the test and checks its traces, the golden traces and the event names. `baukit models verify --mutants` first checks the traces of the unchanged code, then plants the bug in a copy of the repository and expects a rejected trace. An `invalid` trace is an error: the bug damaged the recording, so plant one that leaves the logged lines complete.
 
 ## 7. Prove the invariant inductive with Apalache
 

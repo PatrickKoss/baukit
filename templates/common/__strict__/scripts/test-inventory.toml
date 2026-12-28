@@ -113,7 +113,7 @@ files = ["mobile/scripts/back-flow.test.mjs", "mobile/scripts/qa/test_android.py
 reason = "they write flows of their own into a temporary folder and run the scripts there"
 {% endif %}{% if context.backend and context.auth_enabled %}
 [[not_run]]
-files = ["scripts/keycloak-theme.browser.mjs", "scripts/test-keycloak-theme-patches.sh"]
+files = ["scripts/keycloak-theme*.browser.mjs", "scripts/test-keycloak-theme-patches.sh"]
 reason = "needs a running Keycloak per version; make keycloak-theme-browser-test runs it here, and baukit's gate step keycloak-browser runs it on a generated product"
 optional = true
 {% endif %}{% if context.web and context.auth_enabled and (context.auth_oidc or context.backend) %}
