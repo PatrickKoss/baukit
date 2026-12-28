@@ -335,6 +335,26 @@ sibling-values = ["suite"]
 non-tenant-namespaces = ["devices"]
 ```
 
+## `localization`
+
+Without `[localization]` the check does nothing. When configured, it checks leaf-key parity, non-empty values,
+interpolation placeholders, and untranslated multi-word strings across JSON catalogs.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `localization.reference` | `"en"` | Reference locale whose keys and placeholders other locales must match. |
+| `localization.locales` | `[]` | Locales to validate, including the reference locale. |
+| `localization.catalogs` | `[]` | Repository-relative glob patterns containing `{locale}`. |
+| `localization.allowed-identical` | `[]` | Exact values or dotted keys allowed to remain identical to the reference locale. |
+
+```toml
+[localization]
+reference = "en"
+locales = ["en", "de", "es"]
+catalogs = ["web/src/i18n/locales/{locale}/*.json"]
+allowed-identical = ["Brand"]
+```
+
 ## Settings in `baukit.toml`
 
 Some checks also read the product manifest. The [manifest reference](manifest.md) has the defaults and the
