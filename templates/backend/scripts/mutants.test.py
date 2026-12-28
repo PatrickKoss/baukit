@@ -587,6 +587,13 @@ for entry in plan["mutants"]:
             with open(os.environ["FAKE_CALLS"], "a") as calls:
                 calls.write("cut short\\n")
         run_until_stopped()
+    server = Path(os.environ["FAKE_SERVER"])
+    used = "role left behind" in server.read_text().rpartition("started")[2]
+    if entry.get("leaves_a_role"):
+        with server.open("a") as roles:
+            roles.write("role left behind\\n")
+    if entry.get("caught_only_on_a_used_server") and not used:
+        entry = {**entry, "summary": "MissedMutant", "failed_tests": []}
     if entry.get("leaves_the_mutant"):
         Path(entry["file"]).write_text("mutated")
     log = f"{len(outcomes)}.log"
@@ -701,9 +708,10 @@ def step_runs():
     return True
 
 
-if plan.get("unmutated_hangs"):
+named = re.findall(r"test\\(=(\\S+)\\)", command)
+if plan.get("unmutated_hangs") or len(named) > plan.get("unmutated_tests_in_time", len(named)):
     signal.signal(signal.SIGTERM, stopped)
-    if plan["unmutated_hangs"] == "in time":
+    if plan.get("unmutated_hangs") == "in time":
         record("unmutated tests hang")
     else:
         clock.write_text("1000")
@@ -715,8 +723,9 @@ if plan.get("unmutated_hangs"):
 if plan.get("unmutated_build_fails"):
     sys.exit(101)
 unstable = plan.get("fail_on_the_fifth_run" if alone else "fail_next_to_others", [])
+if "role left behind" in Path(os.environ["FAKE_SERVER"]).read_text().rpartition("started")[2]:
+    unstable = [*unstable, *plan.get("fail_on_a_used_server", [])]
 turns = int(sys.argv[sys.argv.index("--stress-count") + 1]) if alone else 1
-named = re.findall(r"test\\(=(\\S+)\\)", command)
 if not alone:
     named = [test for entry in plan["mutants"] for test in entry["failed_tests"]]
 status = 0
@@ -1450,35 +1459,35 @@ class DiffStepTest(unittest.TestCase):
         self.assertIn("no time left to run the failed tests without a mutant", output)
         self.assertIn("1 caught but not confirmed", self.not_tested())
 
-    def test_the_next_run_starts_with_the_confirmation_that_had_no_time(self) -> None:
-        self.plan(planned("a"), planned("b"), unmutated_hangs=True)
-        self.assertEqual(self.step()[0], 0)
-        self.assertIn("2 caught but not confirmed", self.not_tested())
-        self.use_another_checkout()
-        self.plan(planned("a"), planned("b"), planned("fee", KERNEL))
+    def test_a_catch_that_only_the_used_server_caused_never_counts(self) -> None:
+        mutants_of_the_run = (
+            planned("a", leaves_a_role=True),
+            planned("b", failed_tests=["creates_role"], caught_only_on_a_used_server=True),
+        )
+        self.plan(*mutants_of_the_run, unmutated_hangs=True)
+        self.assertEqual((self.step()[0], self.recorded()), (0, ""))
+        self.plan(*mutants_of_the_run, fail_on_a_used_server=["creates_role"])
         status, output = self.step()
-        self.assertEqual((status, self.mutated()), (0, ["fee"]), output)
-        self.assertIsNone(self.not_tested())
-        self.assertIn("mutants: tested 3 in", output)
-        for name in ("replace a", "replace b", "replace fee"):
-            self.assertIn(name, self.recorded())
-        self.assertFalse((self.shared / "unconfirmed").exists())
+        self.assertEqual((status, self.mutated()), (1, ["a"]), output)
+        self.assertIn("fails without a mutant too: app creates_role", output)
+        self.assertNotIn("replace b", self.recorded())
+        self.assertEqual((self.step()[0], self.mutated()), (0, ["b"]))
+        self.assertEqual(self.listed_survivors(), ["b"])
 
-    def test_a_late_confirmation_that_fails_leaves_the_mutant_untested(self) -> None:
-        self.plan(planned("route"), unmutated_hangs=True)
-        self.assertEqual(self.step()[0], 0)
-        self.plan(planned("route"), fail_next_to_others=["reliable"])
-        status, output = self.step()
-        self.assertEqual((status, self.mutated(), self.recorded()), (1, [], ""), output)
-        self.plan(planned("route"))
-        self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
-
-    def test_a_catch_on_other_inputs_is_not_confirmed_but_tested_again(self) -> None:
-        self.plan(planned("route"), unmutated_hangs=True)
-        self.assertEqual(self.step()[0], 0)
-        (self.root / "backend" / ROUTES).write_text("\n\npub fn f() { g() }\n")
-        self.plan(planned("route"))
-        self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
+    def test_runs_without_time_for_the_check_of_all_mutants_still_get_through(self) -> None:
+        self.plan(
+            *(planned(name, failed_tests=[f"test_{name}"], changed=True) for name in "abcd"),
+            planned("rest", KERNEL, failed_tests=["test_rest"]),
+            unmutated_tests_in_time=1,
+        )
+        for _ in range(8):
+            status, output = self.step()
+            self.assertEqual(status, 0, output)
+            if "; 0 left" in output:
+                break
+        self.assertIn("; 0 left", output)
+        for name in ("a", "b", "c", "d", "rest"):
+            self.assertIn(f"replace {name}", self.recorded())
 
     def test_a_check_that_runs_out_of_time_stops_its_tests_when_interrupts_are_ignored(
         self,
@@ -1718,7 +1727,7 @@ class DiffStepTest(unittest.TestCase):
         self.plan(planned("route"), unmutated_hangs=True)
         self.assertEqual([self.step()[0], self.step()[0]], [0, 0])
         status, output = self.step()
-        self.assertEqual((status, self.mutated()), (1, ["stopped"]), output)
+        self.assertEqual((status, self.mutated()), (1, ["route", "stopped"]), output)
         self.assertIn("`python3 scripts/mutants.py diff --budget 1800` once", output)
         self.assertIn("1 caught but not confirmed", self.not_tested())
         self.assertEqual(self.recorded(), "")

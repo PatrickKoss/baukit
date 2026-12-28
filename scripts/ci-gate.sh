@@ -18,7 +18,7 @@ case $gate_log_dir in
   *) gate_log_dir=$repository_root/$gate_log_dir ;;
 esac
 assertion_output=$gate_log_dir/assertions
-generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos"
+generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth mobile-pwa-clerk mobile-pwa-workos combined mcp auth clerk workos"
 
 list_steps() {
   cat <<'STEPS'
@@ -127,6 +127,10 @@ run_counted_step() {
   counts_file=$gate_log_dir/counts/$1
   mkdir -p "$gate_log_dir/counts"
   rm -f "$counts_file" "$counts_file.json"
+  case $1 in
+    native-android | expo-device | apk-bundle) ;;
+    *) unset DISPLAY WAYLAND_DISPLAY ;;
+  esac
   "step_$(printf %s "$1" | tr - _)"
   count finish "$1" scripts/ci-gate.toml
 }
@@ -672,7 +676,7 @@ step_keycloak_browser() {
 
 # The fixture lanes take flavors from one queue per gate run, longest first, so the lanes
 # end close together however the flavor times shift.
-fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp web mobile-pwa mobile backend"
+fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp mobile-pwa-clerk mobile-pwa-workos web mobile-pwa mobile backend"
 
 run_fixture_flavors() {
   typescript_built fixture-ts-packages

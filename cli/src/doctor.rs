@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use crate::{
     COMMON_TEMPLATE, EXPECTED_MOBILE_AUTH_DEPENDENCIES, EXPECTED_MOBILE_TYPESCRIPT_DEPENDENCIES,
     EXPECTED_WEB_AUTH_DEPENDENCIES, STRICT_GATE_TEMPLATE, TEMPLATE_VERSION,
-    doctor_auth::{validate_auth_provider, validate_mobile_qa_build_flag},
+    doctor_auth::{validate_auth_provider, validate_mobile_qa_build_flag, validate_mobile_scheme},
     doctor_backend::{
         validate_jobs_migration, validate_migrations, validate_openapi_paths, validate_remote_mcp,
     },
@@ -132,7 +132,7 @@ fn validate_quality_settings(root: &Path, manifest: &Manifest, failures: &mut Ve
     if !(1..=100).contains(&manifest.quality.backend_coverage_lines) {
         failures.push("quality.backend_coverage_lines must be between 1 and 100".to_owned());
     }
-    gate_settings::validate_mutants_first(root, &manifest.quality.mutants_first, failures);
+    gate_settings::validate_mutants(root, &manifest.quality, failures);
     if let Err(error) = manifest.auth.resolved_login_theme() {
         failures.push(error.to_string());
     }
@@ -366,6 +366,7 @@ fn validate_mobile(
     validate_frontend_capability(root, "mobile", &dependencies, successes, failures)?;
     validate_mobile_router_configuration(root, successes, failures)?;
     validate_mobile_qa_build_flag(root, failures)?;
+    validate_mobile_scheme(root, manifest, failures)?;
     if capabilities.auth.is_some() {
         doctor_layout::validate_mobile_auth_wiring(root, manifest, failures)?;
     }

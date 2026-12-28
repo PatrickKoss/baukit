@@ -424,8 +424,9 @@ crates and packages your product uses.
 53. The ESLint rule `baukit/no-missing-device-crypto` accepts `uuid` calls that pass their own `random` or `rng`, and
     `v1ToV6` and `v6ToV1`. Remove suppressions for them.
 54. Products with a Keycloak theme: copy `keycloak-theme.browser.mjs`, `keycloak-theme-product.mjs`,
-    `keycloak-theme-realm.mjs`, `keycloak-theme-registration.mjs`, `keycloak-theme-focus.mjs` and
-    `tests/keycloak_theme_product.test.mjs` to `scripts/`, then run `make keycloak-theme-browser-test`.
+    `keycloak-theme-realm.mjs`, `keycloak-theme-registration.mjs`, `keycloak-theme-focus.browser.mjs` and
+    `tests/keycloak_theme_product.test.mjs` to `scripts/`, then run `make keycloak-theme-browser-test`. Strict products
+    also copy `scripts/test-inventory.toml`.
     - In a realm with `verifyEmail`, Keycloak asks for the password only after the address is confirmed. The test reads
       that from the realm now. Drop a changed copy that removes the password fields from the list.
     - The test fails when a control shows two focus rings, or none in forced colors. If your theme draws a ring around
@@ -516,15 +517,20 @@ crates and packages your product uses.
 62. Strict products with a backend: a mutation run drops the databases of stopped tests, and it tests mutants that leave
     a variable or an import unused.
     - Copy `backend/.cargo/mutants.toml` and keep your own excludes. Copy `scripts/shared_postgres.py`,
-      `scripts/mutants_cargo.py`, `scripts/mutants_build.py`, `scripts/mutants.py`, `scripts/mutants.test.py` and
-      `docs/quality-gate.md`. Run `baukit check agent-docs --fix`.
+      `scripts/mutants_cargo.py`, `scripts/mutants_build.py`, `scripts/caught_mutants.py`, `scripts/mutants.py`,
+      `scripts/mutants.test.py` and `docs/quality-gate.md`. Run `baukit check agent-docs --fix`.
+    - A catch whose check ran out of time is no longer confirmed by the next run, which has fresh servers. The mutant is
+      tested again. If a run with 0.52.0 printed "first confirming what an earlier run caught", its verdicts can hold a
+      false catch. You need not delete them: every changed file makes all mutants due again, and so does this upgrade.
     - `cap_lints = true` turns denied warnings into plain ones, only in the builds of mutants. With `warnings = "deny"`
       in the workspace such a mutant did not build before and got no test. The lint steps still fail on every warning.
       The next runs can report survivors that no run named before. Write a test for each.
     - The first run builds the dependencies once more. Run `python3 scripts/mutants.py build` once on each host that
       runs the gate.
     - Run `baukit doctor`. It fails when `mutants_first` under `[quality]` names a path that is no file under
-      `backend/`.
+      `backend/`, when `[quality.mutants_budget_seconds]` has another key than `build`, `first_run` and `later` or a
+      value that is no integer above 0, and when an entry of `[quality.mutants_fixtures]` is no array of strings that
+      starts with a program. Write `["python3", "fixtures.py"]`, not `"python3 fixtures.py"`.
 63. Products with a `mutant` in `models/verify.toml`: `baukit models verify --mutants` first runs each paired test
     without a mutant, and only a rejected trace counts as a catch.
     - Run `sh scripts/quality-gate.sh --step model-mutants` once. It must end with `(rejected)` for every mutant.
@@ -532,6 +538,31 @@ crates and packages your product uses.
       while every mutant looked caught.
     - "the mutant damaged the recording": plant a bug that changes what the code does and leaves each logged line
       complete.
+64. Mobile products with sign-in: a wrong device clock no longer makes the app renew its token in a loop.
+    - In `mobile/src/auth.ts` take `issuedAt` and `expiresAt` from the session and pass both to `scheduleTokenRenewal`.
+      Without `issuedAt` the code still compiles, but the first attempt waits at least 10 seconds from the call, also
+      for a session that has already expired.
+    - With a web build of the mobile app, copy `mobile/src/sign-in/browser-client.ts`.
+    - `expiresAt` of a Clerk or WorkOS session is now a time of the device clock. For the time of the server, read
+      `tokenTiming(token).expiresAt`.
+    - A test that expects a renewal at once needs an `issuedAt` at least 10 seconds in the past.
+65. Strict products: the gate removes `DISPLAY` and `WAYLAND_DISPLAY` from every step except the Android ones. Headless
+    Chromium draws no frame on a stalled Wayland display, so animations stop and screenshots time out.
+    - Copy `scripts/quality-gate.sh`. With a web app, also copy `web/scripts/ui-explore.mjs` and its test.
+    - If a gate step of your own needs a display, add it to the `case` in `run_counted_step`.
+    - A browser you start by hand still sees the display.
+66. Clerk products with a web app or a web build of the mobile app: the policy allows `blob:` in `worker-src`. Clerk's
+    browser SDK runs its timers in such a worker. While the policy blocks it, the SDK refreshes the session once after
+    the page loads and never again. [Clerk's guide](https://clerk.com/docs/guides/secure/best-practices/csp-headers)
+    asks for the same.
+    - Mobile web build: copy `mobile/scripts/csp.mjs` and its test.
+    - Web app: copy `web/csp/vite-plugin.ts` and its test, and set `blobWorkers: true` in `web/vite.config.ts`.
+    - A web app that sets `PAYMENT_PROVIDER` in `web/csp/origins.ts` keeps `worker-src 'self'` on all its pages, also
+      with `blobWorkers`. The SDK then gets a new token only when the app asks for one.
+67. Mobile products: a build no longer takes modules with old `EXPO_PUBLIC_*` values or an old app config from Metro's
+    cache.
+    - Copy `mobile/metro.config.js` and `mobile/scripts/variant-environment.test.mjs`.
+    - You need not empty the cache. The first build afterwards takes longer, because it starts a new one.
 
 ## Upgrading 0.51.4 to 0.52.0
 

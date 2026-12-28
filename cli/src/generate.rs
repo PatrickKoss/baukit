@@ -26,6 +26,7 @@ use crate::{
     REMOTE_MCP_CLIENT_SCOPES, TEMPLATE_VERSION,
     check::TEMPLATE_FILES_MANIFEST,
     components::Components,
+    doctor_auth::clerk_scheme_conflict,
     doctor_layout, gate_settings,
     generate::dependencies::dependency_context,
     generate::render::{
@@ -197,6 +198,12 @@ fn validate_component_selection(options: &NewOptions) -> Result<()> {
         bail!("--platform requires --backend because the receiver uses PostgreSQL");
     }
     validate_mcp_options(options)?;
+    if let Some(conflict) = clerk_scheme_conflict(&options.name, components, options.auth) {
+        bail!(
+            "{conflict}; the scheme is the product name, so choose another name, such as `{}-app`",
+            options.name
+        );
+    }
     if !components.backend() && !components.mobile() && !components.web() {
         bail!("select at least one capability: --backend, --mobile, or --web");
     }
