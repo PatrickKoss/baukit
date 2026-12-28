@@ -255,7 +255,9 @@ describe('useAuth', () => {
   it('keeps a transient renewal failure silent while the token is still valid', async () => {
     jest.useFakeTimers();
     const expiresInMs = REFRESH_LEAD_MS + 10_000;
-    client.initialize.mockResolvedValue(session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() + expiresInMs }));
+    client.initialize.mockResolvedValue(
+      session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() + expiresInMs }),
+    );
     client.accessToken.mockRejectedValue(new OidcError('refresh_failed', { retryable: true }));
     const { result } = await renderAuth();
 
@@ -269,7 +271,9 @@ describe('useAuth', () => {
 
   it('reports a transient renewal failure once the token has expired', async () => {
     jest.useFakeTimers();
-    client.initialize.mockResolvedValue(session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() - 1 }));
+    client.initialize.mockResolvedValue(
+      session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() - 1 }),
+    );
     client.accessToken.mockRejectedValue(new OidcError('refresh_failed', { retryable: true }));
     const { result } = await renderAuth();
 
@@ -282,7 +286,9 @@ describe('useAuth', () => {
   it('reports a terminal renewal failure before expiry and stops renewing', async () => {
     jest.useFakeTimers();
     const expiresInMs = REFRESH_LEAD_MS + 10_000;
-    client.initialize.mockResolvedValue(session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() + expiresInMs }));
+    client.initialize.mockResolvedValue(
+      session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() + expiresInMs }),
+    );
     client.accessToken.mockRejectedValue(new OidcError('refresh_failed', { retryable: false }));
     const { result } = await renderAuth();
 
