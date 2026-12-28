@@ -74,8 +74,8 @@ spec:
                 sleep 2
               done
               pods() { kubectl -n "$ns" get pods -l baukit.dev/process=api -o "jsonpath={range .items[*]}$1{\"\\n\"}{end}"; }
-              [ "$(pods '{.status.conditions[?(@.type=="Ready")].status}')" = False ] ||
-                { echo 'the pod is ready without a password' >&2; exit 1; }
+              kubectl -n "$ns" wait pods -l baukit.dev/process=api --for=condition=Ready=False --timeout=1m ||
+                { echo 'the pod never reported that it is not ready without a password' >&2; exit 1; }
               waiting=$(pods '{.metadata.uid}')
 
               ./render.sh cnpg | kubectl --as="$flux" apply -f -

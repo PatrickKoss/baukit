@@ -13,6 +13,7 @@ containers, and no other starts. A second suite with the same WORK stops at once
 """
 
 import argparse
+import contextlib
 import fcntl
 import os
 import signal
@@ -43,6 +44,8 @@ RUN = (sys.executable, str(Path(__file__).resolve()), STOPPED_ONCE)
 POLL_SECONDS = 0.1
 # trace-e2e.sh removes its containers after a signal.
 STOP_GRACE_SECONDS = 120
+# Field 22 of proc_pid_stat(5), counted from field 3.
+START_TIME_AFTER_THE_NAME = 19
 # Plus the number of the signal, as in a shell. Without one: the suite was stopped before the run.
 SIGNAL_EXIT = 128
 
@@ -178,25 +181,59 @@ def run_stopped_once(command: list[str]) -> int:
     of the run would stay. So the suite sets SIGUSR1 as that signal.
     """
     parent_died = False
+    stopped_at: float | None = None
 
     def note_death(_number: int, _frame: object) -> None:
         nonlocal parent_died
         parent_died = True
 
+    def note_stop(_number: int, _frame: object) -> None:
+        nonlocal stopped_at
+        stopped_at = stopped_at or time.clock_gettime(time.CLOCK_BOOTTIME)
+
     signal.signal(signal.SIGUSR1, note_death)
     # The command gets the SIGTERM of the group too, and this process returns its status.
-    signal.signal(signal.SIGTERM, lambda _number, _frame: None)
+    signal.signal(signal.SIGTERM, note_stop)
     process = start_process(command)
-    stopped = False
     while True:
         try:
             status = process.wait(timeout=POLL_SECONDS)
         except subprocess.TimeoutExpired:
-            if parent_died and not stopped:
-                stopped = True
+            if stopped_at is not None:
+                end_programs_that_missed_the_stop(stopped_at)
+            elif parent_died:
                 os.killpg(0, signal.SIGTERM)
         else:
             return status if status >= 0 else SIGNAL_EXIT - status
+
+
+def end_programs_that_missed_the_stop(stopped_at: float) -> None:
+    """Sends SIGTERM again to the older programs of this process group that would have died of it.
+
+    Bash loses a signal that reaches its new child before the child runs its program, and then waits
+    for that program. The shells catch SIGTERM, so none of them gets a second one.
+    """
+    for process in Path("/proc").glob("[0-9]*"):
+        pid = int(process.name)
+        with contextlib.suppress(ProcessLookupError, FileNotFoundError):
+            if (
+                os.getpgid(pid) == os.getpgrp()
+                and started_at((process / "stat").read_text()) <= stopped_at
+                and dies_of_sigterm((process / "status").read_text())
+            ):
+                os.kill(pid, signal.SIGTERM)
+
+
+def started_at(stat: str) -> float:
+    """The start on the boot clock. The program name before it can hold spaces and parentheses."""
+    after_the_name = stat.rpartition(")")[2].split()
+    return int(after_the_name[START_TIME_AFTER_THE_NAME]) / os.sysconf("SC_CLK_TCK")
+
+
+def dies_of_sigterm(status: str) -> bool:
+    masks = dict(line.split(":", 1) for line in status.splitlines())
+    handled = int(masks["SigCgt"], 16) | int(masks["SigIgn"], 16)
+    return not handled >> (signal.SIGTERM - 1) & 1
 
 
 def signal_group(process: subprocess.Popen, number: int) -> None:

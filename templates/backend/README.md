@@ -62,10 +62,11 @@ Products can select `baukit-accessible` directly or add a product theme under `k
 
 `messages/messages_de.properties` of `baukit-accessible` replaces the German texts in which Keycloak says "Sie" with texts that say "du", like the texts of the apps. `messages_en.properties` holds the name of the language menu, which Keycloak 26.8.4 lacks. The German pages appear once the realm sets `internationalizationEnabled`, `supportedLocales` and `defaultLocale`, which the generated realm does not. If your product says "Sie", put Keycloak's own texts back in the `messages_de.properties` of your child theme. A new Keycloak version can add formal texts. The browser matrix reads all German texts from the running Keycloak and fails with the key and the text, so add an informal text for each. Don't use `localizationTexts` of the realm for this, because they replace the text in every theme.
 
-Four rules for the CSS of a product theme:
+Five rules for the CSS of a product theme:
 
 - Leave at least 7 px between a field and the message below it (`.pf-v5-c-form__helper-text`). Keycloak leaves 4 px, and a ring of 3 px with an `outline-offset` of 3 px then cuts through the text.
 - If your theme draws its own focus ring outside the fields, for example with an `outline-offset` of 3 px on `.pf-v5-c-form-control:focus-within`, also add `.pf-v5-c-form-control:focus-within { z-index: 1; }`. The "Show" button beside a password field is positioned and comes later, so it otherwise covers the right edge of the ring.
+- If your theme draws the ring around the field, take the browser's ring off the input with `outline: 3px solid transparent` on `.pf-v5-c-form-control > :is(input, select, textarea):focus-visible`. `outline-color: transparent` is not enough, because the outline style stays `auto` and Chrome still draws a white or dark line beside your ring. `outline: none` leaves no ring in forced colors when your own ring is a `box-shadow`. The browser matrix checks every control of the sign-in and registration pages in light, dark and forced colors.
 - Give a button with a `min-height` also `display: flex`, `align-items: center` and `justify-content: center`. "Try another way" is a link with the classes of a button, and its text otherwise stays at the top.
 - To change the gap above "Try another way", set `kcMarginTopClass` in the child `theme.properties`. The PatternFly class sets it with `!important`.
 
@@ -191,9 +192,10 @@ Existing generated products can adopt append-only environment setup by copying `
 The authenticated API requires PostgreSQL. `DELETE /me` requires a stable
 `Idempotency-Key` with 16 to 128 visible ASCII characters. It removes the
 `user_identities` row, fences the subject, and queues identity deletion in one
-transaction. The example items are shared resources without user ownership.
-`PostgresProfileErasure` already deletes the subject's `baukit_auth_browser_sessions`
-rows. Add every product-owned table, API token and job to it when adopting this template.
+transaction.
+`PostgresProfileErasure` deletes the items, browser sessions, API tokens, client grants and consents of
+the subject. Add every product-owned table and job to it when adopting this template. Keep its lock
+order, which is the order of the writes, or an erasure and a write can deadlock.
 {% if context.worker %}The durable worker runs every purge in `backend/crates/{{ context.app_name }}-bin/src/maintenance.rs` daily.{% else %}The chart's `maintenance` CronJob runs every purge in
 `backend/crates/{{ context.app_name }}-bin/src/maintenance.rs` daily.{% endif %} Track external data in the deletion inventory.
 

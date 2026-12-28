@@ -1,11 +1,11 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, sync::Arc};
 
 use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
 };
-use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
+use baukit_auth::AuthState;
 use baukit_config::HttpConfig;
 use baukit_test::MockOidcServer;
 use serde_json::{Value, json};
@@ -13,21 +13,21 @@ use tower::ServiceExt as _;
 
 use crate::support::{
     erasure,
-    ports::{self, InMemoryPorts, test_consent},
+    ports::{self, InMemoryPorts, test_consent, test_credentials},
+    sessions,
 };
 
 use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::EXPORT_CATEGORIES;
 use {{ context.app_crate }}_api::ErasureApi;
+use {{ context.app_crate }}_api::access::access_table;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::InMemoryUserRepository;
 use {{ context.app_crate }}_services::UserService;
 
-const AUDIENCE: &str = "{{ context.app_name }}-backend";
 const BODY_LIMIT: usize = 1024 * 1024;
-const TOKEN_LIFETIME: Duration = Duration::from_secs(300);
 
 struct Reply {
     status: StatusCode,
@@ -74,10 +74,7 @@ type App = (Router, erasure::ErasureFixture);
 
 async fn app(issuer: &MockOidcServer) -> Result<App, Box<dyn Error>> {
     let fixture = erasure::erasure_fixture().await?;
-    let verifier = OidcVerifier::discover(
-        OidcConfig::new(issuer.issuer(), AUDIENCE)?.with_clock_skew(Duration::ZERO),
-    )
-    .await?;
+    let verifier = sessions::verifier(issuer).await?;
     let app = router(
         ApiState::<InMemoryPorts> {
             items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
@@ -85,7 +82,9 @@ async fn app(issuer: &MockOidcServer) -> Result<App, Box<dyn Error>> {
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
+            credentials: test_credentials()?,
         },
+        access_table()?,
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
@@ -101,8 +100,8 @@ fn decision(value: &str) -> Value {
 async fn consent_routes_are_scoped_to_the_caller() -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
     let (app, _fixture) = app(&issuer).await?;
-    let alice = issuer.issue_session("consent-alice", AUDIENCE, TOKEN_LIFETIME)?;
-    let bob = issuer.issue_session("consent-bob", AUDIENCE, TOKEN_LIFETIME)?;
+    let alice = sessions::session(&issuer, "consent-alice")?;
+    let bob = sessions::session(&issuer, "consent-bob")?;
 
     let granted = send(
         &app,
@@ -169,7 +168,7 @@ async fn consent_routes_are_scoped_to_the_caller() -> Result<(), Box<dyn Error>>
 async fn sec_gpc_withdraws_sale_share_and_analytics() -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
     let (app, _fixture) = app(&issuer).await?;
-    let alice = issuer.issue_session("consent-gpc", AUDIENCE, TOKEN_LIFETIME)?;
+    let alice = sessions::session(&issuer, "consent-gpc")?;
     let token = Some(alice.access_token());
 
     send(
@@ -236,8 +235,8 @@ async fn export_returns_only_the_callers_data_in_the_documented_format()
 -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
     let (app, _fixture) = app(&issuer).await?;
-    let alice = issuer.issue_session("export-alice", AUDIENCE, TOKEN_LIFETIME)?;
-    let bob = issuer.issue_session("export-bob", AUDIENCE, TOKEN_LIFETIME)?;
+    let alice = sessions::session(&issuer, "export-alice")?;
+    let bob = sessions::session(&issuer, "export-bob")?;
     for (token, name) in [(&alice, "alice item"), (&bob, "bob item")] {
         let created = send(
             &app,
@@ -306,6 +305,8 @@ impl ApiPorts for AuditedPorts {
     type ProductErasure = <InMemoryPorts as ApiPorts>::ProductErasure;
     type AuditEvents = baukit_audit::PostgresAuditEvents;
     type Consent = <InMemoryPorts as ApiPorts>::Consent;
+    type ApiTokens = <InMemoryPorts as ApiPorts>::ApiTokens;
+    type ClientGrants = <InMemoryPorts as ApiPorts>::ClientGrants;
 }
 
 async fn audited_app(
@@ -317,10 +318,7 @@ async fn audited_app(
         pool.clone(),
         baukit_audit::TenantId::new("export-audit")?,
     );
-    let verifier = OidcVerifier::discover(
-        OidcConfig::new(issuer.issuer(), AUDIENCE)?.with_clock_skew(Duration::ZERO),
-    )
-    .await?;
+    let verifier = sessions::verifier(issuer).await?;
     let app = router(
         ApiState::<AuditedPorts> {
             items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
@@ -331,7 +329,9 @@ async fn audited_app(
                 product: Arc::clone(&fixture.erasure.product),
             },
             consent: test_consent()?,
+            credentials: test_credentials()?,
         },
+        access_table()?,
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
@@ -356,8 +356,8 @@ async fn exported_entries(pool: &sqlx::PgPool, account: &str) -> Result<i64, Box
 async fn export_writes_one_data_exported_entry_for_the_caller_only() -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
     let (app, _fixture, pool) = audited_app(&issuer).await?;
-    let alice = issuer.issue_session("audit-alice", AUDIENCE, TOKEN_LIFETIME)?;
-    let bob = issuer.issue_session("audit-bob", AUDIENCE, TOKEN_LIFETIME)?;
+    let alice = sessions::session(&issuer, "audit-alice")?;
+    let bob = sessions::session(&issuer, "audit-bob")?;
 
     let export = send(
         &app,

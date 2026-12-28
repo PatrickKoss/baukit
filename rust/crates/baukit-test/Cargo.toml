@@ -33,8 +33,9 @@ job-conformance = ["dep:baukit-jobs"]
 platform-conformance = ["dep:baukit-suite", "baukit-suite/platform"]
 # `SeededSecretRng`, a predictable `SecretRng` that production code must never get.
 test-support = []
-# tests/lease_trace.rs writes Lease trace lines (models/Lease).
-trace-validation = ["sqlx-postgres", "baukit-trace/trace-validation"]
+# The fixtures create `baukit_trace_events` for the app role, and tests/lease_trace.rs writes Lease
+# trace lines (models/Lease).
+trace-validation = ["sqlx-postgres", "baukit-trace/postgres"]
 
 [dependencies]
 axum.workspace = true
@@ -92,6 +93,11 @@ url.workspace = true
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
+
+[[test]]
+name = "trace_events_table"
+path = "tests/trace_events_table.rs"
+required-features = ["trace-validation"]
 
 [[test]]
 name = "lease_trace"

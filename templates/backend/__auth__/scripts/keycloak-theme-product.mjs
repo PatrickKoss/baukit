@@ -51,14 +51,30 @@ function isRequiredFromUser(attribute, scopes) {
   return !(required.scopes?.length > 0) || required.scopes.some((scope) => scopes.includes(scope));
 }
 
-/** The names of the fields the registration form must require, from the realm's user profile. */
-export function requiredRegistrationFields({ realm, profile, scopes }) {
+/**
+ * Whether the registration form has the password fields. A realm that confirms the e-mail address
+ * asks for the password after it, unless the password step of the flow says otherwise, see
+ * https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/forms/RegistrationPassword.java
+ */
+function asksForPassword({ realm, passwordStep, requiredActions }) {
+  if (!passwordStep || passwordStep.requirement === 'DISABLED') return false;
+  if (passwordStep.config?.always_set_password_on_register_form === 'true') return true;
+  const confirmsEmail = requiredActions.some(
+    ({ alias, defaultAction }) => alias === 'VERIFY_EMAIL' && defaultAction,
+  );
+  return !realm.verifyEmail && !confirmsEmail;
+}
+
+/** The names of the fields the registration form must require, from the settings of the realm. */
+export function requiredRegistrationFields(settings) {
+  const { realm, profile, scopes } = settings;
   const identifier = realm.registrationEmailAsUsername ? 'email' : 'username';
   const attributes = profile.attributes
     .filter((attribute) => isRequiredFromUser(attribute, scopes))
     .map((attribute) => attribute.name)
     .filter((name) => name !== 'username');
-  return [...new Set([identifier, ...attributes, ...PASSWORD_FIELDS])].sort();
+  const passwords = asksForPassword(settings) ? PASSWORD_FIELDS : [];
+  return [...new Set([identifier, ...attributes, ...passwords])].sort();
 }
 
 /** What keeps the registration form from telling every user which fields are required. */
@@ -76,7 +92,7 @@ export function requiredFieldProblems(expected, controls) {
   }
   for (const { name, required } of controls) {
     if (required && !expected.includes(name)) {
-      problems.push(`${name}: the form requires it, the user profile does not`);
+      problems.push(`${name}: the form requires it, the realm does not`);
     }
   }
   return problems;

@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! The `client_grant_changed` entries that `PostgresClientGrantStore` writes with each change.
+//! The audit entries that the PostgreSQL stores of client grants and API tokens write with each change.
 use std::{collections::BTreeSet, error::Error, sync::Arc};
 
 use baukit_audit::{
@@ -7,7 +7,8 @@ use baukit_audit::{
     PostgresAuditEvents, PostgresAuditLog, TenantId, TransactionalAuditEvents,
 };
 use baukit_auth::{
-    ApiTokenAuditAccount, ApiTokenStoreError, Principal,
+    ApiTokenAuditAccount, ApiTokenError, ApiTokenService, ApiTokenStoreError, NewApiToken,
+    PostgresApiTokenStore, Principal,
     access::Permission,
     client_grant::{
         ClientGrantChange, ClientGrantError, ClientGrantService, PostgresClientGrantStore,
@@ -236,5 +237,57 @@ async fn a_change_without_its_entry_does_not_stay() -> Result<(), TestError> {
     assert_eq!(grants.list_for_owner(owner_id).await?, before);
     assert_eq!(stored_grants(&pool).await?, 1);
     assert_eq!(recorded(&pool).await?.len(), 1);
+    Ok(())
+}
+
+fn token_request() -> NewApiToken {
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
+    NewApiToken::new("ci", ["notes:read"], expires_at)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn each_change_of_a_token_commits_with_its_entry_or_not_at_all() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let store = PostgresApiTokenStore::new(pool.clone())
+        .with_audit_events(PostgresAuditEvents::new(pool.clone(), tenant()?))
+        .with_audit_account(SubjectOfOwner);
+    let tokens = ApiTokenService::new(Arc::new(store));
+    let owner_id = Uuid::now_v7();
+    let kept = tokens.issue(owner_id, token_request()).await?.token;
+
+    for broken in [Broken::Fails, Broken::EndsTheTransaction] {
+        let store = PostgresApiTokenStore::new(pool.clone()).with_audit_events(broken);
+        let unrecorded = ApiTokenService::new(Arc::new(store));
+        for failed in [
+            unrecorded.issue(owner_id, token_request()).await.map(drop),
+            unrecorded.revoke(owner_id, kept.id).await,
+        ] {
+            assert!(matches!(failed, Err(ApiTokenError::Storage(_))));
+        }
+    }
+    assert_eq!(tokens.list_for_owner(owner_id).await?, vec![kept.clone()]);
+
+    let foreign = tokens.revoke(Uuid::now_v7(), kept.id).await;
+    assert!(matches!(foreign, Err(ApiTokenError::NotFound)));
+    tokens.revoke(owner_id, kept.id).await?;
+
+    let entries = PostgresAuditLog::new(pool.clone())
+        .entries(&tenant()?, AuditChain::Main, 0, PAGE)
+        .await?;
+    let changes: Vec<_> = entries.iter().filter_map(|entry| entry.event()).collect();
+    assert_eq!(changes.len(), 2);
+    assert!(matches!(
+        &changes[0],
+        AuditEvent::ApiTokenCreated { token_id, .. } if *token_id == kept.id
+    ));
+    assert!(matches!(
+        &changes[1],
+        AuditEvent::ApiTokenRevoked { token_id, .. } if *token_id == kept.id
+    ));
+    let accounts: Vec<String> = sqlx::query_scalar("SELECT external_id FROM baukit_audit_subjects")
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(accounts, [format!("subject-{owner_id}")]);
     Ok(())
 }

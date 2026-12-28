@@ -55,6 +55,7 @@ enum Command {
     },
     List {
         owner: u64,
+        at_s: u64,
     },
 }
 
@@ -87,6 +88,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         },
         _ => Command::List {
             owner: target.owner,
+            at_s: target.at_s,
         },
     }
 }
@@ -199,8 +201,8 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                 )
                 .await
                 .map(Observed::Reconnected),
-            Command::List { owner } => store
-                .list_for_owner(owner_id(owner))
+            Command::List { owner, at_s } => store
+                .list_for_owner(owner_id(owner), instant(at_s))
                 .await
                 .map(Observed::Listed),
         };

@@ -16,7 +16,7 @@ use tower::ServiceExt as _;
 
 use crate::support::openapi_responses::conforming;
 use crate::support::ports::InMemoryPorts;
-{% if context.auth_enabled %}use crate::support::ports::test_consent;
+{% if context.auth_enabled %}use crate::support::ports::{test_consent, test_credentials};
 use crate::support::sessions::{self, AUDIENCE};
 {% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
@@ -27,7 +27,8 @@ use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
 {% endif %}use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::compose_api;
-{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::profile_erasure;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
 {% endif %}
 {% if context.auth_enabled %}const WEB_ORIGIN: &str = "http://localhost:5173";
@@ -150,8 +151,9 @@ pub async fn compose_with<V: IdentityVerifier>(
             auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&state_verifier){% else %}state_verifier{% endif %}),
             erasure,
             consent: test_consent()?,
+            credentials: test_credentials()?,
         },
-        auth: AuthState::from_shared(verifier),
+        auth: verifier,
 {% if context.mcp %}        verifier: state_verifier,
 {% endif %}        rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),
     };
@@ -164,7 +166,10 @@ pub async fn compose_with<V: IdentityVerifier>(
 fn unreachable_erasure(pool: sqlx::PgPool) -> Result<TestErasureApi, Box<dyn Error>> {
     let store = baukit_erasure::PostgresErasureStore::new(
         pool.clone(),
-        baukit_erasure::ErasureHashKeys::new(pool, baukit_erasure::test_support::test_root_key())?,
+        baukit_erasure::ErasureHashKeys::new(
+            pool.clone(),
+            baukit_erasure::test_support::test_root_key(),
+        )?,
     );
     Ok(ErasureApi {
         service: baukit_erasure::ErasureService::new(
@@ -176,7 +181,7 @@ fn unreachable_erasure(pool: sqlx::PgPool) -> Result<TestErasureApi, Box<dyn Err
                 max_attempts: 3,
             },
         )?,
-        product: Arc::new(PostgresProfileErasure::default()),
+        product: Arc::new(profile_erasure(pool)?),
     })
 }
 {% else %}

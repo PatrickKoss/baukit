@@ -6,9 +6,15 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
-- `check_access_table` and `assert_access_table` call every route of an `AccessTable` without the right it needs, and name each handler outside the `enforce_access` layer. When the client grant check answers instead, the message says so.
+- `check_access_table` and `assert_access_table` call every route of an `AccessTable` without the right it needs, and name each handler outside the `enforce_access` layer. The callers are API tokens, so the router keeps its client grant check.
+- `MockOidcServer::issue_client_session` issues a session of a named OAuth client. Its access tokens carry `azp` and `client_id`, also after a refresh.
 - `InMemoryClientGrantStore` implements `ClientGrantStore`. It matches the PostgreSQL store on generated command streams.
+- `InMemoryApiTokenStore` lists at most 200 tokens and active ones first, like `PostgresApiTokenStore`.
 - `rejected_value_error` returns a database error whose message repeats a value of a row. `assert_failure_logged_once` checks that such a failure wrote one log line, with the SQLSTATE and without the value.
+
+### Fixed
+
+- With the feature `trace-validation`, a PostgreSQL fixture with an app role creates `baukit_trace_events` with the login of the migrations and lets the app role read and insert. Before, the first traced write failed with SQLSTATE 42501.
 
 ## [0.52.0] - 2026-12-25
 

@@ -99,7 +99,9 @@ does not inline. Write `process.env.EXPO_PUBLIC_X`.
   `uuid` that need it, such as `v4` and `v7`. The Jest build of `uuid` uses Node's own crypto, so a test
   does not notice. Use `randomUUID` from `expo-crypto`. The rule accepts a file that tests for the global
   with `typeof crypto`, `'crypto' in globalThis` or `globalThis.crypto?.`, and the functions of `uuid`
-  that need no random bytes, such as `v5` and `validate`.
+  that need no random bytes, such as `v5` and `validate`. It also accepts a named import such as `v7` when
+  every use is a call with `random` or `rng` written in its options, as in
+  `v7({ random: getRandomBytes(16) })`. `uuid` then never needs the global.
 - `baukit/secure-store-key` reports a key with a character other than letters, digits, `.`, `-` and `_`,
   because SecureStore throws on it. It follows string constants, also from another file, and reports
   `encodeURIComponent` in a key, which writes `%`. It checks calls to `expo-secure-store`, to

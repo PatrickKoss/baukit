@@ -27,8 +27,8 @@ async fn deleting_the_account_erases_the_entitlements_of_its_suite_subject()
 -> Result<(), Box<dyn Error>> {
     let mut fixture = erasure_fixture().await?;
     let config = organization_hub::settings(HUB);
-    fixture.erasure.product = Arc::new(product_erasure(&config));
     let pool = fixture.erasure.service.store().pool().clone();
+    fixture.erasure.product = Arc::new(product_erasure(pool.clone(), &config)?);
     let cache = PostgresEntitlementCache::new(pool.clone());
     let entitlement = EntitlementSnapshot {
         subject: SUITE_SUBJECT.to_owned(),
