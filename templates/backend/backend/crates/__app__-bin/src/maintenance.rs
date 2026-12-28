@@ -39,5 +39,8 @@ pub fn purges(pool: &PgPool) -> Purges {
             baukit_audit::PostgresAuditLog::new(pool.clone()),
             baukit_audit::RetentionPolicy::default(),
         ))
+        .with_all(baukit_audit::activity_purges(
+            baukit_audit::PostgresActivityLog::new(pool.clone()),
+        ))
 {% endif %}{% else %}    baukit_sync::purge::tombstone_purges(pool, SYNCED_TABLES, TOMBSTONE_RETENTION)
 {% endif %}}

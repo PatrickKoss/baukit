@@ -10,4 +10,5 @@ pub mod openapi_responses;
 {% endif %}pub mod ports;
 {% if context.worker or context.auth_oidc or not context.auth_enabled %}pub mod service_process;
 {% endif %}{% if context.auth_enabled %}pub mod sessions;
-{% endif %}pub mod telemetry;
+{% endif %}pub mod telemetry;{% if context.auth_enabled %}
+pub mod world;{% endif %}

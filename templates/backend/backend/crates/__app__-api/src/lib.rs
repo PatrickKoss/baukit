@@ -4,8 +4,12 @@ pub use platform::*;
 pub use organizations::*;
 {% endif %}
 {% endif %}{% if context.auth_enabled %}pub mod access;
+mod account_scope;
+mod activity;
 mod credentials;
 mod export;
+pub use account_scope::{AccountScopeError, AccountScopes, account_layers};
+pub use activity::{ActivityApi, ExportedActivity, ExportedVia, MAX_EXPORTED_ACTIVITY};
 pub use credentials::CredentialApi;
 pub use export::EXPORT_CATEGORIES;
 
@@ -13,30 +17,26 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     Extension, Json, Router,
-    extract::{FromRef, Request, State},
+    extract::{FromRef, State},
     http::{HeaderMap, StatusCode, header},
-    middleware::{self, Next},
+    middleware,
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
-use baukit_audit::{NoAuditEvents, TransactionalAuditEvents};
+use baukit_audit::{ActivityLog, NoAuditEvents, TransactionalAuditEvents};
 use baukit_auth::{
     ApiTokenStore, AuthState, HasAuthState, Principal, ProviderVerifier,
     access::{AccessTable, Caller, enforce_access},
-    client_grant::ClientGrantStore,
+    client_grant::{ClientGrantStore, GrantOwner},
     establish_principal,
 };
 {% else %}use std::collections::BTreeMap;
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 {% endif %}use baukit_config::{Environment, HttpConfig};
-{% if context.auth_enabled %}use baukit_data_subject::consent::{
-    ConsentOpenApi, ConsentService, ConsentStore, consent_routes, record_global_privacy_control,
-};
-use baukit_erasure::{
-    ErasureError, ErasureOutcome, ErasureService, IdentityAccountDeleter, ProductErasure,
-    WriteFence, reject_fenced_subject, with_write_fence,
-};
+{% if context.auth_enabled %}use baukit_data_subject::activity::{ActivityLabels, ActivityOpenApi, activity_routes};
+use baukit_data_subject::consent::{ConsentOpenApi, ConsentService, ConsentStore, consent_routes};
+use baukit_erasure::{ErasureOutcome, ErasureService, IdentityAccountDeleter, ProductErasure};
 {% endif %}
 {% if context.auth_enabled %}use baukit_http::IdempotencyKeyRule;
 {% endif %}use baukit_http::{
@@ -79,13 +79,16 @@ pub trait ApiPorts: Send + Sync + 'static {
     type Items: ItemRepository;
     type Clock: Clock;
     type SecretRng: SecretRng + 'static;
-{% if context.auth_enabled %}    type Users: UserRepository;
+{% if context.auth_enabled %}    /// It is also the owner of the credentials and of the activity feed.
+    type Users: UserRepository + GrantOwner;
     type IdentityDeleter: IdentityAccountDeleter + Clone;
     type ProductErasure: ProductErasure;
     type AuditEvents: TransactionalAuditEvents + Clone + 'static;
     type Consent: ConsentStore + Clone + 'static;
     type ApiTokens: ApiTokenStore;
     type ClientGrants: ClientGrantStore;
+    type Activity: ActivityLog + Clone + 'static;
+    type ActivityLabels: ActivityLabels + Clone + 'static;
 {% endif %}}
 
 /// The item service over the ports' repository, clock and secret generator.
@@ -99,6 +102,7 @@ pub struct ApiState<P: ApiPorts> {
     pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
     pub consent: ConsentService<P::Consent>,
     pub credentials: CredentialApi<P::ApiTokens, P::ClientGrants>,
+    pub activity: ActivityApi<P::Activity, P::ActivityLabels>,
 {% endif %}}
 
 impl<P: ApiPorts> Clone for ApiState<P> {
@@ -110,6 +114,7 @@ impl<P: ApiPorts> Clone for ApiState<P> {
             erasure: self.erasure.clone(),
             consent: self.consent.clone(),
             credentials: self.credentials.clone(),
+            activity: self.activity.clone(),
 {% endif %}        }
     }
 }
@@ -180,7 +185,13 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
         .route("/me", get(current_user::<P>))
         .route("/me/export", get(export::export_current_user::<P>))
         .merge(consent_routes::<ApiState<P>, P::Consent>())
-        .merge(credentials::credential_routes::<P>());
+        .merge(credentials::credential_routes::<P>())
+        .merge(activity_routes::<
+            ApiState<P>,
+            P::Activity,
+            P::ActivityLabels,
+            P::Users,
+        >());
     let protected = account_layers(protected, &state);
     let reconciliation = Router::new()
         .route("/me", delete(erase_current_user::<P>))
@@ -192,21 +203,7 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
 {% else %}    protected.layer(refuse_nul()).with_state(state)
 {% endif %}}
 
-{% if context.auth_enabled %}/// Records the privacy signal and rejects erased accounts. Every route that serves an account
-/// needs these layers, including routes merged outside `routes`.
-pub fn account_layers<P: ApiPorts, S: Clone + Send + Sync + 'static>(
-    router: Router<S>,
-    state: &ApiState<P>,
-) -> Router<S> {
-    let fence = middleware::from_fn_with_state(state.clone(), erasure_fence::<P>);
-    let privacy_signal = middleware::from_fn_with_state(
-        state.consent.clone(),
-        record_global_privacy_control::<P::Consent>,
-    );
-    router.route_layer(privacy_signal).route_layer(fence)
-}
-
-{% endif %}/// Applies the Baukit HTTP layers last, so CORS, request IDs, and the cache
+/// Applies the Baukit HTTP layers last, so CORS, request IDs, and the cache
 /// policy also cover responses from authentication and rate-limit layers.
 pub fn finalize_api(
     router: Router,
@@ -397,22 +394,6 @@ impl From<ErasureOutcome> for ErasureDto {
                 .map(|time| time.display_with_offset(jiff::tz::Offset::UTC).to_string()),
         }
     }
-}
-
-pub async fn erasure_fence<P: ApiPorts>(
-    State(state): State<ApiState<P>>,
-    principal: Principal,
-    request: Request,
-    next: Next,
-) -> Result<Response, ErasureError> {
-    let store = state.erasure.service.store();
-    reject_fenced_subject(store, principal.subject(), principal.authenticated_at()).await?;
-    let fence = WriteFence::new(
-        store.clone(),
-        principal.subject(),
-        principal.authenticated_at(),
-    );
-    Ok(with_write_fence(fence, next.run(request)).await)
 }
 
 pub const ERASURE_KEY: IdempotencyKeyRule = IdempotencyKeyRule::new(16, 128);
@@ -779,6 +760,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();
     document.merge(ConsentOpenApi::openapi());
     document.merge(credentials::CredentialOpenApi::openapi());
+    document.merge(ActivityOpenApi::openapi());
 {% endif %}{% if context.auth_enabled and context.platform %}    document.merge(OrganizationMembershipOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
     error_response_rules().apply(&mut document);

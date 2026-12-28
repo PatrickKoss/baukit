@@ -82,6 +82,7 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
         },
         access_table()?,
         &HttpConfig::default(),
@@ -246,6 +247,7 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
         erasure: fixture.erasure.clone(),
         consent: test_consent()?,
         credentials: test_credentials()?,
+        activity: crate::support::ports::test_activity(),
     });
     let mut options = RateLimitOptions::default();
     options.identity.quota = Quota::new(1, Duration::from_secs(60), 0)?;

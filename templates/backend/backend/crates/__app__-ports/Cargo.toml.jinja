@@ -9,8 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-{% if context.auth_enabled and context.worker %}baukit-audit.workspace = true
-{% endif %}{% if context.auth_enabled %}baukit-auth.workspace = true
+{% if context.auth_enabled %}baukit-audit = { workspace = true, features = ["activity"] }
+baukit-auth.workspace = true
 {% endif %}baukit-core.workspace = true
 {% if context.platform %}baukit-suite = { workspace = true, features = ["platform"] }
 {% endif %}{% if context.auth_enabled %}jiff.workspace = true

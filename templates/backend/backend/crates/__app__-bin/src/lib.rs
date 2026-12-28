@@ -54,13 +54,15 @@ pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {% endif %}rate_limited};
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
-{% if context.auth_enabled %}mod browser_session;
+{% if context.auth_enabled %}mod activity;
+mod browser_session;
 mod consent;
 mod credentials;
 mod data_keys;
 mod identity;
 mod identity_readiness;
 mod permissions;
+pub use activity::{activity_action_list, activity_actions};
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router, end_background_work,
 };
@@ -715,15 +717,47 @@ impl IdentityAccountDeleter for IdentityDeleter {
 
 /// The audit chain this deployment appends to. One product deployment is one tenant.
 pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
-pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
+/// The audit log, with a copy of what a user may see in the activity feed of the account. It copies
+/// only inside a feed scope, which `account_layers` opens for each request.
+pub type ProductAuditEvents = baukit_erasure::FeedAuditEvents<
+    baukit_audit::PostgresAuditEvents,
+    baukit_audit::PostgresActivityLog,
+>;
 
 /// Records erasures, sign-ins, data key changes and the calls of operator routes in the
 /// hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
-    Ok(baukit_audit::PostgresAuditEvents::new(
-        pool,
-        baukit_audit::TenantId::new(AUDIT_TENANT)?,
-    ))
+    let feed = baukit_audit::PostgresActivityLog::new(pool.clone());
+    audit_log(pool).map(|audit| baukit_erasure::FeedAuditEvents::new(audit, feed))
+}
+
+fn audit_log(
+    pool: sqlx::PgPool,
+) -> Result<baukit_audit::PostgresAuditEvents, baukit_audit::AuditError> {
+    let tenant = baukit_audit::TenantId::new(AUDIT_TENANT)?;
+    Ok(baukit_audit::PostgresAuditEvents::new(pool, tenant))
+}
+
+/// The activity feed that the product reads, with the names of credentials and items.
+pub type ProductActivity = {{ context.app_crate }}_api::ActivityApi<
+    baukit_audit::PostgresActivityLog,
+    ProductActivityLabels,
+>;
+
+pub type ProductActivityLabels = (
+    baukit_data_subject::activity::PostgresCredentialLabels,
+    {{ context.app_crate }}_postgres::ItemLabels,
+);
+
+/// The feed in PostgreSQL. Add the labels of a new kind of target here.
+pub fn product_activity(pool: &sqlx::PgPool) -> ProductActivity {
+    {{ context.app_crate }}_api::ActivityApi {
+        log: baukit_audit::PostgresActivityLog::new(pool.clone()),
+        labels: (
+            baukit_data_subject::activity::PostgresCredentialLabels::new(pool.clone()),
+            {{ context.app_crate }}_postgres::ItemLabels::new(pool.clone()),
+        ),
+    }
 }
 
 /// The consent store the API runs on; every change lands in the audit chain.
@@ -738,11 +772,12 @@ pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_a
     )
 }
 
-/// Deletes the product rows of an account and records each withdrawn consent in the audit chain.
+/// Deletes the product rows and the activity feed of an account and records each withdrawn consent in the audit chain.
 pub fn profile_erasure(
     pool: sqlx::PgPool,
 ) -> Result<PostgresProfileErasure, baukit_audit::AuditError> {
-    audit_events(pool).map(PostgresProfileErasure::new)
+    let feed = baukit_audit::PostgresActivityLog::new(pool.clone());
+    audit_log(pool).map(|audit| PostgresProfileErasure::new(audit, feed))
 }
 
 pub type IdentityErasureService =

@@ -1,12 +1,10 @@
-use std::sync::Arc;
-
-use baukit_mcp::{McpConfigError, service_schema};
+use baukit_mcp::McpConfigError;
 use serde_json::Value;
 
-use {{ context.app_crate }}_mcp::{NoItems, services};
+use {{ context.app_crate }}_mcp::tools_schema;
 
 fn served_schema() -> Result<Value, McpConfigError> {
-    service_schema(&services(Arc::new(NoItems)))
+    tools_schema()
 }
 
 fn committed_schema() -> serde_json::Result<Value> {

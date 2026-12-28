@@ -68,6 +68,8 @@ impl ApiPorts for DeletingPorts {
     type Consent = PostgresConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
+    type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
 }
 
 /// Postgres repositories in identity retain mode.
@@ -84,6 +86,8 @@ impl ApiPorts for RetainingPorts {
     type Consent = PostgresConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
+    type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
 }
 type TestError = Box<dyn Error + Send + Sync>;
 
@@ -203,6 +207,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
                         ConsentConfig::default().policy()?,
                     ),
                     credentials: test_credentials().map_err(|error| error.to_string())?,
+                    activity: crate::support::ports::test_activity(),
                 },
                 access_table_under(self.prefix)?,
                 &HttpConfig::default(),
@@ -505,6 +510,7 @@ async fn retaining_adapter()
                 ConsentConfig::default().policy()?,
             ),
             credentials: test_credentials().map_err(|error| error.to_string())?,
+            activity: crate::support::ports::test_activity(),
         },
         access_table()?,
         &HttpConfig::default(),

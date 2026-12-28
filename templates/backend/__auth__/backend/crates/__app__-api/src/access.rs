@@ -34,6 +34,7 @@ const DELETE: Access = Granted(&[ITEMS_DELETE]);
     (Method::GET, "/me", SessionOnly),
     (Method::DELETE, "/me", SessionOnly),
     (Method::GET, "/me/export", SessionOnly),
+    (Method::GET, "/me/activity", SessionOnly),
     (Method::GET, "/me/consents", SessionOnly),
     (Method::GET, "/me/consents/history", SessionOnly),
     (Method::PUT, "/me/consents/{purpose}", SessionOnly),

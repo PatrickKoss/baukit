@@ -71,6 +71,7 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -128,6 +129,7 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &config,
@@ -235,6 +237,7 @@ fn parameter_bound(
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -471,6 +474,7 @@ pub async fn composed_router(
             erasure,
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
         },
         auth: {% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %},
 {% if context.mcp %}        verifier,
@@ -606,6 +610,7 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -622,6 +627,7 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
                 ConsentConfig::default().policy()?,
             ),
             credentials: failing::failing_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -675,6 +681,7 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
             erasure: erasure::erasure_api(unreachable_pool()?)?,
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -747,6 +754,8 @@ impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
     type Consent = baukit_data_subject::consent::InMemoryConsentStore;
     type ApiTokens = baukit_test::InMemoryApiTokenStore;
     type ClientGrants = baukit_test::InMemoryClientGrantStore;
+    type Activity = baukit_audit::MemoryActivityLog;
+    type ActivityLabels = crate::support::ports::NoLabels;
 {% endif %}}
 
 #[tokio::test]
@@ -779,6 +788,7 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
             erasure: erasure::erasure_api(pool.clone())?,
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),

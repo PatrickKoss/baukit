@@ -83,6 +83,7 @@ async fn app(issuer: &MockOidcServer) -> Result<App, Box<dyn Error>> {
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
         },
         access_table()?,
         &HttpConfig::default(),
@@ -307,6 +308,8 @@ impl ApiPorts for AuditedPorts {
     type Consent = <InMemoryPorts as ApiPorts>::Consent;
     type ApiTokens = <InMemoryPorts as ApiPorts>::ApiTokens;
     type ClientGrants = <InMemoryPorts as ApiPorts>::ClientGrants;
+    type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
+    type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
 }
 
 async fn audited_app(
@@ -330,6 +333,7 @@ async fn audited_app(
             },
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
         },
         access_table()?,
         &HttpConfig::default(),

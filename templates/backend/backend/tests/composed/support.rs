@@ -152,6 +152,7 @@ pub async fn compose_with<V: IdentityVerifier>(
             erasure,
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
         },
         auth: verifier,
 {% if context.mcp %}        verifier: state_verifier,
