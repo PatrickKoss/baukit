@@ -8,7 +8,7 @@ use axum::{
     middleware,
     response::Response,
 };
-use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
+use baukit_auth::AuthState;
 use baukit_config::HttpConfig;
 use baukit_ratelimit::{InMemoryRateLimitStore, Quota, RateLimitOptions};
 use serde_json::Value;
@@ -16,10 +16,12 @@ use tower::ServiceExt as _;
 
 use crate::support::{
     erasure,
-    ports::{self, InMemoryPorts, test_consent},
+    ports::{self, InMemoryPorts, test_consent, test_credentials},
+    sessions::{self, AUDIENCE},
 };
 
 use {{ context.app_crate }}_api::ApiState;
+use {{ context.app_crate }}_api::access::access_table;
 use {{ context.app_crate }}_api::finalize_api;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_api::routes;
@@ -27,7 +29,6 @@ use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::InMemoryUserRepository;
 use {{ context.app_crate }}_services::UserService;
 
-const AUDIENCE: &str = "{{ context.app_name }}-backend";
 const WEB_ORIGIN: &str = "https://app.example.com";
 const KEYCLOAK_TOOL_TESTS: [&str; 6] = [
     "-m",
@@ -71,10 +72,7 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
 {
     let fixture = erasure::erasure_fixture().await?;
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(
-        OidcConfig::new(issuer.issuer(), AUDIENCE)?.with_clock_skew(Duration::ZERO),
-    )
-    .await?;
+    let verifier = sessions::verifier(&issuer).await?;
     let repository = Arc::new(InMemoryItemRepository::new());
     let app = router(
         ApiState::<InMemoryPorts> {
@@ -83,7 +81,9 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
+            credentials: test_credentials()?,
         },
+        access_table()?,
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
@@ -92,8 +92,7 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
 
     assert_item_routes_reject_anonymous_callers(&app).await?;
 
-    let session =
-        issuer.issue_session("seeded-test-subject", AUDIENCE, Duration::from_secs(300))?;
+    let session = sessions::session(&issuer, "seeded-test-subject")?;
     let response = get_me(&app, session.access_token()).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await?)?;
@@ -116,7 +115,7 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
         .await?;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(pulled_changes(&app, session.access_token()).await?, 1);
-    let second = issuer.issue_session("second-test-subject", AUDIENCE, Duration::from_secs(300))?;
+    let second = sessions::session(&issuer, "second-test-subject")?;
     assert_eq!(pulled_changes(&app, second.access_token()).await?, 0);
 
     let expired = issuer.mint(
@@ -223,8 +222,7 @@ async fn assert_refresh_rotation(
         Err(baukit_test::JwtFixtureError::RefreshRejected { ref code })
             if code == "invalid_grant"
     ));
-    let revoked =
-        issuer.issue_session("revoked-test-subject", AUDIENCE, Duration::from_secs(60))?;
+    let revoked = sessions::session(issuer, "revoked-test-subject")?;
     assert!(issuer.revoke_session(revoked.refresh_token()));
     assert!(matches!(
         issuer.refresh_session(revoked.refresh_token()).await,
@@ -239,10 +237,7 @@ async fn assert_refresh_rotation(
 async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<dyn Error>> {
     let fixture = erasure::erasure_fixture().await?;
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(
-        OidcConfig::new(issuer.issuer(), AUDIENCE)?.with_clock_skew(Duration::ZERO),
-    )
-    .await?;
+    let verifier = sessions::verifier(&issuer).await?;
     let auth = AuthState::new(baukit_auth::ProviderVerifier::from(verifier));
     let app = routes(ApiState::<InMemoryPorts> {
         items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
@@ -250,6 +245,7 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
         auth: auth.clone(),
         erasure: fixture.erasure.clone(),
         consent: test_consent()?,
+        credentials: test_credentials()?,
     });
     let mut options = RateLimitOptions::default();
     options.identity.quota = Quota::new(1, Duration::from_secs(60), 0)?;
@@ -262,8 +258,8 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
         ..HttpConfig::default()
     };
     let app = finalize_api(app, &config, baukit_config::Environment::Local)?;
-    let alice = issuer.mint(&issuer.claims("alice", AUDIENCE, Duration::from_secs(60))?)?;
-    let bob = issuer.mint(&issuer.claims("bob", AUDIENCE, Duration::from_secs(60))?)?;
+    let alice = sessions::token(&issuer, "alice")?;
+    let bob = sessions::token(&issuer, "bob")?;
 
     for (token, expected) in [
         (&alice, StatusCode::OK),

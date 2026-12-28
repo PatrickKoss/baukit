@@ -30,7 +30,13 @@ spec:
           value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
         - name: {{ context.app_env }}__AUTH__AUDIENCE
           value: {{ context.app_name }}-production
-{% if context.web %}        - name: {{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_ID
+{% if context.web %}        - name: {{ context.app_env }}__AUTH__MANAGE_URL
+          value: https://{{ context.app_name }}-web.{{ context.gitops.domain }}/settings/permissions
+{% else %}        # Placeholder: the https link that opens the app on its permissions page, a universal link on iOS and
+        # an App Link on Android, such as https://app.example.com/settings/permissions.
+        - name: {{ context.app_env }}__AUTH__MANAGE_URL
+          value: REPLACE_ME
+{% endif %}{% if context.web %}        - name: {{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_ID
           value: {{ context.app_name }}-production
 {% endif %}{% endif %}{% if context.worker %}    worker:
       replicas: 2
@@ -53,9 +59,13 @@ spec:
         WORKOS_CLIENT_ID: REPLACE_ME
 {% endif %}{% endif %}{% endif %}{% if not context.auth_oidc and (context.auth_enabled or context.web) %}    config:
       overrides:
-{% if context.web %}        HTTP__CORS_ALLOWED_ORIGINS: '["https://{{ context.app_name }}-web.{{ context.gitops.domain }}"]'
+{% if context.web %}{% if context.auth_enabled %}        AUTH__MANAGE_URL: https://{{ context.app_name }}-web.{{ context.gitops.domain }}/settings/permissions
+{% endif %}        HTTP__CORS_ALLOWED_ORIGINS: '["https://{{ context.app_name }}-web.{{ context.gitops.domain }}"]'
 {% if context.auth_clerk %}        AUTH__AUTHORIZED_PARTIES: '["https://{{ context.app_name }}-web.{{ context.gitops.domain }}"]'
-{% endif %}{% endif %}{% if context.auth_clerk %}        # Placeholder: the Frontend API URL of the production Clerk instance. scripts/promote.sh refuses REPLACE_ME.
+{% endif %}{% else %}        # Placeholder: the https link that opens the app on its permissions page, a universal link on iOS and
+        # an App Link on Android, such as https://app.example.com/settings/permissions.
+        AUTH__MANAGE_URL: REPLACE_ME
+{% endif %}{% if context.auth_clerk %}        # Placeholder: the Frontend API URL of the production Clerk instance. scripts/promote.sh refuses REPLACE_ME.
         AUTH__ISSUER: REPLACE_ME
 {% if context.mcp %}        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_IDS. Prefix the scope when products share the instance.
         MCP__REQUIRED_SCOPES: '["items:read"]'
