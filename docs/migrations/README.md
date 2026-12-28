@@ -568,6 +568,16 @@ crates and packages your product uses.
     cache.
     - Copy `mobile/metro.config.js` and `mobile/scripts/variant-environment.test.mjs`.
     - You need not empty the cache. The first build afterwards takes longer, because it starts a new one.
+68. Strict products: the gate step `test-inventory` finds Rust test files that a `mod` line inside an inline module
+    such as `mod tests { }` loads, also with `#[path]`. Before, it called some of them orphans.
+    - Copy `scripts/test-inventory.py` and `scripts/test-inventory.test.py`, then run
+      `sh scripts/quality-gate.sh --step test-inventory`.
+    - The step looks for a module only in the folder where Rust looks. It now reports a test file with the right name
+      in the wrong folder, which nothing compiles. Move it to the right folder, or delete it.
+    - If you listed a file as `[[not_run]]` in `scripts/test-inventory.local.toml` because of the old fault, remove the
+      entry. The step fails on an entry whose files all run.
+    - The step stops with an error on an inline module whose folder comes from `#[cfg_attr(..., path = "...")]`. Write a
+      plain `#[path]` there.
 
 ## Upgrading 0.51.4 to 0.52.0
 
