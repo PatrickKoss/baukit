@@ -557,8 +557,8 @@ crates and packages your product uses.
     asks for the same.
     - Mobile web build: copy `mobile/scripts/csp.mjs` and its test.
     - Web app: copy `web/csp/vite-plugin.ts` and its test, and set `blobWorkers: true` in `web/vite.config.ts`.
-    - The policy of the payment page stays strict. The SDK refreshes the session there only when the app asks for a
-      token.
+    - A web app that sets `PAYMENT_PROVIDER` in `web/csp/origins.ts` keeps `worker-src 'self'` on all its pages, also
+      with `blobWorkers`. The SDK then gets a new token only when the app asks for one.
 67. Mobile products: a build no longer takes modules with old `EXPO_PUBLIC_*` values or an old app config from Metro's
     cache.
     - Copy `mobile/metro.config.js` and `mobile/scripts/variant-environment.test.mjs`.
