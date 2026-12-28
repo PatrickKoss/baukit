@@ -206,11 +206,14 @@ export async function startApp({ network, storage }) {
   };
 }
 
+const POLL_MS = 50;
+
+/** Counts its own waits and not the clock, so a machine without a free CPU gets more time. */
 export async function until(condition, milliseconds) {
-  const end = Date.now() + milliseconds;
-  while (!condition()) {
-    if (Date.now() > end) throw new Error(`Not reached after ${milliseconds} ms: ${condition}`);
-    await delay(50);
+  for (let waited = 0; !condition(); waited += POLL_MS) {
+    if (waited >= milliseconds)
+      throw new Error(`Not reached after ${milliseconds} ms: ${condition}`);
+    await delay(POLL_MS);
   }
 }
 
