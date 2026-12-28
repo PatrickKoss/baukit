@@ -679,6 +679,15 @@ crates and packages your product uses.
       the same fault. Service workers also run on `http://127.0.0.1`.
     - Mobile apps with sign-in: don't open a Maestro flow that signs in with `runFlow` behind long flows. All flows of one
       file share a session token that lasts 300 seconds. Let `run-maestro.sh` start it as a file of its own.
+78. Mobile apps: copy `mobile/.maestro/shared/open-screen.yaml` and keep the app scheme in `openLink`.
+    - Search your own flows for `assertNotVisible` and `notVisible` with a text. Maestro compares the pattern with the whole
+      text of an element, so `assertNotVisible: Something went wrong` passes while the screen shows "Something went wrong.
+      Try again.". Write `.*Something went wrong.*`. The dot also matches a line break.
+    - A flow that fails after this change has found an error text that the old check missed.
+79. Web and mobile apps: set `node-forge@1: 1.5.0` under `overrides` in `web/pnpm-workspace.yaml` and
+    `mobile/pnpm-workspace.yaml`, then run `corepack pnpm install` in both folders. `osv` reports GHSA-4f24-j528-49r3 for
+    every older version. If your own code calls node-forge, read its changelog first: 1.5.0 rejects malformed PEM text that
+    1.4.4 skipped.
 
 ## Upgrading 0.51.4 to 0.52.0
 

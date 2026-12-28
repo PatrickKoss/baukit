@@ -92,6 +92,8 @@
 {% endif %}{% if context.quality_strict and context.backend %}- `scripts/caught_mutants.py` no longer counts a test that nextest stopped after the first failure as a failure of the mutant. A stopped test with a container of its own appeared as `SIGKILL` and confirmed mutants that no test had caught. The next full round can list new survivors.
 {% endif %}{% if context.web %}- `make ui-explore` opens `http://127.0.0.1:PORT`, the address its server listens on. With `localhost` the browser could reach another program that holds the same port on `::1`.
 {% endif %}{% if context.mobile and context.auth_enabled %}- `mobile/README.md` says how long the QA session token of a Maestro flow lasts, and that nested flows share it.
+{% endif %}{% if context.mobile %}- `mobile/.maestro/shared/open-screen.yaml` finds "Something went wrong" inside a longer text. Maestro compares a pattern with the whole text of an element, so the check passed when the words were part of a longer message.
+{% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` of the apps moves the `node-forge@1` override to 1.5.0 (GHSA-4f24-j528-49r3).
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
