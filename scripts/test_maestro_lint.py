@@ -147,6 +147,15 @@ class MaestroLintTests(unittest.TestCase):
             with self.subTest(flow=name):
                 self.assertIn("    stopApp: false\n", launch)
 
+    def test_the_error_check_after_a_link_finds_the_words_inside_a_longer_text(self):
+        flow = (qa.TEMPLATES / ".maestro/shared/open-screen.yaml").read_text()
+        [pattern] = re.findall(r"^- assertNotVisible: (.*)$", flow, re.M)
+        # https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt#L1916
+        as_maestro = re.compile(pattern, re.I | re.S | re.M)
+        for text in ("Something went wrong", "Sorry.\nSomething went wrong. Try again."):
+            with self.subTest(text=text):
+                self.assertTrue(as_maestro.fullmatch(text))
+
     def test_the_template_flows_pass(self):
         templates = qa.TEMPLATES / ".maestro"
         for backend, auth_enabled in product((True, False), repeat=2):
