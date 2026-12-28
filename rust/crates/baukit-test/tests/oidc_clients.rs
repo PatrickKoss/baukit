@@ -505,7 +505,8 @@ async fn a_client_session_names_its_client_in_every_access_token() -> TestResult
     let server = MockOidcServer::start().await?;
     let session =
         server.issue_client_session("alice", AUDIENCE, "agent-1", Duration::from_secs(60))?;
-    let refreshed: Value = reqwest::Client::new()
+    let refreshed: Value = baukit_test::test_http_client()
+        .build()?
         .post(endpoint(&server, "token")?)
         .form(&[
             ("grant_type", "refresh_token"),
