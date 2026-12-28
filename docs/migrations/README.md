@@ -380,6 +380,11 @@ crates and packages your product uses.
     - The page adds no native module. An app that has the permissions page can get it over the air.
 44. If you use the strict quality profile, copy `scripts/gate_results.py`. `BAUKIT_CLI_TARGET_DIR` for the whole
     gate no longer keeps every remote step on this machine.
+45. Optional, for apps in more than one language: let the gate find texts that nobody translated.
+    - Add `[localization]` with `locales` and `catalogs` to `baukit-check.toml`. The
+      [check settings](../guide/check-settings.md#localization) have an example. Run `baukit check localization`.
+    - Pass `localized: true` to `webApp`, `mobileApp` or `extension` in `eslint.config.js`, then run the lint. Put brand
+      names into `allowedText`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
