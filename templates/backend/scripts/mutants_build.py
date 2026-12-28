@@ -38,6 +38,8 @@ COMPILER = "rustc.txt"
 WRAPPER_VARIABLE = "RUSTC_WRAPPER"
 PREFERRED_CACHE = "sccache"
 FALLBACK_CACHE = "kache"
+CAPPED_LINTS = "--cap-lints=warn"
+FLAG_SEPARATOR = "\x1f"
 EMPTY_RUNS = "empty-runs.json"
 TARGET = "target"
 # Cargo writes one such file for each part of a crate it has built.
@@ -111,6 +113,21 @@ def compiler_environment(settings: Mapping) -> dict[str, str]:
     if Path(wrapper or "").name in (PREFERRED_CACHE, FALLBACK_CACHE):
         chosen["CARGO_INCREMENTAL"] = "0"
     return chosen
+
+
+def capped_lints(settings: Mapping, environment: Mapping[str, str]) -> dict[str, str]:
+    """The compiler flags cargo-mutants gives its own builds under `cap_lints` in its settings.
+
+    Other flags in a run without a mutant would make Cargo build every dependency again.
+    """
+    if not settings.get("cap_lints"):
+        return {}
+    encoded = environment.get("CARGO_ENCODED_RUSTFLAGS")
+    if encoded is None:
+        flags = [flag for flag in environment.get("RUSTFLAGS", "").split(" ") if flag]
+    else:
+        flags = [encoded] if encoded else []
+    return {"CARGO_ENCODED_RUSTFLAGS": FLAG_SEPARATOR.join([*flags, CAPPED_LINTS])}
 
 
 def compiler_identity(rustc: str, environment: Mapping[str, str]) -> str:
