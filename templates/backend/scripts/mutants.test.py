@@ -639,6 +639,8 @@ plan = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
 if "nextest" in sys.argv:
     chosen = [os.environ.get(name) for name in ("RUSTC_WRAPPER", "CARGO_INCREMENTAL")]
     Path(os.environ["FAKE_BUILDS"]).with_name("compiler").write_text(json.dumps(chosen))
+    flags = os.environ.get("CARGO_ENCODED_RUSTFLAGS", "none")
+    Path(os.environ["FAKE_BUILDS"]).with_name("flags").write_text(flags)
 first_build = "--no-run" in sys.argv and "start" not in Path(os.environ["FAKE_CALLS"]).read_text()
 if first_build:
     with open(os.environ["FAKE_BUILDS"], "a") as builds:
@@ -764,9 +766,15 @@ elif arguments[:2] == ["network", "inspect"]:
     print(json.dumps([dict(n, Containers=users(n["Name"])) for n in found]))
 elif arguments[:2] == ["network", "rm"]:
     state["networks"] = [n for n in state["networks"] if n["Id"] != arguments[-1]]
+elif arguments[0] == "ps":
+    for container in state["containers"]:
+        print(json.dumps({"ID": container["Id"], "Ports": container.get("Ports", "")}))
+elif arguments[0] == "exec":
+    with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
+        log.write("sql " + " ".join(sys.stdin.read().split()) + "\\n")
 json.dump(state, open(path, "w"))
 """
-SERVER_URL = "postgres://server"
+SERVER_URL = "postgres://postgres:postgres@127.0.0.1:55432/postgres"
 FAKE_GATE = f"""#!/bin/sh
 [ "$*" = --test-postgres ] || exit 2
 trap 'echo removed >> "$FAKE_SERVER"' EXIT
@@ -1654,6 +1662,29 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual(self.step()[0], 0)
         self.assertFalse(built.exists())
 
+    def test_a_build_without_a_mutant_has_the_compiler_flags_of_cargo_mutants(self) -> None:
+        self.plan(planned("a"))
+        settings = self.root / "backend/.cargo/mutants.toml"
+        settings.parent.mkdir(parents=True)
+        capped = "cap_lints = true\n"
+        for text, given, expected in (
+            ("", {}, "none"),
+            (capped, {}, "--cap-lints=warn"),
+            (capped, {"RUSTFLAGS": "-C  debuginfo=0"}, "-C\x1fdebuginfo=0\x1f--cap-lints=warn"),
+            (
+                capped,
+                {"RUSTFLAGS": "-Dwarnings", "CARGO_ENCODED_RUSTFLAGS": "-C\x1flto=no"},
+                "-C\x1flto=no\x1f--cap-lints=warn",
+            ),
+        ):
+            with self.subTest(settings=text, given=given):
+                settings.write_text(text)
+                for name in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+                    self.environment.pop(name, None)
+                self.environment |= given
+                self.assertEqual(self.step("build")[0], 0)
+                self.assertEqual((self.base / "flags").read_text(), expected)
+
     def test_a_run_without_a_wrapper_in_the_environment_takes_the_one_of_the_gate(self) -> None:
         self.plan(planned("a"))
         programs = Path(self.environment["PATH"].split(":")[0])
@@ -1870,6 +1901,27 @@ class DiffStepTest(unittest.TestCase):
         state = json.loads((self.base / "docker.json").read_text())
         self.assertEqual([c["Id"] for c in state["containers"]], ["other-checkout"])
         self.assertEqual([n["Id"] for n in state["networks"]], ["dev-net"])
+
+    def test_each_test_run_drops_the_databases_left_on_the_server_of_the_run(self) -> None:
+        def server(identity: str, port: int) -> dict:
+            ports = f"127.0.0.1:{port}->5432/tcp"
+            return {"Id": identity, "Labels": {}, "Networks": [], "Ports": ports}
+
+        servers = [server("other-run", 55433), server("own", 55432), server("longer-port", 15543)]
+        self.docker({"containers": servers, "networks": []})
+        missed = planned("route", summary="MissedMutant", changed=True)
+        self.plan(missed, cargo_tests=True)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        clients = [
+            " ".join(line.split()[:4]) if line.startswith("docker") else line
+            for line in self.docker_calls()
+            if line.startswith(("cargo", "docker exec"))
+        ]
+        drop = "docker exec --interactive own"
+        self.assertEqual(clients, ["cargo nextest run --no-run", drop, "cargo nextest run", drop])
+        for statement in (line for line in self.docker_calls() if line.startswith("sql")):
+            self.assertIn("starts_with(datname, 'baukit_test_') AND NOT EXISTS", statement)
 
     def test_the_fixtures_of_baukit_toml_are_shared_by_the_test_runs(self) -> None:
         (self.root / "fixture.sh").write_text(

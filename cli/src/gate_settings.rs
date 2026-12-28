@@ -562,6 +562,7 @@ pub mod webkit;
 pub use admission::AdmissionSettings;
 pub use cache::CacheSettings;
 pub use ci::{CiSettings, DEFAULT_CI_TIMEOUT_MINUTES};
+pub(crate) use mutants_budget::validate_mutants_first;
 pub use step_costs::StepCost;
 
 #[cfg(test)]
