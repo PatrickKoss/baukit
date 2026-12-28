@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::{
     ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityEntry, ActivityError,
     ActivityFilter, ActivityLog, FeedOwner, NewActivity, RecordedActor, TransactionalActivityLog,
+    ViaFilter,
     entry::{Draft, MergeRange, Subject},
     filter::PageQuery,
 };
@@ -282,8 +283,14 @@ pub(super) fn page_statement(
             .push_bind(actions)
             .push(")");
     }
-    if let Some(via_id) = filter.via_id {
-        statement.push(" AND e.via_id = ").push_bind(via_id);
+    match filter.via {
+        Some(ViaFilter::OwnSession) => {
+            statement.push(" AND e.actor_kind = 'self' AND e.via = 'session'");
+        }
+        Some(ViaFilter::Credential(id)) => {
+            statement.push(" AND e.via_id = ").push_bind(id);
+        }
+        None => {}
     }
     if let Some(target_id) = filter.target_id {
         statement.push(" AND e.target_id = ").push_bind(target_id);

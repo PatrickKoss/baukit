@@ -12,6 +12,7 @@ use baukit_data_subject::activity::{ActivityLabels, ActivityOpenApi, LabelSet, W
 use baukit_ratelimit::{
     InMemoryRateLimitStore, Quota, RateLimitOptions, RateLimitScopeOptions, layers,
 };
+use baukit_test::{TraceCapture, assert_failure_logged_once, rejected_value_error};
 use jiff::Timestamp;
 use serde_json::json;
 use utoipa::OpenApi as _;
@@ -59,12 +60,14 @@ impl ActivityLabels for Names {
     }
 }
 
+const ROW_VALUE: &str = "a private note";
+
 /// A store that is down, so an answer other than 503 proves that no query ran.
 #[derive(Clone)]
 struct Down;
 
 fn down<T>() -> Result<T, ActivityError> {
-    Err(ActivityError::Store("connection refused".into()))
+    Err(rejected_value_error(ROW_VALUE).into())
 }
 
 impl ActivityLog for Down {
@@ -168,7 +171,9 @@ async fn a_bad_query_is_refused_before_the_store() -> TestResult {
         (with("limit=0"), "limit"),
         (with("limit=201"), "limit"),
         (with("viaId=laptop"), "query"),
-        (with("via=laptop"), "query"),
+        (with("via=laptop"), "via"),
+        (with("via="), "via"),
+        (with(&format!("via=session&viaId={TOKEN}")), "via"),
         (window("yesterday", "2026-12-01T00:00:00Z"), "query"),
         ("/me/activity".to_owned(), "query"),
     ] {
@@ -181,10 +186,12 @@ async fn a_bad_query_is_refused_before_the_store() -> TestResult {
         );
     }
 
+    let capture = TraceCapture::install();
     let answer = get(&app, &most, Some("alice")).await?;
     assert_eq!(answer.refused(), (503, Some("unavailable")));
     assert!(answer.headers.contains_key(header::RETRY_AFTER));
-    assert!(!answer.text.contains("connection refused"));
+    assert!(!answer.text.contains(ROW_VALUE));
+    assert_failure_logged_once(&capture, ROW_VALUE);
     Ok(())
 }
 
@@ -319,12 +326,20 @@ fn openapi_documents_the_route() -> TestResult {
             ("from", "query", true),
             ("to", "query", true),
             ("action", "query", false),
+            ("via", "query", false),
             ("viaId", "query", false),
             ("targetId", "query", false),
             ("limit", "query", false),
             ("cursor", "query", false),
         ]
     );
+    let via = operation["parameters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|parameter| parameter["name"] == "via")
+        .ok_or("via")?;
+    assert!(via["schema"].to_string().contains(r#""enum":["session"]"#));
     assert_eq!(operation["operationId"], "list_activity");
     let schemas = &document["components"]["schemas"];
     assert_eq!(

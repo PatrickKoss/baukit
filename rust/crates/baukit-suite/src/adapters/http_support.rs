@@ -10,6 +10,7 @@ use axum::{
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
+use baukit_core::error_text::error_without_values;
 use baukit_http::ApiError;
 use std::sync::Arc;
 
@@ -60,7 +61,7 @@ impl HttpError {
         ApiError::new(StatusCode::BAD_REQUEST, code.as_str(), message).into()
     }
     fn internal_response(error: impl std::error::Error + Send + Sync + 'static) -> Self {
-        tracing::error!(%error, "Suite request failed");
+        tracing::error!(error = %error_without_values(&error), "Suite request failed");
         ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             SuiteErrorCode::InternalServerError.as_str(),

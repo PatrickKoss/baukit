@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use baukit_core::savepoint::Savepoint;
+use baukit_core::{error_text::error_without_values, savepoint::Savepoint};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -320,10 +320,10 @@ fn owned(rows: u64) -> Result<(), CredentialVaultError> {
 }
 
 fn storage(error: ManagedKeyError) -> CredentialVaultError {
-    match error {
-        ManagedKeyError::Storage(source) => CredentialVaultError::Storage(source.to_string()),
-        other => CredentialVaultError::Storage(other.to_string()),
-    }
+    CredentialVaultError::Storage(match error {
+        ManagedKeyError::Storage(source) => error_without_values(source.as_ref()),
+        other => error_without_values(&other),
+    })
 }
 
 impl<K: KeyRingStore> SealedRows<PostgresKeyRingStep> for PostgresCredentialVault<K> {
@@ -372,5 +372,19 @@ impl<K: KeyRingStore> SealedRows<PostgresKeyRingStep> for PostgresCredentialVaul
             batch.resealed += written.rows_affected();
         }
         Ok(batch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ManagedKeyError, storage};
+
+    #[test]
+    fn a_storage_error_has_the_sqlstate_and_no_value_of_a_row() {
+        let rejected = baukit_test::rejected_value_error("a private note");
+        assert_eq!(
+            storage(ManagedKeyError::Storage(Box::new(rejected))).to_string(),
+            "credential storage failed: SQLSTATE 22P02"
+        );
     }
 }

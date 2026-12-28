@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt, future::Future, sync::Arc};
+use std::{collections::BTreeMap, error::Error, fmt, future::Future, sync::Arc};
 
 use axum::{
     extract::{Request, State},
@@ -9,12 +9,11 @@ use axum::{
 use baukit_core::clock::{Clock, SystemClock};
 use baukit_http::ApiError;
 use serde_json::{Value, json};
-use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
-use super::{ClientGrantError, ClientGrantService, ClientGrantStore};
-use crate::{AuthRejection, Principal, access::Caller};
+use super::{ClientGrantError, ClientGrantService, ClientGrantStore, adapter_error::AdapterError};
+use crate::{AuthRejection, Principal, access::Caller, axum_integration::identity_unavailable};
 
 /// Error code of a denial that the user lifts in the settings, and that a new sign-in does not lift.
 pub const GRANT_REQUIRED_CODE: &str = "grant_required";
@@ -24,7 +23,7 @@ pub const GRANT_REQUIRED_CODE: &str = "grant_required";
 pub struct ManageUrl(Arc<str>);
 
 /// The address is no absolute HTTP(S) URL, or it carries credentials.
-#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, thiserror::Error, PartialEq)]
 #[error("the settings page needs an absolute http or https URL without credentials")]
 pub struct ManageUrlError;
 
@@ -139,15 +138,26 @@ impl IntoResponse for GrantRequired {
 
 /// A [`GrantOwner`] could not look up an account.
 ///
-/// It keeps the diagnostic text of the adapter for logs. The display text never includes it.
-#[derive(Clone, Debug, Eq, Error, PartialEq)]
-#[error("account lookup failed")]
-pub struct GrantOwnerError(String);
+/// It keeps the error of the adapter as its source. The display text never includes it.
+#[derive(Clone, Debug)]
+pub struct GrantOwnerError(AdapterError);
 
 impl GrantOwnerError {
-    /// Wraps the failure of an adapter.
-    pub fn new(error: impl fmt::Display) -> Self {
-        Self(error.to_string())
+    /// Keeps the error of an adapter as the source.
+    pub fn new(error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self(AdapterError::new(error))
+    }
+}
+
+impl fmt::Display for GrantOwnerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("account lookup failed")
+    }
+}
+
+impl Error for GrantOwnerError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.0.as_source())
     }
 }
 
@@ -163,8 +173,22 @@ pub trait GrantOwner: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<Uuid>, GrantOwnerError>> + Send;
 }
 
+/// What [`GrantCheck::caller`] could not read.
+#[derive(Debug, thiserror::Error)]
+pub enum GrantReadError {
+    /// The [`GrantOwner`] of the product failed.
+    #[error("the account of an OAuth client could not be read")]
+    Account(#[from] GrantOwnerError),
+    /// The [`ClientGrantStore`] failed.
+    #[error("the grant of an OAuth client could not be read")]
+    Grant(#[from] ClientGrantError),
+}
+
 /// Why [`GrantCheck::caller`] refused a principal.
-#[derive(Clone, Debug, Eq, Error, PartialEq)]
+///
+/// Its response writes one log line for [`Self::Unavailable`], with the cause. Code that answers in
+/// another way has to log it.
+#[derive(Debug, thiserror::Error)]
 pub enum GrantDenial {
     /// The grant is revoked or expired, or the token names no client. The user can connect the client
     /// again.
@@ -174,8 +198,8 @@ pub enum GrantDenial {
     #[error("the principal has no account")]
     UnknownAccount,
     /// The account or the grant could not be read, so nobody knows whether the client may go on.
-    #[error("the grant could not be read")]
-    Unavailable,
+    #[error(transparent)]
+    Unavailable(GrantReadError),
 }
 
 impl IntoResponse for GrantDenial {
@@ -183,7 +207,7 @@ impl IntoResponse for GrantDenial {
         match self {
             Self::GrantRequired(denial) => denial.into_response(),
             Self::UnknownAccount => AuthRejection::PermissionDenied.into_response(),
-            Self::Unavailable => AuthRejection::Unavailable.into_response(),
+            Self::Unavailable(error) => identity_unavailable().with_cause(error).into_response(),
         }
     }
 }
@@ -246,34 +270,28 @@ impl<S: ClientGrantStore, O: GrantOwner, C: Clock> GrantCheck<S, O, C> {
         if principal.is_session() || principal.api_token().is_some() {
             return Ok(Caller::from_principal(principal));
         }
-        super::client_of(principal).map_err(|error| self.denial(&error))?;
+        super::client_of(principal).map_err(|error| self.denial(error))?;
         let owner_id = self
             .owners
             .owner_of(principal)
             .await
-            .map_err(|error| {
-                tracing::error!(?error, "the account of an OAuth client could not be read");
-                GrantDenial::Unavailable
-            })?
+            .map_err(|error| GrantDenial::Unavailable(error.into()))?
             .ok_or(GrantDenial::UnknownAccount)?;
         self.grants
             .caller(owner_id, principal)
             .await
             .map(|caller| caller.with_manage_url(self.manage_url.clone()))
-            .map_err(|error| self.denial(&error))
+            .map_err(|error| self.denial(error))
     }
 
-    fn denial(&self, error: &ClientGrantError) -> GrantDenial {
+    fn denial(&self, error: ClientGrantError) -> GrantDenial {
         match error {
             ClientGrantError::Revoked
             | ClientGrantError::Expired
             | ClientGrantError::UnidentifiedClient => GrantDenial::GrantRequired(
                 GrantRequired::new(Vec::new(), Some(self.manage_url.clone())),
             ),
-            _ => {
-                tracing::error!(?error, "the grant of an OAuth client could not be read");
-                GrantDenial::Unavailable
-            }
+            _ => GrantDenial::Unavailable(error.into()),
         }
     }
 }

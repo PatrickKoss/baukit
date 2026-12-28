@@ -4,12 +4,17 @@
 
 ### Added
 
-- `GET /me/activity` in `activity::activity_routes`, behind the new default feature `activity`: a signed-in user reads the activity feed of the own account, filtered by period, action, credential and object. Only a session may read it. `ActivityLabels` names tokens, agents and objects when the feed is read, and `PostgresCredentialLabels` does it for `api_tokens` and `client_grants`. `ActivityOpenApi` documents the route.
+- `GET /me/activity` in `activity::activity_routes`, behind the new default feature `activity`: a signed-in user reads the activity feed of the own account, filtered by period, action, credential and object, or with `via=session` by what the user did without a token or an agent. Only a session may read it. `ActivityLabels` names tokens, agents and objects when the feed is read, and `PostgresCredentialLabels` does it for `api_tokens` and `client_grants`. `ActivityOpenApi` documents the route.
 - `consent::withdraw_and_erase_consents` records a withdrawal for each active consent of an account and then deletes its records. The audit log can so prove the consent for 3 more years. Call it in the erasure transaction in place of `erase_consents`.
 
 ### Changed
 
 - The audit entry of a withdrawal says when the consent was given.
+- The routes for the activity feed and for consents write one ERROR line for a store that is down, `request answered as unavailable` with the cause. The lines `activity feed unavailable` and `consent store unavailable` are gone.
+
+### Fixed
+
+- The log lines of a failed store show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
 
 ## [0.52.0] - 2026-12-25
 
