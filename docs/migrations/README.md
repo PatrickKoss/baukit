@@ -668,8 +668,8 @@ crates and packages your product uses.
       that takes longer than 5 seconds to load can still lose the position. Use `min-height` there.
     - If a screen always opens at the top or at its heading, such as a first-run wizard, call `stopScrollRestore()` from
       `@baukit/navigation` right before its own scroll. Otherwise the old position can win after a reload.
-    - Don't repeat `window.scrollTo(0, 0)` in the next frame on a screen that scrolls to its heading. The second call can
-      come after the scroll to the heading.
+    - Don't repeat `window.scrollTo(0, 0)` in the next frame on a screen that scrolls to its heading. The second call
+      can come after the scroll to the heading.
     - If your app scrolls up itself right after it renders, before the user acts, the restored position wins up to twice
       for each visit. Call `stopScrollRestore()` first if your position should win.
 76. Backends: `ApiError::unauthenticated()` and `ApiError::unauthorized()` send `WWW-Authenticate: Bearer`.
