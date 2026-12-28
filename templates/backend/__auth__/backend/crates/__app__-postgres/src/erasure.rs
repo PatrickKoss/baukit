@@ -2,6 +2,7 @@ use baukit_audit::{
     FeedOwner, PostgresActivityLog, PostgresAuditEvents, TransactionalActivityLog as _,
 };
 use baukit_auth::{client_grant::erase_owner_client_grants, erase_owner_api_tokens};
+use baukit_core::error_text::into_sqlx_error;
 use baukit_data_subject::consent::withdraw_and_erase_consents;
 use baukit_sync::trace::SyncTrace;
 use jiff::Timestamp;
@@ -67,7 +68,7 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
                 entitled, connection,
             )
             .await
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            .map_err(into_sqlx_error)?;
         }
 {% endif %}        let owner = sync_owner_id(subject);
         sqlx::query("SELECT 1 FROM sync_revisions WHERE owner_id = $1 FOR UPDATE")
@@ -89,7 +90,7 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
             self.feed
                 .forget_in(&mut *connection, FeedOwner::Account(user_id))
                 .await
-                .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+                .map_err(into_sqlx_error)?;
         }
         sqlx::query("DELETE FROM user_identities WHERE subject = $1")
             .bind(subject)
@@ -97,7 +98,7 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
             .await?;
         withdraw_and_erase_consents(connection, &self.audit, subject, Timestamp::now())
             .await
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            .map_err(into_sqlx_error)?;
         Ok(())
     }
 {% if context.platform %}

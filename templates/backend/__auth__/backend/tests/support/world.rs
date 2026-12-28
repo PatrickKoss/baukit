@@ -12,6 +12,7 @@ use baukit_audit::PostgresActivityLog;
 use baukit_auth::{AuthState, ProviderVerifier};
 use baukit_config::BaukitConfig;
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
+use baukit_data_subject::consent::ConsentService;
 use baukit_ratelimit::{InMemoryRateLimitStore, SharedRateLimitStore};
 use baukit_test::{FakeIdentityAccountDeleter, MockOidcServer};
 use jiff::{SignedDuration, Timestamp};
@@ -22,18 +23,20 @@ use uuid::Uuid;
 
 use super::{
     erasure::{ErasureFixture, erasure_fixture},
-    ports::test_consent,
     sessions::{self, AUDIENCE},
 };
 
 use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_bin::ApiDependencies;
+use {{ context.app_crate }}_bin::ConsentConfig;
 use {{ context.app_crate }}_bin::ProductActivityLabels;
 use {{ context.app_crate }}_bin::ProductApiTokenStore;
 use {{ context.app_crate }}_bin::ProductClientGrantStore;
 use {{ context.app_crate }}_bin::ProductConfig;
+use {{ context.app_crate }}_bin::ProductConsentStore;
 use {{ context.app_crate }}_bin::compose_api;
+use {{ context.app_crate }}_bin::consent_store;
 use {{ context.app_crate }}_bin::product_activity;
 use {{ context.app_crate }}_bin::product_credentials;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
@@ -66,7 +69,7 @@ impl ApiPorts for DatabasePorts {
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = baukit_data_subject::consent::InMemoryConsentStore;
+    type Consent = ProductConsentStore;
     type ApiTokens = ProductApiTokenStore;
     type ClientGrants = ProductClientGrantStore;
     type Activity = PostgresActivityLog;
@@ -133,7 +136,10 @@ impl World {
                 users: UserService::new(Arc::new(users)),
                 auth: AuthState::from_shared(Arc::clone(&verifier)),
                 erasure: fixture.erasure.clone(),
-                consent: test_consent()?,
+                consent: ConsentService::new(
+                    consent_store(pool.clone())?,
+                    ConsentConfig::default().policy()?,
+                ),
                 activity: product_activity(&pool),
             },
             auth: Arc::clone(&verifier),

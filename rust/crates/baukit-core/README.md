@@ -289,6 +289,9 @@ A refused login, a missing database and a missing table keep the message of Post
 It needs the feature `sqlx-postgres` to recognize an error of sqlx. A value that your own error type writes into
 its message stays in the text.
 
+`error_text::into_sqlx_error` puts another error into a `sqlx::Error` for a port that returns only that type, such
+as `ProductErasure::erase`. The log then still names the cause.
+
 ## Savepoint
 
 Enable the `sqlx-postgres` feature to use `baukit_core::savepoint::Savepoint` in an adapter that

@@ -53,6 +53,8 @@ fn a_transaction_that_borrowed_code_ended_has_its_own_text() {
 
 #[test]
 fn a_lost_or_full_connection_is_an_outage_and_a_rejected_value_is_none() {
+    use baukit_core::error_text::into_sqlx_error;
+
     let refused = || sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into());
     for error in [
         refused(),
@@ -62,6 +64,12 @@ fn a_lost_or_full_connection_is_an_outage_and_a_rejected_value_is_none() {
         assert!(is_database_outage(&error), "{error}");
     }
     assert!(!is_database_outage(&sqlx::Error::RowNotFound));
+    assert!(is_database_outage(&into_sqlx_error(RunnerError::from(
+        StoreError::Database(sqlx::Error::PoolTimedOut)
+    ))));
+    assert!(!is_database_outage(&into_sqlx_error(RunnerError::from(
+        StoreError::Database(sqlx::Error::RowNotFound)
+    ))));
     assert!(StoreError::Database(refused()).is_database_outage());
     assert!(!StoreError::Database(sqlx::Error::RowNotFound).is_database_outage());
     assert!(!StoreError::InvalidInput(SUBJECT.to_owned()).is_database_outage());
