@@ -608,6 +608,34 @@ crates and packages your product uses.
       Copy `tests/activity.rs`, `tests/mcp_account_scope.rs` and `tests/support/world.rs`.
     - Run `make openapi`, which also writes `backend/activity-actions.json`. Generate `openapi.d.ts` again and run
       `baukit compliance render`.
+71. Web apps: the axe scan measures the contrast of text inside an `<svg>`, such as the labels of a chart. Before, it
+    failed on every such text.
+    - Copy `web/e2e/tests/qa.ts`, `svg-text-contrast.ts` and `qa-svg-contrast.spec.ts`, and remove your own exceptions
+      for charts. `baukit doctor` requires `web/e2e/tests/svg-text-contrast.ts` in every web app.
+    - A label needs 4.5:1, or 3:1 from 24 px, or from 18.66 px in bold, at its size on the screen. Over several plain
+      colors the lowest contrast counts.
+    - A label on a gradient, a pattern or an image, or with opacity, a filter, a blend mode or an outline of another
+      color, fails with the reason. Give it a plain opaque shape behind it.
+    - If the text of a chart sticks out of its SVG, give the container padding. Otherwise WebKit reports the text as out
+      of reach.
+    - The scan doesn't wait for a chart. A page with charts pins the clock and waits for its charts itself.
+72. Web apps: the browser draws selects, checkboxes and the clear button of a search field dark in the dark look.
+    Before, WebKit showed the text of a select in white on light gray. Copy the two `color-scheme` lines and the rule
+    `.text-link + .muted` from `web/src/styles.css`, and `showLook` from `web/e2e/tests/qa.ts`. Then run
+    `pnpm test:screenshots:update` and look at each changed picture. The labels of the bottom bar are 1 px lower, and
+    some texts moved by less than a pixel.
+73. Web apps with a backend and sign-in, optional: the page `/settings/activity` shows what happened in the account, by
+    whom, and with which assistant or API token. It needs `GET /me/activity` of step 70.
+    - Copy `web/src/activity/`, `account-page.tsx`, `account-pages.tsx` and `permissions-page.tsx` in
+      `web/src/permissions/`, and the tests and `test-api.ts` in that folder.
+    - Merge `web/src/App.tsx`, `web/src/routes.ts`, `web/src/routes.test.ts` and
+      `web/src/permissions/connections-settings.tsx`.
+    - Copy `web/e2e/qa-account-pages.ts`, `qa-activity.ts`, `tests/activity.spec.ts`, `tests/stored.ts`,
+      `tests/permissions.spec.ts` and `tests/qa-auth-isolation.spec.ts`. Merge `qa.config.ts` and `navigation-back.json`.
+    - Give each code of `backend/activity-actions.json` a kind and a text in each language in
+      `web/src/activity/action-labels.ts`. `action-labels.test.ts` fails when one is missing.
+    - Record the screenshots of the settings page again.
+    - Do not store the entries, put the filters into the address, or send either to analytics.
 
 ## Upgrading 0.51.4 to 0.52.0
 
