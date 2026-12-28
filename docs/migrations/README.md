@@ -536,6 +536,8 @@ crates and packages your product uses.
     - A catch whose check ran out of time is no longer confirmed by the next run, which has fresh servers. The mutant is
       tested again. If a run with 0.52.0 printed "first confirming what an earlier run caught", its verdicts can hold a
       false catch. You need not delete them: every changed file makes all mutants due again, and so does this upgrade.
+    - Copy `caught_mutants.py` and `mutants.test.py` together. Tests that nextest stopped after the first failure no longer
+      confirm a catch. Expect survivors where an old verdict said caught.
     - `cap_lints = true` turns denied warnings into plain ones, only in the builds of mutants. With `warnings = "deny"`
       in the workspace such a mutant did not build before and got no test. The lint steps still fail on every warning.
       The next runs can report survivors that no run named before. Write a test for each.

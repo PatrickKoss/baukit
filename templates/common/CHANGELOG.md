@@ -89,6 +89,7 @@
 {% endif %}{% if context.web %}- `web/src/text-field.tsx` has a text field that links its help text and its error for screen readers. The dialog example uses it instead of a field of its own.
 {% endif %}{% if context.backend and context.auth_enabled %}- A 401 `profile_erased` of the item routes has the header `WWW-Authenticate`, like every other one. In `backend/crates/<app>-api/src/lib.rs`, map `RepositoryError::ProfileErased` to `ErasureError::ProfileErased.into()`.
 {% endif %}{% if context.backend and context.auth_enabled %}- A write whose API token ends while it waits gets a 401 with the header `WWW-Authenticate: Bearer`. The header was missing.
+{% endif %}{% if context.quality_strict and context.backend %}- `scripts/caught_mutants.py` no longer counts a test that nextest stopped after the first failure as a failure of the mutant. A stopped test with a container of its own appeared as `SIGKILL` and confirmed mutants that no test had caught. The next full round can list new survivors.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
