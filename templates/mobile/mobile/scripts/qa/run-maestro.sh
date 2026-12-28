@@ -434,8 +434,10 @@ set_maestro_command() {
 }
 
 # Has to outlive the TERM for its group, or Maestro gets a SIGPIPE while it closes its session.
+# So Maestro starts only after this process ignores the signal.
 log_output() {
   trap '' TERM
+  : > "$maestro_log.ready"
   tee -a "$maestro_log" | show_output "$1"
 }
 
@@ -443,6 +445,13 @@ show_output() {
   local line
   (($(count "${devices[@]}") > 1)) || exec cat
   while IFS= read -r line || [[ -n "$line" ]]; do printf '[%s] %s\n' "$1" "$line"; done
+}
+
+start_maestro() {
+  exec > >(log_output "$1") 2>&1
+  until [[ -e "$maestro_log.ready" ]]; do sleep 0.01; done
+  rm -f "$maestro_log.ready"
+  exec "$maestro_bin" "${maestro_command[@]}"
 }
 
 run_maestro_once() {
@@ -453,7 +462,7 @@ run_maestro_once() {
   await_maestro_devices "$label" "${targets[@]}" || return 1
   mark_devices_used "${targets[@]}"
   set -m
-  "$maestro_bin" "${maestro_command[@]}" > >(log_output "$4") 2>&1 &
+  start_maestro "$4" &
   pid=$!
   set +m
   while kill -0 "$pid" 2>/dev/null; do
