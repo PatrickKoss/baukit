@@ -2,6 +2,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -546,17 +547,22 @@ class TraceE2eImagesTest(unittest.TestCase):
         bake_files = self.tools.root / "bake-files"
         bake_files.mkdir()
         self.tools.replace("rsync", "#!/bin/sh\n")
-        self.tools.replace("docker", "#!/bin/sh\nexec /bin/sleep 60\n")
+        build_started = self.tools.root / "build-started"
+        self.tools.replace(
+            "docker", f"#!/bin/sh\n: >{shlex.quote(str(build_started))}\nexec /bin/sleep 60\n"
+        )
         env = self.tools.env(TMPDIR=str(bake_files))
         for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, signum, signal.signal(signum, signal.SIG_DFL))
             with self.subTest(signal=signum):
                 command = ["bash", str(SCRIPT), "images", str(fixture), "repo/x", "local"]
                 with start_process(command, env=env, start_new_session=True) as process:
-                    wait_for(lambda: list(bake_files.iterdir()))
+                    wait_for(build_started.exists)
+                    self.assertNotEqual(list(bake_files.iterdir()), [])
                     os.killpg(process.pid, signum)
                     self.assertEqual(process.wait(timeout=30), 128 + signum)
                 self.assertEqual(list(bake_files.iterdir()), [])
+                build_started.unlink()
 
     def test_images_shares_one_buildkit_cache_scope_across_targets(self) -> None:
         _, gha_bake = self.run_bake(
