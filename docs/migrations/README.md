@@ -582,6 +582,32 @@ crates and packages your product uses.
     end the process that writes Maestro's log, and Maestro then died at its next line of output, before it had closed
     its session. Copy `mobile/scripts/qa/run-maestro.sh`. If you changed the script, take over `start_maestro`, the line
     in `log_output` that writes `$maestro_log.ready`, and the call of `start_maestro` in `run_maestro_once`.
+70. Backends with sign-in: the template has the activity feed of steps 14, 31 and 34, so users see what happened in
+    their account at `GET /me/activity`. MCP tool calls now run behind the erasure fence. Follow this step instead of the
+    three if you have no feed yet.
+    - Copy the migration `0035_baukit_activity.sql` under your next free number. The platform migration of a new product
+      is `0036_platform.sql` now. Keep your own file and its path in `baukit.toml`.
+    - Copy `account_scope.rs` and `activity.rs` in the `-api` crate, `activity.rs` in `-bin` and `-ports`, and
+      `activity.rs` and `feed_scopes.rs` in `-postgres`. Merge `lib.rs` and `Cargo.toml` of these crates, `access.rs`,
+      `export.rs`, `browser_session.rs`, `credentials.rs`, `erasure.rs`, `compose.rs`, `maintenance.rs`, `bin/api.rs` and
+      `bin/openapi.rs`.
+    - `ApiPorts` has the new types `Activity` and `ActivityLabels`, `Users` must implement `GrantOwner`, and `ApiState`
+      has the field `activity`. `account_layers` stays, the function `erasure_fence` is gone.
+    - `PostgresProfileErasure::new` takes the plain audit log and the feed. Give it no `FeedAuditEvents`, or a withdrawn
+      consent creates the feed again. Delete the feed after the credentials and before the account row.
+    - Add `activity_purges` to the maintenance run. `baukit check maintenance` fails without it.
+    - Begin every write with `baukit_erasure::begin_fenced_write`, also one that calls `recheck`. A write that starts with
+      `pool.begin()` can deadlock with an erasure.
+    - Give each write of your own a value in an enum like `ItemActivity`, and record it in the transaction of the write.
+      Add the labels of a new kind of target to `ProductActivityLabels`, and read them with the owner in the WHERE clause.
+    - MCP: copy `account_tools.rs` and merge `lib.rs` of the `-mcp` crate. `services(..)` takes `account_scopes()` of the
+      API state as second argument. `exported_services()` describes the same tools without an account, and
+      `tool_drift.rs` compares with it. Resources and prompts that read data of an account need `AccountScopes::run`
+      around them. Work that a tool starts on another task has no fence.
+    - Merge the activity entries of `data-inventory.toml` and the rows A-21 to A-23 and C-04 of `docs/threat-model.md`.
+      Copy `tests/activity.rs`, `tests/mcp_account_scope.rs` and `tests/support/world.rs`.
+    - Run `make openapi`, which also writes `backend/activity-actions.json`. Generate `openapi.d.ts` again and run
+      `baukit compliance render`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -1367,8 +1393,8 @@ After the bump, run the steps that release branches often miss before you start 
     - An app with labels must change `backend/tests/tool_drift.rs` to `service_schema`. `tool_schema` and
       `capability_schema` cannot see labels, so with them the test stays green when a label changes. Copy the test and
       `NoItems` from the fresh copy, and let `tools_schema` in the MCP crate return
-      `service_schema(&services(Arc::new(NoItems)))`. Give the test the same function that the router gets its services
-      from.
+      `service_schema(&exported_services())`. That function and `services`, which the router uses, must describe the same
+      tools.
     - Export `backend/mcp-tools.json` again with the `mcp-tools` program and review it. It now also has resources,
       prompts and suite tools that this function adds.
     - A `match` on `McpConfigError` without a wildcard arm needs an arm for `ToolLabel`.
