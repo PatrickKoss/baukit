@@ -54,6 +54,7 @@
 {% endif %}{% if context.quality_strict %}- A gate that is stopped while it clones baukit, or while it waits for the next try, ends at once and removes its `v<version>.tmp.*` folder from `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/checkouts`. Folders of earlier runs stay, delete them once. Copy `scripts/quality-gate.sh`.
 {% endif %}{% if context.web and context.auth_enabled %}- When another tab signs in as someone else, the web app drops the notice that the session cannot be loaded, and the organization, of the account before at once. Before, both stayed until the server answered for the next account. Copy `web/src/auth-session.ts` and `App.test.tsx`.
 {% endif %}{% if context.quality_strict %}- `BAUKIT_CLI_TARGET_DIR` no longer keeps the gate's remote steps on this machine, and a pass counts for a run with another value. It only says where this machine builds the `baukit` command. Copy `scripts/gate_results.py`.
+{% endif %}{% if context.mobile and context.auth_enabled %}- A page with parameters, such as an invitation with a code, also closes for the next account when the app starts its shell anew for each account, for example with a `key`. Before, such a page stayed open and sent its requests as the next account. Copy `mobile/src/page-of-one-account.tsx` and `page-of-one-account.test.tsx`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
