@@ -102,6 +102,14 @@ The page shows the secret of a new token once and keeps it only in component sta
 
 `{{ context.app_name }}://settings/permissions` opens the page, after the sign-in if nobody is signed in. The API sends people to the page with `manageUrl`. That is `auth.manage_url` of the backend, which takes only http and https addresses. {% if context.web or context.pwa %}It names the page of the web build, so a phone opens it in the browser. {% endif %}To open the app from an https address, host `apple-app-site-association` and `assetlinks.json` on that domain and add `ios.associatedDomains` and `android.intentFilters` with `autoVerify` to `app.config.ts`.{% if not context.web and not context.pwa %} Without a web app you can also host one page on the domain that links to the address of the app.{% endif %}
 
+## Activity page
+
+`app/settings/activity.tsx` opens `/settings/activity`. It shows what happened in the account, newest first and by day, and by whom: the person, an assistant, an API token or Support. The settings link to it. The page reads `GET /me/activity` and loads older entries on demand. The rules are in `@baukit/api-runtime/activity`, the texts in `src/activity/copy.ts`.
+
+The search field works on the device. It compares the text with the names of the actions and with the names of assistants and API tokens, and the request holds only the matching codes or the ID. It does not search titles.
+
+When you add an action to the backend, `backend/activity-actions.json` lists its code. Give it a text in each language and a kind in `src/activity/action-labels.ts`. A test compares the two files. An action without a text shows as "Other action". A kind can hold at most 32 actions, because one request can ask for no more.
+
 {% endif %}## Delete profile
 
 The profile links to `/delete-profile`.

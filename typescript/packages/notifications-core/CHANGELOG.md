@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- Add `createAccountReminders`. It removes the local reminders of an account on a sign-out, a switch
+  and an erasure, keeps them when a session ends by itself, and finishes a removal that failed or was
+  cut off. `NO_ACCOUNT_REMINDERS` is for the web build.
+
 ## 0.52.0
 
 ### Minor Changes

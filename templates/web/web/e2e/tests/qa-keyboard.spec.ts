@@ -109,6 +109,8 @@ test.describe('keyboard', () => {
 
       await control.click();
       const mouseFocus = await computedFocusVisual(control);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
 
       // Tab forward until the control is reached. Retrying the press inside a
       // poll would restart from the body each attempt and never arrive.

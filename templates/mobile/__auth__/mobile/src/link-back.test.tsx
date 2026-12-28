@@ -166,7 +166,8 @@ const app: Record<string, ComponentType | (object & { readonly default: Componen
   '(tabs)/workspace/privacy': page('privacy'),
   '(tabs)/workspace/record/[id]': page('record/[id]'),
   'delete-profile': page('delete-profile'),
-{% if context.backend %}  'settings/permissions': page('settings/permissions'),
+{% if context.backend %}  'settings/activity': page('settings/activity'),
+  'settings/permissions': page('settings/permissions'),
 {% endif %}};
 
 async function pass(milliseconds: number): Promise<void> {
@@ -332,7 +333,8 @@ const LINKS = [
   },
   { link: '/workspace/items', page: 'items', query: {}, back: [] },
   { link: '/settings', page: 'settings', query: {}, back: [] },
-{% if context.backend %}  { link: '/settings/permissions', page: 'settings/permissions', query: {}, back: [] },
+{% if context.backend %}  { link: '/settings/activity', page: 'settings/activity', query: {}, back: [] },
+  { link: '/settings/permissions', page: 'settings/permissions', query: {}, back: [] },
 {% endif %}  {
     link: '/profile?code=one',
     page: 'profile',

@@ -83,7 +83,8 @@ const app = {
   '(tabs)/_layout': Slot,
   '(tabs)/index': () => <Text>Start screen</Text>,
   '(tabs)/workspace/privacy': RedeemScreen,
-{% if context.backend %}  'settings/permissions': () => null,
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
 {% endif %}  'delete-profile': RedeemScreen,
 };
 

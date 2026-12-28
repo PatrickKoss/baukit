@@ -16,11 +16,13 @@ export function useItemsViewedEvent(
   }, [consent, items]);
 }
 
-/** `window.location.search`, refreshed when the navigation shell reports a location change. */
-export function useLocationSearch(): readonly [string, () => void] {
+/** The query and the path of the page, refreshed when the navigation shell reports a change. */
+export function useLocationSearch(): readonly [search: string, refresh: () => void, path: string] {
   const [search, setSearch] = useState(window.location.search);
-  const refreshSearch = useCallback((): void => {
+  const [path, setPath] = useState(window.location.pathname);
+  const refresh = useCallback((): void => {
     setSearch(window.location.search);
+    setPath(window.location.pathname);
   }, []);
-  return [search, refreshSearch];
+  return [search, refresh, path];
 }
