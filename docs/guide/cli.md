@@ -306,6 +306,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | Rule | Fails when |
 | --- | --- |
 | `lints` | A Cargo workspace lacks the `lint/rust/lints.toml` baseline or the `clippy.toml` from `lint/rust/`, a member skips `[lints] workspace = true`, or an eslint config does not import `@baukit/eslint-config`. |
+| `localization` | Configured JSON translation catalogs under `[localization]` have missing or extra leaf keys, empty values, mismatched placeholders, or untranslated multi-word strings. |
 | `file-size` | A Rust file passes 1000 lines or a TS or TSX file passes 500. Tests and generated files are exempt. |
 | `portable-paths` | A path component is a reserved Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`) before its first dot in any case, ends in a space or a dot, or holds one of `<>:"\|?*` or a control character. Windows and go-git, which Flux uses, refuse to check out such a path. |
 | `suppressions` | A suppression has no reason, `@ts-ignore` appears, a count passes its `[suppressions.max]`, or a bulk suppression exists. Needs `ruff` for `# noqa` in Python files. |

@@ -700,8 +700,8 @@ def shared_postgres() -> SharedPostgres:
 
 
 def policy_tools() -> dict[str, str]:
-    """Install what the policy_check tests run. The copy has no .tools, so they get this one."""
-    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno"]
+    """Install the deploy tools policy_check and keys_sops run (the copy has no .tools)."""
+    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops"]
     run_process(["bash", *install], cwd=ROOT, check=True)
     return {"BAUKIT_TOOLS_DIR": os.environ.get("BAUKIT_TOOLS_DIR", str(ROOT / ".tools"))}
 
