@@ -116,7 +116,8 @@ def rule_findings(flow: Path) -> list[str]:
             launches[key] = {}
         elif len(path) > 1 and path[-2] in launches:
             launches[path[-2]][key.name] = key.value
-    findings += [(key.line, SECOND_STOP) for key, options in launches.items() if stops_twice(options)]
+    stopped_twice = [key.line for key, options in launches.items() if stops_twice(options)]
+    findings += [(line, SECOND_STOP) for line in stopped_twice]
     return [f"{flow}:{line}: {rule}" for line, rule in sorted(findings)]
 
 
