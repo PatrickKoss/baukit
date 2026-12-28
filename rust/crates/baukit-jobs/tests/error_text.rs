@@ -1,6 +1,10 @@
 use baukit_core::error_text::error_without_values;
-use baukit_jobs::{RunnerError, StoreError, database_error_without_values, is_database_outage};
-use baukit_test::PostgresTestOptions;
+use baukit_jobs::{
+    JobError, RunnerError, StoreError, database_error_without_values, is_database_outage,
+};
+use baukit_test::{
+    PostgresTestOptions, TraceCapture, assert_failure_logged_once, rejected_value_error,
+};
 use sqlx::PgPool;
 
 const SUBJECT: &str = "person@example.invalid";
@@ -142,4 +146,57 @@ async fn the_text_of_a_panic_stays_out_of_a_failed_task() {
         RunnerError::Task(failed().await).to_string(),
         "worker task panicked"
     );
+}
+
+#[test]
+fn a_job_error_logs_its_cause_once_and_no_value() {
+    let capture = TraceCapture::install();
+    let error = StoreError::Database(rejected_value_error(SUBJECT));
+
+    let failed = JobError::retryable("next_slot_not_enqueued").log_cause(&error);
+
+    assert_eq!(failed.to_string(), "next_slot_not_enqueued");
+    assert!(failed.is_retryable());
+    assert_failure_logged_once(&capture, SUBJECT);
+    let line = capture.log_line("cause of a job error").expect("a line");
+    assert!(line.to_string().contains("next_slot_not_enqueued"));
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("stored answer: {0}")]
+struct Unreadable(#[from] serde_json::Error);
+
+#[test]
+fn json_that_does_not_parse_logs_the_kind_and_the_position_and_no_value() {
+    let number = |text: &str| {
+        serde_json::from_str::<Vec<u32>>(text).expect_err("the text holds no list of numbers")
+    };
+    let wrong_type = number("[1,\n \"person@example.invalid\"]");
+    assert!(wrong_type.to_string().contains(SUBJECT));
+    for (error, text) in [
+        (
+            wrong_type,
+            "JSON data does not match the expected type at line 2 column",
+        ),
+        (number("[1 2]"), "invalid JSON syntax at line 1 column 4"),
+        (number("[1"), "JSON ended too early at line 1 column 2"),
+    ] {
+        let capture = TraceCapture::install();
+        let failed = JobError::permanent("invalid_payload").log_cause(&Unreadable(error));
+        assert!(!failed.is_retryable());
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let line = lines[0].to_string();
+        assert!(line.contains(text), "{line}");
+        assert!(!line.contains(SUBJECT), "{line}");
+    }
+}
+
+#[test]
+fn a_job_error_that_is_no_code_stays_out_of_the_log_of_its_cause() {
+    let capture = TraceCapture::install();
+    drop(JobError::retryable(SUBJECT).log_cause(&sqlx::Error::PoolClosed));
+    let lines = capture.log_lines();
+    assert_eq!(lines.len(), 1);
+    assert!(!lines[0].to_string().contains(SUBJECT), "{lines:#?}");
 }
