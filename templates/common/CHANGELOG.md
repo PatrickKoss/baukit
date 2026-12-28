@@ -58,6 +58,7 @@
 {% endif %}{% if context.auth_oidc %}- `make keycloak-theme-browser-test` leaves the languages of the realm as they were. Before, a realm without languages kept English and German and the default language English. Copy `scripts/keycloak-theme.browser.mjs`.
 {% endif %}{% if context.auth_oidc %}- `make keycloak-theme-browser-test` fails when a control of the sign-in or registration page shows the browser's focus ring beside the ring of your theme, or no ring in forced colors. If it fails, set `outline: 3px solid transparent` on the focused input instead of `outline-color: transparent`. Copy `keycloak-theme.browser.mjs`, the new `keycloak-theme-focus.mjs` and `tests/keycloak_theme_product.test.mjs` in `scripts/`.
 {% endif %}{% if context.quality_strict %}- `BAUKIT_CLI_TARGET_DIR` no longer keeps the gate's remote steps on this machine, and a pass counts for a run with another value. It only says where this machine builds the `baukit` command. Copy `scripts/gate_results.py`.
+{% endif %}{% if context.mobile %}- The Maestro flows launch with `stopApp: false` next to `clearState: true`, and `maestro-lint.sh` reports a flow that leaves it out. `clearState` already ends the app. On iOS the second stop could wait 60 seconds for a process that was gone and then fail the flow. Copy `back-flow.mjs`, `back-flow.test.mjs`, `screens-flow.mjs` and `qa/maestro-lint.py` in `mobile/scripts/`, run `pnpm run back-flow` and `pnpm run screens`, and add `stopApp: false` to each of your own flows that launches with `clearState: true`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
