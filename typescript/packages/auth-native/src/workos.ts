@@ -6,8 +6,18 @@ import {
   type NativeTokenProtocol,
 } from './index.js';
 
+const MILLISECONDS = 1_000;
+
+export interface TokenTiming {
+  readonly subject: string;
+  /** The claim `exp` in epoch milliseconds, by the clock of the server. */
+  readonly expiresAt: number;
+  /** The time from `iat` to `exp`, which no clock changes. Unset for a token without a usable `iat`. */
+  readonly lifetimeMs?: number;
+}
+
 /** Reads scheduling claims only. The backend verifies the token before accepting it. */
-export function tokenTiming(token: string): { subject: string; expiresAt: number } {
+export function tokenTiming(token: string): TokenTiming {
   try {
     const encoded = token.split('.')[1];
     if (encoded === undefined) throw new OidcError('invalid_token_response');
@@ -26,10 +36,32 @@ export function tokenTiming(token: string): { subject: string; expiresAt: number
     ) {
       throw new OidcError('invalid_token_response');
     }
-    return { subject: value.sub, expiresAt: value.exp * 1000 };
+    const issuedAt = 'iat' in value && typeof value.iat === 'number' ? value.iat : NaN;
+    return {
+      subject: value.sub,
+      expiresAt: value.exp * MILLISECONDS,
+      ...(value.exp > issuedAt ? { lifetimeMs: (value.exp - issuedAt) * MILLISECONDS } : {}),
+    };
   } catch {
     throw new OidcError('invalid_token_response');
   }
+}
+
+/**
+ * When a token expires by the clock of the device, which can differ from the clock of the server.
+ * `receivedAt` is the time of the device at the receipt. A token that the provider issued for this
+ * request lives its whole lifetime from then on. One from a cache can be older, so its `exp` counts
+ * as long as it fits the lifetime. A token without `iat` always counts by its `exp`.
+ */
+export function localTokenExpiry(
+  { expiresAt, lifetimeMs }: TokenTiming,
+  receivedAt: number,
+  { justIssued }: { readonly justIssued: boolean },
+): number {
+  if (lifetimeMs === undefined) return expiresAt;
+  const left = expiresAt - receivedAt;
+  const isPlausible = left > 0 && left <= lifetimeMs;
+  return !justIssued && isPlausible ? expiresAt : receivedAt + lifetimeMs;
 }
 
 function workosProtocol(
@@ -82,11 +114,14 @@ function workosProtocol(
         typeof value.access_token !== 'string'
       )
         throw new OidcError('invalid_token_response');
-      const timing = tokenTiming(value.access_token);
+      const receivedAt = environment.now();
+      const expiresAt = localTokenExpiry(tokenTiming(value.access_token), receivedAt, {
+        justIssued: true,
+      });
       return new Response(
         JSON.stringify({
           ...value,
-          expires_in: Math.max(0, (timing.expiresAt - environment.now()) / 1000),
+          expires_in: Math.max(0, (expiresAt - receivedAt) / MILLISECONDS),
         }),
         {
           status: response.status,

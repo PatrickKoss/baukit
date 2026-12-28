@@ -532,6 +532,19 @@ crates and packages your product uses.
       while every mutant looked caught.
     - "the mutant damaged the recording": plant a bug that changes what the code does and leaves each logged line
       complete.
+64. Mobile products with sign-in: a wrong device clock no longer makes the app renew its token in a loop.
+    - In `mobile/src/auth.ts` take `issuedAt` and `expiresAt` from the session and pass both to `scheduleTokenRenewal`.
+      Without `issuedAt` the code still compiles, but the first attempt waits at least 10 seconds from the call, also
+      for a session that has already expired.
+    - With a web build of the mobile app, copy `mobile/src/sign-in/browser-client.ts`.
+    - `expiresAt` of a Clerk or WorkOS session is now a time of the device clock. For the time of the server, read
+      `tokenTiming(token).expiresAt`.
+    - A test that expects a renewal at once needs an `issuedAt` at least 10 seconds in the past.
+65. Strict products: the gate removes `DISPLAY` and `WAYLAND_DISPLAY` from every step except the Android ones. Headless
+    Chromium draws no frame on a stalled Wayland display, so animations stop and screenshots time out.
+    - Copy `scripts/quality-gate.sh`. With a web app, also copy `web/scripts/ui-explore.mjs` and its test.
+    - If a gate step of your own needs a display, add it to the `case` in `run_counted_step`.
+    - A browser you start by hand still sees the display.
 
 ## Upgrading 0.51.4 to 0.52.0
 
