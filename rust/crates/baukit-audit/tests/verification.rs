@@ -8,16 +8,22 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use baukit_audit::{
-    Actor, AuditChain, AuditError, AuditEvent, AuditLog, BROKEN_TENANTS_METRIC, BillingChange,
-    BillingReference, ChainBreak, ChainHead, ChainVerification, ChainVerifier, Code, ConsentChange,
-    DataClass, LoginMethod, MemoryAuditLog, Outcome, RetentionBatch, RetentionCursor,
+    Actor, AuditChain, AuditError, AuditEvent, AuditLog, AuditMaintenanceJob,
+    BROKEN_TENANTS_METRIC, BillingChange, BillingReference, ChainBreak, ChainHead,
+    ChainVerification, ChainVerifier, Code, ConsentChange, DataClass, LoginMethod,
+    MAINTENANCE_JOB_TYPE, MemoryAuditLog, Outcome, RetentionBatch, RetentionCursor,
     RetentionPolicy, StoredEntry, SubjectRef, TenantId, TenantVerification, purges,
 };
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, PurgeError, Purges};
+use baukit_jobs::{
+    JobCancellation, JobError, JobHandler, JobLease, JobStore, MemoryJobStore, PostgresJobStore,
+};
 use baukit_telemetry::metrics;
+use baukit_test::{TraceCapture, assert_failure_logged_once};
 use jiff::{SignedDuration, Timestamp};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use uuid::Uuid;
@@ -25,11 +31,13 @@ use uuid::Uuid;
 const START_SECOND: i64 = 1_800_000_000;
 /// More than one page of the walk.
 const MANY: u64 = 700;
+const LEASE: Duration = Duration::from_secs(60);
 
 type TestError = Box<dyn Error + Send + Sync>;
 type Change = Box<dyn FnOnce(MemoryAuditLog) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 type Edit = fn(Vec<StoredEntry>) -> Vec<StoredEntry>;
-type UnreadableTenant = (&'static str, fn() -> AuditError);
+type Failure = fn() -> AuditError;
+type UnreadableTenant = (&'static str, Failure);
 
 /// A log that another writer changes right before one of the reads of the main chain, and that returns
 /// edited entries.
@@ -41,6 +49,8 @@ struct BusyLog {
     edit: Edit,
     head: Option<ChainHead>,
     unreadable: Option<UnreadableTenant>,
+    listing: Option<Failure>,
+    retention: Option<Failure>,
 }
 
 impl BusyLog {
@@ -52,6 +62,8 @@ impl BusyLog {
             edit,
             head: None,
             unreadable: None,
+            listing: None,
+            retention: None,
         }
     }
 
@@ -64,7 +76,7 @@ impl BusyLog {
         self.failing(tenant, || AuditError::Corrupt("unreadable row"))
     }
 
-    fn failing(mut self, tenant: &'static str, error: fn() -> AuditError) -> Self {
+    fn failing(mut self, tenant: &'static str, error: Failure) -> Self {
         self.unreadable = Some((tenant, error));
         self
     }
@@ -137,7 +149,10 @@ impl AuditLog for BusyLog {
         after: Option<&TenantId>,
         limit: u32,
     ) -> Result<Vec<TenantId>, AuditError> {
-        self.log.tenants(after, limit).await
+        match self.listing {
+            Some(error) => Err(error()),
+            None => self.log.tenants(after, limit).await,
+        }
     }
 
     async fn pseudonym(
@@ -164,9 +179,14 @@ impl AuditLog for BusyLog {
         from: RetentionCursor,
         limit: NonZeroU32,
     ) -> Result<RetentionBatch, AuditError> {
-        self.log
-            .retain_batch(tenant, policy, now, from, limit)
-            .await
+        match self.retention {
+            Some(error) => Err(error()),
+            None => {
+                self.log
+                    .retain_batch(tenant, policy, now, from, limit)
+                    .await
+            }
+        }
     }
 }
 
@@ -485,16 +505,97 @@ async fn an_unreadable_chain_fails_the_pass_and_keeps_the_alert() -> Result<(), 
 
 #[tokio::test]
 async fn an_unread_chain_logs_its_cause_once_and_no_value_of_a_row() -> Result<(), TestError> {
-    const VALUE: &str = "a private note";
-    let capture = baukit_test::TraceCapture::install();
-    let log = BusyLog::new(&log_of(1).await?, unedited).failing(TENANT, || {
-        AuditError::Store(Box::new(baukit_test::rejected_value_error(VALUE)))
-    });
+    let capture = TraceCapture::install();
+    let log = BusyLog::new(&log_of(1).await?, unedited).failing(TENANT, rejected_value);
 
     let pass = ChainVerification::new(log).verify_all().await;
 
     assert!(matches!(pass, Err(AuditError::Store(_))));
-    baukit_test::assert_failure_logged_once(&capture, VALUE);
+    assert_failure_logged_once(&capture, VALUE);
+    Ok(())
+}
+
+const VALUE: &str = "a private note";
+
+fn rejected_value() -> AuditError {
+    AuditError::Store(Box::new(baukit_test::rejected_value_error(VALUE)))
+}
+
+async fn maintain(log: BusyLog) -> Result<Result<(), JobError>, TestError> {
+    let store = MemoryJobStore::new();
+    let job = AuditMaintenanceJob::new(log, store.clone(), RetentionPolicy::default())?;
+    let now = Timestamp::now();
+    job.enqueue_initial(now).await?;
+    let claimed = store
+        .claim("worker", &[MAINTENANCE_JOB_TYPE], now, LEASE)
+        .await?
+        .ok_or("no maintenance slot was due")?;
+    let cancellation = JobCancellation::detached(JobLease::of(&claimed, "worker"));
+    Ok(job.handle(&claimed, cancellation).await)
+}
+
+#[tokio::test]
+async fn a_failed_maintenance_job_logs_its_cause_once_and_no_value_of_a_row()
+-> Result<(), TestError> {
+    let log = BusyLog::new(&log_of(1).await?, unedited);
+    let unlisted = BusyLog {
+        listing: Some(rejected_value),
+        ..log.clone()
+    };
+    let unretained = BusyLog {
+        retention: Some(rejected_value),
+        ..log.clone()
+    };
+    for log in [unlisted, unretained, log.failing(TENANT, rejected_value)] {
+        let capture = TraceCapture::install();
+        let failed = maintain(log).await?;
+        assert!(failed.is_err_and(|error| error.to_string() == "audit_chains_unavailable"));
+        assert_failure_logged_once(&capture, VALUE);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_retention_is_logged_beside_an_unread_chain() -> Result<(), TestError> {
+    let log = log_of(1).await?;
+    append_to(&log, OTHER_TENANT, 1, 1).await?;
+    let log = BusyLog {
+        retention: Some(rejected_value),
+        ..BusyLog::new(&log, unedited).unreadable(TENANT)
+    };
+    let capture = TraceCapture::install();
+
+    assert!(maintain(log).await?.is_err());
+
+    let causes = |cause: &str| {
+        let lines = capture.log_lines();
+        lines
+            .iter()
+            .filter(|line| line.to_string().contains(cause))
+            .count()
+    };
+    assert_eq!(causes("unreadable row"), 1);
+    assert_eq!(causes("SQLSTATE 22P02"), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_first_slot_that_is_not_enqueued_logs_its_cause() -> Result<(), TestError> {
+    let pool = sqlx::PgPool::connect_lazy("postgres://localhost/closed")?;
+    pool.close().await;
+    let store = PostgresJobStore::new(pool);
+    let job = AuditMaintenanceJob::new(MemoryAuditLog::new(), store, RetentionPolicy::default())?;
+    let capture = TraceCapture::install();
+
+    let failed = job.enqueue_initial(Timestamp::now()).await;
+
+    assert!(failed.is_err_and(|error| error.to_string() == "enqueue_failed"));
+    let lines = capture.log_lines();
+    let causes = lines
+        .iter()
+        .filter(|line| line.to_string().contains("closed pool"))
+        .count();
+    assert_eq!(causes, 1, "{lines:#?}");
     Ok(())
 }
 

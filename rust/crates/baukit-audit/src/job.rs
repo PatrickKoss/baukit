@@ -1,19 +1,37 @@
-use std::time::Duration;
+use std::{error::Error, time::Duration};
 
-use baukit_core::clock::{Clock, SystemClock};
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    error_text::error_without_values,
+};
 use baukit_jobs::{
     ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobHandler, JobStore,
     RecurringJob,
 };
+use baukit_telemetry::tracing;
 use jiff::Timestamp;
 
-use crate::{AuditLog, ChainVerification, RetentionPolicy, pass::Pass};
+use crate::{
+    AuditLog, ChainVerification, RetentionPolicy,
+    pass::{Pass, PassError},
+};
 
 /// The job type of the daily verify-then-retain pass.
 pub const MAINTENANCE_JOB_TYPE: &str = "audit.maintenance";
 
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_ATTEMPTS: u32 = 5;
+const CHAINS_UNAVAILABLE: &str = "audit_chains_unavailable";
+
+/// The retryable error with `code`, after a log line with the cause that the code leaves out.
+fn logged(cause: &(dyn Error + 'static), code: &'static str) -> JobError {
+    tracing::warn!(
+        message = "audit maintenance failed",
+        code,
+        error = error_without_values(cause)
+    );
+    JobError::retryable(code)
+}
 
 /// A recurring job that verifies every tenant chain, then applies retention.
 ///
@@ -73,7 +91,7 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> AuditMaintenanceJob<L, S, C> 
         self.recurring
             .enqueue_initial(&self.store, now)
             .await
-            .map_err(|_| JobError::retryable("enqueue_failed"))
+            .map_err(|error| logged(&error, "enqueue_failed"))
     }
 
     async fn verify_and_retain(&self, cancellation: &JobCancellation) -> Result<(), JobError> {
@@ -86,7 +104,10 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> AuditMaintenanceJob<L, S, C> 
             let step = pass
                 .step(&self.verification, &self.policy, now)
                 .await
-                .map_err(|_| JobError::retryable("audit_chains_unavailable"))?;
+                .map_err(|error| match error {
+                    PassError::Unread(_) => JobError::retryable(CHAINS_UNAVAILABLE),
+                    PassError::Store(error) => logged(&error, CHAINS_UNAVAILABLE),
+                })?;
             if !step.more {
                 return Ok(());
             }
@@ -115,7 +136,7 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> JobHandler for AuditMaintenan
         self.store
             .enqueue(next)
             .await
-            .map_err(|_| JobError::retryable("next_slot_not_enqueued"))?;
+            .map_err(|error| logged(&error, "next_slot_not_enqueued"))?;
         Ok(())
     }
 }
