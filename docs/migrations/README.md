@@ -524,7 +524,9 @@ crates and packages your product uses.
     - The first run builds the dependencies once more. Run `python3 scripts/mutants.py build` once on each host that
       runs the gate.
     - Run `baukit doctor`. It fails when `mutants_first` under `[quality]` names a path that is no file under
-      `backend/`.
+      `backend/`, when `[quality.mutants_budget_seconds]` has another key than `build`, `first_run` and `later` or a
+      value that is no integer above 0, and when an entry of `[quality.mutants_fixtures]` is no array of strings that
+      starts with a program. Write `["python3", "fixtures.py"]`, not `"python3 fixtures.py"`.
 63. Products with a `mutant` in `models/verify.toml`: `baukit models verify --mutants` first runs each paired test
     without a mutant, and only a rejected trace counts as a catch.
     - Run `sh scripts/quality-gate.sh --step model-mutants` once. It must end with `(rejected)` for every mutant.
