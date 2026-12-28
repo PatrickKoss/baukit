@@ -387,7 +387,8 @@ crates and packages your product uses.
     - Add `[localization]` with `locales` and `catalogs` to `baukit-check.toml`. The
       [check settings](../guide/check-settings.md#localization) have an example. Run `baukit check localization`.
       Each language needs the plural forms of its own. Spanish, French, Italian and Portuguese need `_many` beside
-      `_one` and `_other`, and Japanese has only `_other`.
+      `_one` and `_other`, and Japanese has only `_other`. A Russian `_one` without `{{count}}` is a finding, because
+      it also stands for 21.
     - Pass `localized: true` to `webApp`, `mobileApp` or `extension` in `eslint.config.js`, then run the lint. Put brand
       names into `allowedText`.
 46. Backend products: database errors no longer show values of a row in the log lines of `baukit-auth`,
@@ -496,6 +497,10 @@ crates and packages your product uses.
     - Log searches and alerts that match the message must match the SQLSTATE, for example `SQLSTATE 22P02`.
     - Code that compares the text of `StoreError::Database` matches its source instead.
     - If you have a rate-limit store of your own on PostgreSQL, turn on the feature `sqlx-postgres` of `baukit-core`.
+    - Platform backends without sign-in: add `baukit-core = { workspace = true, features = ["sqlx-postgres"] }` to
+      `crates/<app>-postgres/Cargo.toml`, and copy `storage` from `src/platform.rs` of that crate. Copy
+      `REJECT_REPORTS` and the test `a_failed_erasure_write_logs_its_cause_once_and_no_value_of_the_row` from
+      `platform_integration.rs`.
 61. Web and mobile web apps with sign-in: a tab deletes the data of an account that another tab erased, also when the
     news arrives after the next sign-in. A late sign-out from a tab with an older version no longer ends the new session.
     - Copy `web/src/sign-in/provider-client.ts`, or `mobile/src/sign-in/browser-client.ts` in a mobile web app.

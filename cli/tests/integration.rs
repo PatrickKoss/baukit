@@ -51,6 +51,7 @@ mod gate_step_handlers;
 mod generator;
 mod generator_hooks;
 #[cfg(unix)]
+mod local_packages;
 mod mobile_template;
 mod models_check;
 mod models_coverage;
