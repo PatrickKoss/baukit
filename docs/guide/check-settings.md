@@ -350,14 +350,18 @@ one more form.
   a finding there.
 - `_zero` for cardinal numbers is allowed in every language, because i18next reads it for a count of 0. When the
   reference has it, every locale needs it.
-- A form that the reference lacks compares its placeholders and its text with the `_other` form of the reference.
+- A form has the placeholders of the same form or of `_other` in the reference. With `One new file` and
+  `{{count}} new files`, a German `_one` may show the number or leave it out.
+- In a language whose `_one` also stands for a whole number above 1, such as 21 in Russian, `_one` has the
+  placeholders of `_other`. A `_one` without the number would show "one file" for 21 files.
+- A form that the reference lacks compares its text with the `_other` form of the reference.
 - A key such as `step_one` without `step_other` is a plain key.
 
 | Key | Default | What it does |
 | --- | --- | --- |
 | `localization.reference` | `"en"` | Reference locale whose keys and placeholders other locales must match. |
 | `localization.locales` | `[]` | Locales to validate, including the reference locale. |
-| `localization.catalogs` | `[]` | Repository-relative glob patterns containing `{locale}`. |
+| `localization.catalogs` | `[]` | Repository-relative glob patterns containing `{locale}`, also more than once. |
 | `localization.allowed-identical` | `[]` | Exact values or dotted keys allowed to remain identical to the reference locale. |
 
 ```toml

@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The form that every language has.
 pub(super) const OTHER: &str = "other";
 const ZERO: &str = "zero";
-const FORMS: [&str; 6] = [ZERO, "one", "two", "few", "many", OTHER];
+const ONE: &str = "one";
+const FORMS: [&str; 6] = [ZERO, ONE, "two", "few", "many", OTHER];
 const ORDINAL_MARK: &str = "_ordinal";
 
 /// Plural forms and the languages that have exactly these.
@@ -60,12 +61,19 @@ impl<'a> Group<'a> {
         form == ZERO && self.may_have_zero()
     }
 
+    /// Whether `form` of `locale` stands for several numbers, so that its text has to show the number.
+    pub(super) fn needs_number(self, locale: &str, form: &str) -> bool {
+        self.kind == Kind::Cardinal
+            && form == ONE
+            && language(locale).is_some_and(|code| ONE_ABOVE_ONE.contains(&code.as_str()))
+    }
+
     fn may_have_zero(self) -> bool {
         self.kind == Kind::Cardinal
     }
 
     fn language_forms(self, locale: &str) -> Option<&'static [&'static str]> {
-        let language = locale.split(['-', '_']).next()?.to_ascii_lowercase();
+        let language = language(locale)?;
         let table = match self.kind {
             Kind::Cardinal => CARDINAL,
             Kind::Ordinal => ORDINAL,
@@ -75,6 +83,10 @@ impl<'a> Group<'a> {
             .find(|(_, languages)| languages.contains(&language.as_str()))
             .map(|(forms, _)| *forms)
     }
+}
+
+fn language(locale: &str) -> Option<String> {
+    Some(locale.split(['-', '_']).next()?.to_ascii_lowercase())
 }
 
 /// The group and the form that the suffix of `key` names.
@@ -191,6 +203,14 @@ const CARDINAL: &[LanguageForms] = &[
         &["zero", "one", "two", "few", "many", "other"],
         &["ar", "ara", "arb", "ars", "cor", "cy", "cym", "kw", "wel"],
     ),
+];
+
+/// The languages whose cardinal `one` also stands for a whole number above 1, such as 21 in Russian.
+const ONE_ABOVE_ONE: &[&str] = &[
+    "be", "bel", "bos", "br", "bre", "bs", "ceb", "cnr", "dsb", "fil", "gd", "gla", "glv", "gv",
+    "hbs", "hr", "hrv", "hsb", "ice", "is", "isl", "lav", "lit", "lt", "lv", "lvs", "mac", "mk",
+    "mkd", "prg", "ru", "rus", "scc", "scr", "sgs", "sh", "sl", "slv", "sr", "srp", "tgl", "tl",
+    "tzm", "uk", "ukr",
 ];
 
 const ORDINAL: &[LanguageForms] = &[
