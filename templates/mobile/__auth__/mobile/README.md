@@ -69,6 +69,8 @@ The generated `.maestro/smoke.yaml` signs in with the local test account{% if no
 qa_maestro_left_out=(.maestro/navigation-back.yaml)
 ```
 
+`run-maestro.sh` gets one session token when it starts a flow file, and the realm gives that token 300 seconds. The app cannot renew it. Flows that this file opens with `runFlow` share the token, so a wrapper flow that opens long flows first, or that runs longer than 300 seconds in all, ends on the sign-in screen with the message that the session expired. Let `run-maestro.sh` start each long flow as a file of its own instead of nesting it. Generated flows such as `screens.yaml` and `navigation-back.yaml` already sign in at their start. When one long flow is needed, set `BAUKIT_QA_SESSION_BOOTSTRAP=0`. The flows then sign in through the login page, and the app renews its session.
+
 To run one flow by hand, let `qa_maestro_flows` in `local.sh` print only that flow and set `BAUKIT_QA_MAESTRO_PARTIAL=1` for `make e2e-android-live`. Gate steps ignore the variable.
 
 The Baukit packages come from {{ context.baukit_typescript_dependency_description }} and the generated lockfile makes the first install reproducible. Native compilation is outside the portable CI gates; run `corepack pnpm typecheck`, `corepack pnpm lint`, and `corepack pnpm test`.

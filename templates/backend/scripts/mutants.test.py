@@ -603,7 +603,10 @@ for entry in plan["mutants"]:
     (output / log).write_text(
         entry.get("build_log", "")
         + "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in shown)
+        + "  Cancelling due to test failure: immediately terminating 3 tests still running\\n"
         + "     SIGTERM [   0.010s] (2/9) app cut_short\\n"
+        + "     SIGKILL [   0.010s] (3/9) app cut_short_in_its_signal_handler\\n"
+        + "        FAIL [   0.010s] (4/9) app cut_short_without_its_container\\n"
     )
     builds = entry["summary"] != "Unviable"
     ended = entry.get("ended", {"Failure": 100 if failed and builds else 101})

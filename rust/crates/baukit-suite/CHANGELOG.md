@@ -17,6 +17,7 @@
 - The log line `Suite job service failed` names the cause in `error`, without stored data. A job payload that does not parse logs the kind of the error.
 - The log lines "Suite request failed", "Suite cleanup failed" and "Skipping corrupt suite erasure revoke" no longer contain the text of unreadable stored data. The last one names the link.
 - The log lines "Suite erasure revoke failed", "Suite erasure link lookup failed" and "Skipping suite emission" name the cause, without values of a row.
+- Routes that need a signed-in person send `WWW-Authenticate: Bearer` when nobody is signed in.
 
 ## [0.52.0] - 2026-12-25
 

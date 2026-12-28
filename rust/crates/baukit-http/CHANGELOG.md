@@ -14,6 +14,10 @@ All notable changes to `baukit-http` are documented here.
 - `ApiError::new` with the status 503 writes the log line `request answered as unavailable`, like `ApiError::unavailable`. The line has the field `code`.
 - The log line of `ApiError::internal` has the field `code` and shows the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
 
+### Fixed
+
+- `ApiError::unauthenticated()` and `ApiError::unauthorized()` send `WWW-Authenticate: Bearer`, as HTTP requires for a 401 and the OpenAPI document promises. `with_header` replaces the challenge.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking

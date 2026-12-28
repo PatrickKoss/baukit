@@ -306,6 +306,36 @@ class NextestLogTest(unittest.TestCase):
             },
         )
 
+    def test_a_test_that_the_first_failure_stopped_did_not_fail(self) -> None:
+        log = (
+            "     SIGKILL [   0.310s] (1/6) store out_of_memory\n"
+            "        FAIL [   1.003s] (2/6) store fails\n"
+            "  Cancelling due to test failure: immediately terminating 4 tests still running\n"
+            "        PASS [   1.004s] (3/6) store ends_in_time\n"
+            "     SIGTERM [   1.004s] (4/6) store stopped\n"
+            "     SIGKILL [   1.004s] (5/6) store stopped_in_its_signal_handler\n"
+            "        FAIL [   1.004s] (6/6) store stopped_without_its_container\n"
+            "------------\n"
+            "     Summary [   1.005s] 6 tests run: 1 passed, 5 failed, 0 skipped\n"
+            "     SIGKILL [   0.310s] (1/6) store out_of_memory\n"
+            "        FAIL [   1.003s] (2/6) store fails\n"
+            "     SIGKILL [   1.004s] (5/6) store stopped_in_its_signal_handler\n"
+        )
+        self.assertEqual(
+            caught_mutants.test_results(log),
+            ({("store", "ends_in_time")}, {("store", "out_of_memory"), ("store", "fails")}),
+        )
+
+    def test_a_test_that_ended_by_itself_after_the_first_failure_failed(self) -> None:
+        log = (
+            f"{FAILS} store first\n"
+            "  Cancelling due to test failure: 1 test still running\n"
+            f"{FAILS} store second\n"
+        )
+        self.assertEqual(
+            caught_mutants.test_results(log), (set(), {("store", "first"), ("store", "second")})
+        )
+
     def test_reads_a_colored_line_of_a_repeated_run(self) -> None:
         line = (
             "\x1b[31;1m        FAIL\x1b[0m [   0.004s] [\x1b[1m2\x1b[0m/\x1b[1m2\x1b[0m] (1/1) "

@@ -76,8 +76,11 @@ SUMMARY = re.compile(
 )
 # nextest says so before it passes the signal on to the tests that still run.
 STOPPED_BY_A_SIGNAL = re.compile(r"^ {2}Cancelling due to (?:signal|interrupt)\b", re.MULTILINE)
+# `--max-fail=1:immediate` ends the tests that still run. The mutant did not fail them.
+STOPPED_BY_A_FAILURE = re.compile(
+    r"^ {2}Cancelling due to test failure: immediately terminating\b", re.MULTILINE
+)
 TEST_PASSED = {"PASS", "LEAK"}
-# `--max-fail=1:immediate` ends the tests that still run with SIGTERM. The mutant did not fail them.
 TEST_FAILED = re.compile(r"FAIL|FAIL \+ LEAK|XFAIL|LEAK-FAIL|TIMEOUT|ABORT.*|SIG(?!TERM$)[A-Z0-9]+")
 # nextest's binary id and the name of the test in it.
 Test = tuple[str, str]
@@ -103,19 +106,20 @@ class Caught:
 def test_results(log: str, *, cut_short: bool = False) -> tuple[set[Test], set[Test]]:
     """The tests that passed and those that failed in nextest's output, by binary id and name.
 
-    A run that was `cut_short` stops the tests that still run, which is no failure of theirs. Some
-    are killed. Others fail because their container goes first.
+    A run that was `cut_short`, or ended by its first failure, stops the tests that still run. That
+    is no failure of theirs. Some are killed. Others fail because their container goes first.
     """
     passed, failed = set(), set()
     log = ANSI_STYLE.sub("", log)
-    stop = STOPPED_BY_A_SIGNAL.search(log) if cut_short else None
-    stopped = stop.start() if stop else len(log)
+    by_signal = STOPPED_BY_A_SIGNAL.search(log) if cut_short else None
+    stops = (STOPPED_BY_A_FAILURE.search(log), by_signal)
+    stopped = min((stop.start() for stop in stops if stop), default=len(log))
     for line in TEST_STATUS.finditer(log):
         test = (line["binary"], line["test"])
         status = ATTEMPT.sub("", line["status"])
         if status in TEST_PASSED:
             passed.add(test)
-        elif cut_short and (line.start() > stopped or status.startswith("SIG")):
+        elif line.start() > stopped or cut_short and status.startswith("SIG"):
             continue
         elif TEST_FAILED.fullmatch(status):
             failed.add(test)

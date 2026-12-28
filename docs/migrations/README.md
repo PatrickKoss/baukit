@@ -348,9 +348,9 @@ crates and packages your product uses.
       `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
 40. Web apps with a backend and sign-in: add the page for connected assistants and API tokens at
     `/settings/permissions`.
-    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts` and
-      `web/e2e/tests/permissions.spec.ts`. If you still have the dialog example, its `ValidatedField` in
-      `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
+    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts`,
+      `web/e2e/explore/permission-stubs.test.ts` and `web/e2e/tests/permissions.spec.ts`. If you still have the dialog
+      example, its `ValidatedField` in `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
     - Merge the changes in `web/src/App.tsx`, `web/src/app-hooks.ts` (`useLocationSearch` also returns the path),
       `web/src/routes.ts` and its test, `web/src/settings/settings-page.tsx` and its test, `web/e2e/qa.config.ts`,
       `web/e2e/navigation-back.json`, and the specs `qa-api-failure`, `qa-keyboard` and `qa-back`.
@@ -536,6 +536,8 @@ crates and packages your product uses.
     - A catch whose check ran out of time is no longer confirmed by the next run, which has fresh servers. The mutant is
       tested again. If a run with 0.52.0 printed "first confirming what an earlier run caught", its verdicts can hold a
       false catch. You need not delete them: every changed file makes all mutants due again, and so does this upgrade.
+    - Copy `caught_mutants.py` and `mutants.test.py` together. Tests that nextest stopped after the first failure no longer
+      confirm a catch. Expect survivors where an old verdict said caught.
     - `cap_lints = true` turns denied warnings into plain ones, only in the builds of mutants. With `warnings = "deny"`
       in the workspace such a mutant did not build before and got no test. The lint steps still fail on every warning.
       The next runs can report survivors that no run named before. Write a test for each.
@@ -664,6 +666,28 @@ crates and packages your product uses.
     - Remove your own workaround for this, if you have one.
     - The app root has to grow with its content. With a fixed `height: 100%` on `html`, `body` and the app root, a short
       screen of a single frame can still lose the position. Use `min-height` there.
+76. Backends: `ApiError::unauthenticated()` and `ApiError::unauthorized()` send `WWW-Authenticate: Bearer`.
+    - Remove code that adds this header to them with `append`, because the answer would have two values. `insert` and
+      `with_header` replace the value and can stay.
+    - Where a route takes other credentials than a Bearer token, set its own challenge with
+      `.with_header(WWW_AUTHENTICATE, ...)`.
+    - Update tests that expect a 401 of these constructors without the header.
+77. Web and mobile apps: tests that open a server of their own on a random port.
+    - Copy `web/scripts/ui-explore.mjs` and `web/scripts/ui-explore.test.mjs`.
+    - Search your tests for `listen(0`. A server that listens on `127.0.0.1` needs `http://127.0.0.1:PORT` as its URL. With
+      `localhost` the browser asks `::1` first, where another program can hold the same port. `listen(0, 'localhost')` has
+      the same fault. Service workers also run on `http://127.0.0.1`.
+    - Mobile apps with sign-in: don't open a Maestro flow that signs in with `runFlow` behind long flows. All flows of one
+      file share a session token that lasts 300 seconds. Let `run-maestro.sh` start it as a file of its own.
+78. Mobile apps: copy `mobile/.maestro/shared/open-screen.yaml` and keep the app scheme in `openLink`.
+    - Search your own flows for `assertNotVisible` and `notVisible` with a text. Maestro compares the pattern with the whole
+      text of an element, so `assertNotVisible: Something went wrong` passes while the screen shows "Something went wrong.
+      Try again.". Write `.*Something went wrong.*`. The dot also matches a line break.
+    - A flow that fails after this change has found an error text that the old check missed.
+79. Web and mobile apps: set `node-forge@1: 1.5.0` under `overrides` in `web/pnpm-workspace.yaml` and
+    `mobile/pnpm-workspace.yaml`, then run `corepack pnpm install` in both folders. `osv` reports GHSA-4f24-j528-49r3 for
+    every older version. If your own code calls node-forge, read its changelog first: 1.5.0 rejects malformed PEM text that
+    1.4.4 skipped.
 
 ## Upgrading 0.51.4 to 0.52.0
 

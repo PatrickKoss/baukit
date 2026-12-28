@@ -3,7 +3,10 @@ use std::{collections::BTreeMap, error::Error as StdError, fmt, panic::Location,
 use axum::{
     Json,
     extract::rejection::{JsonRejection, PathRejection, QueryRejection},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header::RETRY_AFTER},
+    http::{
+        HeaderMap, HeaderName, HeaderValue, StatusCode,
+        header::{RETRY_AFTER, WWW_AUTHENTICATE},
+    },
     response::{IntoResponse, Response},
 };
 use baukit_core::{error_text::error_without_values, pagination::PaginationError};
@@ -15,6 +18,7 @@ use crate::{
 };
 
 const SERVICE_SCOPE: &str = "service";
+const BEARER_CHALLENGE: HeaderValue = HeaderValue::from_static("Bearer");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum JsonRejectionClass {
@@ -160,18 +164,26 @@ impl ApiError {
         )
     }
 
-    /// Returns a `401 unauthorized` error with a safe message.
+    /// Returns a `401 unauthorized` error with a safe message and `WWW-Authenticate: Bearer`.
+    ///
+    /// Replace the challenge with [`Self::with_header`] if the route takes other credentials.
     pub fn unauthorized(message: impl Into<String>) -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
+            .with_header(WWW_AUTHENTICATE, BEARER_CHALLENGE)
     }
 
-    /// Returns the standard `401 unauthenticated` authentication error.
+    /// Returns the standard `401 unauthenticated` authentication error with
+    /// `WWW-Authenticate: Bearer`.
+    ///
+    /// Replace the challenge with [`Self::with_header`] if you can say more about the credential or
+    /// the route takes other credentials.
     pub fn unauthenticated() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,
             "unauthenticated",
             "Authentication is required",
         )
+        .with_header(WWW_AUTHENTICATE, BEARER_CHALLENGE)
     }
 
     /// Returns a `403 forbidden` error with a safe message.
