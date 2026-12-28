@@ -4,6 +4,7 @@ use crate::{
     ports::*,
     services::{SuiteDeliveryRunner, SuiteServiceError},
 };
+use baukit_core::error_text::error_without_values;
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 use baukit_runtime::{Panicked, catch_panic};
 use jiff::Timestamp;
@@ -37,9 +38,8 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                 SUITE_EVENTS_DELIVER_JOB_TYPE => {
                     self.service
                         .deliver(
-                            serde_json::from_value(job.payload.clone()).map_err(|_| {
-                                JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str())
-                            })?,
+                            serde_json::from_value(job.payload.clone())
+                                .map_err(|error| payload_invalid(&error))?,
                             Timestamp::now(),
                             &lease,
                         )
@@ -48,9 +48,8 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                 SUITE_LINKS_REVOKE_JOB_TYPE => {
                     self.service
                         .revoke(
-                            serde_json::from_value(job.payload.clone()).map_err(|_| {
-                                JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str())
-                            })?,
+                            serde_json::from_value(job.payload.clone())
+                                .map_err(|error| payload_invalid(&error))?,
                             Timestamp::now(),
                         )
                         .await
@@ -96,8 +95,29 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
     }
 }
 
+fn payload_invalid(error: &serde_json::Error) -> JobError {
+    JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str()).log_cause(error)
+}
+
+fn cause_without_values(error: &SuiteServiceError) -> String {
+    match error {
+        SuiteServiceError::Store(SuiteStoreError::InvalidData(_)) => {
+            "invalid suite persistence data".to_owned()
+        }
+        SuiteServiceError::Store(SuiteStoreError::PayloadInvalid(error))
+        | SuiteServiceError::Inbound(InboundValidationError::Payload(error)) => {
+            format!("suite payload is invalid: {}", error.kind())
+        }
+        error => error_without_values(error),
+    }
+}
+
 fn service_job_error(error: &SuiteServiceError) -> JobError {
-    tracing::warn!(code = error.code(), "Suite job service failed");
+    tracing::warn!(
+        code = error.code(),
+        error = cause_without_values(error),
+        "Suite job service failed"
+    );
     match error {
         SuiteServiceError::Protocol(
             LinkProtocolError::Disabled | LinkProtocolError::PeerUnknown,
@@ -336,5 +356,40 @@ mod tests {
         let disabled = service_job_error(&LinkProtocolError::Disabled.into());
         assert!(!disabled.is_retryable());
         assert_eq!(disabled.to_string(), "suite_link_disabled");
+    }
+
+    const VALUE: &str = "a private note";
+
+    #[test]
+    fn a_failed_store_call_logs_its_cause_once_and_no_value_of_a_row() {
+        let rejected = SuiteStoreError::from(baukit_test::rejected_value_error(VALUE));
+        let capture = baukit_test::TraceCapture::install();
+        assert!(service_job_error(&rejected.into()).is_retryable());
+        baukit_test::assert_failure_logged_once(&capture, VALUE);
+    }
+
+    #[test]
+    fn stored_data_and_payloads_are_logged_without_their_text() {
+        let unreadable = serde_json::from_value::<SuiteDeliverJobV1>(VALUE.into())
+            .expect_err("a string is no delivery");
+        assert!(unreadable.to_string().contains(VALUE));
+        let capture = baukit_test::TraceCapture::install();
+        for error in [
+            SuiteStoreError::InvalidData(VALUE.into()),
+            SuiteStoreError::PayloadInvalid(PayloadError::InvalidPayload(VALUE.into())),
+        ] {
+            assert!(!service_job_error(&error.into()).is_retryable());
+        }
+        assert!(!payload_invalid(&unreadable).is_retryable());
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 3, "{lines:#?}");
+        for (line, cause) in lines.iter().map(ToString::to_string).zip([
+            "invalid suite persistence data",
+            "invalid_payload",
+            "does not match the expected type",
+        ]) {
+            assert!(line.contains(cause), "{line}");
+            assert!(!line.contains(VALUE), "{line}");
+        }
     }
 }

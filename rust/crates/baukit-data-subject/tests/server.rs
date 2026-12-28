@@ -11,6 +11,7 @@ mod exports;
 mod identity;
 mod lent_transaction;
 mod long_operations;
+mod worker_log;
 
 use jiff::Timestamp;
 use std::{
