@@ -1989,7 +1989,7 @@ Work through the parts in order. The numbers run through all of them.
 18. Backends with sign-in: copy `backend/migrations/0027_identity_erasure_cancelled_job.sql` under your next free
     number. sqlx refuses two migrations with one version, and a platform product can already have a
     `0027_platform.sql`. The fresh render of 0.51.4 calls that one `0028_platform.sql`, the one of 0.52.0
-    calls it `0032_platform.sql`, and the one of 0.53.0 calls it `0035_platform.sql`. Keep your file and its path in
+    calls it `0032_platform.sql`, and the one of 0.53.0 calls it `0036_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
     are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for

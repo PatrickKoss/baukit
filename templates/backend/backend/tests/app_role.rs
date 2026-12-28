@@ -20,6 +20,8 @@ const REFUSED: &[&str] = &[
 {% if context.auth_enabled %}    "UPDATE baukit_audit_entries SET event_type = 'login'",
     "DELETE FROM baukit_audit_heads",
     "UPDATE consent_records SET decision = 'granted'",
+    "UPDATE baukit_activity_entries SET action = 'account.login'",
+    "UPDATE baukit_activity_feeds SET owner_id = feed",
 {% endif %}];
 
 async fn refusal(pool: &PgPool, statement: &'static str) -> Result<Option<String>, sqlx::Error> {
