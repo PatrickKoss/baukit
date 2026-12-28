@@ -542,13 +542,13 @@ class SharedServerTest(MutationRun):
         self.environment["BAUKIT_GATE_WORKERS"] = "3"
         status, output = self.step()
         self.assertEqual(status, 0, output)
-        self.assertEqual((self.state / "jobserver-tasks").read_text(), "3")
+        self.assertEqual((self.state / "jobserver-tasks").read_text(), "2")
 
     def test_the_job_limit_of_cargo_wins_over_the_gate_workers_grant(self) -> None:
         self.environment |= {"BAUKIT_GATE_WORKERS": "12", "CARGO_BUILD_JOBS": "4"}
         status, output = self.step()
         self.assertEqual(status, 0, output)
-        self.assertEqual((self.state / "jobserver-tasks").read_text(), "4")
+        self.assertEqual((self.state / "jobserver-tasks").read_text(), "3")
 
     def test_the_timing_of_one_package_does_not_count_as_a_full_run(self) -> None:
         estimated = "no timing from a full run yet"

@@ -1703,7 +1703,7 @@ class DiffStepTest(unittest.TestCase):
 
     def test_the_builds_of_mutants_start_no_more_jobs_than_cargo_may(self) -> None:
         self.plan(planned("a", changed=True))
-        for given, expected in (({}, None), ({"CARGO_BUILD_JOBS": "3"}, "3")):
+        for given, expected in (({}, None), ({"CARGO_BUILD_JOBS": "3"}, "2")):
             with self.subTest(given=given):
                 self.environment.pop("CARGO_BUILD_JOBS", None)
                 self.environment |= given

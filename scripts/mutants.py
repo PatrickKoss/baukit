@@ -782,7 +782,7 @@ def build_tests(
     log = ROOT / STATE / BUILD_LOG
     log.parent.mkdir(parents=True, exist_ok=True)
     run = CargoRun(workspace, package, "diff", log.parent, [], shared=shared)
-    environment = {"CARGO_BUILD_JOBS": jobserver_tasks(), **cargo_environment(run)}
+    environment = {"CARGO_BUILD_JOBS": str(build_jobs()), **cargo_environment(run)}
     command = ["cargo", "nextest", "run", "--no-run", *selection]
     since = time.time()
     status, output = RunsWithoutMutant(run, environment, log, ends).run(command)
@@ -817,7 +817,7 @@ def run_cargo_mutants(
     else:
         features = test_features(workspace, run.package, run.left_out)
         selection = ["--package", run.package, *features, *run.filters]
-    tasks = ["--jobserver-tasks", jobserver_tasks()]
+    tasks = ["--jobserver-tasks", str(jobserver_tasks())]
     command = [
         "cargo",
         "mutants",
@@ -886,14 +886,19 @@ class RunsWithoutMutant:
         return status, self.log.read_text(errors="replace")
 
 
-def jobserver_tasks() -> str:
+def jobserver_tasks() -> int:
+    """Under a jobserver Cargo ignores its own limit and runs one job more than the jobserver has, see
+    https://github.com/rust-lang/cargo/blob/0.101.0/src/compiler/build_runner/mod.rs#L101-L117"""
+    return build_jobs() - 1
+
+
+def build_jobs() -> int:
     """Cargo's job limit, which follows the memory of a remote step, or the step's grant of the
     gate's workers, or every online core outside the gate."""
-    return (
-        os.environ.get("CARGO_BUILD_JOBS")
-        or os.environ.get("BAUKIT_GATE_WORKERS")
-        or str(os.cpu_count() or 1)
-    )
+    limit = os.environ.get("CARGO_BUILD_JOBS", "")
+    if limit.isdecimal() and int(limit):
+        return int(limit)
+    return int(os.environ.get("BAUKIT_GATE_WORKERS") or os.cpu_count() or 1)
 
 
 def cargo_outcomes(output: Path) -> Path:
