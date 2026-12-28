@@ -8,6 +8,7 @@ use redis::aio::MultiplexedConnection;
 
 use crate::{
     AmountBudgetStore as _, Quota, RateLimitStore as _, RateLimitStoreError, RedisRateLimitStore,
+    redis_scripts::{AMOUNT_BUDGET_SCRIPT, RELEASE_AMOUNT_SCRIPT, TOKEN_BUCKET_SCRIPT},
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -61,7 +62,6 @@ fn assert_names_nobody<T: Debug>(result: Result<T, RateLimitStoreError>, cause: 
     }
 }
 
-/// Redis quotes the start of an unknown command's arguments. The script comes before the key there.
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn no_redis_error_repeats_the_subject_of_a_key() -> TestResult {
@@ -98,6 +98,17 @@ async fn no_redis_error_repeats_the_subject_of_a_key() -> TestResult {
         let limited = RedisRateLimitStore::connect(limited_url.as_str()).await?;
         assert_names_nobody(consume(&limited).await, cause);
         assert_names_nobody(consume_amount(&limited).await, cause);
+    }
+
+    for script in [
+        TOKEN_BUCKET_SCRIPT,
+        AMOUNT_BUDGET_SCRIPT,
+        RELEASE_AMOUNT_SCRIPT,
+    ] {
+        let mut without_eval = redis::cmd("NO_EVAL");
+        without_eval.arg(script).arg(1).arg(BUCKET);
+        let unknown = without_eval.query_async::<redis::Value>(&mut admin).await;
+        assert_names_nobody(unknown.map_err(RateLimitStoreError::new), "unknown command");
     }
 
     run(&mut admin, "CONFIG SET maxmemory 1").await?;
