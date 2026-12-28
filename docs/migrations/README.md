@@ -959,6 +959,20 @@ After the bump, run the steps that release branches often miss before you start 
     queries that read a whole page path. The error log has only `emerg` lines, so look for a failed request by its
     status in the access log. A location in `product.d` can set its own `error_log`, but its lines hold whole
     addresses. Old log lines keep their codes until your log retention removes them.
+    - The map `$baukit_request_path` expects the page at `/tmp/baukit-web/index.html`, as in the template. If your
+      image serves the page from `/usr/share/nginx/html/index.html`, the log would show `/index.html` for every page.
+      Put a line for the page before the line with `$sent_file`, because nginx takes the first expression that
+      matches:
+
+      ```nginx
+      map "$upstream_status:$sent_http_etag:$request_filename" $baukit_request_path {
+          default $baukit_requested_part;
+          '~^:[^:]+:/usr/share/nginx/html/index\.html$' $baukit_requested_part;
+          '~^:[^:]+:/usr/share/nginx/html(?<sent_file>/.+)$' $sent_file;
+      }
+      ```
+
+      Then `/invite/CODE` is `/invite/*` in the log, `/settings` stays `/settings`, and a file keeps its full path.
 49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
     web image logs the first path segment, and the API logs the route pattern in `request completed`.
 50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,
