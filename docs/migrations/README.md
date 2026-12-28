@@ -480,6 +480,14 @@ crates and packages your product uses.
       is lost.
     - If your data inventory has a personal column named `state`, copy `mobile/src/local-data-failure.ts` and
       `mobile/src/failure-report.ts`. The lint rule for personal data reports the old files.
+59. Test fixtures with other Node versions, and traced tests with an app role:
+    - Copy `scripts/rust-toolchain-pin.test.py`. If test fixtures of your app pin other Node or corepack versions, name
+      their folders under `[quality]` in `baukit.toml`, for example
+      `pin_fixtures = ["backend/tests/fixtures/old-app"]`. The check fails for a folder that does not exist or names no
+      version.
+    - In the `Cargo.toml` of the bin crate, add `"baukit-test/trace-validation"` to the feature `trace-validation`. A
+      traced test with an app role then finds the table `baukit_trace_events`. Remove code in your tests that creates
+      the table or grants `CREATE` for it.
 
 ## Upgrading 0.51.4 to 0.52.0
 
