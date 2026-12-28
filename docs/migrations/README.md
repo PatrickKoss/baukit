@@ -459,6 +459,8 @@ crates and packages your product uses.
     - `/me/export` has the categories `api_tokens` and `agent_grants`. Merge `data-inventory.toml` and the rows A-15 to
       A-20 of `docs/threat-model.md`, and copy `tests/credentials.rs`.
     - Regenerate `openapi.json` and `openapi.d.ts`.
+    - Run `baukit compliance render` again. In Google Play's data safety form, "Other user-generated content" gets the
+      purpose "Account management", because a person names a token or a connected client.
 57. Code that uses `baukit-auth` or `baukit-test` directly:
     - `list_for_owner` of an API token store takes the time as second argument and returns at most 200 tokens, active
       ones first. `ApiTokenVerifier` has a type parameter for the resolver of the subject.
