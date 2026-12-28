@@ -22,7 +22,7 @@ for dir in "$@"; do
     for file in "$dir"/*.ndjson; do
         line=$(awk '/"event":"Grab"/ { if (held) { print NR; exit } held = 1 } /"event":"Drop"/ { held = 0 }' "$file")
         got="${line:+rejected at line $line}"
-        damaged=$(awk '/"state":{}/ { print NR; exit }' "$file")
+        damaged=$(awk '/"state":[{][}]/ { print NR; exit }' "$file")
         [ -z "$damaged" ] || { line=$damaged; got="invalid at line $line: missing state keys"; }
         got=${got:-accepted}
         want=accepted
