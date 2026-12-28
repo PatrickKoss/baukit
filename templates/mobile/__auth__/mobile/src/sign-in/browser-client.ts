@@ -4,7 +4,7 @@
   SessionExpiredEvent,
   SignInOptions,
 } from '@baukit/auth-native';
-import { tokenTiming } from '@baukit/auth-native/workos';
+import { localTokenExpiry, tokenTiming } from '@baukit/auth-native/workos';
 import { OidcError } from '@baukit/auth-web';
 
 import { SessionUnconfirmedError, SignInStoppedError, type SignInClient } from './port';
@@ -69,7 +69,6 @@ function publishedSession(provider: () => BrowserProviderClient) {
   };
 
   const accessToken = async (options: { readonly forceRefresh?: boolean } = {}) => {
-    const issuedAt = Date.now();
     const startedAt = accountChanges;
     const token = await provider().accessToken(options);
     if (startedAt !== accountChanges) return undefined;
@@ -77,13 +76,15 @@ function publishedSession(provider: () => BrowserProviderClient) {
       if (current !== undefined) publish(undefined);
       return undefined;
     }
-    const timing = tokenTiming(token);
     if (current?.accessToken !== token) {
+      const timing = tokenTiming(token);
+      const issuedAt = Date.now();
+      const justIssued = options.forceRefresh ?? false;
       publish({
         subject: timing.subject,
         accessToken: token,
         issuedAt,
-        expiresAt: timing.expiresAt,
+        expiresAt: localTokenExpiry(timing, issuedAt, { justIssued }),
       });
     }
     return token;

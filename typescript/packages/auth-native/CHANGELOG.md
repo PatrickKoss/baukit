@@ -7,8 +7,16 @@
 - `read` of `ServerProfileSession` gets the options for the request as its argument. Hand them to `fetch`. A function with another first parameter no longer compiles.
 - `@baukit/auth-native/expo` needs the peer dependencies `expo-linking` and `react-native`.
 
+### Fixed
+
+- A wrong device clock no longer makes the app renew its token in a loop. With Clerk and WorkOS, a session now ends one token lifetime after the device received the token. Before, `expiresAt` was the time of the server, so a clock that was more than 270 seconds ahead renewed a five-minute token without a pause, and so did a clock that was more than 24.8 days behind.
+- WorkOS: a sign-in works when the device clock is ahead by more than the lifetime of the token. Before, the client refused the token. This needs the claim `iat`.
+- `scheduleTokenRenewal` makes its first attempt at the earliest 10 seconds after the receipt of the token, and halfway through the lifetime of a token that lives less than a minute. It waits out a delay of more than 24.8 days, and a clock that changes in the meantime does not move the attempt. Pass the new option `issuedAt` from the session. Without it, the 10 seconds count from the call.
+- Clerk: a session that was restored without network counts as expired whatever the device clock says, so the app asks Clerk again soon.
+
 ### Added
 
+- `tokenTiming` also returns `lifetimeMs`, the time from `iat` to `exp`, and `localTokenExpiry` gives the end of a token by the device clock. Both are in `@baukit/auth-native/workos`.
 - On Android, `initialize()` finishes a sign-in when the system ended the app while the sign-in page was open. Before, the answer reached a process without the PKCE verifier, and the person had to sign in again. The state and the verifier wait in the secure store for at most ten minutes and work once. `initialize()` can now reject with the error of that sign-in, and a start can wait for the provider.
 - `NativeOidcEnvironment.startLink`, `AuthorizationRequest.beforeOpen` and the type `StartedAuthorization`, for a `BrowserFlowPort` of your own. Without `startLink` the client stores nothing.
 - `ask(onConfirmed, { passNetworkHold: true })` of `ServerProfileSession` for a press on "Try again". Its first read goes out while network failures hold the API.

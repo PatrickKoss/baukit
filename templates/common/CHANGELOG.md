@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-{% if context.quality_strict %}- The gate step `model-traces` also checks a product that has only golden traces in `models/<Name>/traces`. Before, it said that no model has a trace spec and passed. Copy `scripts/quality-gate.sh`.
+{% if context.mobile and context.auth_enabled %}- A wrong clock on the device no longer makes the app renew its token in a loop. Pass `issuedAt` of the session to `scheduleTokenRenewal` in `mobile/src/auth.ts`{% if context.pwa %}, and copy `mobile/src/sign-in/browser-client.ts`{% endif %}.
+{% endif %}{% if context.quality_strict %}- The gate step `model-traces` also checks a product that has only golden traces in `models/<Name>/traces`. Before, it said that no model has a trace spec and passed. Copy `scripts/quality-gate.sh`.
 {% endif %}{% if context.backend and context.auth_enabled %}- Every route of the API needs a rule in `backend/crates/<app>-api/src/access.rs`: open to all, only for the signed-in user in one of your own apps, or with a permission that an API token or another OAuth client can have. A route without a rule answers 403 to everyone, and a documented one stops the start. Before, each handler decided on its own, and a token of any client that passed the sign-in check had all rights of the user. Copy `access.rs`, `permissions.rs`, `rate_limits.rs` and `backend/tests/composed/access.rs`, merge `compose.rs`, and follow step 23 of the upgrade guide.
 {% if context.auth_oidc %}- `auth.first_party_clients` lists the OAuth clients of your own apps. A token of any other client is no session of the user and gets 403 on `/me`. Set it in every environment whose client IDs differ from the generated ones.
 {% endif %}- `backend/permissions.json` lists the permissions, and `backend/openapi.json` names the rule of each operation in `x-access`. `make openapi` writes both, and a test fails when one is out of date.

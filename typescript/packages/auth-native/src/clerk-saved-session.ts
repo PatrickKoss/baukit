@@ -29,6 +29,10 @@ export class ClerkSavedSession {
     this.key = storageKey;
   }
 
+  /**
+   * The session holds no usable token, so it counts as expired by the clock of the device, whatever
+   * that clock says.
+   */
   public async read(): Promise<OidcSession | undefined> {
     const stored = await ignoreFailure(
       this.storage.get(this.key),
@@ -36,11 +40,12 @@ export class ClerkSavedSession {
     );
     const account = stored == null ? undefined : unverifiedTokenAccount(stored);
     if (stored == null || account === undefined) return undefined;
+    const now = Date.now();
     return {
       subject: account.subject,
       accessToken: stored,
-      issuedAt: account.tokenIssuedAt * MILLISECONDS,
-      expiresAt: tokenTiming(stored).expiresAt,
+      issuedAt: Math.min(account.tokenIssuedAt * MILLISECONDS, now),
+      expiresAt: Math.min(tokenTiming(stored).expiresAt, now),
     };
   }
 
