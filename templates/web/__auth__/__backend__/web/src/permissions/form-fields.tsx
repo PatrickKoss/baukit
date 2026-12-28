@@ -12,48 +12,6 @@ import { ValidationError } from '../validation-error';
 import { permissionLabel } from './permission-labels';
 import { permissionList, useTexts } from './texts';
 
-export function TextField({
-  label,
-  help,
-  value,
-  onChange,
-  error,
-  inputRef,
-}: {
-  readonly label: string;
-  readonly help: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly error: string | undefined;
-  readonly inputRef: RefObject<HTMLInputElement | null>;
-}): ReactElement {
-  const id = useId();
-  return (
-    <>
-      <label htmlFor={id}>{label}</label>
-      <input
-        autoComplete="off"
-        id={id}
-        onChange={(event) => {
-          onChange(event.currentTarget.value);
-        }}
-        ref={inputRef}
-        type="text"
-        value={value}
-        {...validationAccessibilityProps({
-          describedBy: `${id}-help`,
-          error,
-          errorId: `${id}-error`,
-        })}
-      />
-      <p className="field-help" id={`${id}-help`}>
-        {help}
-      </p>
-      <ValidationError error={error} id={`${id}-error`} />
-    </>
-  );
-}
-
 const LIFETIMES = [7, 30, 90, 365] as const;
 
 /** `days` is `undefined` for the expiry that `keep` describes. */
