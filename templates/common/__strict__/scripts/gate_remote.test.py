@@ -437,7 +437,8 @@ class KilledBuildTests(RemoteGateCase):
 
     def test_the_second_try_finds_nothing_of_the_first(self):
         self.tries(jobs=2)
-        self.assertEqual((self.builder / "found").read_text().split(), ["install", "install.json"] * 2)
+        found = (self.builder / "found").read_text().split()
+        self.assertEqual(found, ["install", "install.json"] * 2)
 
     def test_a_test_that_needs_too_much_memory_fails_the_step(self):
         output, tries = self.tries(program="integration", passes=False)

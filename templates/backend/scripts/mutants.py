@@ -788,7 +788,7 @@ def cargo_mutants(
 def jobserver_tasks() -> list[str]:
     """Cargo's own job limit for the jobserver of cargo-mutants, which has a job per CPU by default.
 
-    Under a jobserver Cargo ignores CARGO_BUILD_JOBS and runs one job more than the jobserver has, see
+    Under a jobserver Cargo ignores CARGO_BUILD_JOBS and runs one job more than it has, see
     https://github.com/rust-lang/cargo/blob/0.101.0/src/compiler/build_runner/mod.rs#L101-L117
     """
     jobs = os.environ.get("CARGO_BUILD_JOBS", "")

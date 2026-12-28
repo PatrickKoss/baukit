@@ -78,8 +78,26 @@ LOST_SECONDS_VARIABLE = "BAUKIT_GATE_LOST_SECONDS"
 CGROUPS = Path("/sys/fs/cgroup")
 KILLED_FOR_MEMORY = "oom-kill"
 BUILD_PROGRAMS = frozenset(
-    "rustc clippy-driver cc gcc g++ cc1 cc1plus clang clang++ lto1 collect2 "
-    "ld ld.bfd ld.gold ld.lld lld rust-lld mold".split()
+    {
+        "cc",
+        "cc1",
+        "cc1plus",
+        "clang",
+        "clang++",
+        "clippy-driver",
+        "collect2",
+        "g++",
+        "gcc",
+        "ld",
+        "ld.bfd",
+        "ld.gold",
+        "ld.lld",
+        "lld",
+        "lto1",
+        "mold",
+        "rust-lld",
+        "rustc",
+    }
 )
 LOST_EXIT = 1
 LOCK_FILE = "host.lock"
