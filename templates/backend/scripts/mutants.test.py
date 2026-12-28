@@ -449,6 +449,10 @@ arguments = sys.argv[1:]
 if arguments == ["mutants", "--version"]:
     print("cargo-mutants " + plan.get("cargo_mutants", "1"))
     sys.exit(0)
+if "--list" not in arguments:
+    tasks = "--jobserver-tasks"
+    given = arguments[arguments.index(tasks) + 1] if tasks in arguments else None
+    Path(os.environ["FAKE_CALLS"]).with_name("jobs").write_text(json.dumps(given))
 
 
 def mutant(entry):
@@ -1696,6 +1700,16 @@ class DiffStepTest(unittest.TestCase):
                 self.environment |= given
                 self.assertEqual(self.step("build")[0], 0)
                 self.assertEqual((self.base / "flags").read_text(), expected)
+
+    def test_the_builds_of_mutants_start_no_more_jobs_than_cargo_may(self) -> None:
+        self.plan(planned("a", changed=True))
+        for given, expected in (({}, None), ({"CARGO_BUILD_JOBS": "3"}, "3")):
+            with self.subTest(given=given):
+                self.environment.pop("CARGO_BUILD_JOBS", None)
+                self.environment |= given
+                status, output = self.step("--no-budget")
+                self.assertEqual(status, 0, output)
+                self.assertEqual(json.loads((self.base / "jobs").read_text()), expected)
 
     def test_a_run_without_a_wrapper_in_the_environment_takes_the_one_of_the_gate(self) -> None:
         self.plan(planned("a"))

@@ -887,8 +887,13 @@ class RunsWithoutMutant:
 
 
 def jobserver_tasks() -> str:
-    """The step's grant of the gate's workers, or every online core outside the gate."""
-    return os.environ.get("BAUKIT_GATE_WORKERS") or str(os.cpu_count() or 1)
+    """Cargo's job limit, which follows the memory of a remote step, or the step's grant of the
+    gate's workers, or every online core outside the gate."""
+    return (
+        os.environ.get("CARGO_BUILD_JOBS")
+        or os.environ.get("BAUKIT_GATE_WORKERS")
+        or str(os.cpu_count() or 1)
+    )
 
 
 def cargo_outcomes(output: Path) -> Path:
