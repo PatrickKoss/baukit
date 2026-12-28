@@ -309,9 +309,9 @@ impl<S: JobStore, T: Tables, C: Clock> JobHandler for MaintenanceJob<S, T, C> {
         job: &ClaimedJob,
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
-        self.recurring
-            .slot_of(job)
-            .map_err(|_| JobError::permanent("invalid_maintenance_payload"))?;
+        self.recurring.slot_of(job).map_err(|error| {
+            JobError::permanent("invalid_maintenance_payload").log_cause(&error)
+        })?;
         let report = self
             .maintenance
             .run(&self.clock, || cancellation.is_cancelled())
@@ -322,11 +322,11 @@ impl<S: JobStore, T: Tables, C: Clock> JobHandler for MaintenanceJob<S, T, C> {
         let next = self
             .recurring
             .next_job(job, self.clock.now())
-            .map_err(|_| JobError::permanent("invalid_next_slot"))?;
+            .map_err(|error| JobError::permanent("invalid_next_slot").log_cause(&error))?;
         self.store
             .enqueue(next)
             .await
-            .map_err(|_| JobError::retryable("next_slot_not_enqueued"))?;
+            .map_err(|error| JobError::retryable("next_slot_not_enqueued").log_cause(&error))?;
         Ok(())
     }
 }
