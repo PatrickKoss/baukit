@@ -655,6 +655,10 @@ crates and packages your product uses.
     - In `erasure.rs` of the `-postgres` crate, replace `.map_err(|error| sqlx::Error::Protocol(error.to_string()))` with
       `.map_err(into_sqlx_error)` from `baukit_core::error_text`, so that the log names why an erasure failed. Search
       your own code for `Protocol(error.to_string())` and replace it the same way.
+    - In `lib.rs` of the `-api` crate, map `RepositoryError::ProfileErased` to `ErasureError::ProfileErased.into()`, so
+      that the answer has the header `WWW-Authenticate`. Do the same where your own code builds this 401 by hand.
+    - `GrantCheck` calls your `GrantOwner::owner_of` a second time when the grant store fails. Return `Ok(None)` for an
+      erased account, as the template does. A test fake that allows only one lookup needs a change.
 75. Web apps that call `startScrollHistory()`: Back, Forward and reload also return to the old position when the app shows
     a short screen between two tall ones, or takes longer than 5 seconds to load. Nothing to copy.
     - Remove your own workaround for this, if you have one.

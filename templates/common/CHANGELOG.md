@@ -87,6 +87,7 @@
 {% endif %}{% if context.backend and context.auth_enabled %}- A failed deletion of an account names its cause in the log. Before, the log said only that the database client rejected a query or a row. Replace `sqlx::Error::Protocol(error.to_string())` in `erasure.rs` of the `-postgres` crate with `into_sqlx_error` from `baukit_core::error_text`.
 {% endif %}{% if context.worker %}- The worker logs why a job's payload does not parse{% if context.auth_enabled %}, and why the check of its API token or its cancellation failed{% endif %}. Before, only the code was left. Follow the last two points of step 60 of the upgrade guide.
 {% endif %}{% if context.web %}- `web/src/text-field.tsx` has a text field that links its help text and its error for screen readers. The dialog example uses it instead of a field of its own.
+{% endif %}{% if context.backend and context.auth_enabled %}- A 401 `profile_erased` of the item routes has the header `WWW-Authenticate`, like every other one. In `backend/crates/<app>-api/src/lib.rs`, map `RepositoryError::ProfileErased` to `ErasureError::ProfileErased.into()`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
