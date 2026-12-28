@@ -116,6 +116,7 @@ fn waivers_cover_every_active_expected_file_group() -> Result<()> {
         ("mobile/src/record-store.ts", "mobile"),
         ("mobile/src/analytics.ts", "mobile"),
         (CONSOLE_SPEC, "web"),
+        ("web/e2e/tests/svg-text-contrast.ts", "web"),
         ("web/src/analytics.ts", "web"),
         ("web/src/auth.test.ts", "OIDC web"),
     ];
