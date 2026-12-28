@@ -208,9 +208,12 @@ impl World {
     /// Waits until `waiting` statements stand in front of a lock.
     async fn blocked(&self, waiting: i64) -> TestResult {
         for _ in 0..LOCK_CHECKS {
-            let found: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE NOT granted")
-                .fetch_one(&self.pool)
-                .await?;
+            let found: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&self.pool)
+            .await?;
             if found >= waiting {
                 return Ok(());
             }
