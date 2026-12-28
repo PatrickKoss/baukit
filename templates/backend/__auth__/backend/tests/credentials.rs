@@ -1,6 +1,6 @@
 //! API tokens and connected OAuth clients on PostgreSQL, through the router that the binary serves.
 
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -207,7 +207,8 @@ async fn a_write_that_waits_for_a_revoke_changes_nothing() -> TestResult {
     assert_eq!(world.get(&secret, "/items").await?.status, StatusCode::OK);
     let revoke = "UPDATE api_tokens SET revoked_at = now() WHERE id = $1";
     let answer = world.write_during(secret, revoke, &token).await?;
-    assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{}", answer.body);
+    answer.assert(StatusCode::UNAUTHORIZED, "unauthenticated");
+    assert_eq!(answer.headers[header::WWW_AUTHENTICATE], "Bearer");
 
     let grant = world.connect().await?;
     world.allow(&grant, &["items:read", "items:write"]).await?;

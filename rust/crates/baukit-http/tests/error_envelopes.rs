@@ -7,7 +7,10 @@ use std::{collections::BTreeMap, time::Duration};
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{Method, Request, header::CONTENT_TYPE, header::RETRY_AFTER},
+    http::{
+        HeaderValue, Method, Request, header::CONTENT_TYPE, header::RETRY_AFTER,
+        header::WWW_AUTHENTICATE,
+    },
     response::IntoResponse,
     routing::get,
 };
@@ -165,4 +168,22 @@ async fn error_envelopes_match_the_snapshot() -> TestResult<()> {
         );
     });
     Ok(())
+}
+
+#[test]
+fn a_401_asks_for_a_bearer_token_unless_the_route_names_another_challenge() {
+    let challenges = |error: ApiError| {
+        let response = error.into_response();
+        let values = response.headers().get_all(WWW_AUTHENTICATE);
+        values.iter().cloned().collect::<Vec<_>>()
+    };
+    let basic = HeaderValue::from_static("Basic realm=\"orders\"");
+    for error in [ApiError::unauthenticated, || {
+        ApiError::unauthorized("The token expired")
+    }] {
+        assert_eq!(challenges(error()), ["Bearer"]);
+        let replaced = error().with_header(WWW_AUTHENTICATE, basic.clone());
+        assert_eq!(challenges(replaced), [&basic]);
+    }
+    assert!(challenges(ApiError::permission_denied()).is_empty());
 }
