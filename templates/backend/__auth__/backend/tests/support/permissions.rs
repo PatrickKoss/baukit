@@ -37,7 +37,6 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("post", "/platform/inbound", HUB_ONLY)
 {% endif %}        .route("get", "/me", SIGNED_IN)
         .route("get", "/me/export", SIGNED_IN)
-        .route("get", "/me/activity", SIGNED_IN)
         .route("get", "/me/consents", SIGNED_IN)
         .route("get", "/me/consents/history", SIGNED_IN)
         .route("put", "/me/consents/{purpose}", SIGNED_IN)
@@ -57,6 +56,11 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("delete", "/agent-grants/{id}", UNKNOWN_ID)
         .route("post", "/agent-grants/{id}/reconnect", UNKNOWN_ID)
         .route("delete", "/me", SIGNED_IN)
+        .exclude(
+            "get",
+            "/me/activity",
+            "needs a period in its query; activity.rs proves who gets which entries",
+        )
 }
 {% if context.platform %}
 /// Settings of a product whose hub lists `member` and `owner` in the fixture organization.

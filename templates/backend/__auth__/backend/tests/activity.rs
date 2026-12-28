@@ -1,6 +1,6 @@
 //! The activity feed on PostgreSQL, through the router that the binary serves.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, error::Error};
 
 use axum::http::{Method, StatusCode};
 use baukit_audit::{
@@ -8,15 +8,16 @@ use baukit_audit::{
 };
 use baukit_auth::{access::Permission, client_grant::recheck_credential};
 use baukit_core::clock::SystemClock;
-use baukit_erasure::{FeedScope, WriteFence, with_security_feed};
+use baukit_erasure::{ErasureError, FeedScope, WriteFence, with_security_feed};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::database;
-use crate::support::world::{AGENT, Answer, OWNER, STRANGER, TestResult, World, send, text};
+use crate::support::world::{AGENT, OWNER, STRANGER, TestResult, World, send, text};
 
 use {{ context.app_crate }}_bin::audit_events;
+use {{ context.app_crate }}_bin::product_credentials;
 use {{ context.app_crate }}_postgres::FeedSignIns;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 
@@ -255,6 +256,18 @@ impl WriteAtRecheck {
     }
 }
 
+/// Whether the account was erased, and not a deadlock or another fault of the database.
+fn names_the_erasure(error: &(dyn Error + 'static)) -> bool {
+    let mut cause = Some(error);
+    while let Some(error) = cause {
+        if matches!(error.downcast_ref(), Some(ErasureError::ProfileErased)) {
+            return true;
+        }
+        cause = error.source();
+    }
+    false
+}
+
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn a_write_a_revoke_and_an_erasure_at_once_all_finish() -> TestResult {
@@ -264,20 +277,24 @@ async fn a_write_a_revoke_and_an_erasure_at_once_all_finish() -> TestResult {
     let account = world.account(OWNER).await?;
 
     let write = audited_write(&world, account, token.parse()?).await?;
-    let session = world.session(OWNER)?;
-    let spawn = |method, path: String| {
-        let (router, session) = (world.router.clone(), session.clone());
-        tokio::spawn(async move { send(router, session, method, &path, Value::Null).await })
-    };
-    let revoke = spawn(Method::DELETE, format!("/api-tokens/{token}"));
+    let store = world.fixture.erasure.service.store().clone();
+    let users = PostgresUserRepository::new(world.pool.clone(), store.clone());
+    let tokens = product_credentials(&world.pool, &users)?.tokens;
+    let scope = FeedScope::new(account, Via::Session, WriteFence::new(store, OWNER, None));
+    let token = token.parse()?;
+    let revoke = async move { tokens.revoke(account, token).await };
+    let revoke = tokio::spawn(with_security_feed(scope, revoke));
     world.blocked(1).await?;
-    let erase = spawn(Method::DELETE, "/me".to_owned());
+    let (router, session) = (world.router.clone(), world.session(OWNER)?);
+    let erase = send(router, session, Method::DELETE, "/me", Value::Null);
+    let erase = tokio::spawn(erase);
     world.blocked(2).await?;
     write.finish(&world).await?;
 
-    let finished = |answer: Answer| assert!(answer.status.is_success(), "{}", answer.body);
-    finished(revoke.await?.map_err(|error| error.to_string())?);
-    finished(erase.await?.map_err(|error| error.to_string())?);
+    let refused = revoke.await?.err().ok_or("the revoke passed the erasure")?;
+    assert!(names_the_erasure(&refused), "{refused:?}");
+    let erased = erase.await?.map_err(|error| error.to_string())?;
+    assert!(erased.status.is_success(), "{}", erased.body);
     for table in [
         "items",
         "api_tokens",
