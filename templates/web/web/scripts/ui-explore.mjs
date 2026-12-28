@@ -202,6 +202,8 @@ async function runBombadil(bombadil) {
 
 async function explore() {
   process.env.CHROME = await chromePath();
+  delete process.env.DISPLAY;
+  delete process.env.WAYLAND_DISPLAY;
   const temporary = mkdtempSync(join(tmpdir(), 'ui-explore-'));
   process.env.TMPDIR = temporary;
   const server = startServer();

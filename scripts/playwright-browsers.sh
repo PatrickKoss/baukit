@@ -3,6 +3,7 @@
 # the Playwright version in typescript/packages/data-contracts-dexie when they are missing.
 PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
 export PLAYWRIGHT_BROWSERS_PATH
+unset DISPLAY WAYLAND_DISPLAY
 
 playwright_browsers_present() {
     node -e '
