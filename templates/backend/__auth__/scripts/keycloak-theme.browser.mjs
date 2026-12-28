@@ -325,7 +325,6 @@ async function assertClientErrorLooksLikeServerError(page) {
 
 async function testFocusRings(page) {
   await updateRealm({
-    defaultLocale: 'en',
     internationalizationEnabled: true,
     registrationAllowed: true,
     rememberMe: true,
@@ -351,7 +350,6 @@ async function testChildOverlay(page) {
     loginTheme: 'baukit-accessible-test',
     internationalizationEnabled: true,
     supportedLocales: ['en', 'de'],
-    defaultLocale: 'en',
   });
   await page.context().clearCookies();
   await page.goto(authorizationUrl(false, 'en'));
@@ -378,7 +376,6 @@ async function testGermanTexts(page) {
     loginTheme: 'baukit-accessible',
     internationalizationEnabled: true,
     supportedLocales: ['en', 'de'],
-    defaultLocale: 'en',
   });
   const ours = await loginThemeTexts('baukit-accessible', 'de');
   const keycloaks = await loginThemeTexts('keycloak.v2', 'de');
@@ -483,13 +480,12 @@ try {
 } finally {
   await updateRealm({
     browserFlow: originalRealm.browserFlow,
-    defaultLocale: originalRealm.defaultLocale,
     internationalizationEnabled: originalRealm.internationalizationEnabled,
     loginTheme: originalRealm.loginTheme,
     registrationAllowed: originalRealm.registrationAllowed,
     rememberMe: originalRealm.rememberMe,
     resetPasswordAllowed: originalRealm.resetPasswordAllowed,
-    supportedLocales: originalRealm.supportedLocales,
+    supportedLocales: originalRealm.supportedLocales ?? [],
     verifyEmail: originalRealm.verifyEmail,
     webAuthnPolicyPasswordlessPasskeysEnabled:
       originalRealm.webAuthnPolicyPasswordlessPasskeysEnabled,
