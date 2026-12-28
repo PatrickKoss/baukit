@@ -14,11 +14,16 @@ use baukit_suite::{
     adapters::{http::SuiteOpenApi, postgres::PostgresSuiteLinkStore},
     compose::{PostgresSuite, SuiteSettings},
     config::SuiteConfig,
-    domain::{PeerUrls, SuiteEvent},
-    ports::{SuiteIdentity, SuiteIdentitySource, SuiteReplaySource, SuiteStoreError},
-    services::SuiteUser,
+    domain::{PeerUrls, SuiteEvent, SuiteLink},
+    ports::{
+        SuiteErasureLinks, SuiteErasureNotifier, SuiteIdentity, SuiteIdentitySource,
+        SuiteProfileRevoker, SuiteReplaySource, SuiteStoreError,
+    },
+    services::{SuiteErasureNotificationService, SuiteUser},
 };
-use baukit_test::{RefusingPort, rejected_value_error, start_postgres};
+use baukit_test::{
+    RefusingPort, TraceCapture, assert_failure_logged_once, rejected_value_error, start_postgres,
+};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, postgres::PgPoolOptions};
 use tower::ServiceExt as _;
@@ -277,4 +282,27 @@ async fn an_erasure_that_gets_no_owner_lock_returns_the_error_of_postgres() -> T
     let refused = refused.err().ok_or("the erasure passed a held lock")?;
     assert_eq!(database_error_without_values(&refused), "SQLSTATE 55P03");
     Ok(())
+}
+
+struct RefusedLinks;
+
+impl SuiteErasureLinks for RefusedLinks {
+    async fn links_for_erasure(&self, _: &str) -> Result<Vec<SuiteLink>, SuiteStoreError> {
+        Err(rejected_value_error("a private note").into())
+    }
+}
+
+struct NoRevokes;
+
+impl SuiteProfileRevoker for NoRevokes {
+    async fn revoke_before_erasure(&self, _: &[SuiteLink]) {}
+}
+
+#[tokio::test]
+async fn a_failed_link_lookup_before_an_erasure_logs_its_cause_once() {
+    let notifier =
+        SuiteErasureNotificationService::new(Arc::new(RefusedLinks), Arc::new(NoRevokes));
+    let capture = TraceCapture::install();
+    notifier.notify_before_erasure("alice").await;
+    assert_failure_logged_once(&capture, "a private note");
 }

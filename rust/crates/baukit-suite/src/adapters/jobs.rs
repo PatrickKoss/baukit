@@ -4,7 +4,6 @@ use crate::{
     ports::*,
     services::{SuiteDeliveryRunner, SuiteServiceError},
 };
-use baukit_core::error_text::error_without_values;
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 use baukit_runtime::{Panicked, catch_panic};
 use jiff::Timestamp;
@@ -99,23 +98,10 @@ fn payload_invalid(error: &serde_json::Error) -> JobError {
     JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str()).log_cause(error)
 }
 
-fn cause_without_values(error: &SuiteServiceError) -> String {
-    match error {
-        SuiteServiceError::Store(SuiteStoreError::InvalidData(_)) => {
-            "invalid suite persistence data".to_owned()
-        }
-        SuiteServiceError::Store(SuiteStoreError::PayloadInvalid(error))
-        | SuiteServiceError::Inbound(InboundValidationError::Payload(error)) => {
-            format!("suite payload is invalid: {}", error.kind())
-        }
-        error => error_without_values(error),
-    }
-}
-
 fn service_job_error(error: &SuiteServiceError) -> JobError {
     tracing::warn!(
         code = error.code(),
-        error = cause_without_values(error),
+        error = error.cause_without_values(),
         "Suite job service failed"
     );
     match error {
@@ -173,7 +159,7 @@ async fn run_hourly_cleanup_with_clock<D: SuiteDeliveryRunner>(
             () = tokio::time::sleep(wait) => {
                 match catch_panic(pin!(service.cleanup(now()))).await {
                     Ok(Ok(_)) => continue,
-                    Ok(Err(error)) => tracing::warn!(code = error.code(), error = %error, "Suite cleanup failed; retrying next hour"),
+                    Ok(Err(error)) => tracing::warn!(code = error.code(), error = error.cause_without_values(), "Suite cleanup failed; retrying next hour"),
                     Err(Panicked) => tracing::error!("Suite cleanup panicked; retrying next hour"),
                 }
                 metrics::counter!("suite_cleanup_failures_total").increment(1);
@@ -314,6 +300,58 @@ mod tests {
         sender.send(true).expect("shutdown");
         task.await.expect("task").expect("shutdown after failures");
         assert_eq!(failures.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+    struct UnreadableCleanup;
+    impl SuiteDeliveryRunner for UnreadableCleanup {
+        async fn deliver(
+            &self,
+            _: SuiteDeliverJobV1,
+            _: jiff::Timestamp,
+            _: &DeliveryLease,
+        ) -> Result<DeliveryAction, SuiteServiceError> {
+            Err(SuiteServiceError::Unavailable)
+        }
+        async fn revoke(
+            &self,
+            _: SuiteRevokeJobV1,
+            _: jiff::Timestamp,
+        ) -> Result<DeliveryAction, SuiteServiceError> {
+            Err(SuiteServiceError::Unavailable)
+        }
+        async fn withhold(
+            &self,
+            _: &DeliveryLease,
+            _: jiff::Timestamp,
+        ) -> Result<(), SuiteServiceError> {
+            Err(SuiteServiceError::Unavailable)
+        }
+        async fn cleanup(
+            &self,
+            _: jiff::Timestamp,
+        ) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
+            Err(SuiteStoreError::InvalidData(VALUE.into()).into())
+        }
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_cleanup_that_cannot_read_a_row_is_logged_without_its_text() {
+        let (sender, receiver) = tokio::sync::watch::channel(false);
+        let anchor: jiff::Timestamp = "2026-10-08T12:30:00Z".parse().expect("time");
+        let capture = baukit_test::TraceCapture::install();
+        let task = tokio::spawn(run_hourly_cleanup_with_clock(
+            Arc::new(UnreadableCleanup),
+            receiver,
+            move || anchor,
+        ));
+        tokio::task::yield_now().await;
+        tokio::time::advance(std::time::Duration::from_secs(1800)).await;
+        tokio::task::yield_now().await;
+        sender.send(true).expect("shutdown");
+        task.await.expect("task").expect("shutdown after a failure");
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let line = lines[0].to_string();
+        assert!(line.contains("invalid suite persistence data"), "{line}");
+        assert!(!line.contains(VALUE), "{line}");
     }
     #[tokio::test(start_paused = true)]
     async fn cleanup_stops_on_shutdown_or_channel_close_without_accessing_storage() {
