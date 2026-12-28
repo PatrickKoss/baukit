@@ -125,6 +125,10 @@ unit = next(word.partition("=")[2] for word in sys.argv[:end] if word.startswith
 with (units / "log").open("a") as log:
     log.write(" ".join(sys.argv[1:end]) + "\n")
 os.setsid()
+cgroup = units / "cgroup"
+cgroup.mkdir(exist_ok=True)
+(cgroup / "cgroup.procs").write_text(f"{os.getpid()}\n")
+(cgroup / "memory.events").write_text("oom 0\noom_kill 0\n")
 (units / f"{unit}.scope").write_text(str(os.getpid()))
 os.execvp(sys.argv[end + 1], sys.argv[end + 1 :])
 """
@@ -136,7 +140,9 @@ from pathlib import Path
 units = Path.home() / "units"
 verb, name = sys.argv[2], sys.argv[-1]
 result = units / "result"
-if verb == "show":
+if verb == "show" and "--property=ControlGroup" in sys.argv:
+    print("/../../.." + str(units / "cgroup"))
+elif verb == "show":
     print("Result=" + (result.read_text() if result.exists() else "success"))
     print("ActiveState=inactive")
 elif verb == "list-units":
@@ -152,6 +158,8 @@ elif verb == "stop":
             break
         time.sleep(0.2)
     (units / name).unlink()
+elif verb == "reset-failed":
+    result.unlink(missing_ok=True)
 """
 
 DOCKER = r"""
@@ -362,6 +370,93 @@ class RemoteGateCase(unittest.TestCase):
     def connections(self):
         log = self.root / "ssh.log"
         return log.read_text().splitlines() if log.exists() else []
+
+
+KILLED_TRY = r"""
+units=$HOME/units
+echo "${CARGO_BUILD_JOBS:-none} ${BAUKIT_GATE_LOST_SECONDS:-0}" >> "$HOME/tries"
+{ ls "$TMPDIR"; ls "$BAUKIT_GATE_LOG_DIR/counts"; ls -d partial 2>/dev/null; } >> "$HOME/found"
+[ "${CARGO_BUILD_JOBS:-0}" -gt ENOUGH ] || { count checked 9 tests; return 0; }
+touch "$TMPDIR/left" partial
+count checked 3 tests
+"$HOME/bin/PROGRAM" -c "import time; held = bytearray(50_000_000); time.sleep(60)" &
+echo $! >> "$HOME/pids"
+echo $! >> "$units/cgroup/cgroup.procs"
+sleep 2
+echo "oom_kill 1" > "$units/cgroup/memory.events"
+sleep 0.5
+kill -9 $!
+sleep 0.5
+printf oom-kill > "$units/result"
+exit 137
+"""
+
+
+class KilledBuildTests(RemoteGateCase):
+    def setUp(self):
+        super().setUp()
+        self.builder = self.root / "hosts/builder"
+        for program in ("rustc", "integration"):
+            (self.builder / "bin" / program).symlink_to(sys.executable)
+
+    def tries(self, program="rustc", enough=1, jobs=5, passes=True):
+        self.write(
+            "rust-tests.sh",
+            KILLED_TRY.replace("PROGRAM", program).replace("ENOUGH", str(enough)),
+        )
+        table = "[gate.remote.rust-tests]\nmemory-gib = 8\n"
+        self.settings(step=f"workers = {jobs}\n", table=table)
+        self.commit()
+        output = self.passing_run() if passes else self.failing_run()
+        return output, [line.split() for line in (self.builder / "tries").read_text().splitlines()]
+
+    def test_a_killed_build_runs_again_with_fewer_jobs_until_it_fits(self):
+        output, tries = self.tries(jobs=4)
+        self.assertEqual([jobs for jobs, _ in tries], ["4", "2", "1"])
+        self.assertIn("rust-tests passed on builder", output)
+        self.assertIn("checked 9, skipped 0", output)
+        self.assertIn(
+            "gate: rust-tests ran again on builder, because its build went over the memory limit, "
+            "and ended with 1 cargo job; set workers or a higher memory-gib in "
+            "[gate.remote.rust-tests]",
+            output,
+        )
+        lost = [int(seconds) for _, seconds in tries]
+        self.assertEqual(lost[0], 0)
+        self.assertLess(lost[1], lost[2])
+        log = (self.repository / "logs/web.log").read_text()
+        self.assertIn(
+            "gate: the build of rust-tests went over its memory limit on builder with 4 cargo "
+            "jobs, it runs again with 2",
+            log,
+        )
+        steps = json.loads((self.repository / "logs/timings.json").read_text())["steps"]
+        (step,) = [step for step in steps if step["name"] == "rust-tests"]
+        self.assertEqual(step["rerun_jobs"], {"builder": 1})
+        self.assertGreaterEqual(step["seconds"], lost[2])
+
+    def test_the_second_try_finds_nothing_of_the_first(self):
+        self.tries(jobs=2)
+        self.assertEqual((self.builder / "found").read_text().split(), ["install", "install.json"] * 2)
+
+    def test_a_test_that_needs_too_much_memory_fails_the_step(self):
+        output, tries = self.tries(program="integration", passes=False)
+        self.assertEqual(len(tries), 1)
+        self.assertIn("rust-tests went over its memory limit on builder", output)
+        self.assertNotIn("ran again", output)
+
+    def test_a_kill_that_nobody_can_explain_fails_the_step(self):
+        write_program(
+            self.builder / "bin/systemctl", SYSTEMCTL.replace('units / "cgroup"', 'units / "gone"')
+        )
+        _, tries = self.tries(passes=False)
+        self.assertEqual(len(tries), 1)
+
+    def test_a_build_killed_with_one_job_fails_the_step(self):
+        output, tries = self.tries(enough=0, jobs=2, passes=False)
+        self.assertEqual([jobs for jobs, _ in tries], ["2", "1"])
+        self.assertIn("rust-tests went over its memory limit on builder", output)
+        self.assertIn("and ended with 1 cargo job;", output)
 
 
 class RunTests(RemoteGateCase):
@@ -1387,6 +1482,32 @@ class WorkerTests(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, environment):
             step = host_side.StepRun(request, Path("/nowhere"), unittest.mock.Mock(), "unit")
         self.assertEqual(step.env["BAUKIT_GATE_MEMORY_BYTES"], str(10 << 30))
+
+    def test_a_killed_build_has_only_the_rest_of_the_time_limit(self):
+        request = {
+            "repository": "repository",
+            "host": {"path": [], "environment": {}, "slice": "agents.slice"},
+            "memory_gib": 8,
+            "worker_memory_mb": 1024,
+            "workers": {"CARGO_BUILD_JOBS": 4},
+            "environment": {},
+        }
+        limit = host_side.MAX_RUN_SECONDS
+        for spent, jobs in ((0, 2), (limit - 60, 2), (limit, None)):
+            with (
+                self.subTest(spent=spent),
+                unittest.mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1000"}),
+                unittest.mock.patch.object(host_side.os, "cpu_count", return_value=8),
+                unittest.mock.patch.object(host_side.time, "monotonic") as clock,
+            ):
+                clock.return_value = 1000.0
+                step = host_side.StepRun(request, Path("/nowhere"), unittest.mock.Mock(), "unit")
+                self.assertIn(f"--property=RuntimeMaxSec={limit}", step.scope("mutants"))
+                step.largest = "rustc"
+                clock.return_value += spent
+                self.assertEqual(step.fewer_jobs("mutants", "oom-kill"), jobs)
+                rest = max(1, limit - spent)
+                self.assertIn(f"--property=RuntimeMaxSec={rest}", step.scope("mutants"))
 
     def test_the_steps_worker_limit_caps_every_worker_variable_on_the_host(self):
         workers = {"CARGO_BUILD_JOBS": None, "BAUKIT_GATE_WORKERS": None, "E2E_WORKERS": 8}

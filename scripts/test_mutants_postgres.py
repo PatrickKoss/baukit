@@ -550,6 +550,12 @@ class SharedServerTest(MutationRun):
         self.assertEqual(status, 0, output)
         self.assertEqual((self.state / "jobserver-tasks").read_text(), "3")
 
+    def test_one_cargo_job_leaves_the_jobserver_none(self) -> None:
+        self.environment["CARGO_BUILD_JOBS"] = "1"
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertEqual((self.state / "jobserver-tasks").read_text(), "0")
+
     def test_the_timing_of_one_package_does_not_count_as_a_full_run(self) -> None:
         estimated = "no timing from a full run yet"
         self.step("rust-full", "--shard", "1", "--package", "store")

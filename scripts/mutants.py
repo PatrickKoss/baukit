@@ -463,7 +463,7 @@ class BudgetedRun:
         """Build the tests of the first batch, so the budget is for mutants. The status, or None."""
         started, seconds = time.monotonic(), budget_seconds().get("build", DEFAULT_BUILD_SECONDS)
         print(f"{self.language} mutants: building the tests for up to {seconds:.0f} s")
-        status, finished = self.build(self.next_batch(), started + seconds)
+        status, finished = self.build(self.next_batch(), started + seconds - lost_seconds())
         if status is None and finished:
             self.leave_untested(
                 f"the build of the tests did not finish in {seconds:.0f} s; it got {finished} "
@@ -784,7 +784,7 @@ def build_tests(
     run = CargoRun(workspace, package, "diff", log.parent, [], shared=shared)
     environment = {"CARGO_BUILD_JOBS": str(build_jobs()), **cargo_environment(run)}
     command = ["cargo", "nextest", "run", "--no-run", *selection]
-    since = time.time()
+    since = time.time() - lost_seconds()
     status, output = RunsWithoutMutant(run, environment, log, ends).run(command)
     if status:
         print("\n".join(output.splitlines()[-SHOWN_LOG_LINES:]), file=sys.stderr)
@@ -890,6 +890,11 @@ def jobserver_tasks() -> int:
     """Under a jobserver Cargo ignores its own limit and runs one job more than the jobserver has, see
     https://github.com/rust-lang/cargo/blob/0.101.0/src/compiler/build_runner/mod.rs#L101-L117"""
     return build_jobs() - 1
+
+
+def lost_seconds() -> int:
+    """What a try of this step took that the gate ended, because its build needed too much memory."""
+    return int(os.environ.get("BAUKIT_GATE_LOST_SECONDS") or 0)
 
 
 def build_jobs() -> int:

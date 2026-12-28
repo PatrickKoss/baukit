@@ -1186,11 +1186,17 @@ class Budget:
     mutants: float
 
 
+def lost_seconds() -> int:
+    """What a try of this step took that the gate ended, because its build needed too much memory."""
+    return int(os.environ.get("BAUKIT_GATE_LOST_SECONDS") or 0)
+
+
 def build_in_time(build: Build, budget: Budget, pending: int) -> int | None:
     """Build the tests, so the budget of the mutants is theirs alone. The exit status, or None."""
     print(f"mutants: building the tests for up to {budget.build:.0f} s")
-    started, since = time.monotonic(), time.time()
-    status = build_tests(build, started + budget.build)
+    lost = lost_seconds()
+    started, since = time.monotonic(), time.time() - lost
+    status = build_tests(build, started + budget.build - lost)
     if status is None:
         if finished := finished_units(build.target, since):
             return not_tested(
