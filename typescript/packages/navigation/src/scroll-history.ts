@@ -2,6 +2,8 @@ const STORAGE_KEY = 'baukit.scroll-history';
 const RESTORE_LIMIT_MS = 5000;
 const SETTLED_MS = 300;
 const FRAMES_UNTIL_SCROLL_EVENT = 2;
+const GUESSES_PER_VISIT = 2;
+const STOP_RESTORE_EVENT = 'baukit-stop-scroll-restore';
 const USER_INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
 type Positions = Map<string, number>;
@@ -123,16 +125,21 @@ function pageOf(entry: NavigationHistoryEntry | null): string {
   return pathname + search;
 }
 
-/** Returns to a position, and again when a shorter screen moved the page after that. */
+/**
+ * Returns to a position, and again when a shorter screen moved the page after that. A move up right after a
+ * change of the DOM is only a guess for a shorter screen. A person who drags the scrollbar while an
+ * animation changes the DOM looks the same, so the page is free after `GUESSES_PER_VISIT` returns. Two are
+ * enough for an app that shows two such screens while it opens.
+ */
 function restorePosition(browser: Window) {
   let restoring = new AbortController();
   let state: RestoreState = 'none';
   let wantedTop = 0;
+  let guessesLeft = 0;
   let page: PageWatch | undefined;
 
-  const isMovedByBrowser = () =>
-    isTooShortFor(browser, wantedTop) ||
-    (browser.scrollY < wantedTop && page?.hasDomChanged() === true);
+  const mayBeMovedByBrowser = () =>
+    guessesLeft > 0 && browser.scrollY < wantedTop && page?.hasDomChanged() === true;
   const stop = () => {
     restoring.abort();
     page?.stop();
@@ -153,18 +160,27 @@ function restorePosition(browser: Window) {
   };
   const moveTo = (top: number) => {
     wantedTop = top;
+    guessesLeft = GUESSES_PER_VISIT;
     page = watchPage(browser, onResize);
     start();
   };
   const onScroll = () => {
     if (state !== 'settled' || isAt(browser, wantedTop)) return;
-    if (isMovedByBrowser()) start();
-    else stop();
+    if (isTooShortFor(browser, wantedTop)) {
+      start();
+    } else if (mayBeMovedByBrowser()) {
+      guessesLeft -= 1;
+      browser.scrollTo({ top: wantedTop, behavior: 'instant' });
+    } else {
+      stop();
+    }
   };
   /** The wanted position while the page is not there yet, else `top`. */
   const positionToSave = (top: number): number => {
     const isLost =
-      state === 'moving' || state === 'waiting' || (state === 'settled' && isMovedByBrowser());
+      state === 'moving' ||
+      state === 'waiting' ||
+      (state === 'settled' && (isTooShortFor(browser, wantedTop) || mayBeMovedByBrowser()));
     return isLost ? wantedTop : top;
   };
   return { moveTo, stop, onScroll, positionToSave };
@@ -176,8 +192,8 @@ function restorePosition(browser: Window) {
  * same page belong into `history.replaceState`, which keeps the position. A restored position comes back
  * when a shorter screen moved it, until the user acts or the app scrolls. A scroll of the app up the page
  * within two frames of a change of the DOM looks like a shorter screen, so the position comes back after
- * it. Returns the function that stops it. In a browser without the Navigation API it does nothing and the
- * browser decides.
+ * it, at most twice for each visit. Call `stopScrollRestore` before such a scroll to keep it. Returns the
+ * function that stops it. In a browser without the Navigation API it does nothing and the browser decides.
  */
 export function startScrollHistory(browser: Window = window): () => void {
   const navigation = (browser as Partial<Pick<Window, 'navigation'>>).navigation;
@@ -223,6 +239,7 @@ export function startScrollHistory(browser: Window = window): () => void {
   navigation.addEventListener('navigate', onNavigate, { signal });
   browser.addEventListener('scroll', onScroll, { signal, passive: true });
   browser.addEventListener('pagehide', onPageHide, { signal });
+  browser.addEventListener(STOP_RESTORE_EVENT, stopRestoring, { signal });
   for (const input of USER_INPUT) {
     browser.addEventListener(input, stopRestoring, { signal, passive: true, capture: true });
   }
@@ -235,4 +252,14 @@ export function startScrollHistory(browser: Window = window): () => void {
     stopRestoring();
     browser.history.scrollRestoration = browserSetting;
   };
+}
+
+/**
+ * Gives up the position that `startScrollHistory` restores for the open page, so the next scroll of the app
+ * stays. For a screen that always opens at the top, also after a reload: call it right before
+ * `window.scrollTo(0, 0)`. Back returns to the position of the app after that. A call before
+ * `startScrollHistory` has no effect.
+ */
+export function stopScrollRestore(browser: Window = window): void {
+  browser.dispatchEvent(new Event(STOP_RESTORE_EVENT));
 }

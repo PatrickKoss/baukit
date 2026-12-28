@@ -428,3 +428,43 @@ it('puts the position before a scroll up right after a change of the page', asyn
   await wait(400);
   expect(scrollY()).toBe(0);
 });
+
+/** Changes the DOM in every frame, as a progress bar does. */
+function animatePage(): void {
+  const bar = app.window.document.createElement('div');
+  app.window.document.body.append(bar);
+  let width = 0;
+  const grow = () => {
+    width = (width + 1) % 100;
+    bar.style.width = `${String(width)}px`;
+    app.window.requestAnimationFrame(grow);
+  };
+  grow();
+}
+
+it('lets a person drag the scrollbar while the page changes in every frame', async () => {
+  await reloadUntilSettled();
+  animatePage();
+  await wait(100);
+  const steps = 30;
+  for (let step = 0; step < steps; step += 1) {
+    app.window.scrollBy(0, -20);
+    await nextFrame();
+  }
+  const reached = scrollY();
+  expect(reached).toBeLessThan(POSITION - 20 * (steps / 2));
+  await wait(400);
+  expect(scrollY()).toBe(reached);
+});
+
+it('lets a person who scrolls in single leaps go after two returns', async () => {
+  await reloadUntilSettled();
+  animatePage();
+  const reached: number[] = [];
+  for (let leap = 0; leap < 3; leap += 1) {
+    app.window.scrollTo(0, 100);
+    await wait(400);
+    reached.push(scrollY());
+  }
+  expect(reached).toEqual([POSITION, POSITION, 100]);
+});

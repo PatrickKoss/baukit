@@ -37,6 +37,7 @@ for (const method of ['pushState', 'replaceState']) {
 const APPS: Record<string, string> = {
   'react-router': 'react-router-app.tsx',
   scroll: 'scroll-app.ts',
+  wizard: 'wizard-app.tsx',
 };
 
 /** Vitest runs a test file in a frame whose address names the frame. */
