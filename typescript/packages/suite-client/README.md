@@ -86,7 +86,9 @@ Call `deactivate()` on a runtime that you replace. `SuiteRuntimeProvider` does t
 `runtime.store` is a `SuiteConnectedAppsStore` with `getSnapshot` and `subscribe`. Only its
 newest load publishes a list, and an operation makes every earlier load old. The last good
 list stays after a cancelled, denied or failed operation. `error.source` tells a failed load
-from a failed operation, and `error.details` holds what the server sent.
+from a failed operation, and `error.details` holds what the server sent. `error.retryAfterMs` is
+the whole wait that a `Retry-After` named. It is absent without one, and with a transport whose
+errors have no `retryAfterMs`. `ApiError` and `HttpError` of `@baukit/api-runtime` have it.
 
 `runtime.notices` is a `SuiteNoticeStore`. It keeps the last notice of a link or connection for a
 screen that does not use `runtime.store`, so you need no notice store of your own. Give `receive` the
