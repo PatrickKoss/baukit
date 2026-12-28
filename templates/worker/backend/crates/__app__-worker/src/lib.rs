@@ -57,7 +57,9 @@ impl DemoJobHandler {
                 self.store
                     .request_cancellation(job.id, jiff::Timestamp::now())
                     .await
-                    .map_err(|error| JobError::retryable("cancellation_failed").log_cause(&error))?;
+                    .map_err(|error| {
+                        JobError::retryable("cancellation_failed").log_cause(&error)
+                    })?;
                 Err(JobError::retryable("credential_revoked"))
             }
         }
@@ -132,8 +134,10 @@ impl JobHandler for DemoJobHandler {
         if cancellation.is_cancelled() {
             return Err(JobError::retryable("job_cancelled"));
         }
-        let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-            .map_err(|error| JobError::permanent("invalid_item_created_payload").log_cause(&error))?;
+        let payload: ItemCreatedJob =
+            serde_json::from_value(job.payload.clone()).map_err(|error| {
+                JobError::permanent("invalid_item_created_payload").log_cause(&error)
+            })?;
 {% if context.auth_enabled %}        self.check_requester(job, &payload).await?;
 {% endif %}        tracing::info!(
             message = "demo item-created job handled",

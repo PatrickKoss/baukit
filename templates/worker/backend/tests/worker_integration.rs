@@ -26,8 +26,9 @@ use crate::support::{
 
 use {{ context.app_crate }}_bin::worker_operations_router;
 use {{ context.app_crate }}_domain::Item;
-{% if context.auth_enabled %}use {{ context.app_crate }}_ports::{ITEM_CREATED_JOB_TYPE, ItemCreatedJob, ItemRepository as _, Requester};
-{% else %}use {{ context.app_crate }}_ports::{ITEM_CREATED_JOB_TYPE, ItemRepository as _};
+use {{ context.app_crate }}_ports::ITEM_CREATED_JOB_TYPE;
+use {{ context.app_crate }}_ports::ItemRepository as _;
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::{ItemCreatedJob, Requester};
 {% endif %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_worker::DemoJobHandler;
