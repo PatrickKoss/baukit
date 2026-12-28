@@ -470,6 +470,12 @@ pub struct QualityManifest {
     /// Files under `backend/` whose mutants `scripts/mutants.py` tests before the rest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mutants_first: Vec<String>,
+    /// The budget table as written. `scripts/mutants.py` reads it, and doctor checks it by its rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutants_budget_seconds: Option<toml::Value>,
+    /// Holder commands by server name as written, for `scripts/mutants.py`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutants_fixtures: Option<toml::Value>,
     /// Steps that may check nothing, each with the reason.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub allow_empty: BTreeMap<String, String>,
@@ -518,6 +524,8 @@ impl Default for QualityManifest {
             jobserver: false,
             tiers: gate_settings::tiers::TierSettings::default(),
             mutants_first: Vec::new(),
+            mutants_budget_seconds: None,
+            mutants_fixtures: None,
             allow_empty: BTreeMap::new(),
         }
     }

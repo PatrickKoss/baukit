@@ -516,15 +516,20 @@ crates and packages your product uses.
 62. Strict products with a backend: a mutation run drops the databases of stopped tests, and it tests mutants that leave
     a variable or an import unused.
     - Copy `backend/.cargo/mutants.toml` and keep your own excludes. Copy `scripts/shared_postgres.py`,
-      `scripts/mutants_cargo.py`, `scripts/mutants_build.py`, `scripts/mutants.py`, `scripts/mutants.test.py` and
-      `docs/quality-gate.md`. Run `baukit check agent-docs --fix`.
+      `scripts/mutants_cargo.py`, `scripts/mutants_build.py`, `scripts/caught_mutants.py`, `scripts/mutants.py`,
+      `scripts/mutants.test.py` and `docs/quality-gate.md`. Run `baukit check agent-docs --fix`.
+    - A catch whose check ran out of time is no longer confirmed by the next run, which has fresh servers. The mutant is
+      tested again. If a run with 0.52.0 printed "first confirming what an earlier run caught", its verdicts can hold a
+      false catch. You need not delete them: every changed file makes all mutants due again, and so does this upgrade.
     - `cap_lints = true` turns denied warnings into plain ones, only in the builds of mutants. With `warnings = "deny"`
       in the workspace such a mutant did not build before and got no test. The lint steps still fail on every warning.
       The next runs can report survivors that no run named before. Write a test for each.
     - The first run builds the dependencies once more. Run `python3 scripts/mutants.py build` once on each host that
       runs the gate.
     - Run `baukit doctor`. It fails when `mutants_first` under `[quality]` names a path that is no file under
-      `backend/`.
+      `backend/`, when `[quality.mutants_budget_seconds]` has another key than `build`, `first_run` and `later` or a
+      value that is no integer above 0, and when an entry of `[quality.mutants_fixtures]` is no array of strings that
+      starts with a program. Write `["python3", "fixtures.py"]`, not `"python3 fixtures.py"`.
 63. Products with a `mutant` in `models/verify.toml`: `baukit models verify --mutants` first runs each paired test
     without a mutant, and only a rejected trace counts as a catch.
     - Run `sh scripts/quality-gate.sh --step model-mutants` once. It must end with `(rejected)` for every mutant.
