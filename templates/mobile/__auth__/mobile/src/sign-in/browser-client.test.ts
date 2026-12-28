@@ -107,6 +107,22 @@ describe('browserSignInClient', () => {
     },
   );
 
+  it.each([
+    ['ahead', -86_400],
+    ['behind', 86_400],
+  ])('counts the lifetime from the receipt when the clock is a day %s', async (_what, skew) => {
+    const { provider } = fakeProvider();
+    const iat = Math.floor(Date.now() / 1000) + skew;
+    provider.accessToken.mockResolvedValue(fakeAccessToken({ sub: 'user_1', iat, exp: iat + 300 }));
+
+    const session = await browserSignInClient(() => provider).initialize();
+
+    expect(session).toBeDefined();
+    if (session === undefined) return;
+    expect(Math.abs(session.issuedAt - Date.now())).toBeLessThan(5_000);
+    expect(session.expiresAt - session.issuedAt).toBe(300_000);
+  });
+
   it('fails with errors that the rest of the app knows', () => {
     const refused = new OidcError('refresh_failed');
     const outage = new OidcError('refresh_failed', { retryable: true });

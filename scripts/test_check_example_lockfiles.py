@@ -84,5 +84,25 @@ class StaleCargoLockfilesTest(unittest.TestCase):
             )
 
 
+class RegistryPackagesTest(unittest.TestCase):
+    def test_only_a_baukit_package_from_npm_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            lockfile = Path(directory) / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n\n"
+                "  '@baukit/async@file:../../typescript/packages/async':\n"
+                "    engines: {node: '>=24.0.0'}\n\n"
+                "  '@baukit/localization-core@0.52.0':\n"
+                "    engines: {node: '>=24.0.0'}\n\n"
+                "  '@babel/core@7.29.20':\n"
+                "    engines: {node: '>=6.9.0'}\n\n"
+                "snapshots:\n\n"
+                "  '@baukit/localization-core@0.52.0': {}\n"
+            )
+            self.assertEqual(
+                check.registry_packages(lockfile), ["@baukit/localization-core@0.52.0"]
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

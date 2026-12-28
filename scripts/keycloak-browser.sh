@@ -15,6 +15,7 @@ product=$workspace/keycloak-theme-fixture
 log=$workspace/theme.log
 keep_info=$workspace/keycloak-26-8-4.env
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+unset DISPLAY WAYLAND_DISPLAY
 
 if [[ "${BAUKIT_CLI_BUILT:-0}" != 1 ]]; then
     cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target

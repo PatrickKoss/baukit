@@ -34,10 +34,11 @@ Terminal refresh rejection (`invalid_grant`, `invalid_token`, or HTTP 400/401) c
 
 `locale` is a function that returns the language the app shows, such as `de` or `de-AT`. The client calls it at each sign-in and sends the answer as [`ui_locales`](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest). Separate several languages with spaces, the preferred one first. When the function throws or returns anything but language tags, the sign-in opens without the parameter. Keycloak follows it when the realm has `internationalizationEnabled` and lists the language in `supportedLocales`. The Clerk and WorkOS clients send no language, because neither provider documents a parameter for it. A `BrowserFlowPort` of your own gets the value as `uiLocales` of the request and sends it as `ui_locales`.
 
-`scheduleTokenRenewal({ expiresAt, renew })` runs `renew` 30 s before `expiresAt`. A failed attempt retries with full-jitter exponential backoff (1 s ceiling, doubled per retry, capped at 60 s) and stops only on a terminal refresh rejection. It returns a cancel function; call it when the session changes or ends.
+`scheduleTokenRenewal({ issuedAt, expiresAt, renew })` runs `renew` 30 s before `expiresAt`, or halfway through the lifetime of a token that lives less than a minute. It waits at least 10 s from `issuedAt`, and without `issuedAt` 10 s from the call. A wrong device clock, or one that changes while the app is open, does not renew in a loop. A failed attempt retries with full-jitter exponential backoff (1 s ceiling, doubled per retry, capped at 60 s) and stops only on a terminal refresh rejection. It returns a cancel function; call it when the session changes or ends.
 
 ```ts
 const cancel = scheduleTokenRenewal({
+  issuedAt: session.issuedAt,
   expiresAt: session.expiresAt,
   renew: () => auth.accessToken({ forceRefresh: true }),
   onError: (cause) => setError(safeAuthErrorMessage(cause)),

@@ -38,6 +38,7 @@ from fork_stops import (
     wait_for_the_end,
 )
 from process_runner import start_process
+from product_templates import FULL_PRODUCT, render
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN_SECONDS = 60
@@ -179,14 +180,8 @@ class Sandbox:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, target)
 
-    def render(self, name: str, target: str, values: dict[str, str]) -> None:
-        text = (ROOT / name).read_text()
-        for expression, value in values.items():
-            text = text.replace(f"{{{{ {expression} }}}}", value)
-        text = re.sub(r"\{%.*?%\}", "", text)
-        if unfilled := sorted(set(re.findall(r"\{\{ .*? \}\}", text))):
-            raise AssertionError(f"{name} has placeholders without a value: {', '.join(unfilled)}")
-        program(self.root / target, text)
+    def render(self, name: str, target: str) -> None:
+        program(self.root / target, render((ROOT / name).read_text(), FULL_PRODUCT))
 
     def left(self) -> list[str]:
         """What the script did not remove, once the processes it stopped had time to end."""

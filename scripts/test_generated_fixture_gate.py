@@ -120,7 +120,12 @@ class FixtureSubsetFlavorTests(unittest.TestCase):
                 ("platform-standalone", "combined"),
             ],
         )
-        for full_superset in ("combined", "auth", "mobile-pwa"):
+        for full_superset in (
+            "combined",
+            "auth",
+            "mobile-pwa",
+            "mobile-pwa-clerk|mobile-pwa-workos",
+        ):
             self.assertNotIn("tests_in=", self.flavor_case(full_superset))
         self.assertEqual(
             self.flavor_case("combined").split("; ")[0], "flags=(--backend --mobile --web)"

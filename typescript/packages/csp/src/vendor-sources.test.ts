@@ -50,6 +50,16 @@ describe('vendor script and frame sources', () => {
     ).toEqual(['blob:']);
   });
 
+  it('adds blob: to worker-src only with blobWorkers and changes no other directive', () => {
+    const options = { ...base, origins: { vendorConnect: ['https://clerk.example.test'] } };
+    const policy = contentSecurityPolicy(options);
+    const withBlobWorkers = contentSecurityPolicy({ ...options, blobWorkers: true });
+
+    expect(directive(policy, 'worker-src')).toEqual(["'self'"]);
+    expect(directive(withBlobWorkers, 'script-src')).toEqual(["'self'"]);
+    expect(withBlobWorkers).toBe(policy.replace("worker-src 'self'", "worker-src 'self' blob:"));
+  });
+
   it('treats a plain http vendor script origin as a local build', () => {
     const policy = contentSecurityPolicy({
       ...base,

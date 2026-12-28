@@ -16,7 +16,7 @@ export const START_PAGE = '/index.html';
 
 const ACCOUNTS = [FIRST, SECOND];
 const OPERATION_ID = '4f0c7d5e-3f58-4a51-9d1b-6a4d2f7c8e90';
-const TOKEN_LIFETIME_SECONDS = 600;
+export const TOKEN_LIFETIME_SECONDS = 600;
 const TOKEN_ID_CHARACTERS = 16;
 /** A page counts the lifetime of a token from the moment it arrives. */
 const ARRIVAL_MS = 500;
@@ -47,15 +47,20 @@ function deferred() {
   return result;
 }
 
-const json = (body, status = 200) => ({
+export const json = (body, status = 200) => ({
   status,
   headers: { 'content-type': 'application/json' },
   data: JSON.stringify(body),
 });
-const html = (data) => ({ headers: { 'content-type': 'text/html' }, data });
+export const html = (data) => ({ headers: { 'content-type': 'text/html' }, data });
 const failed = (status, code) =>
   json({ error: { code, message: code, requestId: 'request', details: {} } }, status);
 const refused = (code) => failed(401, code);
+
+export function unsignedToken(claims, signature) {
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${part({ alg: 'none', kid: 'key' })}.${part(claims)}.${signature}`;
+}
 
 async function bodyOf(request) {
   const chunks = [];
@@ -72,6 +77,7 @@ export class AppServer {
   requests = [];
 
   #directory;
+  #policy;
   #origin;
   #server;
   #session;
@@ -82,8 +88,10 @@ export class AppServer {
   #erased = new Set();
   #held = new Map();
 
-  constructor(directory, issuer) {
+  /** `policy` is the Content-Security-Policy of the pages. */
+  constructor(directory, issuer, { policy } = {}) {
     this.#directory = resolve(directory);
+    this.#policy = policy;
     this.#origin = new URL(issuer).origin;
   }
 
@@ -212,7 +220,6 @@ export class AppServer {
     const tokenIssuedAt = Math.floor(now / 1000);
     this.#tokens += 1;
     const tokenId = String(this.#tokens).padStart(TOKEN_ID_CHARACTERS, '0');
-    const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const claims = {
       iss: this.#origin,
       sub: owner.subject,
@@ -229,7 +236,7 @@ export class AppServer {
     });
     this.#tokensExpireAt = now + this.tokenSeconds * 1000;
     return {
-      accessToken: `${part({ alg: 'none' })}.${part(claims)}.${tokenId}`,
+      accessToken: unsignedToken(claims, tokenId),
       expiresAt: this.#tokensExpireAt,
       expiresIn: this.tokenSeconds,
       subject: owner.subject,
@@ -242,6 +249,7 @@ export class AppServer {
     const page = isFile ? path : join(this.#directory, 'index.html');
     const file = pathname === WORKER_PATH ? join(import.meta.dirname, 'worker.js') : page;
     const type = CONTENT_TYPES[extname(file)] ?? 'application/octet-stream';
-    return { headers: { 'content-type': type }, data: await readFile(file) };
+    const policy = this.#policy === undefined ? {} : { 'content-security-policy': this.#policy };
+    return { headers: { 'content-type': type, ...policy }, data: await readFile(file) };
   }
 }

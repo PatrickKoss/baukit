@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- `variantCacheVersion` names a Metro cache for every build, not only with `APP_VARIANT`. Metro keeps the `EXPO_PUBLIC_*` values inside its cached modules, so a build after a change of the API or sign-in host could still carry the old host. The function also takes the public app config as an optional second argument, because Expo puts the config into the web bundle and caches it the same way.
 - `new OidcError(...)` works in code that Babel compiles to ES5 classes, as Jest does with `jest-expo`. With `@babel/runtime` 7.29.14 or older it threw `TypeError: Cannot call a class as a function`, so `instanceof OidcError` was false for the caught error. Remove a `transform` with `engine: 'hermes'` from your Jest configuration if you added it for this.
 - A device clock that is set back no longer keeps an origin or a route blocked for the size of the jump. The next call cuts each hold to `maxRetryAfterHoldMs` or `maxCooldownMs` from the new time.
 

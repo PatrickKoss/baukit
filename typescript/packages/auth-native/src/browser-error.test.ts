@@ -44,7 +44,7 @@ it('tells a refusal of the browser client from an outage', () => {
 
 it('stops the renewal when the browser client refuses', async () => {
   const renew = vi.fn(() => Promise.reject(refused()));
-  scheduleTokenRenewal({ expiresAt: Date.now(), renew, random: () => 1 });
+  scheduleTokenRenewal({ issuedAt: 0, expiresAt: Date.now(), renew, random: () => 1 });
   await vi.advanceTimersByTimeAsync(300_000);
   expect(renew).toHaveBeenCalledOnce();
 });

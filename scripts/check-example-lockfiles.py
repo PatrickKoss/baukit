@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -44,6 +45,14 @@ def linked_examples(root: Path) -> list[Path]:
             lock_dir = lock_dir.parent
         directories.add(lock_dir)
     return sorted(directories)
+
+
+REGISTRY_BAUKIT_PACKAGE = re.compile(r"^  '(@baukit/[^@']+@\d[^'(]*)", re.MULTILINE)
+
+
+def registry_packages(lockfile: Path) -> list[str]:
+    """Our own packages that the lockfile takes from npm instead of from this checkout."""
+    return sorted(set(REGISTRY_BAUKIT_PACKAGE.findall(lockfile.read_text())))
 
 
 NESTED_CARGO_LOCKFILES = (("rust", "*/**/Cargo.lock"), ("examples", "**/Cargo.lock"))
@@ -112,6 +121,11 @@ def main() -> None:
             cwd=directory,
             check=True,
         )
+        if packages := registry_packages(directory / "pnpm-lock.yaml"):
+            raise SystemExit(
+                f"{directory.relative_to(root)} takes {', '.join(packages)} from npm;"
+                " add an override with the local path to its pnpm-workspace.yaml"
+            )
     if arguments.refresh:
         return
     stale = stale_cargo_lockfiles(root)

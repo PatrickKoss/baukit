@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { focusRingProblems } from '../keycloak-theme-focus.mjs';
+import { focusRingProblems } from '../keycloak-theme-focus.browser.mjs';
 import {
   formalGermanTexts,
   playwrightEntry,

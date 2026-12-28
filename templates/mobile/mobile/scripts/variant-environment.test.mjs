@@ -163,3 +163,17 @@ test('Metro bundles a variant with its own inputs and its own cache', () =>
     });
     assert.equal(new Set([plain, lab, other].map((config) => config.cacheVersion)).size, 3);
   }));
+
+test('Metro takes another cache after a change of a public value or the app version', () =>
+  withProject(async (project) => {
+    const cacheVersion = async (apiUrl) =>
+      (await metroConfig(project, { EXPO_PUBLIC_API_URL: apiUrl })).cacheVersion;
+    const first = await cacheVersion(fileInputs.EXPO_PUBLIC_API_URL);
+    assert.equal(await cacheVersion(fileInputs.EXPO_PUBLIC_API_URL), first);
+    assert.notEqual(await cacheVersion(shellInputs.EXPO_PUBLIC_API_URL), first);
+
+    const packageJson = join(project, 'package.json');
+    const content = JSON.parse(await readFile(packageJson, 'utf8'));
+    await writeFile(packageJson, JSON.stringify({ ...content, version: '999.0.0' }));
+    assert.notEqual(await cacheVersion(fileInputs.EXPO_PUBLIC_API_URL), first);
+  }));

@@ -826,10 +826,16 @@ or `failed`.
 | `runs` | `"file"`, the default: every trace file is one run. `"directory"`: the files of one directory come from several processes of one run, and the command merges them as `models trace --collect` does. |
 | `mutant` | A bug to plant in `file`: `old` occurs once and becomes `new`. Only `--mutants` reads it. |
 
-`--mutants` copies the repository into `.tools/model-mutants`, plants each `mutant` there, runs the paired
-test and expects TLC to reject a trace. A mutant whose traces all pass is reported as `SURVIVED`. A mutant
-that does not compile is an error, not a catch. When a mutant leaves no trace, the command runs the
-paired test once more without it and says whether the test writes a trace at all.
+`--mutants` copies the repository into `.tools/model-mutants`, and first runs each paired test once without a
+mutant. The test must pass and TLC must accept its traces. Otherwise one error names the test and the reason,
+and its mutants are not judged. Then the command plants each `mutant`, runs its paired test and expects TLC to reject a trace. A
+mutant whose traces all pass is reported as `SURVIVED`. A mutant that does not compile or leaves no trace is an
+error, not a catch.
+
+An `invalid` trace is an error too. A state key or an event name that the trace spec does not know, or a
+missing key, says that the mutant damaged the recording and nothing about the model. This also holds when TLC
+rejects another trace of the same run, because a damaged line can be missing there. Plant a bug that leaves
+the logged lines complete.
 
 A repository without a trace spec and without `models/verify.toml` passes without Java, a test or a
 download. The command exits 1 on a finding and 2 when it cannot run, for example when `old` no longer

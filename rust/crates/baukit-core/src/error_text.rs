@@ -101,16 +101,18 @@ fn describe(error: &(dyn Error + 'static)) -> Option<String> {
         .map(|error| server_error(error))
 }
 
-/// SQLSTATE class of a missing right, table or column. Its messages name objects of the schema.
+/// SQLSTATE classes of a refused login, a missing database, and a missing right, table or column.
+/// Their messages name roles and objects of the schema.
 #[cfg(feature = "sqlx-postgres")]
-const ACCESS_RULE_OR_SYNTAX: &str = "42";
+const NAMES_ONLY: [&str; 3] = ["28", "3D", "42"];
 
 /// Describes a database error for a log without the values of a row.
 ///
 /// PostgreSQL repeats a rejected value in some messages, for example `invalid input syntax for type
 /// uuid: "..."`, and sqlx repeats a value it cannot decode. This text has the SQLSTATE, the table
-/// and the constraint instead. Only class 42 keeps its message, because `permission denied for table
-/// jobs` names the table and no value.
+/// and the constraint instead. Only the classes 28, 3D and 42 keep their message, because `password
+/// authentication failed for user "app"` and `permission denied for table jobs` name a role or a table
+/// and no value.
 #[cfg(feature = "sqlx-postgres")]
 #[must_use]
 pub fn database_error_without_values(error: &sqlx::Error) -> String {
@@ -132,7 +134,7 @@ pub fn database_error_without_values(error: &sqlx::Error) -> String {
 #[cfg(feature = "sqlx-postgres")]
 fn server_error(error: &dyn sqlx::error::DatabaseError) -> String {
     let code = error.code().unwrap_or_default();
-    if code.starts_with(ACCESS_RULE_OR_SYNTAX) {
+    if NAMES_ONLY.iter().any(|class| code.starts_with(class)) {
         return format!("SQLSTATE {code}: {}", error.message());
     }
     let table = error.table().map(|table| format!(", table {table}"));
