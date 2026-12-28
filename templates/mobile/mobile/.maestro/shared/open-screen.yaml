@@ -5,4 +5,4 @@ appId: ${APP_ID}
     visible:
       id: screen<${SCREEN}>
     timeout: 30000
-- assertNotVisible: Something went wrong
+- assertNotVisible: .*Something went wrong.*
