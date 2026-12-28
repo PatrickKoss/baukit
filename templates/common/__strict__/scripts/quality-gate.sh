@@ -50,6 +50,28 @@ remove_temporary_paths() {
     rm -rf "$temporary_path"
   done
 }
+checkout_staging_dir=
+remove_checkout_staging_dir() {
+  [ -z "$checkout_staging_dir" ] || rm -rf "$checkout_staging_dir"
+  checkout_staging_dir=
+}
+# A shell runs a trap only after its foreground command has ended, but `wait` returns at a signal, see
+# https://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#tag_18_11
+waited_pid=
+run_until_signal() {
+  "$@" &
+  waited_pid=$!
+  waited_status=0
+  wait "$waited_pid" || waited_status=$?
+  waited_pid=
+  return "$waited_status"
+}
+stop_waited_command() {
+  [ -n "$waited_pid" ] || return 0
+  kill "$waited_pid" 2>/dev/null || true
+  wait "$waited_pid" 2>/dev/null || true
+  waited_pid=
+}
 test_postgres_container=
 # A session of its own keeps the next Ctrl-C at the terminal away from the docker client, which stops
 # at a signal even when its parent ignores it, see
@@ -87,7 +109,9 @@ remove_test_redis() {
 clean_up() {
   trap '' HUP INT TERM
 {% if context.backend %}  stop_fuzz
-{% endif %}  remove_temporary_paths
+{% endif %}  stop_waited_command
+  remove_checkout_staging_dir
+  remove_temporary_paths
   remove_test_postgres
   remove_test_redis
 }
@@ -102,13 +126,40 @@ trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
 baukit_remote=https://github.com/PatrickKoss/baukit.git
-baukit_clone_retry_seconds=5
+baukit_clone_waits='4 8 16 32'
+
+try_baukit_clone() {
+  run_until_signal git clone --quiet --branch "$1" --depth 1 "$baukit_remote" "$2" >&2 && return 0
+  rm -rf "$2"
+  return 1
+}
+
+# A clone exits 128 for a missing tag and for an outage, see
+# https://git-scm.com/docs/git-ls-remote#Documentation/git-ls-remote.txt---exit-code for the status 2
+baukit_tag_is_missing() {
+  tag_status=0
+  run_until_signal git ls-remote --exit-code --tags "$baukit_remote" "refs/tags/$1" >/dev/null || tag_status=$?
+  [ "$tag_status" -eq 2 ]
+}
+
+stop_at_missing_tag() {
+  if baukit_tag_is_missing "$1"; then
+    echo "quality gate: the baukit remote $baukit_remote has no tag $1. Set template_version in baukit.toml to a released version and copy scripts/quality-gate.sh of that version." >&2
+    return 1
+  fi
+}
 
 clone_baukit_tag() {
-  git clone --quiet --branch "$1" --depth 1 "$baukit_remote" "$2" >&2 && return 0
-  rm -rf "$2"
-  sleep "$baukit_clone_retry_seconds"
-  git clone --quiet --branch "$1" --depth 1 "$baukit_remote" "$2" >&2
+  for wait_seconds in $baukit_clone_waits; do
+    try_baukit_clone "$1" "$2" && return 0
+    stop_at_missing_tag "$1" || return
+    echo "quality gate: could not clone baukit $1, trying again in $wait_seconds s" >&2
+    run_until_signal sleep "$wait_seconds"
+  done
+  try_baukit_clone "$1" "$2" && return 0
+  stop_at_missing_tag "$1" || return
+  echo "quality gate: the baukit remote $baukit_remote was unreachable; could not cache $1 at $checkout_dir. This is a network failure, not a gate failure; rerun the gate." >&2
+  return 1
 }
 
 move_into_place() {
@@ -117,24 +168,21 @@ move_into_place() {
 
 cached_baukit_checkout() {
   checkout_dir=${XDG_CACHE_HOME:-$HOME/.cache}/baukit/checkouts/$1
-  if [ -d "$checkout_dir" ]; then
-    printf '%s\n' "$checkout_dir"
-    return 0
-  fi
-  mkdir -p "${checkout_dir%/*}"
-  staging_dir=$(mktemp -d "$checkout_dir.tmp.XXXXXX")
-  if ! clone_baukit_tag "$1" "$staging_dir/checkout"; then
-    rm -rf "$staging_dir"
-    echo "quality gate: the baukit remote $baukit_remote was unreachable; could not cache $1 at $checkout_dir. This is a network failure, not a gate failure; rerun the gate." >&2
-    return 1
-  fi
-  move_into_place "$staging_dir/checkout" "$checkout_dir" 2>/dev/null || true
-  rm -rf "$staging_dir"
   if [ ! -d "$checkout_dir" ]; then
-    echo "quality gate: could not move the baukit $1 checkout to $checkout_dir" >&2
-    return 1
+    mkdir -p "${checkout_dir%/*}"
+    checkout_staging_dir=$(mktemp -d "$checkout_dir.tmp.XXXXXX") || return
+    if ! clone_baukit_tag "$1" "$checkout_staging_dir/checkout"; then
+      remove_checkout_staging_dir
+      return 1
+    fi
+    move_into_place "$checkout_staging_dir/checkout" "$checkout_dir" 2>/dev/null || true
+    remove_checkout_staging_dir
+    if [ ! -d "$checkout_dir" ]; then
+      echo "quality gate: could not move the baukit $1 checkout to $checkout_dir" >&2
+      return 1
+    fi
   fi
-  printf '%s\n' "$checkout_dir"
+  baukit_root=$checkout_dir
 }
 
 baukit_root=
@@ -145,7 +193,7 @@ use_baukit_root() {
   if [ "$(manifest_value dependencies.baukit.source)" = "path" ]; then
     baukit_root=$(CDPATH='' cd -- "$(manifest_value dependencies.baukit.path)/.." && pwd)
   else
-    baukit_root=$(cached_baukit_checkout v{{ context.template_version }}) || exit 2
+    cached_baukit_checkout v{{ context.template_version }} || exit 2
   fi
   MISE_TRUSTED_CONFIG_PATHS="$baukit_root${MISE_TRUSTED_CONFIG_PATHS:+:$MISE_TRUSTED_CONFIG_PATHS}"
   export MISE_TRUSTED_CONFIG_PATHS

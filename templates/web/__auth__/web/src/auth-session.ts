@@ -101,6 +101,24 @@ function useSessionEvents(
   return { finishingSignIn, openingRegistration: finishingSignIn && opensRegistration };
 }
 
+/** A new `load` loads the account again. `account` counts the accounts that this page has loaded. */
+interface AccountLoad {
+  readonly account: number;
+  readonly request: ApiRequestInit;
+}
+
+/** State of one account. It is `initial` again at once for the next account, also after a late `set`. */
+function useAccountState<T>(account: number, initial: T): [T, (value: T) => void] {
+  const [state, setState] = useState({ account, value: initial });
+  const set = useCallback(
+    (value: T): void => {
+      setState({ account, value });
+    },
+    [account],
+  );
+  return [state.account === account ? state.value : initial, set];
+}
+
 interface SignedInIdentity {
   readonly signInSession: SignInSession | undefined;
   readonly sessionUnavailable: boolean;
@@ -108,11 +126,14 @@ interface SignedInIdentity {
 
 function useSignInSession(
   authenticated: boolean,
-  load: ApiRequestInit,
+  load: AccountLoad,
   setAuthError: (error: AuthError) => void,
 ): SignedInIdentity {
-  const [signInSession, setSignInSession] = useState<SignInSession>();
-  const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const [signInSession, setSignInSession] = useAccountState<SignInSession | undefined>(
+    load.account,
+    undefined,
+  );
+  const [sessionUnavailable, setSessionUnavailable] = useAccountState(load.account, false);
   useEffect(() => {
     if (!authenticated) {
       return;
@@ -137,7 +158,7 @@ function useSignInSession(
     return () => {
       active = false;
     };
-  }, [load, authenticated, setAuthError]);
+  }, [load, authenticated, setAuthError, setSessionUnavailable, setSignInSession]);
   return { signInSession, sessionUnavailable };
 }
 
@@ -164,17 +185,17 @@ async function confirmedUser(request: ApiRequestInit): Promise<ConfirmedUser> {
 /** Loads the user and returns whether that failed. */
 function useCurrentUser(
   authenticated: boolean,
-  load: ApiRequestInit,
+  load: AccountLoad,
   setConfirmed: (confirmed: ConfirmedUser) => void,
 ): boolean {
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useAccountState(load.account, false);
   useEffect(() => {
     if (!authenticated) {
       return;
     }
     let active = true;
     const confirm = confirmApiSession();
-    void confirmedUser(load)
+    void confirmedUser(load.request)
       .then((next) => {
         if (!active || !confirm(next.user.id)) return;
         setFailed(false);
@@ -188,20 +209,20 @@ function useCurrentUser(
     return () => {
       active = false;
     };
-  }, [load, authenticated, setConfirmed]);
+  }, [load, authenticated, setConfirmed, setFailed]);
   return failed;
 }
 
-/** Each new `load` loads the account again. Only a press passes the hold after network failures. */
+/** Only a press passes the hold after network failures. */
 function useAccountLoads(setConfirmed: (confirmed: undefined) => void) {
-  const [load, setLoad] = useState<ApiRequestInit>({});
+  const [load, setLoad] = useState<AccountLoad>({ account: 0, request: {} });
   const retrySession = useCallback((): void => {
-    setLoad({ passNetworkHold: true });
+    setLoad(({ account }) => ({ account, request: { passNetworkHold: true } }));
   }, []);
   const loadNextAccount = useCallback((): void => {
     endApiSession();
     setConfirmed(undefined);
-    setLoad({});
+    setLoad(({ account }) => ({ account: account + 1, request: {} }));
   }, [setConfirmed]);
   return { load, retrySession, loadNextAccount };
 }

@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import shutil
@@ -14,10 +15,17 @@ ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
 PROCESS_RUNNER = ROOT / "templates/common/scripts/process_runner.py"
 FAKE_GIT = """#!/bin/sh
+[ "$1" != ls-remote ] || { echo "fatal: unable to list the remote" >&2; exit 128; }
+[ -z "${GIT_HANGS:-}" ] || { echo "cloning" >&2; exec sleep 60; }
 printf '%s\\n' "$*" >> "$GIT_LOG"
-[ -n "${GIT_FAILS:-}" ] && exit 128
 for target; do :; done
-mkdir -p "$target/cli"
+[ ! -e "$target" ] || { echo "fatal: $target already exists" >&2; exit 128; }
+mkdir -p "$target"
+if [ "$(wc -l < "$GIT_LOG")" -le "${GIT_FAILURES:-0}" ]; then
+  echo "fatal: unable to access the remote" >&2
+  exit 128
+fi
+mkdir "$target/cli"
 """
 FAKE_UV = '#!/bin/sh\nprintf \'%s\\n\' "$*" > "$UV_ARGS"\n'
 
@@ -191,48 +199,77 @@ class NativeLintTests(unittest.TestCase):
                 self.assertEqual(len(calls), 3)
 
 
-def cached_checkout_script():
+RECORDED_SLEEP = 'sleep() { echo "$1" >> "$SLEEP_LOG"; }\n'
+
+
+def clone_waits():
+    match = re.search(r"^baukit_clone_waits=.*\n", GATE.read_text(), re.M)
+    assert match, "the strict gate does not say how long it waits between clones"
+    return match.group(0)
+
+
+def cleanup_and_traps():
+    """The part of the gate that removes what a stopped run leaves, as rendered with a backend."""
+    source = GATE.read_text()
+    start = source.index("temporary_paths=\n")
+    end = source.index("trap 'clean_up_and_exit 143' TERM\n")
+    return re.sub(r"{%.*?%}", "", source[start:end]) + "trap 'clean_up_and_exit 143' TERM\n"
+
+
+def cached_checkout_script(remote="https://example.invalid/baukit.git", sleep=RECORDED_SLEEP):
     return (
-        "baukit_remote=https://example.invalid/baukit.git\n"
-        "baukit_clone_retry_seconds=0\n"
+        "set -eu\n"
+        + cleanup_and_traps()
+        + f"baukit_remote={remote}\n"
+        + clone_waits()
+        + sleep
+        + gate_function("try_baukit_clone")
+        + gate_function("baukit_tag_is_missing")
+        + gate_function("stop_at_missing_tag")
         + gate_function("clone_baukit_tag")
         + gate_function("move_into_place")
         + gate_function("cached_baukit_checkout")
-        + "cached_baukit_checkout v1.2.3"
+        + "cached_baukit_checkout v1.2.3 || exit 1\n"
+        + "printf '%s\\n' \"$baukit_root\"\n"
     )
 
 
 def without_cache_lookup(script):
-    lookup = '  if [ -d "$checkout_dir" ]; then\n    printf'
+    lookup = '  if [ ! -d "$checkout_dir" ]; then\n    mkdir'
     assert lookup in script
-    return script.replace(lookup, "  if false; then\n    printf", 1)
+    return script.replace(lookup, "  if true; then\n    mkdir", 1)
 
 
 class CachedBaukitCheckoutTests(unittest.TestCase):
-    def run_checkout(self, root, git_fails=False, script=None):
+    def environment(self, root, git_failures=0):
         bin_dir = root / "bin"
         bin_dir.mkdir()
         (bin_dir / "git").write_text(FAKE_GIT)
         (bin_dir / "git").chmod(0o755)
-        env = {
+        return {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "XDG_CACHE_HOME": str(root / "cache"),
             "GIT_LOG": str(root / "git.log"),
+            "GIT_FAILURES": str(git_failures),
+            "SLEEP_LOG": str(root / "sleep.log"),
         }
-        if git_fails:
-            env["GIT_FAILS"] = "1"
+
+    def run_checkout(self, root, git_failures=0, script=None):
         return run_process(
             ["sh", "-c", script or cached_checkout_script()],
             capture_output=True,
             text=True,
             check=False,
             cwd=root,
-            env=env,
+            env=self.environment(root, git_failures),
         )
 
     def git_calls(self, root):
         log = root / "git.log"
         return log.read_text().splitlines() if log.exists() else []
+
+    def waits(self, root):
+        return [int(seconds) for seconds in (root / "sleep.log").read_text().split()]
 
     def test_an_existing_checkout_is_reused_without_git(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -269,17 +306,93 @@ class CachedBaukitCheckoutTests(unittest.TestCase):
             self.assertFalse((checkouts / "v1.2.3/checkout").exists())
             self.assertEqual([path.name for path in checkouts.iterdir()], ["v1.2.3"])
 
-    def test_an_unreachable_remote_is_retried_once_then_named(self):
+    def test_a_remote_that_comes_back_before_the_last_try_is_cloned(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result = self.run_checkout(root, git_fails=True)
+            checkout = root / "cache/baukit/checkouts/v1.2.3"
+            result = self.run_checkout(root, git_failures=4)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), str(checkout))
+            self.assertTrue((checkout / "cli").is_dir())
+            self.assertEqual(len(self.git_calls(root)), 5)
+            waits = self.waits(root)
+            self.assertEqual(waits, sorted(set(waits)))
+            self.assertAlmostEqual(sum(waits), 60, delta=10)
+
+    def test_an_unreachable_remote_is_named_after_five_tries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self.run_checkout(root, git_failures=5)
             self.assertEqual(result.returncode, 1)
-            self.assertEqual(len(self.git_calls(root)), 2)
+            self.assertEqual(len(self.git_calls(root)), 5)
+            self.assertEqual(result.stderr.count("fatal: unable to access the remote"), 5)
             self.assertIn(
                 "baukit remote https://example.invalid/baukit.git was unreachable", result.stderr
             )
             self.assertIn(str(root / "cache/baukit/checkouts/v1.2.3"), result.stderr)
             self.assertEqual(list((root / "cache/baukit/checkouts").iterdir()), [])
+
+    def test_a_tag_that_the_remote_does_not_have_fails_at_once_and_is_named(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            remote = root / "remote"
+            git = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+            run_process([*git, "init", "--quiet", str(remote)], check=True)
+            for command in (["commit", "--quiet", "--allow-empty", "-m", "a"], ["tag", "v1.2.30"]):
+                run_process([*git, "-C", str(remote), *command], check=True)
+            environment = self.environment(root)
+            (root / "bin/git").unlink()
+            result = run_process(
+                ["sh", "-c", cached_checkout_script(f"file://{remote}")],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=root,
+                env=environment,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"file://{remote} has no tag v1.2.3.", result.stderr)
+            self.assertNotIn("unreachable", result.stderr)
+            self.assertFalse((root / "sleep.log").exists())
+            self.assertEqual(list((root / "cache/baukit/checkouts").iterdir()), [])
+
+    def stop_checkout(self, root, number, ready, **options):
+        environment = self.environment(root, git_failures=5) | options
+        script = cached_checkout_script(sleep="")
+        with start_process(
+            ["sh", "-c", script],
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=root,
+            env=environment,
+            start_new_session=True,
+        ) as gate:
+            try:
+                while ready not in (line := gate.stderr.readline()):
+                    self.assertTrue(line, "the gate ended before it waited")
+                time.sleep(0.2)
+                os.kill(gate.pid, number)
+                status = gate.wait(timeout=2)
+                with self.assertRaises(ProcessLookupError):
+                    os.killpg(gate.pid, 0)
+                return status
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(gate.pid, signal.SIGKILL)
+
+    def test_a_stopped_gate_ends_at_once_and_removes_only_its_own_folder(self):
+        for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            for ready, options in (("trying again in", {}), ("cloning", {"GIT_HANGS": "1"})):
+                with (
+                    self.subTest(number=number, ready=ready),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    other_run = root / "cache/baukit/checkouts/v1.2.3.tmp.other"
+                    other_run.mkdir(parents=True)
+                    status = self.stop_checkout(root, number, ready, **options)
+                    self.assertEqual(status, 128 + number)
+                    self.assertEqual(list(other_run.parent.iterdir()), [other_run])
 
 
 RUN_BAUKIT_CLI_SCRIPT = (
