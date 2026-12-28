@@ -1,6 +1,10 @@
 import { isRecord } from '@baukit/type-guards';
 
-import { browserOidcEnvironment, type OidcClientEnvironment } from './oidc-client.js';
+import {
+  browserOidcEnvironment,
+  type OidcClientConfig,
+  type OidcClientEnvironment,
+} from './oidc-client.js';
 import {
   sessionExpiredEvent,
   type ErasedProfile,
@@ -8,6 +12,15 @@ import {
   type SessionExpiredEvent,
   type SessionExpiredReason,
 } from './session-events.js';
+
+export interface BrowserSessionClientConfig extends OidcClientConfig {
+  /** Origin (and optional base path) of the backend that mounts `/auth/session`. */
+  readonly apiBaseUrl: string;
+  /** Defaults to 30 seconds. */
+  readonly refreshLeewaySeconds?: number;
+  /** Where the provider returns from its sign-out page. Defaults to `redirectUri`. */
+  readonly postLogoutRedirectUri?: string;
+}
 
 /** The part of the Web Locks API the session client needs. */
 export interface SessionLocks {
@@ -35,6 +48,10 @@ export interface IssuedSession {
   /** Seconds until expiry, measured from when the response was sent. */
   readonly expiresIn?: number;
   readonly subject: string;
+}
+
+export interface MemoryToken extends IssuedSession {
+  readonly receivedAt: number;
 }
 
 /** Sign-in state kept in localStorage beside a session counter. It holds no token. */
@@ -207,6 +224,10 @@ export function readEndSessionUrl(value: unknown): string | undefined {
   }
 }
 
+/**
+ * What `BrowserSessionClient` uses of the page when it gets no environment. Spread it to replace one part,
+ * such as `fetch`. Call it only in a browser.
+ */
 export function browserSessionEnvironment(): BrowserSessionEnvironment {
   const base = browserOidcEnvironment();
   const lockManager = typeof navigator === 'undefined' ? undefined : navigator.locks;

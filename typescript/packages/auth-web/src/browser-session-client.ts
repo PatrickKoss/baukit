@@ -4,12 +4,14 @@ import {
   readEndSessionUrl,
   readSessionMessage,
   type AccountHint,
+  type BrowserSessionClientConfig,
   type BrowserSessionEnvironment,
   type IssuedSession,
+  type MemoryToken,
   type SessionChannel,
   type SessionMessage,
+  type SignedOutMessage,
   type SignedOutReason,
-  localExpiry,
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
@@ -18,13 +20,16 @@ import {
   removeErasedCookie,
   requestLogout,
   type LogoutTransport,
+  type RunningLogout,
 } from './logout-request.js';
-import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
+import { isFreshToken, localSession, memoryToken, unexpiredTokenOr } from './memory-token.js';
+import { OidcClient, type AuthorizationCallback } from './oidc-client.js';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { ProviderSignOut } from './provider-sign-out.js';
 import { continueSignInOrThrow } from './repeated-sign-in.js';
 import { refreshLeewayMs } from './refresh-leeway.js';
 import { SessionBackend } from './session-backend.js';
+import { SessionDoubt } from './session-doubt.js';
 import { SessionHandoff } from './session-handoff.js';
 import { SessionOrder } from './session-order.js';
 import { SessionRecord } from './session-record.js';
@@ -40,26 +45,7 @@ import {
 import { SessionTurns } from './session-turns.js';
 import { UnfinishedSignIn } from './unfinished-sign-in.js';
 
-export interface BrowserSessionClientConfig extends OidcClientConfig {
-  /** Origin (and optional base path) of the backend that mounts `/auth/session`. */
-  readonly apiBaseUrl: string;
-  /** Defaults to 30 seconds. */
-  readonly refreshLeewaySeconds?: number;
-  /** Where the provider returns from its sign-out page. Defaults to `redirectUri`. */
-  readonly postLogoutRedirectUri?: string;
-}
-
 const HTTP_NO_CONTENT = 204;
-
-interface RunningLogout {
-  readonly subject: string | undefined;
-  readonly isEnded: () => boolean;
-  readonly result: Promise<boolean>;
-}
-
-interface MemoryToken extends IssuedSession {
-  readonly receivedAt: number;
-}
 
 /**
  * Browser sign-in against the product backend's `/auth/session` routes. The
@@ -76,9 +62,11 @@ export class BrowserSessionClient {
   private readonly order: SessionOrder;
   private readonly unfinished: UnfinishedSignIn;
   private readonly turns: SessionTurns;
+  private readonly doubt = new SessionDoubt();
   private readonly handoff = new SessionHandoff();
   private readonly channel: SessionChannel | undefined;
   private readonly listeners = new SessionListeners();
+  private readonly otherErasures = new SessionListeners<ErasedProfile>();
   private token: MemoryToken | undefined;
   /** The account this tab shows. The account hint can already name the one from another tab. */
   private subject: string | undefined;
@@ -209,6 +197,14 @@ export class BrowserSessionClient {
 
   public subscribeSessionExpired(listener: SessionExpiredListener): () => void {
     return this.onSessionExpired(listener);
+  }
+
+  /**
+   * Tells which profile another tab erased when that news arrives after the next sign-in. The session of
+   * this tab goes on, so delete only the local data of the named profile.
+   */
+  public onOtherProfileErased(listener: (erased: ErasedProfile) => void): () => void {
+    return this.otherErasures.add(listener);
   }
 
   /**
@@ -356,45 +352,35 @@ export class BrowserSessionClient {
     }
     const current = this.token;
     if (this.revision !== requestedAt) {
-      if (current === undefined) {
-        return undefined;
-      }
-      if (this.isFresh(current)) {
-        return current.accessToken;
-      }
+      if (current === undefined) return undefined;
+      if (this.doubt.current() === undefined && this.isFresh(current)) return current.accessToken;
     }
     try {
       return await this.refresh();
     } catch (error) {
-      return this.unexpiredTokenOr(error);
+      return unexpiredTokenOr(error, this.token, this.environment.now());
     }
-  }
-
-  /** Keeps a still-valid token through a retryable refresh failure. */
-  private unexpiredTokenOr(error: unknown): string {
-    const current = this.token;
-    const retryable = error instanceof OidcError && error.retryable;
-    if (retryable && current !== undefined && current.expiresAt > this.environment.now()) {
-      return current.accessToken;
-    }
-    throw error;
   }
 
   private async refresh(): Promise<string | undefined> {
-    const revision = this.revision;
+    const { revision } = this;
+    const asked = this.doubt.current();
     const session = await this.backend.refresh();
     if (this.revision !== revision) {
       return this.token?.accessToken;
     }
     if (session === undefined) this.record.countEnded();
-    if (this.account() === undefined) {
+    const newest = this.doubt.current();
+    if (this.account() === undefined && newest === undefined) {
       return this.followClearing(revision);
     }
     if (session === undefined) {
-      this.expire('refresh_rejected');
+      if (newest === undefined) this.expire('refresh_rejected');
+      else this.endAsTold(newest);
       return undefined;
     }
     this.accept(session, { newSignIn: false });
+    this.doubt.answered(asked, newest);
     return session.accessToken;
   }
 
@@ -405,7 +391,7 @@ export class BrowserSessionClient {
    */
   private async followClearing(revision: number): Promise<string | undefined> {
     await this.handoff.next();
-    if (this.revision === revision && this.account() === undefined) {
+    if (this.revision === revision && !this.account() && !this.doubt.current()) {
       this.clearLocal();
       this.listeners.notify(sessionExpiredEvent('signed_out'));
     }
@@ -413,17 +399,15 @@ export class BrowserSessionClient {
   }
 
   private accept(issued: IssuedSession, options: { readonly newSignIn: boolean }): void {
-    const session: IssuedSession = {
-      accessToken: issued.accessToken,
-      expiresAt: localExpiry(issued, this.environment.now()),
-      subject: issued.subject,
-    };
+    const session = localSession(issued, this.environment.now());
     const accountChanged = this.remember(session);
     if (options.newSignIn) this.record.countSignIn();
     else this.record.countIssued();
     this.order.hold();
     const hint = this.account();
-    if (options.newSignIn || (hint !== undefined && hint.subject !== session.subject)) {
+    const isHintLost = hint === undefined && this.doubt.current() !== undefined;
+    this.doubt.clear();
+    if (options.newSignIn || isHintLost || (hint && hint.subject !== session.subject)) {
       this.record.setAccount({ subject: session.subject, signedInAt: this.environment.now() });
     }
     this.broadcast({ type: 'session', ...session });
@@ -437,19 +421,27 @@ export class BrowserSessionClient {
     const accountChanged = this.subject !== undefined && this.subject !== session.subject;
     this.revision += 1;
     this.subject = session.subject;
-    this.token = {
-      accessToken: session.accessToken,
-      expiresAt: session.expiresAt,
-      subject: session.subject,
-      receivedAt: this.environment.now(),
-    };
+    this.token = memoryToken(session, this.environment.now());
     return accountChanged;
   }
 
   private receive(message: SessionMessage | undefined): void {
-    if (message === undefined || this.order.isOutdated(message)) {
+    if (message === undefined) return;
+    if (this.order.isOutdated(message)) {
+      if (message.type === 'signed-out' && message.erased !== undefined) {
+        this.otherErasures.notify(message.erased);
+      }
       return;
     }
+    const doubt = this.order.doubt(message, this.token !== undefined);
+    if (doubt !== undefined) {
+      this.handoff.arrived();
+      this.doubt.raise(doubt, this.refreshPromise, () =>
+        this.getAccessToken({ forceRefresh: true }),
+      );
+      return;
+    }
+    if (message.generation !== undefined) this.doubt.clear();
     if (message.type === 'session') {
       this.order.hold(message.generation);
       const accountChanged = this.remember(message);
@@ -460,10 +452,17 @@ export class BrowserSessionClient {
       return;
     }
     this.order.end(message.generation);
+    this.doubt.clear();
     this.revision += 1;
     this.token = undefined;
     this.subject = undefined;
     this.handoff.arrived();
+    this.listeners.notify(signedOutEvent(message));
+  }
+
+  private endAsTold(message: SignedOutMessage): void {
+    this.clearLocal();
+    this.broadcast(message);
     this.listeners.notify(signedOutEvent(message));
   }
 
@@ -480,6 +479,7 @@ export class BrowserSessionClient {
 
   private clearLocal(): void {
     this.clearings += 1;
+    this.doubt.clear();
     this.order.end();
     this.unfinished.end();
     this.revision += 1;
@@ -494,7 +494,6 @@ export class BrowserSessionClient {
   }
 
   private isFresh(token: MemoryToken): boolean {
-    const window = Math.min(this.refreshLeewayMs, (token.expiresAt - token.receivedAt) / 2);
-    return token.expiresAt > this.environment.now() + window;
+    return isFreshToken(token, this.environment.now(), this.refreshLeewayMs);
   }
 }

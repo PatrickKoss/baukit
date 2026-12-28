@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  BrowserSessionClient,
+  browserSessionEnvironment,
   OidcClient,
   OidcError,
   buildAuthorizationUrl,
@@ -11,6 +13,7 @@ import {
   discoveryResponse,
   fakeBrowser,
   jsonResponse,
+  MemoryStorage,
   readLoginTransaction,
   required,
   type Tab,
@@ -164,5 +167,35 @@ describe('OidcClient', () => {
     const failure = await client.discover().catch((error: unknown) => error);
     expect(failure).toMatchObject({ code: 'issuer_mismatch' });
     expect(safeAuthErrorMessage(failure)).not.toContain('token-secret');
+  });
+});
+
+describe('browserSessionEnvironment', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('gives an app the environment of the page to change one part of it', async () => {
+    const request = vi.fn((_name: string, callback: () => Promise<unknown>) => callback());
+    vi.stubGlobal('window', {
+      location: { href: 'https://app.example.test/start' },
+      localStorage: new MemoryStorage(),
+      sessionStorage: new MemoryStorage(),
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+    const environment = {
+      ...browserSessionEnvironment(),
+      fetch: () => Promise.resolve(new Response(null, { status: 204 })),
+    };
+
+    const client = new BrowserSessionClient(
+      { ...CONFIG, apiBaseUrl: 'https://api.example.test' },
+      environment,
+    );
+    await expect(client.logout({ endIdpSession: false })).resolves.toBe(false);
+    client.dispose();
+
+    expect(environment.currentUrl()).toBe('https://app.example.test/start');
+    expect(request).toHaveBeenCalledWith('oidc:refresh', expect.any(Function));
   });
 });
