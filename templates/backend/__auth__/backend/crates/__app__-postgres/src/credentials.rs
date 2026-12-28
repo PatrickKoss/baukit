@@ -23,6 +23,25 @@ pub(crate) async fn user_id(
         .await
 }
 
+/// The account row of `subject`, created when it is missing. Call it behind the erasure fence.
+pub(crate) async fn ensure_user_id(
+    connection: &mut PgConnection,
+    subject: &str,
+) -> Result<Uuid, sqlx::Error> {
+    if let Some(known) = user_id(&mut *connection, subject).await? {
+        return Ok(known);
+    }
+    sqlx::query_scalar(
+        "INSERT INTO user_identities (user_id, subject) VALUES ($1, $2) \
+         ON CONFLICT (subject) DO UPDATE SET subject = EXCLUDED.subject \
+         RETURNING user_id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(subject)
+    .fetch_one(connection)
+    .await
+}
+
 /// The account row of a caller whose token or grant hangs on it.
 async fn credential_owner(
     connection: &mut PgConnection,

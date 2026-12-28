@@ -70,6 +70,8 @@ impl ApiPorts for ProductPorts {
     type Consent = crate::ProductConsentStore;
     type ApiTokens = crate::ProductApiTokenStore;
     type ClientGrants = crate::ProductClientGrantStore;
+    type Activity = baukit_audit::PostgresActivityLog;
+    type ActivityLabels = crate::ProductActivityLabels;
 {% elif context.platform %}    type Items = PostgresItemRepository;
 {% else %}    type Items = ItemStore;
 {% endif %}}
@@ -162,12 +164,12 @@ where
     }
     late.push(platform.router);
 {% endif %}{% if context.mcp %}    let item_reads = Arc::new(deps.item_service.clone());
-    let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
+    let accounts = deps.api_state.account_scopes();
     // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp = baukit_mcp::router(
         config.product.mcp.clone(),
         mcp_caller_verifier(config, &deps.verifier).await?,
-        mcp_services,
+        {{ context.app_crate }}_mcp::services(item_reads, accounts),
         mcp_store(config, limits.as_ref())?,
         ClientGrantPolicy::new(
             mcp_policy(&config.product.auth, &config.product.mcp)?,
@@ -239,6 +241,7 @@ async fn session_router<P: ApiPorts, V: IdentityVerifier>(
         issuer: &config.product.auth.issuer,
         http,
         pool: deps.pool.clone(),
+        erasures: deps.api_state.erasure.service.store().clone(),
         keys: deps.session_keys.clone(),
         rate_limit,
         rate_limit_store,

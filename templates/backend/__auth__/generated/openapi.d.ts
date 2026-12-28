@@ -133,6 +133,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_activity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/consents": {
         parameters: {
             query?: never;
@@ -249,6 +265,75 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Who acted. */
+        ActivityActorDto: {
+            kind: components["schemas"]["ActivityActorKindDto"];
+            /** @description The name of a member. */
+            label?: string;
+        };
+        /** @enum {string} */
+        ActivityActorKindDto: "self" | "member" | "former_member" | "support" | "system";
+        /** @description One thing that happened in the account. */
+        ActivityEntryDto: {
+            /** @description The code of the action, such as `note.deleted`. */
+            action: string;
+            actor: components["schemas"]["ActivityActorDto"];
+            /**
+             * Format: int64
+             * @description How many objects or repeats the entry counts.
+             */
+            count: number;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description RFC 3339 in UTC.
+             */
+            occurredAt: string;
+            outcome: components["schemas"]["ActivityOutcomeDto"];
+            /** @description What the action changed. Missing when the action has no target. */
+            target?: components["schemas"]["ActivityTargetDto"];
+            /** @description The credential, only when the caller acted. */
+            via?: components["schemas"]["ActivityViaDto"];
+        };
+        /**
+         * @description Whether the action happened or was refused.
+         * @enum {string}
+         */
+        ActivityOutcomeDto: "succeeded" | "denied";
+        /** @description One page of the feed, newest first. */
+        ActivityPageDto: {
+            items: components["schemas"]["ActivityEntryDto"][];
+            /** @description The `cursor` of the next page, null on the last one. */
+            nextCursor: string | null;
+        };
+        /** @description What an action changed. */
+        ActivityTargetDto: {
+            /**
+             * Format: uuid
+             * @description Missing for a batch.
+             */
+            id?: string;
+            /** @description The kind of object, such as `note`. */
+            kind: string;
+            /** @description Its name now. Missing after its deletion. */
+            label?: string;
+        };
+        /** @description The credential of an action. */
+        ActivityViaDto: {
+            /** @description False after its revocation or expiry. Missing after its deletion. */
+            active?: boolean;
+            /**
+             * Format: uuid
+             * @description The id of the API token or client grant.
+             */
+            id?: string;
+            kind: components["schemas"]["ActivityViaKindDto"];
+            /** @description Its name now. Missing after its deletion. */
+            label?: string;
+        };
+        /** @enum {string} */
+        ActivityViaKindDto: "session" | "api_token" | "oauth_client" | "system";
         /** @description An OAuth client that is connected to the account. */
         AgentGrantDto: {
             /** @description Neither revoked nor expired. */
@@ -2270,6 +2355,136 @@ export interface operations {
             };
         };
     };
+    list_activity: {
+        parameters: {
+            query: {
+                /** @description Start of the period, included. Keep it while you follow `nextCursor`. */
+                from: string;
+                /** @description End of the period, excluded, at most 92 days after `from`. */
+                to: string;
+                /** @description Only these action codes. Repeat the parameter for more than one. */
+                action?: string[];
+                via?: "session";
+                /** @description Only actions made with this API token or client grant. Not with `via`. */
+                viaId?: string;
+                /** @description Only actions on this object. */
+                targetId?: string;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `nextCursor` of the page before, with the same period and filters. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the caller's activity, newest first */
+            200: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPageDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    /** @description Bearer authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description permission_denied: not the user's own session */
+            403: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The rate limit was exceeded; wait for Retry-After. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description An internal error occurred. */
+            500: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request deadline passed; a write may have committed. */
+            504: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     current_consents: {
         parameters: {
             query?: never;
@@ -2805,7 +3020,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Everything stored about the caller, in the baukit data subject export format version 1 */
+            /** @description Everything stored about the caller, in the baukit data subject export format version 1. The category activity holds the newest 10000 entries of the feed; GET /me/activity reads older ones */
             200: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */

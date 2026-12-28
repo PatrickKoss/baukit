@@ -1,4 +1,6 @@
-use baukit_audit::PostgresAuditEvents;
+use baukit_audit::{
+    FeedOwner, PostgresActivityLog, PostgresAuditEvents, TransactionalActivityLog as _,
+};
 use baukit_auth::{client_grant::erase_owner_client_grants, erase_owner_api_tokens};
 use baukit_data_subject::consent::withdraw_and_erase_consents;
 use baukit_sync::trace::SyncTrace;
@@ -11,16 +13,19 @@ use crate::{credentials, sync_owner_id};
 #[derive(Clone, Debug)]
 pub struct PostgresProfileErasure {
     audit: PostgresAuditEvents,
+    feed: PostgresActivityLog,
     sync_trace: SyncTrace,
 {% if context.platform %}    identity_domain: Option<String>,
 {% endif %}}
 
 impl PostgresProfileErasure {
-    /// Records the withdrawal of each active consent through `audit`.
+    /// Records the withdrawal of each active consent through `audit` and deletes the account from
+    /// `feed`. `audit` writes no copies to the feed, or a withdrawal would create it again.
     #[must_use]
-    pub fn new(audit: PostgresAuditEvents) -> Self {
+    pub fn new(audit: PostgresAuditEvents, feed: PostgresActivityLog) -> Self {
         Self {
             audit,
+            feed,
             sync_trace: SyncTrace::disabled(),
 {% if context.platform %}            identity_domain: None,
 {% endif %}        }
@@ -48,7 +53,7 @@ impl PostgresProfileErasure {
 
 impl baukit_erasure::ProductErasure for PostgresProfileErasure {
     /// Takes its locks in the order of the writes, or an erasure and a write can deadlock: the sync
-    /// counter and the items, the credentials, the account row, the audit log.
+    /// counter and the items, the credentials, the feed, the account row, the audit log.
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn erase(
         &self,
@@ -81,6 +86,10 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
         if let Some(user_id) = credentials::user_id(&mut *connection, subject).await? {
             erase_owner_client_grants(&mut *connection, user_id).await?;
             erase_owner_api_tokens(&mut *connection, user_id).await?;
+            self.feed
+                .forget_in(&mut *connection, FeedOwner::Account(user_id))
+                .await
+                .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
         }
         sqlx::query("DELETE FROM user_identities WHERE subject = $1")
             .bind(subject)

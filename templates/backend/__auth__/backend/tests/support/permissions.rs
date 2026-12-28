@@ -56,6 +56,11 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("delete", "/agent-grants/{id}", UNKNOWN_ID)
         .route("post", "/agent-grants/{id}/reconnect", UNKNOWN_ID)
         .route("delete", "/me", SIGNED_IN)
+        .exclude(
+            "get",
+            "/me/activity",
+            "needs a period in its query; activity.rs proves who gets which entries",
+        )
 }
 {% if context.platform %}
 /// Settings of a product whose hub lists `member` and `owner` in the fixture organization.
