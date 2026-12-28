@@ -1,6 +1,6 @@
 //! The activity feed on PostgreSQL, through the router that the binary serves.
 
-use std::{collections::BTreeSet, error::Error};
+use std::collections::BTreeSet;
 
 use axum::http::{Method, StatusCode};
 use baukit_audit::{
@@ -8,7 +8,7 @@ use baukit_audit::{
 };
 use baukit_auth::{access::Permission, client_grant::recheck_credential};
 use baukit_core::clock::SystemClock;
-use baukit_erasure::{ErasureError, FeedScope, WriteFence, with_security_feed};
+use baukit_erasure::{FeedScope, WriteFence, with_security_feed};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -256,18 +256,6 @@ impl WriteAtRecheck {
     }
 }
 
-/// Whether the account was erased, and not a deadlock or another fault of the database.
-fn names_the_erasure(error: &(dyn Error + 'static)) -> bool {
-    let mut cause = Some(error);
-    while let Some(error) = cause {
-        if matches!(error.downcast_ref(), Some(ErasureError::ProfileErased)) {
-            return true;
-        }
-        cause = error.source();
-    }
-    false
-}
-
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn a_write_a_revoke_and_an_erasure_at_once_all_finish() -> TestResult {
@@ -291,8 +279,7 @@ async fn a_write_a_revoke_and_an_erasure_at_once_all_finish() -> TestResult {
     world.blocked(2).await?;
     write.finish(&world).await?;
 
-    let refused = revoke.await?.err().ok_or("the revoke passed the erasure")?;
-    assert!(names_the_erasure(&refused), "{refused:?}");
+    assert!(revoke.await??, "the revoke waited before the erasure");
     let erased = erase.await?.map_err(|error| error.to_string())?;
     assert!(erased.status.is_success(), "{}", erased.body);
     for table in [
