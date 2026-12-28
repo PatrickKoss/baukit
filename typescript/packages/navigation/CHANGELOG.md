@@ -7,7 +7,8 @@
 - The bar and the rail on the web keep their height while an icon font loads. The icon box of an entry is 26 px high.
 - `@baukit/navigation/web` marks the button of the section with the open page, and the button of a profile menu with the open page, with `aria-current="true"`. Before, a closed section told a screen reader nothing about the open page in it. `@baukit/navigation/native` already did this in a web build. Links and menu entries keep `aria-current="page"`. A style or test that matches any `[aria-current]` now also finds these buttons.
 - On Android and iOS the initials of the profile keep a visible circle while the profile entry is selected. The circle had the same color as the selected entry. It now has the `background` of the theme there.
-- `startScrollHistory` keeps a restored position when a shorter screen follows, and waits for a page that takes longer than 5 seconds to load. Before, it stopped once the position had held for 300 ms, and a later screen as high as the window left the page at the top. It stops when the user acts, the app scrolls or another page opens.
+- `startScrollHistory` keeps a restored position when a shorter screen follows, also one that is gone within a frame, and waits for a page that takes longer than 5 seconds to load. Before, it stopped once the position had held for 300 ms, and a later screen as high as the window left the page at the top. It stops when the user acts, the app scrolls or another page opens. If the page scrolls up within two frames of a change of the DOM, the restored position comes back, at most twice for each visit.
+- New: `stopScrollRestore()` gives up the restored position of the open page. Call it right before your own scroll on a screen that always opens at the top or at its heading, such as a first-run wizard.
 
 ## 0.52.0
 

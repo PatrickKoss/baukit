@@ -74,10 +74,11 @@ startScrollHistory();
 new page at the top and restores the window's position on Back, Forward and reload. While the
 page is too short for that position it waits, also when a shorter screen replaces a restored
 page. It stops when the user acts, the app scrolls or another page opens. A screen that always
-opens at the top, such as a first-run wizard, calls `stopScrollRestore()` right before its own
-`window.scrollTo(0, 0)`. Otherwise the restored position wins after a reload.
+opens at the top or at its heading, such as a first-run wizard, calls `stopScrollRestore()` right
+before its own scroll. Otherwise the restored position wins after a reload.
 
-`backOrReplace` and `startScrollHistory` use the Navigation API. Without it, Back opens the fallback and the browser handles the scroll position.
+`backOrReplace` and `startScrollHistory` use the Navigation API. Without it, Back opens the
+fallback and the browser handles the scroll position.
 
 An Expo Router app uses the hook and sets up its tabs like this:
 

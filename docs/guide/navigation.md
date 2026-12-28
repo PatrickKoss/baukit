@@ -277,7 +277,7 @@ Back shows the screens in the order the user saw them, with one limit. As in pla
 
 An app that writes `history.pushState` itself calls `startScrollHistory()` from `@baukit/navigation` once at startup, as `src/bootstrap.tsx` of the web template does. A new page opens at the top. Back and Forward return to the old position, also after a reload. Use `history.replaceState` for filters, so the list keeps its position.
 
-After a reload or Back, the old position wins over a scroll that the app makes while it shows the page. A screen that always opens at the top, such as a first-run wizard, calls `stopScrollRestore()` from `@baukit/navigation` right before `window.scrollTo(0, 0)`. The scrolls of the app then stay, and Back returns to the position they left. The call works only after `startScrollHistory()`.
+After a reload or Back, the old position wins over a scroll that the app makes while it shows the page. A screen that always opens at the top or at its heading, such as a first-run wizard, calls `stopScrollRestore()` from `@baukit/navigation` right before its own scroll, for example `window.scrollTo(0, 0)`. The scrolls of the app then stay, and Back returns to the position they left. The call works only after `startScrollHistory()`.
 
 It scrolls the window, not an inner element. A router with its own scroll restoration, such as TanStack Router's `scrollRestoration`, does not need it.
 

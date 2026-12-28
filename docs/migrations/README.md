@@ -662,10 +662,16 @@ crates and packages your product uses.
     - `GrantCheck` calls your `GrantOwner::owner_of` a second time when the grant store fails. Return `Ok(None)` for an
       erased account, as the template does. A test fake that allows only one lookup needs a change.
 75. Web apps that call `startScrollHistory()`: Back, Forward and reload also return to the old position when the app shows
-    a short screen between two tall ones, or takes longer than 5 seconds to load. Nothing to copy.
+    a short screen between two tall ones, or takes longer than 5 seconds to load. The template has nothing to copy.
     - Remove your own workaround for this, if you have one.
-    - The app root has to grow with its content. With a fixed `height: 100%` on `html`, `body` and the app root, a short
-      screen of a single frame can still lose the position. Use `min-height` there.
+    - The app root has to grow with its content. With a fixed `height: 100%` on `html`, `body` and the app root, a page
+      that takes longer than 5 seconds to load can still lose the position. Use `min-height` there.
+    - If a screen always opens at the top or at its heading, such as a first-run wizard, call `stopScrollRestore()` from
+      `@baukit/navigation` right before its own scroll. Otherwise the old position can win after a reload.
+    - Don't repeat `window.scrollTo(0, 0)` in the next frame on a screen that scrolls to its heading. The second call can
+      come after the scroll to the heading.
+    - If your app scrolls up itself right after it renders, before the user acts, the restored position wins up to twice
+      for each visit. Call `stopScrollRestore()` first if your position should win.
 76. Backends: `ApiError::unauthenticated()` and `ApiError::unauthorized()` send `WWW-Authenticate: Bearer`.
     - Remove code that adds this header to them with `append`, because the answer would have two values. `insert` and
       `with_header` replace the value and can stay.
