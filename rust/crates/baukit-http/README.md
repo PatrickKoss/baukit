@@ -97,10 +97,10 @@ listener without these layers, so the policy does not touch them.
 
 Constructors cover the usual cases: `bad_request`, `validation_field`, `unauthenticated`,
 `permission_denied`, `not_found`, `conflict`, `rate_limited(retry_after)` for `429`, and
-`unavailable(retry_after)` for outages. `rate_limited` and `unavailable` send `Retry-After` rounded up to whole seconds,
-never below 1. The two for `401`, `unauthenticated` and `unauthorized(message)`, send
-`WWW-Authenticate: Bearer`, and `with_header` replaces that challenge. `unavailable` returns `503`,
-so a client can tell an outage from a bug and back off.
+`unavailable(retry_after)` for outages. `rate_limited` and `unavailable` send `Retry-After` rounded
+up to whole seconds, never below 1. The two for `401`, `unauthenticated` and `unauthorized(message)`,
+send `WWW-Authenticate: Bearer`, and `with_header` replaces that challenge. `unavailable` returns
+`503`, so a client can tell an outage from a bug and back off.
 `@baukit/api-runtime` then holds back only the route that answered. When every route fails for the
 same reason, such as a database that is down, write `ApiError::unavailable(delay).service_wide()`. It
 adds `x-baukit-unavailable-scope: service`, and the client holds back the whole origin.
