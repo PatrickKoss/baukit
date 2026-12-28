@@ -8,13 +8,13 @@ use baukit_audit::{
 };
 use baukit_auth::{access::Permission, client_grant::recheck_credential};
 use baukit_core::clock::SystemClock;
-use baukit_erasure::{FeedScope, WriteFence, with_security_feed};
+use baukit_erasure::{FeedScope, WriteFence, is_profile_erased, with_security_feed};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::database;
-use crate::support::world::{AGENT, OWNER, STRANGER, TestResult, World, send, text};
+use crate::support::world::{AGENT, OWNER, STRANGER, TestResult, World, change, send, text};
 
 use {{ context.app_crate }}_bin::audit_events;
 use {{ context.app_crate }}_bin::product_credentials;
@@ -291,5 +291,78 @@ async fn a_write_a_revoke_and_an_erasure_at_once_all_finish() -> TestResult {
     ] {
         assert_eq!(world.count(table).await?, 0, "{table}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_change_that_an_erasure_overtakes_answers_profile_erased() -> TestResult {
+    let world = World::start().await?;
+    let (token, _) = world.api_token(&["items:read", ITEMS_WRITE]).await?;
+    let grant = world.connect().await?;
+    let account = world.account(OWNER).await?;
+    let grant_path = format!("/agent-grants/{grant}");
+    let new_token = json!({ "name": "late", "permissions": ["items:read"], "expiresInDays": 1 });
+    let changes = [
+        (Method::POST, "/api-tokens".to_owned(), new_token),
+        (Method::DELETE, format!("/api-tokens/{token}"), Value::Null),
+        (Method::PATCH, grant_path.clone(), change(&["items:read"])),
+        (Method::DELETE, grant_path.clone(), Value::Null),
+        (Method::POST, format!("{grant_path}/reconnect"), Value::Null),
+    ];
+
+    let write = audited_write(&world, account, token.parse()?).await?;
+    let start = |method, path: String, body| -> TestResult<_> {
+        let (router, session) = (world.router.clone(), world.session(OWNER)?);
+        let call = async move { send(router, session, method, &path, body).await };
+        Ok(tokio::spawn(call))
+    };
+    let mut late = Vec::new();
+    for (method, path, body) in changes {
+        late.push((format!("{method} {path}"), start(method, path, body)?));
+        world.blocked(i64::try_from(late.len())?).await?;
+    }
+    let erase = start(Method::DELETE, "/me".to_owned(), Value::Null)?;
+    world.blocked(i64::try_from(late.len())? + 1).await?;
+    let consent = json!({ "decision": "granted", "policyVersion": "1" });
+    let route = "/me/consents/analytics".to_owned();
+    late.push((route.clone(), start(Method::PUT, route, consent)?));
+    world.blocked(i64::try_from(late.len())? + 1).await?;
+    write.finish(&world).await?;
+
+    let erased = erase.await?.map_err(|error| error.to_string())?;
+    assert!(erased.status.is_success(), "{}", erased.body);
+    let mut answers = Vec::new();
+    for (route, answer) in late {
+        let answer = answer.await?.map_err(|error| error.to_string())?;
+        answers.push((route, answer.status, answer.code().cloned()));
+    }
+    let refused = |(_, status, code): &(_, _, Option<Value>)| {
+        *status == StatusCode::UNAUTHORIZED && *code == Some(json!("profile_erased"))
+    };
+    assert!(answers.iter().all(refused), "{answers:#?}");
+    assert_eq!(world.count("user_identities").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_revoke_for_a_deleted_account_says_that_the_profile_is_erased() -> TestResult {
+    let world = World::start().await?;
+    let (token, _) = world.api_token(&["items:read"]).await?;
+    let account = world.account(OWNER).await?;
+    let store = world.fixture.erasure.service.store().clone();
+    let users = PostgresUserRepository::new(world.pool.clone(), store.clone());
+    let tokens = product_credentials(&world.pool, &users)?.tokens;
+    let (router, session) = (world.router.clone(), world.session(OWNER)?);
+    let erased = send(router, session, Method::DELETE, "/me", Value::Null).await;
+    let erased = erased.map_err(|error| error.to_string())?;
+    assert!(erased.status.is_success(), "{}", erased.body);
+
+    let scope = FeedScope::new(account, Via::Session, WriteFence::new(store, OWNER, None));
+    let revoked = with_security_feed(scope, tokens.revoke(account, token.parse()?)).await;
+
+    let refused = revoked.err().ok_or("a deleted account revoked a token")?;
+    assert!(is_profile_erased(&refused), "{refused:?}");
     Ok(())
 }
