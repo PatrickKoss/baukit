@@ -34,21 +34,10 @@ mkdir -p "$4/${5%/*}"
 touch "$4/$5"
 """
 
-FRONTEND = '"web" if context.web else "mobile"'
-INSTALL = '"web-install" if context.web else "mobile-install"'
-INSTALLS = f'"web-install,mobile-install" if context.web and context.mobile else ({INSTALL})'
-
 
 def quality_gate(sandbox: Sandbox) -> list[str]:
     script = "scripts/quality-gate.sh"
-    names = {
-        "context.app_name": "product",
-        "context.template_version": "1.0.0",
-        FRONTEND: "web",
-        INSTALL: "web-install",
-        INSTALLS: "web-install",
-    }
-    sandbox.render(f"templates/common/__strict__/{script}", script, names)
+    sandbox.render(f"templates/common/__strict__/{script}", script)
     program(sandbox.root / "baukit.toml", '[quality]\nprofile = "strict"\n')
     program(sandbox.root / "web/package.json", '{"packageManager": "pnpm@1.0.0"}')
     program(sandbox.root / "compose.yaml", "services:\n  postgres:\n    image: postgres:18\n")
@@ -99,8 +88,7 @@ def quality_gate_step(step: str) -> Script:
 
 def keycloak_theme(sandbox: Sandbox) -> list[str]:
     script = "scripts/test-keycloak-theme-patches.sh"
-    names = {"context.app_name": "product", "context.login_theme": "product"}
-    sandbox.render(f"templates/backend/__auth__/{script}", script, names)
+    sandbox.render(f"templates/backend/__auth__/{script}", script)
     sandbox.environment |= {
         "KEYCLOAK_ADMIN_USERNAME": "admin",
         "KEYCLOAK_ADMIN_PASSWORD": "admin",
@@ -122,12 +110,7 @@ def keycloak_theme_with_a_slow_start(sandbox: Sandbox) -> list[str]:
 
 def backend_image_smoke(sandbox: Sandbox) -> list[str]:
     script = "scripts/backend-image-smoke.sh"
-    names = {
-        "context.app_name": "product",
-        "context.app_env": "PRODUCT",
-        "context.app_crate": "product",
-    }
-    sandbox.render(f"templates/backend/{script}", script, names)
+    sandbox.render(f"templates/backend/{script}", script)
     sandbox.copy("scripts/nextest-postgres.sh")
     program(sandbox.root / "baukit.toml", "")
     program(sandbox.root / "compose.yaml", "    image: redis:8\n")
