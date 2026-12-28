@@ -489,6 +489,45 @@ try {
 - `credentialState` tells `active`, `expires_soon`, `expired` and `revoked` apart. `expires_soon` starts 7 days before the expiry.
 - After the failure `no_answer` the server may have done the change. Load the list again before another try.
 
+## Activity of the account
+
+`@baukit/api-runtime/activity` has no React in it. It reads `GET /me/activity` of the backend template, newest first,
+and turns a form into a search.
+
+```ts
+import {
+  activityFailure,
+  activityParts,
+  createActivityClient,
+  EMPTY_ACTIVITY_FORM,
+  firstActivityPosition,
+  groupActivityByDay,
+  planActivitySearch,
+  readActivity,
+} from '@baukit/api-runtime/activity';
+
+const client = createActivityClient(runtime.fetch);
+const plan = planActivitySearch({ ...EMPTY_ACTIVITY_FORM, text: 'deleted' }, actions, credentials);
+if (plan.status === 'ready') {
+  try {
+    const start = firstActivityPosition(plan.search, timeZone);
+    const { entries, next } = await readActivity(client, plan.search, start, { signal });
+    for (const { date, entries: ofDay } of groupActivityByDay(entries, timeZone)) {
+      show(date, ofDay.map(activityParts));
+    }
+    // "More entries": readActivity(client, plan.search, next), until `next` is undefined
+  } catch (error) {
+    const failure = activityFailure(error); // { code: 'no_answer' }, ...
+  }
+}
+```
+
+- `actions` are your action codes with their translated texts and the kind you list them under. `credentials` come from `activityCredentials(tokens, grants)`.
+- The text stays on the device. When it is part of the text of an action, the search asks for these actions. Otherwise it asks for the one token or agent with the text in its name. `match` tells which of the two applied, so show it. `several_credentials` and `too_many_actions` need another choice from the person, and `no_match` needs no request.
+- One request covers at most 92 days. `readActivity` passes empty parts by itself, so an empty result means that the period has no more entries. After a failure, call it again with the same position.
+- `activityParts` returns who did what for one sentence. An unknown action code stays as it is, so give it a text such as "Other action". Unknown kinds of actors become `other`, and unknown kinds of credentials `me_other_way`.
+- Don't store the entries on the device and don't send them to analytics. They are a profile of what a person does.
+
 ## Base origin and path
 
 String inputs resolve against `baseUrl`. A path with one leading `/` stays under

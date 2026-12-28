@@ -6,7 +6,8 @@ import { initReactI18next } from 'react-i18next';
 
 import { germanCatalog } from './de';
 import { englishCatalog } from './en';
-{% if context.backend and context.auth_enabled %}import { englishPermissions, germanPermissions } from '../permissions/copy';
+{% if context.backend and context.auth_enabled %}import { englishActivity, germanActivity } from '../activity/copy';
+import { englishPermissions, germanPermissions } from '../permissions/copy';
 {% endif %}import { englishSettings, germanSettings } from '../settings/copy';
 
 export const supportedLocales = ['en', 'de'] as const;
@@ -37,17 +38,20 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
       initAsync: false,
       interpolation: { escapeValue: false },
       lng: locale,
-      ns: ['bootstrap', 'home', 'navigation', {% if context.backend and context.auth_enabled %}'permissions', {% endif %}'settings', 'status'],
-      react: { useSuspense: false },
+{% if context.backend and context.auth_enabled %}      ns: ['activity', 'bootstrap', 'home', 'navigation', 'permissions', 'settings', 'status'],
+{% else %}      ns: ['bootstrap', 'home', 'navigation', 'settings', 'status'],
+{% endif %}      react: { useSuspense: false },
       resources: {
 {% if context.backend and context.auth_enabled %}        de: {
           ...germanCatalog,
+          activity: germanActivity,
           permissions: germanPermissions,
           settings: germanSettings,
         },
 {% else %}        de: { ...germanCatalog, settings: germanSettings },
 {% endif %}{% if context.backend and context.auth_enabled %}        en: {
           ...englishCatalog,
+          activity: englishActivity,
           permissions: englishPermissions,
           settings: englishSettings,
         },

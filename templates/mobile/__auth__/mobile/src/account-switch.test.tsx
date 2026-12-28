@@ -77,7 +77,8 @@ const app = {
   '(tabs)/workspace/privacy': Address,
   '(tabs)/settings': Address,
   '(tabs)/profile': Address,
-{% if context.backend %}  'settings/permissions': () => null,
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
 {% endif %}};
 
 function expectAddress(address: string): void {
