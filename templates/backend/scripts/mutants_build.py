@@ -67,6 +67,11 @@ class Build:
         """How many runs in a row got no result."""
         return read_json(self.folder / EMPTY_RUNS).get("runs", 0)
 
+    @property
+    def unconfirmed_runs(self) -> int:
+        """How many runs since the last tested mutant had no time to confirm a caught one."""
+        return read_json(self.folder / EMPTY_RUNS).get("unconfirmed", 0)
+
     def count_empty_run(self) -> int:
         return self.count("runs")
 
