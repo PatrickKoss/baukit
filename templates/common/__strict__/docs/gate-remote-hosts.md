@@ -56,7 +56,7 @@ A step goes back to the host that ran it last when that host is free, so the bui
 
 The gate gives each cargo job 1.5 GiB of `memory-gib`. That holds for small crates only. One `rustc` can need 7 GiB. More codegen units or an incremental build do not lower that peak.
 
-When the kernel stops a step for its memory while a compiler or linker holds the most memory in the scope, the host runs the step again with half the cargo jobs, down to one. Cargo keeps the crates it finished. The second try starts like a new run: the checkout is clean, `TMPDIR` is empty, and the containers, counts and logs of the first try are gone. The lane log says when it happens, and the end of the gate names the step and the jobs it ended with. The time of the step includes the lost try, and all tries together share the limit of four hours. `mutants` takes the lost time off its `build` budget. The step fails as before when a test held the most memory, when the host can't tell, when the build had one job, and when containers of the first try could not be removed.
+When the kernel stops a step for its memory while a compiler or linker holds the most memory in the scope, the host runs the step again with half the cargo jobs, down to one. Cargo keeps the crates it finished. The second try starts like a new run: the checkout is clean, `TMPDIR` is empty, and the containers, counts and logs of the first try are gone. The lane log says when it happens, and the end of the gate names the step and the jobs it ended with. The time of the step includes the lost try, and all tries together share the limit of four hours. `mutants` takes the lost time off its `build` budget. When the rest is too short, the gate reports `NOT TESTED` and the next run goes on with the build. The step fails as before when a test held the most memory, when the host can't tell, when the build had one job, and when containers of the first try could not be removed.
 
 Each lost try costs the time up to the kill, and it comes back with every cold build. So set the two values when the gate reports one:
 
@@ -68,7 +68,7 @@ Each lost try costs the time up to the kill, and it comes back with every cold b
    ```
 
    `sort -n /tmp/rustc-memory | tail -5 | cut -c1-200` then prints the largest ones. `/usr/bin/time` is GNU time.
-2. Set `memory-gib` at least 2 GiB above the largest compiler. A crate that takes 7 GiB needs `memory-gib = 10`.
+2. Set `memory-gib` at least 2 GiB above the largest compiler. Set `memory-gib = 10` for a crate that takes 7 GiB. At 8 GiB it builds only while no other compiler runs.
 3. Set `workers` so that the largest compilers that run side by side fit. With one crate far above the rest, `workers = 2` is a good start. `workers` also limits how many tests run at once.
 
 A crate gets that large when it instantiates many generic types. The compiler collects every generic function that a binary uses before it generates code, and holds them all in memory. Look first at a crate that links all integration tests into one program and builds the whole router there. When the helper that builds the router is generic over the ports, each set of test ports instantiates the services, handlers and routes again. Fewer such sets, or a split into test crates that each build a part of the router, leave the compiler less to hold.
