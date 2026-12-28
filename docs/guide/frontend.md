@@ -147,6 +147,7 @@ On a slow first visit Chromium can leave a page without a worker until the next 
 
 ### Test it with Playwright
 
+- A test server that listens on `127.0.0.1` with a random port needs `http://127.0.0.1:PORT` as its address, not `http://localhost:PORT`. The browser asks `::1` first for `localhost`, and another program can hold the same port there. The page then loads from that program or fails with `net::ERR_INVALID_HTTP_RESPONSE`. `listen(0, 'localhost')` has the same fault, because it binds only one of the two addresses. Service workers also run on `http://127.0.0.1`. When a test needs two sites, let the second server listen on `::1` and open `http://[::1]:PORT`.
 - In WebKit, `context.route` doesn't see a request that the page sends through a service worker. The request reaches the server without the stub, while Chromium still asks the route. Create the context with `serviceWorkers: 'block'` for specs that stub the API, or let the test server answer.
 - WebKit and Chromium open at most six HTTP/1.1 connections to one server. Six answers that a spec holds back block every later request to that server, also a script or a page.
 - After `context.setOffline(true)`, the WebKit of Playwright 1.63.0 fails `page.reload()` and `page.goto()` with `WebKit encountered an internal error`, also when the service worker has an answer. Playwright 1.66.1 passes.
