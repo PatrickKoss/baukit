@@ -38,6 +38,11 @@ test('each row starts the app again, walks its steps and goes back until the app
   ]);
 });
 
+test('the flow clears the app once and does not stop it a second time', () => {
+  const [, launch] = backFlow([ROW]).split('\n---\n');
+  assert.match(launch, /^- launchApp:\n {4}clearState: true\n {4}stopApp: false\n/);
+});
+
 test('the flow carries the tags of both platforms', () => {
   const [header] = backFlow([ROW]).split('\n---\n');
   assert.match(header, /\ntags:\n {2}- android\n {2}- ios$/);

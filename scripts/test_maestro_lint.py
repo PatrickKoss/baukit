@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -117,6 +118,18 @@ class MaestroLintTests(unittest.TestCase):
         result = self.lint()
         self.assertEqual(result.returncode, 1)
         self.assertIn("has no flows", result.stderr)
+
+    def test_a_template_flow_that_clears_the_app_does_not_stop_it_a_second_time(self):
+        launches = [
+            (flow.name, launch)
+            for flow in qa.TEMPLATES.parents[1].glob("**/.maestro/**/*.yaml")
+            for launch in re.findall(r"^- launchApp:\n(?: {4}.*\n)+", flow.read_text(), re.M)
+            if "clearState: true" in launch
+        ]
+        self.assertTrue(launches)
+        for name, launch in launches:
+            with self.subTest(flow=name):
+                self.assertIn("    stopApp: false\n", launch)
 
     def test_the_template_flows_pass(self):
         templates = qa.TEMPLATES / ".maestro"
