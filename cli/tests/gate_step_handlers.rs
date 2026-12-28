@@ -231,6 +231,16 @@ fn the_model_traces_step_costs_nothing_without_a_model_and_fails_on_an_unpaired_
             env!("CARGO_BIN_EXE_baukit")
         ),
     )?;
+    let golden = root.join("models/Unknown/traces");
+    std::fs::create_dir_all(&golden)?;
+    let golden_only = gate(&root, &STEP)?;
+    assert_eq!(golden_only.status.code(), Some(1), "{golden_only:?}");
+    assert!(
+        String::from_utf8(golden_only.stdout)?.contains("Unknown/traces: no UnknownTrace.tla"),
+        "the step skipped the golden traces"
+    );
+    std::fs::remove_dir_all(root.join("models/Unknown"))?;
+
     let model = root.join("models/Lease");
     std::fs::create_dir_all(&model)?;
     std::fs::write(
@@ -283,6 +293,58 @@ fn the_model_mutants_step_installs_the_packages_its_paired_tests_name() -> anyho
             format!("{installs}models verify --mutants\n"),
             "{declaration}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_model_steps_build_the_packages_a_product_names_for_them() -> anyhow::Result<()> {
+    let flavors: [(&[Component], &str, &str); 3] = [
+        (
+            &[Component::Backend, Component::Web, Component::Mobile],
+            "model-traces backend web-install,mobile-install,shared-build selected models",
+            "web\nmobile\nbuild\n",
+        ),
+        (
+            &[Component::Mobile],
+            "model-traces mobile mobile-install,shared-build selected models",
+            "mobile\nbuild\n",
+        ),
+        (
+            &[Component::Backend],
+            "model-traces backend shared-build selected models",
+            "build\n",
+        ),
+    ];
+    for (components, row, prepared) in flavors {
+        let parent = tempfile::tempdir()?;
+        let root = generate_new(&strict_options(parent.path(), components, None))?;
+        std::fs::write(
+            root.join("scripts/quality-gate.local.sh"),
+            "model_traces_after=shared-build\n\
+             use_baukit_root() { :; }\nstart_test_postgres() { :; }\n\
+             step_web_install() { echo web >>calls; count checked 1 install; }\n\
+             step_mobile_install() { echo mobile >>calls; count checked 1 install; }\n\
+             step_shared_build() { echo build >>calls; count checked 1 build; }\n\
+             run_baukit_cli() { echo \"$*\" >>calls; echo 'checked 1 mutant' >>\"$BAUKIT_GATE_COUNTS\"; }\n",
+        )?;
+        let listing = String::from_utf8(gate(&root, &["--list-steps"])?.stdout)?;
+        assert!(listing.lines().any(|line| line == row), "{row}: {listing}");
+
+        for (declaration, before) in [(None, ""), (Some("command = [\"true\"]\n"), prepared)] {
+            std::fs::write(root.join("calls"), "")?;
+            if let Some(declaration) = declaration {
+                std::fs::write(root.join("models/verify.toml"), declaration)?;
+            }
+            let run = gate(&root, &["--step", "model-mutants"])?;
+            assert!(run.status.success(), "{components:?}: {run:?}");
+            let verified = declaration.map_or("", |_| "models verify --mutants\n");
+            assert_eq!(
+                std::fs::read_to_string(root.join("calls"))?,
+                format!("{before}{verified}"),
+                "{components:?}"
+            );
+        }
     }
     Ok(())
 }

@@ -9,6 +9,11 @@
 - **Breaking:** `Credits::reserve` with the key of a finished hold tells whether the user paid. A settled hold answers `CreditsError::AlreadySettled { charged }`, whose text is now `credits_reservation_settled`. A released hold answers the new `CreditsError::AlreadyReleased` with the text `credits_reservation_released`. Before, both were `AlreadySettled` with the text `credits_reservation_finished`.
 - A suite route whose store is down or too slow, or whose rate limiter fails, writes one ERROR line, `request answered as unavailable` with the cause. The lines `Suite store unavailable` and `Suite request failed` are gone for these answers.
 
+### Fixed
+
+- `PostgresPlatformInbox::purge_received_before` returns an error after 5 minutes without an answer from the database, for example while another session locks the table. Before, the maintenance job could wait without an end.
+- `SuiteStoreError` and the log lines of the suite show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking

@@ -15,22 +15,28 @@ All notable changes to `baukit-auth` are documented here.
 - `client_grant::ClientGrantService` stores a grant for each OAuth client that an account connected. It reads the grant on every request, so a revoke refuses the next one. `PostgresClientGrantStore` needs the new migration `0007_baukit_auth_client_grants.sql`.
 - `Principal::with_client` names the issuer and the OAuth client of a principal that a trusted adapter creates.
 - `PostgresClientGrantStore::with_audit_events` records each change of a client grant in its transaction. `with_audit_account` maps the owner to the account.
+- `PostgresApiTokenStore::with_audit_events` records each created and revoked token in the transaction of the change. `with_audit_account` maps the owner to the account.
 - `ApiTokenService::record_created_in` records the creation of a token in the transaction that inserts it.
 - `Caller::via` returns `Via::OauthClient` for a caller that `ClientGrantService::caller` read.
 - `client_grant::GrantCheck` and the layer `check_client_grant` apply the stored grant of an OAuth client before `enforce_access`. A permission that the grant lacks answers 403 `grant_required` with the address of the settings page.
 - `Caller::recheck` and `client_grant::recheck_credential` read the grant or the API token again inside a write transaction, so a request or a job that waited cannot write after the revoke.
+- `ApiTokenVerifier` takes a service with `with_audit_account`, `with_audit_events` or `with_clock`. The principal gets the subject that the `ApiTokenAuditAccount` resolves, so a product whose owner ids are internal user ids no longer writes its own verifier.
 - `Caller::with_token_permissions` limits a caller to the permissions of its token.
 
 ### Changed
 
-- **Breaking:** `PostgresClientGrantStore` has type parameters for the audit events and the account. The defaults record nothing.
+- **Breaking:** `PostgresApiTokenStore` and `PostgresClientGrantStore` have type parameters for the audit events and the account. The defaults record nothing.
 - The audit entry of a new API token has its permissions.
 - **Breaking:** `NewApiToken::new` takes the permissions and the expiry. A token needs 1 to 64 permissions of the form `<resource>:<action>` and expires within 365 days (`MAX_API_TOKEN_LIFETIME`). `expires_at` of `NewApiToken` and `ApiTokenRecord` is a `Timestamp`.
 - **Breaking:** a second call of `Caller::with_user_permissions` can only narrow the first limit. Before, it replaced it.
+- **Breaking:** `ApiTokenStore::list_for_owner` and `ClientGrantStore::list_for_owner` take the time. They return at most 200 rows (`MAX_LISTED_API_TOKENS`, `MAX_LISTED_CLIENT_GRANTS`), active ones first, then newest first. Before, the list had no bound and no order by state.
 - Recording the last use of an API token skips a row that a transaction holds, so it no longer waits for one.
 - **Breaking:** `ApiTokenStoreError::Internal` holds the error of the adapter as `Arc<dyn Error + Send + Sync>` and returns it from `source()`. Before, it held a `String`. `ApiTokenStoreError::internal` takes an error, a `String` or a `&str`, no longer any type with `Display`. The enum no longer has `PartialEq` and `Eq`, so compare with `matches!`.
 - `API token store verification failed` has the field `cause` with the SQLSTATE, table and constraint of a database error.
 - The router of the browser session writes one ERROR line for a store or an audit log that is down, `request answered as unavailable` with the cause. Before, it wrote two lines.
+- `client_grant::ClientGrantStoreError` and `GrantOwnerError` keep the error of the adapter and return it from `source()`. `new` takes an error, a `String` or a `&str`. They no longer implement `PartialEq` and `Eq`.
+- `GrantDenial::Unavailable` holds a `GrantReadError` with the cause. The response of a denial writes the log line, so code that answers without this response has to log the cause itself.
+- A client grant or an API token that cannot be read writes one ERROR line, `request answered as unavailable` with the cause.
 
 ### Removed
 
@@ -39,6 +45,7 @@ All notable changes to `baukit-auth` are documented here.
 ### Fixed
 
 - A sign-in whose audit event cannot be written answers `503 audit_unavailable` with `Retry-After: 5`. The header was missing.
+- The log lines of client grants, credential rechecks and browser sessions show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
 
 ## [0.52.0] - 2026-12-25
 

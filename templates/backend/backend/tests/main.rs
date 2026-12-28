@@ -9,6 +9,7 @@ mod browser_session_erasure;
 mod config_loader;
 mod conformance;
 {% if context.auth_enabled %}mod consent_conformance;
+mod credentials;
 mod data_keys;
 {% endif %}mod database_credentials;
 {% if context.platform and context.auth_enabled %}mod hub_erasure;

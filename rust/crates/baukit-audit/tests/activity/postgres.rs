@@ -3,7 +3,8 @@ use std::{num::NonZeroU32, time::Duration};
 
 use baukit_audit::{
     ACTIVITY_RETENTION, ActivityActor, ActivityError, ActivityLog as _, FeedOwner, NewActivity,
-    PostgresActivityLog, RecordedActor, TransactionalActivityLog as _, Via, activity_purges,
+    PostgresActivityLog, RecordedActor, TransactionalActivityLog as _, Via, ViaFilter,
+    activity_purges,
 };
 use baukit_core::pagination::PageParams;
 use jiff::SignedDuration;
@@ -37,7 +38,7 @@ async fn a_second_owner_sees_nothing() -> Result<(), TestError> {
     log.record(note(first, Note::Deleted, 7), start()).await?;
 
     let same_filters = everything()?
-        .with_via_id(Uuid::from_u128(500))
+        .with_via(ViaFilter::Credential(Uuid::from_u128(500)))
         .with_target_id(Uuid::from_u128(7));
     for owner in [second, FeedOwner::Organization(Uuid::from_u128(1))] {
         for filter in [&everything()?, &same_filters] {

@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use baukit_resilience::startup::ErrorChain;
+use baukit_core::error_text::error_without_values;
 use tokio::{sync::watch, time::Instant};
 use tracing::{Instrument as _, Span};
 use uuid::Uuid;
@@ -240,7 +240,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         match self.store.answer(answers, &open, &released).await {
             Ok(deleted) => self.owned.answered(&claims.released, &deleted),
             Err(error) => {
-                tracing::warn!(error = %ErrorChain(&error), "cannot answer for the rotations that are not stored");
+                tracing::warn!(error = %error_without_values(&error), "cannot answer for the rotations that are not stored");
             }
         }
     }

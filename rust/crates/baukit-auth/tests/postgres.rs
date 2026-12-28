@@ -3,8 +3,9 @@ use std::{collections::BTreeSet, error::Error, num::NonZeroU32, sync::Arc};
 
 use baukit_auth::{
     ApiTokenError, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, ApiTokenVerifier,
-    AuthState, IdentityVerifier, NewApiToken, PostgresApiTokenStore, Principal, VerificationError,
-    erase_owner_api_tokens, insert_api_token, purge_inactive_api_tokens,
+    AuthState, IdentityVerifier, MAX_LISTED_API_TOKENS, NewApiToken, PostgresApiTokenStore,
+    Principal, VerificationError, erase_owner_api_tokens, insert_api_token,
+    purge_inactive_api_tokens,
 };
 use baukit_test::PostgresTestContainer;
 use jiff::{SignedDuration, Timestamp};
@@ -214,6 +215,33 @@ async fn a_revoked_token_stops_authenticating_and_only_its_owner_can_revoke_it()
     let listed = tokens.list_for_owner(owner_id).await?;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].revoked_at, Some(revoked_at));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_list_is_bounded_and_begins_with_the_active_tokens() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let tokens = service(&pool);
+    let owner_id = owner(&pool).await?;
+    let active = tokens
+        .issue(owner_id, request("Oldest", Timestamp::now()))
+        .await?;
+    sqlx::query(
+        "INSERT INTO api_tokens
+             (id, owner_id, name, token_hash, token_prefix, created_at, expires_at, revoked_at)
+         SELECT gen_random_uuid(), $1, 'old', sha256(slot::TEXT::BYTEA), 'bk_old',
+                now() + INTERVAL '1 minute', now() + INTERVAL '1 day', now()
+         FROM generate_series(1, $2) AS slot",
+    )
+    .bind(owner_id)
+    .bind(i64::try_from(MAX_LISTED_API_TOKENS)?)
+    .execute(&pool)
+    .await?;
+
+    let listed = tokens.list_for_owner(owner_id).await?;
+    assert_eq!(listed.len(), MAX_LISTED_API_TOKENS);
+    assert_eq!(listed[0], active.token);
     Ok(())
 }
 

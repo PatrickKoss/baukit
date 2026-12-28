@@ -158,9 +158,10 @@ async fn assert_end<S: JobStore + 'static>(
     let worker = tokio::spawn(WorkerRunner::new(store, handler, config)?.run(shutdown.clone()));
     let settled = async {
         loop {
+            let worker_ended = worker.is_finished();
             let row = rows.row(job.id).await?;
             let ended = !matches!(row.0.as_str(), "pending" | "running");
-            if ended || worker.is_finished() {
+            if ended || worker_ended {
                 return Ok::<_, TestError>(row);
             }
             tokio::time::sleep(POLL).await;

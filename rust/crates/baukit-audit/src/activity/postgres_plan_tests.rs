@@ -9,7 +9,7 @@ use sqlx::{AssertSqlSafe, PgPool, Row as _};
 use uuid::Uuid;
 
 use super::{
-    ActivityFilter, FeedOwner,
+    ActivityFilter, FeedOwner, ViaFilter,
     filter::PageQuery,
     postgres::{BEGIN_LIST, page_statement},
 };
@@ -62,7 +62,8 @@ fn filters() -> Result<Vec<(&'static str, ActivityFilter)>, Box<dyn Error>> {
     let to = Timestamp::from_second(START_SECOND + 80 * DAY_SECONDS)?;
     let all = ActivityFilter::new(from, to)?;
     let two_kinds = vec![Code::new("note.1")?, Code::new("note.2")?];
-    let token = Uuid::from_u128(3);
+    let token = ViaFilter::Credential(Uuid::from_u128(3));
+    let unused = ViaFilter::Credential(Uuid::from_u128(900));
     let note = Uuid::from_u128(40);
     Ok(vec![
         ("no filter", all.clone()),
@@ -71,12 +72,17 @@ fn filters() -> Result<Vec<(&'static str, ActivityFilter)>, Box<dyn Error>> {
             "no match",
             all.clone().with_actions(vec![Code::new("gone")?])?,
         ),
-        ("token", all.clone().with_via_id(token)),
+        ("token", all.clone().with_via(token)),
+        ("unused token", all.clone().with_via(unused)),
+        (
+            "own session, no match",
+            all.clone().with_via(ViaFilter::OwnSession),
+        ),
         ("object", all.clone().with_target_id(note)),
         (
             "every filter",
             all.with_actions(two_kinds)?
-                .with_via_id(token)
+                .with_via(token)
                 .with_target_id(note),
         ),
     ])
@@ -127,7 +133,9 @@ fn arguments(owner: FeedOwner, query: &PageQuery<'_>) -> Result<String, Box<dyn 
         let codes: Vec<_> = filter.actions.iter().map(Code::as_str).collect();
         values.push(format!("{{{}}}", codes.join(",")));
     }
-    values.extend(filter.via_id.map(|id| id.to_string()));
+    if let Some(ViaFilter::Credential(id)) = filter.via {
+        values.push(id.to_string());
+    }
     values.extend(filter.target_id.map(|id| id.to_string()));
     values.push(query.fetch_limit()?.to_string());
     Ok(format!("'{}'", values.join("', '")))

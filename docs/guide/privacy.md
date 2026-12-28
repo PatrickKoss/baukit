@@ -172,7 +172,8 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | `client_grants` | the grants of connected OAuth clients stay unless `ProductErasure` calls `erase_owner_client_grants`, and the first request of a client that ends after the erasure writes a row again |
 | `baukit_idempotency_receipts` | the answer of a write that ends after the erasure stays until its retention ends |
 
-With the key, the late insert fails because the owner is gone. For API tokens you can also call
+A generated backend has the key for `api_tokens` and `client_grants`, on `user_identities (user_id)`. With
+the key, the late insert fails because the owner is gone. For API tokens you can also call
 `insert_api_token` on the connection of a `begin_fenced_write` transaction. Claim an idempotency key the
 same way. Its receipts have a text owner, so a key to a table with another type needs a generated column. The
 [baukit-http README](../../rust/crates/baukit-http/README.md#keep-receipts-in-postgresql) has the SQL.
@@ -362,8 +363,8 @@ The crate README documents the canonical encoding and the database triggers.
 
 A user reads what happened in the own account at `GET /me/activity`. The feed is a profile of behaviour, so only the
 user's own session may read it, and no API token, agent or MCP tool. It holds action codes, times and ids, but no
-content. The names of tokens and objects are looked up when the feed is read. An action of support shows as "support"
-without the person.
+content. The names of tokens and objects are looked up when the feed is read. With `via=session` the user sees
+only what they did without a token or an agent. An action of support shows as "support" without the person.
 
 Entries go after 400 days. Call `TransactionalActivityLog::forget_in` for the account in `ProductErasure`, which
 deletes the feed with all entries. In the feed of someone else, an erased member then reads as a former member.

@@ -17,6 +17,8 @@ export interface FetchLikeRequest extends CacheStrategyRequest {
 export interface FetchLikeEvent<TRequest extends FetchLikeRequest, TResponse> {
   readonly request: TRequest;
   respondWith(response: Promise<TResponse>): void;
+  /** Keeps the worker alive while a late answer is fetched and stored after the page got its copy. */
+  waitUntil(work: Promise<unknown>): void;
 }
 
 export interface FetchListenerPorts<
@@ -137,12 +139,16 @@ export async function cacheFirst<TResponse>(cache: CacheAccess<TResponse>): Prom
   return (await cache.ownEntry()) ?? cache.fetchAndStore();
 }
 
+type KeepAlive = (work: Promise<unknown>) => void;
+
 async function networkFirst<TResponse>(
   cache: CacheAccess<TResponse>,
   timeoutMs: number | null,
   reportError: ReportError,
+  keepAlive: KeepAlive,
 ): Promise<TResponse> {
   const network = cache.fetchAndStore();
+  keepAlive(network);
   try {
     const first = await raceTimeout(network, timeoutMs);
     if (first !== NETWORK_TIMEOUT) {
@@ -166,9 +172,11 @@ async function networkFirst<TResponse>(
 async function staleWhileRevalidate<TResponse>(
   cache: CacheAccess<TResponse>,
   reportError: ReportError,
+  keepAlive: KeepAlive,
 ): Promise<TResponse> {
   const cached = await cache.ownEntry();
   const revalidate = cache.fetchAndStore();
+  keepAlive(revalidate);
 
   if (cached === undefined) {
     return revalidate;
@@ -176,6 +184,19 @@ async function staleWhileRevalidate<TResponse>(
 
   revalidate.catch(reportError);
   return cached;
+}
+
+/** Answers the event at once, because a browser refuses `waitUntil` once the listener returned. */
+function respond<TResponse>(
+  event: Pick<FetchLikeEvent<FetchLikeRequest, TResponse>, 'respondWith' | 'waitUntil'>,
+  answer: (keepAlive: KeepAlive) => Promise<TResponse>,
+): void {
+  const works: Promise<unknown>[] = [];
+  const response = answer((work) => {
+    works.push(work);
+  });
+  event.respondWith(response);
+  event.waitUntil(Promise.allSettled([response]).then(() => Promise.allSettled(works)));
 }
 
 /**
@@ -209,10 +230,14 @@ export function createFetchListener<
         event.respondWith(cacheFirst(cacheFor(request, decision)));
         return;
       case CACHE_STRATEGIES.staleWhileRevalidate:
-        event.respondWith(staleWhileRevalidate(cacheFor(request, decision), reportError));
+        respond(event, (keepAlive) =>
+          staleWhileRevalidate(cacheFor(request, decision), reportError, keepAlive),
+        );
         return;
       case CACHE_STRATEGIES.networkFirst:
-        event.respondWith(networkFirst(cacheFor(request, decision), timeoutMs, reportError));
+        respond(event, (keepAlive) =>
+          networkFirst(cacheFor(request, decision), timeoutMs, reportError, keepAlive),
+        );
         return;
     }
   };

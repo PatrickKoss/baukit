@@ -19,13 +19,13 @@ const ACCOUNT = {
 };
 
 async function twoTabs() {
-  const { browser } = setup();
+  const { browser, server } = setup();
   const other = new BrowserSessionClient(CONFIG, browser.tab().environment);
   const client = await signIn(browser.tab());
   await Promise.resolve();
   const events: SessionExpiredEvent[] = [];
   other.onSessionExpired((event) => events.push(event));
-  return { browser, client, other, events };
+  return { browser, server, client, other, events };
 }
 
 function send(browser: Browser, message: object): Promise<void> {
@@ -83,12 +83,13 @@ describe('an erasure that ends the session of other tabs', () => {
     expect(browser.hub.posted.at(-1)).toMatchObject({ type: 'signed-out', cause: 'cleared' });
   });
 
-  it('is a sign-out when a tab of an older version reports it', async () => {
-    const { browser, events } = await twoTabs();
+  it('is a sign-out when a tab of an older version reports it and the backend refuses', async () => {
+    const { browser, events, server } = await twoTabs();
+    server.refresh = () => problem(401, 'session_expired');
 
     await send(browser, { type: 'signed-out', cause: 'profile_erased' });
 
-    expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
+    await expect.poll(() => events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
   });
 
   it.each([
@@ -100,9 +101,69 @@ describe('an erasure that ends the session of other tabs', () => {
   ])('ignores a malformed name: %j', async (erased) => {
     const { browser, events } = await twoTabs();
 
-    await send(browser, { type: 'signed-out', cause: 'cleared', erased });
+    await send(browser, { type: 'signed-out', cause: 'cleared', erased, generation: 1 });
 
     expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
+  });
+});
+
+describe('an erasure of an earlier account that arrives after the next sign-in', () => {
+  const ERASED = { profileId: 'profile-a', account: ACCOUNT };
+
+  async function nextAccount() {
+    const tabs = await tabsWithCookie();
+    const next = await tabs.signInAs('user-2');
+    const reasons = tabs.follow(next);
+    const erasures: ErasedProfile[] = [];
+    next.onOtherProfileErased((erased) => erasures.push(erased));
+    const sendLate = async (message: object) => {
+      const { environment } = tabs.openTab();
+      environment.openChannel?.('product:session').postMessage(message);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    };
+    return { next, reasons, erasures, sendLate };
+  }
+
+  it('is told without ending the session', async () => {
+    const { next, reasons, erasures, sendLate } = await nextAccount();
+
+    await sendLate({ type: 'signed-out', cause: 'cleared', erased: ERASED, generation: 1 });
+
+    expect(erasures).toEqual([ERASED]);
+    expect(reasons).toEqual([]);
+    expect(next.account()?.subject).toBe('user-2');
+    await expect(next.getAccessToken()).resolves.toBe('user-2-token');
+  });
+
+  it('is not told for a plain sign-out', async () => {
+    const { reasons, erasures, sendLate } = await nextAccount();
+
+    await sendLate({ type: 'signed-out', cause: 'signed_out', generation: 1 });
+
+    expect(erasures).toEqual([]);
+    expect(reasons).toEqual([]);
+  });
+
+  it('is not told twice when it ends the session', async () => {
+    const { next, reasons, erasures, sendLate } = await nextAccount();
+
+    await sendLate({ type: 'signed-out', cause: 'cleared', erased: ERASED, generation: 2 });
+
+    expect(reasons).toEqual(['profile_erased']);
+    expect(erasures).toEqual([]);
+    await expect(next.getAccessToken()).resolves.toBeUndefined();
+  });
+
+  it('stops telling a listener that left', async () => {
+    const { next, sendLate } = await nextAccount();
+    const listener = vi.fn();
+    next.onOtherProfileErased(listener)();
+
+    await sendLate({ type: 'signed-out', cause: 'cleared', erased: ERASED, generation: 1 });
+
+    expect(listener).not.toHaveBeenCalled();
   });
 });
 

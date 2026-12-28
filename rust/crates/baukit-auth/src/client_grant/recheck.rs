@@ -13,6 +13,7 @@ use super::GrantRequired;
 use crate::{
     AuthRejection,
     access::{Caller, Permission},
+    axum_integration::identity_unavailable,
 };
 
 mod postgres;
@@ -40,10 +41,7 @@ impl IntoResponse for RecheckError {
             Self::GrantRequired(denial) => denial.into_response(),
             Self::InactiveToken => AuthRejection::InvalidToken.into_response(),
             Self::PermissionDenied => AuthRejection::PermissionDenied.into_response(),
-            Self::Database(error) => {
-                tracing::error!(%error, "a credential could not be read again");
-                AuthRejection::Unavailable.into_response()
-            }
+            Self::Database(_) => identity_unavailable().with_cause(self).into_response(),
         }
     }
 }

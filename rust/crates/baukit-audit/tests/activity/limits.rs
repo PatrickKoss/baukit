@@ -1,7 +1,7 @@
 //! What a caller cannot ask for or write, on the fake. Both adapters share this code.
 use baukit_audit::{
     ActivityAction, ActivityError, ActivityFilter, ActivityLog as _, Code, MAX_ACTIVITY_ACTIONS,
-    MAX_ACTIVITY_PERIOD, MemoryActivityLog, NewActivity,
+    MAX_ACTIVITY_PERIOD, MemoryActivityLog, NewActivity, ViaFilter,
 };
 use baukit_core::pagination::{PageParams, PaginationError};
 use jiff::SignedDuration;
@@ -90,7 +90,12 @@ async fn a_cursor_belongs_to_one_owner_and_one_filter() -> Result<(), TestError>
 
     assert_eq!(log.list(account(1), &filter, &next).await?.items.len(), 1);
     let narrower = filter.clone().with_actions(codes(1)?)?;
-    for (owner, filter) in [(account(2), &filter), (account(1), &narrower)] {
+    let own_session = filter.clone().with_via(ViaFilter::OwnSession);
+    for (owner, filter) in [
+        (account(2), &filter),
+        (account(1), &narrower),
+        (account(1), &own_session),
+    ] {
         assert!(matches!(
             log.list(owner, filter, &next).await,
             Err(ActivityError::Page(PaginationError::InvalidCursor))

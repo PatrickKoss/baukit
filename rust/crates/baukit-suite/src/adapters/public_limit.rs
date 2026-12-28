@@ -9,6 +9,7 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse as _, Response},
 };
+use baukit_core::error_text::error_without_values;
 use baukit_http::ApiError;
 use baukit_ratelimit::{
     Quota, QuotaError, RateLimitFailMode, RateLimitOptions, RateLimitStore, ip_bucket,
@@ -142,7 +143,7 @@ async fn limit_public_request<L: RateLimitStore>(
         Ok(decision) if decision.allowed => return next.run(request).await,
         Ok(decision) => decision.retry_after,
         Err(error) => {
-            tracing::warn!(%error, "suite public rate-limit decision failed");
+            tracing::warn!(error = %error_without_values(&error), "suite public rate-limit decision failed");
             if state.limit.fail_mode == RateLimitFailMode::Open {
                 return next.run(request).await;
             }

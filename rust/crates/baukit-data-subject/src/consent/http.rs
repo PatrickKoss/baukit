@@ -221,10 +221,7 @@ fn api_error(error: ConsentError) -> ApiError {
         }
         error @ (ConsentError::InvalidPolicy(_)
         | ConsentError::Corrupt(_)
-        | ConsentError::Store(_)) => {
-            tracing::error!(%error, "consent store unavailable");
-            ApiError::unavailable(STORE_RETRY_AFTER)
-        }
+        | ConsentError::Store(_)) => ApiError::unavailable(STORE_RETRY_AFTER).with_cause(error),
     }
 }
 

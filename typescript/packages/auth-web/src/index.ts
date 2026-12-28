@@ -1,11 +1,13 @@
 export type { AuthorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
-export { BrowserSessionClient, type BrowserSessionClientConfig } from './browser-session-client.js';
-export type {
-  AccountHint,
-  BrowserSessionEnvironment,
-  IssuedSession,
-  SessionChannel,
-  SessionLocks,
+export { BrowserSessionClient } from './browser-session-client.js';
+export {
+  browserSessionEnvironment,
+  type AccountHint,
+  type BrowserSessionClientConfig,
+  type BrowserSessionEnvironment,
+  type IssuedSession,
+  type SessionChannel,
+  type SessionLocks,
 } from './browser-session-support.js';
 export {
   appearanceStateDecoration,

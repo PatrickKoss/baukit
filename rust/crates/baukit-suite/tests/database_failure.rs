@@ -17,7 +17,7 @@ use baukit_suite::{
     ports::{SuiteIdentity, SuiteIdentitySource, SuiteReplaySource, SuiteStoreError},
     services::SuiteUser,
 };
-use baukit_test::{RefusingPort, start_postgres};
+use baukit_test::{RefusingPort, rejected_value_error, start_postgres};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, postgres::PgPoolOptions};
 use tower::ServiceExt as _;
@@ -235,4 +235,20 @@ async fn a_statement_the_database_refuses_is_a_fault_of_the_service() -> TestRes
     });
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
+}
+
+#[test]
+fn a_store_error_has_the_sqlstate_and_no_value_of_a_row() {
+    let value = "a private note";
+    let rejected = SuiteStoreError::from(rejected_value_error(value));
+    assert!(matches!(rejected, SuiteStoreError::Storage(_)));
+    assert!(
+        rejected.to_string().contains("SQLSTATE 22P02"),
+        "{rejected}"
+    );
+    let unreadable = SuiteStoreError::from(sqlx::Error::Decode(value.into()));
+    assert!(matches!(unreadable, SuiteStoreError::InvalidData(_)));
+    for error in [rejected, unreadable] {
+        assert!(!format!("{error} {error:?}").contains(value), "{error:?}");
+    }
 }

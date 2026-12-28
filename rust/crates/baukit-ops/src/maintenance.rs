@@ -19,13 +19,13 @@ use std::{fmt, future::Future, sync::Arc, time::Duration};
 
 use baukit_core::{
     clock::{Clock, SystemClock},
+    error_text::error_without_values,
     maintenance::{DynPurge, PurgeBatch, PurgeError, Purges},
 };
 use baukit_jobs::{
     ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobHandler, JobStore,
     RecurringJob, StoreError,
 };
-use baukit_resilience::startup::ErrorChain;
 use baukit_runtime::answer_limit::answered;
 use baukit_telemetry::{MetricLabel, metrics, tracing};
 use jiff::Timestamp;
@@ -203,7 +203,7 @@ impl<T: Tables> Maintenance<T> {
         let outcome = match self.batches(purge, now, is_cancelled, &mut total).await {
             Ok(outcome) => outcome,
             Err(error) => {
-                tracing::error!(message = "purge failed", table, error = %ErrorChain(&*error));
+                tracing::error!(message = "purge failed", table, error = %error_without_values(&*error));
                 PurgeOutcome::Failed
             }
         };

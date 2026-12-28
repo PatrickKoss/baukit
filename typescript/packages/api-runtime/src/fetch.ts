@@ -36,13 +36,13 @@ import {
   isAbortError,
   nextRetryDelayMs,
   normalizeRetryOptions,
-  retryAfterDelayMs,
   retryDelay,
   shouldRetryMethod,
   shouldRetryResponse,
   throwIfAborted,
   type NormalizedRetryOptions,
 } from './retry.js';
+import { retryAfterDelayMs } from './retry-after.js';
 import { attemptSignal } from './timeout.js';
 import { refusedAccount } from './token-account.js';
 import {
@@ -198,7 +198,8 @@ async function handleResponse(
   state: AttemptState,
   response: Response,
 ): Promise<AttemptOutcome> {
-  const retryAfterMs = retryAfterDelayMs(response, context.now());
+  const answeredAt = context.now();
+  const retryAfterMs = retryAfterDelayMs(response, answeredAt);
   if (retryAfterMs !== null) {
     holdForRetryAfter(context, state, response, retryAfterMs);
   }
@@ -218,7 +219,7 @@ async function handleResponse(
   if (response.ok) {
     return response;
   }
-  const error = await normalizeResponseError(response);
+  const error = await normalizeResponseError(response, answeredAt);
   if (
     response.status !== UNAUTHORIZED_STATUS ||
     !isApiRequest(state.request.url, context.baseUrl)

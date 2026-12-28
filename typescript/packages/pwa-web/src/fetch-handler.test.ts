@@ -3,10 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { CACHE_STRATEGIES, type CacheStrategy } from './cache-strategy.js';
 import {
   createFetchListener,
-  type FetchLikeEvent,
   type FetchLikeRequest,
   type FetchListenerPorts,
 } from './fetch-handler.js';
+import { dispatch } from './test-support/fetch-event.js';
 
 const APP_ORIGIN = 'https://app.example.com';
 
@@ -59,20 +59,6 @@ function harness(overrides: {
   };
 }
 
-function dispatch(
-  listener: (event: FetchLikeEvent<FetchLikeRequest, TestResponse>) => void,
-  request: FetchLikeRequest,
-): Promise<TestResponse> | undefined {
-  let response: Promise<TestResponse> | undefined;
-  listener({
-    request,
-    respondWith: (value) => {
-      response = value;
-    },
-  });
-  return response;
-}
-
 describe('createFetchListener', () => {
   it('bypasses the cache for a never-cached path', async () => {
     const { ports, fetchCalls, puts } = harness({ cached: { body: 'stale', headers } });
@@ -113,16 +99,13 @@ describe('createFetchListener', () => {
     'leaves a %s request to the browser',
     (method) => {
       const { ports, fetchCalls, matchCalls } = harness({ cached: { body: 'stale', headers } });
-      const respondWith = vi.fn();
       const listener = createFetchListener({
         appOrigin: APP_ORIGIN,
         neverCachedPathPrefixes: ['/csp-reports'],
         ports,
       });
 
-      listener({ request: { url: `${APP_ORIGIN}/csp-reports`, method }, respondWith });
-
-      expect(respondWith).not.toHaveBeenCalled();
+      expect(dispatch(listener, { url: `${APP_ORIGIN}/csp-reports`, method })).toBeUndefined();
       expect(fetchCalls).toEqual([]);
       expect(matchCalls).toEqual([]);
     },

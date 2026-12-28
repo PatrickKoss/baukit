@@ -19,17 +19,15 @@ use baukit_ops::{ExemplarStore, TrafficGate};
 use baukit_runtime::ShutdownToken;
 
 use crate::support::{
-    database,
+    database,{% if context.auth_enabled %} sessions,{% endif %}
     telemetry::{prometheus_handle, service_info},
 };
 
 use {{ context.app_crate }}_bin::worker_operations_router;
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_ports::ItemRepository as _;
-{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
-use {{ context.app_crate }}_postgres::PostgresProfileErasure;
-{% else %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
-{% endif %}use {{ context.app_crate }}_services::ItemService;
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
+use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_worker::DemoJobHandler;
 
 #[tokio::test]
@@ -42,8 +40,13 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
         OsSecretRng,
     );
     let item = service
-        .create("worker-owner", "worker fixture".to_owned())
-        .await?;
+{% if context.auth_enabled %}        .create(
+            &sessions::caller(),
+            "worker-owner",
+            "worker fixture".to_owned(),
+        )
+{% else %}        .create("worker-owner", "worker fixture".to_owned())
+{% endif %}        .await?;
     let (job_id, status, payload): (uuid::Uuid, String, serde_json::Value) =
         sqlx::query_as("SELECT id, status, payload FROM job_outbox WHERE payload->>'item_id' = $1")
             .bind(item.id.to_string())
@@ -199,7 +202,7 @@ async fn pending_erasure(
             "worker-erasure-subject",
             None,
             "worker-erasure-key-001",
-            &PostgresProfileErasure::default(),
+            &{{ context.app_crate }}_bin::profile_erasure(pool.clone())?,
         )
         .await?;
     assert_eq!(operation.status, ErasureState::Pending);
@@ -372,8 +375,13 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
         OsSecretRng,
     );
     let item = service
-        .create("paused-owner", "paused fixture".to_owned())
-        .await?;
+{% if context.auth_enabled %}        .create(
+            &sessions::caller(),
+            "paused-owner",
+            "paused fixture".to_owned(),
+        )
+{% else %}        .create("paused-owner", "paused fixture".to_owned())
+{% endif %}        .await?;
     let finished = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let status: Option<String> =
@@ -401,8 +409,11 @@ async fn two_owners_with_one_item_id_each_get_their_job() -> Result<(), Box<dyn 
     let repository = PostgresItemRepository::new(pool.clone());
     let id = uuid::Uuid::now_v7();
     for owner in ["first-owner", "second-owner"] {
-        repository.create(Item::new(id, owner, "same ID")?).await?;
-    }
+{% if context.auth_enabled %}        repository
+            .create(&sessions::caller(), Item::new(id, owner, "same ID")?)
+            .await?;
+{% else %}        repository.create(Item::new(id, owner, "same ID")?).await?;
+{% endif %}    }
     let jobs: i64 =
         sqlx::query_scalar("SELECT count(*) FROM job_outbox WHERE payload->>'item_id' = $1")
             .bind(id.to_string())
@@ -415,7 +426,7 @@ async fn two_owners_with_one_item_id_each_get_their_job() -> Result<(), Box<dyn 
 fn demo_runner(pool: &sqlx::PgPool) -> Result<WorkerRunner<DemoJobHandler>, Box<dyn Error>> {
     Ok(WorkerRunner::new(
         Arc::new(PostgresJobStore::new(pool.clone())),
-        Arc::new(DemoJobHandler::new()),
+        Arc::new(DemoJobHandler::new({% if context.auth_enabled %}PostgresJobStore::new(pool.clone()){% endif %})),
         WorkerConfig {
             worker_id: "generated-worker-test".to_owned(),
             concurrency: 1,

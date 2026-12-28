@@ -129,8 +129,8 @@ baukit-auth, baukit-erasure and baukit-data-subject can depend on it without a c
 
 Every emitter names the account by its authentication subject, the key erasure forgets. API tokens
 only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditAccount`; the default
-`OwnerIdIsSubject` matches `ApiTokenVerifier`, which uses the owner id as the subject. Client grants do
-the same.
+`OwnerIdIsSubject` is for products whose owner id is the subject. `ApiTokenVerifier` gives the principal
+the same subject. Client grants do the same.
 
 Crates that already hold a PostgreSQL transaction call `TransactionalAuditEvents::record_in` (the
 `postgres` feature), so the entry commits or rolls back with the action. `PostgresAuditEvents`
@@ -367,7 +367,11 @@ the first transaction ends. The same holds for the feed of a member who acts for
 `ActivityLog::list` returns one page of one owner, newest first. A period has at most three months, a
 page 200 entries, a filter 32 actions. There is no total. A page that takes longer than 2 seconds fails. The
 query walks the primary key `(feed, id)` between two ids made from the period, so it needs no sort and no
-other index. A filter that matches little still reads the entries of the owner in the period.
+other index. A filter that matches little still reads the entries of the owner in the period. With
+500,000 entries in memory such a page took about 50 ms.
+
+`ActivityFilter::with_via` keeps the entries of one API token or client grant, or with `ViaFilter::OwnSession`
+what the owner did without a token or an agent.
 
 [baukit-data-subject](../baukit-data-subject/README.md#activity) has the route `GET /me/activity` on top of it.
 

@@ -4,6 +4,7 @@ use axum::{Router, extract::Request, http::Method, middleware};
 use baukit_auth::{
     AuthState, IdentityVerifier, Principal,
     access::{AccessTable, enforce_access},
+    client_grant::{ClientGrantStore, GrantCheck, GrantOwner, check_client_grant},
 };
 use baukit_ratelimit::{
     AuthenticatedRouteGroupOptions, Quota, RateLimitOptions, SharedRateLimitStore,
@@ -36,7 +37,8 @@ pub fn rate_limited(router: Router, limits: Option<&RateLimits>) -> Router {
 /// route also follows its rule in `access`, so each router of the public API goes through here.
 ///
 /// The IP limiter runs before `establish_principal`, so junk bearers are throttled per client
-/// before any token verification. The identity limiter runs after it.
+/// before any token verification. The identity limiter runs after it, and then `check` reads the
+/// stored grant of an OAuth client, so its reads are limited too.
 ///
 /// Routers in `late` verify callers themselves (MCP, browser sessions, signed webhooks), so
 /// they skip `establish_principal` and fall into the IP bucket. Their rules are `Public`.
@@ -48,10 +50,12 @@ pub fn protect_routes(
     items: Router,
     late: impl IntoIterator<Item = Router>,
     auth: AuthState<impl IdentityVerifier>,
+    check: GrantCheck<impl ClientGrantStore, impl GrantOwner>,
     access: &AccessTable,
     limits: Option<&RateLimits>,
 ) -> Result<Router, Box<dyn Error>> {
-    let items = guarded(items, access);
+    let items =
+        guarded(items, access).layer(middleware::from_fn_with_state(check, check_client_grant));
     let items = match limits {
         Some(limits) => baukit_ratelimit::authenticated_route_group(
             items,
