@@ -113,10 +113,10 @@ trap 'clean_up_and_exit 143' TERM
 run_id="baukit-rust-tests-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 shared_env_dir=$(mktemp -d)
 shared_postgres_container="${run_id}-postgres"
-if selection_needs_package "baukit-auth baukit-ratelimit baukit-test" "$@"; then
+if selection_needs_package "$(packages_that_start_redis)" "$@"; then
   shared_redis_container="${run_id}-redis"
 fi
-if selection_needs_package "baukit-auth baukit-erasure baukit-mcp baukit-test" "$@"; then
+if selection_needs_package "$(packages_that_start_keycloak)" "$@"; then
   shared_keycloak_container="${run_id}-keycloak"
 fi
 

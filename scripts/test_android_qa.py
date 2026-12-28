@@ -78,12 +78,14 @@ def render(
     auth_oidc: bool = False,
 ) -> str:
     flags = {"backend": backend, "auth_oidc": auth_oidc, "auth_enabled": auth_enabled}
-    pattern = r"{% if context\.(\w+) %}((?:(?!{% if).)*?){% endif (?:%}|-%}\s*)"
+    condition = r"{% if context\.(\w+)(?: and context\.(\w+))? %}"
+    pattern = condition + r"((?:(?!{% if).)*?){% endif (?:%}|-%}\s*)"
     while "{% if" in source:
 
         def choose(match):
-            yes, _, no = match[2].partition("{% else %}")
-            return yes if flags[match[1]] else no
+            yes, _, no = match[3].partition("{% else %}")
+            names = [name for name in match.group(1, 2) if name]
+            return yes if all(flags[name] for name in names) else no
 
         source, count = re.subn(pattern, choose, source, flags=re.S)
         if not count:

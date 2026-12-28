@@ -2,4 +2,5 @@ appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
+    stopApp: false
 - runFlow: shared/sign-in-ui.yaml
