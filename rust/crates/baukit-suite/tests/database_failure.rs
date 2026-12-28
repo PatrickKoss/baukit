@@ -9,17 +9,19 @@ use axum::{
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 use baukit_core::error_text::database_error_without_values;
-use baukit_ratelimit::InMemoryRateLimitStore;
+use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitStore};
 use baukit_suite::{
-    adapters::{http::SuiteOpenApi, postgres::PostgresSuiteLinkStore},
-    compose::{PostgresSuite, SuiteSettings},
+    adapters::{
+        http::SuiteOpenApi, peer::ReqwestSuitePeerClient, postgres::PostgresSuiteLinkStore,
+    },
+    compose::{NoSuiteErasure, PostgresSuite, SuiteSettings},
     config::SuiteConfig,
     domain::{PeerUrls, SuiteEvent, SuiteLink},
     ports::{
         SuiteErasureLinks, SuiteErasureNotifier, SuiteIdentity, SuiteIdentitySource,
         SuiteProfileRevoker, SuiteReplaySource, SuiteStoreError,
     },
-    services::{SuiteErasureNotificationService, SuiteUser},
+    services::{NoSuiteApplier, SuiteErasureNotificationService, SuiteUser},
 };
 use baukit_test::{
     RefusingPort, TraceCapture, assert_failure_logged_once, rejected_value_error, start_postgres,
@@ -38,7 +40,7 @@ const ANSWERED_WITHOUT_DATABASE: [(&str, &str); 1] = [("POST", "/suite/authoriza
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-struct Unused;
+pub(crate) struct Unused;
 
 impl SuiteIdentitySource for Unused {
     async fn identity(&self, _: Uuid) -> Result<SuiteIdentity, SuiteStoreError> {
@@ -65,7 +67,27 @@ impl SuiteReplaySource for Unused {
     }
 }
 
+pub(crate) type FailingSuite<L> = PostgresSuite<
+    Unused,
+    Unused,
+    NoSuiteApplier,
+    NoSuiteErasure,
+    NoSuiteErasure,
+    ReqwestSuitePeerClient,
+    L,
+>;
+
 pub(crate) fn router(own: &str, peer: &str, pool: PgPool) -> TestResult<Router> {
+    let suite = suite(own, peer, pool, Arc::new(InMemoryRateLimitStore::default()))?;
+    Ok(suite.router(suite.api()))
+}
+
+pub(crate) fn suite<L: RateLimitStore + Clone>(
+    own: &str,
+    peer: &str,
+    pool: PgPool,
+    limiter: L,
+) -> TestResult<FailingSuite<L>> {
     let mut config = SuiteConfig::default();
     config.public_api_url = Some(format!("https://{own}.example/api/v1"));
     config.public_web_url = Some(format!("https://{own}.example"));
@@ -78,12 +100,10 @@ pub(crate) fn router(own: &str, peer: &str, pool: PgPool) -> TestResult<Router> 
     );
     let keys = crate::ring::postgres_keys(&pool)?;
     let settings = SuiteSettings::new(own, PEERS, CATALOG, &config, Some(keys))?;
-    let limiter = Arc::new(InMemoryRateLimitStore::default());
-    let suite = PostgresSuite::builder(pool, settings, limiter)
+    Ok(PostgresSuite::builder(pool, settings, limiter)
         .identity(Arc::new(Unused))
         .replay(Arc::new(Unused))
-        .build()?;
-    Ok(suite.router(suite.api()))
+        .build()?)
 }
 
 fn documented_operations() -> TestResult<BTreeSet<(String, String)>> {

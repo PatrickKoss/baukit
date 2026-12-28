@@ -103,7 +103,7 @@ impl SuiteDeliveryRunner for NoConsent {
     }
 }
 
-fn delivery_job(link_id: Uuid) -> Result<NewJob, serde_json::Error> {
+pub(crate) fn delivery_job(link_id: Uuid) -> Result<NewJob, serde_json::Error> {
     let event = SuiteEvent::connection_test(Uuid::now_v7(), Timestamp::now());
     let job = SuiteDeliverJobV1::new(
         link_id,
@@ -160,7 +160,8 @@ async fn the_worker_records_a_withheld_event_once_and_ends_its_job() -> TestResu
     Ok(())
 }
 
-async fn outbox() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
+pub(crate) async fn outbox() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>>
+{
     let container = baukit_test::start_postgres().await?;
     let pool = PgPool::connect(container.connection_url()).await?;
     for migration in [
@@ -239,7 +240,7 @@ async fn a_stale_attempt_cannot_withhold() -> TestResult {
 }
 
 /// A link made eight days ago that never delivered or received an event.
-async fn idle_link(pool: &PgPool, now: Timestamp) -> Result<Uuid, sqlx::Error> {
+pub(crate) async fn idle_link(pool: &PgPool, now: Timestamp) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO suite_links(id,user_id,peer_app,role,remote_link_id,remote_subject,
