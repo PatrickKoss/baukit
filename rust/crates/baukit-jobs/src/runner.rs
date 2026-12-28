@@ -168,7 +168,8 @@ pub struct WorkerConfig {
     pub max_deferrals: u32,
     /// Interval between queue age and depth samples.
     pub queue_sample_interval: Duration,
-    /// Time kept before the shutdown drain deadline to release attempts still running.
+    /// Time kept before the shutdown drain deadline to release attempts still running, at most
+    /// half of the drain timeout.
     pub release_reserve: Duration,
     /// Upper bound for each claim and queue sample in the runner loop. A call
     /// that takes longer counts as a store error. The claim stays in flight, and
@@ -680,7 +681,7 @@ fn release_deadline(shutdown: &ShutdownToken, config: &WorkerConfig) -> Instant 
     shutdown
         .deadline()
         .unwrap_or_else(|| Instant::now() + shutdown.drain_timeout())
-        .checked_sub(config.release_reserve)
+        .checked_sub(config.release_reserve.min(shutdown.drain_timeout() / 2))
         .unwrap_or_else(Instant::now)
 }
 
