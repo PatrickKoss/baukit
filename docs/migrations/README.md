@@ -424,8 +424,9 @@ crates and packages your product uses.
 53. The ESLint rule `baukit/no-missing-device-crypto` accepts `uuid` calls that pass their own `random` or `rng`, and
     `v1ToV6` and `v6ToV1`. Remove suppressions for them.
 54. Products with a Keycloak theme: copy `keycloak-theme.browser.mjs`, `keycloak-theme-product.mjs`,
-    `keycloak-theme-realm.mjs`, `keycloak-theme-registration.mjs`, `keycloak-theme-focus.mjs` and
-    `tests/keycloak_theme_product.test.mjs` to `scripts/`, then run `make keycloak-theme-browser-test`.
+    `keycloak-theme-realm.mjs`, `keycloak-theme-registration.mjs`, `keycloak-theme-focus.browser.mjs` and
+    `tests/keycloak_theme_product.test.mjs` to `scripts/`, then run `make keycloak-theme-browser-test`. Strict products
+    also copy `scripts/test-inventory.toml`.
     - In a realm with `verifyEmail`, Keycloak asks for the password only after the address is confirmed. The test reads
       that from the realm now. Drop a changed copy that removes the password fields from the list.
     - The test fails when a control shows two focus rings, or none in forced colors. If your theme draws a ring around
