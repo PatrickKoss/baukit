@@ -322,7 +322,7 @@ impl<I: SuiteIdentitySource, C: Clock> SuiteEventOutbox for PostgresSuiteEventOu
         }
         super::lock_owner(tx, owner).await
     }
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn enqueue_in_transaction(
         &self,
         tx: &mut PgConnection,

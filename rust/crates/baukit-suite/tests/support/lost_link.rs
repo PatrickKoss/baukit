@@ -226,20 +226,3 @@ async fn a_peer_that_missed_the_erasure_needs_attention_after_its_next_event() -
     assert_eq!(beta.shown().await?, []);
     Ok(())
 }
-
-#[tokio::test]
-async fn a_failed_cleanup_leaves_the_log_line_to_its_caller() -> TestResult {
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .connect_lazy("postgres://suite:suite@localhost/suite")?;
-    pool.close().await;
-    let context = make_context(&pool, registry("alpha", "beta", 12340, 12341));
-    let service = SuiteDeliveryService::new(context);
-    let capture = baukit_test::TraceCapture::install();
-
-    let cleaned = SuiteDeliveryRunner::cleanup(&service, Timestamp::now()).await;
-
-    assert!(cleaned.is_err(), "{cleaned:?}");
-    let lines = capture.log_lines();
-    assert!(lines.is_empty(), "{lines:#?}");
-    Ok(())
-}

@@ -923,7 +923,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         })
         .collect()
     }
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
         cleanup::run(&self.pool, now, cleanup::STATEMENT_LIMIT).await
     }

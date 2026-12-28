@@ -648,7 +648,7 @@ impl<P: SuitePorts> SuiteDeliveryRunner for SuiteDeliveryService<P> {
     async fn withhold(&self, lease: &DeliveryLease, n: Timestamp) -> Result<(), SuiteServiceError> {
         self.withhold(lease, n).await
     }
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, n: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
         self.cleanup(n).await
     }

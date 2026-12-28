@@ -248,7 +248,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// # Errors
     ///
     /// `Store` when the cleanup query fails or times out.
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
         Ok(self.context.store.cleanup(now).await?)
     }

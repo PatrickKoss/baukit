@@ -83,7 +83,7 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> PostgresSuiteErasure<O, E> {
     }
 }
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresSuiteErasure<O, E> {
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
         let connection = work.connection();
         lend_transaction(connection).await?;
@@ -106,7 +106,7 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
         self.product.erase(work, subject).await
     }
 
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn further_subjects(
         &self,
         work: &mut PgUnitOfWork,
@@ -118,7 +118,7 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> SuiteErasureLinks
     for PostgresSuiteErasure<O, E>
 {
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn links_for_erasure(&self, subject: &str) -> Result<Vec<SuiteLink>, SuiteStoreError> {
         match self.owners.owner(subject).await.map_err(super::storage)? {
             Some(owner) => self
