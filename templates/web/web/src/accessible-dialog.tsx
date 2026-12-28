@@ -11,8 +11,8 @@ import { createPortal } from 'react-dom';
 
 import { useFocusTrap, useInert, useSingleFlight } from '@baukit/a11y-core/web';
 
-import { focusFirstInvalid, validationAccessibilityProps } from './validation';
-import { ValidationError } from './validation-error';
+import { TextField } from './text-field';
+import { focusFirstInvalid } from './validation';
 
 interface AccessibleDialogProps {
   readonly children: ReactNode;
@@ -72,49 +72,6 @@ export function AccessibleDialog({
       </section>
     </div>,
     document.body,
-  );
-}
-
-interface ValidatedFieldProps {
-  readonly id: string;
-  readonly label: string;
-  readonly help: string;
-  readonly inputRef: RefObject<HTMLInputElement | null>;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly error: string | undefined;
-}
-
-function ValidatedField({
-  id,
-  label,
-  help,
-  inputRef,
-  value,
-  onChange,
-  error,
-}: ValidatedFieldProps): ReactElement {
-  return (
-    <>
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        ref={inputRef}
-        value={value}
-        onChange={(event) => {
-          onChange(event.currentTarget.value);
-        }}
-        {...validationAccessibilityProps({
-          describedBy: `${id}-help`,
-          error,
-          errorId: `${id}-error`,
-        })}
-      />
-      <p className="field-help" id={`${id}-help`}>
-        {help}
-      </p>
-      <ValidationError error={error} id={`${id}-error`} />
-    </>
   );
 }
 
@@ -187,14 +144,12 @@ export function AccessibleDialogExample(): ReactElement {
         title="Accessible dialog example"
       >
         <form onSubmit={form.submit} noValidate>
-          <ValidatedField
-            id="dialog-name"
+          <TextField
             label="Example name"
             help="Validation keeps its help and error linked to this field."
             {...form.name}
           />
-          <ValidatedField
-            id="dialog-note"
+          <TextField
             label="Example note"
             help="Submit guards must retain every entered field after another field fails validation."
             {...form.note}

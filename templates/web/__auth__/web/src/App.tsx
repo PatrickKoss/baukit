@@ -119,6 +119,14 @@ function useItems(subject: string | undefined, shown: boolean) {
   return { items, retryItems: () => press(items.refetch) };
 }
 
+function settingsPage(
+  searchParams: URLSearchParams,
+  analytics: AnalyticsSetting,
+): ReactElement | undefined {
+  if (searchParams.get('page') !== SETTINGS_PAGE) return undefined;
+  return <SettingsPage analytics={analytics} />;
+}
+
 export function App(): ReactElement {
   useAriaHiddenInert();
   const copy = useCatalog();
@@ -128,15 +136,11 @@ export function App(): ReactElement {
   const analyticsSetting = useConsent(session.authenticated, user?.id, session.sessionUnavailable);
   const { consent, notice, loading, choose, refresh } = analyticsSetting;
   const searchParams = new URLSearchParams(search);
-{% if context.backend %}  const openPage = accountPage(path, session);
-  const settingsOpen = openPage === undefined && searchParams.get('page') === SETTINGS_PAGE;
-  const loadsItems = !settingsOpen && openPage === undefined;
-  const { items, retryItems } = useItems(partition?.subject, loadsItems);
-{% else %}  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
-  const { items, retryItems } = useItems(partition?.subject, !settingsOpen);
-{% endif %}  useItemsViewedEvent(items.data, consent);
+  const openPage = {% if context.backend %}accountPage(path, session) ?? {% endif %}settingsPage(searchParams, analyticsSetting);
+  const { items, retryItems } = useItems(partition?.subject, openPage === undefined);
+  useItemsViewedEvent(items.data, consent);
 
-{% if context.backend %}  if (openPage !== undefined) {
+  if (openPage !== undefined) {
     return (
       <main className="shell">
         <AccountNavigation session={session} onLocationChange={refreshSearch} />
@@ -144,18 +148,6 @@ export function App(): ReactElement {
         <SignInRefusalNotice session={session} />
         <SessionUnavailable session={session} />
         {openPage}
-      </main>
-    );
-  }
-
-{% endif %}  if (settingsOpen) {
-    return (
-      <main className="shell">
-        <AccountNavigation session={session} onLocationChange={refreshSearch} />
-        <SignInError error={session.authError} />
-        <SignInRefusalNotice session={session} />
-        <SessionUnavailable session={session} />
-        <SettingsPage analytics={analyticsSetting} />
       </main>
     );
   }

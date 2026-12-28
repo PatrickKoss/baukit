@@ -348,7 +348,9 @@ crates and packages your product uses.
       `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
 40. Web apps with a backend and sign-in: add the page for connected assistants and API tokens at
     `/settings/permissions`.
-    - Copy `web/src/permissions/`, `web/e2e/qa-permissions.ts` and `web/e2e/tests/permissions.spec.ts`.
+    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts` and
+      `web/e2e/tests/permissions.spec.ts`. If you still have the dialog example, its `ValidatedField` in
+      `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
     - Merge the changes in `web/src/App.tsx`, `web/src/app-hooks.ts` (`useLocationSearch` also returns the path),
       `web/src/routes.ts` and its test, `web/src/settings/settings-page.tsx` and its test, `web/e2e/qa.config.ts`,
       `web/e2e/navigation-back.json`, and the specs `qa-api-failure`, `qa-keyboard` and `qa-back`.

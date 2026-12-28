@@ -14,9 +14,10 @@ import {
 
 import { AccessibleDialog } from '../accessible-dialog';
 import { fillText } from '../fill-text';
+import { TextField } from '../text-field';
 import { focusFirstInvalid } from '../validation';
 import { DialogEnd, type DialogState } from './dialog-parts';
-import { ExpiryField, PermissionFields, TextField } from './form-fields';
+import { ExpiryField, PermissionFields } from './form-fields';
 import { formatDay, useTexts } from './texts';
 
 export function AgentDialog({
@@ -61,6 +62,7 @@ export function AgentDialog({
         }}
       >
         <TextField
+          autoComplete="off"
           error={errorOf('label', copy.fieldError.label)}
           help={copy.form.labelHelp}
           inputRef={label}
