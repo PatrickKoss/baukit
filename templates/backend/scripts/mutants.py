@@ -762,6 +762,7 @@ def cargo_mutants(
         "cargo-mutants",
         "mutants",
         "--in-place",
+        *jobserver_tasks(),
         *KANI_PROOFS_EXCLUDE,
         "--output",
         str(output),
@@ -782,6 +783,16 @@ def cargo_mutants(
     finally:
         remove_leftover_containers(tree, servers.started)
     return status if without_mutants == 0 else without_mutants
+
+
+def jobserver_tasks() -> list[str]:
+    """Cargo's own job limit for the jobserver of cargo-mutants, which has a job per CPU by default.
+
+    Under a jobserver Cargo ignores CARGO_BUILD_JOBS and runs one job more than it has, see
+    https://github.com/rust-lang/cargo/blob/0.101.0/src/compiler/build_runner/mod.rs#L101-L117
+    """
+    jobs = os.environ.get("CARGO_BUILD_JOBS", "")
+    return ["--jobserver-tasks", str(int(jobs) - 1)] if jobs.isdecimal() and int(jobs) else []
 
 
 def test_environment(
@@ -1175,11 +1186,17 @@ class Budget:
     mutants: float
 
 
+def lost_seconds() -> int:
+    """What an earlier try took, which ended because its build needed too much memory."""
+    return int(os.environ.get("BAUKIT_GATE_LOST_SECONDS") or 0)
+
+
 def build_in_time(build: Build, budget: Budget, pending: int) -> int | None:
     """Build the tests, so the budget of the mutants is theirs alone. The exit status, or None."""
     print(f"mutants: building the tests for up to {budget.build:.0f} s")
-    started, since = time.monotonic(), time.time()
-    status = build_tests(build, started + budget.build)
+    lost = lost_seconds()
+    started, since = time.monotonic(), time.time() - lost
+    status = build_tests(build, started + budget.build - lost)
     if status is None:
         if finished := finished_units(build.target, since):
             return not_tested(

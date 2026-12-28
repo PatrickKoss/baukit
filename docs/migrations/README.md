@@ -688,6 +688,22 @@ crates and packages your product uses.
     `mobile/pnpm-workspace.yaml`, then run `corepack pnpm install` in both folders. `osv` reports GHSA-4f24-j528-49r3 for
     every older version. If your own code calls node-forge, read its changelog first: 1.5.0 rejects malformed PEM text that
     1.4.4 skipped.
+80. Backend: copy `backend/scripts/mutants.py` and `backend/scripts/mutants.test.py`. The builds of cargo-mutants now keep
+    to `CARGO_BUILD_JOBS`.
+    - Strict, with `[gate.remote]`: copy `scripts/gate.py`, `scripts/gate_remote.py`, `scripts/gate_remote_host.py`,
+      `scripts/gate_timing.py`, `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. A build that the kernel stops
+      for its memory runs again with half the cargo jobs.
+    - Remove `workers = 5` from `[gate.remote.STEP]` when no crate of the product is large. `memory-gib = 8` gives 5 jobs
+      anyway.
+    - Run the gate and look for "ran again" at its end. Measure the build of a step named there as "Memory of a build" in
+      `docs/gate-remote-hosts.md` describes, and set `workers` and `memory-gib`. The `mutants` build of a crate whose
+      `rustc` needs 7 GiB passed with `workers = 2` and `memory-gib = 10`.
+81. Web apps: copy `web/e2e/tests/qa-back.spec.ts`. The test waits until a page has no running `fetch`, XHR or script
+    request before it notes the headings.
+    - If it fails with "the page waits for no request" or with a list of addresses that grew, the page has a request that
+      never ends, or one that repeats more often than every 500 ms.
+    - Give a stream or a long poll a stub in `apiStubs` of `web/e2e/qa.config.ts` that ends, and let a page poll less
+      often. An `EventSource` doesn't count.
 
 ## Upgrading 0.51.4 to 0.52.0
 

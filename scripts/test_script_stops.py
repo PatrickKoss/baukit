@@ -140,7 +140,7 @@ class ScriptStopTest(runner_tests.StopSignalCase):
                 policy_tools=dict,
                 install_stryker=lambda: None,
                 test_features=lambda *_: [],
-                jobserver_tasks=lambda: "1",
+                jobserver_tasks=lambda: 1,
             ),
             mock.patch.dict("os.environ", PATH=f"{self.root / 'bin'}:/usr/bin:/bin"),
         ):
