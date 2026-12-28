@@ -664,6 +664,12 @@ crates and packages your product uses.
     - Remove your own workaround for this, if you have one.
     - The app root has to grow with its content. With a fixed `height: 100%` on `html`, `body` and the app root, a short
       screen of a single frame can still lose the position. Use `min-height` there.
+76. Backends: `ApiError::unauthenticated()` and `ApiError::unauthorized()` send `WWW-Authenticate: Bearer`.
+    - Remove code that adds this header to them with `append`, because the answer would have two values. `insert` and
+      `with_header` replace the value and can stay.
+    - Where a route takes other credentials than a Bearer token, set its own challenge with
+      `.with_header(WWW_AUTHENTICATE, ...)`.
+    - Update tests that expect a 401 of these constructors without the header.
 
 ## Upgrading 0.51.4 to 0.52.0
 
