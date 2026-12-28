@@ -480,6 +480,14 @@ crates and packages your product uses.
       is lost.
     - If your data inventory has a personal column named `state`, copy `mobile/src/local-data-failure.ts` and
       `mobile/src/failure-report.ts`. The lint rule for personal data reports the old files.
+59. Test fixtures with other Node versions, and traced tests with an app role:
+    - Copy `scripts/rust-toolchain-pin.test.py`. If test fixtures of your app pin other Node or corepack versions, name
+      their folders under `[quality]` in `baukit.toml`, for example
+      `pin_fixtures = ["backend/tests/fixtures/old-app"]`. The check fails for a folder that does not exist or names no
+      version.
+    - In the `Cargo.toml` of the bin crate, add `"baukit-test/trace-validation"` to the feature `trace-validation`. A
+      traced test with an app role then finds the table `baukit_trace_events`. Remove code in your tests that creates
+      the table or grants `CREATE` for it.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -1036,6 +1044,20 @@ After the bump, run the steps that release branches often miss before you start 
     queries that read a whole page path. The error log has only `emerg` lines, so look for a failed request by its
     status in the access log. A location in `product.d` can set its own `error_log`, but its lines hold whole
     addresses. Old log lines keep their codes until your log retention removes them.
+    - The map `$baukit_request_path` expects the page at `/tmp/baukit-web/index.html`, as in the template. If your
+      image serves the page from `/usr/share/nginx/html/index.html`, the log would show `/index.html` for every page.
+      Put a line for the page before the line with `$sent_file`, because nginx takes the first expression that
+      matches:
+
+      ```nginx
+      map "$upstream_status:$sent_http_etag:$request_filename" $baukit_request_path {
+          default $baukit_requested_part;
+          '~^:[^:]+:/usr/share/nginx/html/index\.html$' $baukit_requested_part;
+          '~^:[^:]+:/usr/share/nginx/html(?<sent_file>/.+)$' $sent_file;
+      }
+      ```
+
+      Then `/invite/CODE` is `/invite/*` in the log, `/settings` stays `/settings`, and a file keeps its full path.
 49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
     web image logs the first path segment, and the API logs the route pattern in `request completed`.
 50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,

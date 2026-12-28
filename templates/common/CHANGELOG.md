@@ -65,6 +65,8 @@
 {% endif %}{% if context.quality_strict and (context.web or context.mobile) %}- `model_traces_after` in `scripts/quality-gate.local.sh` names steps that build packages of the product. `model-traces`{% if context.backend %} and the nightly `model-mutants` start{% else %} starts{% endif %} after them. Before, a paired test that imports such a package failed in a fresh checkout. Copy `scripts/quality-gate.sh` and see `docs/quality-gate.md`.
 {% endif %}{% if context.quality_strict and context.backend %}- `docs/openapi-drift.md` names the gate step that compares `backend/openapi.json` with the code. Before, it named a CI job that this product does not have. Copy the page.
 {% endif %}{% if context.mobile %}- The Maestro flows launch with `stopApp: false` next to `clearState: true`, and `maestro-lint.sh` reports a flow that leaves it out. `clearState` already ends the app. On iOS the second stop could wait 60 seconds for a process that was gone and then fail the flow. Copy `back-flow.mjs`, `back-flow.test.mjs`, `screens-flow.mjs` and `qa/maestro-lint.py` in `mobile/scripts/`, run `pnpm run back-flow` and `pnpm run screens`, and add `stopApp: false` to each of your own flows that launches with `clearState: true`.
+{% endif %}- `quality.pin_fixtures` in `baukit.toml` names folders of test fixtures that `scripts/rust-toolchain-pin.test.py` does not compare with the Node and corepack versions of the product. Copy the script.
+{% if context.backend %}- The feature `trace-validation` of the bin crate turns on `baukit-test/trace-validation`, so a traced test with an app role finds the table `baukit_trace_events`. Copy the line in `backend/crates/<app>-bin/Cargo.toml`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 

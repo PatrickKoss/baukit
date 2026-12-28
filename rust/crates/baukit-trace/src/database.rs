@@ -11,7 +11,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Acquire, PgConnection, PgPool, Postgres, Transaction};
 
 use crate::{SelectedTraceSink, TraceError, TraceRecord};
 
@@ -49,12 +49,14 @@ pub async fn next_seq(conn: &mut PgConnection) -> Result<u64, TraceError> {
 /// serialize on an advisory lock.
 ///
 /// A trace build calls it with the login that runs the migrations when the
-/// login of its processes may not create tables.
+/// login of its processes may not create tables. It takes a pool or a connection.
 ///
 /// # Errors
 /// [`TraceError::Database`] when a statement fails.
-pub async fn create_events_table(pool: &PgPool) -> Result<(), TraceError> {
-    let mut transaction = pool.begin().await?;
+pub async fn create_events_table<'c>(
+    database: impl Acquire<'c, Database = Postgres> + Send,
+) -> Result<(), TraceError> {
+    let mut transaction = database.begin().await?;
     for sql in [TABLE_LOCK_SQL, CREATE_TABLE_SQL] {
         sqlx::query(sql).execute(&mut *transaction).await?;
     }
