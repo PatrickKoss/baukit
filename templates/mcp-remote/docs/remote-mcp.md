@@ -48,7 +48,9 @@ Add a `ScopedTool` to `tool_definitions` with its input and output schemas and
 its permissions. Add its dispatch in `call`.
 The HTTP layer requires all declared permissions before execution. The user grants them to each client under
 `/agent-grants`, and a call without them answers `grant_required` with the address of the settings page.
-Pass the `Caller` to every write method, which checks the grant again before it commits. `tools/list`
+Pass the `Caller` to every write method, which checks the grant again before it commits. Begin the write with
+`baukit_erasure::begin_fenced_write`. `AccountTools` runs each call in the scope of its account, so a write
+during an erasure stores nothing. Work that a tool spawns on another task has no such scope. `tools/list`
 omits tools the principal cannot call. Product authorization still belongs
 in the service. Add the scope to Keycloak and test the service and HTTP call.
 
@@ -75,8 +77,8 @@ existing output schema.
 ## Resources and prompts
 
 The generated `services` function returns tools-only `McpServices` for the
-router's third argument. Add optional resource and prompt services there.
-`tools_schema` and `tool_drift` read the same function, so `mcp-tools.json`
+router's third argument. Add optional resource and prompt services in
+`describe`, which `services` and `tools_schema` share, so `mcp-tools.json`
 also records resources, prompts and tool labels, and the empty registries of
 services you did not add. Export it again and review it when you add either service.
 
