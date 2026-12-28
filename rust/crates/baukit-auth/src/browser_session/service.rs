@@ -9,8 +9,8 @@ use std::{
 use tracing::Instrument as _;
 
 use aws_lc_rs::rand::SystemRandom;
+use baukit_core::error_text::error_without_values;
 use baukit_credential_vault::{CredentialCipher, managed::ManagedKeyError};
-use baukit_resilience::startup::ErrorChain;
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -493,7 +493,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             return Ok(None);
         };
         if let Err(error) = self.load_keys().await {
-            tracing::debug!(error = %ErrorChain(&error), "a sign-out needs no keys to end the session");
+            tracing::debug!(error = %error_without_values(&error), "a sign-out needs no keys to end the session");
         }
         let turn = self.trace.turn().await;
         let mut transaction = self
@@ -544,7 +544,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         match self.open(head?, REFRESH_TOKEN_FIELD).await {
             Ok(token) => Some(token),
             Err(error) => {
-                tracing::warn!(error = %error, "could not decrypt refresh token for revocation");
+                tracing::warn!(error = %error_without_values(&error), "could not decrypt refresh token for revocation");
                 None
             }
         }
@@ -554,7 +554,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         if let Some(refresh_token) = refresh_token
             && let Err(error) = self.idp.revoke(&refresh_token).await
         {
-            tracing::warn!(error = %ErrorChain(&error), "IdP refresh token revocation failed");
+            tracing::warn!(error = %error_without_values(&error), "IdP refresh token revocation failed");
         }
     }
 
@@ -591,7 +591,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         match self.open_id_token(head).await {
             Ok(token) => token,
             Err(error) => {
-                tracing::warn!(error = %error, "could not decrypt ID token for the end-session URL");
+                tracing::warn!(error = %error_without_values(&error), "could not decrypt ID token for the end-session URL");
                 None
             }
         }

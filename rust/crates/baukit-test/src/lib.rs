@@ -92,6 +92,8 @@ mod pull_conformance;
 mod purge_horizon;
 mod redis;
 mod refusing_port;
+#[cfg(feature = "sqlx-postgres")]
+mod rejected_value;
 pub mod replay;
 mod replay_safe_mutation;
 #[cfg(feature = "observability")]
@@ -273,6 +275,10 @@ pub use redis::{
     start_redis_with_stable_port,
 };
 pub use refusing_port::RefusingPort;
+#[cfg(all(feature = "observability", feature = "sqlx-postgres"))]
+pub use rejected_value::assert_failure_logged_once;
+#[cfg(feature = "sqlx-postgres")]
+pub use rejected_value::rejected_value_error;
 pub use replay_safe_mutation::{
     CommitCheckpoint, InjectedRollback, ReplayConformanceError, ReplayConformanceInputs,
     ReplayOperation, ReplayOutcome, ReplayRequest, ReplaySafeMutationAdapter, ReplaySnapshot,

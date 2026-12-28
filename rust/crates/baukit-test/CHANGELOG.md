@@ -10,6 +10,7 @@ All notable changes to `baukit-test` are documented here.
 - `MockOidcServer::issue_client_session` issues a session of a named OAuth client. Its access tokens carry `azp` and `client_id`, also after a refresh.
 - `InMemoryClientGrantStore` implements `ClientGrantStore`. It matches the PostgreSQL store on generated command streams.
 - `InMemoryApiTokenStore` lists at most 200 tokens and active ones first, like `PostgresApiTokenStore`.
+- `rejected_value_error` returns a database error whose message repeats a value of a row. `assert_failure_logged_once` checks that such a failure wrote one log line, with the SQLSTATE and without the value.
 
 ## [0.52.0] - 2026-12-25
 

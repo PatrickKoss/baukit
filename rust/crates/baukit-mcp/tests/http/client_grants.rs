@@ -6,7 +6,9 @@ use baukit_auth::{
     },
 };
 use baukit_mcp::{AuthenticationPolicy, ClientGrantPolicy};
-use baukit_test::InMemoryClientGrantStore;
+use baukit_test::{
+    InMemoryClientGrantStore, TraceCapture, assert_failure_logged_once, rejected_value_error,
+};
 use uuid::Uuid;
 
 use super::*;
@@ -269,10 +271,15 @@ async fn an_unknown_account_and_an_outage_keep_their_answers() -> Result<(), Box
         let app = world.app(world.policy(JwtOnlyPolicy, account)).await?;
         assert_eq!(send(&app, Some(&token), list()).await?.0, expected);
     }
-    world.store.fail_with(ClientGrantStoreError::new("down"));
+    let value = "a private note";
+    world
+        .store
+        .fail_with(ClientGrantStoreError::new(rejected_value_error(value)));
     let app = world.own_app().await?;
+    let capture = TraceCapture::install();
     let (status, _, _) = send(&app, Some(&token), list()).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_failure_logged_once(&capture, value);
     Ok(())
 }
 

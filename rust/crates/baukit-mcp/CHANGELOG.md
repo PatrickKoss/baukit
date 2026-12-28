@@ -13,6 +13,7 @@
 - **Breaking:** the actions of the permissions decide the hints of a tool. Only `read` is read-only, `delete` is destructive, `send` and `fetch` are open world. A `write` tool is no longer destructive unless its `annotations` say so. The router refuses `readOnlyHint` true on a tool that does more than read.
 - **Breaking:** the first `401` challenge and `scopes_supported` name the permissions marked with `Permission::on_by_default`, plus `McpConfig::required_scopes`. A server with neither names no scope.
 - A failed rate limit store writes the ERROR line `the rate limit store of MCP failed` with the cause and the SQLSTATE. Before, the client got `rate_limit_unavailable` and no log line said why.
+- `ClientGrantPolicy` writes one ERROR line when a grant cannot be read, `MCP answered as unavailable` with the cause and without values of a row.
 
 ### Removed
 

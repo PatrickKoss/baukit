@@ -354,9 +354,10 @@ where
 /// transaction when the owner row stays.
 ///
 /// Lock in the order of a write that calls [`Caller::recheck`](crate::access::Caller::recheck), or the
-/// two can deadlock: first the owner row with `FOR UPDATE`, then the product's own rows, then the grants
-/// and tokens, and the audit entries last. A cascade from the owner row does not keep that order, so
-/// delete the product's rows before the owner.
+/// two can deadlock: first the product's own rows, then the grants and tokens, then the owner row, and the
+/// audit entries last. Do not lock an owner row first that these rows reference: a new grant holds its
+/// row and then waits for the owner. A cascade from the owner row does not keep that order, so delete
+/// the product's rows before the owner.
 ///
 /// # Errors
 ///

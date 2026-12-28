@@ -1,5 +1,8 @@
 use baukit_audit::{AuditAction, AuditError, NoAuditEvents, TransactionalAuditEvents};
-use baukit_core::savepoint::{lend_transaction, take_back_transaction};
+use baukit_core::{
+    error_text::database_error_without_values,
+    savepoint::{lend_transaction, take_back_transaction},
+};
 use jiff::Timestamp;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -63,7 +66,7 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> StoreAudit<A, K> {
             .inspect_err(|error| {
                 tracing::warn!(
                     hook = "TransactionalAuditEvents::record_in",
-                    %error,
+                    error = database_error_without_values(error),
                     "a hook left a transaction that cannot commit"
                 );
             })?;

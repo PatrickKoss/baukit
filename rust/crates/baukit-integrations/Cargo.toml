@@ -30,7 +30,7 @@ token-renewal = [
     "dep:zeroize",
 ]
 # PostgreSQL OAuth state store.
-postgres = ["oauth-state", "dep:sqlx", "dep:jiff-sqlx"]
+postgres = ["oauth-state", "baukit-core/sqlx-postgres", "dep:sqlx", "dep:jiff-sqlx"]
 # Lets the renewal tests write ProviderGrant traces. The library does not change.
 trace-validation = ["token-renewal", "baukit-trace/trace-validation"]
 # Cookie helpers for axum routes.
