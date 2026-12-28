@@ -4,7 +4,7 @@
 # its HUP, INT and TERM traps, so the server goes on success, failure and interrupt.
 
 shared_keycloak_image="quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165"
-shared_keycloak_packages="baukit-auth baukit-erasure baukit-mcp baukit-test"
+packages_that_start_keycloak() { echo "baukit-auth baukit-erasure baukit-mcp baukit-test"; }
 shared_keycloak_admin_username="admin"
 shared_keycloak_admin_password="baukit-test-admin"
 shared_keycloak_ready_attempts=300

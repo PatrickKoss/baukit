@@ -23,6 +23,6 @@ pull_for() {
 }
 
 status=0
-pull_for "$shared_redis_packages" "$shared_redis_image" || status=$?
-pull_for "$shared_keycloak_packages" "$shared_keycloak_image" || status=$?
+pull_for "$(packages_that_start_redis)" "$shared_redis_image" || status=$?
+pull_for "$(packages_that_start_keycloak)" "$shared_keycloak_image" || status=$?
 exit "$status"

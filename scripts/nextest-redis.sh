@@ -4,7 +4,7 @@
 # HUP, INT and TERM traps, so the server goes on success, failure and interrupt.
 
 shared_redis_image="redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2"
-shared_redis_packages="baukit-auth baukit-ratelimit baukit-test"
+packages_that_start_redis() { echo "baukit-auth baukit-ratelimit baukit-test"; }
 shared_redis_ready_attempts=60
 shared_redis_container=
 
