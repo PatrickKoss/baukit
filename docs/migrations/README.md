@@ -550,6 +550,18 @@ crates and packages your product uses.
     - Copy `scripts/quality-gate.sh`. With a web app, also copy `web/scripts/ui-explore.mjs` and its test.
     - If a gate step of your own needs a display, add it to the `case` in `run_counted_step`.
     - A browser you start by hand still sees the display.
+66. Clerk products with a web app or a web build of the mobile app: the policy allows `blob:` in `worker-src`. Clerk's
+    browser SDK runs its timers in such a worker. While the policy blocks it, the SDK refreshes the session once after
+    the page loads and never again. [Clerk's guide](https://clerk.com/docs/guides/secure/best-practices/csp-headers)
+    asks for the same.
+    - Mobile web build: copy `mobile/scripts/csp.mjs` and its test.
+    - Web app: copy `web/csp/vite-plugin.ts` and its test, and set `blobWorkers: true` in `web/vite.config.ts`.
+    - The policy of the payment page stays strict. The SDK refreshes the session there only when the app asks for a
+      token.
+67. Mobile products: a build no longer takes modules with old `EXPO_PUBLIC_*` values or an old app config from Metro's
+    cache.
+    - Copy `mobile/metro.config.js` and `mobile/scripts/variant-environment.test.mjs`.
+    - You need not empty the cache. The first build afterwards takes longer, because it starts a new one.
 
 ## Upgrading 0.51.4 to 0.52.0
 
