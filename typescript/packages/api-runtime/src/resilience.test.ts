@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  ApiError,
   ApiUnavailableError,
   HttpError,
   IDEMPOTENCY_KEY_HEADER,
@@ -33,6 +34,11 @@ function clockedRetry(clock: ReturnType<typeof manualClock>, delays: number[]) {
       return Promise.resolve();
     },
   };
+}
+
+function refusal(status: number, headers: Record<string, string>): Response {
+  const error = { code: 'refused', message: 'Refused.', requestId: 'request-1', details: {} };
+  return Response.json({ error }, { status, headers });
 }
 
 function hangingFetch(): FetchImplementation {
@@ -312,6 +318,52 @@ describe('Retry-After', () => {
     await expect(apiFetch('/limited')).rejects.toMatchObject({ status: 429 });
     await expect(apiFetch('/limited')).rejects.toMatchObject({ retryAt: START + 3_600_000 });
     expect(delays).toEqual([2_000]);
+  });
+
+  it.each([
+    { header: '3600', retryAfterMs: 3_600_000 },
+    { header: new Date(START + 90_000).toUTCString(), retryAfterMs: 90_000 },
+    { header: '0', retryAfterMs: 0 },
+  ])(
+    'gives the caller the whole wait of Retry-After: $header',
+    async ({ header, retryAfterMs }) => {
+      const mock = new MockFetch().enqueue(refusal(429, { 'retry-after': header }));
+      const apiFetch = createApiFetch({
+        ...baseOptions,
+        fetch: mock.fetch,
+        now: manualClock().now,
+        retry: { maxRetries: 0, maxRetryAfterMs: 1_000 },
+      });
+
+      const caught = await apiFetch('/limited').catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(ApiError);
+      expect(caught).toMatchObject({ status: 429, retryAfterMs });
+    },
+  );
+
+  it.each([
+    { what: 'no header', status: 429, headers: {} },
+    { what: 'an unreadable header', status: 503, headers: { 'retry-after': 'soon' } },
+    { what: 'a status without a wait', status: 409, headers: { 'retry-after': '5' } },
+  ])('names no wait for $what', async ({ status, headers }) => {
+    const mock = new MockFetch().enqueue(refusal(status, headers));
+    const apiFetch = createApiFetch({ ...baseOptions, fetch: mock.fetch, retry: false });
+
+    const caught = await apiFetch('/limited').catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(ApiError);
+    expect(caught).not.toHaveProperty('retryAfterMs');
+  });
+
+  it.each([
+    { what: 'the whole wait', headers: { 'retry-after': '3600' }, retryAfterMs: 3_600_000 },
+    { what: 'no wait without the header', headers: {}, retryAfterMs: undefined },
+  ])('names $what of an answer without an envelope', async ({ headers, retryAfterMs }) => {
+    const mock = new MockFetch().enqueue(new Response('busy', { status: 503, headers }));
+    const apiFetch = createApiFetch({ ...baseOptions, fetch: mock.fetch, retry: false });
+
+    const caught = await apiFetch('/limited').catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(HttpError);
+    expect((caught as HttpError).retryAfterMs).toBe(retryAfterMs);
   });
 
   it('does not retry an unkeyed POST but still starts the route cooldown', async () => {

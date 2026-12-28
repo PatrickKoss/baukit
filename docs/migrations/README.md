@@ -405,6 +405,34 @@ crates and packages your product uses.
     edit. Keep the edit until the server has answered its push, or move it to a later time.
 48. Products with golden traces only: the gate step `model-traces` checks `models/<Name>/traces` now also when the
     product has no trace spec of its own. Copy `scripts/quality-gate.sh`.
+49. If you use the strict quality profile, copy `scripts/quality-gate.sh`. The gate tries up to five times within about
+    a minute to clone baukit, and fails at once with the name of the tag when that tag does not exist.
+    - Folders named `v<version>.tmp.*` that earlier stopped gates left in
+      `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/checkouts` stay. Delete them once, while no gate runs.
+    - `cached_baukit_checkout` sets `baukit_root` and prints nothing. Change your own calls of the form
+      `x=$(cached_baukit_checkout ...)`.
+50. Web apps with sign-in: when another tab signs in as someone else, the organization of the account before and its
+    notice that the session cannot be loaded go at once. Copy `web/src/auth-session.ts` and `web/src/App.test.tsx`. If
+    you changed `auth-session.ts`, keep state that belongs to one account in `useAccountState(load.account, initial)`,
+    and pass `load.request` to the API call.
+51. Mobile apps with sign-in: someone who signs out and in again with the same account no longer sees the old profile
+    or error until the server answers. Copy `mobile/src/server-profile.ts` and `mobile/src/server-profile.test.tsx`.
+52. `ApiError`, `HttpError` and `SuiteFailure` have `retryAfterMs`, the whole wait that `Retry-After` names for a 429 or
+    503, also above `maxRetryAfterMs`. It is absent without a usable header. Remove code that reads the header itself.
+53. The ESLint rule `baukit/no-missing-device-crypto` accepts `uuid` calls that pass their own `random` or `rng`, and
+    `v1ToV6` and `v6ToV1`. Remove suppressions for them.
+54. Products with a Keycloak theme: copy `keycloak-theme.browser.mjs`, `keycloak-theme-product.mjs`,
+    `keycloak-theme-realm.mjs`, `keycloak-theme-registration.mjs`, `keycloak-theme-focus.mjs` and
+    `tests/keycloak_theme_product.test.mjs` to `scripts/`, then run `make keycloak-theme-browser-test`.
+    - In a realm with `verifyEmail`, Keycloak asks for the password only after the address is confirmed. The test reads
+      that from the realm now. Drop a changed copy that removes the password fields from the list.
+    - The test fails when a control shows two focus rings, or none in forced colors. If your theme draws a ring around
+      the field and sets only `outline-color: transparent` on the input, Chrome still draws its own line. Set
+      `outline: 3px solid transparent` on `.pf-v5-c-form-control > :is(input, select, textarea):focus-visible`. Do not
+      use `outline: none` with a `box-shadow` ring, because forced colors remove the shadow.
+    - The test leaves the languages of the realm as they were. A dev realm on which the old test ran keeps
+      `defaultLocale` `en` and `supportedLocales` `en` and `de`. Remove them once if the realm has no languages of its
+      own.
 
 ## Upgrading 0.51.4 to 0.52.0
 
