@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::database;
-use crate::support::world::{AGENT, OWNER, STRANGER, TestResult, World, change, send, text};
+{% if context.mcp and context.auth_oidc %}use crate::support::sessions;
+use crate::support::world::MCP_RESOURCE;
+{% endif %}use crate::support::world::{AGENT, OWNER, STRANGER, TestResult, World, change, send, text};
 
 use {{ context.app_crate }}_bin::audit_events;
 use {{ context.app_crate }}_bin::product_credentials;
@@ -369,5 +371,68 @@ async fn a_revoke_for_a_deleted_account_says_that_the_profile_is_erased() -> Tes
 
     let refused = revoked.err().ok_or("a deleted account revoked a token")?;
     assert!(is_profile_erased(&refused), "{refused:?}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_client_or_an_api_token_that_an_erasure_overtakes_is_refused() -> TestResult {
+    let world = World::start().await?;
+    let (id, secret) = world.api_token(&["items:read", ITEMS_WRITE]).await?;
+    let account = world.account(OWNER).await?;
+    let body = json!({ "name": "late" });
+    let calls = [
+        (world.agent()?, Method::GET, "/items", Value::Null),
+        (secret, Method::POST, "/items", body),
+{% if context.mcp and context.auth_oidc %}        (
+            sessions::agent_token(&world.issuer, OWNER, AGENT, MCP_RESOURCE, "items:read")?,
+            Method::POST,
+            "/mcp",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        ),
+{% endif %}    ];
+
+    let write = audited_write(&world, account, id.parse()?).await?;
+    let start = |token: String, method, path: &'static str, body| {
+        let router = world.router.clone();
+        tokio::spawn(async move { send(router, token, method, path, body).await })
+    };
+    let erase = start(world.session(OWNER)?, Method::DELETE, "/me", Value::Null);
+    world.blocked(1).await?;
+    let mut overtaken = Vec::new();
+    for (token, method, path, body) in calls.clone() {
+        overtaken.push(start(token, method, path, body));
+        world.blocked(i64::try_from(overtaken.len())? + 1).await?;
+    }
+    write.finish(&world).await?;
+    let erased = erase.await?.map_err(|error| error.to_string())?;
+    assert!(erased.status.is_success(), "{}", erased.body);
+
+    let mut answers = Vec::new();
+    for (call, (token, method, path, body)) in overtaken.into_iter().zip(calls) {
+        let overtaken = call.await?.map_err(|error| error.to_string())?;
+        let later = world.send(&token, method, path, body).await?;
+        for answer in [overtaken, later] {
+            let challenge = answer.headers.contains_key(header::WWW_AUTHENTICATE);
+            let code = answer.code().and_then(Value::as_str).map(str::to_owned);
+            answers.push((path, answer.status.as_u16(), code, challenge));
+        }
+    }
+    let refused =
+        |path, status, code: &str, challenge| (path, status, Some(code.to_owned()), challenge);
+    assert_eq!(
+        answers,
+        [
+            refused("/items", 403, "permission_denied", false),
+            refused("/items", 403, "permission_denied", false),
+            refused("/items", 401, "profile_erased", true),
+            refused("/items", 401, "unauthenticated", true),
+{% if context.mcp and context.auth_oidc %}            ("/mcp", 401, None, true),
+            ("/mcp", 401, None, true),
+{% endif %}        ]
+    );
+    for table in ["client_grants", "user_identities", "items"] {
+        assert_eq!(world.count(table).await?, 0, "{table}");
+    }
     Ok(())
 }
