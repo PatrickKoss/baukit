@@ -6,14 +6,13 @@ import {
   type AuthorizationInput,
   type AuthorizationPreview,
   type SuiteClient,
-  type SuiteErrorDetails,
 } from './api.js';
-import { suiteFailure } from './failure.js';
+import { suiteFailure, type SuiteFailure } from './failure.js';
 export type AuthorizeState =
   | { readonly type: 'loading' | 'login' | 'framed' | 'web_required' | 'invalid' | 'submitting' }
   | { readonly type: 'consent' | 'hint_mismatch'; readonly preview: AuthorizationPreview }
   | { readonly type: 'redirect'; readonly url: string }
-  | { readonly type: 'failed'; readonly code: string; readonly details?: SuiteErrorDetails }
+  | ({ readonly type: 'failed' } & SuiteFailure)
   /** The page closed or its account is gone. Show neither an error nor anything of that account. */
   | { readonly type: 'ended' };
 export interface AuthorizeEnvironment {
