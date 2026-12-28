@@ -465,6 +465,19 @@ crates and packages your product uses.
     - `PostgresApiTokenStore::with_audit_events` commits the entry with the change. Remove `with_audit_events` from the
       `ApiTokenService` then, or each change has two entries.
     - `assert_access_table` probes with an API token, so its router keeps the layer `check_client_grant`.
+58. Mobile apps with sign-in, and strict products with trace models:
+    - Copy `mobile/src/page-of-one-account.tsx` and its test. This matters if your app starts its shell anew for each
+      account, for example with a `key`. A page with parameters stayed open for the next account.
+    - Copy `scripts/quality-gate.sh`, `docs/quality-gate.md` and `docs/openapi-drift.md`. If a paired model test imports
+      a package of your own workspace, add a step that builds it to `scripts/quality-gate.local.sh` and set
+      `export model_traces_after=<step>`. The example is in `docs/quality-gate.md`.
+    - Run `make openapi` after each route change. `rust-tests` fails on an old `backend/openapi.json`, the `openapi`
+      step does not.
+    - If your app has its own preference repository from before 0.52.0, run its `upsert` calls one after another, as
+      `RecordPreferenceRepository` in `mobile/src/app-preferences.ts` does. Otherwise one of two changes made at once
+      is lost.
+    - If your data inventory has a personal column named `state`, copy `mobile/src/local-data-failure.ts` and
+      `mobile/src/failure-report.ts`. The lint rule for personal data reports the old files.
 
 ## Upgrading 0.51.4 to 0.52.0
 
