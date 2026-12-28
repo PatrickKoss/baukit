@@ -98,6 +98,7 @@ async function showLook(page: Page, look: Scheme): Promise<void> {
   await page.emulateMedia({ colorScheme: look });
   const root = page.locator('html');
   await expect(root).toHaveAttribute('data-theme', look);
+  await expect(root).toHaveCSS('color-scheme', look);
   await expect(root).toHaveCSS('background-color', rgb(ACCENT_SURFACES[look][0]));
 }
 
