@@ -9,6 +9,7 @@ use axum::{
 };
 use baukit_audit::{
     ActivityEntry, ActivityError, ActivityFilter, ActivityLog, Code, Outcome, RecordedActor, Via,
+    ViaFilter,
 };
 use baukit_auth::{
     AuthRejection, HasAuthState, Principal, access::Caller, client_grant::GrantOwner,
@@ -17,7 +18,10 @@ use baukit_core::pagination::PageParams;
 use baukit_http::{ApiError, ApiQuery, ErrorEnvelope};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::{
+    IntoParams, ToSchema,
+    openapi::schema::{Object, ObjectBuilder, Type},
+};
 use uuid::Uuid;
 
 use super::{
@@ -27,6 +31,7 @@ use super::{
 };
 
 const STORE_RETRY_AFTER: Duration = Duration::from_secs(5);
+const VIA_SESSION: &str = "session";
 const NO_STORE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -43,7 +48,10 @@ struct ActivityQuery {
     #[serde(default)]
     #[param(max_items = 32)]
     action: Vec<String>,
-    /// Only actions made with this API token or client grant.
+    /// Only what the caller did in the own session, without a token or an agent. Not with `viaId`.
+    #[param(schema_with = via_schema, required = false)]
+    via: Option<String>,
+    /// Only actions made with this API token or client grant. Not with `via`.
     via_id: Option<Uuid>,
     /// Only actions on this object.
     target_id: Option<Uuid>,
@@ -54,7 +62,27 @@ struct ActivityQuery {
     cursor: Option<String>,
 }
 
+fn via_schema() -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some([VIA_SESSION]))
+        .build()
+}
+
 impl ActivityQuery {
+    fn via_filter(&self) -> Result<Option<ViaFilter>, ApiError> {
+        match (self.via.as_deref(), self.via_id) {
+            (None, None) => Ok(None),
+            (None, Some(id)) => Ok(Some(ViaFilter::Credential(id))),
+            (Some(VIA_SESSION), None) => Ok(Some(ViaFilter::OwnSession)),
+            (Some(VIA_SESSION), Some(_)) => Err(ApiError::validation_field(
+                "via",
+                "cannot be combined with viaId",
+            )),
+            (Some(_), _) => Err(ApiError::validation_field("via", "must be session")),
+        }
+    }
+
     fn checked(self) -> Result<(ActivityFilter, PageParams), ApiError> {
         let mut filter = ActivityFilter::new(self.from, self.to)
             .map_err(|error| ApiError::validation_field("from", error.to_string()))?;
@@ -67,8 +95,8 @@ impl ActivityQuery {
         filter = filter
             .with_actions(actions)
             .map_err(|error| ApiError::validation_field("action", error.to_string()))?;
-        if let Some(id) = self.via_id {
-            filter = filter.with_via_id(id);
+        if let Some(via) = self.via_filter()? {
+            filter = filter.with_via(via);
         }
         if let Some(id) = self.target_id {
             filter = filter.with_target_id(id);
