@@ -109,7 +109,8 @@ const app = {
   '(tabs)/_layout': Slot,
   '(tabs)/index': AccountPage,
   '(tabs)/settings': AccountPage,
-{% if context.backend %}  'settings/permissions': () => null,
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
 {% endif %}};
 const OUTAGE = new OidcError('refresh_failed', { retryable: true });
 const UNCONFIRMED =

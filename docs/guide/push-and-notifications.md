@@ -276,6 +276,16 @@ The package does not request permission, create Android channels or support repe
 triggers. Plan a rolling horizon and call `replaceOwned` again when the app opens or the
 plan changes. `outcome.status` is `complete`, `incomplete` or `superseded`.
 
+## Remove reminders when the account leaves
+
+Local reminders stay on the phone after a sign-out. If your app has accounts, create one
+`createAccountReminders` from `@baukit/notifications-core` and plan every reminder through it. It
+removes planned and shown reminders on a sign-out, a switch and an erasure. A session that ends by
+itself keeps them until another account opens. Pass `removeExpoNotifications` from
+`@baukit/notifications-expo` as the removal. The
+[README](../../typescript/packages/notifications-core/README.md#reminders-of-one-account) shows where a
+generated mobile app calls it.
+
 ## Test it
 
 On the backend, `FakePushSender` records batches and scripts rejections with `reject`,

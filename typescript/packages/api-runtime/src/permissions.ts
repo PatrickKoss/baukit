@@ -1,13 +1,6 @@
 import { isOneOf, isSafeInteger, isStringArray } from '@baukit/type-guards';
 
-import {
-  isAccountChangedError,
-  isApiError,
-  isApiUnavailableError,
-  isHttpError,
-  isNetworkError,
-  type ApiError,
-} from './index.js';
+import { isApiError, type ApiError } from './index.js';
 import {
   PERMISSION_ACTIONS,
   UnreadableChangeError,
@@ -18,6 +11,7 @@ import {
   type Permission,
   type PermissionAction,
 } from './permissions-api.js';
+import { requestFailure, type RequestFailure } from './request-failure.js';
 
 export {
   createPermissionsClient,
@@ -43,13 +37,6 @@ const DAY_MS = 86_400_000;
 const EXPIRES_SOON_MS = 7 * DAY_MS;
 /** Keeps the longest expiry valid for a server whose clock is a little behind this device. */
 const CLOCK_MARGIN_MS = 300_000;
-
-const HTTP_UNAUTHORIZED = 401;
-const HTTP_FORBIDDEN = 403;
-const HTTP_TOO_MANY_REQUESTS = 429;
-const HTTP_BAD_GATEWAY = 502;
-const HTTP_UNAVAILABLE = 503;
-const HTTP_GATEWAY_TIMEOUT = 504;
 
 const isRiskyAction = isOneOf(['delete', 'send', 'spend', 'fetch']);
 
@@ -230,17 +217,8 @@ export type PermissionFailure =
   | { readonly code: 'invalid_fields'; readonly fields: readonly PermissionField[] }
   | { readonly code: 'unknown_permission'; readonly permissions: readonly string[] }
   | { readonly code: 'token_limit_reached'; readonly limit: number | undefined }
-  | { readonly code: 'unavailable'; readonly retryAt: number | undefined }
-  | {
-      readonly code:
-        | 'not_found'
-        | 'signed_out'
-        | 'account_changed'
-        | 'not_allowed'
-        | 'too_many_requests'
-        | 'no_answer'
-        | 'unexpected';
-    };
+  | { readonly code: 'not_found' }
+  | RequestFailure;
 
 const FIELDS: readonly PermissionField[] = [
   'name',
@@ -270,29 +248,8 @@ function apiFailure({ code, details }: ApiError): PermissionFailure | undefined 
   }
 }
 
-function statusFailure(status: number): PermissionFailure {
-  switch (status) {
-    case HTTP_UNAUTHORIZED:
-      return { code: 'signed_out' };
-    case HTTP_FORBIDDEN:
-      return { code: 'not_allowed' };
-    case HTTP_TOO_MANY_REQUESTS:
-      return { code: 'too_many_requests' };
-    case HTTP_BAD_GATEWAY:
-    case HTTP_GATEWAY_TIMEOUT:
-      return { code: 'no_answer' };
-    case HTTP_UNAVAILABLE:
-      return { code: 'unavailable', retryAt: undefined };
-    default:
-      return { code: 'unexpected' };
-  }
-}
-
 /** Sorts the error of a `PermissionsClient` call. Never show `error.message` to a person. */
 export function permissionFailure(error: unknown): PermissionFailure {
-  if (isAccountChangedError(error)) return { code: 'account_changed' };
-  if (isApiUnavailableError(error)) return { code: 'unavailable', retryAt: error.retryAt };
-  if (isNetworkError(error) || error instanceof UnreadableChangeError) return { code: 'no_answer' };
-  if (isApiError(error)) return apiFailure(error) ?? statusFailure(error.status);
-  return isHttpError(error) ? statusFailure(error.status) : { code: 'unexpected' };
+  if (error instanceof UnreadableChangeError) return { code: 'no_answer' };
+  return (isApiError(error) ? apiFailure(error) : undefined) ?? requestFailure(error);
 }

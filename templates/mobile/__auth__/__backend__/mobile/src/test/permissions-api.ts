@@ -8,13 +8,16 @@ const HTTP_OK = 200;
 const HTTP_CREATED = 201;
 const HTTP_NO_CONTENT = 204;
 
-interface FakeAnswer {
+export interface FakeAnswer {
   readonly status: number;
   readonly body?: unknown;
 }
 
+type Answer = FakeAnswer | ((query: URLSearchParams) => FakeAnswer);
+
 export interface FakeRequest {
   readonly call: string;
+  readonly query: URLSearchParams;
   readonly body: unknown;
 }
 
@@ -63,8 +66,8 @@ export const refusal = (
   body: { error: { code, message: 'server detail', requestId: 'request-1', details } },
 });
 
-function normalAnswers(): Map<string, FakeAnswer> {
-  return new Map<string, FakeAnswer>([
+function normalAnswers(): Map<string, Answer> {
+  return new Map<string, Answer>([
     ['GET /permissions', { status: HTTP_OK, body: { version: 1, permissions: PERMISSIONS } }],
     ['GET /api-tokens', { status: HTTP_OK, body: [TOKEN] }],
     ['GET /agent-grants', { status: HTTP_OK, body: [AGENT, REVOKED_AGENT] }],
@@ -95,7 +98,7 @@ export class FakeApi {
     { accountBound: true as const },
   );
 
-  set(call: string, answer: FakeAnswer): void {
+  set(call: string, answer: Answer): void {
     this.#answers.set(call, answer);
   }
 
@@ -115,13 +118,14 @@ export class FakeApi {
 
   async #answer(...[input, init]: Parameters<FetchImplementation>): Promise<Response> {
     const request = new Request(input, init);
-    const call = `${request.method} ${new URL(request.url).pathname}`;
+    const { pathname, searchParams: query } = new URL(request.url);
+    const call = `${request.method} ${pathname}`;
     const text = await request.text();
-    this.requests.push({ call, body: text === '' ? undefined : JSON.parse(text) });
+    this.requests.push({ call, query, body: text === '' ? undefined : JSON.parse(text) });
     const answer = this.#answers.get(call);
     await this.#held.get(call);
     if (answer === undefined) throw new TypeError(`${call} has no answer.`);
-    const { status, body } = answer;
+    const { status, body } = typeof answer === 'function' ? answer(query) : answer;
     return body === undefined ? new Response(null, { status }) : Response.json(body, { status });
   }
 }

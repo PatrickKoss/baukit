@@ -67,6 +67,11 @@
       "import": "./dist/permissions.js",
       "default": "./dist/permissions.js"
     },
+    "./activity": {
+      "types": "./dist/activity.d.ts",
+      "import": "./dist/activity.js",
+      "default": "./dist/activity.js"
+    },
     "./idempotency": {
       "types": "./dist/idempotency.d.ts",
       "import": "./dist/idempotency.js",
@@ -107,6 +112,7 @@
   },
   "dependencies": {
     "@baukit/async": "^0.52.0",
+    "@baukit/localization-core": "^0.52.0",
     "@baukit/type-guards": "^0.52.0",
     "openapi-fetch": "^0.17.0"
   }

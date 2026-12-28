@@ -84,7 +84,8 @@ const app = {
   '(tabs)/workspace': () => <Text>Workspace screen</Text>,
   '(tabs)/profile': () => <Text>Profile screen</Text>,
   '(tabs)/settings': () => <Text>Settings screen</Text>,
-{% if context.backend %}  'settings/permissions': () => null,
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
 {% endif %}  'delete-profile': DeleteProfileRoute,
 };
 
