@@ -8,6 +8,7 @@
 - **Breaking:** `CreditsError::CoolingDown { retry_after }` is new. It says that the client sent nothing to the hub, and for how long that lasts. Before, a cooldown was `CreditsError::Unavailable`, which also covers a lost answer.
 - **Breaking:** `Credits::reserve` with the key of a finished hold tells whether the user paid. A settled hold answers `CreditsError::AlreadySettled { charged }`, whose text is now `credits_reservation_settled`. A released hold answers the new `CreditsError::AlreadyReleased` with the text `credits_reservation_released`. Before, both were `AlreadySettled` with the text `credits_reservation_finished`.
 - A suite route whose store is down or too slow, or whose rate limiter fails, writes one ERROR line, `request answered as unavailable` with the cause. The lines `Suite store unavailable` and `Suite request failed` are gone for these answers.
+- The text of `PayloadError` no longer repeats the event type, a key or the decoder's message. Read them from the variant.
 
 ### Fixed
 
@@ -18,6 +19,8 @@
 - The log lines "Suite request failed", "Suite cleanup failed" and "Skipping corrupt suite erasure revoke" no longer contain the text of unreadable stored data. The last one names the link.
 - The log lines "Suite erasure revoke failed", "Suite erasure link lookup failed" and "Skipping suite emission" name the cause, without values of a row.
 - Routes that need a signed-in person send `WWW-Authenticate: Bearer` when nobody is signed in.
+- The spans of the suite log no text of a stored row or a payload. `SuiteStoreError::InvalidData` names the column and the link, or the field and the job.
+- A rate limiter that fails writes the WARN line `suite rate limiter failed` with its cause.
 
 ## [0.52.0] - 2026-12-25
 

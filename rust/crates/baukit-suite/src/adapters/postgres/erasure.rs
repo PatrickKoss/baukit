@@ -3,7 +3,10 @@ use crate::{
     domain::{SUITE_JOB_TYPES, SuiteLink},
     ports::{SuiteErasureLinks, SuiteStoreError},
 };
-use baukit_core::savepoint::{lend_transaction, take_back_transaction};
+use baukit_core::{
+    error_text::sqlx_error_without_values,
+    savepoint::{lend_transaction, take_back_transaction},
+};
 use baukit_erasure::{ErasureError, PgUnitOfWork, ProductErasure};
 use sqlx::PgConnection;
 use std::sync::Arc;
@@ -81,10 +84,8 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> PostgresSuiteErasure<O, E> {
             product,
         }
     }
-}
-impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresSuiteErasure<O, E> {
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
+
+    async fn erase_rows(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
         let connection = work.connection();
         lend_transaction(connection).await?;
         let owner = self
@@ -105,6 +106,14 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
         }
         self.product.erase(work, subject).await
     }
+}
+impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresSuiteErasure<O, E> {
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
+        self.erase_rows(work, subject)
+            .await
+            .map_err(sqlx_error_without_values)
+    }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn further_subjects(
@@ -112,7 +121,10 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
         work: &mut PgUnitOfWork,
         subject: &str,
     ) -> Result<Vec<String>, sqlx::Error> {
-        self.product.further_subjects(work, subject).await
+        self.product
+            .further_subjects(work, subject)
+            .await
+            .map_err(sqlx_error_without_values)
     }
 }
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> SuiteErasureLinks

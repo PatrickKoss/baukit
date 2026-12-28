@@ -13,24 +13,42 @@ Sign users in, keep their sessions and erase their account on request.
 
 | Column | Category | Legal basis | Retention |
 |---|---|---|---|
+| `api_tokens.name` | user content | Art. 6(1)(b) GDPR | at least 30 days after the token expired or was revoked, then purged by the daily maintenance run |
+| `api_tokens.owner_id` | user id | Art. 6(1)(b) GDPR | at least 30 days after the token expired or was revoked, then purged by the daily maintenance run |
+| `api_tokens.token_hash` | credential | Art. 6(1)(b) GDPR | at least 30 days after the token expired or was revoked, then purged by the daily maintenance run |
 | `baukit_auth_browser_sessions.grace_access_token` | credential | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
 | `baukit_auth_browser_sessions.id_token` | credential | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
 | `baukit_auth_browser_sessions.refresh_token` | credential | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
 | `baukit_auth_browser_sessions.secret_hash` | credential | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
 | `baukit_auth_browser_sessions.subject` | user id | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
+| `client_grants.label` | user content | Art. 6(1)(b) GDPR | until the account is erased, so a revoked OAuth client stays out |
+| `client_grants.owner_id` | user id | Art. 6(1)(b) GDPR | until the account is erased, so a revoked OAuth client stays out |
 | `erasure_fences.subject_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept so a replayed sign-in cannot recreate an erased account |
 | `erasure_operations.key_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept as proof that an erasure ran |
 | `erasure_operations.subject_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept as proof that an erasure ran |
 | `user_identities.subject` | user id | Art. 6(1)(b) GDPR | until the account is erased |
 
-## Purpose: audit
+## Purpose: activity
 
-Keep a tamper-evident record of sign-ins, API token changes, data exports, erasures and configuration changes.
+Show users what happened in their account: sign-ins, changes to API tokens and connected OAuth clients, data exports and changes to their items.
 
 | Column | Category | Legal basis | Retention |
 |---|---|---|---|
-| `baukit_audit_entries.payload` | pseudonymous id | Art. 6(1)(f) GDPR | security and administration entries 400 days, privacy entries 3 years; the daily maintenance run redacts expired payloads and deletes rows below the tenant's anchor |
-| `baukit_audit_entries.subject` | pseudonymous id | Art. 6(1)(f) GDPR | security and administration entries 400 days, privacy entries 3 years; the daily maintenance run redacts expired payloads and deletes rows below the tenant's anchor |
+| `baukit_activity_entries.action` | operational | Art. 6(1)(b) GDPR | 400 days, then purged by the daily maintenance run |
+| `baukit_activity_entries.actor_feed` | pseudonymous id | Art. 6(1)(b) GDPR | 400 days, then purged by the daily maintenance run |
+| `baukit_activity_entries.feed` | pseudonymous id | Art. 6(1)(b) GDPR | 400 days, then purged by the daily maintenance run |
+| `baukit_activity_entries.occurred_at` | operational | Art. 6(1)(b) GDPR | 400 days, then purged by the daily maintenance run |
+| `baukit_activity_entries.outcome` | operational | Art. 6(1)(b) GDPR | 400 days, then purged by the daily maintenance run |
+| `baukit_activity_feeds.owner_id` | user id | Art. 6(1)(b) GDPR | until the account is erased |
+
+## Purpose: audit
+
+Keep a tamper-evident record of sign-ins, changes to API tokens and connected OAuth clients, data exports, erasures and configuration changes.
+
+| Column | Category | Legal basis | Retention |
+|---|---|---|---|
+| `baukit_audit_entries.payload` | pseudonymous id | Art. 6(1)(f) GDPR, for billing entries Art. 6(1)(c) GDPR | security, privacy and administration entries 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their calendar year; the daily maintenance run redacts expired payloads and deletes rows below the anchor of each chain |
+| `baukit_audit_entries.subject` | pseudonymous id | Art. 6(1)(f) GDPR, for billing entries Art. 6(1)(c) GDPR | security, privacy and administration entries 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their calendar year; the daily maintenance run redacts expired payloads and deletes rows below the anchor of each chain |
 | `baukit_audit_subjects.external_id` | user id | Art. 6(1)(f) GDPR | until the account is erased |
 | `baukit_audit_subjects.subject` | pseudonymous id | Art. 6(1)(f) GDPR | until the account is erased |
 
@@ -90,10 +108,14 @@ Store and return the items a user saves.
 
 | Table | Erasure | Export |
 |---|---|---|
+| `api_tokens` | deleted by `erase_owner_api_tokens` | `GET /me/export` |
+| `baukit_activity_entries` | deleted by `forget_in` | `GET /me/export` |
+| `baukit_activity_feeds` | deleted by `forget_in` | exempt: maps the account to the random id of its feed; GET /me/export returns the entries of the feed |
 | `baukit_audit_entries` | exempt: entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies | exempt: pseudonymous security records; the entries hold no data the user provided |
 | `baukit_audit_subjects` | deleted by `ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>` | exempt: maps the account subject to a random pseudonym; GET /me already returns the subject |
 | `baukit_auth_browser_sessions` | deleted by `erase_subject_browser_sessions` | exempt: encrypted credentials; returning them would hand out live tokens |
-| `consent_records` | deleted by `erase_consents` | `GET /me/export` |
+| `client_grants` | deleted by `erase_owner_client_grants` | `GET /me/export` |
+| `consent_records` | deleted by `withdraw_and_erase_consents` | `GET /me/export` |
 | `erasure_fences` | exempt: holds only a hash of the erased subject, needed to keep the erasure in force | exempt: holds no data about a living account |
 | `erasure_operations` | exempt: holds only hashes of the erased subject, kept to prove Art. 17 erasure | exempt: holds no data about a living account |
 | `items` | deleted by `DELETE FROM items WHERE owner_id = $1` | `GET /me/export` |

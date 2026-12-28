@@ -38,6 +38,9 @@ pub(super) struct LinkRow {
     pub(super) updated_at: SqlTimestamp,
     pub(super) revoked_at: Option<SqlTimestamp>,
 }
+fn unreadable<E>(column: &'static str, link: Uuid) -> impl FnOnce(E) -> SuiteStoreError {
+    move |_| invalid(format_args!("column {column} of suite link {link}"))
+}
 impl TryFrom<LinkRow> for SuiteLink {
     type Error = SuiteStoreError;
     fn try_from(r: LinkRow) -> Result<Self, Self::Error> {
@@ -45,12 +48,12 @@ impl TryFrom<LinkRow> for SuiteLink {
             id: r.id,
             user_id: r.user_id,
             peer_app: r.peer_app,
-            role: r.role.parse().map_err(invalid)?,
+            role: r.role.parse().map_err(unreadable("role", r.id))?,
             remote_link_id: r.remote_link_id,
             remote_subject: r.remote_subject,
             remote_display_name: r.remote_display_name,
             suite_subject: r.suite_subject,
-            status: r.status.parse().map_err(invalid)?,
+            status: r.status.parse().map_err(unreadable("status", r.id))?,
             secret: EncryptedPayload {
                 ciphertext: r.secret_ciphertext,
                 nonce: r.secret_nonce,
@@ -61,11 +64,23 @@ impl TryFrom<LinkRow> for SuiteLink {
             sends: r.sends,
             receives: r.receives,
             share_xp: r.share_xp,
-            reward_mode: r.reward_mode.parse().map_err(invalid)?,
-            delivery_health: r.delivery_health.parse().map_err(invalid)?,
-            consecutive_failures: r.consecutive_failures.try_into().map_err(invalid)?,
+            reward_mode: r
+                .reward_mode
+                .parse()
+                .map_err(unreadable("reward_mode", r.id))?,
+            delivery_health: r
+                .delivery_health
+                .parse()
+                .map_err(unreadable("delivery_health", r.id))?,
+            consecutive_failures: r
+                .consecutive_failures
+                .try_into()
+                .map_err(unreadable("consecutive_failures", r.id))?,
             next_probe_at: r.next_probe_at.map(SqlTimestamp::to_jiff),
-            failed_probes: r.failed_probes.try_into().map_err(invalid)?,
+            failed_probes: r
+                .failed_probes
+                .try_into()
+                .map_err(unreadable("failed_probes", r.id))?,
             last_delivery_at: r.last_delivery_at.map(SqlTimestamp::to_jiff),
             last_failure_at: r.last_failure_at.map(SqlTimestamp::to_jiff),
             last_failure_code: r.last_failure_code,

@@ -60,3 +60,5 @@ mod platform_signatures;
 mod platform_storage;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod protocol;
+#[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
+mod span_text;

@@ -98,6 +98,7 @@
 - `docs/gate-remote-hosts.md` says how to measure the memory of a build and when to set `workers` and `memory-gib`.
 {% endif %}{% if context.backend %}- `backend/scripts/mutants.py` keeps to `CARGO_BUILD_JOBS` when cargo-mutants builds. Before, those builds used every CPU.
 {% endif %}{% if context.web %}- `web/e2e/tests/qa-back.spec.ts` notes the headings of a page once they stayed the same for 500 ms in which no `fetch`, XHR or script request ran. Before, it could note a page that showed its title before its data, and the way back failed on the later headings.
+{% endif %}{% if context.backend and context.auth_enabled %}- A failed profile erasure logs its SQLSTATE, table and constraint, and no value of a row.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 

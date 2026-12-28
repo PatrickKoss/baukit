@@ -5,6 +5,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use anyhow::Context;
+
 use crate::{snapshot_flavors, snapshot_tree};
 use baukit_cli::{
     AuthProvider, Component, Components, NewOptions, OpenApiCompatibility, QualityProfile, doctor,
@@ -1342,13 +1344,29 @@ fn assert_oidc_manifest_and_packages(first: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn routes_without_sign_in(product: &Path) -> anyhow::Result<Vec<String>> {
+    let openapi = fs::read_to_string(product.join("backend/openapi.json"))?;
+    let openapi: serde_json::Value = serde_json::from_str(&openapi)?;
+    let paths = openapi["paths"].as_object().context("paths")?;
+    let mut open = Vec::new();
+    for (path, operations) in paths {
+        for (method, operation) in operations.as_object().context("operations")? {
+            if operation["security"][0]["bearerAuth"].is_null() {
+                open.push(format!("{method} {path}"));
+            }
+        }
+    }
+    Ok(open)
+}
+
 fn assert_oidc_api_and_realm(first: &Path) -> anyhow::Result<()> {
     let api = fs::read_to_string(first.join("backend/crates/snapshot-app-api/src/lib.rs"))?;
-    assert_eq!(api.matches("security((\"bearerAuth\" = []))").count(), 9);
-    assert_eq!(api.matches("principal: Principal").count(), 10);
+    assert_eq!(
+        api.matches("principal: Principal").count(),
+        api.matches("security((\"bearerAuth\" = []))").count()
+    );
     assert!(!api.contains("_principal: Principal"));
-    let openapi = fs::read_to_string(first.join("backend/openapi.json"))?;
-    assert_eq!(openapi.matches("\"bearerAuth\": []").count(), 13);
+    assert_eq!(routes_without_sign_in(first)?, Vec::<String>::new());
     let realm = fs::read_to_string(first.join("keycloak/realm.json"))?;
     assert!(realm.contains("\"realmRoles\": [\"offline_access\"]"));
     assert!(realm.contains("snapshot-app-mobile"));
@@ -5223,15 +5241,14 @@ fn remote_mcp_generation_matches_the_golden_tree() -> anyhow::Result<()> {
     assert!(!root.join("mcp").exists());
     let api = fs::read_to_string(root.join("backend/crates/snapshot-app-bin/src/compose.rs"))?;
     assert!(api.contains("mcp_policy("));
-    assert!(api.contains("let mcp_services = snapshot_app_mcp::services(item_reads);"));
+    assert!(api.contains("snapshot_app_mcp::services(item_reads, accounts),"));
     let tools = fs::read_to_string(root.join("backend/crates/snapshot-app-mcp/src/lib.rs"))?;
     assert!(
         tools.contains("pub fn authentication_policy() -> JwtOnlyPolicy {\n    JwtOnlyPolicy\n}")
     );
     assert!(tools.contains(
-        "pub fn services<S: ItemReadService>(items: Arc<S>) -> McpServices<ItemTools<S>>"
+        ") -> McpServices<AccountItemTools<S, U>> {\n    describe(AccountTools::new(ItemTools::new(items), accounts))"
     ));
-    assert!(tools.contains("McpServices::new(ItemTools::new(items))"));
     assert_eq!(manifest.openapi.consumers(), ["generated/openapi.d.ts"]);
     doctor(&root)?;
     Ok(())

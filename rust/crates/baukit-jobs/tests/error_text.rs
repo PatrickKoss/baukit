@@ -57,7 +57,7 @@ fn a_transaction_that_borrowed_code_ended_has_its_own_text() {
 
 #[test]
 fn a_lost_or_full_connection_is_an_outage_and_a_rejected_value_is_none() {
-    use baukit_core::error_text::into_sqlx_error;
+    use baukit_core::error_text::{into_sqlx_error, sqlx_error_without_values};
 
     let refused = || sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into());
     for error in [
@@ -66,8 +66,11 @@ fn a_lost_or_full_connection_is_an_outage_and_a_rejected_value_is_none() {
         sqlx::Error::PoolClosed,
     ] {
         assert!(is_database_outage(&error), "{error}");
+        assert!(is_database_outage(&sqlx_error_without_values(error)));
     }
     assert!(!is_database_outage(&sqlx::Error::RowNotFound));
+    let carried = into_sqlx_error(StoreError::Database(refused()));
+    assert!(is_database_outage(&sqlx_error_without_values(carried)));
     assert!(is_database_outage(&into_sqlx_error(RunnerError::from(
         StoreError::Database(sqlx::Error::PoolTimedOut)
     ))));
@@ -134,6 +137,8 @@ async fn a_statement_over_its_timeout_is_no_outage() -> Result<(), Box<dyn std::
             .err()
             .ok_or(script)?;
         assert_eq!(database_error_without_values(&error), sqlstate);
+        assert_eq!(is_database_outage(&error), outage, "{sqlstate}");
+        let error = baukit_core::error_text::sqlx_error_without_values(error);
         assert_eq!(is_database_outage(&error), outage, "{sqlstate}");
     }
     Ok(())
