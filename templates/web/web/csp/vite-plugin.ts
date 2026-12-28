@@ -51,6 +51,8 @@ const ENV_PREFIXES = ['BAUKIT_WEB_', 'VITE_'];
 
 export interface CspPluginOptions {
   readonly styles: StyleSources;
+  /** Adds `blob:` to `worker-src`, which Clerk's browser SDK needs for its timers. */
+  readonly blobWorkers?: boolean;
   /** Policy slots and fixed vendor origins for a build mode. */
   readonly origins: (mode: string) => PolicyOrigins;
   /** Set when the app embeds payment fields. Builds then use the strict payment page policy. */
@@ -96,7 +98,7 @@ export function bundleIntegrity(bundle: Rollup.OutputBundle, base: string): Reco
 
 /** The policy template of a build: the payment page policy when the app embeds payment fields. */
 export function builtPolicyTemplate(
-  options: Pick<CspPluginOptions, 'styles' | 'origins' | 'payment'>,
+  options: Pick<CspPluginOptions, 'styles' | 'blobWorkers' | 'origins' | 'payment'>,
   mode: string,
   scriptHashes: readonly string[],
   integrity: Readonly<Record<string, string>>,
@@ -105,6 +107,7 @@ export function builtPolicyTemplate(
   if (options.payment === undefined) {
     return contentSecurityPolicyTemplate({
       styles: options.styles,
+      blobWorkers: options.blobWorkers === true,
       origins,
       scriptHashes,
       reporting: CSP_REPORTING,
@@ -249,7 +252,12 @@ export function contentSecurityPolicyPlugin(options: CspPluginOptions): Plugin {
       server.middlewares.use(
         developmentMiddleware((html) =>
           developmentContentSecurityPolicy(
-            { styles: options.styles, origins, scriptHashes: scriptHashSources(html) },
+            {
+              styles: options.styles,
+              blobWorkers: options.blobWorkers === true,
+              origins,
+              scriptHashes: scriptHashSources(html),
+            },
             hmrOrigins,
           ),
         ),

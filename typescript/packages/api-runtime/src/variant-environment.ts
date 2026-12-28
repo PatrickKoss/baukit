@@ -84,17 +84,20 @@ export function isolateVariantEnvironment(
 }
 
 /**
- * Names the Metro cache of this build: Metro stores transformed files with the `EXPO_PUBLIC_*`
- * values already in them and does not key them on those values. `undefined` for a build without
- * `APP_VARIANT`.
+ * Names the Metro cache of this build. Metro stores transformed files with the `EXPO_PUBLIC_*`
+ * values already in them, and on the web also with the public app config, but keys them on neither.
+ * A build with another sign-in host or app version would take the old one from the cache.
+ *
+ * `appConfig` is the `exp` that `getConfig(projectRoot, { isPublicConfig: true, skipPlugins: true })`
+ * of `expo/config` returns. Both inputs are public: they end up in the bundle.
  */
 export function variantCacheVersion(
   environment: Readonly<Record<string, string | undefined>>,
-): string | undefined {
+  appConfig?: unknown,
+): string {
   const variant = environment[VARIANT_VARIABLE]?.trim() ?? '';
-  if (variant === '') return undefined;
   const values = Object.entries(environment)
     .filter(([name]) => name.startsWith(PUBLIC_PREFIX))
     .sort(([left], [right]) => (left < right ? -1 : 1));
-  return JSON.stringify([variant, values]);
+  return JSON.stringify([variant, values, appConfig]);
 }
