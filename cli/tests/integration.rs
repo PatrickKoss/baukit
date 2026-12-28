@@ -32,6 +32,7 @@ mod check_snapshots;
 mod check_template_files;
 mod check_trace_build;
 mod check_walk_outer_repo;
+mod clerk_scheme;
 mod client_trees;
 mod data_inventory;
 mod data_inventory_reports;
