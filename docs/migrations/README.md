@@ -704,6 +704,14 @@ crates and packages your product uses.
       never ends, or one that repeats more often than every 500 ms.
     - Give a stream or a long poll a stub in `apiStubs` of `web/e2e/qa.config.ts` that ends, and let a page poll less
       often. An `EventSource` doesn't count.
+82. Backends: `err` on `#[tracing::instrument]` logs the text of the error, and the text of a `sqlx::Error` can repeat a
+    value of a row.
+    - With sign-in: move the body of `erase` in `crates/<app>-postgres/src/erasure.rs` into a method without a span, and
+      end `erase` with `.map_err(sqlx_error_without_values)` from `baukit_core::error_text`, as the template does.
+    - Do the same with every method of yours that has a span with `err` and returns a `sqlx::Error`. Callers match on the
+      variant, `code()`, `table()` and `constraint()` as before. Code that reads `message()` has to use one of these.
+    - Code that prints a `PayloadError` of `baukit-suite` no longer gets the event type or the key in the text. Read them
+      from the variant.
 
 ## Upgrading 0.51.4 to 0.52.0
 
