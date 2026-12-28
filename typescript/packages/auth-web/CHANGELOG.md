@@ -4,6 +4,8 @@
 
 ### Added
 
+- `onOtherProfileErased()` on `BrowserSessionClient` tells which profile another tab erased when that news arrives after the next sign-in. Before, the tab dropped it, and the data of the erased account stayed on the device. The session of the tab goes on, and `onSessionExpired()` stays silent. Pass the profile to `ErasedProfileReports.report` of `@baukit/data-contracts`.
+- `browserSessionEnvironment()` returns the environment that `BrowserSessionClient` uses by default. Spread it to replace one part, such as `fetch`.
 - `locale: () => string | undefined` in the configuration of `BrowserSessionClient` and `OidcClient`. Each sign-in calls it and sends the answer as `ui_locales`, so the sign-in page opens in the language of the app. Before, it opened in the language of the browser. A function that throws or returns no language tag never stops a sign-in. Keycloak needs `internationalizationEnabled` and the language in `supportedLocales`.
 
 ## 0.52.0

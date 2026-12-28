@@ -176,8 +176,9 @@ that was waiting for the lock takes that token instead of refreshing. Sign-out, 
 `onSessionExpired`. Without Web Locks each tab refreshes on its own and the backend's 10-second
 grace window answers the loser. Call `dispose()` to close the channel.
 
-Each message carries the number of the sign-in it belongs to, and a tab ignores messages about an earlier
-sign-in. A refresh never brings back a session that another tab ended meanwhile. When the account hint is gone
+Each message carries the number of the sign-in it belongs to, and a message about an earlier sign-in never
+changes the session of a tab. When it names an erased profile, `onOtherProfileErased` tells it, so the tab can
+delete the data of that profile. A refresh never brings back a session that another tab ended meanwhile. When the account hint is gone
 after the answer, the tab waits up to 2 seconds for the message of the other tab, so it learns about
 `profile_erased`, and otherwise reports `signed_out`. Without Web Locks one case stays open. When a tab clears the
 session and signs in again while another tab still refreshes the old one, the later answer sets the cookie.
@@ -260,6 +261,19 @@ In `onProfileErased` of `@baukit/api-runtime`, pass
 app, pass `erased: { profileId }`. `accessToken()` is an alias of
 `getAccessToken()`, so the client fits the same provider contract as the Clerk and WorkOS
 adapters.
+
+An erasure in another tab can also arrive after the next account signed in. The session of this tab goes on
+then, `onSessionExpired()` emits nothing, and `onOtherProfileErased()` names the profile. Hand it to the reports of
+`@baukit/data-contracts`, which delete its data and leave the open profile alone:
+
+```ts
+const otherErasures = new ErasedProfileReports();
+auth.onOtherProfileErased(otherErasures.report);
+useSessionPersistence(lifecycle, { ...session, client: auth, otherErasures });
+```
+
+To change one part of the browser environment, spread the default one:
+`new BrowserSessionClient(config, { ...browserSessionEnvironment(), fetch: trackedFetch })`.
 
 Display `safeAuthErrorMessage(error)` at the UI boundary. It returns only library-owned
 allowlisted messages and never provider descriptions, response bodies, authorization codes, or

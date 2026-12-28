@@ -2,11 +2,13 @@ import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
   type ClearSessionOptions,
+  type ErasedProfile,
   type LoginOptions,
   type LogoutOptions,
   type SessionExpiredEvent,
 } from '@baukit/auth-web';
 
+import { otherErasures } from '../erased-profiles';
 import { appearance } from '../settings/appearance';
 import type { SignInPort } from './port';
 
@@ -21,6 +23,8 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
+  /** Left out by the vendor SDKs, which send no erasure to other tabs. */
+  onOtherProfileErased?(listener: (erased: ErasedProfile) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
   logout(options?: LogoutOptions): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
@@ -41,7 +45,12 @@ function withAppMode(options: LogoutOptions = {}): LogoutOptions {
 /** Builds the client on first use in a browser and maps it onto the port. */
 export function createSignInPort(providerLabel: string, create: () => ProviderClient): SignInPort {
   let instance: ProviderClient | undefined;
-  const client = (): ProviderClient => (instance ??= create());
+  const open = (): ProviderClient => {
+    const opened = create();
+    opened.onOtherProfileErased?.(otherErasures.report);
+    return opened;
+  };
+  const client = (): ProviderClient => (instance ??= open());
   const accessToken = (options: { readonly forceRefresh?: boolean } = {}) =>
     inBrowser() ? client().accessToken(options) : Promise.resolve(undefined);
   return {

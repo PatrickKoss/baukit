@@ -119,8 +119,9 @@ Without it, the hook sees only what React renders, and a session that arrives be
 The erased data then stays on the device.
 
 Pass an `ErasedProfileReports` as `otherErasures`, and report to it from `onOtherProfileErased` of
-`@baukit/api-runtime`. The hook then deletes the data of an account whose refusal arrives after it left. The
-session and the open partition stay. A report that waits for the hook is only in memory, so the end of the
+`@baukit/api-runtime`. In a browser, also report from `onOtherProfileErased` of `BrowserSessionClient`, which
+names a profile that another tab erased before this tab signed in the next account. The hook then deletes the
+data of an account whose refusal or erasure arrives after it left. The session and the open partition stay. A report that waits for the hook is only in memory, so the end of the
 app loses it. One that waits for a partition to close is in the registry entry.
 
 Without `erased`, `profile_erased` erases the last profile that was confirmed while the app runs, whoever

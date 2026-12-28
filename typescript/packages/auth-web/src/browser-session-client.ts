@@ -4,8 +4,10 @@ import {
   readEndSessionUrl,
   readSessionMessage,
   type AccountHint,
+  type BrowserSessionClientConfig,
   type BrowserSessionEnvironment,
   type IssuedSession,
+  type MemoryToken,
   type SessionChannel,
   type SessionMessage,
   type SignedOutReason,
@@ -18,8 +20,9 @@ import {
   removeErasedCookie,
   requestLogout,
   type LogoutTransport,
+  type RunningLogout,
 } from './logout-request.js';
-import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
+import { OidcClient, type AuthorizationCallback } from './oidc-client.js';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { ProviderSignOut } from './provider-sign-out.js';
 import { continueSignInOrThrow } from './repeated-sign-in.js';
@@ -40,26 +43,7 @@ import {
 import { SessionTurns } from './session-turns.js';
 import { UnfinishedSignIn } from './unfinished-sign-in.js';
 
-export interface BrowserSessionClientConfig extends OidcClientConfig {
-  /** Origin (and optional base path) of the backend that mounts `/auth/session`. */
-  readonly apiBaseUrl: string;
-  /** Defaults to 30 seconds. */
-  readonly refreshLeewaySeconds?: number;
-  /** Where the provider returns from its sign-out page. Defaults to `redirectUri`. */
-  readonly postLogoutRedirectUri?: string;
-}
-
 const HTTP_NO_CONTENT = 204;
-
-interface RunningLogout {
-  readonly subject: string | undefined;
-  readonly isEnded: () => boolean;
-  readonly result: Promise<boolean>;
-}
-
-interface MemoryToken extends IssuedSession {
-  readonly receivedAt: number;
-}
 
 /**
  * Browser sign-in against the product backend's `/auth/session` routes. The
@@ -79,6 +63,7 @@ export class BrowserSessionClient {
   private readonly handoff = new SessionHandoff();
   private readonly channel: SessionChannel | undefined;
   private readonly listeners = new SessionListeners();
+  private readonly otherErasures = new SessionListeners<ErasedProfile>();
   private token: MemoryToken | undefined;
   /** The account this tab shows. The account hint can already name the one from another tab. */
   private subject: string | undefined;
@@ -209,6 +194,14 @@ export class BrowserSessionClient {
 
   public subscribeSessionExpired(listener: SessionExpiredListener): () => void {
     return this.onSessionExpired(listener);
+  }
+
+  /**
+   * Tells which profile another tab erased when that news arrives after the next sign-in. The session of
+   * this tab goes on, so delete only the local data of the named profile.
+   */
+  public onOtherProfileErased(listener: (erased: ErasedProfile) => void): () => void {
+    return this.otherErasures.add(listener);
   }
 
   /**
@@ -447,7 +440,11 @@ export class BrowserSessionClient {
   }
 
   private receive(message: SessionMessage | undefined): void {
-    if (message === undefined || this.order.isOutdated(message)) {
+    if (message === undefined) return;
+    if (this.order.isOutdated(message)) {
+      if (message.type === 'signed-out' && message.erased !== undefined) {
+        this.otherErasures.notify(message.erased);
+      }
       return;
     }
     if (message.type === 'session') {
