@@ -29,7 +29,9 @@ jiff.workspace = true
 tokio = { version = "1.53.2", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
+baukit-core = { path = "../baukit-core", features = ["sqlx-postgres"] }
 baukit-resilience = { path = ".", features = ["task-deadline", "test-support"] }
+baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 proptest = "1.12.0"
 serde = { workspace = true }
 serde_json.workspace = true

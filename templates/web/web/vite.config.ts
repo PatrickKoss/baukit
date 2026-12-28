@@ -11,7 +11,8 @@ export default defineConfig({
     react(),
     contentSecurityPolicyPlugin({
       styles: 'files',
-      origins: policyOrigins,
+{% if context.auth_clerk %}      blobWorkers: true,
+{% endif %}      origins: policyOrigins,
       payment: PAYMENT_PROVIDER,
       runtimeDefaults: RUNTIME_DEFAULTS,
     }),

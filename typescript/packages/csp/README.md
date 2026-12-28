@@ -28,7 +28,7 @@ same policy.
 | `scriptsWithoutIntegrity(html)`                               | The script URLs that lack `integrity`.                                                                              |
 
 `PolicyOptions` takes `styles` (`'files'` or `'runtime-injected'`), `origins`, `scriptHashes` and
-the optional `blobFrames` and `reporting`. `PolicyOrigins` names `api`, `issuer`, `analytics`, `media` and
+the optional `blobFrames`, `blobWorkers` and `reporting`. `PolicyOrigins` names `api`, `issuer`, `analytics`, `media` and
 `suiteHub`, plus the lists `vendorConnect`, `vendorImages`, `vendorScripts` and `vendorFrames`.
 
 ## Example
@@ -56,7 +56,8 @@ export const headers: Record<string, string> = {
 `contentSecurityPolicy` throws on any script source that is not a `'sha256-...'` hash. It leaves out
 `upgrade-insecure-requests` only when an origin is plain `http:`. `vendorScripts` adds origins to
 `script-src`, `vendorFrames` adds them to `frame-src`, and `blobFrames: true` adds `blob:` to
-`frame-src`. A production export calls `assertProductionOrigins`, so the build fails when a local
+`frame-src`. `blobWorkers: true` adds `blob:` to `worker-src`, which
+[Clerk's browser SDK needs](https://clerk.com/docs/guides/secure/best-practices/csp-headers). A production export calls `assertProductionOrigins`, so the build fails when a local
 `.env` leaks into it.
 
 ## Runtime origins

@@ -6,6 +6,8 @@
 
 use std::{error::Error, fmt, future::Future, time::Duration};
 
+use baukit_core::error_text::error_without_values;
+
 use crate::{Backoff, SplitMixRng};
 use tokio::time::Instant;
 
@@ -65,19 +67,16 @@ impl<E: Error + 'static> RetryAttempt<'_, E> {
     }
 }
 
-/// Displays an error followed by each of its sources, separated by `": "`.
+/// Displays an error followed by each of its sources, separated by `": "`, for a log.
+///
+/// It writes the text of [`error_without_values`], so a database error appears without the values of
+/// a row when the feature `sqlx-postgres` of `baukit-core` is on.
 #[derive(Debug, Clone, Copy)]
 pub struct ErrorChain<'a>(pub &'a (dyn Error + 'static));
 
 impl fmt::Display for ErrorChain<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}", self.0)?;
-        let mut source = self.0.source();
-        while let Some(error) = source {
-            write!(formatter, ": {error}")?;
-            source = error.source();
-        }
-        Ok(())
+        formatter.write_str(&error_without_values(self.0))
     }
 }
 

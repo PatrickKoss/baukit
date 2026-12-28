@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
-import { focusRingProblemsInEachLook } from './keycloak-theme-focus.mjs';
+import { focusRingProblemsInEachLook } from './keycloak-theme-focus.browser.mjs';
 import {
   formalGermanTexts,
   playwrightEntry,

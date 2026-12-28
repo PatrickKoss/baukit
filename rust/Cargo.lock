@@ -832,6 +832,7 @@ version = "0.52.0"
 dependencies = [
  "baukit-core",
  "baukit-resilience",
+ "baukit-test",
  "jiff 1.0.0",
  "proptest",
  "serde",

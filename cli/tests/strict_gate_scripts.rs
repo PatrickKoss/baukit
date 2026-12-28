@@ -271,7 +271,7 @@ fn every_test_file_of_a_generated_product_runs_in_a_gate_step() -> anyhow::Resul
         ("clients", &CLIENTS, None),
         ("combined", &EVERYTHING, None),
         ("oidc", &EVERYTHING, Some(AuthProvider::Oidc)),
-        ("clerk", &EVERYTHING, Some(AuthProvider::Clerk)),
+        ("clerk-app", &EVERYTHING, Some(AuthProvider::Clerk)),
         ("workos", &EVERYTHING, Some(AuthProvider::Workos)),
         ("web-oidc", &[Component::Web], Some(AuthProvider::Oidc)),
         ("web-clerk", &[Component::Web], Some(AuthProvider::Clerk)),

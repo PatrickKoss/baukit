@@ -19,6 +19,8 @@ mod plurals;
 const NAME: &str = "localization";
 const DEFAULT_REFERENCE: &str = "en";
 const LOCALE_TOKEN: &str = "{locale}";
+/// Stands for the token in a glob. No file name has this character, and no glob gives it a meaning.
+const LOCALE_MARK: &str = "\u{1}";
 
 static PLACEHOLDER_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\{\{[^{}]+\}\}|\{[^{}]+\}").ok());
@@ -201,10 +203,19 @@ fn check_catalog(
 
 /// The path of the catalog of `to` that belongs to `file`, a catalog of `from`.
 fn path_for_locale(pattern: &str, file: &str, from: &str, to: &str) -> Option<String> {
-    let (prefix, _suffix) = pattern.split_once(LOCALE_TOKEN)?;
-    let after_prefix = file.strip_prefix(prefix)?;
-    let rest = after_prefix.strip_prefix(from)?;
-    Some(format!("{prefix}{to}{rest}"))
+    let glob = Glob::new(&pattern.replace(LOCALE_TOKEN, LOCALE_MARK)).ok()?;
+    let locale = format!("({})", regex::escape(from));
+    let path = regex::bytes::Regex::new(&glob.regex().replace(LOCALE_MARK, &locale)).ok()?;
+    let found = path.captures(file.as_bytes())?;
+    let mut translated = String::new();
+    let mut end = 0;
+    for locale in found.iter().skip(1).flatten() {
+        translated.push_str(file.get(end..locale.start())?);
+        translated.push_str(to);
+        end = locale.end();
+    }
+    translated.push_str(file.get(end..)?);
+    Some(translated)
 }
 
 fn load_catalog(
@@ -351,16 +362,20 @@ fn compare_catalogs(
     }
     for (key, value) in &translation.entries {
         let group = plural_of(key);
-        let ref_value = reference
-            .entries
-            .get(key)
-            .or_else(|| group.and_then(|group| reference.entries.get(&group.key(plurals::OTHER))));
-        if let Some(ref_value) = ref_value {
-            compare_values(
+        let same = reference.entries.get(key);
+        let other = group.and_then(|group| reference.entries.get(&group.key(plurals::OTHER)));
+        if let Some(ref_value) = same.or(other) {
+            let needs_number = plurals::parse(key)
+                .is_some_and(|(group, form)| group.needs_number(translation.locale, form));
+            let accepted = match other {
+                Some(other) if needs_number => vec![other],
+                _ => [Some(ref_value), other].into_iter().flatten().collect(),
+            };
+            compare_placeholders(translation, key, value, &accepted, findings);
+            report_untranslated(
                 translation,
                 reference.locale,
-                key,
-                value,
+                (key, value),
                 ref_value,
                 allowed,
                 findings,
@@ -375,24 +390,41 @@ fn compare_catalogs(
     }
 }
 
-fn compare_values(
+/// Checks that `value` has the placeholders of one of the `accepted` texts.
+fn compare_placeholders(
     translation: &Catalog<'_>,
-    reference: &str,
     key: &str,
     value: &str,
+    accepted: &[&String],
+    findings: &mut Vec<Finding>,
+) {
+    let mut expected: Vec<_> = accepted
+        .iter()
+        .map(|text| extract_placeholders(text))
+        .collect();
+    expected.dedup();
+    let found = extract_placeholders(value);
+    if !expected.contains(&found) {
+        let expected: Vec<_> = expected.iter().map(|set| format!("{set:?}")).collect();
+        findings.push(Finding::error(
+            NAME,
+            &translation.path,
+            format!(
+                "placeholder mismatch for key `{key}`: expected {}, found {found:?}",
+                expected.join(" or ")
+            ),
+        ));
+    }
+}
+
+fn report_untranslated(
+    translation: &Catalog<'_>,
+    reference: &str,
+    (key, value): (&str, &str),
     ref_value: &str,
     allowed: &BTreeSet<&str>,
     findings: &mut Vec<Finding>,
 ) {
-    let expected = extract_placeholders(ref_value);
-    let found = extract_placeholders(value);
-    if expected != found {
-        findings.push(Finding::error(
-            NAME,
-            &translation.path,
-            format!("placeholder mismatch for key `{key}`: expected {expected:?}, found {found:?}"),
-        ));
-    }
     if value == ref_value
         && !allowed.contains(value)
         && !allowed.contains(key)
@@ -694,6 +726,74 @@ catalogs = ["locales/{locale}/*.json"]
             "locales/es.json",
             "key `item_many` is identical to `en`",
         );
+    }
+
+    const ONE_WITHOUT_NUMBER: &str =
+        r#"{"item_one": "One new file", "item_other": "{{count}} new files"}"#;
+
+    fn russian(one: &str) -> String {
+        format!(
+            r#"{{"item_one": "{one}", "item_few": "{{{{count}}}} файла",
+                "item_many": "{{{{count}}}} файлов", "item_other": "{{{{count}}}} файла"}}"#
+        )
+    }
+
+    #[test]
+    fn a_form_may_have_the_placeholders_of_the_other_form() {
+        for german in ["Eine neue Datei", "{{count}} neue Datei"] {
+            let german =
+                format!(r#"{{"item_one": "{german}", "item_other": "{{{{count}}}} Dateien"}}"#);
+            assert_eq!(
+                findings_for(&[("en", ONE_WITHOUT_NUMBER), ("de", &german)]),
+                Vec::<String>::new()
+            );
+        }
+        assert_eq!(
+            findings_for(&[
+                ("en", ONE_WITHOUT_NUMBER),
+                ("ru", &russian("{{count}} файл"))
+            ]),
+            Vec::<String>::new()
+        );
+        let german = r#"{"item_one": "{{name}}", "item_other": "{{count}} Dateien"}"#;
+        assert_one_finding(
+            &[("en", ONE_WITHOUT_NUMBER), ("de", german)],
+            "locales/de.json",
+            r#"expected {} or {"{{count}}"}, found {"{{name}}"}"#,
+        );
+    }
+
+    #[test]
+    fn a_one_form_that_stands_for_more_numbers_needs_the_number() {
+        assert_one_finding(
+            &[("en", ONE_WITHOUT_NUMBER), ("ru", &russian("Один файл"))],
+            "locales/ru.json",
+            r#"placeholder mismatch for key `item_one`: expected {"{{count}}"}, found {}"#,
+        );
+    }
+
+    #[test]
+    fn every_locale_of_a_pattern_is_replaced() {
+        let dir = TempDir::new().expect("tempdir");
+        write_file(
+            dir.path(),
+            CONFIG_FILE,
+            "[localization]\nlocales = [\"en\", \"de\"]\ncatalogs = [\"apps/*/{locale}/texts.{locale}.json\"]\n",
+        );
+        for file in ["en/texts.en", "de/texts.de", "de/texts.en"] {
+            write_file(dir.path(), &format!("apps/web/{file}.json"), "{}");
+        }
+        let report = run_localization(dir.path());
+        assert!(!report.failed, "{:?}", report.lines);
+
+        fs::remove_file(dir.path().join("apps/web/en/texts.en.json")).expect("remove");
+        write_file(dir.path(), "apps/shop/en/texts.en.json", "{}");
+        let joined = run_localization(dir.path()).lines.join("\n");
+        assert!(
+            joined.contains("`en` has no `apps/web/en/texts.en.json`"),
+            "{joined}"
+        );
+        assert!(joined.contains("apps/shop/de/texts.de.json"), "{joined}");
     }
 
     #[test]

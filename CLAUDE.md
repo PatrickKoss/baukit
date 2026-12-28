@@ -171,8 +171,8 @@ fails on a `.snap` file no test read. Review changes with `cargo insta review`
 ### Generated-fixture check
 
 `make generated-fixture-gate` runs all fixture flavors from CI: backend, web,
-mobile, mobile-pwa, mobile-pwa-auth, combined, mcp, auth, clerk, workos, platform-standalone and
-platform. `make platform-fixture-gate` checks standalone and OIDC platform
+mobile, mobile-pwa, mobile-pwa-auth, mobile-pwa-clerk, mobile-pwa-workos, combined, mcp, auth, clerk,
+workos, platform-standalone and platform. `make platform-fixture-gate` checks standalone and OIDC platform
 backends with web clients, including signed-event PostgreSQL tests and the daily
 worker purge. Use `FIXTURE_FLAVORS="backend platform"` with the full target for a
 subset.
@@ -186,6 +186,13 @@ adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP ove
 Keycloak token. It also builds its backend images and starts the API image until `/readyz` answers,
 in a branch of its own beside the other checks. With those images `scripts/backend-profile-smoke.py` starts the
 `backend` profile of `compose.yaml` with its defaults and deletes an account. `make mcp-fixture-gate` runs only that flavor.
+
+The mobile-pwa-clerk and mobile-pwa-workos flavors have no separate web app, so the phone app's web
+export signs in with the vendor's SDK. They run the mobile checks, scan the web export for local
+sign-in code and serve it to Chromium under its own `csp.txt`. `scripts/mobile-pwa/vendor-sign-in.mjs`
+opens a link signed out, signs in and expects the page of the link. It answers for the vendor itself,
+so it needs no account, and an error in the browser console fails the run. The clerk and workos
+flavors export and scan the native bundles.
 
 The fixture scripts regenerate each product from scratch on every run, into
 `.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.
@@ -318,5 +325,5 @@ Edit it there, not here.
   dashboards/alerts/recording rules reference those names, keep them in sync.
 - Templates in `templates/` generate downstream products: any template change
   must keep the generated fixture green in all CI flavors
-  (backend, web, mobile, mobile-pwa, mobile-pwa-auth, combined, mcp, auth, clerk, workos,
-  platform-standalone, platform).
+  (backend, web, mobile, mobile-pwa, mobile-pwa-auth, mobile-pwa-clerk, mobile-pwa-workos, combined,
+  mcp, auth, clerk, workos, platform-standalone, platform).

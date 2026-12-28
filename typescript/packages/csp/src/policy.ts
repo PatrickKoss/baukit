@@ -28,6 +28,8 @@ export interface PolicyOptions {
   readonly scriptHashes: readonly string[];
   /** Adds `blob:` to `frame-src`, for in-app previews that render a blob URL in an iframe. */
   readonly blobFrames?: boolean;
+  /** Adds `blob:` to `worker-src`, for a vendor script that starts a worker from a blob URL. */
+  readonly blobWorkers?: boolean;
   /** Adds `report-uri`, so browsers report violations to this endpoint. */
   readonly reporting?: CspReporting;
 }
@@ -116,7 +118,7 @@ export function policyDirectives(options: PolicyOptions): [string, string[]][] {
       ),
     ],
     ['frame-src', frameSources(options)],
-    ['worker-src', [SELF]],
+    ['worker-src', options.blobWorkers === true ? [SELF, 'blob:'] : [SELF]],
     ['manifest-src', [SELF]],
     ['object-src', [NONE]],
     ['base-uri', [NONE]],

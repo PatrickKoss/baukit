@@ -387,7 +387,8 @@ crates and packages your product uses.
     - Add `[localization]` with `locales` and `catalogs` to `baukit-check.toml`. The
       [check settings](../guide/check-settings.md#localization) have an example. Run `baukit check localization`.
       Each language needs the plural forms of its own. Spanish, French, Italian and Portuguese need `_many` beside
-      `_one` and `_other`, and Japanese has only `_other`.
+      `_one` and `_other`, and Japanese has only `_other`. A Russian `_one` without `{{count}}` is a finding, because
+      it also stands for 21.
     - Pass `localized: true` to `webApp`, `mobileApp` or `extension` in `eslint.config.js`, then run the lint. Put brand
       names into `allowedText`.
 46. Backend products: database errors no longer show values of a row in the log lines of `baukit-auth`,
@@ -424,8 +425,9 @@ crates and packages your product uses.
 53. The ESLint rule `baukit/no-missing-device-crypto` accepts `uuid` calls that pass their own `random` or `rng`, and
     `v1ToV6` and `v6ToV1`. Remove suppressions for them.
 54. Products with a Keycloak theme: copy `keycloak-theme.browser.mjs`, `keycloak-theme-product.mjs`,
-    `keycloak-theme-realm.mjs`, `keycloak-theme-registration.mjs`, `keycloak-theme-focus.mjs` and
-    `tests/keycloak_theme_product.test.mjs` to `scripts/`, then run `make keycloak-theme-browser-test`.
+    `keycloak-theme-realm.mjs`, `keycloak-theme-registration.mjs`, `keycloak-theme-focus.browser.mjs` and
+    `tests/keycloak_theme_product.test.mjs` to `scripts/`, then run `make keycloak-theme-browser-test`. Strict products
+    also copy `scripts/test-inventory.toml`.
     - In a realm with `verifyEmail`, Keycloak asks for the password only after the address is confirmed. The test reads
       that from the realm now. Drop a changed copy that removes the password fields from the list.
     - The test fails when a control shows two focus rings, or none in forced colors. If your theme draws a ring around
@@ -495,6 +497,10 @@ crates and packages your product uses.
     - Log searches and alerts that match the message must match the SQLSTATE, for example `SQLSTATE 22P02`.
     - Code that compares the text of `StoreError::Database` matches its source instead.
     - If you have a rate-limit store of your own on PostgreSQL, turn on the feature `sqlx-postgres` of `baukit-core`.
+    - Platform backends without sign-in: add `baukit-core = { workspace = true, features = ["sqlx-postgres"] }` to
+      `crates/<app>-postgres/Cargo.toml`, and copy `storage` from `src/platform.rs` of that crate. Copy
+      `REJECT_REPORTS` and the test `a_failed_erasure_write_logs_its_cause_once_and_no_value_of_the_row` from
+      `platform_integration.rs`.
 61. Web and mobile web apps with sign-in: a tab deletes the data of an account that another tab erased, also when the
     news arrives after the next sign-in. A late sign-out from a tab with an older version no longer ends the new session.
     - Copy `web/src/sign-in/provider-client.ts`, or `mobile/src/sign-in/browser-client.ts` in a mobile web app.
@@ -550,6 +556,18 @@ crates and packages your product uses.
     - Copy `scripts/quality-gate.sh`. With a web app, also copy `web/scripts/ui-explore.mjs` and its test.
     - If a gate step of your own needs a display, add it to the `case` in `run_counted_step`.
     - A browser you start by hand still sees the display.
+66. Clerk products with a web app or a web build of the mobile app: the policy allows `blob:` in `worker-src`. Clerk's
+    browser SDK runs its timers in such a worker. While the policy blocks it, the SDK refreshes the session once after
+    the page loads and never again. [Clerk's guide](https://clerk.com/docs/guides/secure/best-practices/csp-headers)
+    asks for the same.
+    - Mobile web build: copy `mobile/scripts/csp.mjs` and its test.
+    - Web app: copy `web/csp/vite-plugin.ts` and its test, and set `blobWorkers: true` in `web/vite.config.ts`.
+    - A web app that sets `PAYMENT_PROVIDER` in `web/csp/origins.ts` keeps `worker-src 'self'` on all its pages, also
+      with `blobWorkers`. The SDK then gets a new token only when the app asks for one.
+67. Mobile products: a build no longer takes modules with old `EXPO_PUBLIC_*` values or an old app config from Metro's
+    cache.
+    - Copy `mobile/metro.config.js` and `mobile/scripts/variant-environment.test.mjs`.
+    - You need not empty the cache. The first build afterwards takes longer, because it starts a new one.
 
 ## Upgrading 0.51.4 to 0.52.0
 

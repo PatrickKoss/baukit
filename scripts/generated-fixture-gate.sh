@@ -459,6 +459,20 @@ web_checks() {
     fi
 }
 
+vendor_web_sign_in_checks() {
+    local vendor=$1 hostname="$1.example.invalid"
+    local -x EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY EXPO_PUBLIC_WORKOS_CLIENT_ID=client_fixture
+    local -x EXPO_PUBLIC_WORKOS_API_HOSTNAME="$hostname"
+    EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_live_$(printf '%s$' "$hostname" | base64)"
+    corepack pnpm --dir "$fixture/mobile" exec expo export --platform web --source-maps --max-workers "$client_workers"
+    node scripts/mobile-pwa/scan-export.mjs "$fixture/mobile"
+    corepack pnpm --dir "$fixture/mobile" run build:sw
+    corepack pnpm --dir "$fixture/mobile" run build:sw:check
+    corepack pnpm --dir "$fixture/mobile" run csp
+    ensure_playwright_browsers
+    scripts/with-loopback-network.sh node scripts/mobile-pwa/vendor-sign-in.mjs "$fixture/mobile/dist" "$vendor" "$hostname"
+}
+
 mobile_checks() {
     install_fixture_node_modules "$fixture/mobile"
     corepack pnpm --dir "$fixture/mobile" exec knip --production --no-progress
@@ -502,6 +516,9 @@ mobile_checks() {
         issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")
         scripts/with-loopback-network.sh node scripts/mobile-pwa-local-data.mjs "$fixture/mobile/dist" "$issuer"
     fi
+    if [[ "$flavor" == mobile-pwa-clerk || "$flavor" == mobile-pwa-workos ]]; then
+        vendor_web_sign_in_checks "${flavor#mobile-pwa-}"
+    fi
 }
 
 if [[ "${BAUKIT_CLI_BUILT:-0}" != 1 ]]; then
@@ -513,7 +530,7 @@ if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 && "$only_image" != 1 ]]; then
     scripts/build-fixture-ts-packages.sh
 fi
 
-flavors=(backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos platform-standalone platform)
+flavors=(backend web mobile mobile-pwa mobile-pwa-auth mobile-pwa-clerk mobile-pwa-workos combined mcp auth clerk workos platform-standalone platform)
 if (($#)); then flavors=("$@"); fi
 tla2tools_jar="${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2tools"
 if [[ "$only_image" != 1 ]] && printf '%s\n' "${flavors[@]}" | grep -q '^platform'; then
@@ -523,7 +540,7 @@ fi
 # its own offset. Steps of FIXTURE_PORT_STRIDE keep every shifted port (5432, 6379, 8080, 8081,
 # 9090, 18081) apart across flavors and off the unshifted defaults that dev stacks use.
 FIXTURE_PORT_STRIDE=100
-FIXTURE_PORT_FLAVORS=(backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos platform-standalone platform)
+FIXTURE_PORT_FLAVORS=(backend web mobile mobile-pwa mobile-pwa-auth mobile-pwa-clerk mobile-pwa-workos combined mcp auth clerk workos platform-standalone platform)
 flavor_port_offset() {
     local index
     for index in "${!FIXTURE_PORT_FLAVORS[@]}"; do
@@ -569,6 +586,7 @@ for flavor in "${flavors[@]}"; do
         mobile) flags=(--mobile); name="mobile-fixture"; mobile=true tests_in=combined tests_mode=exact ;;
         mobile-pwa) flags=(--mobile --pwa); mobile=true ;;
         mobile-pwa-auth) flags=(--backend --mobile --pwa --auth oidc); name="mobile-pwa-auth-fixture"; backend=true mobile=true tests_in=auth tests_mode=diff ;;
+        mobile-pwa-clerk|mobile-pwa-workos) flags=(--mobile --pwa --auth "${flavor#mobile-pwa-}"); name="$flavor-fixture"; mobile=true ;;
         combined) flags=(--backend --mobile --web); backend=true mobile=true web=true ;;
         mcp) flags=(--backend --mcp --auth oidc); backend=true mcp=true tests_in=auth tests_mode=diff ;;
         auth) flags=(--backend --mobile --web --worker --auth oidc --mcp); name=long-product-name-fixture; backend=true mobile=true web=true mcp=true ;;

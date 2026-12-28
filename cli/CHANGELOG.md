@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages. Plural keys need exactly the forms of their language, `_many` in Spanish for example, and a catalog file that only a translation has is a finding.
+- `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages. Plural keys need exactly the forms of their language, `_many` in Spanish for example, and a catalog file that only a translation has is a finding. A form may have the placeholders of the same form or of `_other` in the reference. Where `_one` also stands for numbers above 1, as in Russian, it needs those of `_other`. A pattern may name `{locale}` more than once.
 - `baukit doctor` knows `[quality.admission.quiet_steps]`, the load limit of a single gate step, and fails on an unknown step, a light step and a value that is not above 0 and below `max_load_per_core`.
 - `baukit check template-files` expects `docs/gate-shared-host.md` in a product with the strict profile.
 - `baukit models trace` and `baukit models verify` say why a line was rejected when a logged value or a missing key kept the model from taking the step: `rejected at line 2: hi is 7 in the trace, the model expects 1`. Before, the line ended after the number.
@@ -18,6 +18,8 @@
 - `baukit doctor` fails when `[quality] mutants_first` names a path that is no file under `backend/`. Before, only `scripts/mutants.py` did, hours later in the weekly run.
 - `baukit doctor` checks `[quality.mutants_budget_seconds]` and `[quality.mutants_fixtures]`. It fails on an unknown budget key, a budget that is no integer above 0, and a fixture whose command is no array of strings that starts with a program.
 - `baukit models trace` and `baukit models verify` check the golden traces in `models/<Name>/traces` against the spec that baukit ships when that folder has no spec. A trace folder for which nobody has a spec fails. Before, both commands skipped these folders without a message.
+- `baukit new` refuses a mobile app named `clerk` with Clerk sign-in. The name becomes the scheme of the app's links, and Clerk returns from sign-in on Android through `clerk://`, so the app took its own links for that return. `baukit doctor` fails when `scheme` in `mobile/app.config.ts` leads to the same clash.
+- A product on a local checkout takes `@baukit/localization-core` from that checkout. Before, `@baukit/api-runtime` brought the version from npm.
 
 ## [0.52.0] - 2026-12-25
 

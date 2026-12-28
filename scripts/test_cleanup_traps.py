@@ -71,6 +71,8 @@ class CleanupTrapTest(unittest.TestCase):
         self.temporary = Path(directory.name) / "tmp"
         for path in (self.root / "scripts", self.programs, self.temporary):
             path.mkdir(parents=True)
+        for helper in ("own-session.sh", "docker-retry.sh"):
+            shutil.copy(ROOT / "scripts" / helper, self.root / "scripts")
         self.program(self.programs / "docker", FAKE_DOCKER)
         self.program(self.programs / "cargo", FAKE_CARGO)
 
@@ -249,8 +251,6 @@ esac
 
     def test_the_contract_fuzz_run_reports_the_first_failure_and_the_stack_it_left(self) -> None:
         self.program(self.root / "cli/target/debug/baukit", "#!/bin/sh\n")
-        for helper in ("own-session.sh", "docker-retry.sh"):
-            shutil.copy(ROOT / "scripts" / helper, self.root / "scripts")
         run = self.run_script("sh", FUZZ)
         self.assertEqual(run.returncode, COMMAND_FAILED, run.stderr)
         self.assertIn("was not removed", run.stderr)

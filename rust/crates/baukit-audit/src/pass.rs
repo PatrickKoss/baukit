@@ -9,6 +9,23 @@ use crate::{
 
 const ONE: u32 = 1;
 
+/// Why a [`Pass`] failed.
+#[derive(Debug)]
+pub enum PassError {
+    /// A chain could not be read. The verification logged the cause.
+    Unread(AuditError),
+    /// Listing the tenants or applying retention failed. The caller logs the cause.
+    Store(AuditError),
+}
+
+impl From<PassError> for AuditError {
+    fn from(error: PassError) -> Self {
+        match error {
+            PassError::Unread(error) | PassError::Store(error) => error,
+        }
+    }
+}
+
 /// What one step of a [`Pass`] did.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Step {
@@ -37,7 +54,8 @@ enum Phase {
 ///
 /// A step verifies all chains of one tenant or does one batch of retention for one tenant. Every chain is
 /// verified before the first row goes. A tenant with a chain that could not be read keeps its rows, and
-/// the pass ends with the error after the other tenants are done.
+/// the pass ends with an error after the other tenants are done. That is the first failure of retention,
+/// or else of the verification.
 #[derive(Debug, Default)]
 pub struct Pass {
     phase: Phase,
@@ -45,7 +63,7 @@ pub struct Pass {
     summary: VerificationSummary,
     unread: BTreeSet<TenantId>,
     from: RetentionCursor,
-    failed: Option<AuditError>,
+    failed: Option<PassError>,
 }
 
 impl Pass {
@@ -54,18 +72,19 @@ impl Pass {
         verification: &ChainVerification<L>,
         policy: &RetentionPolicy,
         now: Timestamp,
-    ) -> Result<Step, AuditError> {
+    ) -> Result<Step, PassError> {
         let log = verification.log();
         let tenant = log
             .tenants(self.after.as_ref(), ONE)
-            .await?
+            .await
+            .map_err(PassError::Store)?
             .into_iter()
             .next();
         match (self.phase, tenant) {
             (Phase::Verify, Some(tenant)) => {
                 if let Err(error) = verification.record(&tenant, &mut self.summary).await {
                     self.unread.insert(tenant.clone());
-                    self.failed.get_or_insert(error);
+                    self.failed.get_or_insert(PassError::Unread(error));
                 }
                 self.after = Some(tenant);
                 Ok(Step::MORE)
@@ -107,7 +126,9 @@ impl Pass {
         {
             Ok(batch) => (batch.outcome.deleted, batch.next),
             Err(error) => {
-                self.failed.get_or_insert(error);
+                if !matches!(self.failed, Some(PassError::Store(_))) {
+                    self.failed = Some(PassError::Store(error));
+                }
                 (0, None)
             }
         };
