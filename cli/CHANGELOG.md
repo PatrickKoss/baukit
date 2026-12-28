@@ -18,6 +18,7 @@
 - `baukit doctor` fails when `[quality] mutants_first` names a path that is no file under `backend/`. Before, only `scripts/mutants.py` did, hours later in the weekly run.
 - `baukit doctor` checks `[quality.mutants_budget_seconds]` and `[quality.mutants_fixtures]`. It fails on an unknown budget key, a budget that is no integer above 0, and a fixture whose command is no array of strings that starts with a program.
 - `baukit models trace` and `baukit models verify` check the golden traces in `models/<Name>/traces` against the spec that baukit ships when that folder has no spec. A trace folder for which nobody has a spec fails. Before, both commands skipped these folders without a message.
+- `baukit new` refuses a mobile app named `clerk` with Clerk sign-in. The name becomes the scheme of the app's links, and Clerk returns from sign-in on Android through `clerk://`, so the app took its own links for that return. `baukit doctor` fails when `scheme` in `mobile/app.config.ts` leads to the same clash.
 
 ## [0.52.0] - 2026-12-25
 
