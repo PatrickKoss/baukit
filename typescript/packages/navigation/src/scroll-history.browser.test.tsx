@@ -284,3 +284,147 @@ it('returns to the position when the page takes longer than the limit to load', 
   loading.remove();
   await expect.poll(scrollY).toBe(POSITION);
 });
+
+function shortenPage(): void {
+  setPageHeight('');
+  expect(app.window.document.documentElement.scrollHeight).toBeLessThan(1000);
+}
+
+const nextFrame = () => new Promise((resolve) => app.window.requestAnimationFrame(resolve));
+
+const briefShortScreens: Record<string, () => void> = {
+  'within one task': () => {
+    shortenPage();
+    setPageHeight(TALL);
+  },
+  'until the next task': () => {
+    shortenPage();
+    setTimeout(setPageHeight, 0, TALL);
+  },
+  'until the next frame callback': () => {
+    setPageHeight('');
+    app.window.requestAnimationFrame(() => {
+      shortenPage();
+      setPageHeight(TALL);
+    });
+  },
+  'without a layout in between': () => {
+    setPageHeight('');
+    setPageHeight(TALL);
+  },
+};
+
+it.each(Object.entries(briefShortScreens))(
+  'returns to the position when the page is short %s',
+  async (_, showBriefly) => {
+    await reloadUntilSettled();
+    showBriefly();
+    await wait(300);
+    expect(scrollY()).toBe(POSITION);
+    showBriefly();
+    await wait(300);
+    expect(scrollY()).toBe(POSITION);
+  },
+);
+
+it('keeps the position of a page that the user leaves right after a brief short screen', async () => {
+  await reloadUntilSettled();
+  shortenPage();
+  setPageHeight(TALL);
+  await push('/scroll/detail');
+  app.window.history.back();
+  await expectPage('/scroll/list');
+  await expect.poll(scrollY).toBe(POSITION);
+});
+
+it('sees the scroll event of a shorter page at most one frame callback after the change', async () => {
+  await reloadUntilSettled();
+  app.window.dispatchEvent(new WheelEvent('wheel'));
+  for (const showBriefly of Object.values(briefShortScreens).slice(0, 3)) {
+    await scrollTo(700);
+    await scrollTo(POSITION);
+    await wait(100);
+    const seen: string[] = [];
+    const count = () => {
+      seen.push('frame');
+      if (seen.length < 10) app.window.requestAnimationFrame(count);
+    };
+    const observer = new MutationObserver(() => {
+      if (seen.length === 0) app.window.requestAnimationFrame(count);
+      seen.push('change');
+    });
+    observer.observe(app.window.document.body, { attributes: true });
+    const onScroll = () => seen.push('scroll');
+    app.window.addEventListener('scroll', onScroll);
+    showBriefly();
+    await wait(300);
+    observer.disconnect();
+    app.window.removeEventListener('scroll', onScroll);
+    expect(seen[0]).toBe('change');
+    const untilScroll = seen.slice(0, seen.indexOf('scroll'));
+    expect(untilScroll.filter((step) => step === 'frame').length).toBeLessThanOrEqual(1);
+    expect(scrollY()).toBe(0);
+  }
+});
+
+const scrollsOfTheApp: Record<string, () => void> = {
+  'scrollTo the top': () => {
+    app.window.scrollTo(0, 0);
+  },
+  'scrollTo another position': () => {
+    app.window.scrollTo(0, 200);
+  },
+  scrollIntoView: () => {
+    app.window.document.querySelector('h1')?.scrollIntoView();
+  },
+  focus: () => {
+    app.window.document.querySelector('h1')?.focus();
+  },
+  'a jump to an anchor': () => {
+    app.window.location.hash = 'title';
+  },
+  'a jump to an anchor that replaces the entry': () => {
+    app.window.location.replace(`${app.window.location.href}#title`);
+  },
+};
+
+it.each(Object.entries(scrollsOfTheApp))(
+  'does not undo %s, also after a change of the page',
+  async (_, scrollByApp) => {
+    await reloadUntilSettled();
+    const title = app.window.document.querySelector('h1');
+    title?.setAttribute('id', 'title');
+    title?.setAttribute('tabindex', '-1');
+    await wait(100);
+    const { document } = app.window;
+    scrollByApp();
+    await wait(400);
+    expect(app.window.document).toBe(document);
+    const reached = scrollY();
+    expect(reached).toBeLessThan(POSITION);
+    shortenPage();
+    setPageHeight(TALL);
+    await wait(300);
+    expect(scrollY()).toBe(0);
+  },
+);
+
+it('keeps a scroll of the app down the page in the same moment as a change of the page', async () => {
+  await reloadUntilSettled();
+  app.window.document.body.append('More');
+  app.window.scrollTo(0, POSITION + 300);
+  await wait(400);
+  expect(scrollY()).toBe(POSITION + 300);
+});
+
+it('puts the position before a scroll up right after a change of the page', async () => {
+  await reloadUntilSettled();
+  app.window.document.body.append('More');
+  app.window.scrollTo(0, 0);
+  await wait(400);
+  expect(scrollY()).toBe(POSITION);
+  await nextFrame();
+  app.window.scrollTo(0, 0);
+  await wait(400);
+  expect(scrollY()).toBe(0);
+});
