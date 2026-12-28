@@ -5,6 +5,8 @@ import { scheduleTokenRenewal } from './token-renewal.js';
 
 const NOW = 1_000_000;
 const EXPIRES_AT = NOW + 120_000;
+const EXPIRED = { issuedAt: NOW - 300_000, expiresAt: NOW };
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -36,7 +38,7 @@ describe('scheduleTokenRenewal', () => {
       .mockRejectedValueOnce(new TypeError('Network request failed'))
       .mockResolvedValue('token');
     const onError = vi.fn();
-    scheduleTokenRenewal({ expiresAt: NOW, renew, onError, random: () => 0.5 });
+    scheduleTokenRenewal({ ...EXPIRED, renew, onError, random: () => 0.5 });
 
     await vi.advanceTimersByTimeAsync(0);
     expect(renew).toHaveBeenCalledTimes(1);
@@ -55,7 +57,7 @@ describe('scheduleTokenRenewal', () => {
 
   it('caps the backoff ceiling at maxDelayMs', async () => {
     const renew = vi.fn().mockRejectedValue(new OidcError('refresh_failed', { retryable: true }));
-    scheduleTokenRenewal({ expiresAt: NOW, renew, maxDelayMs: 4_000, random: () => 0.999 });
+    scheduleTokenRenewal({ ...EXPIRED, renew, maxDelayMs: 4_000, random: () => 0.999 });
 
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(999 + 1_998 + 3_996);
@@ -69,7 +71,7 @@ describe('scheduleTokenRenewal', () => {
   it('stops on a terminal refresh rejection', async () => {
     const renew = vi.fn().mockRejectedValue(new OidcError('refresh_failed', { status: 400 }));
     const onError = vi.fn();
-    scheduleTokenRenewal({ expiresAt: NOW, renew, onError, random: () => 0 });
+    scheduleTokenRenewal({ ...EXPIRED, renew, onError, random: () => 0 });
 
     await vi.advanceTimersByTimeAsync(600_000);
     expect(renew).toHaveBeenCalledTimes(1);
@@ -85,7 +87,7 @@ describe('scheduleTokenRenewal', () => {
         }),
     );
     const onError = vi.fn();
-    const cancel = scheduleTokenRenewal({ expiresAt: NOW, renew, onError });
+    const cancel = scheduleTokenRenewal({ ...EXPIRED, renew, onError });
 
     await vi.advanceTimersByTimeAsync(0);
     cancel();
@@ -102,5 +104,62 @@ describe('scheduleTokenRenewal', () => {
     cancel();
     await vi.advanceTimersByTimeAsync(600_000);
     expect(renew).not.toHaveBeenCalled();
+  });
+
+  it('waits out a delay that is longer than one timer can be', async () => {
+    const renew = vi.fn().mockResolvedValue('token');
+    const delay = 2 * LONGEST_TIMER_MS + 5_000;
+    scheduleTokenRenewal({ issuedAt: NOW, expiresAt: NOW + delay + 30_000, renew });
+
+    await vi.advanceTimersByTimeAsync(delay - 1);
+    expect(renew).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renew).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels between the timers of a long delay', async () => {
+    const renew = vi.fn().mockResolvedValue('token');
+    const expiresAt = NOW + 2 * LONGEST_TIMER_MS;
+    const cancel = scheduleTokenRenewal({ issuedAt: NOW, expiresAt, renew });
+
+    await vi.advanceTimersByTimeAsync(LONGEST_TIMER_MS + 1);
+    cancel();
+    await vi.advanceTimersByTimeAsync(LONGEST_TIMER_MS);
+    expect(renew).not.toHaveBeenCalled();
+  });
+
+  it('starts halfway when the token lives shorter than twice the lead', async () => {
+    const renew = vi.fn().mockResolvedValue('token');
+    scheduleTokenRenewal({ issuedAt: NOW, expiresAt: NOW + 40_000, renew });
+
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(renew).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renew).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { receipt: 'just now', issuedAt: NOW },
+    { receipt: 'at an unknown time', issuedAt: undefined },
+  ])('waits 10 s with a token that came $receipt and seems expired', async ({ issuedAt }) => {
+    const renew = vi.fn().mockResolvedValue('token');
+    const receipt = issuedAt === undefined ? {} : { issuedAt };
+    scheduleTokenRenewal({ ...receipt, expiresAt: NOW - 1, renew });
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(renew).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renew).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts from now when the clock went back since the receipt', async () => {
+    const renew = vi.fn().mockResolvedValue('token');
+    const issuedAt = NOW + 3_600_000;
+    scheduleTokenRenewal({ issuedAt, expiresAt: issuedAt + 300_000, renew });
+
+    await vi.advanceTimersByTimeAsync(269_999);
+    expect(renew).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renew).toHaveBeenCalledTimes(1);
   });
 });

@@ -13,7 +13,7 @@ import { isClerkSessionRefusal, isClerkSignedOutError } from '@baukit/api-runtim
 import { ClerkSavedSession, type ClerkSavedSessionOptions } from './clerk-saved-session.js';
 import { withinStartWait, withProviderDeadline } from './provider-deadline.js';
 import { sessionExpiredEvent } from './session-expired-event.js';
-import { tokenTiming } from './workos.js';
+import { localTokenExpiry, tokenTiming } from './workos.js';
 
 const refreshFailed = () => new OidcError('refresh_failed', { retryable: true });
 
@@ -132,7 +132,8 @@ export class ClerkNativeClient {
     }
     if (this.isRestored && this.current?.subject !== subject) await this.clearSavedSession();
     const requestedIn = this.transitions;
-    const token = await this.requestToken(port, options.forceRefresh ?? false);
+    const justIssued = options.forceRefresh ?? false;
+    const token = await this.requestToken(port, justIssued);
     if (this.transitions !== requestedIn) return undefined;
     this.isAnswerDue = false;
     const issuedAt = Date.now();
@@ -150,7 +151,7 @@ export class ClerkNativeClient {
       subject: timing.subject,
       accessToken: token,
       issuedAt,
-      expiresAt: timing.expiresAt,
+      expiresAt: localTokenExpiry(timing, issuedAt, { justIssued }),
     });
     return token;
   }

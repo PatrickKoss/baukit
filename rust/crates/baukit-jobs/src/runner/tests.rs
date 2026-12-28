@@ -399,6 +399,7 @@ struct FakeStore {
     claimed_job_types: Mutex<Vec<Vec<String>>>,
     enqueue_during_claim: AtomicBool,
     failing_store_calls: AtomicUsize,
+    next_claim_error: Mutex<Option<StoreError>>,
     heartbeats: AtomicUsize,
     hang_heartbeats: AtomicBool,
     fail_heartbeats: AtomicBool,
@@ -439,6 +440,7 @@ impl FakeStore {
             claimed_job_types: Mutex::new(Vec::new()),
             enqueue_during_claim: AtomicBool::new(false),
             failing_store_calls: AtomicUsize::new(0),
+            next_claim_error: Mutex::new(None),
             heartbeats: AtomicUsize::new(0),
             hang_heartbeats: AtomicBool::new(false),
             fail_heartbeats: AtomicBool::new(false),
@@ -528,6 +530,9 @@ impl JobStore for FakeStore {
     ) -> impl Future<Output = Result<Option<ClaimedJob>, StoreError>> + Send {
         Box::pin(async move {
             self.take_failure()?;
+            if let Some(error) = lock(&self.next_claim_error).take() {
+                return Err(error);
+            }
             assert!(!self.panic_on_claim.load(Ordering::SeqCst));
             lock(&self.max_per_key_seen).push(max_per_key);
             if self.hang_claims.load(Ordering::SeqCst) {

@@ -4,9 +4,10 @@
   SessionExpiredEvent,
   SignInOptions,
 } from '@baukit/auth-native';
-import { tokenTiming } from '@baukit/auth-native/workos';
-import { OidcError } from '@baukit/auth-web';
+import { localTokenExpiry, tokenTiming } from '@baukit/auth-native/workos';
+import { OidcError, type ErasedProfile } from '@baukit/auth-web';
 
+import { otherErasures } from '../erased-profiles';
 import { SessionUnconfirmedError, SignInStoppedError, type SignInClient } from './port';
 
 type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reason: string };
@@ -23,6 +24,8 @@ export interface BrowserProviderClient {
   account?(): { readonly subject: string } | undefined;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
+  /** Left out by the vendor SDKs, which send no erasure to other tabs. */
+  onOtherProfileErased?(listener: (erased: ErasedProfile) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
   logout(options?: {
     readonly onSignedOut?: () => void;
@@ -69,7 +72,6 @@ function publishedSession(provider: () => BrowserProviderClient) {
   };
 
   const accessToken = async (options: { readonly forceRefresh?: boolean } = {}) => {
-    const issuedAt = Date.now();
     const startedAt = accountChanges;
     const token = await provider().accessToken(options);
     if (startedAt !== accountChanges) return undefined;
@@ -77,13 +79,15 @@ function publishedSession(provider: () => BrowserProviderClient) {
       if (current !== undefined) publish(undefined);
       return undefined;
     }
-    const timing = tokenTiming(token);
     if (current?.accessToken !== token) {
+      const timing = tokenTiming(token);
+      const issuedAt = Date.now();
+      const justIssued = options.forceRefresh ?? false;
       publish({
         subject: timing.subject,
         accessToken: token,
         issuedAt,
-        expiresAt: timing.expiresAt,
+        expiresAt: localTokenExpiry(timing, issuedAt, { justIssued }),
       });
     }
     return token;
@@ -142,7 +146,12 @@ function sessionRestorer(
  */
 export function browserSignInClient(create: () => BrowserProviderClient): SignInClient {
   let instance: BrowserProviderClient | undefined;
-  const provider = (): BrowserProviderClient => (instance ??= create());
+  const open = (): BrowserProviderClient => {
+    const opened = create();
+    opened.onOtherProfileErased?.(otherErasures.report);
+    return opened;
+  };
+  const provider = (): BrowserProviderClient => (instance ??= open());
   const published = publishedSession(provider);
   const { current, listeners, endSession, leaveForNextAccount, accessToken } = published;
   const nextAccountListeners = new Set<(restore: SignInClient['initialize']) => void>();

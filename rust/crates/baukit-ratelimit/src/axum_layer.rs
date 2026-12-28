@@ -8,6 +8,7 @@ use axum::{
     response::{IntoResponse as _, Response},
 };
 use baukit_auth::Principal;
+use baukit_core::error_text::error_without_values;
 use baukit_telemetry::MetricLabel;
 
 use crate::{
@@ -144,7 +145,7 @@ async fn rate_limit_authenticated_route_group<Store: RateLimitStore>(
             record(state.options.group(), "error");
             tracing::warn!(
                 group = state.options.group(),
-                error = %error,
+                error = error_without_values(&error),
                 "authenticated route-group rate-limit store decision failed"
             );
             match state.options.fail_mode {
@@ -242,7 +243,11 @@ async fn evaluate<Store: RateLimitStore>(
         }
         Err(error) => {
             record(scope, "error");
-            tracing::warn!(scope, error = %error, "rate-limit store decision failed");
+            tracing::warn!(
+                scope,
+                error = error_without_values(&error),
+                "rate-limit store decision failed"
+            );
             match state.options.fail_mode {
                 RateLimitFailMode::Open => Evaluation::PassAfterError,
                 RateLimitFailMode::Closed => {

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages.
+- `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages. Plural keys need exactly the forms of their language, `_many` in Spanish for example, and a catalog file that only a translation has is a finding.
 - `baukit doctor` knows `[quality.admission.quiet_steps]`, the load limit of a single gate step, and fails on an unknown step, a light step and a value that is not above 0 and below `max_load_per_core`.
 - `baukit check template-files` expects `docs/gate-shared-host.md` in a product with the strict profile.
 - `baukit models trace` and `baukit models verify` say why a line was rejected when a logged value or a missing key kept the model from taking the step: `rejected at line 2: hi is 7 in the trace, the model expects 1`. Before, the line ended after the number.
@@ -13,7 +13,10 @@
 - `baukit doctor` accepts an MCP router that the backend adds with `late.push(mcp)`.
 - `baukit doctor` looks for `permissions:` in the MCP tool definitions. Before, it looked for `required_scopes:`.
 - `baukit check maintenance` asks for `baukit_audit::activity_purges` when a product has the table `baukit_activity_entries`.
-- `baukit models verify --mutants` runs a paired test that left no trace once more without the mutant. When it writes no trace then either, the message says so instead of blaming the mutant.
+- `baukit models verify --mutants` runs each paired test once without a mutant and judges its mutants only when the test passes and the model accepts its traces. Otherwise one error names the test and its verdict. Before, a recorder that left out a state key made every mutant look caught.
+- `baukit models verify --mutants` counts only a rejected trace as a catch. An `invalid` trace is an error, also next to a rejected one, because the mutant damaged the recording. Such a mutant needs a bug that leaves the logged lines complete.
+- `baukit doctor` fails when `[quality] mutants_first` names a path that is no file under `backend/`. Before, only `scripts/mutants.py` did, hours later in the weekly run.
+- `baukit doctor` checks `[quality.mutants_budget_seconds]` and `[quality.mutants_fixtures]`. It fails on an unknown budget key, a budget that is no integer above 0, and a fixture whose command is no array of strings that starts with a program.
 - `baukit models trace` and `baukit models verify` check the golden traces in `models/<Name>/traces` against the spec that baukit ships when that folder has no spec. A trace folder for which nobody has a spec fails. Before, both commands skipped these folders without a message.
 
 ## [0.52.0] - 2026-12-25

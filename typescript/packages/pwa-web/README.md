@@ -158,6 +158,9 @@ self.addEventListener('fetch', (event) => {
 });
 ```
 
+Pass the `FetchEvent` itself. The listener also calls `event.waitUntil`, so the browser keeps the worker
+alive until a late answer is stored. An object of your own needs `request`, `respondWith` and `waitUntil`.
+
 Behavior per strategy:
 
 - `browser` leaves the request to the browser and its HTTP cache.
@@ -165,8 +168,8 @@ Behavior per strategy:
 - `cache-first` returns a hit, otherwise fetches and stores the answer.
 - `network-first` fetches and stores the answer. When the fetch throws, or is still pending after
   `networkTimeoutMs` (default 4,000 ms, `false` disables it), it serves the cached copy, or
-  the fallback of a navigation. A late response still updates the cache, and a late failure
-  goes to `onRevalidateError`. With nothing cached it waits for the network or rethrows its error.
+  the fallback of a navigation. A late response still updates the cache, also when the page already has its
+  copy, and a late failure goes to `onRevalidateError`. With nothing cached it waits for the network or rethrows its error.
 - `stale-while-revalidate` returns the cached response and refreshes in the background. On a
   miss it awaits the network. A background failure goes to `onRevalidateError`.
 

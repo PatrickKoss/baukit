@@ -132,6 +132,7 @@ fn validate_quality_settings(root: &Path, manifest: &Manifest, failures: &mut Ve
     if !(1..=100).contains(&manifest.quality.backend_coverage_lines) {
         failures.push("quality.backend_coverage_lines must be between 1 and 100".to_owned());
     }
+    gate_settings::validate_mutants(root, &manifest.quality, failures);
     if let Err(error) = manifest.auth.resolved_login_theme() {
         failures.push(error.to_string());
     }

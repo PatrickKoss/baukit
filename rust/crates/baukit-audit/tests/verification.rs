@@ -29,6 +29,7 @@ const MANY: u64 = 700;
 type TestError = Box<dyn Error + Send + Sync>;
 type Change = Box<dyn FnOnce(MemoryAuditLog) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 type Edit = fn(Vec<StoredEntry>) -> Vec<StoredEntry>;
+type UnreadableTenant = (&'static str, fn() -> AuditError);
 
 /// A log that another writer changes right before one of the reads of the main chain, and that returns
 /// edited entries.
@@ -39,7 +40,7 @@ struct BusyLog {
     change: Arc<Mutex<Option<(usize, Change)>>>,
     edit: Edit,
     head: Option<ChainHead>,
-    unreadable: Option<&'static str>,
+    unreadable: Option<UnreadableTenant>,
 }
 
 impl BusyLog {
@@ -59,8 +60,12 @@ impl BusyLog {
         self
     }
 
-    fn unreadable(mut self, tenant: &'static str) -> Self {
-        self.unreadable = Some(tenant);
+    fn unreadable(self, tenant: &'static str) -> Self {
+        self.failing(tenant, || AuditError::Corrupt("unreadable row"))
+    }
+
+    fn failing(mut self, tenant: &'static str, error: fn() -> AuditError) -> Self {
+        self.unreadable = Some((tenant, error));
         self
     }
 
@@ -108,8 +113,8 @@ impl AuditLog for BusyLog {
         limit: u32,
     ) -> Result<Vec<StoredEntry>, AuditError> {
         self.read(chain).await;
-        if self.unreadable == Some(tenant.as_str()) {
-            return Err(AuditError::Corrupt("unreadable row"));
+        if let Some((_, error)) = self.unreadable.filter(|(name, _)| *name == tenant.as_str()) {
+            return Err(error());
         }
         let page = self.log.entries(tenant, chain, after_seq, limit).await?;
         Ok((self.edit)(page))
@@ -475,6 +480,21 @@ async fn an_unreadable_chain_fails_the_pass_and_keeps_the_alert() -> Result<(), 
 
     ChainVerification::new(log).verify_all().await?;
     assert_eq!(broken_tenants(&recorder), Some(0.0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unread_chain_logs_its_cause_once_and_no_value_of_a_row() -> Result<(), TestError> {
+    const VALUE: &str = "a private note";
+    let capture = baukit_test::TraceCapture::install();
+    let log = BusyLog::new(&log_of(1).await?, unedited).failing(TENANT, || {
+        AuditError::Store(Box::new(baukit_test::rejected_value_error(VALUE)))
+    });
+
+    let pass = ChainVerification::new(log).verify_all().await;
+
+    assert!(matches!(pass, Err(AuditError::Store(_))));
+    baukit_test::assert_failure_logged_once(&capture, VALUE);
     Ok(())
 }
 

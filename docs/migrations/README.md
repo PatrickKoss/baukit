@@ -386,6 +386,8 @@ crates and packages your product uses.
 45. Optional, for apps in more than one language: let the gate find texts that nobody translated.
     - Add `[localization]` with `locales` and `catalogs` to `baukit-check.toml`. The
       [check settings](../guide/check-settings.md#localization) have an example. Run `baukit check localization`.
+      Each language needs the plural forms of its own. Spanish, French, Italian and Portuguese need `_many` beside
+      `_one` and `_other`, and Japanese has only `_other`.
     - Pass `localized: true` to `webApp`, `mobileApp` or `extension` in `eslint.config.js`, then run the lint. Put brand
       names into `allowedText`.
 46. Backend products: database errors no longer show values of a row in the log lines of `baukit-auth`,
@@ -459,6 +461,8 @@ crates and packages your product uses.
     - `/me/export` has the categories `api_tokens` and `agent_grants`. Merge `data-inventory.toml` and the rows A-15 to
       A-20 of `docs/threat-model.md`, and copy `tests/credentials.rs`.
     - Regenerate `openapi.json` and `openapi.d.ts`.
+    - Run `baukit compliance render` again. In Google Play's data safety form, "Other user-generated content" gets the
+      purpose "Account management", because a person names a token or a connected client.
 57. Code that uses `baukit-auth` or `baukit-test` directly:
     - `list_for_owner` of an API token store takes the time as second argument and returns at most 200 tokens, active
       ones first. `ApiTokenVerifier` has a type parameter for the resolver of the subject.
@@ -478,6 +482,71 @@ crates and packages your product uses.
       is lost.
     - If your data inventory has a personal column named `state`, copy `mobile/src/local-data-failure.ts` and
       `mobile/src/failure-report.ts`. The lint rule for personal data reports the old files.
+59. Test fixtures with other Node versions, and traced tests with an app role:
+    - Copy `scripts/rust-toolchain-pin.test.py`. If test fixtures of your app pin other Node or corepack versions, name
+      their folders under `[quality]` in `baukit.toml`, for example
+      `pin_fixtures = ["backend/tests/fixtures/old-app"]`. The check fails for a folder that does not exist or names no
+      version.
+    - In the `Cargo.toml` of the bin crate, add `"baukit-test/trace-validation"` to the feature `trace-validation`. A
+      traced test with an app role then finds the table `baukit_trace_events`. Remove code in your tests that creates
+      the table or grants `CREATE` for it.
+60. Database errors in the lines of the worker, the audit check and the rate limiter show the SQLSTATE, table and
+    constraint, and no longer PostgreSQL's message:
+    - Log searches and alerts that match the message must match the SQLSTATE, for example `SQLSTATE 22P02`.
+    - Code that compares the text of `StoreError::Database` matches its source instead.
+    - If you have a rate-limit store of your own on PostgreSQL, turn on the feature `sqlx-postgres` of `baukit-core`.
+61. Web and mobile web apps with sign-in: a tab deletes the data of an account that another tab erased, also when the
+    news arrives after the next sign-in. A late sign-out from a tab with an older version no longer ends the new session.
+    - Copy `web/src/sign-in/provider-client.ts`, or `mobile/src/sign-in/browser-client.ts` in a mobile web app.
+    - If you create the `BrowserSessionClient` yourself, call `client.onOtherProfileErased(otherErasures.report)` once
+      when you create it. `otherErasures` is the `ErasedProfileReports` that you pass to `useSessionPersistence`. If you
+      call the lifecycle yourself, call `lifecycle.handleAccountErased(erased)`.
+    - A handler of your own deletes the data of the named profile and nothing else. It never ends the session and never
+      touches the open partition. It can run more than once for one profile.
+    - A message without `profileId` and `account` does not reach the handler. The data stays on the device, because it
+      can belong to someone else, and the next sign-in does not delete it either. So name the profile where the erasure
+      starts: pass `erased` to `clearSession({ reason: 'profile_erased', erased })` and `profileId` to `deleteProfile`,
+      and put `erased` into the events of a phone client of your own. `purgeSignedOutPartitions({ unusedForMs })` deletes
+      what is left over after an age that you choose. It needs the hook `countUnsentChanges`.
+    - `browserSessionEnvironment()` of `@baukit/auth-web` replaces a copy of the environment in your code.
+    - Code that uses `ServerProfileSession` itself: the state can have `profileId` and `profile` together with a lasting
+      `error`. Close the local data only when `profileId` is missing.
+    - Apps with a service worker: build it again with `pnpm build:sw`. Code that calls the fetch listener with an object
+      of its own must pass `waitUntil`.
+62. Strict products with a backend: a mutation run drops the databases of stopped tests, and it tests mutants that leave
+    a variable or an import unused.
+    - Copy `backend/.cargo/mutants.toml` and keep your own excludes. Copy `scripts/shared_postgres.py`,
+      `scripts/mutants_cargo.py`, `scripts/mutants_build.py`, `scripts/mutants.py`, `scripts/mutants.test.py` and
+      `docs/quality-gate.md`. Run `baukit check agent-docs --fix`.
+    - `cap_lints = true` turns denied warnings into plain ones, only in the builds of mutants. With `warnings = "deny"`
+      in the workspace such a mutant did not build before and got no test. The lint steps still fail on every warning.
+      The next runs can report survivors that no run named before. Write a test for each.
+    - The first run builds the dependencies once more. Run `python3 scripts/mutants.py build` once on each host that
+      runs the gate.
+    - Run `baukit doctor`. It fails when `mutants_first` under `[quality]` names a path that is no file under
+      `backend/`, when `[quality.mutants_budget_seconds]` has another key than `build`, `first_run` and `later` or a
+      value that is no integer above 0, and when an entry of `[quality.mutants_fixtures]` is no array of strings that
+      starts with a program. Write `["python3", "fixtures.py"]`, not `"python3 fixtures.py"`.
+63. Products with a `mutant` in `models/verify.toml`: `baukit models verify --mutants` first runs each paired test
+    without a mutant, and only a rejected trace counts as a catch.
+    - Run `sh scripts/quality-gate.sh --step model-mutants` once. It must end with `(rejected)` for every mutant.
+    - "without a mutant" in an error: repair the paired test or its recorder. It may have left out a state key all along
+      while every mutant looked caught.
+    - "the mutant damaged the recording": plant a bug that changes what the code does and leaves each logged line
+      complete.
+64. Mobile products with sign-in: a wrong device clock no longer makes the app renew its token in a loop.
+    - In `mobile/src/auth.ts` take `issuedAt` and `expiresAt` from the session and pass both to `scheduleTokenRenewal`.
+      Without `issuedAt` the code still compiles, but the first attempt waits at least 10 seconds from the call, also
+      for a session that has already expired.
+    - With a web build of the mobile app, copy `mobile/src/sign-in/browser-client.ts`.
+    - `expiresAt` of a Clerk or WorkOS session is now a time of the device clock. For the time of the server, read
+      `tokenTiming(token).expiresAt`.
+    - A test that expects a renewal at once needs an `issuedAt` at least 10 seconds in the past.
+65. Strict products: the gate removes `DISPLAY` and `WAYLAND_DISPLAY` from every step except the Android ones. Headless
+    Chromium draws no frame on a stalled Wayland display, so animations stop and screenshots time out.
+    - Copy `scripts/quality-gate.sh`. With a web app, also copy `web/scripts/ui-explore.mjs` and its test.
+    - If a gate step of your own needs a display, add it to the `case` in `run_counted_step`.
+    - A browser you start by hand still sees the display.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -1034,6 +1103,20 @@ After the bump, run the steps that release branches often miss before you start 
     queries that read a whole page path. The error log has only `emerg` lines, so look for a failed request by its
     status in the access log. A location in `product.d` can set its own `error_log`, but its lines hold whole
     addresses. Old log lines keep their codes until your log retention removes them.
+    - The map `$baukit_request_path` expects the page at `/tmp/baukit-web/index.html`, as in the template. If your
+      image serves the page from `/usr/share/nginx/html/index.html`, the log would show `/index.html` for every page.
+      Put a line for the page before the line with `$sent_file`, because nginx takes the first expression that
+      matches:
+
+      ```nginx
+      map "$upstream_status:$sent_http_etag:$request_filename" $baukit_request_path {
+          default $baukit_requested_part;
+          '~^:[^:]+:/usr/share/nginx/html/index\.html$' $baukit_requested_part;
+          '~^:[^:]+:/usr/share/nginx/html(?<sent_file>/.+)$' $sent_file;
+      }
+      ```
+
+      Then `/invite/CODE` is `/invite/*` in the log, `/settings` stays `/settings`, and a file keeps its full path.
 49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
     web image logs the first path segment, and the API logs the route pattern in `request completed`.
 50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,

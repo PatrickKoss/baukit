@@ -129,7 +129,9 @@ function retryDelayMs(cause: unknown, failures: number): number {
  *
  * It opens the profile that this device confirmed earlier for the same subject when the server fails
  * for a while, or does not answer in time. It keeps asking, and the answer of the server decides: 401,
- * 403 and another subject close the profile and erase the saved confirmation.
+ * 403 and another subject close the profile and erase the saved confirmation. After any other lasting
+ * error, such as an answer that cannot be read, it stops asking until the next `ask`. An open profile
+ * stays open then, and the state has the error beside it.
  */
 export class ServerProfileSession<TProfile extends ConfirmedProfile> {
   private state: ServerProfileState<TProfile> = {};
@@ -180,7 +182,8 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
         const error =
           cause instanceof Error ? cause : new Error('Could not confirm the server profile.');
         if (!isTemporary(cause)) {
-          this.close(error, isRefusal(cause));
+          if (isRefusal(cause)) this.close(error);
+          else this.giveUp(error);
           return;
         }
         this.retryTimer = setTimeout(
@@ -197,7 +200,7 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
   private accept(profile: TProfile, onConfirmed: (profile: TProfile) => void): void {
     const { confirmation, subject, subjectMismatch } = this.options;
     if (profile.subject !== subject) {
-      this.close(subjectMismatch(), true);
+      this.close(subjectMismatch());
       return;
     }
     this.settle();
@@ -209,10 +212,15 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
     );
   }
 
-  private close(error: Error, erase: boolean): void {
+  private close(error: Error): void {
     this.settle();
-    if (erase) forgetConfirmation(this.options.confirmation);
+    forgetConfirmation(this.options.confirmation);
     this.publish({ error });
+  }
+
+  private giveUp(error: Error): void {
+    this.settle();
+    this.publish({ ...this.state, error });
   }
 
   private settle(): void {

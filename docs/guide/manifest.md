@@ -152,6 +152,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
 | `affected_replaces` | list of globs from `[quality.affected]` | `[]`; `baukit new` writes `mobile/.maestro/**` with mobile | Globs that replace the wider ones instead of adding to them. |
 | `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
+| `pin_fixtures` | list of folders | `[]` | Test fixtures `scripts/rust-toolchain-pin.test.py` does not compare with the versions of the product, such as `backend/tests/fixtures/old-app`. A folder that does not exist or names no Node or corepack version fails the check. Applies to both profiles. |
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
@@ -254,7 +255,7 @@ mutants took 62 seconds before the whole suite started, and `first_run` is over 
 slower computer or in a larger workspace, set `build` to twice the time of `python3 scripts/mutants.py
 build` in an empty folder, and `first_run` to at least four times the seconds of one mutant.
 
-`scripts/mutants.py` rejects an unknown key and a value below 1.
+`baukit doctor` and `scripts/mutants.py` reject an unknown key and a value that is no integer above 0.
 
 ### `mutants_first` under `[quality]`
 
@@ -266,7 +267,7 @@ workspace, in this order. An array of paths from the repository root, empty by d
 mutants_first = ["backend/crates/app-domain/src/pricing.rs"]
 ```
 
-`scripts/mutants.py` rejects a path that is no file under `backend/`.
+`baukit doctor` and `scripts/mutants.py` reject a path that is no file under `backend/`.
 
 ### `[quality.mutants_fixtures]`
 
@@ -281,6 +282,9 @@ keycloak = ["python3", "backend/tests/support/fixtures.py", "keycloak"]
 The command runs from the repository root before the first test run. It prints `NAME=VALUE` lines
 and then an empty line, keeps its server until its stdin closes, and then removes it. Every test run
 gets those variables. The server start counts against the step's budget.
+
+`baukit doctor` rejects an entry that is no array of strings or names no program. It does not run the
+command and does not look for the program on `PATH`.
 
 ### `[quality.lane_budget_seconds]`
 

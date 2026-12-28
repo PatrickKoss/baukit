@@ -20,6 +20,8 @@ pub mod kernels;
 mod memory;
 mod options;
 #[cfg(test)]
+mod redis_error_text_tests;
+#[cfg(test)]
 mod redis_parity_tests;
 mod redis_scripts;
 mod redis_store;
