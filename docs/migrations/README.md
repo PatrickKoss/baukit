@@ -495,6 +495,24 @@ crates and packages your product uses.
     - Log searches and alerts that match the message must match the SQLSTATE, for example `SQLSTATE 22P02`.
     - Code that compares the text of `StoreError::Database` matches its source instead.
     - If you have a rate-limit store of your own on PostgreSQL, turn on the feature `sqlx-postgres` of `baukit-core`.
+61. Web and mobile web apps with sign-in: a tab deletes the data of an account that another tab erased, also when the
+    news arrives after the next sign-in. A late sign-out from a tab with an older version no longer ends the new session.
+    - Copy `web/src/sign-in/provider-client.ts`, or `mobile/src/sign-in/browser-client.ts` in a mobile web app.
+    - If you create the `BrowserSessionClient` yourself, call `client.onOtherProfileErased(otherErasures.report)` once
+      when you create it. `otherErasures` is the `ErasedProfileReports` that you pass to `useSessionPersistence`. If you
+      call the lifecycle yourself, call `lifecycle.handleAccountErased(erased)`.
+    - A handler of your own deletes the data of the named profile and nothing else. It never ends the session and never
+      touches the open partition. It can run more than once for one profile.
+    - A message without `profileId` and `account` does not reach the handler. The data stays on the device, because it
+      can belong to someone else, and the next sign-in does not delete it either. So name the profile where the erasure
+      starts: pass `erased` to `clearSession({ reason: 'profile_erased', erased })` and `profileId` to `deleteProfile`,
+      and put `erased` into the events of a phone client of your own. `purgeSignedOutPartitions({ unusedForMs })` deletes
+      what is left over after an age that you choose. It needs the hook `countUnsentChanges`.
+    - `browserSessionEnvironment()` of `@baukit/auth-web` replaces a copy of the environment in your code.
+    - Code that uses `ServerProfileSession` itself: the state can have `profileId` and `profile` together with a lasting
+      `error`. Close the local data only when `profileId` is missing.
+    - Apps with a service worker: build it again with `pnpm build:sw`. Code that calls the fetch listener with an object
+      of its own must pass `waitUntil`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
