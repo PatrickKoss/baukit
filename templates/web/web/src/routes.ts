@@ -2,7 +2,7 @@
 {% else %}import type { RouteOf } from '@baukit/navigation';
 {% endif %}
 /** Every static page. Links outside this list do not compile, and `qa-smoke` opens each one. */
-export const STATIC_ROUTES = ['/'{% if context.backend and context.auth_enabled %}, '/settings/permissions'{% endif %}] as const;
+export const STATIC_ROUTES = ['/'{% if context.backend and context.auth_enabled %}, '/settings/activity', '/settings/permissions'{% endif %}] as const;
 
 /** A link inside this app. {% if context.backend and context.auth_enabled %}Most pages are{% else %}Every page is{% endif %} `/` with a query or a hash. */
 export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
