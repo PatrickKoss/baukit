@@ -57,6 +57,7 @@ tags:
 ---
 - launchApp:
     clearState: true
+    stopApp: false
 - extendedWaitUntil:
     visible:
       id: screen<.*>

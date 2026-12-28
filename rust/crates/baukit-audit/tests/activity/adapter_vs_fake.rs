@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 
 use baukit_audit::{
     ActivityActor, ActivityEntry, ActivityError, ActivityFilter, ActivityLog, Code, FeedOwner,
-    MemoryActivityLog, NewActivity, Outcome, PostgresActivityLog, Via,
+    MemoryActivityLog, NewActivity, Outcome, PostgresActivityLog, Via, ViaFilter,
 };
 use baukit_core::pagination::{Page, PageParams};
 use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
@@ -74,7 +74,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             owner: rng.below(OWNERS),
             days: i64::from(small(rng, 92)) + 1,
             actions: rng.below(4),
-            via: rng.below(3),
+            via: rng.below(4),
             target: rng.below(3),
             limit: i64::from(small(rng, 4)) + 1,
         }),
@@ -142,9 +142,11 @@ fn filter(query: Query, now: Timestamp) -> Result<ActivityFilter, ActivityError>
         _ => Vec::new(),
     };
     let mut filter = ActivityFilter::new(from, now)?.with_actions(actions)?;
-    if query.via == 0 {
-        filter = filter.with_via_id(Uuid::from_u128(500));
-    }
+    filter = match query.via {
+        0 => filter.with_via(ViaFilter::Credential(Uuid::from_u128(500))),
+        1 => filter.with_via(ViaFilter::OwnSession),
+        _ => filter,
+    };
     if query.target == 0 {
         filter = filter.with_target_id(Uuid::from_u128(1));
     }

@@ -16,7 +16,9 @@ use baukit_auth::{
     erase_owner_api_tokens,
 };
 use baukit_core::clock::Clock;
-use baukit_test::PostgresTestContainer;
+use baukit_test::{
+    PostgresTestContainer, TraceCapture, assert_failure_logged_once, rejected_value_error,
+};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -456,4 +458,12 @@ fn a_failed_check_answers_like_the_door() {
     ] {
         assert_eq!(error.into_response().status(), status);
     }
+}
+
+#[test]
+fn a_failed_recheck_logs_its_cause_once_and_without_the_value() {
+    let value = "a private note";
+    let capture = TraceCapture::install();
+    let _response = RecheckError::Database(rejected_value_error(value)).into_response();
+    assert_failure_logged_once(&capture, value);
 }

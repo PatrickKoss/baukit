@@ -8,7 +8,7 @@ pub use crate::{
     SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL,
     SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL,
 };
-use baukit_core::savepoint::Savepoint;
+use baukit_core::{error_text::database_error_without_values, savepoint::Savepoint};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -110,6 +110,7 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
         }
     });
     let outage = database.filter(|error| baukit_jobs::is_database_outage(error));
+    let text = database.map_or_else(|| e.to_string(), database_error_without_values);
     let database = database.and_then(sqlx::Error::as_database_error);
     if database.is_some_and(|error| {
         error.is_foreign_key_violation()
@@ -125,8 +126,8 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
     {
         return SuiteStoreError::Timeout;
     }
-    if let Some(error) = outage {
-        return SuiteStoreError::Unavailable(baukit_jobs::database_error_without_values(error));
+    if outage.is_some() {
+        return SuiteStoreError::Unavailable(text);
     }
     if matches!(
         error.downcast_ref::<sqlx::Error>(),
@@ -140,15 +141,15 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
         error.downcast_ref::<baukit_jobs::StoreError>(),
         Some(baukit_jobs::StoreError::InvalidData(_))
     ) {
-        return invalid(e);
+        return invalid(text);
     }
     if let Some(baukit_jobs::StoreError::Database(
         sqlx::Error::Decode(_) | sqlx::Error::ColumnDecode { .. },
     )) = error.downcast_ref::<baukit_jobs::StoreError>()
     {
-        return invalid(e);
+        return invalid(text);
     }
-    SuiteStoreError::Storage(e.to_string())
+    SuiteStoreError::Storage(text)
 }
 /// Gives a product port or a wrapper of `SuiteApi` the classification of the suite store.
 impl From<sqlx::Error> for SuiteStoreError {

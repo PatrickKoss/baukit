@@ -699,6 +699,17 @@ def shared_postgres() -> SharedPostgres:
     return SharedPostgres(command, ROOT)
 
 
+def pull_test_images(package: str | None, deadline: float | None) -> None:
+    """Pull what the tests of the package start, all images without one.
+
+    After a failed pull the tests ask the registry themselves, so only they decide the run.
+    """
+    pull = ["scripts/pull-test-images.sh", *([package] if package else [])]
+    timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        run_process(["sh", *pull], cwd=ROOT, timeout=timeout)
+
+
 def policy_tools() -> dict[str, str]:
     """Install the deploy tools policy_check and keys_sops run (the copy has no .tools)."""
     install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops"]
@@ -798,6 +809,7 @@ def run_cargo_mutants(
             print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
             return None
         environment[URL_VARIABLE] = address
+        pull_test_images(run.package, deadline)
     if workspace == POLICY_WORKSPACE:
         environment.update(policy_tools())
     if run.package is None:

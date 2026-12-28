@@ -231,6 +231,16 @@ fn the_model_traces_step_costs_nothing_without_a_model_and_fails_on_an_unpaired_
             env!("CARGO_BIN_EXE_baukit")
         ),
     )?;
+    let golden = root.join("models/Unknown/traces");
+    std::fs::create_dir_all(&golden)?;
+    let golden_only = gate(&root, &STEP)?;
+    assert_eq!(golden_only.status.code(), Some(1), "{golden_only:?}");
+    assert!(
+        String::from_utf8(golden_only.stdout)?.contains("Unknown/traces: no UnknownTrace.tla"),
+        "the step skipped the golden traces"
+    );
+    std::fs::remove_dir_all(root.join("models/Unknown"))?;
+
     let model = root.join("models/Lease");
     std::fs::create_dir_all(&model)?;
     std::fs::write(

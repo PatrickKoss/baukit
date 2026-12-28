@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `webApp`, `mobileApp` and `extension` take `localized: true`, or an object with `allowedText`, `copyProps`, `ignoredComponents` and `allowedLocales`. It turns on `baukit/no-unlocalized-copy`, which reports text for users that is written in JSX or in a prop such as `aria-label`, and `baukit/no-implicit-locale-format`, which reports `toLocaleString()` without a locale and `Intl` formatters with a fixed `en-US` or `en-GB`. Both are off without the option.
+
 ### Fixed
 
 - `baukit/no-missing-device-crypto` accepts `v4`, `v7` and the other random functions of `uuid` when every call passes its own bytes, as in `v7({ random: getRandomBytes(16) })`. Such a call never needs the global `crypto`. The rule still reports a call without `random` or `rng`, options from a variable, a function that is passed on, and `import * as uuid`.

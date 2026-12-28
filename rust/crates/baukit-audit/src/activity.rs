@@ -17,7 +17,7 @@ pub use entry::{
     ActivityAction, ActivityActor, ActivityEntry, FeedOwner, NewActivity, RecordedActor,
 };
 pub use error::ActivityError;
-pub use filter::{ActivityFilter, MAX_ACTIVITY_ACTIONS, MAX_ACTIVITY_PERIOD};
+pub use filter::{ActivityFilter, MAX_ACTIVITY_ACTIONS, MAX_ACTIVITY_PERIOD, ViaFilter};
 #[cfg(feature = "test-support")]
 pub use memory::MemoryActivityLog;
 #[cfg(feature = "postgres")]

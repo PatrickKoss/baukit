@@ -8,6 +8,7 @@ All notable changes to `baukit-test` are documented here.
 
 - `check_access_table` and `assert_access_table` call every route of an `AccessTable` without the right it needs, and name each handler outside the `enforce_access` layer. When the client grant check answers instead, the message says so.
 - `InMemoryClientGrantStore` implements `ClientGrantStore`. It matches the PostgreSQL store on generated command streams.
+- `rejected_value_error` returns a database error whose message repeats a value of a row. `assert_failure_logged_once` checks that such a failure wrote one log line, with the SQLSTATE and without the value.
 
 ## [0.52.0] - 2026-12-25
 

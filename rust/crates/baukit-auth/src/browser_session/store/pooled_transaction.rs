@@ -1,5 +1,6 @@
 use std::{io, sync::Arc, time::Duration};
 
+use baukit_core::error_text::database_error_without_values;
 use sqlx::{Connection as _, Executor as _, PgConnection, Postgres, pool::PoolConnection};
 use tokio::{runtime::Handle, sync::OwnedSemaphorePermit, time::timeout};
 use tracing::{Instrument as _, Span};
@@ -151,7 +152,10 @@ async fn roll_back(mut connection: PoolConnection<Postgres>) {
     match timeout(ROLLBACK_LIMIT, connection.execute("ROLLBACK")).await {
         Ok(Ok(_)) => return,
         Ok(Err(error)) => {
-            tracing::debug!(%error, "closing a connection that could not roll back");
+            tracing::debug!(
+                error = database_error_without_values(&error),
+                "closing a connection that could not roll back"
+            );
         }
         Err(_) => tracing::warn!("closing a connection that did not answer the rollback"),
     }
