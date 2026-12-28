@@ -667,6 +667,9 @@ createApiRuntime({
 useSessionPersistence(lifecycle, { ...session, otherErasures });
 ```
 
+In a browser, also pass the erasures that another tab reports late:
+`browserSessionClient.onOtherProfileErased(otherErasures.report)`.
+
 A report made while no hook is mounted waits for the next one. A deletion that fails is in
 `failedErasures`, and the next transition tries again.
 

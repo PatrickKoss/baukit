@@ -267,7 +267,7 @@ workspace, in this order. An array of paths from the repository root, empty by d
 mutants_first = ["backend/crates/app-domain/src/pricing.rs"]
 ```
 
-`scripts/mutants.py` rejects a path that is no file under `backend/`.
+`baukit doctor` and `scripts/mutants.py` reject a path that is no file under `backend/`.
 
 ### `[quality.mutants_fixtures]`
 

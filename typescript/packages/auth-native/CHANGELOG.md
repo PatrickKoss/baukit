@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- `ServerProfileSession` keeps an open profile after a lasting error that is no refusal, such as a 404 or an answer that cannot be read, and reports the error with the `profileId`. Before, it closed the profile, and the app closed the local data of the person. A 401, a 403 and another subject still close it.
+
 ### Changed
 
 - `read` of `ServerProfileSession` gets the options for the request as its argument. Hand them to `fetch`. A function with another first parameter no longer compiles.

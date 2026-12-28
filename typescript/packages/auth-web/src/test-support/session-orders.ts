@@ -1,4 +1,5 @@
 import { ignoreFailure } from '@baukit/async';
+import { isRecord } from '@baukit/type-guards';
 import { vi } from 'vitest';
 
 import { BrowserSessionClient } from '../index.js';
@@ -56,10 +57,17 @@ export class SessionOrders {
   private isOffline = false;
   private expected: Expected = { status: 'signed-out' };
 
-  private constructor(private readonly now: number) {}
+  private constructor(
+    private readonly now: number,
+    private readonly oldTab: number | undefined,
+  ) {}
 
-  public static async signedIn(tabCount: number): Promise<SessionOrders> {
-    const orders = new SessionOrders(1_000_000);
+  /** `oldTab` is a tab whose messages have no number, like those of a version before the numbers. */
+  public static async signedIn(
+    tabCount: number,
+    options: { readonly oldTab?: number } = {},
+  ): Promise<SessionOrders> {
+    const orders = new SessionOrders(1_000_000, options.oldTab);
     for (let index = 0; index < tabCount; index += 1) orders.open(index);
     await orders.signIn(0, FIRST_ACCOUNT);
     await orders.settle();
@@ -217,10 +225,12 @@ export class SessionOrders {
   }
 
   private post(sender: number, message: unknown): void {
+    const sent = structuredClone(message);
+    if (sender === this.oldTab && isRecord(sent)) delete sent['generation'];
     this.tabs.forEach((tab, index) => {
       if (index === sender) return;
       const messages = tab.inbox.get(sender) ?? [];
-      messages.push(structuredClone(message));
+      messages.push(structuredClone(sent));
       tab.inbox.set(sender, messages);
     });
   }

@@ -467,6 +467,9 @@ pub struct QualityManifest {
     pub jobserver: bool,
     #[serde(default, skip_serializing_if = "is_default_tiers")]
     pub tiers: gate_settings::tiers::TierSettings,
+    /// Files under `backend/` whose mutants `scripts/mutants.py` tests before the rest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutants_first: Vec<String>,
     /// Steps that may check nothing, each with the reason.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub allow_empty: BTreeMap<String, String>,
@@ -514,6 +517,7 @@ impl Default for QualityManifest {
             step_costs: BTreeMap::new(),
             jobserver: false,
             tiers: gate_settings::tiers::TierSettings::default(),
+            mutants_first: Vec::new(),
             allow_empty: BTreeMap::new(),
         }
     }

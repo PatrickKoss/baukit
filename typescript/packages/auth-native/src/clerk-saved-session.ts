@@ -49,7 +49,10 @@ export class ClerkSavedSession {
     };
   }
 
-  /** Writes only when the account, its session or its organization changed, not for every new token. */
+  /**
+   * Writes only when the account, its session or its organization changed, not for every new token.
+   * A token without a readable `sub` is not saved, and nothing reports that.
+   */
   public save(token: string): void {
     const account = JSON.stringify(unverifiedSignInSessionFromJwt(token));
     const saved = withoutTokenCredential(token);
