@@ -449,6 +449,10 @@ arguments = sys.argv[1:]
 if arguments == ["mutants", "--version"]:
     print("cargo-mutants " + plan.get("cargo_mutants", "1"))
     sys.exit(0)
+if "--list" not in arguments:
+    tasks = "--jobserver-tasks"
+    given = arguments[arguments.index(tasks) + 1] if tasks in arguments else None
+    Path(os.environ["FAKE_CALLS"]).with_name("jobs").write_text(json.dumps(given))
 
 
 def mutant(entry):
@@ -1565,6 +1569,16 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
         self.assertIn("finished no crate", self.not_tested())
 
+    def test_a_build_that_ran_out_of_memory_leaves_the_next_try_the_rest_of_its_time(self) -> None:
+        self.plan(planned("a"))
+        self.environment["BAUKIT_GATE_LOST_SECONDS"] = str(BUDGET_SECONDS)
+        status, output = self.step()
+        self.assertEqual((status, self.calls()), (0, []), output)
+        self.assertIn(f"in {BUDGET_SECONDS} s", self.not_tested())
+        self.environment["BAUKIT_GATE_LOST_SECONDS"] = "1"
+        status, output = self.step()
+        self.assertEqual((status, self.mutated()), (0, ["a"]), output)
+
     def test_a_build_without_a_limit_ends_the_row_of_empty_runs(self) -> None:
         self.plan(planned("a"), first_build_cut_short=1)
         self.step()
@@ -1696,6 +1710,17 @@ class DiffStepTest(unittest.TestCase):
                 self.environment |= given
                 self.assertEqual(self.step("build")[0], 0)
                 self.assertEqual((self.base / "flags").read_text(), expected)
+
+    def test_the_builds_of_mutants_start_no_more_jobs_than_cargo_may(self) -> None:
+        self.plan(planned("a", changed=True))
+        limits = (({}, None), ({"CARGO_BUILD_JOBS": "3"}, "2"), ({"CARGO_BUILD_JOBS": "1"}, "0"))
+        for given, expected in limits:
+            with self.subTest(given=given):
+                self.environment.pop("CARGO_BUILD_JOBS", None)
+                self.environment |= given
+                status, output = self.step("--no-budget")
+                self.assertEqual(status, 0, output)
+                self.assertEqual(json.loads((self.base / "jobs").read_text()), expected)
 
     def test_a_run_without_a_wrapper_in_the_environment_takes_the_one_of_the_gate(self) -> None:
         self.plan(planned("a"))

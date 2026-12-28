@@ -44,6 +44,7 @@ class StepRecord:
     exit_code: int | None = None
     counts: StepCounts | None = None
     hosts: list[str] = field(default_factory=list)
+    rerun_jobs: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
