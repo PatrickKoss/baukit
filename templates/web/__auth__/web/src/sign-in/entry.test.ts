@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { BrowserSessionClient } from '@baukit/auth-web';
+import { BrowserSessionClient, type ErasedProfile } from '@baukit/auth-web';
 import { beforeEach, expect, it } from 'vitest';
 
+import { otherErasures } from '../erased-profiles';
 import { appearance, DEFAULT_APPEARANCE } from '../settings/appearance';
 import { createSignInPort } from './provider-client';
 
@@ -111,4 +112,30 @@ it('ends the session of the provider before it opens the registration form', asy
 
   await expect.poll(() => after.address().searchParams.get('prompt')).toBe('create');
   expect(after.address().searchParams.get('state')).toMatch(/^ap1\.d\./u);
+});
+
+it('reports a profile that another tab erased before this sign-in', async () => {
+  const erased = { profileId: 'profile-a' };
+  const tab: { tell?: (erased: ErasedProfile) => void } = {};
+  const port = createSignInPort('test provider', () => ({
+    hasSession: () => false,
+    login: () => Promise.resolve(),
+    handleCallback: () => Promise.resolve(false),
+    accessToken: () => Promise.resolve(undefined),
+    subscribeSessionExpired: () => () => undefined,
+    onOtherProfileErased: (listener) => {
+      tab.tell = listener;
+      return () => undefined;
+    },
+    logout: () => Promise.resolve(true),
+    clearSession: () => undefined,
+  }));
+  await port.handleCallback();
+  const reports: ErasedProfile[] = [];
+  const stop = otherErasures.subscribe((report) => reports.push(report));
+
+  tab.tell?.(erased);
+
+  expect(reports).toEqual([erased]);
+  stop();
 });

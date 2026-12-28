@@ -6,6 +6,7 @@ import {
   type FetchLikeRequest,
   type FetchListenerPorts,
 } from './fetch-handler.js';
+import { dispatch } from './test-support/fetch-event.js';
 
 const APP_ORIGIN = 'https://app.example.com';
 const PAGE: FetchLikeRequest = { url: `${APP_ORIGIN}/plans`, mode: 'navigate' };
@@ -24,17 +25,10 @@ function answerOf(body: string): Answer {
 
 type Listener = ReturnType<typeof createFetchListener<FetchLikeRequest, Answer>>;
 
-function answer(listener: Listener, request: FetchLikeRequest): Promise<string> {
-  return new Promise((resolve, reject) => {
-    listener({
-      request,
-      respondWith: (response) => {
-        response.then(({ body }) => {
-          resolve(body);
-        }, reject);
-      },
-    });
-  });
+async function answer(listener: Listener, request: FetchLikeRequest): Promise<string> {
+  const response = await dispatch(listener, request);
+  if (response === undefined) throw new Error('The listener left the request to the browser.');
+  return response.body;
 }
 
 /** A cache with one entry per URL, and a network that the test answers. */
