@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
+use baukit_core::{
+    clock::Timestamp, error_text::database_error_without_values,
+    savepoint::require_lent_transaction,
+};
 use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered, answered_on};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -356,7 +359,11 @@ impl KeyRingStep for PostgresKeyRingStep {
         Ok(answered(self.answer_limit, open)
             .await
             .inspect_err(|error| {
-                tracing::warn!(hook, %error, "a hook left a transaction that cannot commit");
+                tracing::warn!(
+                    hook,
+                    error = database_error_without_values(error),
+                    "a hook left a transaction that cannot commit"
+                );
             })?)
     }
 

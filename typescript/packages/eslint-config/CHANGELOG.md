@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `webApp`, `mobileApp` and `extension` take `localized: true`, or an object with `allowedText`, `copyProps`, `ignoredComponents` and `allowedLocales`. It turns on `baukit/no-unlocalized-copy`, which reports text for users that is written in JSX or in a prop such as `aria-label`, and `baukit/no-implicit-locale-format`, which reports `toLocaleString()` without a locale and `Intl` formatters with a fixed `en-US` or `en-GB`. Both are off without the option.
+
 ## 0.52.0
 
 ### Added

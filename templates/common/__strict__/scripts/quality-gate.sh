@@ -404,7 +404,8 @@ step_models() {
 }
 
 has_traced_model() {
-  [ -f models/verify.toml ] || [ -n "$(find models -mindepth 2 -maxdepth 2 -name '*Trace.tla' 2>/dev/null)" ]
+  [ -f models/verify.toml ] \
+    || [ -n "$(find models -mindepth 2 -maxdepth 2 \( -name '*Trace.tla' -o -type d -name traces \) 2>/dev/null)" ]
 }
 
 verify_models() {

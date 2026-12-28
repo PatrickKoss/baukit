@@ -19,7 +19,7 @@ use baukit_data_subject::consent::{
     record_global_privacy_control_with_clock,
 };
 use baukit_erasure::ErasureError;
-use baukit_test::SimClock;
+use baukit_test::{SimClock, TraceCapture, assert_failure_logged_once, rejected_value_error};
 use jiff::Timestamp;
 use memory::{MemoryConsentStore, TestResult, policy};
 use serde_json::{Value, json};
@@ -350,6 +350,18 @@ async fn middleware_fails_closed_when_the_store_fails() -> TestResult {
     assert_eq!(body["error"]["code"], "unavailable");
     let (status, _) = send(&app, "GET", "/ping", Some("alice"), None, None).await?;
     assert_eq!(status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_store_logs_its_cause_once_and_without_the_value() -> TestResult {
+    let store = MemoryConsentStore::default();
+    store.fail_with(|| Box::new(rejected_value_error("a private note")));
+    let app = app(&store)?;
+    let capture = TraceCapture::install();
+    let (status, _) = send(&app, "GET", "/ping", Some("alice"), Some("1"), None).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_failure_logged_once(&capture, "a private note");
     Ok(())
 }
 

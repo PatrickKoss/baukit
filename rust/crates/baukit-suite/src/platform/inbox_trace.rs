@@ -141,7 +141,10 @@ pub(crate) mod imp {
 pub(crate) mod imp {
     use std::sync::Arc;
 
-    use baukit_core::savepoint::{Savepoint, require_open_transaction};
+    use baukit_core::{
+        error_text::error_without_values,
+        savepoint::{Savepoint, require_open_transaction},
+    };
     use baukit_trace::{
         SelectedTraceSink, TraceError, TraceRecord, TraceRun, database::DatabaseTrace,
         report_lost_events,
@@ -213,7 +216,7 @@ pub(crate) mod imp {
             match sqlx::query(EXCLUSIVE_LOCK_SQL).execute(conn).await {
                 Ok(_) => true,
                 Err(error) => {
-                    tracing::warn!(%error, message = "suite inbox trace lock failed");
+                    tracing::warn!(error = %error_without_values(&error), message = "suite inbox trace lock failed");
                     false
                 }
             }
@@ -322,7 +325,7 @@ pub(crate) mod imp {
                 return;
             }
             if let Err(error) = sqlx::query(EXCLUSIVE_LOCK_SQL).execute(conn).await {
-                tracing::warn!(%error, worker = %self.worker, message = "suite inbox trace lock failed");
+                tracing::warn!(error = %error_without_values(&error), worker = %self.worker, message = "suite inbox trace lock failed");
                 self.stop();
             }
         }
@@ -363,7 +366,7 @@ pub(crate) mod imp {
                         Err(error) => Err(error.into()),
                     };
                     if let Err(error) = result {
-                        tracing::warn!(%error, message = "suite inbox cancel was not logged");
+                        tracing::warn!(error = %error_without_values(&error), message = "suite inbox cancel was not logged");
                     }
                 }
                 .in_current_span(),
@@ -374,9 +377,12 @@ pub(crate) mod imp {
     /// `event` has no line. It is lost when the transaction can still commit the step.
     async fn report_lost_step(conn: &mut PgConnection, event: &str, error: &TraceError) {
         match require_open_transaction(conn).await {
-            Ok(()) => report_lost_events(format_args!("SuiteInbox {event}: {error}")),
+            Ok(()) => report_lost_events(format_args!(
+                "SuiteInbox {event}: {}",
+                error_without_values(error)
+            )),
             Err(_) => {
-                tracing::warn!(%error, event, message = "suite inbox step failed with its line");
+                tracing::warn!(error = %error_without_values(error), event, message = "suite inbox step failed with its line");
             }
         }
     }

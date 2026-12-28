@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityEntry, ActivityError,
-    ActivityFilter, ActivityLog, FeedOwner, NewActivity, RecordedActor,
+    ActivityFilter, ActivityLog, FeedOwner, NewActivity, RecordedActor, ViaFilter,
     entry::{Draft, Subject},
     filter::PageQuery,
 };
@@ -139,14 +139,21 @@ impl Stored {
         })
     }
 
+    fn made(&self, via: ViaFilter) -> bool {
+        match via {
+            ViaFilter::OwnSession => {
+                self.subject.actor == ActivityActor::Owner && self.subject.via == Via::Session
+            }
+            ViaFilter::Credential(id) => {
+                matches!(self.subject.via, Via::ApiToken(own) | Via::OauthClient(own) if own == id)
+            }
+        }
+    }
+
     fn matches(&self, owner: FeedOwner, filter: &ActivityFilter) -> bool {
-        let via_id = match self.subject.via {
-            Via::ApiToken(id) | Via::OauthClient(id) => Some(id),
-            Via::Session | Via::System => None,
-        };
         self.owner == owner
             && (filter.actions.is_empty() || filter.actions.contains(&self.subject.action))
-            && (filter.via_id.is_none() || filter.via_id == via_id)
+            && filter.via.is_none_or(|via| self.made(via))
             && (filter.target_id.is_none() || filter.target_id == self.subject.target_id)
     }
 }

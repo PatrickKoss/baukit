@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use baukit_core::error_text::database_error_without_values;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -112,7 +113,7 @@ pub async fn erase_owner_renewals(
 }
 
 fn store_error(error: &sqlx::Error) -> RenewalStoreError {
-    RenewalStoreError(error.to_string())
+    RenewalStoreError(database_error_without_values(error))
 }
 
 fn earlier(
@@ -191,5 +192,16 @@ impl RenewalStore for PostgresRenewalStore {
             .await
             .map(drop)
             .map_err(|error| store_error(&error))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::store_error;
+
+    #[test]
+    fn a_store_error_has_the_sqlstate_and_no_value_of_a_row() {
+        let error = store_error(&baukit_test::rejected_value_error("a private note"));
+        assert_eq!(error.to_string(), "renewal store failed: SQLSTATE 22P02");
     }
 }

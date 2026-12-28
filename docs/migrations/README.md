@@ -305,6 +305,7 @@ crates and packages your product uses.
       document. The route has no limiter of its own.
     - Add `(Method::GET, "/me/activity", Access::SessionOnly)` to the access table. Do not offer the route as an MCP
       tool.
+    - The query parameter `via=session` shows only what the user did in the own session, without a token or an agent.
     - Call `forget_in` for the account in your `ProductErasure`.
     - A crate that sets `default-features = false` for `baukit-data-subject` adds `activity` to its features.
 35. Backend products: a 503 now writes one log line with its cause. Change log searches, alerts and tests that look for
@@ -380,6 +381,28 @@ crates and packages your product uses.
     - The page adds no native module. An app that has the permissions page can get it over the air.
 44. If you use the strict quality profile, copy `scripts/gate_results.py`. `BAUKIT_CLI_TARGET_DIR` for the whole
     gate no longer keeps every remote step on this machine.
+45. Optional, for apps in more than one language: let the gate find texts that nobody translated.
+    - Add `[localization]` with `locales` and `catalogs` to `baukit-check.toml`. The
+      [check settings](../guide/check-settings.md#localization) have an example. Run `baukit check localization`.
+    - Pass `localized: true` to `webApp`, `mobileApp` or `extension` in `eslint.config.js`, then run the lint. Put brand
+      names into `allowedText`.
+46. Backend products: database errors no longer show values of a row in the log lines of `baukit-auth`,
+    `baukit-data-subject`, `baukit-mcp`, `baukit-ops`, `baukit-suite` and the PostgreSQL stores beside them. The lines
+    name the SQLSTATE, the table and the constraint.
+    - Change log searches and alerts for `activity feed unavailable`, `consent store unavailable`,
+      `the grant of an OAuth client could not be read` and `a credential could not be read again`. They need the text
+      `request answered as unavailable`, for MCP `MCP answered as unavailable`.
+    - `ClientGrantStoreError::new` and `GrantOwnerError::new` take an error, a `String` or a `&str`. Pass the error of
+      your store itself, so that the log line has its cause. Both types lost `PartialEq` and `Eq`.
+    - `GrantDenial::Unavailable` holds the cause. Its response writes the log line. Code that matches on it and answers
+      in another way has to log the cause.
+    - In your own log lines use `baukit_core::error_text::error_without_values` instead of `%error` for an error that
+      can come from the database. `baukit_test::rejected_value_error` and `assert_failure_logged_once` test it.
+47. Products that sync: the conformance suite of `@baukit/sync-client` has the case "an edit and a pulled row with the
+    same time end as one row on both devices". It fails when a pulled row with the time of a waiting edit replaces that
+    edit. Keep the edit until the server has answered its push, or move it to a later time.
+48. Products with golden traces only: the gate step `model-traces` checks `models/<Name>/traces` now also when the
+    product has no trace spec of its own. Copy `scripts/quality-gate.sh`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
