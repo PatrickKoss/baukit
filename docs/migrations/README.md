@@ -513,6 +513,25 @@ crates and packages your product uses.
       `error`. Close the local data only when `profileId` is missing.
     - Apps with a service worker: build it again with `pnpm build:sw`. Code that calls the fetch listener with an object
       of its own must pass `waitUntil`.
+62. Strict products with a backend: a mutation run drops the databases of stopped tests, and it tests mutants that leave
+    a variable or an import unused.
+    - Copy `backend/.cargo/mutants.toml` and keep your own excludes. Copy `scripts/shared_postgres.py`,
+      `scripts/mutants_cargo.py`, `scripts/mutants_build.py`, `scripts/mutants.py`, `scripts/mutants.test.py` and
+      `docs/quality-gate.md`. Run `baukit check agent-docs --fix`.
+    - `cap_lints = true` turns denied warnings into plain ones, only in the builds of mutants. With `warnings = "deny"`
+      in the workspace such a mutant did not build before and got no test. The lint steps still fail on every warning.
+      The next runs can report survivors that no run named before. Write a test for each.
+    - The first run builds the dependencies once more. Run `python3 scripts/mutants.py build` once on each host that
+      runs the gate.
+    - Run `baukit doctor`. It fails when `mutants_first` under `[quality]` names a path that is no file under
+      `backend/`.
+63. Products with a `mutant` in `models/verify.toml`: `baukit models verify --mutants` first runs each paired test
+    without a mutant, and only a rejected trace counts as a catch.
+    - Run `sh scripts/quality-gate.sh --step model-mutants` once. It must end with `(rejected)` for every mutant.
+    - "without a mutant" in an error: repair the paired test or its recorder. It may have left out a state key all along
+      while every mutant looked caught.
+    - "the mutant damaged the recording": plant a bug that changes what the code does and leaves each logged line
+      complete.
 
 ## Upgrading 0.51.4 to 0.52.0
 
