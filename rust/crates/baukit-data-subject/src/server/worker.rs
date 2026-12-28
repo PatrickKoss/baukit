@@ -1,6 +1,7 @@
 use crate::lent::warn_of;
 use baukit_core::{
     clock::{Clock, SystemClock},
+    error_text::error_without_values,
     savepoint::{BEGIN_LENT, Savepoint, lend_transaction, require_lent_transaction},
 };
 use std::{
@@ -217,7 +218,7 @@ where
             .store()
             .lock_subjects(transaction, &authentication_subjects)
             .await
-            .map_err(|_| DataSubjectError::Database)?;
+            .map_err(|error| storage_failed(&error))?;
         let mut fenced = HashSet::new();
         let mut identity_operations = Vec::new();
         for subject in subjects {
@@ -262,7 +263,7 @@ where
             .erasure
             .fence_as_operator_in_transaction(transaction, authentication_subject)
             .await
-            .map_err(|_| DataSubjectError::Database)?;
+            .map_err(|error| storage_failed(&error))?;
         Ok((identity.status == ErasureState::Pending).then_some(identity.operation_id))
     }
 
@@ -416,7 +417,7 @@ where
             audit
                 .record_in(connection, action, at)
                 .await
-                .map_err(|_| DataSubjectError::Database)?;
+                .map_err(|error| storage_failed(&error))?;
             require_lent_transaction(connection)
                 .await
                 .inspect_err(warn_of("TransactionalAuditEvents::record_in"))?;
@@ -496,6 +497,25 @@ fn now_in_micros(now: Timestamp) -> Result<Timestamp, DataSubjectError> {
     .map_err(|_| DataSubjectError::Result)
 }
 
+fn storage_failed(cause: &(impl std::error::Error + 'static)) -> DataSubjectError {
+    tracing::warn!(
+        error = error_without_values(cause),
+        "data subject storage failed"
+    );
+    DataSubjectError::Database
+}
+
+/// Logs the errors that were not logged where they became a [`DataSubjectError`].
+fn execution_unavailable(error: DataSubjectError) -> JobError {
+    let failed = JobError::retryable("execution_unavailable");
+    match error {
+        DataSubjectError::Database | DataSubjectError::Unavailable | DataSubjectError::Jobs => {
+            failed
+        }
+        error => failed.log_cause(&error),
+    }
+}
+
 fn result_status(not_found: bool, operation: &OperationResource) -> OperationStatus {
     if not_found {
         OperationStatus::NotFound
@@ -526,12 +546,16 @@ where
         let (id, subjects, check_count) = match job.job_type.as_str() {
             ERASURE_JOB_TYPE | EXPORT_JOB_TYPE => {
                 let payload: ExecutionPayload = serde_json::from_value(job.payload.clone())
-                    .map_err(|_| JobError::permanent("invalid_execution_payload"))?;
+                    .map_err(|error| {
+                        JobError::permanent("invalid_execution_payload").log_cause(&error)
+                    })?;
                 (payload.operation_id, Some(payload.subjects), 0)
             }
             FINALIZATION_JOB_TYPE => {
                 let payload: FinalizationPayload = serde_json::from_value(job.payload.clone())
-                    .map_err(|_| JobError::permanent("invalid_finalization_payload"))?;
+                    .map_err(|error| {
+                        JobError::permanent("invalid_finalization_payload").log_cause(&error)
+                    })?;
                 (
                     payload.operation_id,
                     None,
@@ -542,6 +566,6 @@ where
         };
         self.execute(job, &cancellation, id, subjects, check_count)
             .await
-            .map_err(|_| JobError::retryable("execution_unavailable"))
+            .map_err(execution_unavailable)
     }
 }

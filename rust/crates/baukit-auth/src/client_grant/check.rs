@@ -264,7 +264,8 @@ impl<S: ClientGrantStore, O: GrantOwner, C: Clock> GrantCheck<S, O, C> {
     /// # Errors
     ///
     /// Returns [`GrantDenial::GrantRequired`] for a client without an active grant,
-    /// [`GrantDenial::UnknownAccount`] when the product does not know the account, and
+    /// [`GrantDenial::UnknownAccount`] when the product does not know the account, also when the
+    /// account went away while the store read or created the grant, and
     /// [`GrantDenial::Unavailable`] when a store fails.
     pub async fn caller(&self, principal: &Principal) -> Result<Caller, GrantDenial> {
         if principal.is_session() || principal.api_token().is_some() {
@@ -277,11 +278,17 @@ impl<S: ClientGrantStore, O: GrantOwner, C: Clock> GrantCheck<S, O, C> {
             .await
             .map_err(|error| GrantDenial::Unavailable(error.into()))?
             .ok_or(GrantDenial::UnknownAccount)?;
-        self.grants
-            .caller(owner_id, principal)
-            .await
-            .map(|caller| caller.with_manage_url(self.manage_url.clone()))
-            .map_err(|error| self.denial(error))
+        match self.grants.caller(owner_id, principal).await {
+            Ok(caller) => Ok(caller.with_manage_url(self.manage_url.clone())),
+            Err(ClientGrantError::Storage(_)) if self.account_is_gone(principal).await => {
+                Err(GrantDenial::UnknownAccount)
+            }
+            Err(error) => Err(self.denial(error)),
+        }
+    }
+
+    async fn account_is_gone(&self, principal: &Principal) -> bool {
+        matches!(self.owners.owner_of(principal).await, Ok(None))
     }
 
     fn denial(&self, error: ClientGrantError) -> GrantDenial {

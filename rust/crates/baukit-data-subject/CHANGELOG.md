@@ -15,6 +15,7 @@
 ### Fixed
 
 - The log lines of a failed store show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+- The worker logs why the erasure store or the audit log failed, and the kind of error of a payload that does not parse. Before, only `execution_unavailable` or the code of the payload was left.
 
 ## [0.52.0] - 2026-12-25
 

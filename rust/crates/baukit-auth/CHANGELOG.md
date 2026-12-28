@@ -46,6 +46,8 @@ All notable changes to `baukit-auth` are documented here.
 
 - A sign-in whose audit event cannot be written answers `503 audit_unavailable` with `Retry-After: 5`. The header was missing.
 - The log lines of client grants, credential rechecks and browser sessions show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+- A login trace that fails outside the database keeps its cause.
+- `GrantCheck` answers as for an unknown account when an erasure removes the account while the grant is read or created: 403 `permission_denied` on REST, 401 on MCP. Before, both answered 503. It asks `GrantOwner::owner_of` a second time when the grant store fails.
 
 ## [0.52.0] - 2026-12-25
 

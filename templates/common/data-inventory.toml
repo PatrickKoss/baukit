@@ -22,6 +22,10 @@ store = "account-management"
 description = "Record each grant and withdrawal of consent, and Global Privacy Control opt-outs, to prove them under GDPR Art. 7(1)."
 store = "account-management"
 
+[purposes.activity]
+description = "Show users what happened in their account: sign-ins, changes to API tokens and connected OAuth clients, data exports and changes to their items."
+store = "app-functionality"
+
 [purposes.audit]
 description = "Keep a tamper-evident record of sign-ins, changes to API tokens and connected OAuth clients, data exports, erasures and configuration changes."
 store = "app-functionality"
@@ -248,6 +252,40 @@ payload = { category = "pseudonymous", personal = true }
 payload_digest = { category = "operational", personal = false }
 prev_hash = { category = "operational", personal = false }
 hash = { category = "operational", personal = false }
+
+[tables.baukit_activity_feeds]
+purpose = "activity"
+retention = "until the account is erased"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "forget_in" }
+export = { exempt = "maps the account to the random id of its feed; GET /me/export returns the entries of the feed" }
+
+[tables.baukit_activity_feeds.columns]
+feed = { category = "identifier", personal = false }
+owner_kind = { category = "operational", personal = false }
+owner_id = { category = "user-id", personal = true }
+created_at = { category = "operational", personal = false }
+
+[tables.baukit_activity_entries]
+purpose = "activity"
+retention = "400 days, then purged by the daily maintenance run"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "forget_in" }
+export = { route = "GET /me/export" }
+
+[tables.baukit_activity_entries.columns]
+feed = { category = "pseudonymous", personal = true }
+id = { category = "identifier", personal = false }
+occurred_at = { category = "operational", personal = true }
+action = { category = "operational", personal = true }
+outcome = { category = "operational", personal = true }
+actor_kind = { category = "operational", personal = false }
+actor_feed = { category = "pseudonymous", personal = true }
+via = { category = "operational", personal = false }
+via_id = { category = "identifier", personal = false }
+target_kind = { category = "operational", personal = false }
+target_id = { category = "identifier", personal = false }
+item_count = { category = "operational", personal = false }
 
 [tables.consent_records]
 purpose = "consent"

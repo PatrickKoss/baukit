@@ -39,6 +39,7 @@ mod imp {
 mod imp {
     use std::sync::Arc;
 
+    use baukit_core::error_text::into_sqlx_error;
     use baukit_trace::{
         SelectedTraceSink, TraceError, TraceRecord, TraceRun, database::DatabaseTrace,
     };
@@ -49,10 +50,10 @@ mod imp {
     #[derive(Clone, Debug, Default)]
     pub(crate) struct Logins(Option<Arc<(DatabaseTrace, PgPool)>>);
 
-    fn store_error(error: TraceError) -> sqlx::Error {
+    pub(super) fn store_error(error: TraceError) -> sqlx::Error {
         match error {
             TraceError::Database(error) => error,
-            other => sqlx::Error::Protocol(other.to_string()),
+            other => into_sqlx_error(other),
         }
     }
 
@@ -93,5 +94,18 @@ mod tests {
     fn without_the_feature_the_login_trace_holds_nothing() {
         assert_eq!(size_of::<super::Logins>(), 0);
         assert_eq!(size_of::<crate::browser_session::SessionTrace>(), 0);
+    }
+}
+
+#[cfg(all(test, feature = "trace-validation"))]
+mod store_error_tests {
+    use baukit_core::error_text::database_error_without_values;
+    use baukit_trace::TraceError;
+
+    #[test]
+    fn a_trace_that_fails_outside_the_database_keeps_its_cause() {
+        let cause = TraceError::Poisoned.to_string();
+        let error = super::imp::store_error(TraceError::Poisoned);
+        assert_eq!(database_error_without_values(&error), cause);
     }
 }

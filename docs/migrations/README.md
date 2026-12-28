@@ -348,7 +348,9 @@ crates and packages your product uses.
       `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
 40. Web apps with a backend and sign-in: add the page for connected assistants and API tokens at
     `/settings/permissions`.
-    - Copy `web/src/permissions/`, `web/e2e/qa-permissions.ts` and `web/e2e/tests/permissions.spec.ts`.
+    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts` and
+      `web/e2e/tests/permissions.spec.ts`. If you still have the dialog example, its `ValidatedField` in
+      `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
     - Merge the changes in `web/src/App.tsx`, `web/src/app-hooks.ts` (`useLocationSearch` also returns the path),
       `web/src/routes.ts` and its test, `web/src/settings/settings-page.tsx` and its test, `web/e2e/qa.config.ts`,
       `web/e2e/navigation-back.json`, and the specs `qa-api-failure`, `qa-keyboard` and `qa-back`.
@@ -501,6 +503,13 @@ crates and packages your product uses.
       `crates/<app>-postgres/Cargo.toml`, and copy `storage` from `src/platform.rs` of that crate. Copy
       `REJECT_REPORTS` and the test `a_failed_erasure_write_logs_its_cause_once_and_no_value_of_the_row` from
       `platform_integration.rs`.
+    - A job handler that turns an error into a code loses the cause. Replace
+      `.map_err(|_| JobError::retryable("code"))` with
+      `.map_err(|error| JobError::retryable("code").log_cause(&error))`, unless the code below already logs the error.
+    - Products with a worker: take over the changes in `crates/<app>-worker/src/lib.rs`. The new tests in
+      `backend/tests/worker_integration.rs` also need
+      `baukit-jobs = { workspace = true, features = ["test-support"] }` under `[dev-dependencies]` of
+      `crates/<app>-bin/Cargo.toml`.
 61. Web and mobile web apps with sign-in: a tab deletes the data of an account that another tab erased, also when the
     news arrives after the next sign-in. A late sign-out from a tab with an older version no longer ends the new session.
     - Copy `web/src/sign-in/provider-client.ts`, or `mobile/src/sign-in/browser-client.ts` in a mobile web app.
@@ -568,6 +577,99 @@ crates and packages your product uses.
     cache.
     - Copy `mobile/metro.config.js` and `mobile/scripts/variant-environment.test.mjs`.
     - You need not empty the cache. The first build afterwards takes longer, because it starts a new one.
+68. Strict products: the gate step `test-inventory` finds Rust test files that a `mod` line inside an inline module
+    such as `mod tests { }` loads, also with `#[path]`. Before, it called some of them orphans.
+    - Copy `scripts/test-inventory.py` and `scripts/test-inventory.test.py`, then run
+      `sh scripts/quality-gate.sh --step test-inventory`.
+    - The step looks for a module only in the folder where Rust looks. It now reports a test file with the right name
+      in the wrong folder, which nothing compiles. Move it to the right folder, or delete it.
+    - If you listed a file as `[[not_run]]` in `scripts/test-inventory.local.toml` because of the old fault, remove the
+      entry. The step fails on an entry whose files all run.
+    - The step stops with an error on an inline module whose folder comes from `#[cfg_attr(..., path = "...")]`. Write a
+      plain `#[path]` there.
+69. Mobile products: a QA run that is stopped right after Maestro started lets Maestro finish. Before, the stop could
+    end the process that writes Maestro's log, and Maestro then died at its next line of output, before it had closed
+    its session. Copy `mobile/scripts/qa/run-maestro.sh`. If you changed the script, take over `start_maestro`, the line
+    in `log_output` that writes `$maestro_log.ready`, and the call of `start_maestro` in `run_maestro_once`.
+70. Backends with sign-in: the template has the activity feed of steps 14, 31 and 34, so users see what happened in
+    their account at `GET /me/activity`. MCP tool calls now run behind the erasure fence. Follow this step instead of the
+    three if you have no feed yet.
+    - Copy the migration `0035_baukit_activity.sql` under your next free number. The platform migration of a new product
+      is `0036_platform.sql` now. Keep your own file and its path in `baukit.toml`.
+    - Copy `account_scope.rs` and `activity.rs` in the `-api` crate, `activity.rs` in `-bin` and `-ports`, and
+      `activity.rs` and `feed_scopes.rs` in `-postgres`. Merge `lib.rs` and `Cargo.toml` of these crates, `access.rs`,
+      `export.rs`, `browser_session.rs`, `credentials.rs`, `erasure.rs`, `compose.rs`, `maintenance.rs`, `bin/api.rs` and
+      `bin/openapi.rs`.
+    - `ApiPorts` has the new types `Activity` and `ActivityLabels`, `Users` must implement `GrantOwner`, and `ApiState`
+      has the field `activity`. `account_layers` stays, the function `erasure_fence` is gone.
+    - `PostgresProfileErasure::new` takes the plain audit log and the feed. Give it no `FeedAuditEvents`, or a withdrawn
+      consent creates the feed again. Delete the feed after the credentials and before the account row.
+    - Add `activity_purges` to the maintenance run. `baukit check maintenance` fails without it.
+    - Begin every write with `baukit_erasure::begin_fenced_write`, also one that calls `recheck`. A write that starts with
+      `pool.begin()` can deadlock with an erasure.
+    - Give each write of your own a value in an enum like `ItemActivity`, and record it in the transaction of the write.
+      Add the labels of a new kind of target to `ProductActivityLabels`, and read them with the owner in the WHERE clause.
+    - MCP: copy `account_tools.rs` and merge `lib.rs` of the `-mcp` crate. `services(..)` takes `account_scopes()` of the
+      API state as second argument. `exported_services()` describes the same tools without an account, and
+      `tool_drift.rs` compares with it. Resources and prompts that read data of an account need `AccountScopes::run`
+      around them. Work that a tool starts on another task has no fence.
+    - Merge the activity entries of `data-inventory.toml` and the rows A-21 to A-23 and C-04 of `docs/threat-model.md`.
+      Copy `tests/activity.rs`, `tests/mcp_account_scope.rs` and `tests/support/world.rs`.
+    - Run `make openapi`, which also writes `backend/activity-actions.json`. Generate `openapi.d.ts` again and run
+      `baukit compliance render`.
+71. Web apps: the axe scan measures the contrast of text inside an `<svg>`, such as the labels of a chart. Before, it
+    failed on every such text.
+    - Copy `web/e2e/tests/qa.ts`, `svg-text-contrast.ts` and `qa-svg-contrast.spec.ts`, and remove your own exceptions
+      for charts. `baukit doctor` requires `web/e2e/tests/svg-text-contrast.ts` in every web app.
+    - A label needs 4.5:1, or 3:1 from 24 px, or from 18.66 px in bold, at its size on the screen. Over several plain
+      colors the lowest contrast counts.
+    - A label on a gradient, a pattern or an image, or with opacity, a filter, a blend mode or an outline of another
+      color, fails with the reason. Give it a plain opaque shape behind it.
+    - If the text of a chart sticks out of its SVG, give the container padding. Otherwise WebKit reports the text as out
+      of reach.
+    - The scan doesn't wait for a chart. A page with charts pins the clock and waits for its charts itself.
+72. Web apps: the browser draws selects, checkboxes and the clear button of a search field dark in the dark look.
+    Before, WebKit showed the text of a select in white on light gray. Copy the two `color-scheme` lines and the rule
+    `.text-link + .muted` from `web/src/styles.css`, and `showLook` from `web/e2e/tests/qa.ts`. Then run
+    `pnpm test:screenshots:update` and look at each changed picture. The labels of the bottom bar are 1 px lower, and
+    some texts moved by less than a pixel.
+73. Web apps with a backend and sign-in, optional: the page `/settings/activity` shows what happened in the account, by
+    whom, and with which assistant or API token. It needs `GET /me/activity` of step 70.
+    - Copy `web/src/activity/`, `account-page.tsx`, `account-pages.tsx` and `permissions-page.tsx` in
+      `web/src/permissions/`, and the tests and `test-api.ts` in that folder.
+    - Merge `web/src/App.tsx`, `web/src/routes.ts`, `web/src/routes.test.ts` and
+      `web/src/permissions/connections-settings.tsx`.
+    - Copy `web/e2e/qa-account-pages.ts`, `qa-activity.ts`, `tests/activity.spec.ts`, `tests/stored.ts`,
+      `tests/permissions.spec.ts` and `tests/qa-auth-isolation.spec.ts`. Merge `qa.config.ts` and `navigation-back.json`.
+    - Give each code of `backend/activity-actions.json` a kind and a text in each language in
+      `web/src/activity/action-labels.ts`. `action-labels.test.ts` fails when one is missing.
+    - Record the screenshots of the settings page again.
+    - Do not store the entries, put the filters into the address, or send either to analytics.
+74. Backends with sign-in: a change of an API token or a client grant that waited behind `DELETE /me` answered 503, so
+    the client tried again. It has to answer 401 `profile_erased`.
+    - In `credentials.rs` of the `-api` crate, `token_error` and `grant_error` start with
+      `if is_profile_erased(&error) { return ErasureError::ProfileErased.into(); }`. A route of your own that calls
+      these stores asks `baukit_erasure::is_profile_erased` too.
+    - In `credentials.rs` of the `-postgres` crate, `subject_of` uses `fetch_optional` and returns
+      `ApiTokenStoreError::internal(ErasureError::ProfileErased)` when the account row is missing.
+    - In `erasure.rs` of the `-postgres` crate, replace `.map_err(|error| sqlx::Error::Protocol(error.to_string()))` with
+      `.map_err(into_sqlx_error)` from `baukit_core::error_text`, so that the log names why an erasure failed. Search
+      your own code for `Protocol(error.to_string())` and replace it the same way.
+    - In `lib.rs` of the `-api` crate, map `RepositoryError::ProfileErased` to `ErasureError::ProfileErased.into()`, so
+      that the answer has the header `WWW-Authenticate`. Do the same where your own code builds this 401 by hand.
+    - `GrantCheck` calls your `GrantOwner::owner_of` a second time when the grant store fails. Return `Ok(None)` for an
+      erased account, as the template does. A test fake that allows only one lookup needs a change.
+75. Web apps that call `startScrollHistory()`: Back, Forward and reload also return to the old position when the app shows
+    a short screen between two tall ones, or takes longer than 5 seconds to load. Nothing to copy.
+    - Remove your own workaround for this, if you have one.
+    - The app root has to grow with its content. With a fixed `height: 100%` on `html`, `body` and the app root, a short
+      screen of a single frame can still lose the position. Use `min-height` there.
+76. Backends: `ApiError::unauthenticated()` and `ApiError::unauthorized()` send `WWW-Authenticate: Bearer`.
+    - Remove code that adds this header to them with `append`, because the answer would have two values. `insert` and
+      `with_header` replace the value and can stay.
+    - Where a route takes other credentials than a Bearer token, set its own challenge with
+      `.with_header(WWW_AUTHENTICATE, ...)`.
+    - Update tests that expect a 401 of these constructors without the header.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -1353,8 +1455,8 @@ After the bump, run the steps that release branches often miss before you start 
     - An app with labels must change `backend/tests/tool_drift.rs` to `service_schema`. `tool_schema` and
       `capability_schema` cannot see labels, so with them the test stays green when a label changes. Copy the test and
       `NoItems` from the fresh copy, and let `tools_schema` in the MCP crate return
-      `service_schema(&services(Arc::new(NoItems)))`. Give the test the same function that the router gets its services
-      from.
+      `service_schema(&exported_services())`. That function and `services`, which the router uses, must describe the same
+      tools.
     - Export `backend/mcp-tools.json` again with the `mcp-tools` program and review it. It now also has resources,
       prompts and suite tools that this function adds.
     - A `match` on `McpConfigError` without a wildcard arm needs an arm for `ToolLabel`.
@@ -2106,7 +2208,7 @@ Work through the parts in order. The numbers run through all of them.
 18. Backends with sign-in: copy `backend/migrations/0027_identity_erasure_cancelled_job.sql` under your next free
     number. sqlx refuses two migrations with one version, and a platform product can already have a
     `0027_platform.sql`. The fresh render of 0.51.4 calls that one `0028_platform.sql`, the one of 0.52.0
-    calls it `0032_platform.sql`, and the one of 0.53.0 calls it `0035_platform.sql`. Keep your file and its path in
+    calls it `0032_platform.sql`, and the one of 0.53.0 calls it `0036_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
     are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for

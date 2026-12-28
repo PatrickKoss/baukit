@@ -1,7 +1,8 @@
 {% if context.platform %}mod platform;
 pub use platform::*;
 
-{% endif %}{% if context.auth_enabled %}pub mod permissions;
+{% endif %}{% if context.auth_enabled %}pub mod activity;
+pub mod permissions;
 
 {% endif %}use std::future::Future;
 

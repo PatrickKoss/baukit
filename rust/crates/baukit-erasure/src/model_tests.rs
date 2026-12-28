@@ -113,6 +113,17 @@ fn a_failure_that_waiting_does_not_repair_is_internal() {
 }
 
 #[test]
+fn an_erased_profile_is_found_behind_the_errors_of_a_store() {
+    let refused = |error| AuditError::Store(Box::new(error));
+    assert!(is_profile_erased(&ErasureError::ProfileErased));
+    assert!(is_profile_erased(&refused(ErasureError::ProfileErased)));
+    assert!(!is_profile_erased(&refused(ErasureError::Configuration)));
+    assert!(!is_profile_erased(&AuditError::from(
+        sqlx::Error::RowNotFound
+    )));
+}
+
+#[test]
 fn an_erased_profile_gets_a_bearer_challenge() {
     let response = ErasureError::ProfileErased.into_response();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);

@@ -7,6 +7,8 @@
 //! They recognize an error of sqlx only with the feature `sqlx-postgres`. Without it
 //! [`error_without_values`] prints each text as it is.
 
+#[cfg(feature = "sqlx-postgres")]
+use std::fmt;
 use std::{error::Error, iter::successors};
 
 #[cfg(feature = "sqlx-postgres")]
@@ -127,7 +129,56 @@ pub fn database_error_without_values(error: &sqlx::Error) -> String {
         sqlx::Error::Protocol(text) if text == TRANSACTION_ENDED => {
             format!("code that was lent a transaction ended it: {TRANSACTION_ENDED}")
         }
+        sqlx::Error::AnyDriverError(source) if source.is::<Carried>() => source.to_string(),
         _ => "the database client rejected a query or a row".to_owned(),
+    }
+}
+
+/// Puts an error into a `sqlx::Error`, for a port whose signature allows no other error.
+///
+/// A `sqlx::Error` comes back unchanged. Any other error becomes the source, so
+/// [`error_without_values`] and [`database_error_without_values`] still name the cause.
+/// `sqlx::Error::Protocol(error.to_string())` would keep only the outer message, and a log then says
+/// just that the client rejected a query or a row.
+///
+/// ```
+/// use baukit_core::error_text::{database_error_without_values, into_sqlx_error};
+///
+/// let error = into_sqlx_error(std::io::Error::other("the feed is closed"));
+/// assert_eq!(database_error_without_values(&error), "the feed is closed");
+/// ```
+#[cfg(feature = "sqlx-postgres")]
+#[must_use]
+pub fn into_sqlx_error(error: impl Into<Box<dyn Error + Send + Sync>>) -> sqlx::Error {
+    match error.into().downcast::<sqlx::Error>() {
+        Ok(error) => *error,
+        Err(error) => sqlx::Error::AnyDriverError(Box::new(Carried(error))),
+    }
+}
+
+/// Marks an error that [`into_sqlx_error`] wrapped. An error that sqlx wraps itself can repeat a
+/// value of a row.
+#[cfg(feature = "sqlx-postgres")]
+struct Carried(Box<dyn Error + Send + Sync>);
+
+#[cfg(feature = "sqlx-postgres")]
+impl Error for Carried {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+#[cfg(feature = "sqlx-postgres")]
+impl fmt::Display for Carried {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&error_without_values(self.0.as_ref()))
+    }
+}
+
+#[cfg(feature = "sqlx-postgres")]
+impl fmt::Debug for Carried {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&error_without_values(self.0.as_ref()), formatter)
     }
 }
 

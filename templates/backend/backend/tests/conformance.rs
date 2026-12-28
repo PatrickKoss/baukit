@@ -3,7 +3,7 @@ use std::{error::Error, sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
-    http::{Method, Request, StatusCode, header},
+    http::{Method, Request, StatusCode, header, request::Builder},
     response::IntoResponse as _,
 };
 {% if context.auth_enabled %}use baukit_auth::AuthState;
@@ -71,6 +71,7 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -128,6 +129,7 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &config,
@@ -174,17 +176,13 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
             "validation_failed",
         ),
     ] {
-        let request = Request::builder().method(Method::POST).uri("/items");
+        let request = Request::post("/items");
 {% if context.auth_enabled %}        let request = request.header(
             header::AUTHORIZATION,
             baukit_test::authorization_header(&token)?,
         );
-{% endif %}        let request = if let Some(content_type) = content_type {
-            request.header(header::CONTENT_TYPE, content_type)
-        } else {
-            request
-        };
-        let response = app.clone().oneshot(request.body(Body::from(body))?).await?;
+{% endif %}        let request = with_content_type(request, content_type).body(Body::from(body))?;
+        let response = app.clone().oneshot(request).await?;
         assert_eq!(response.status(), status, "{code}");
         let response_body: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await?)?;
@@ -192,6 +190,13 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
     }
 
     Ok(())
+}
+
+fn with_content_type(request: Builder, content_type: Option<&str>) -> Builder {
+    match content_type {
+        Some(content_type) => request.header(header::CONTENT_TYPE, content_type),
+        None => request,
+    }
 }
 
 /// The number at `pointer` in the schema, which the API must enforce.
@@ -235,6 +240,7 @@ fn parameter_bound(
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -471,6 +477,7 @@ pub async fn composed_router(
             erasure,
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
         },
         auth: {% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %},
 {% if context.mcp %}        verifier,
@@ -606,6 +613,7 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -622,6 +630,7 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
                 ConsentConfig::default().policy()?,
             ),
             credentials: failing::failing_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -675,6 +684,7 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
             erasure: erasure::erasure_api(unreachable_pool()?)?,
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),
@@ -747,6 +757,8 @@ impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
     type Consent = baukit_data_subject::consent::InMemoryConsentStore;
     type ApiTokens = baukit_test::InMemoryApiTokenStore;
     type ClientGrants = baukit_test::InMemoryClientGrantStore;
+    type Activity = baukit_audit::MemoryActivityLog;
+    type ActivityLabels = crate::support::ports::NoLabels;
 {% endif %}}
 
 #[tokio::test]
@@ -779,6 +791,7 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
             erasure: erasure::erasure_api(pool.clone())?,
             consent: test_consent()?,
             credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
 {% if context.auth_enabled %}        access_table()?,
 {% endif %}        &HttpConfig::default(),

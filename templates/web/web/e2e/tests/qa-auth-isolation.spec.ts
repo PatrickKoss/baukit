@@ -1,7 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
+
+const seen = (page: Page, text: string): Locator =>
+  page.getByText(text, { exact: false }).filter({ visible: true }).first();
 
 /**
  * An account switch round trip: A, then B, then A again. B must never see A's
@@ -25,7 +28,7 @@ test.describe('auth isolation', () => {
 
       await stubApi(page, owner.apiStubs);
       await openRoute(page, route.path, route.authenticated);
-      await expect(page.getByText(owner.privateText, { exact: false }).first()).toBeVisible();
+      await expect(seen(page, owner.privateText)).toBeVisible();
 
       await context.clearCookies();
       await page.evaluate(() => {
@@ -38,7 +41,7 @@ test.describe('auth isolation', () => {
       await stubApi(page, other.apiStubs);
       await page.reload();
 
-      await expect(page.getByText(other.privateText, { exact: false }).first()).toBeVisible();
+      await expect(seen(page, other.privateText)).toBeVisible();
       await expect(page.getByText(owner.privateText, { exact: false })).toHaveCount(0);
 
       await context.clearCookies();

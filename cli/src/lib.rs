@@ -81,8 +81,8 @@ pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_
 
 const OPENAPI_TYPESCRIPT_PACKAGE: &str = "openapi-typescript@7.13.0";
 const MAX_APPLICATION_NAME_LEN: usize = 41;
-const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0035_platform.sql";
-const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 34;
+const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0036_platform.sql";
+const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 35;
 
 const EXPECTED_BACKEND_FILES: &[&str] = &[
     "README.md",
@@ -216,6 +216,7 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/e2e/qa.config.ts",
     "web/e2e/tsconfig.json",
     "web/e2e/tests/qa.ts",
+    "web/e2e/tests/svg-text-contrast.ts",
     "web/e2e/tests/geometry.ts",
     "web/e2e/tests/console-warnings.ts",
     "web/e2e/tests/qa-axe.spec.ts",

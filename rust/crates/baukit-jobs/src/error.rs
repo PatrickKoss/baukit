@@ -1,6 +1,11 @@
 //! Error vocabulary shared by the store and runner.
 
-use std::time::Duration;
+use std::{error::Error, iter::successors, time::Duration};
+
+use baukit_core::error_text::error_without_values;
+use serde_json::error::Category;
+
+use crate::failure_log::error_code;
 
 pub use baukit_core::error_text::database_error_without_values;
 
@@ -68,7 +73,8 @@ const QUERY_CANCELED: &str = "57014";
 /// Whether PostgreSQL or the pool cannot serve any request right now, so a later try can succeed.
 ///
 /// A route answers such a failure with 503 and `Retry-After`. A statement that PostgreSQL refuses
-/// for its own content, or cancels at the statement timeout, is no outage.
+/// for its own content, or cancels at the statement timeout, is no outage. An error from
+/// [`into_sqlx_error`](baukit_core::error_text::into_sqlx_error) counts as its database error.
 #[must_use]
 pub fn is_database_outage(error: &sqlx::Error) -> bool {
     match error {
@@ -82,6 +88,12 @@ pub fn is_database_outage(error: &sqlx::Error) -> bool {
                 || (code != QUERY_CANCELED
                     && OUTAGE_CLASSES.iter().any(|class| code.starts_with(class)))
         }),
+        sqlx::Error::AnyDriverError(source) => std::iter::successors(
+            Some(source.as_ref() as &(dyn std::error::Error + 'static)),
+            |link| (*link).source(),
+        )
+        .find_map(|link| link.downcast_ref())
+        .is_some_and(is_database_outage),
         _ => false,
     }
 }
@@ -164,6 +176,32 @@ impl JobError {
         self
     }
 
+    /// Logs `cause` at WARN and returns the error unchanged.
+    ///
+    /// The code goes to `last_error` and to the log of the runner, and neither has the cause. Call
+    /// this where the code replaces an error that nothing has logged yet:
+    ///
+    /// ```
+    /// # use baukit_jobs::{JobError, StoreError};
+    /// # fn failed(error: StoreError) -> JobError {
+    /// JobError::retryable("next_slot_not_enqueued").log_cause(&error)
+    /// # }
+    /// ```
+    ///
+    /// The line has no value of a database row, see
+    /// [`error_without_values`](baukit_core::error_text::error_without_values). For JSON that does
+    /// not parse it has the kind of the error and its position, because the text of `serde_json`
+    /// repeats values.
+    #[must_use]
+    pub fn log_cause(self, cause: &(impl Error + 'static)) -> Self {
+        tracing::warn!(
+            error_code = error_code(&self.message),
+            error = cause_without_values(cause),
+            "cause of a job error"
+        );
+        self
+    }
+
     /// Returns whether [`Self::stopping_worker`] was set.
     pub const fn stops_worker(&self) -> bool {
         self.stops_worker
@@ -191,6 +229,25 @@ impl JobError {
             JobErrorKind::Deferred { delay } => Some(delay),
             JobErrorKind::Retryable { .. } | JobErrorKind::Permanent => None,
         }
+    }
+}
+
+fn cause_without_values(cause: &(dyn Error + 'static)) -> String {
+    successors(Some(cause), |link| (*link).source())
+        .find_map(|link| link.downcast_ref::<serde_json::Error>())
+        .map_or_else(|| error_without_values(cause), json_error_without_values)
+}
+
+fn json_error_without_values(error: &serde_json::Error) -> String {
+    let kind = match error.classify() {
+        Category::Io => "JSON could not be read",
+        Category::Syntax => "invalid JSON syntax",
+        Category::Data => "JSON data does not match the expected type",
+        Category::Eof => "JSON ended too early",
+    };
+    match error.line() {
+        0 => kind.to_owned(),
+        line => format!("{kind} at line {line} column {}", error.column()),
     }
 }
 

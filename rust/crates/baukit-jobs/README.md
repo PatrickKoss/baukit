@@ -159,7 +159,10 @@ The runner logs WARN `job failed` when a job fails for good, and INFO
 `retry_in_ms`. Use a code such as `provider_unavailable` as the message of a
 `JobError`: `error_code` is the message when it is lower-case snake case of at
 most 48 characters, and `unclassified` otherwise. The text of an unclassified
-error is only in `last_error`, because it can hold personal data. A job whose
+error is only in `last_error`, because it can hold personal data. The cause
+behind a code is in no line of the runner. Log it where the code replaces it,
+with `JobError::retryable("provider_unavailable").log_cause(&error)`: one WARN
+line without the values of a database row or of the payload. A job whose
 last lease expired gets the same WARN from the next claim, with `lease_expired`.
 [The jobs guide](https://github.com/PatrickKoss/baukit/blob/main/docs/guide/jobs.md#write-the-handler)
 lists the runner's own codes.

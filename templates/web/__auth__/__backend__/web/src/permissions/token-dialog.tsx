@@ -8,9 +8,10 @@ import {
 } from '@baukit/api-runtime/permissions';
 
 import { AccessibleDialog } from '../accessible-dialog';
+import { TextField } from '../text-field';
 import { focusFirstInvalid } from '../validation';
 import { DialogEnd, type DialogState } from './dialog-parts';
-import { ExpiryField, PermissionFields, TextField } from './form-fields';
+import { ExpiryField, PermissionFields } from './form-fields';
 import { useTexts } from './texts';
 
 export function TokenDialog({
@@ -59,6 +60,7 @@ export function TokenDialog({
         }}
       >
         <TextField
+          autoComplete="off"
           error={errorOf('name', copy.fieldError.name)}
           help={copy.form.nameHelp}
           inputRef={name}

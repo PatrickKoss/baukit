@@ -4,6 +4,7 @@ const SETTLED_MS = 300;
 const USER_INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
 type Positions = Map<string, number>;
+type RestoreState = 'none' | 'moving' | 'settled' | 'waiting';
 
 function sessionStorageOf(browser: Window): Storage | undefined {
   try {
@@ -36,7 +37,7 @@ function restore(browser: Window, top: number, signal: AbortSignal, onEnd: () =>
   const attempt = () => {
     if (signal.aborted) return;
     const now = browser.performance.now();
-    if (Math.abs(browser.scrollY - top) > 1) {
+    if (!isAt(browser, top)) {
       browser.scrollTo({ top, behavior: 'instant' });
       lastMoved = now;
     }
@@ -49,6 +50,27 @@ function restore(browser: Window, top: number, signal: AbortSignal, onEnd: () =>
   attempt();
 }
 
+const isAt = (browser: Window, top: number) => Math.abs(browser.scrollY - top) <= 1;
+
+function isTooShortFor(browser: Window, top: number): boolean {
+  const { scrollHeight, clientHeight } = browser.document.documentElement;
+  return scrollHeight - clientHeight < top - 1;
+}
+
+/**
+ * Calls `onResize` after a layout that changed the height of the page. The app usually sits in a child
+ * of the body, which also grows when the app gives the body itself a fixed height.
+ */
+function watchPageHeight(browser: Window, onResize: () => void): () => void {
+  const observer = new ResizeObserver(onResize);
+  for (const element of browser.document.querySelectorAll('html, body, body > *')) {
+    observer.observe(element);
+  }
+  return () => {
+    observer.disconnect();
+  };
+}
+
 function pageOf(entry: NavigationHistoryEntry | null): string {
   const { pathname, search } = new URL(entry?.url ?? 'about:blank');
   return pathname + search;
@@ -57,8 +79,9 @@ function pageOf(entry: NavigationHistoryEntry | null): string {
 /**
  * Opens a new page at the top and returns to the old scroll position on Back and Forward. For apps
  * that write `history.pushState` themselves and scroll the window. Filters and other changes of the
- * same page belong into `history.replaceState`, which keeps the position. Returns the function that
- * stops it. In a browser without the Navigation API it does nothing and the browser decides.
+ * same page belong into `history.replaceState`, which keeps the position. A restored position comes back
+ * when a shorter screen moved it, until the user acts or the app scrolls. Returns the function that stops
+ * it. In a browser without the Navigation API it does nothing and the browser decides.
  */
 export function startScrollHistory(browser: Window = window): () => void {
   const navigation = (browser as Partial<Pick<Window, 'navigation'>>).navigation;
@@ -67,23 +90,42 @@ export function startScrollHistory(browser: Window = window): () => void {
   const positions = readPositions(storage, navigation);
   const listening = new AbortController();
   let restoring = new AbortController();
-  let unfinishedTop: number | undefined;
+  let state: RestoreState = 'none';
+  let wantedTop = 0;
+  let stopWatching: () => void = () => undefined;
   let openKey = navigation.currentEntry?.key;
   let scrolledTop = browser.scrollY;
 
   const savePosition = (top: number) => {
-    if (openKey !== undefined) positions.set(openKey, unfinishedTop ?? top);
-  };
-  const moveTo = (top: number) => {
-    restoring = new AbortController();
-    unfinishedTop = top;
-    restore(browser, top, restoring.signal, () => {
-      unfinishedTop = undefined;
-    });
+    if (openKey === undefined) return;
+    const isLost =
+      state === 'moving' ||
+      state === 'waiting' ||
+      (state === 'settled' && isTooShortFor(browser, wantedTop));
+    positions.set(openKey, isLost ? wantedTop : top);
   };
   const stopRestoring = () => {
     restoring.abort();
-    unfinishedTop = undefined;
+    stopWatching();
+    state = 'none';
+  };
+  const startRestoring = () => {
+    restoring = new AbortController();
+    state = 'moving';
+    restore(browser, wantedTop, restoring.signal, () => {
+      if (isAt(browser, wantedTop)) state = 'settled';
+      else if (isTooShortFor(browser, wantedTop)) state = 'waiting';
+      else stopRestoring();
+    });
+  };
+  const onResize = () => {
+    const isTooShort = isTooShortFor(browser, wantedTop);
+    if (state === (isTooShort ? 'settled' : 'waiting')) startRestoring();
+  };
+  const moveTo = (top: number) => {
+    wantedTop = top;
+    stopWatching = watchPageHeight(browser, onResize);
+    startRestoring();
   };
   const onEntryChange = ({ navigationType, from }: NavigationCurrentEntryChangeEvent) => {
     const entry = navigation.currentEntry;
@@ -96,6 +138,9 @@ export function startScrollHistory(browser: Window = window): () => void {
   };
   const onScroll = () => {
     scrolledTop = browser.scrollY;
+    if (state !== 'settled' || isAt(browser, wantedTop)) return;
+    if (isTooShortFor(browser, wantedTop)) startRestoring();
+    else stopRestoring();
   };
   const onPageHide = () => {
     savePosition(scrolledTop);

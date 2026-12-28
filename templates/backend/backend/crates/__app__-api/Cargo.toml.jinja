@@ -14,10 +14,12 @@ baukit-egress.workspace = true
 url.workspace = true
 {% endif %}axum.workspace = true
 {% if context.auth_enabled %}baukit-auth.workspace = true
-baukit-audit.workspace = true
+baukit-audit = { workspace = true, features = ["activity"] }
+baukit-core.workspace = true
 baukit-data-subject.workspace = true
-baukit-erasure.workspace = true
+baukit-erasure = { workspace = true, features = ["activity"] }
 jiff.workspace = true
+thiserror.workspace = true
 {% endif %}baukit-config.workspace = true
 {% if context.mcp %}baukit-mcp.workspace = true
 {% endif %}baukit-http.workspace = true

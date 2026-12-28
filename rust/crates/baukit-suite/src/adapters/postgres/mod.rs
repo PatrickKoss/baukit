@@ -947,25 +947,11 @@ pub(crate) async fn links_for_erasure(
     .bind(owner)
     .fetch_all(pool)
     .await?;
-    let mut links = Vec::new();
-    for row in rows {
-        match row.try_into() {
-            Ok(link) => links.push(link),
-            Err(error) => {
-                tracing::warn!(code="internal_error", %error, "Skipping corrupt suite erasure revoke")
-            }
-        }
-    }
-    Ok(links)
+    Ok(rows::readable_links(rows))
 }
 
 async fn lock_owner(tx: &mut sqlx::PgConnection, owner: Uuid) -> Result<(), SuiteStoreError> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-        .bind(format!("baukit_suite.owner:{owner}"))
-        .execute(tx)
-        .await
-        .map_err(storage)?;
-    Ok(())
+    erasure::take_owner_lock(tx, owner).await.map_err(storage)
 }
 
 async fn try_lock_owner(tx: &mut sqlx::PgConnection, owner: Uuid) -> Result<bool, SuiteStoreError> {

@@ -15,9 +15,9 @@ baukit-core.workspace = true
 axum.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
 baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
-baukit-audit.workspace = true
+baukit-audit = { workspace = true, features = ["activity"] }
 baukit-data-subject.workspace = true
-baukit-erasure.workspace = true
+baukit-erasure = { workspace = true, features = ["activity"] }
 {% endif %}baukit-egress.workspace = true
 baukit-flags.workspace = true
 baukit-http.workspace = true
@@ -49,10 +49,12 @@ uuid.workspace = true
 {% if context.platform or context.auth_clerk or context.auth_workos %}base64 = "0.22.1"
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
-{% endif %}{% if context.auth_enabled %}baukit-erasure = { workspace = true, features = ["test-support"] }
+{% endif %}{% if context.auth_enabled %}baukit-audit = { workspace = true, features = ["activity", "test-support"] }
+baukit-erasure = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.58.5", default-features = false }
 {% endif %}baukit-config = { workspace = true, features = ["test-support"] }
-baukit-sim.workspace = true
+{% if context.worker %}baukit-jobs = { workspace = true, features = ["test-support"] }
+{% endif %}baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"{% if context.worker %}, "jobs"{% endif %}] }
 insta = "1.49.0"
 proptest = "1.12.0"

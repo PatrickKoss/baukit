@@ -1,6 +1,10 @@
 {% if context.auth_enabled %}use std::{error::Error, sync::Arc};
 
-use baukit_auth::{ApiTokenStoreError, access::Caller, client_grant::ClientGrantStoreError};
+use baukit_auth::{
+    ApiTokenStoreError, Principal,
+    access::Caller,
+    client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
+};
 use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
 {% endif %}use uuid::Uuid;
 
@@ -30,6 +34,8 @@ impl ApiPorts for FailingPorts {
     type Consent = FailingConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type Activity = baukit_audit::MemoryActivityLog;
+    type ActivityLabels = super::ports::NoLabels;
 {% endif %}}
 
 fn outage() -> RepositoryError {
@@ -90,6 +96,12 @@ impl UserRepository for FailingUserRepository {
         _authenticated_at: Option<jiff::Timestamp>,
     ) -> Result<InternalUser, RepositoryError> {
         Err(outage())
+    }
+}
+
+impl GrantOwner for FailingUserRepository {
+    async fn owner_of(&self, _principal: &Principal) -> Result<Option<Uuid>, GrantOwnerError> {
+        Err(GrantOwnerError::new(outage()))
     }
 }
 

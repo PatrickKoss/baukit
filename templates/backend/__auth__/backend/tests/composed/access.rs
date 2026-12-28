@@ -4,7 +4,7 @@ use axum::{Extension, extract::ConnectInfo};
 use serde_json::Value;
 
 use {{ context.app_crate }}_api::{access::access_table, openapi_document};
-use {{ context.app_crate }}_bin::permission_list;
+use {{ context.app_crate }}_bin::{activity_action_list, permission_list};
 
 use super::support::{self, Quota};
 
@@ -34,6 +34,17 @@ fn committed_permissions_have_no_drift() -> Result<(), Box<dyn Error>> {
         permission_list()?,
         committed,
         "run ./scripts/openapi.sh and review the changed permissions and defaults"
+    );
+    Ok(())
+}
+
+#[test]
+fn committed_activity_actions_have_no_drift() -> Result<(), Box<dyn Error>> {
+    let committed: Value = serde_json::from_str(include_str!("../../activity-actions.json"))?;
+    assert_eq!(
+        activity_action_list(),
+        committed,
+        "run ./scripts/openapi.sh, review the changed actions and add their labels to the apps"
     );
     Ok(())
 }

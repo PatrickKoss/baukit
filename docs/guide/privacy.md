@@ -97,6 +97,11 @@ starts after the erasure stores nothing:
 | `PostgresConsentStore::record` | 401 `profile_erased` |
 | suite link, exchange and revoke | 404. The next request gets 401 `profile_erased` from the fence |
 | `PostgresEntitlementCache` in a read | the read returns the entitlements it pulled and stores no new row |
+| API token and client grant stores with `FeedAuditEvents` | the store's error has `ErasureError::ProfileErased` as a source, and the template's routes answer 401 `profile_erased` |
+
+A route of your own that calls such a store asks `baukit_erasure::is_profile_erased(&error)` before
+it maps the error, and answers with `ErasureError::ProfileErased.into()`. Otherwise the client gets
+503 and tries again.
 
 They open a transaction of their own and hold the subject lock until it commits. Do not call the
 consent store or the suite services while a fenced write of the same request is open. The second
@@ -367,7 +372,8 @@ content. The names of tokens and objects are looked up when the feed is read. Wi
 only what they did without a token or an agent. An action of support shows as "support" without the person.
 
 Entries go after 400 days. Call `TransactionalActivityLog::forget_in` for the account in `ProductErasure`, which
-deletes the feed with all entries. In the feed of someone else, an erased member then reads as a former member.
+deletes the feed with all entries. The backend template does all of this, writes the changes of items in their
+transaction, and puts the feed into `GET /me/export`. In the feed of someone else, an erased member then reads as a former member.
 The [baukit-data-subject README](../../rust/crates/baukit-data-subject/README.md#activity) shows how to mount the
 route.
 

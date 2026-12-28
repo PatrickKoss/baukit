@@ -4,6 +4,7 @@ use baukit_auth::{
     client_grant::{GrantOwner, GrantOwnerError, RecheckError},
 };
 use baukit_core::clock::SystemClock;
+use baukit_erasure::ErasureError;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -21,6 +22,25 @@ pub(crate) async fn user_id(
         .bind(subject)
         .fetch_optional(connection)
         .await
+}
+
+/// The account row of `subject`, created when it is missing. Call it behind the erasure fence.
+pub(crate) async fn ensure_user_id(
+    connection: &mut PgConnection,
+    subject: &str,
+) -> Result<Uuid, sqlx::Error> {
+    if let Some(known) = user_id(&mut *connection, subject).await? {
+        return Ok(known);
+    }
+    sqlx::query_scalar(
+        "INSERT INTO user_identities (user_id, subject) VALUES ($1, $2) \
+         ON CONFLICT (subject) DO UPDATE SET subject = EXCLUDED.subject \
+         RETURNING user_id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(subject)
+    .fetch_one(connection)
+    .await
 }
 
 /// The account row of a caller whose token or grant hangs on it.
@@ -107,8 +127,9 @@ impl ApiTokenAuditAccount for PostgresUserRepository {
             .map_err(ApiTokenStoreError::internal)?;
         sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
             .bind(owner_id)
-            .fetch_one(&mut *connection)
+            .fetch_optional(&mut *connection)
             .await
-            .map_err(ApiTokenStoreError::internal)
+            .map_err(ApiTokenStoreError::internal)?
+            .ok_or_else(|| ApiTokenStoreError::internal(ErasureError::ProfileErased))
     }
 }

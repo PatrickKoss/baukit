@@ -59,6 +59,12 @@ For QA files generated before this template version, `field` and `value` still w
 
 When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files. The page shows the secret of a new token once and keeps it only in component state. Do not store it, log it or send it to analytics.
 
+## Activity page
+
+`/settings/activity` shows what happened in the account, newest first, from `GET /me/activity`. The settings page links to it. The rules are in `@baukit/api-runtime/activity`, the texts in `src/activity/copy.ts`.
+
+When you add a code to `backend/activity-actions.json`, give it a kind and a text in `src/activity/action-labels.ts` in each language. A test compares the two files. A code without a text shows as "Other action". The typed text is compared in the browser and never sent. The feed is a profile of what a person does, so do not store its entries, put filters into the address or send them to analytics.
+
 {% endif %}## Random exploration
 
 `make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. A dialog that stays open on Escape because it needs an answer goes into `dialogsThatStayOpen` of `e2e/qa.config.ts`, with a reason. It has to show a button that works, and a test of the app has to name it. Add your own properties to `e2e/explore/spec.ts`. Baukit owns the other files in `e2e/explore`.
