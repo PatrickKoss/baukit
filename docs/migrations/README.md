@@ -378,6 +378,8 @@ crates and packages your product uses.
       `mobile/src/activity/action-labels.ts`. A test compares the two files. A kind holds at most 32 codes.
     - Add `settings/activity` to the page map of each test that renders the root layout.
     - The page adds no native module. An app that has the permissions page can get it over the air.
+44. If you use the strict quality profile, copy `scripts/gate_results.py`. `BAUKIT_CLI_TARGET_DIR` for the whole
+    gate no longer keeps every remote step on this machine.
 
 ## Upgrading 0.51.4 to 0.52.0
 

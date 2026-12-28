@@ -44,6 +44,26 @@ pub struct CheckConfig {
     pub login_theme: Settings<LoginThemeSection>,
     #[serde(default)]
     pub security: SecurityConfig,
+    #[serde(default)]
+    pub localization: LocalizationConfig,
+}
+
+/// Settings for `baukit check localization`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LocalizationConfig {
+    /// Reference locale whose keys and placeholders other locales must match (defaults to `"en"`).
+    #[serde(default)]
+    pub reference: Option<String>,
+    /// Locales to validate, including the reference locale.
+    #[serde(default)]
+    pub locales: Vec<String>,
+    /// Repository-relative glob patterns containing `{locale}`.
+    #[serde(default)]
+    pub catalogs: Vec<String>,
+    /// Exact values or dotted keys allowed to remain identical to the reference locale.
+    #[serde(default)]
+    pub allowed_identical: Vec<String>,
 }
 
 /// Settings for `baukit check security`.
