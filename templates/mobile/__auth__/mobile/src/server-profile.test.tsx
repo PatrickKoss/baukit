@@ -67,6 +67,39 @@ it('waits for /me and returns a new profile ID for the same auth subject', async
   });
 });
 
+it.each([
+  {
+    what: 'profile',
+    answer: () => Promise.resolve({ id: 'old-profile', subject: 'same-subject' }),
+    shown: { profile: { id: 'old-profile', subject: 'same-subject' }, profileId: 'old-profile' },
+  },
+  {
+    what: 'error',
+    answer: () => Promise.reject(new HttpError(new Response(null, { status: 404 }), '')),
+    shown: { error: expect.any(HttpError) as unknown },
+  },
+])('shows no old $what when the same account signs in again', async ({ answer, shown }) => {
+  interface SignIn {
+    readonly token: string | undefined;
+    readonly subject: string | undefined;
+  }
+  const signedIn: SignIn = { token: 'first-token', subject: 'same-subject' };
+  readProfile.mockImplementationOnce(answer);
+  const { result, rerender } = await renderHook(
+    ({ token, subject }: SignIn) => useServerProfile(token, subject, true),
+    { initialProps: signedIn },
+  );
+  await waitFor(() => {
+    expect(result.current).toMatchObject(shown);
+  });
+
+  await rerender({ token: undefined, subject: undefined });
+  readProfile.mockReturnValueOnce(new Promise(() => undefined));
+  await rerender({ token: 'fresh-token', subject: 'same-subject' });
+
+  expect(result.current).toEqual({ retry: expect.any(Function) as unknown });
+});
+
 it('binds API requests to the confirmed profile until the session changes', async () => {
   mockSessionToken = 'token-a';
   readProfile.mockResolvedValueOnce({ id: 'profile-a', subject: 'account-a' });

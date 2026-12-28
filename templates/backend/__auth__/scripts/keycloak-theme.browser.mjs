@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
+import { focusRingProblemsInEachLook } from './keycloak-theme-focus.mjs';
 import {
   formalGermanTexts,
   playwrightEntry,
   redirectAddress,
   requiredFieldProblems,
-  requiredRegistrationFields,
   requireOverlayTheme,
   unknownTextKeys,
 } from './keycloak-theme-product.mjs';
 import {
-  adminRequest,
   authenticateAdministrator,
   baseUrl,
   clientId,
@@ -25,6 +24,10 @@ import {
   webClient,
   withBrowserFlow,
 } from './keycloak-theme-realm.mjs';
+import {
+  expectedRegistrationFields,
+  registrationControls,
+} from './keycloak-theme-registration.mjs';
 
 const productRoot = new URL('../', import.meta.url);
 const { chromium } = createRequire(import.meta.url)(playwrightEntry(productRoot));
@@ -197,51 +200,24 @@ async function testServerCredentialError(page) {
   console.log('PASS server credential error');
 }
 
-async function registrationControls(registration) {
-  return registration
-    .locator('input:not([type="hidden"]):not([type="submit"]), select, textarea')
-    .evaluateAll((elements) =>
-      elements.map((element) => ({
-        name: element.name,
-        marked: Boolean(
-          element
-            .closest('.pf-v5-c-form__group, .pf-v6-c-form__group')
-            ?.querySelector('.pf-v5-c-form__label-required, .pf-v6-c-form__label-required'),
-        ),
-        required: element.required,
-        ariaRequired: element.getAttribute('aria-required') === 'true',
-        accessibleName:
-          element.getAttribute('aria-label')?.trim() ||
-          Array.from(element.labels ?? [], (label) => label.textContent)
-            .join(' ')
-            .replaceAll('*', '')
-            .trim(),
-      })),
-    );
-}
-
-async function testEmptyRegistration(page) {
-  await updateRealm({ registrationAllowed: true });
+async function testEmptyRegistration(page, verifyEmail) {
+  await updateRealm({ registrationAllowed: true, verifyEmail });
   await page.context().clearCookies();
   await page.goto(authorizationUrl(true));
   const registration = page.locator('#kc-register-form');
   await registration.waitFor();
-  const expected = requiredRegistrationFields({
-    realm: await realm(),
-    profile: await adminRequest(`/admin/realms/${encodeURIComponent(realmName)}/users/profile`),
-    scopes: ['openid', ...(client.defaultClientScopes ?? [])],
-  });
   const controls = await registrationControls(registration);
-  assert.deepEqual(requiredFieldProblems(expected, controls), []);
+  assert.deepEqual(requiredFieldProblems(await expectedRegistrationFields(client), controls), []);
   const required = controls.filter((control) => control.required);
   await registration.locator('[type="submit"]').click();
   assert.equal(await page.locator('[data-baukit-client-error]').count(), required.length);
   assert.equal(await describedElementsExist(page, '#kc-register-form [required]'), true);
   assert.equal(await page.evaluate(() => document.activeElement?.name), required[0].name);
-  for (const id of ['password', 'password-confirm']) {
-    assert.equal(await page.locator(`#${id}`).getAttribute('aria-invalid'), 'true');
+  for (const { name } of required) {
+    const control = registration.locator(`[name="${name}"]`).first();
+    assert.equal(await control.getAttribute('aria-invalid'), 'true', name);
   }
-  console.log('PASS empty registration');
+  console.log(`PASS empty registration with verifyEmail ${verifyEmail ? 'on' : 'off'}`);
 }
 
 async function testConditionalWebAuthn(page) {
@@ -347,12 +323,33 @@ async function assertClientErrorLooksLikeServerError(page) {
   assert.equal(clientError, await errorColor(page, '#input-error-username'));
 }
 
+async function testFocusRings(page) {
+  await updateRealm({
+    internationalizationEnabled: true,
+    registrationAllowed: true,
+    rememberMe: true,
+    resetPasswordAllowed: true,
+    supportedLocales: ['en', 'de'],
+    verifyEmail: false,
+  });
+  const problems = await focusRingProblemsInEachLook(
+    page,
+    ['#kc-form-login', '#kc-register-form'],
+    async (form) => {
+      await page.context().clearCookies();
+      await page.goto(authorizationUrl(form === '#kc-register-form', 'en'));
+      await page.locator(form).waitFor();
+    },
+  );
+  assert.deepEqual(problems, []);
+  console.log('PASS one focus ring on each control, visible in forced colors');
+}
+
 async function testChildOverlay(page) {
   await updateRealm({
     loginTheme: 'baukit-accessible-test',
     internationalizationEnabled: true,
     supportedLocales: ['en', 'de'],
-    defaultLocale: 'en',
   });
   await page.context().clearCookies();
   await page.goto(authorizationUrl(false, 'en'));
@@ -379,7 +376,6 @@ async function testGermanTexts(page) {
     loginTheme: 'baukit-accessible',
     internationalizationEnabled: true,
     supportedLocales: ['en', 'de'],
-    defaultLocale: 'en',
   });
   const ours = await loginThemeTexts('baukit-accessible', 'de');
   const keycloaks = await loginThemeTexts('keycloak.v2', 'de');
@@ -463,11 +459,13 @@ try {
     testRecoveryAndValidPost,
     testServerCredentialError,
     testServerErrorBeforeModuleScripts,
-    testEmptyRegistration,
+    (page) => testEmptyRegistration(page, true),
+    (page) => testEmptyRegistration(page, false),
     testConditionalWebAuthn,
     (page) => testUsernameHidden(page, originalRealm.browserFlow),
     (page) => testTryAnotherWay(page, originalRealm.browserFlow),
     testAppearanceState,
+    testFocusRings,
     testChildOverlay,
     testGermanTexts,
   ]) {
@@ -482,11 +480,13 @@ try {
 } finally {
   await updateRealm({
     browserFlow: originalRealm.browserFlow,
-    defaultLocale: originalRealm.defaultLocale,
     internationalizationEnabled: originalRealm.internationalizationEnabled,
     loginTheme: originalRealm.loginTheme,
     registrationAllowed: originalRealm.registrationAllowed,
-    supportedLocales: originalRealm.supportedLocales,
+    rememberMe: originalRealm.rememberMe,
+    resetPasswordAllowed: originalRealm.resetPasswordAllowed,
+    supportedLocales: originalRealm.supportedLocales ?? [],
+    verifyEmail: originalRealm.verifyEmail,
     webAuthnPolicyPasswordlessPasskeysEnabled:
       originalRealm.webAuthnPolicyPasswordlessPasskeysEnabled,
   });

@@ -41,7 +41,7 @@ class MavenCentralMirrorTests(unittest.TestCase):
 
     def resolve(self, settings: str, build: str, *, mirrored: bool = True) -> tuple[int, str]:
         project = self.root / "project"
-        project.mkdir()
+        project.mkdir(exist_ok=True)
         (project / "settings.gradle").write_text(settings)
         (project / "build.gradle").write_text(build)
         command = ["gradle", "--no-daemon", "--offline", "--console=plain", "-p", str(project)]
@@ -67,6 +67,14 @@ class MavenCentralMirrorTests(unittest.TestCase):
         build = f"buildscript {{ {CENTRAL} {dependencies} }}\n"
         status, output = self.resolve(settings, build + PRINT_REPOSITORIES)
         self.assertEqual(status, 0, output)
+
+    def test_a_subproject_with_the_repositories_of_the_root_project(self) -> None:
+        app = self.root / "project/app"
+        app.mkdir(parents=True)
+        (app / "build.gradle").write_text(PRINT_REPOSITORIES)
+        status, output = self.resolve("include 'app'\n", f"allprojects {{ {CENTRAL} }}\n")
+        self.assertEqual(status, 0, output)
+        self.assertIn("RESOLVED=mirrored-1.0.0.pom", output)
 
     def test_a_plugin_repository(self) -> None:
         self.publish("dev.example.empty", "dev.example.empty.gradle.plugin", "pom")

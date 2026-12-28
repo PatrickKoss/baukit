@@ -446,6 +446,20 @@ Doctor and the gate reject an unknown key and a negative number. After `max_wait
 starts anyway. The gate's own running steps count like any other load: their real use runs
 past the cores they were granted, from Gradle daemons, emulators and cluster controllers.
 
+### `[quality.admission.quiet_steps]`
+
+Maps a gate step to the highest load per core at which it may start, for a step whose result depends
+on how busy the host is, such as a check of CPU time per row. Only that step waits for the lower
+load, at most `max_wait_seconds`.
+
+```toml
+[quality.admission.quiet_steps]
+query-cost = 0.5
+```
+
+The value must be above 0 and below `max_load_per_core`. Doctor and the gate reject an unknown step
+and a light step, which skips admission.
+
 ## `[gate]`
 
 | Key | Type | Default | Read by |

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages.
 - `baukit doctor` knows `[quality.admission.quiet_steps]`, the load limit of a single gate step, and fails on an unknown step, a light step and a value that is not above 0 and below `max_load_per_core`.
 - `baukit check template-files` expects `docs/gate-shared-host.md` in a product with the strict profile.
 - `baukit models trace` and `baukit models verify` say why a line was rejected when a logged value or a missing key kept the model from taking the step: `rejected at line 2: hi is 7 in the trace, the model expects 1`. Before, the line ended after the number.

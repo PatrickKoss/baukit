@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+import { focusRingProblems } from '../keycloak-theme-focus.mjs';
 import {
   formalGermanTexts,
   playwrightEntry,
@@ -81,21 +82,30 @@ test("the redirect address is the client's first web address", () => {
   );
 });
 
+const USER = { roles: ['user'] };
+const SETTINGS = {
+  realm: {},
+  profile: { attributes: [attribute('username'), attribute('email', USER)] },
+  scopes: ['openid'],
+  passwordStep: { requirement: 'REQUIRED' },
+  requiredActions: [{ alias: 'VERIFY_EMAIL', defaultAction: false }],
+};
+
 test('the required fields follow the user profile of the realm', () => {
-  const user = { roles: ['user'] };
   const profile = {
     attributes: [
       attribute('username'),
-      attribute('email', user),
+      attribute('email', USER),
       attribute('firstName'),
       attribute('staffNumber', { roles: ['admin'] }),
-      attribute('readOnly', user, ['admin']),
+      attribute('readOnly', USER, ['admin']),
       attribute('phone', { roles: ['user'], scopes: ['phone'] }),
     ],
   };
-  assert.deepEqual(requiredRegistrationFields({ realm: {}, profile, scopes: ['openid'] }), FIELDS);
+  assert.deepEqual(requiredRegistrationFields({ ...SETTINGS, profile }), FIELDS);
   assert.deepEqual(
     requiredRegistrationFields({
+      ...SETTINGS,
       realm: { registrationEmailAsUsername: true },
       profile,
       scopes: ['phone'],
@@ -103,6 +113,32 @@ test('the required fields follow the user profile of the realm', () => {
     ['email', 'password', 'password-confirm', 'phone'],
   );
 });
+
+const VERIFY_BY_DEFAULT = [{ alias: 'VERIFY_EMAIL', defaultAction: true }];
+const ALWAYS_ASK = {
+  requirement: 'REQUIRED',
+  config: { always_set_password_on_register_form: 'true' },
+};
+
+for (const [name, changes, asks] of [
+  ['a realm that confirms no address', {}, true],
+  ['a realm with verifyEmail', { realm: { verifyEmail: true } }, false],
+  ['VERIFY_EMAIL as a default action', { requiredActions: VERIFY_BY_DEFAULT }, false],
+  [
+    'verifyEmail and a password step that always asks',
+    { realm: { verifyEmail: true }, passwordStep: ALWAYS_ASK },
+    true,
+  ],
+  ['a flow without the password step', { passwordStep: undefined }, false],
+  ['a disabled password step', { passwordStep: { requirement: 'DISABLED' } }, false],
+]) {
+  test(`${name}: the registration ${asks ? 'asks' : 'does not ask'} for a password`, () => {
+    assert.deepEqual(
+      requiredRegistrationFields({ ...SETTINGS, ...changes }),
+      asks ? FIELDS : ['email', 'username'],
+    );
+  });
+}
 
 test('a form that marks and names every required field has no problems', () => {
   const optional = { name: 'nickname', marked: false, required: false };
@@ -127,8 +163,28 @@ test('a missing field and a field required without reason are problems', () => {
   const extra = { ...FORM[0], name: 'nickname' };
   assert.deepEqual(requiredFieldProblems(FIELDS, [...FORM.slice(1), extra]), [
     'email: the form has no such field',
-    'nickname: the form requires it, the user profile does not',
+    'nickname: the form requires it, the realm does not',
   ]);
+});
+
+test("the browser's ring beside the theme's is a problem outside forced colors", () => {
+  const rings = ["the theme's on span", "the browser's on input#username"];
+  const controls = [
+    { name: 'input username', rings },
+    { name: 'button show', rings: rings.slice(0, 1) },
+  ];
+  assert.deepEqual(focusRingProblems(controls, false), [
+    "input username: 2 focus rings, the theme's on span and the browser's on input#username",
+  ]);
+  assert.deepEqual(focusRingProblems(controls, true), []);
+});
+
+test('a control without a ring is a problem in forced colors', () => {
+  const controls = [{ name: 'button show', rings: [] }];
+  assert.deepEqual(focusRingProblems(controls, true), [
+    'button show: no focus ring in forced colors',
+  ]);
+  assert.deepEqual(focusRingProblems(controls, false), []);
 });
 
 test('each form of the formal German address is found', () => {

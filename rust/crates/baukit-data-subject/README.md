@@ -412,6 +412,7 @@ Do not offer the feed as an MCP tool, because it is a profile of behaviour.
 |---|---|
 | `from`, `to` | required, RFC 3339, `to` is excluded, at most 92 days apart |
 | `action` | an action code, repeated for more than one, at most 32 |
+| `via` | only `session`: what the user did in the own session, without a token or an agent. Not together with `viaId` |
 | `viaId`, `targetId` | the id of a token or client grant, and the id of an object |
 | `limit`, `cursor` | 1 to 200 entries, 50 by default, and `nextCursor` of the page before |
 
