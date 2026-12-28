@@ -1,0 +1,477 @@
+//! The routes with which a person manages API tokens and connected OAuth clients.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode,
+    routing::{delete, get, patch, post},
+};
+use baukit_auth::{
+    ApiToken, ApiTokenError, ApiTokenService, MAX_API_TOKEN_LIFETIME, NewApiToken, Principal,
+    access::{Permission, permissions_schema},
+    client_grant::{ClientGrant, ClientGrantChange, ClientGrantError, ClientGrantService},
+};
+use baukit_http::{ApiError, ApiJson, ApiPath, ErrorEnvelope};
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::{OpenApi, ToSchema};
+use uuid::Uuid;
+
+use crate::{ApiPorts, ApiState, map_service_error};
+
+const RETRY_AFTER: Duration = Duration::from_secs(5);
+const NO_EXPIRY: &str = "an API token has no expiry";
+const HOURS_PER_DAY: i64 = 24;
+const MAX_TOKEN_DAYS: i64 = MAX_API_TOKEN_LIFETIME.as_hours() / HOURS_PER_DAY;
+
+/// Everything the routes of this module need.
+pub struct CredentialApi<T, G> {
+    pub tokens: ApiTokenService<T>,
+    pub grants: ClientGrantService<G>,
+    /// Every permission the product has. A token or a client gets no other.
+    pub permissions: Arc<[Permission]>,
+}
+
+impl<T, G> Clone for CredentialApi<T, G> {
+    fn clone(&self) -> Self {
+        Self {
+            tokens: self.tokens.clone(),
+            grants: self.grants.clone(),
+            permissions: Arc::clone(&self.permissions),
+        }
+    }
+}
+
+impl<T, G> CredentialApi<T, G> {
+    fn refuse_unknown(&self, wanted: &BTreeSet<String>) -> Result<(), ApiError> {
+        let unknown: Vec<Value> = wanted
+            .iter()
+            .filter(|wanted| {
+                !self
+                    .permissions
+                    .iter()
+                    .any(|permission| permission.as_str() == wanted.as_str())
+            })
+            .map(|unknown| Value::String(unknown.clone()))
+            .collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let details = BTreeMap::from([("permissions".to_owned(), Value::Array(unknown))]);
+        Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "unknown_permission",
+            "The product has no such permission",
+        )
+        .with_details(details))
+    }
+}
+
+/// Every permission of the product, as `backend/permissions.json` lists them.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionListDto {
+    pub version: u32,
+    pub permissions: Vec<PermissionDto>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionDto {
+    pub scope: String,
+    pub action: String,
+    /// A newly connected OAuth client gets this permission when its token asks for it.
+    pub on_by_default: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiTokenDto {
+    pub id: Uuid,
+    pub name: String,
+    /// The first characters of the token, so a person can tell two tokens apart.
+    pub display_prefix: String,
+    pub permissions: BTreeSet<String>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<Timestamp>,
+    /// Neither revoked nor expired.
+    pub active: bool,
+}
+
+impl ApiTokenDto {
+    pub(crate) fn new(token: ApiToken, now: Timestamp) -> Result<Self, ApiError> {
+        let active = token.is_active_at(now);
+        Ok(Self {
+            id: token.id,
+            name: token.name,
+            display_prefix: token.display_prefix,
+            permissions: token.grants,
+            created_at: token.created_at,
+            expires_at: token
+                .expires_at
+                .ok_or_else(|| ApiError::internal(std::io::Error::other(NO_EXPIRY)))?,
+            last_used_at: token.last_used_at,
+            revoked_at: token.revoked_at,
+            active,
+        })
+    }
+}
+
+/// The answer to a creation. `token` is in no other answer.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedApiTokenDto {
+    pub id: Uuid,
+    pub name: String,
+    pub display_prefix: String,
+    pub permissions: BTreeSet<String>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub active: bool,
+    /// The secret. The server keeps only its hash, so show it once.
+    pub token: String,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateApiTokenRequest {
+    #[schema(min_length = 1, max_length = 100)]
+    pub name: String,
+    #[schema(min_items = 1, max_items = 64)]
+    pub permissions: BTreeSet<String>,
+    /// Offer 90 days as the default of the form.
+    #[schema(minimum = 1, maximum = 365)]
+    pub expires_in_days: i64,
+}
+
+/// An OAuth client that is connected to the account.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentGrantDto {
+    pub id: Uuid,
+    pub client_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub permissions: BTreeSet<String>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<Timestamp>,
+    /// Neither revoked nor expired.
+    pub active: bool,
+}
+
+impl AgentGrantDto {
+    pub(crate) fn new(grant: ClientGrant, now: Timestamp) -> Self {
+        let active = grant.is_active_at(now);
+        Self {
+            id: grant.id,
+            client_id: grant.client_id,
+            label: grant.label,
+            permissions: grant.permissions,
+            created_at: grant.created_at,
+            expires_at: grant.expires_at,
+            last_used_at: grant.last_used_at,
+            revoked_at: grant.revoked_at,
+            active,
+        }
+    }
+}
+
+/// Replaces the three fields. Without `label` the client has no name.
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeAgentGrantRequest {
+    #[schema(min_length = 1, max_length = 100)]
+    pub label: Option<String>,
+    #[schema(max_items = 64)]
+    pub permissions: BTreeSet<String>,
+    /// In the future and at most 365 days away.
+    pub expires_at: Timestamp,
+}
+
+pub(crate) fn credential_routes<P: ApiPorts>() -> Router<ApiState<P>> {
+    Router::new()
+        .route("/permissions", get(list_permissions::<P>))
+        .route(
+            "/api-tokens",
+            get(list_api_tokens::<P>).post(create_api_token::<P>),
+        )
+        .route("/api-tokens/{id}", delete(revoke_api_token::<P>))
+        .route("/agent-grants", get(list_agent_grants::<P>))
+        .route(
+            "/agent-grants/{id}",
+            patch(change_agent_grant::<P>).delete(revoke_agent_grant::<P>),
+        )
+        .route(
+            "/agent-grants/{id}/reconnect",
+            post(reconnect_agent_grant::<P>),
+        )
+}
+
+async fn owner_of<P: ApiPorts>(
+    state: &ApiState<P>,
+    principal: &Principal,
+) -> Result<Uuid, ApiError> {
+    let user = state
+        .users
+        .resolve_subject(principal.subject(), principal.authenticated_at())
+        .await
+        .map_err(map_service_error)?;
+    Ok(user.id)
+}
+
+#[utoipa::path(
+    get, path = "/permissions", security(("bearerAuth" = [])), tag = "permissions",
+    responses((status = 200, description = "Permissions of the product", body = PermissionListDto))
+)]
+async fn list_permissions<P: ApiPorts>(State(state): State<ApiState<P>>) -> Json<Value> {
+    Json(permissions_schema(
+        state.credentials.permissions.iter().copied(),
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/api-tokens", security(("bearerAuth" = [])), tag = "permissions",
+    responses((status = 200, description = "At most 200 tokens, active ones first, then newest first", body = [ApiTokenDto]))
+)]
+async fn list_api_tokens<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+    principal: Principal,
+) -> Result<Json<Vec<ApiTokenDto>>, ApiError> {
+    let owner = owner_of(&state, &principal).await?;
+    let tokens = state.credentials.tokens.list_for_owner(owner).await;
+    let now = Timestamp::now();
+    let tokens = tokens
+        .map_err(token_error)?
+        .into_iter()
+        .map(|token| ApiTokenDto::new(token, now));
+    Ok(Json(tokens.collect::<Result<_, _>>()?))
+}
+
+#[utoipa::path(
+    post, path = "/api-tokens", security(("bearerAuth" = [])), tag = "permissions",
+    request_body = CreateApiTokenRequest,
+    responses(
+        (status = 201, description = "The token and its secret, which no other answer has", body = CreatedApiTokenDto),
+        (status = 400, description = "validation_failed or unknown_permission", body = ErrorEnvelope),
+        (status = 409, description = "api_token_limit_reached; details.limit is the most active tokens an account can have", body = ErrorEnvelope)
+    )
+)]
+async fn create_api_token<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+    principal: Principal,
+    ApiJson(request): ApiJson<CreateApiTokenRequest>,
+) -> Result<(StatusCode, Json<CreatedApiTokenDto>), ApiError> {
+    if !(1..=MAX_TOKEN_DAYS).contains(&request.expires_in_days) {
+        return Err(token_error(ApiTokenError::InvalidExpiry));
+    }
+    state.credentials.refuse_unknown(&request.permissions)?;
+    let owner = owner_of(&state, &principal).await?;
+    let now = Timestamp::now();
+    let lifetime = SignedDuration::from_hours(request.expires_in_days * HOURS_PER_DAY);
+    let wanted = NewApiToken::new(request.name, request.permissions, now + lifetime);
+    let issued = state
+        .credentials
+        .tokens
+        .issue_at(owner, wanted, now)
+        .await
+        .map_err(token_error)?;
+    let shown = ApiTokenDto::new(issued.token, now)?;
+    let created = CreatedApiTokenDto {
+        id: shown.id,
+        name: shown.name,
+        display_prefix: shown.display_prefix,
+        permissions: shown.permissions,
+        created_at: shown.created_at,
+        expires_at: shown.expires_at,
+        active: shown.active,
+        token: issued.secret,
+    };
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[utoipa::path(
+    delete, path = "/api-tokens/{id}", security(("bearerAuth" = [])), tag = "permissions",
+    params(("id" = Uuid, Path)),
+    responses(
+        (status = 204, description = "Revoked"),
+        (status = 404, description = "api_token_not_found", body = ErrorEnvelope)
+    )
+)]
+async fn revoke_api_token<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+    ApiPath(id): ApiPath<Uuid>,
+    principal: Principal,
+) -> Result<StatusCode, ApiError> {
+    let owner = owner_of(&state, &principal).await?;
+    let revoked = state.credentials.tokens.revoke(owner, id).await;
+    revoked.map_err(token_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get, path = "/agent-grants", security(("bearerAuth" = [])), tag = "permissions",
+    responses((status = 200, description = "At most 200 connected OAuth clients, active ones first, then newest first", body = [AgentGrantDto]))
+)]
+async fn list_agent_grants<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+    principal: Principal,
+) -> Result<Json<Vec<AgentGrantDto>>, ApiError> {
+    let owner = owner_of(&state, &principal).await?;
+    let grants = state.credentials.grants.list_for_owner(owner).await;
+    let now = Timestamp::now();
+    let grants = grants
+        .map_err(grant_error)?
+        .into_iter()
+        .map(|grant| AgentGrantDto::new(grant, now));
+    Ok(Json(grants.collect()))
+}
+
+#[utoipa::path(
+    patch, path = "/agent-grants/{id}", security(("bearerAuth" = [])), tag = "permissions",
+    params(("id" = Uuid, Path)),
+    request_body = ChangeAgentGrantRequest,
+    responses(
+        (status = 200, description = "The changed grant", body = AgentGrantDto),
+        (status = 400, description = "validation_failed or unknown_permission", body = ErrorEnvelope),
+        (status = 404, description = "agent_grant_not_found, also for a revoked or expired grant", body = ErrorEnvelope)
+    )
+)]
+async fn change_agent_grant<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+    ApiPath(id): ApiPath<Uuid>,
+    principal: Principal,
+    ApiJson(request): ApiJson<ChangeAgentGrantRequest>,
+) -> Result<Json<AgentGrantDto>, ApiError> {
+    state.credentials.refuse_unknown(&request.permissions)?;
+    let owner = owner_of(&state, &principal).await?;
+    let change = ClientGrantChange {
+        label: request.label,
+        permissions: request.permissions,
+        expires_at: request.expires_at,
+    };
+    let changed = state.credentials.grants.change(owner, id, change).await;
+    let changed = changed.map_err(grant_error)?;
+    Ok(Json(AgentGrantDto::new(changed, Timestamp::now())))
+}
+
+#[utoipa::path(
+    delete, path = "/agent-grants/{id}", security(("bearerAuth" = [])), tag = "permissions",
+    params(("id" = Uuid, Path)),
+    responses(
+        (status = 204, description = "Revoked"),
+        (status = 404, description = "agent_grant_not_found, also for a revoked grant", body = ErrorEnvelope)
+    )
+)]
+async fn revoke_agent_grant<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+    ApiPath(id): ApiPath<Uuid>,
+    principal: Principal,
+) -> Result<StatusCode, ApiError> {
+    let owner = owner_of(&state, &principal).await?;
+    let revoked = state.credentials.grants.revoke(owner, id).await;
+    revoked.map_err(grant_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post, path = "/agent-grants/{id}/reconnect", security(("bearerAuth" = [])), tag = "permissions",
+    params(("id" = Uuid, Path)),
+    responses(
+        (status = 200, description = "A new grant for the same client, with a new id and the default permissions", body = AgentGrantDto),
+        (status = 404, description = "agent_grant_not_found, also for an active grant", body = ErrorEnvelope)
+    )
+)]
+async fn reconnect_agent_grant<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+    ApiPath(id): ApiPath<Uuid>,
+    principal: Principal,
+) -> Result<Json<AgentGrantDto>, ApiError> {
+    let owner = owner_of(&state, &principal).await?;
+    let grant = state.credentials.grants.reconnect(owner, id).await;
+    let grant = grant.map_err(grant_error)?;
+    Ok(Json(AgentGrantDto::new(grant, Timestamp::now())))
+}
+
+pub(crate) fn token_error(error: ApiTokenError) -> ApiError {
+    match error {
+        ApiTokenError::InvalidName => ApiError::validation_field("name", error.to_string()),
+        ApiTokenError::InvalidExpiry => ApiError::validation_field(
+            "expiresInDays",
+            format!("must be between 1 and {MAX_TOKEN_DAYS}"),
+        ),
+        ApiTokenError::InvalidGrants => {
+            ApiError::validation_field("permissions", error.to_string())
+        }
+        ApiTokenError::NotFound => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "api_token_not_found",
+            "API token not found",
+        ),
+        ApiTokenError::PolicyRejected(rejection) => ApiError::new(
+            StatusCode::CONFLICT,
+            rejection.code(),
+            "The account has the most active API tokens it can have",
+        )
+        .with_details(
+            rejection
+                .details()
+                .iter()
+                .map(|(name, value)| (name.clone(), Value::from(*value)))
+                .collect(),
+        ),
+        ApiTokenError::Storage(source) => ApiError::unavailable(RETRY_AFTER).with_cause(source),
+        error @ (ApiTokenError::Invalid | ApiTokenError::Expired) => ApiError::internal(error),
+    }
+}
+
+pub(crate) fn grant_error(error: ClientGrantError) -> ApiError {
+    match error {
+        ClientGrantError::InvalidLabel => ApiError::validation_field("label", error.to_string()),
+        ClientGrantError::InvalidExpiry => {
+            ApiError::validation_field("expiresAt", error.to_string())
+        }
+        ClientGrantError::InvalidPermissions => {
+            ApiError::validation_field("permissions", error.to_string())
+        }
+        ClientGrantError::NotFound => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "agent_grant_not_found",
+            "Agent grant not found",
+        ),
+        ClientGrantError::Storage(source) => ApiError::unavailable(RETRY_AFTER).with_cause(source),
+        error @ (ClientGrantError::UnidentifiedClient
+        | ClientGrantError::Revoked
+        | ClientGrantError::Expired) => ApiError::internal(error),
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    paths(
+        list_permissions,
+        list_api_tokens,
+        create_api_token,
+        revoke_api_token,
+        list_agent_grants,
+        change_agent_grant,
+        revoke_agent_grant,
+        reconnect_agent_grant
+    ),
+    tags((name = "permissions", description = "API tokens and connected OAuth clients of the account"))
+)]
+pub(crate) struct CredentialOpenApi;

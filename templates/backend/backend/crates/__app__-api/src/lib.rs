@@ -4,13 +4,15 @@ pub use platform::*;
 pub use organizations::*;
 {% endif %}
 {% endif %}{% if context.auth_enabled %}pub mod access;
+mod credentials;
 mod export;
+pub use credentials::CredentialApi;
 pub use export::EXPORT_CATEGORIES;
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{FromRef, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
@@ -18,7 +20,12 @@ use axum::{
     routing::{delete, get},
 };
 use baukit_audit::{NoAuditEvents, TransactionalAuditEvents};
-use baukit_auth::{AuthState, HasAuthState, Principal, ProviderVerifier};
+use baukit_auth::{
+    ApiTokenStore, AuthState, HasAuthState, Principal, ProviderVerifier,
+    access::{AccessTable, Caller, enforce_access},
+    client_grant::ClientGrantStore,
+    establish_principal,
+};
 {% else %}use std::collections::BTreeMap;
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -77,6 +84,8 @@ pub trait ApiPorts: Send + Sync + 'static {
     type ProductErasure: ProductErasure;
     type AuditEvents: TransactionalAuditEvents + Clone + 'static;
     type Consent: ConsentStore + Clone + 'static;
+    type ApiTokens: ApiTokenStore;
+    type ClientGrants: ClientGrantStore;
 {% endif %}}
 
 /// The item service over the ports' repository, clock and secret generator.
@@ -89,6 +98,7 @@ pub struct ApiState<P: ApiPorts> {
     pub auth: AuthState<ProviderVerifier>,
     pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
     pub consent: ConsentService<P::Consent>,
+    pub credentials: CredentialApi<P::ApiTokens, P::ClientGrants>,
 {% endif %}}
 
 impl<P: ApiPorts> Clone for ApiState<P> {
@@ -99,6 +109,7 @@ impl<P: ApiPorts> Clone for ApiState<P> {
             auth: self.auth.clone(),
             erasure: self.erasure.clone(),
             consent: self.consent.clone(),
+            credentials: self.credentials.clone(),
 {% endif %}        }
     }
 }
@@ -131,14 +142,28 @@ impl<P: ApiPorts> HasAuthState for ApiState<P> {
     }
 }
 
-{% endif %}pub fn router<P: ApiPorts>(
+/// The routes behind sign-in and their access rules, without rate limits and stored grants. The
+/// binary serves `compose_api`.
+pub fn router<P: ApiPorts>(
+    state: ApiState<P>,
+    access: AccessTable,
+    config: &HttpConfig,
+    environment: Environment,
+) -> Result<Router, HttpOptionsError> {
+    let auth = state.auth.clone();
+    let router = routes(state)
+        .route_layer(middleware::from_fn_with_state(access, enforce_access))
+        .layer(middleware::from_fn_with_state(auth, establish_principal));
+    finalize_api(router, config, environment)
+}
+{% else %}pub fn router<P: ApiPorts>(
     state: ApiState<P>,
     config: &HttpConfig,
     environment: Environment,
 ) -> Result<Router, HttpOptionsError> {
     finalize_api(routes(state), config, environment)
 }
-
+{% endif %}
 /// The product routes. `refuse_nul` sits here, inside the rate limiter, so a router merged outside
 /// `routes` adds the layer itself.
 pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
@@ -154,7 +179,8 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
 {% if context.auth_enabled %}    let protected = protected
         .route("/me", get(current_user::<P>))
         .route("/me/export", get(export::export_current_user::<P>))
-        .merge(consent_routes::<ApiState<P>, P::Consent>());
+        .merge(consent_routes::<ApiState<P>, P::Consent>())
+        .merge(credentials::credential_routes::<P>());
     let protected = account_layers(protected, &state);
     let reconciliation = Router::new()
         .route("/me", delete(erase_current_user::<P>))
@@ -583,11 +609,12 @@ async fn get_item<P: ApiPorts>(
 async fn create_item<P: ApiPorts>(
     State(state): State<ApiState<P>>,
 {% if context.auth_enabled %}    principal: Principal,
+    Extension(caller): Extension<Caller>,
 {% endif %}    ApiJson(request): ApiJson<SaveItemRequest>,
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
     let item = state
         .items
-        .create({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %}, request.name)
+        .create({% if context.auth_enabled %}&caller, principal.subject(){% else %}LOCAL_OWNER{% endif %}, request.name)
         .await
         .map_err(map_service_error)?;
     Ok((StatusCode::CREATED, Json(item.into())))
@@ -611,11 +638,12 @@ async fn update_item<P: ApiPorts>(
     State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
+    Extension(caller): Extension<Caller>,
 {% endif %}    ApiJson(request): ApiJson<SaveItemRequest>,
 ) -> Result<Json<ItemDto>, ApiError> {
     state
         .items
-        .update({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %}, id, request.name)
+        .update({% if context.auth_enabled %}&caller, principal.subject(){% else %}LOCAL_OWNER{% endif %}, id, request.name)
         .await
         .map(ItemDto::from)
         .map(Json)
@@ -638,10 +666,11 @@ async fn delete_item<P: ApiPorts>(
     State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
+    Extension(caller): Extension<Caller>,
 {% endif %}) -> Result<StatusCode, ApiError> {
     state
         .items
-        .delete({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %}, id)
+        .delete({% if context.auth_enabled %}&caller, principal.subject(){% else %}LOCAL_OWNER{% endif %}, id)
         .await
         .map_err(map_service_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -681,6 +710,11 @@ fn map_service_error(error: ServiceError) -> ApiError {
             "profile_erased",
             "The profile has been erased",
         ),
+        ServiceError::Repository(RepositoryError::GrantRequired(denial)) => ApiError::from(denial),
+        ServiceError::Repository(RepositoryError::InactiveToken) => ApiError::unauthenticated(),
+        ServiceError::Repository(RepositoryError::PermissionDenied) => {
+            ApiError::permission_denied()
+        }
 {% endif %}        ServiceError::NotFound => ApiError::not_found("Item not found"),
         ServiceError::Invalid(DomainError::Limit(error)) => map_limit_error(error),
         ServiceError::Invalid(error) => {
@@ -705,8 +739,9 @@ fn map_service_error(error: ServiceError) -> ApiError {
             ApiError::validation_field("afterRevision", "must not be negative")
         }
         error @ ServiceError::Repository(RepositoryError::Unavailable(_)) => {
-            baukit_telemetry::tracing::error!(%error, "repository unavailable");
-            ApiError::unavailable(REPOSITORY_RETRY_AFTER).service_wide()
+            ApiError::unavailable(REPOSITORY_RETRY_AFTER)
+                .service_wide()
+                .with_cause(error)
         }
         error @ (ServiceError::Clock | ServiceError::Random(_)) => ApiError::internal(error),
     }
@@ -743,6 +778,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% endif %}    );
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();
     document.merge(ConsentOpenApi::openapi());
+    document.merge(credentials::CredentialOpenApi::openapi());
 {% endif %}{% if context.auth_enabled and context.platform %}    document.merge(OrganizationMembershipOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
     error_response_rules().apply(&mut document);
@@ -786,7 +822,7 @@ fn error_response_rules() -> ErrorResponseRules {
         .status(
             When::Secured,
             403,
-            "permission_denied: the route needs the user's own session or a permission that the caller lacks.",
+            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl.",
         ){% endif %};
     layer_error_rules(rules)
 }

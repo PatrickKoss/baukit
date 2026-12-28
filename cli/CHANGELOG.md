@@ -9,6 +9,7 @@
 - `baukit models trace` and `baukit models verify` report a schema error with a long message as `invalid at line N` with the message. Before, TLC broke the message into several lines and the verdict was `error`.
 - The `SyncPull` trace spec rejects a `Begin` whose `isolation` is neither `RC` nor `RR`. Before, it read any other value as `RC`.
 - `baukit new` with sign-in writes the access rules of the API into `access.rs` of the API crate and lists the permissions in `backend/permissions.json`. A route without a rule answers 403.
+- The auth template adds `0032_baukit_auth_api_tokens.sql`, `0033_baukit_auth_client_grants.sql` and `0034_credential_owners.sql`, so new platform products get `backend/migrations/0035_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `baukit doctor` accepts an MCP router that the backend adds with `late.push(mcp)`.
 - `baukit doctor` looks for `permissions:` in the MCP tool definitions. Before, it looked for `required_scopes:`.
 - `baukit check maintenance` asks for `baukit_audit::activity_purges` when a product has the table `baukit_activity_entries`.

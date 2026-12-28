@@ -62,9 +62,9 @@ already authorized when revocation occurs may finish.
 accepting both kinds must branch on `principal.api_token().is_some()` in its
 policy, convert verified PATs with `Principal::from(principal.clone())`, and
 introspect only OIDC tokens. Run account checks and erasure fences for both
-branches on every request. `ApiTokenVerifier` uses the owner UUID as subject;
-resolve a different product subject in a trusted verifier with
-`baukit_auth::Principal::from_api_token` when needed.
+branches on every request. `ApiTokenVerifier` uses the owner UUID as subject.
+If that is an internal user id, resolve the authentication subject with
+`ApiTokenService::with_audit_account`.
 
 `ClientGrantPolicy` wraps any of these policies and adds the stored grant of an OAuth client, which
 the user changes and revokes in the settings of the product. It runs after the inner policy and reads

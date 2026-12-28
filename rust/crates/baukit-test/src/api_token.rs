@@ -8,7 +8,7 @@ use std::{
 
 use baukit_auth::{
     ApiToken, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenService, ApiTokenStore,
-    ApiTokenStoreError, StoredApiToken,
+    ApiTokenStoreError, MAX_LISTED_API_TOKENS, StoredApiToken,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -19,7 +19,7 @@ use uuid::Uuid;
 /// only the SHA-256 digest, returns revoked and expired tokens so the service
 /// decides the policy, and scopes revocation and listing to one owner. Like
 /// `PostgresApiTokenStore`, it refuses a second token with a taken id or digest,
-/// lists ties on `created_at` by descending id, and can cap active tokens per owner.
+/// lists active tokens first and ties on `created_at` by descending id, and can cap active tokens per owner.
 ///
 /// ```
 /// use baukit_auth::{ApiTokenService, NewApiToken};
@@ -239,6 +239,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
     fn list_for_owner(
         &self,
         owner_id: Uuid,
+        now: Timestamp,
     ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send {
         let state = self.lock();
         if let Some(failure) = state.failure.clone() {
@@ -250,7 +251,8 @@ impl ApiTokenStore for InMemoryApiTokenStore {
             .filter(|token| token.owner_id == owner_id)
             .cloned()
             .collect();
-        owned.sort_by_key(|token| Reverse((token.created_at, token.id)));
+        owned.sort_by_key(|token| Reverse((token.is_active_at(now), token.created_at, token.id)));
+        owned.truncate(MAX_LISTED_API_TOKENS);
         ready(Ok(owned))
     }
 }
@@ -258,6 +260,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
 #[cfg(test)]
 mod tests {
     use baukit_auth::{ApiTokenError, ApiTokenPolicyRejection, NewApiToken};
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -297,6 +300,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_keeps_an_active_token_that_is_older_than_a_full_page_of_revoked_ones() {
+        let store = InMemoryApiTokenStore::new();
+        let owner = Uuid::now_v7();
+        let slots = u8::try_from(MAX_LISTED_API_TOKENS).expect("few tokens");
+        for slot in 0..=slots {
+            let at = Timestamp::UNIX_EPOCH + SignedDuration::from_secs(slot.into());
+            store
+                .create(record(Uuid::from_u128(slot.into()), owner, slot, at))
+                .await
+                .expect("distinct token");
+            if slot > 0 {
+                let revoked = store.revoke(owner, Uuid::from_u128(slot.into()), at).await;
+                assert!(revoked.expect("revoke"));
+            }
+        }
+
+        let listed = store
+            .list_for_owner(owner, Timestamp::UNIX_EPOCH)
+            .await
+            .expect("list");
+
+        assert_eq!(listed.len(), MAX_LISTED_API_TOKENS);
+        assert_eq!(listed[0].id, Uuid::nil());
+    }
+
+    #[tokio::test]
     async fn list_breaks_created_at_ties_by_descending_id() {
         let store = InMemoryApiTokenStore::new();
         let owner = Uuid::now_v7();
@@ -310,7 +339,7 @@ mod tests {
         }
 
         let listed: Vec<Uuid> = store
-            .list_for_owner(owner)
+            .list_for_owner(owner, at)
             .await
             .expect("list")
             .iter()

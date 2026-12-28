@@ -288,7 +288,7 @@ deleted_since_base() {
 }
 
 list_steps() {
-  cat <<'STEPS'
+  cat <<STEPS
 {% if context.backend %}openapi fast - always -
 rust-fmt fast - always -
 migrations fast - always -
@@ -316,14 +316,14 @@ rust-msrv backend - selected -
 rust-tests backend - selected -
 rust-doctests backend - selected -
 deploy-config backend - selected -
-model-traces backend {% if context.web and context.mobile %}web-install,mobile-install{% elif context.web %}web-install{% elif context.mobile %}mobile-install{% else %}-{% endif %} selected models
+model-traces backend {% if context.web and context.mobile %}web-install,mobile-install${model_traces_after:+,$model_traces_after}{% elif context.web %}web-install${model_traces_after:+,$model_traces_after}{% elif context.mobile %}mobile-install${model_traces_after:+,$model_traces_after}{% else %}${model_traces_after:--}{% endif %} selected models
 fuzz fuzz - selected -
 images images - always -
 {% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
 web-lint web web-install always -
 web-unit web web-install selected web-e2e
-{% if not context.backend %}model-traces web web-install{% if context.mobile %},mobile-install{% endif %} selected models
+{% if not context.backend %}model-traces web web-install{% if context.mobile %},mobile-install{% endif %}${model_traces_after:+,$model_traces_after} selected models
 {% endif %}web-service-worker web web-build selected -
 {% if context.auth_enabled and not context.auth_oidc %}web-bundle web web-build selected -
 {% endif %}playwright web web-build selected web-e2e,playwright
@@ -335,7 +335,7 @@ maestro-lint mobile mobile-install selected -
 native-lint mobile mobile-install selected -
 expo-doctor mobile mobile-install selected -
 mobile-unit mobile mobile-install selected -
-{% if not context.backend and not context.web %}model-traces mobile mobile-install selected models
+{% if not context.backend and not context.web %}model-traces mobile mobile-install${model_traces_after:+,$model_traces_after} selected models
 {% endif %}{% if not context.web %}mobile-service-worker mobile mobile-install selected -
 {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-install selected -
 {% endif %}ios-check mobile mobile-install selected -
@@ -473,16 +473,25 @@ step_model_traces() { verify_models; }
 
 # model-mutants is not in --list-steps: the nightly workflow runs it.
 step_model_mutants() {
-{% if context.web %}  if paired_test_names web; then
+{% if context.web %}  if model_tests_need web; then
     BAUKIT_PLAYWRIGHT_IMAGE=1 sh scripts/quality-gate.sh --step web-install
   fi
-{% endif %}{% if context.mobile %}  if paired_test_names mobile; then
+{% endif %}{% if context.mobile %}  if model_tests_need mobile; then
     sh scripts/quality-gate.sh --step mobile-install
   fi
-{% endif %}  verify_models --mutants
+{% endif %}  if has_traced_model; then
+    for earlier in $(printf %s "${model_traces_after:-}" | tr , ' '); do
+      sh scripts/quality-gate.sh --step "$earlier"
+    done
+  fi
+  verify_models --mutants
 }
 {% if context.web or context.mobile %}
-paired_test_names() {
+model_tests_need() {
+  if [ -n "${model_traces_after:-}" ]; then
+    has_traced_model
+    return
+  fi
   [ -f models/verify.toml ] \
     && grep -Eq "^[^#]*[^#[:alnum:]_-]$1([^[:alnum:]_-]|\$)" models/verify.toml
 }

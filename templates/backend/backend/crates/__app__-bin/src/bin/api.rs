@@ -43,17 +43,19 @@ use {{ context.app_crate }}_bin::connect_database;
 use {{ context.app_crate }}_bin::end_background_work;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
 {% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::manage_url;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::operations_router;
 {% if context.platform and context.auth_enabled %}use {{ context.app_crate }}_bin::platform::product_erasure;
 {% elif context.platform %}use {{ context.app_crate }}_bin::platform::spawn_erasure_reports;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::product_credentials;
+{% endif %}{% if context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::profile_erasure;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
 {% endif %}use {{ context.app_crate }}_bin::spawn_secret_reload;
 use {{ context.app_crate }}_bin::sync_trace;
 use {{ context.app_crate }}_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
-{% if context.auth_enabled and not context.platform %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresUserRepository;
+{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% endif %}use {{ context.app_crate }}_services::ItemService;
 {% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
 {% endif %}
@@ -73,7 +75,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 {% if context.auth_enabled %}        .requires_redis()
 {% endif %}        .load_reloadable()?;
     if env::args().any(|argument| argument == CHECK_CONFIG_FLAG) {
-        return Ok(config.unknown_keys.reject()?);
+{% if context.auth_enabled %}        manage_url(&config)?;
+{% endif %}        return Ok(config.unknown_keys.reject()?);
     }
     if env::args().any(|argument| argument == PROBE_READINESS_FLAG) {
         let ops = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), config.ops.port);
@@ -184,25 +187,24 @@ impl Backend {
         let item_service = ItemService::new(Arc::new(items), SystemClock, OsSecretRng);
 {% else %}        let items = PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace.clone());
         let item_service = ItemService::new(Arc::new(items), SystemClock, OsSecretRng);
-{% endif %}        let users = UserService::new(Arc::new(PostgresUserRepository::new(
-            pool.clone(),
-            erasure_service.store().clone(),
-        )));
+{% endif %}        let users = PostgresUserRepository::new(pool.clone(), erasure_service.store().clone());
+        let credentials = product_credentials(&pool, &users)?;
         let verifier = auth_verifier(&config.product.auth, config.startup.budget).await?;
-        let auth = AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %});
-        let api_state = ApiState {
+{% if context.platform %}        let product = product_erasure(pool.clone(), &config.product)?;
+{% else %}        let product = profile_erasure(pool.clone())?;
+{% endif %}        let api_state = ApiState {
             items: item_service.clone(),
-            users,
-            auth: auth.clone(),
+            users: UserService::new(Arc::new(users)),
+            auth: AuthState::from_shared(Arc::clone(&verifier)),
             erasure: ErasureApi {
                 service: erasure_service,
-{% if context.platform %}                product: Arc::new(product_erasure(&config.product).with_sync_trace(sync_trace)),
-{% else %}                product: Arc::new(PostgresProfileErasure::default().with_sync_trace(sync_trace)),
-{% endif %}            },
+                product: Arc::new(product.with_sync_trace(sync_trace)),
+            },
             consent: ConsentService::new(
                 consent_store(pool.clone())?,
                 config.product.consent.policy()?,
             ),
+            credentials,
         };
         Ok(Self {
             api: ApiDependencies {
@@ -210,8 +212,9 @@ impl Backend {
                 item_service,
                 session_keys: data_keys.browser_sessions(),
                 api_state,
-                auth,
-{% if context.mcp %}                verifier,
+{% if context.mcp %}                auth: Arc::clone(&verifier),
+                verifier,
+{% else %}                auth: verifier,
 {% endif %}                rate_limit_store: None,
             },
             pool_metrics: Some(pool_metrics),

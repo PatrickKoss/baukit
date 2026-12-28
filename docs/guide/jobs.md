@@ -136,6 +136,7 @@ impl JobHandler for DemoJobHandler {
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
             .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
+        self.check_requester(job, &payload).await?;
         tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
@@ -145,6 +146,9 @@ impl JobHandler for DemoJobHandler {
     }
 }
 ```
+
+With `--auth`, the payload names the user and the credential that asked for the job. `check_requester`
+calls `recheck_credential`, and a job whose token or client grant ended is not done.
 
 The error you return decides what happens next:
 

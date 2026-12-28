@@ -44,6 +44,22 @@ While it runs, the gate samples the host every 15 s and appends one line per sam
 
 `model-traces` runs `baukit models verify`, which checks that the code follows the models. It fails when an event of a trace spec has no emission point in the code, runs the paired tests that `models/verify.toml` declares, and checks the traces they write and the golden traces with TLC. A paired test that writes no trace line fails the step. Without a trace spec under `models/` the step does nothing and costs no build. A full run starts it, and so does a change that selects {% if context.backend %}the `backend` lane{% elif context.web %}the `web` lane{% else %}the `mobile` lane{% endif %} or the token `models`. When a paired test covers code that another lane builds, add `model-traces` to the globs of that code under `[quality.affected]`. Without it, a change to that code starts the step neither with `--affected` nor in a full gate that finds its earlier pass in the result cache.{% if context.backend %} The step starts one PostgreSQL server for the tests, as `rust-tests` does. The nightly workflow also runs `--step model-mutants`, which plants the bug each paired test declares and fails when the traces still pass.{% if context.web or context.mobile %} That step first installs the packages of {% if context.web and context.mobile %}`web/` or `mobile/`{% elif context.web %}`web/`{% else %}`mobile/`{% endif %} when `models/verify.toml` names the folder, for example in `command` or in the `file` of a mutant.{% endif %}{% endif %}
 
+{% if context.web or context.mobile %}A checkout holds no built files, so a paired test that imports a package of your own workspace fails until something builds that package. Put the build into a step of its own and name it in `model_traces_after` in `scripts/quality-gate.local.sh`. `model-traces` then starts after it{% if context.backend %}, and `model-mutants` runs the installs and that step first{% endif %}. Separate several steps with commas:
+
+```sh
+export model_traces_after=workspace-packages
+
+local_steps() {
+  echo "workspace-packages packages {% if context.web and context.mobile %}web-install,mobile-install{% elif context.web %}web-install{% else %}mobile-install{% endif %} selected -"
+}
+
+step_workspace_packages() {
+  corepack pnpm --filter './packages/*' run build
+  count uncounted "builds the workspace packages"
+}
+```
+
+{% endif %}
 `models-inductive` runs `sh scripts/models-inductive.sh`. It does nothing until a model under `models/` declares `IndInv ==`. Then it installs the Apalache jar Baukit pins, verified by sha256, into `.tools/bin` and checks that `IndInv` holds initially, is kept by every step and implies `Safety`, and that it is satisfiable. It needs Java 17 or later.
 {% if context.backend %}
 `mutants` runs cargo-mutants on the Rust lines changed since the merge base with `origin/main`, or since `BAUKIT_BASE_REVISION` when it is set; `BAUKIT_MUTANTS_BUDGET` replaces `first_run` and `later` with its seconds. It first estimates the run from the per-mutant time of the last nightly full run, kept in `.mutants/timing.json`. An estimate above `later` of `[quality.mutants_budget_seconds]` in `baukit.toml` runs nothing, prints `deferred to nightly` and shows as `not tested`; `make mutants-diff` then runs the same check by hand without the budget.
