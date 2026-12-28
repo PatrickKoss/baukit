@@ -3,6 +3,7 @@
 mod support;
 
 mod adapter_vs_fake;
+mod failure_log;
 mod redis;
 mod redis_reload;
 mod redis_tls;
