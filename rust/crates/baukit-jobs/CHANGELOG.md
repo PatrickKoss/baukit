@@ -11,6 +11,7 @@ All notable changes to `baukit-jobs` are documented here.
 ### Fixed
 
 - A worker whose drain timeout is not longer than `WorkerConfig::release_reserve` (5 s) releases a claim that commits after shutdown began. Before, it gave up on that claim at once, and the job stayed `running` until its lease expired and lost an attempt. The reserve now takes at most half of the drain timeout, so running attempts also get the other half to finish.
+- The text of `StoreError::Database` and the log lines of the worker and of the enqueue listener name the SQLSTATE, table and constraint of a database error. Before, they showed PostgreSQL's message, which can repeat a value of a row. The source still holds that message.
 
 ## [0.52.0] - 2026-12-25
 
