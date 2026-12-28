@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- Add `blobWorkers` to `PolicyOptions`. It adds `blob:` to `worker-src` and is off by default. Clerk's
+  browser SDK runs its timers in a worker from a `blob:` URL. Under `worker-src 'self'` Chromium blocks
+  that worker, and the SDK does not fall back to the timers of the page: it refreshes the session once
+  after the page loads and never again, also while the tab is in front. `getToken()` still works.
+
 ## 0.52.0
 
 ### Changed

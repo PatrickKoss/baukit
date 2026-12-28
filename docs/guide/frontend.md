@@ -178,6 +178,8 @@ In the web template, `csp/origins.ts` names a slot for each runtime origin with 
 
 Clerk and WorkOS products add vendor origins there too. Clerk's frontend API is the `@CLERK_PUBLISHABLE_KEY@` slot, which the image fills with the host the key encodes.
 
+Clerk's browser SDK runs its timers in a worker from a `blob:` URL, and [Clerk's CSP guide](https://clerk.com/docs/guides/secure/best-practices/csp-headers) asks for `blob:` in `worker-src`. The templates set `blobWorkers: true` for Clerk, and the policy of every other product keeps `worker-src 'self'`. Without the option, Chromium blocks the worker and the SDK does not fall back to the timers of the page. It refreshes the session once after the page loads and never again, also while the tab is in front. `getToken()` still works. An app that hosts Clerk's script itself needs the option too. The payment page policy keeps `worker-src 'self'`.
+
 The build then does three things:
 
 1. The Vite plugin in `csp/vite-plugin.ts` hashes every inline script with `inlineScripts` and `hashSource`, calls `contentSecurityPolicyTemplate` and writes `dist/csp-template.txt`, one directive per line.
