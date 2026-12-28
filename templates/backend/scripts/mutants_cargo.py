@@ -3,9 +3,10 @@
 
 It runs the real cargo from BAUKIT_MUTANTS_CARGO. Around each test run it removes the test
 containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they created during the
-mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
-stops the run at once, before the tests that started containers clean up after themselves, and
-cargo-mutants stops a test run that times out the same way.
+mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. It also drops the test
+databases that nothing is connected to on the server in BAUKIT_MUTANTS_POSTGRES, which the mutation
+run started for itself. A mutant that fails a test stops the run at once, before the running tests
+clean up after themselves, and cargo-mutants stops a test run that times out the same way.
 
 Before each call it copies the outcomes.json that BAUKIT_MUTANTS_OUTCOMES names. cargo-mutants
 writes that file again after every mutant, so a kill can leave half of it.
@@ -20,11 +21,12 @@ import sys
 from pathlib import Path
 
 from process_runner import start_process
-from shared_postgres import remove_leftover_containers
+from shared_postgres import drop_leftover_databases, remove_leftover_containers
 
 CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
 TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
 STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+POSTGRES_VARIABLE = "BAUKIT_MUTANTS_POSTGRES"
 OUTCOMES_VARIABLE = "BAUKIT_MUTANTS_OUTCOMES"
 SAVED_SUFFIX = ".saved"
 SIGNALLED_EXIT = 128
@@ -39,6 +41,8 @@ def runs_tests(arguments: list[str]) -> bool:
 def remove_leftovers() -> None:
     tree = Path(os.environ[TREE_VARIABLE])
     remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
+    if server_url := os.environ.get(POSTGRES_VARIABLE):
+        drop_leftover_databases(server_url)
 
 
 def saved_outcomes(outcomes: Path) -> Path:

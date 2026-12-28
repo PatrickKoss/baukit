@@ -69,6 +69,7 @@ const responseTo = (request) => {
     respondWith: (value) => {
       response = value;
     },
+    waitUntil: () => undefined,
   });
   return response;
 };

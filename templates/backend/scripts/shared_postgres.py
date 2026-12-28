@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
+from urllib.parse import urlsplit
 
 from process_runner import run_process, start_process
 
@@ -19,6 +20,14 @@ URL_VARIABLE = "BAUKIT_TEST_POSTGRES_SERVER_URL"
 TEST_LABEL = "label=dev.baukit.test=true"
 MANIFEST_LABEL = "dev.baukit.test.manifest-dir"
 DOCKER_NETWORKS = {"bridge", "host", "none"}
+POSTGRES_PORT = 5432
+DROP_UNUSED_DATABASES = """
+SELECT format('DROP DATABASE %I', datname) FROM pg_database AS test
+WHERE starts_with(datname, 'baukit_test_') AND NOT EXISTS (
+  SELECT FROM pg_stat_activity
+  WHERE datid = test.oid AND backend_type = 'client backend'
+) \\gexec
+"""
 STOP_SECONDS = 30
 READ_BYTES = 4096
 
@@ -146,6 +155,29 @@ def remove_leftover_containers(directory: Path, networks_since: float | None = N
             run_process(command, capture_output=True)
     if networks_since is not None:
         remove_networks(networks - DOCKER_NETWORKS, networks_since)
+
+
+def drop_leftover_databases(server_url: str) -> None:
+    """Drop the databases that killed tests left on the shared server with this superuser URL.
+
+    baukit-test starts the name of each database it creates with `baukit_test_`. A database with a
+    connection stays, also when the connection opens after the check: DROP DATABASE refuses it.
+    """
+    server = urlsplit(server_url)
+    published = f":{server.port}->{POSTGRES_PORT}/tcp"
+    listing = run_process(
+        ["docker", "ps", "--filter", TEST_LABEL, "--format", "json"],
+        capture_output=True,
+        text=True,
+    )
+    for container in map(json.loads, listing.stdout.splitlines()):
+        if published in container["Ports"]:
+            client = ["psql", "--no-psqlrc", "--quiet", "--username", server.username]
+            run_process(
+                ["docker", "exec", "--interactive", container["ID"], *client],
+                input=DROP_UNUSED_DATABASES,
+                text=True,
+            )
 
 
 def remove_networks(names: set[str], since: float) -> None:

@@ -266,6 +266,8 @@ Edit it there, not here.
 - No bulk suppression: no `eslint-suppressions.json` or `--suppress-all`, no clippy `-A`/`--cap-lints`
   in gate scripts, no lint set to `allow` in `[lints]` or `.cargo/config.toml` rustflags, no eslint rule
   set to `off`/`warn` outside `@baukit/eslint-config`, no golangci `disable`/`exclude` settings.
+  Only the mutated builds of `make mutants` cap lints (`cap_lints` in `backend/.cargo/mutants.toml`),
+  because a mutated body leaves unused variables, and a denied warning would keep the tests from running.
 - No file grows past 1000 lines (Rust) or 500 lines (TS). Allowlisted files may not grow at all: split them.
 - Domain logic stays free of frameworks. I/O sits behind a port with an adapter, and services orchestrate.
 - TypeScript parses untrusted data with guards (`@baukit/type-guards`), never `as unknown as T`.

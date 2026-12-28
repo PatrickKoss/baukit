@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CACHE_STRATEGIES, type CacheStrategy } from './cache-strategy.js';
 import {
   createFetchListener,
-  type FetchLikeEvent,
   type FetchLikeRequest,
   type FetchListenerPorts,
 } from './fetch-handler.js';
+import { dispatch } from './test-support/fetch-event.js';
 
 const APP_ORIGIN = 'https://app.example.com';
 const OPTIONS = { appOrigin: APP_ORIGIN, storedPaths: ['/plans'] };
@@ -58,20 +58,6 @@ function ports(
       cloneResponse: (response) => ({ ...response }),
     },
   };
-}
-
-function dispatch(
-  listener: (event: FetchLikeEvent<FetchLikeRequest, TestResponse>) => void,
-  request: FetchLikeRequest,
-): Promise<TestResponse> | undefined {
-  let response: Promise<TestResponse> | undefined;
-  listener({
-    request,
-    respondWith: (value) => {
-      response = value;
-    },
-  });
-  return response;
 }
 
 afterEach(() => {
