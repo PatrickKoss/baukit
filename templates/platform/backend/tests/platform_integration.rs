@@ -445,6 +445,32 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
     Ok(())
 }
 
+const REJECT_REPORTS: &str = "
+    CREATE FUNCTION reject_report() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        RAISE EXCEPTION 'rejected %', NEW.erasure_id USING ERRCODE = 'invalid_text_representation';
+    END $$;
+    CREATE TRIGGER reject_report BEFORE UPDATE ON platform_erasures
+        FOR EACH ROW EXECUTE FUNCTION reject_report()";
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_failed_erasure_write_logs_its_cause_once_and_no_value_of_the_row()
+-> Result<(), Box<dyn Error>> {
+    let (_fixture, pool) = database::start().await?;
+    begin_erasure(&pool).await?.commit().await?;
+    sqlx::raw_sql(REJECT_REPORTS).execute(&pool).await?;
+    let erasures = PostgresPlatformErasures::new(pool.clone());
+    let capture = baukit_test::TraceCapture::install();
+
+    let reported = erasures.mark_reported(ERASURE_ID.parse()?).await;
+
+    assert!(reported.is_err());
+    baukit_test::assert_failure_logged_once(&capture, ERASURE_ID);
+    pool.close().await;
+    Ok(())
+}
+
 /// Waits until `task` ends or waits for a lock, so that the caller can commit what it holds.
 async fn blocked_or_done<T>(
     pool: &sqlx::PgPool,
