@@ -3,7 +3,7 @@ use std::{error::Error, sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
-    http::{Method, Request, StatusCode, header},
+    http::{Method, Request, StatusCode, header, request::Builder},
     response::IntoResponse as _,
 };
 {% if context.auth_enabled %}use baukit_auth::AuthState;
@@ -176,17 +176,13 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
             "validation_failed",
         ),
     ] {
-        let request = Request::builder().method(Method::POST).uri("/items");
+        let request = Request::post("/items");
 {% if context.auth_enabled %}        let request = request.header(
             header::AUTHORIZATION,
             baukit_test::authorization_header(&token)?,
         );
-{% endif %}        let request = if let Some(content_type) = content_type {
-            request.header(header::CONTENT_TYPE, content_type)
-        } else {
-            request
-        };
-        let response = app.clone().oneshot(request.body(Body::from(body))?).await?;
+{% endif %}        let request = with_content_type(request, content_type).body(Body::from(body))?;
+        let response = app.clone().oneshot(request).await?;
         assert_eq!(response.status(), status, "{code}");
         let response_body: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await?)?;
@@ -194,6 +190,13 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
     }
 
     Ok(())
+}
+
+fn with_content_type(request: Builder, content_type: Option<&str>) -> Builder {
+    match content_type {
+        Some(content_type) => request.header(header::CONTENT_TYPE, content_type),
+        None => request,
+    }
 }
 
 /// The number at `pointer` in the schema, which the API must enforce.

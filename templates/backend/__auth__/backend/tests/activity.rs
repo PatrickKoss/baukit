@@ -32,7 +32,7 @@ fn feed_path() -> String {
 async fn feed(world: &World, subject: &str) -> TestResult<Vec<Value>> {
     let page = world.get(&world.session(subject)?, &feed_path()).await?;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    let items = page.body["items"].as_array();
+    let items = page.body.get("items").and_then(Value::as_array);
     Ok(items.ok_or("the page has no items")?.clone())
 }
 

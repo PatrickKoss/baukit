@@ -87,6 +87,7 @@ impl<G: ClientGrantStore> ClientGrantStore for FeedClientGrants<G> {
         }
     }
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn touch_last_used(
         &self,
         owner_id: Uuid,
@@ -98,6 +99,7 @@ impl<G: ClientGrantStore> ClientGrantStore for FeedClientGrants<G> {
             .await
     }
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn change(
         &self,
         owner_id: Uuid,
@@ -108,6 +110,7 @@ impl<G: ClientGrantStore> ClientGrantStore for FeedClientGrants<G> {
         self.grants.change(owner_id, grant_id, change, now).await
     }
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn revoke(
         &self,
         owner_id: Uuid,
@@ -117,6 +120,7 @@ impl<G: ClientGrantStore> ClientGrantStore for FeedClientGrants<G> {
         self.grants.revoke(owner_id, grant_id, revoked_at).await
     }
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn reconnect(
         &self,
         owner_id: Uuid,
@@ -126,6 +130,7 @@ impl<G: ClientGrantStore> ClientGrantStore for FeedClientGrants<G> {
         self.grants.reconnect(owner_id, grant_id, replacement).await
     }
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn list_for_owner(
         &self,
         owner_id: Uuid,

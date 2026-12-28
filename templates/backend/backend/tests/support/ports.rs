@@ -6,7 +6,6 @@ use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryCli
 
 {% endif %}use baukit_test::{SeededSecretRng, SimClock};
 
-use {{ context.app_crate }}_api::ActivityApi;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
 {% endif %}use {{ context.app_crate }}_api::ApiPorts;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;

@@ -60,7 +60,7 @@ impl ToolService for WriteTool {
         _cancellation: CancellationToken,
     ) -> Result<Value, ToolError> {
         self.started.notify_one();
-        if arguments["slow"] == true {
+        if arguments.get("slow") == Some(&Value::Bool(true)) {
             self.resume.notified().await;
         }
         let written = self.write(principal.subject()).await;

@@ -16,7 +16,8 @@ use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, Val
 {% if context.worker %}use baukit_runtime::{DrainBudget, DrainBudgetError};
 {% endif %}use baukit_sync::trace::{SyncTrace, SyncTraceError};
 
-{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
+{% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
+use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::ItemPullPage;
@@ -739,10 +740,7 @@ fn audit_log(
 }
 
 /// The activity feed that the product reads, with the names of credentials and items.
-pub type ProductActivity = {{ context.app_crate }}_api::ActivityApi<
-    baukit_audit::PostgresActivityLog,
-    ProductActivityLabels,
->;
+pub type ProductActivity = ActivityApi<baukit_audit::PostgresActivityLog, ProductActivityLabels>;
 
 pub type ProductActivityLabels = (
     baukit_data_subject::activity::PostgresCredentialLabels,
@@ -751,7 +749,7 @@ pub type ProductActivityLabels = (
 
 /// The feed in PostgreSQL. Add the labels of a new kind of target here.
 pub fn product_activity(pool: &sqlx::PgPool) -> ProductActivity {
-    {{ context.app_crate }}_api::ActivityApi {
+    ActivityApi {
         log: baukit_audit::PostgresActivityLog::new(pool.clone()),
         labels: (
             baukit_data_subject::activity::PostgresCredentialLabels::new(pool.clone()),
