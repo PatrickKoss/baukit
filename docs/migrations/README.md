@@ -348,7 +348,9 @@ crates and packages your product uses.
       `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
 40. Web apps with a backend and sign-in: add the page for connected assistants and API tokens at
     `/settings/permissions`.
-    - Copy `web/src/permissions/`, `web/e2e/qa-permissions.ts` and `web/e2e/tests/permissions.spec.ts`.
+    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts` and
+      `web/e2e/tests/permissions.spec.ts`. If you still have the dialog example, its `ValidatedField` in
+      `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
     - Merge the changes in `web/src/App.tsx`, `web/src/app-hooks.ts` (`useLocationSearch` also returns the path),
       `web/src/routes.ts` and its test, `web/src/settings/settings-page.tsx` and its test, `web/e2e/qa.config.ts`,
       `web/e2e/navigation-back.json`, and the specs `qa-api-failure`, `qa-keyboard` and `qa-back`.
@@ -653,6 +655,15 @@ crates and packages your product uses.
     - In `erasure.rs` of the `-postgres` crate, replace `.map_err(|error| sqlx::Error::Protocol(error.to_string()))` with
       `.map_err(into_sqlx_error)` from `baukit_core::error_text`, so that the log names why an erasure failed. Search
       your own code for `Protocol(error.to_string())` and replace it the same way.
+    - In `lib.rs` of the `-api` crate, map `RepositoryError::ProfileErased` to `ErasureError::ProfileErased.into()`, so
+      that the answer has the header `WWW-Authenticate`. Do the same where your own code builds this 401 by hand.
+    - `GrantCheck` calls your `GrantOwner::owner_of` a second time when the grant store fails. Return `Ok(None)` for an
+      erased account, as the template does. A test fake that allows only one lookup needs a change.
+75. Web apps that call `startScrollHistory()`: Back, Forward and reload also return to the old position when the app shows
+    a short screen between two tall ones, or takes longer than 5 seconds to load. Nothing to copy.
+    - Remove your own workaround for this, if you have one.
+    - The app root has to grow with its content. With a fixed `height: 100%` on `html`, `body` and the app root, a short
+      screen of a single frame can still lose the position. Use `min-height` there.
 
 ## Upgrading 0.51.4 to 0.52.0
 

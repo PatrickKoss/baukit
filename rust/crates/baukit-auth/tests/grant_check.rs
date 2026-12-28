@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use axum::{
     Extension, Router,
@@ -35,6 +38,17 @@ impl GrantOwner for Accounts {
     async fn owner_of(&self, principal: &Principal) -> Result<Option<Uuid>, GrantOwnerError> {
         assert_eq!(principal.subject(), "alice");
         self.0.clone()
+    }
+}
+
+/// Accounts whose only account goes away after the first lookup.
+#[derive(Default)]
+struct ErasedAfterLookup(AtomicBool);
+
+impl GrantOwner for ErasedAfterLookup {
+    async fn owner_of(&self, _principal: &Principal) -> Result<Option<Uuid>, GrantOwnerError> {
+        let erased = self.0.swap(true, Ordering::SeqCst);
+        Ok((!erased).then(Uuid::now_v7))
     }
 }
 
@@ -220,6 +234,22 @@ async fn a_failed_lookup_is_an_outage_and_an_unknown_account_is_refused() -> Res
     world.store.fail_with(ClientGrantStoreError::new("down"));
     let refused = world.send(Method::GET, "/notes", Some(assistant())).await?;
     assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_account_that_goes_away_during_the_grant_read_is_unknown() -> Result<(), TestError> {
+    let world = World::new();
+    world
+        .store
+        .fail_with(ClientGrantStoreError::new("the account was erased"));
+    let accounts = Arc::new(ErasedAfterLookup::default());
+    let check = GrantCheck::new(world.grants(), accounts, ManageUrl::new(MANAGE)?);
+    let refused = check.caller(&assistant()).await;
+    assert!(
+        matches!(refused, Err(GrantDenial::UnknownAccount)),
+        "{refused:?}"
+    );
     Ok(())
 }
 
