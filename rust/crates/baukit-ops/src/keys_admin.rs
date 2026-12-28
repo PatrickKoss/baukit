@@ -305,9 +305,12 @@ mod tests {
     #[tokio::test]
     async fn missing_or_wrong_tokens_get_401_and_request_nothing() {
         let rings = OneRing::default();
+        let token = LiveSecret::fixed(Secret::new(TOKEN.to_owned()));
+        let router = rotate_keys_router(rings.clone(), token);
         for authorization in [None, Some("Bearer wrong-token"), Some(TOKEN)] {
-            let (status, body) = rotate(&rings, authorization, SESSIONS).await;
+            let (status, headers, body) = send_for_headers(&router, authorization, SESSIONS).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{authorization:?}");
+            assert_eq!(headers["www-authenticate"], "Bearer", "{authorization:?}");
             assert_eq!(body["error"]["code"], "unauthenticated");
         }
         assert_eq!(rings.requests(), 0);

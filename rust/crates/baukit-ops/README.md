@@ -86,7 +86,7 @@ The `data-keys` feature has `keys_admin::rotate_keys_router(rings, token)`, whic
 | 202 `{"rotation":"accepted"}` | the next pass of the rotation makes a new key |
 | 200 `{"rotation":"already_running"}` | a rotation is under way, nothing changed |
 | 404 | no ring has that name |
-| 401 | the token is missing or wrong |
+| 401 with `WWW-Authenticate: Bearer` | the token is missing or wrong |
 | 503 | the key store or, with an audit log, the audit store does not answer. Nothing was requested if the code is `audit_unavailable` |
 
 `keys_admin::audited_rotate_keys_router(rings, token, audit)` records each call that has the right token in a

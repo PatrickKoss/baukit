@@ -223,8 +223,11 @@ async fn callers_without_the_admin_token_are_denied_and_change_nothing() -> Test
         Some(TOKEN),
         Some("Basic b3BzOmFkbWlu"),
     ] {
-        let (status, response) = harness.put(authorization, body.to_owned()).await?;
+        let (status, headers, response) = harness
+            .put_for_headers(authorization, body.to_owned())
+            .await?;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{authorization:?}");
+        assert_eq!(headers["www-authenticate"], "Bearer", "{authorization:?}");
         assert!(response.contains("unauthenticated"), "{response}");
     }
     assert_eq!(harness.emit_debug_lines(), "");
