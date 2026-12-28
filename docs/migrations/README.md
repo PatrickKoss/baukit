@@ -439,6 +439,32 @@ crates and packages your product uses.
       run `pnpm run back-flow` and `pnpm run screens` in `mobile/`.
     - Add `stopApp: false` to each of your own flows that launches with `clearState: true`. `maestro-lint.sh` reports a
       flow without it.
+56. Backends with sign-in: people can create API tokens and manage connected OAuth clients.
+    - Copy the migrations `0032_baukit_auth_api_tokens.sql`, `0033_baukit_auth_client_grants.sql` and
+      `0034_credential_owners.sql` under your next free numbers. Tokens and grants belong to `user_identities`, so they
+      go with that row. The platform migration of a new product has a later number now. Keep your own file and its path
+      in `baukit.toml`.
+    - Copy `credentials.rs` in the `-api`, `-bin` and `-postgres` crates and `erasure.rs` in `-postgres`. Merge
+      `access.rs`, `export.rs`, `lib.rs`, `compose.rs`, `permissions.rs`, `rate_limits.rs` and `bin/api.rs`.
+    - Set `auth.manage_url` in every environment except local. The API does not start without it. It is the page where
+      a person changes a grant, `<web origin>/settings/permissions`. A product with only a phone app needs an https
+      address on its domain that opens the app on that page. A custom scheme is refused.
+    - The write methods of your repositories take the `Caller` and call `recheck` after your own statements and before
+      an audit entry. A job that a request asked for stores `Requester` and calls `recheck_credential` in its own
+      transaction. The payload of the item job has the new field `requested_by`. Drain the old jobs before the upgrade.
+    - `PostgresProfileErasure::new` takes the audit log. Use `profile_erasure(pool)`. It withdraws consents with
+      `withdraw_and_erase_consents`. Step 22 has the order of its locks. Keep it when you add tables.
+    - `router(..)` takes the access table, `ApiDependencies.auth` is an `Arc`, and `protect_routes` takes the grant
+      check. A router nested under a prefix needs access rules with that prefix.
+    - `/me/export` has the categories `api_tokens` and `agent_grants`. Merge `data-inventory.toml` and the rows A-15 to
+      A-20 of `docs/threat-model.md`, and copy `tests/credentials.rs`.
+    - Regenerate `openapi.json` and `openapi.d.ts`.
+57. Code that uses `baukit-auth` or `baukit-test` directly:
+    - `list_for_owner` of an API token store takes the time as second argument and returns at most 200 tokens, active
+      ones first. `ApiTokenVerifier` has a type parameter for the resolver of the subject.
+    - `PostgresApiTokenStore::with_audit_events` commits the entry with the change. Remove `with_audit_events` from the
+      `ApiTokenService` then, or each change has two entries.
+    - `assert_access_table` probes with an API token, so its router keeps the layer `check_client_grant`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
