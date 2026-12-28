@@ -4,7 +4,9 @@ use std::error::Error;
 {% endif %}
 use axum::{Router, http::Method};
 {% if context.auth_enabled %}use baukit_auth::{
-    AuthState, IdentityVerifier, ProviderVerifier, browser_session::PendingRotations,
+    ApiTokenAuditAccount, ApiTokenVerifier, AuthState, IdentityVerifier, ProviderVerifier,
+    browser_session::PendingRotations,
+    client_grant::{GrantCheck, GrantOwner},
 };
 {% endif %}use baukit_config::{% if context.auth_enabled %}{BaukitConfig, Environment}{% else %}BaukitConfig{% endif %};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
@@ -13,6 +15,7 @@ use baukit_core::{clock::SystemClock, rng::OsSecretRng};
     client_telemetry_router,
 };
 {% else %}use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
+{% endif %}{% if context.mcp %}use baukit_mcp::ClientGrantPolicy;
 {% endif %}{% if context.auth_enabled %}use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 {% else %}use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 {% endif %}{% if context.auth_enabled or context.platform %}use sqlx::PgPool;
@@ -30,7 +33,8 @@ use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% endif %}
 {% if context.auth_enabled %}use crate::IdentityDeleter;
 use crate::{
-    BrowserSessionDependencies, BrowserSessionKeys, browser_session_router, protect_routes,
+    BrowserSessionDependencies, BrowserSessionKeys, browser_session_router, manage_url,
+    protect_routes,
 };
 {% endif %}{% if not context.auth_enabled and not context.platform %}use crate::ItemStore;
 {% endif %}{% if context.auth_enabled %}use crate::{ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, security_txt_router};
@@ -64,6 +68,8 @@ impl ApiPorts for ProductPorts {
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = crate::ProductAuditEvents;
     type Consent = crate::ProductConsentStore;
+    type ApiTokens = crate::ProductApiTokenStore;
+    type ClientGrants = crate::ProductClientGrantStore;
 {% elif context.platform %}    type Items = PostgresItemRepository;
 {% else %}    type Items = ItemStore;
 {% endif %}}
@@ -86,7 +92,8 @@ pub struct ApiDependencies<P: ApiPorts{% if context.auth_enabled %}, V = Provide
 {% endif %}    pub item_service: ApiItemService<P>,
 {% if context.auth_enabled %}    pub session_keys: BrowserSessionKeys,
     pub api_state: ApiState<P>,
-    pub auth: AuthState<V>,
+    /// Verifies the tokens of the identity provider. `compose_api` puts the API tokens in front.
+    pub auth: Arc<V>,
 {% endif %}{% if context.mcp %}    pub verifier: Arc<ProviderVerifier>,
 {% endif %}    /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
     pub rate_limit_store: Option<SharedRateLimitStore>,
@@ -106,11 +113,15 @@ pub struct ComposedApi {
 /// # Errors
 ///
 /// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid,
-/// a route of the OpenAPI document has no access rule or a backing service cannot be reached.
+/// `auth.manage_url` is missing or wrong, a route of the OpenAPI document has no access rule or a
+/// backing service cannot be reached.
 pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     config: &BaukitConfig<ProductConfig>,
     deps: &ApiDependencies<P, V>,
-) -> Result<ComposedApi, Box<dyn Error>> {
+) -> Result<ComposedApi, Box<dyn Error>>
+where
+    P::Users: GrantOwner + ApiTokenAuditAccount + Clone,
+{
     let rate_limit_options = RateLimitOptions::from_config(&config.rate_limit)?;
     let redis = match deps.rate_limit_store {
         Some(_) => None,
@@ -122,6 +133,13 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     let limits = rate_limits(deps, &rate_limit_options, redis.as_ref());
     let mut http = public_http_options(config)?;
     let access = access_table()?;
+    let users = deps.api_state.users.repository();
+    let credentials = deps.api_state.credentials.clone();
+    let grants = GrantCheck::new(credentials.grants, Arc::clone(users), manage_url(config)?);
+    let tokens = credentials
+        .tokens
+        .with_audit_account(P::Users::clone(users));
+    let auth = AuthState::new(ApiTokenVerifier::new(tokens, Arc::clone(&deps.auth)));
     let mut late = vec![security_txt_router(), client_telemetry()];
     let mut late_routes = vec![
         (Method::GET, SECURITY_TXT_ROUTE),
@@ -151,7 +169,10 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         mcp_caller_verifier(config, &deps.verifier).await?,
         mcp_services,
         mcp_store(config, limits.as_ref())?,
-        mcp_policy(&config.product.auth, &config.product.mcp)?,
+        ClientGrantPolicy::new(
+            mcp_policy(&config.product.auth, &config.product.mcp)?,
+            grants.clone(),
+        ),
     )
     .await?;
     if config.product.mcp.enabled {
@@ -162,7 +183,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
 {% endif %}    let api = protect_routes(
         routes(deps.api_state.clone()),
         late,
-        deps.auth.clone(),
+        auth{% if context.platform %}.clone(){% endif %},
+        grants{% if context.platform %}.clone(){% endif %},
         &access,
         limits.as_ref(),
     )?;
@@ -171,7 +193,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         .merge(protect_routes(
             organizations,
             [],
-            deps.auth.clone(),
+            auth,
+            grants,
             &access,
             limits.as_ref(),
         )?)

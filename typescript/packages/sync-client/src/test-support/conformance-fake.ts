@@ -127,6 +127,7 @@ export type FakeDefect =
   | 'refusal replaces a newer edit'
   | 'old page replaces a newer row'
   | 'pending edit hides a newer row'
+  | 'equal page replaces a pending edit'
   | 'refusal settles without the server row'
   | 'refusal applies only a newer revision'
   | 'refusal applies only a newer time'
@@ -177,7 +178,8 @@ function applyPulledRow(
   if (defects.has('old page replaces a newer row') && !hasPending) {
     rows.set(key(remote.row), clone(remote));
   } else if (!defects.has('pending edit hides a newer row') || !hasPending) {
-    mergeServerRow(rows, remote, hasPending);
+    const isGuarded = hasPending && !defects.has('equal page replaces a pending edit');
+    mergeServerRow(rows, remote, isGuarded);
   }
 }
 

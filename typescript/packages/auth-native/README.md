@@ -195,6 +195,7 @@ forgetConfirmation(confirmation);
 - `profileId` without `profile` comes from the device. It opens at once on a network failure, 429 or 5xx, and after 5 seconds without an answer. The session keeps asking.
 - Its fields are unknown, not empty. Do not read a missing field as "no" and do not write it over cached data.
 - A 401 or 403 erases the entry and reports the error without a `profileId`, also when it comes late. Close the local data then.
+- Any other lasting error, such as a 404 or an answer that cannot be read, keeps an open profile open and reports the error with its `profileId`. The session stops asking until the next `ask`. Decide by `profileId` whether the local data stays open, not by `error`. Without an open profile the state has only the error.
 - `ask(onConfirmed)` calls back before it reports the profile that the server confirmed. Call it again for each new token. The open profile stays open meanwhile. For a press on "Try again" call `ask(onConfirmed, { passNetworkHold: true })`. Its first read then goes out although network failures hold the API, and the reads by timer still wait.
 
 ## Boundaries

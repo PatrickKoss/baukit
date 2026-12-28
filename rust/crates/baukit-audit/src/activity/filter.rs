@@ -16,13 +16,23 @@ pub const MAX_ACTIVITY_PERIOD: SignedDuration =
 /// The most action codes one query may name.
 pub const MAX_ACTIVITY_ACTIONS: usize = 32;
 
+/// How the action of an entry was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViaFilter {
+    /// The owner in the own session, without an API token or an agent.
+    OwnSession,
+    /// The API token or client grant with this id.
+    Credential(Uuid),
+}
+
 /// Which entries of a feed to read. A filter that exists is within the limits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivityFilter {
     first: Uuid,
     end: Uuid,
     pub(super) actions: Vec<Code>,
-    pub(super) via_id: Option<Uuid>,
+    pub(super) via: Option<ViaFilter>,
     pub(super) target_id: Option<Uuid>,
 }
 
@@ -46,7 +56,7 @@ impl ActivityFilter {
             first: first_id_from(from),
             end: first_id_from(to),
             actions: Vec::new(),
-            via_id: None,
+            via: None,
             target_id: None,
         })
     }
@@ -66,10 +76,10 @@ impl ActivityFilter {
         Ok(self)
     }
 
-    /// Only entries made through this API token or client grant.
+    /// Only entries made this way.
     #[must_use]
-    pub const fn with_via_id(mut self, via_id: Uuid) -> Self {
-        self.via_id = Some(via_id);
+    pub const fn with_via(mut self, via: ViaFilter) -> Self {
+        self.via = Some(via);
         self
     }
 
@@ -89,7 +99,7 @@ struct CursorScope<'a> {
     first: Uuid,
     end: Uuid,
     actions: &'a [Code],
-    via_id: Option<Uuid>,
+    via: Option<ViaFilter>,
     target_id: Option<Uuid>,
 }
 
@@ -115,7 +125,7 @@ impl<'a> PageQuery<'a> {
             first: filter.first,
             end: filter.end,
             actions: &filter.actions,
-            via_id: filter.via_id,
+            via: filter.via,
             target_id: filter.target_id,
         };
         let last_seen = page

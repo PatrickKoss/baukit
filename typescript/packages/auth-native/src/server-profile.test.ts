@@ -216,6 +216,49 @@ describe('ServerProfileSession', () => {
     expect(confirmed).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { what: 'an unreadable answer', cause: new TypeError('unexpected answer') },
+    { what: 'HTTP 404', cause: httpError(404) },
+    {
+      what: 'a token that cannot be renewed any more',
+      cause: new OidcError('refresh_failed', { retryable: false }),
+    },
+  ])('keeps an open profile and names the error after $what', async ({ cause }) => {
+    const { storage, read, states, open, settle, confirmed } = await start();
+    read.mockResolvedValueOnce(answer).mockRejectedValueOnce(cause).mockResolvedValue(answer);
+    const session = open();
+    session.ask(confirmed);
+    await settle();
+    session.ask(confirmed);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(states.at(-1)).toEqual({ profileId: 'profile-1', profile: answer, error: cause });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(storage.values.size).toBe(1);
+
+    session.ask(confirmed);
+    await settle();
+    expect(states.at(-1)).toEqual({ profileId: 'profile-1', profile: answer });
+  });
+
+  it('keeps a profile open that only this device remembers after a lasting error', async () => {
+    const { read, states, open, settle, confirmed } = await start({ saved: SAVED });
+    const lasting = httpError(404);
+    read.mockRejectedValueOnce(offline).mockRejectedValue(lasting);
+    open().ask(confirmed);
+    await settle();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(states.at(-1)).toEqual({ profileId: 'profile-1', error: lasting });
+  });
+
+  it('opens nothing after a lasting error without an open profile', async () => {
+    const { read, states, open, confirmed } = await start({ saved: SAVED });
+    const lasting = httpError(404);
+    read.mockRejectedValue(lasting);
+    open().ask(confirmed);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(states).toEqual([{ error: lasting }]);
+  });
+
   it('does not open the saved profile when the refusal comes while it is being read', async () => {
     const { read, states, open, confirmed } = await start({ saved: SAVED });
     let refuse: (cause: Error) => void = () => undefined;

@@ -134,6 +134,10 @@ pub struct RateLimitStoreError {
 
 impl RateLimitStoreError {
     /// Wraps an adapter-specific error.
+    ///
+    /// The rate limiters log its text with [`baukit_core::error_text::error_without_values`]. A store
+    /// on PostgreSQL enables the feature `sqlx-postgres` of `baukit-core`, so that a database error
+    /// shows no value of a row there.
     pub fn new(error: impl Error + Send + Sync + 'static) -> Self {
         Self {
             source: Box::new(error),

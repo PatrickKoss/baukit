@@ -8,8 +8,9 @@ use std::{
 use baukit_sync::purge::purge_tombstones;
 use baukit_test::{SkewedClock, check_clock_skew};
 
-use crate::support::{database, owner_scoping};
-
+{% if context.auth_enabled %}use crate::support::{database, owner_scoping, sessions};
+{% else %}use crate::support::{database, owner_scoping};
+{% endif %}
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::SyncCursor;
@@ -53,11 +54,23 @@ async fn pull_pages_tombstones_and_guards_the_purge_horizon(
     let (fixture, pool) = database::start().await?;
     let repository = PostgresItemRepository::new(pool.clone());
     let service = ItemService::new(Arc::new(repository.clone()), clock, OsSecretRng);
-    let kept = service.create(SYNC_OWNER, "kept".to_owned()).await?;
+{% if context.auth_enabled %}    let kept = service
+        .create(&sessions::caller(), SYNC_OWNER, "kept".to_owned())
+        .await?;
+    let second = service
+        .create(&sessions::caller(), SYNC_OWNER, "second".to_owned())
+        .await?;
+    let purged = service
+        .create(&sessions::caller(), SYNC_OWNER, "purged".to_owned())
+        .await?;
+    service
+        .delete(&sessions::caller(), SYNC_OWNER, purged.id)
+        .await?;
+{% else %}    let kept = service.create(SYNC_OWNER, "kept".to_owned()).await?;
     let second = service.create(SYNC_OWNER, "second".to_owned()).await?;
     let purged = service.create(SYNC_OWNER, "purged".to_owned()).await?;
     service.delete(SYNC_OWNER, purged.id).await?;
-
+{% endif %}
     let first_page = repository
         .pull(SYNC_OWNER, pull(SyncCursor::after_revision(0), None))
         .await?;
@@ -127,15 +140,21 @@ async fn adapter_crud(clock: SkewedClock) -> Result<(), Box<dyn Error>> {
         ),
     )));
 {% endif %}
-    let created = service.create(OWNER, "postgres item".to_owned()).await?;
-    assert_eq!(service.get(OWNER, created.id).await?, created);
+{% if context.auth_enabled %}    let created = service
+        .create(&sessions::caller(), OWNER, "postgres item".to_owned())
+        .await?;
+{% else %}    let created = service.create(OWNER, "postgres item".to_owned()).await?;
+{% endif %}    assert_eq!(service.get(OWNER, created.id).await?, created);
     assert_eq!(service.list(OWNER).await?, vec![created.clone()]);
     let updated = service
-        .update(OWNER, created.id, "updated".to_owned())
+        .update({% if context.auth_enabled %}&sessions::caller(), {% endif %}OWNER, created.id, "updated".to_owned())
         .await?;
     assert_eq!(updated.name, "updated");
-    service.delete(OWNER, created.id).await?;
-    assert!(service.list(OWNER).await?.is_empty());
+{% if context.auth_enabled %}    service
+        .delete(&sessions::caller(), OWNER, created.id)
+        .await?;
+{% else %}    service.delete(OWNER, created.id).await?;
+{% endif %}    assert!(service.list(OWNER).await?.is_empty());
     owner_scoping::assert_items_are_owner_scoped(repository.as_ref()).await?;
     owner_scoping::assert_a_foreign_id_acts_like_an_unused_one(repository.as_ref()).await?;
 {% if context.auth_enabled %}
@@ -160,7 +179,7 @@ async fn a_write_raises_a_future_updated_at() -> Result<(), Box<dyn Error>> {
         owner_id: OWNER.to_owned(),
         name: "first".to_owned(),
     };
-    repository.create(item.clone()).await?;
+    repository.create({% if context.auth_enabled %}&sessions::caller(), {% endif %}item.clone()).await?;
     sqlx::query("UPDATE items SET updated_at = now() + interval '1 day' WHERE id = $1")
         .bind(item.id)
         .execute(&pool)
@@ -168,17 +187,29 @@ async fn a_write_raises_a_future_updated_at() -> Result<(), Box<dyn Error>> {
     let future = updated_at_millis(&pool, item.id).await?;
 
     let edited = repository
-        .update(Item {
+{% if context.auth_enabled %}        .update(
+            &sessions::caller(),
+            Item {
+                name: "second".to_owned(),
+                ..item.clone()
+            },
+        )
+{% else %}        .update(Item {
             name: "second".to_owned(),
             ..item.clone()
         })
-        .await?;
+{% endif %}        .await?;
     assert!(edited.is_some());
     let after_update = updated_at_millis(&pool, item.id).await?;
     assert!(after_update > future, "{after_update} <= {future}");
 
-    assert!(repository.delete(OWNER, item.id).await?);
-    let after_delete = updated_at_millis(&pool, item.id).await?;
+{% if context.auth_enabled %}    assert!(
+        repository
+            .delete(&sessions::caller(), OWNER, item.id)
+            .await?
+    );
+{% else %}    assert!(repository.delete(OWNER, item.id).await?);
+{% endif %}    let after_delete = updated_at_millis(&pool, item.id).await?;
     assert!(
         after_delete > after_update,
         "{after_delete} <= {after_update}"
@@ -215,14 +246,14 @@ async fn only_a_duplicate_item_id_is_a_conflict() -> Result<(), Box<dyn Error>> 
         name: " ".to_owned(),
         ..item.clone()
     };
-    repository.create(item.clone()).await?;
+    repository.create({% if context.auth_enabled %}&sessions::caller(), {% endif %}item.clone()).await?;
 
-    let duplicate = repository.create(item).await;
+    let duplicate = repository.create({% if context.auth_enabled %}&sessions::caller(), {% endif %}item).await;
     assert!(
         matches!(duplicate, Err(RepositoryError::Conflict)),
         "{duplicate:?}"
     );
-    let refused = repository.create(blank).await;
+    let refused = repository.create({% if context.auth_enabled %}&sessions::caller(), {% endif %}blank).await;
     assert!(
         matches!(refused, Err(RepositoryError::Unavailable(_))),
         "{refused:?}"

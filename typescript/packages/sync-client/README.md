@@ -423,8 +423,8 @@ the product's schema and payloads.
 The cases cover replay, transaction rollback, paged cursor progress, stalled and regressing
 cursors, complete push outcomes, late accepted and rejected responses, stale pulls over pending
 writes, pending state after failures, dependency-safe push order, two-client convergence with
-a tombstone, a page pulled before an accepted push, a newer server row after a lost push answer, and
-refused edits of a pulled row. When `fullResync` is present, seven more cases cover monotonic purge horizons, cursor
+a tombstone, a page pulled before an accepted push, a newer server row after a lost push answer,
+refused edits of a pulled row, and two devices that edit a row with the same time. When `fullResync` is present, seven more cases cover monotonic purge horizons, cursor
 zero, parent and child cleanup, pull-only rows, pending edits, rejection records, reset rollback,
 reset deferral, the repeated-stale stop condition, a rebuild with more than one page of rows
 below the horizon, and a resync with an unresolved refused edit. With `fullResync.swap`, three cases cover a
@@ -445,7 +445,8 @@ not bring that row, because the cursor can already be past it. When no other edi
 row also when the client already has its revision: the edit changed the local row, not its revision.
 
 The pull callback must keep a pending local row when an older or equal remote revision arrives,
-while committing the page cursor in the same transaction. Without a pending edit it must keep a newer
+while committing the page cursor in the same transaction. An equal time does not settle the edit, only the
+answer to its push does. The client may move the waiting edit to a later time instead. Without a pending edit it must keep a newer
 local row as well: the page may be older than an edit the server accepted in the meantime. Its injected
 failure must roll back both the staged row and cursor.
 

@@ -4,7 +4,10 @@ use baukit_auth::{
         ClientGrantStore, GRANT_REQUIRED_CODE, GrantCheck, GrantDenial, GrantOwner, GrantRequired,
     },
 };
-use baukit_core::clock::{Clock, SystemClock};
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    error_text::error_without_values,
+};
 use serde_json::{Map, Value, json};
 
 use crate::{AuthenticationPolicy, PolicyDenial, Principal, ToolError, VerifiedPrincipal};
@@ -58,7 +61,13 @@ where
             .map_err(|denial| match denial {
                 GrantDenial::GrantRequired(denial) => PolicyDenial::GrantRequired(denial),
                 GrantDenial::UnknownAccount => PolicyDenial::Inactive,
-                GrantDenial::Unavailable => PolicyDenial::Unavailable,
+                GrantDenial::Unavailable(error) => {
+                    tracing::error!(
+                        error = %error_without_values(&error),
+                        "MCP answered as unavailable"
+                    );
+                    PolicyDenial::Unavailable
+                }
             })?;
         Ok(admitted.with_caller(caller))
     }
