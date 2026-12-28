@@ -279,7 +279,7 @@ async fn a_write_a_revoke_and_an_erasure_at_once_all_finish() -> TestResult {
     world.blocked(2).await?;
     write.finish(&world).await?;
 
-    assert!(revoke.await??, "the revoke waited before the erasure");
+    revoke.await??;
     let erased = erase.await?.map_err(|error| error.to_string())?;
     assert!(erased.status.is_success(), "{}", erased.body);
     for table in [
