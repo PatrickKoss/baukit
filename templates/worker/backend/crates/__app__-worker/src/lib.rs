@@ -38,7 +38,7 @@ impl DemoJobHandler {
         };
         let mut transaction = baukit_ops::begin(self.store.pool())
             .await
-            .map_err(|_| JobError::retryable("credential_check_failed"))?;
+            .map_err(|error| JobError::retryable("credential_check_failed").log_cause(&error))?;
         let checked = recheck_credential(
             &mut transaction,
             user_id,
@@ -50,12 +50,14 @@ impl DemoJobHandler {
         drop(transaction);
         match checked {
             Ok(()) => Ok(()),
-            Err(RecheckError::Database(_)) => Err(JobError::retryable("credential_check_failed")),
+            Err(error @ RecheckError::Database(_)) => {
+                Err(JobError::retryable("credential_check_failed").log_cause(&error))
+            }
             Err(_) => {
                 self.store
                     .request_cancellation(job.id, jiff::Timestamp::now())
                     .await
-                    .map_err(|_| JobError::retryable("cancellation_failed"))?;
+                    .map_err(|error| JobError::retryable("cancellation_failed").log_cause(&error))?;
                 Err(JobError::retryable("credential_revoked"))
             }
         }
@@ -131,7 +133,7 @@ impl JobHandler for DemoJobHandler {
             return Err(JobError::retryable("job_cancelled"));
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-            .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
+            .map_err(|error| JobError::permanent("invalid_item_created_payload").log_cause(&error))?;
 {% if context.auth_enabled %}        self.check_requester(job, &payload).await?;
 {% endif %}        tracing::info!(
             message = "demo item-created job handled",
