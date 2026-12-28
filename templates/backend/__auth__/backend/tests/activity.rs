@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, header};
 use baukit_audit::{
     AuditAction, AuditEvents as _, LoginMethod, Outcome, TransactionalAuditEvents as _, Via,
 };
@@ -325,9 +325,13 @@ async fn a_change_that_an_erasure_overtakes_answers_profile_erased() -> TestResu
     let erase = start(Method::DELETE, "/me".to_owned(), Value::Null)?;
     world.blocked(i64::try_from(late.len())? + 1).await?;
     let consent = json!({ "decision": "granted", "policyVersion": "1" });
-    let route = "/me/consents/analytics".to_owned();
-    late.push((route.clone(), start(Method::PUT, route, consent)?));
-    world.blocked(i64::try_from(late.len())? + 1).await?;
+    for (method, path, body) in [
+        (Method::PUT, "/me/consents/analytics", consent),
+        (Method::POST, "/items", json!({ "name": "late" })),
+    ] {
+        late.push((path.to_owned(), start(method, path.to_owned(), body)?));
+        world.blocked(i64::try_from(late.len())? + 1).await?;
+    }
     write.finish(&world).await?;
 
     let erased = erase.await?.map_err(|error| error.to_string())?;
@@ -335,10 +339,11 @@ async fn a_change_that_an_erasure_overtakes_answers_profile_erased() -> TestResu
     let mut answers = Vec::new();
     for (route, answer) in late {
         let answer = answer.await?.map_err(|error| error.to_string())?;
-        answers.push((route, answer.status, answer.code().cloned()));
+        let challenge = answer.headers.contains_key(header::WWW_AUTHENTICATE);
+        answers.push((route, answer.status, answer.code().cloned(), challenge));
     }
-    let refused = |(_, status, code): &(_, _, Option<Value>)| {
-        *status == StatusCode::UNAUTHORIZED && *code == Some(json!("profile_erased"))
+    let refused = |(_, status, code, challenge): &(_, _, Option<Value>, bool)| {
+        *status == StatusCode::UNAUTHORIZED && *code == Some(json!("profile_erased")) && *challenge
     };
     assert!(answers.iter().all(refused), "{answers:#?}");
     assert_eq!(world.count("user_identities").await?, 0);
