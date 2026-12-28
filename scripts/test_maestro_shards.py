@@ -14,6 +14,12 @@ trap 'sleep 0.5; echo "ended $$" >> "$EVENTS"; exit 0' TERM
 echo "started $$" >> "$EVENTS"
 while kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """
+PRINTS_WHILE_IT_STOPS = """
+set +e
+trap 'sleep 0.2; echo "closing the session"; echo "ended $$" >> "$EVENTS"; exit 0' TERM
+echo "started $$" >> "$EVENTS"
+while kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
+"""
 IGNORES_TERM = """
 trap '' TERM
 echo "started $$" >> "$EVENTS"
@@ -195,6 +201,20 @@ class MaestroSignalTests(unittest.TestCase):
             for signals in ((signal.SIGTERM,), (signal.SIGINT, signal.SIGTERM)):
                 with self.subTest(devices=devices, signals=signals):
                     self.stop_with(devices, signals)
+
+    def test_a_slow_start_of_the_log_does_not_end_maestro_early(self):
+        script = self.scripts / "run-maestro.sh"
+        source = script.read_text()
+        ignores_term = "log_output() {\n  trap '' TERM\n"
+        self.assertIn(ignores_term, source)
+        slow = ignores_term.replace("  trap", "  sleep 1\n  trap")
+        script.write_text(source.replace(ignores_term, slow))
+        process = self.start(("emulator-5556",), PRINTS_WHILE_IT_STOPS)
+        os.killpg(process.pid, signal.SIGTERM)
+        self.assertEqual(process.wait(qa.HANG_WATCHDOG_SECONDS), 143)
+        self.assertEqual(self.pids("ended"), self.pids("started"))
+        logs = "".join(path.read_text() for path in self.mobile.glob("maestro-debug/**/*.log"))
+        self.assertIn("closing the session\n", logs)
 
     def test_a_maestro_that_ignores_the_signal_is_killed(self):
         script = self.scripts / "run-maestro.sh"
