@@ -457,9 +457,10 @@ const REJECT_REPORTS: &str = "
 #[ignore = "requires Docker PostgreSQL"]
 async fn a_failed_erasure_write_logs_its_cause_once_and_no_value_of_the_row()
 -> Result<(), Box<dyn Error>> {
-    let (_fixture, pool) = database::start().await?;
+    let (fixture, pool) = database::start().await?;
     begin_erasure(&pool).await?.commit().await?;
-    sqlx::raw_sql(REJECT_REPORTS).execute(&pool).await?;
+    let owner = database::owner_pool(&fixture).await?;
+    sqlx::raw_sql(REJECT_REPORTS).execute(&owner).await?;
     let erasures = PostgresPlatformErasures::new(pool.clone());
     let capture = baukit_test::TraceCapture::install();
 
@@ -467,6 +468,7 @@ async fn a_failed_erasure_write_logs_its_cause_once_and_no_value_of_the_row()
 
     assert!(reported.is_err());
     baukit_test::assert_failure_logged_once(&capture, ERASURE_ID);
+    owner.close().await;
     pool.close().await;
     Ok(())
 }
