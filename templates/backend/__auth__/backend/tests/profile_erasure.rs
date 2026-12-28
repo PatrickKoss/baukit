@@ -23,7 +23,7 @@ use baukit_test::{FakeIdentityAccountDeleter, TraceCapture};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::support::{erasure, sessions};
+use crate::support::{database, erasure, sessions};
 
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::profile_erasure;
@@ -351,7 +351,7 @@ async fn a_failed_profile_erasure_logs_its_cause_and_no_value() -> Result<(), Bo
          BEGIN RAISE EXCEPTION 'invalid input: a private note' USING ERRCODE = '22P02'; END $$;
          CREATE TRIGGER refuse BEFORE DELETE ON items FOR EACH ROW EXECUTE FUNCTION refuse();",
     )
-    .execute(&pool)
+    .execute(&database::owner_pool(&fixture.container).await?)
     .await?;
     let mut work = PgUnitOfWork::new(pool.begin().await?);
     let capture = TraceCapture::install();
