@@ -6,7 +6,9 @@ use baukit_auth::access::{
     AccessTable, AccessTableError, Route,
 };
 
-pub use {{ context.app_crate }}_ports::permissions::{ITEMS_DELETE, ITEMS_READ, ITEMS_WRITE};
+pub use {{ context.app_crate }}_ports::permissions::ITEMS_DELETE;
+pub use {{ context.app_crate }}_ports::permissions::ITEMS_READ;
+pub use {{ context.app_crate }}_ports::permissions::ITEMS_WRITE;
 
 use crate::openapi_document;
 
