@@ -44,7 +44,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 const OWNER: &str = "credential-owner";
 const STRANGER: &str = "credential-stranger";
 const AGENT: &str = "https://agent.example/client.json";
-const WEB_ORIGIN: &str = "https://app.example";
+const WEB_ORIGIN: &str = "http://localhost:5173";
 const MANAGE_URL: &str = "https://app.example/settings/permissions";
 {% if context.mcp and context.auth_oidc %}const MCP_RESOURCE: &str = "http://localhost/mcp";
 {% endif %}const ALL_SCOPES: &str = "items:read items:write items:delete";
