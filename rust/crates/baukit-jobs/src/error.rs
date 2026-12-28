@@ -8,15 +8,22 @@ pub use baukit_core::error_text::database_error_without_values;
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     /// Caller-provided data violates the store contract.
+    ///
+    /// The worker logs the text. A [`crate::JobStore`] names the field in it and never its value.
     #[error("invalid job store input: {0}")]
     InvalidInput(String),
     /// PostgreSQL could not execute an operation.
-    #[error("PostgreSQL job store operation failed: {0}")]
+    ///
+    /// The display text describes the cause as [`database_error_without_values`] does. The debug text
+    /// and the source hold the message of PostgreSQL, which can repeat a value of a row.
+    #[error("PostgreSQL job store operation failed: {}", database_error_without_values(.0))]
     Database(#[source] sqlx::Error),
     /// An owned store operation panicked or was aborted by the runtime.
     #[error("job store task {}", baukit_runtime::join_failure(.0))]
     Task(#[source] tokio::task::JoinError),
     /// Stored data does not satisfy Baukit's model.
+    ///
+    /// The worker logs the text. It can hold a status or a count, never a payload or a key.
     #[error("invalid job outbox data: {0}")]
     InvalidData(String),
     /// A runner loop store call did not finish within

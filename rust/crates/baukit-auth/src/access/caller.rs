@@ -106,8 +106,8 @@ impl Caller {
 
     /// Limits the caller to what the product lets this user do, for example by role.
     ///
-    /// It never adds a right, also when an earlier call set a limit. Without this call only the grant and the token limit an agent, and the
-    /// product checks the user itself.
+    /// It never adds a right, also when an earlier call set a limit. Without this call only the
+    /// grant and the token limit an agent, and the product checks the user itself.
     #[must_use]
     pub fn with_user_permissions<I, T>(mut self, permissions: I) -> Self
     where

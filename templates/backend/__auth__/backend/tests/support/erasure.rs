@@ -10,6 +10,7 @@ use sqlx::PgPool;
 use crate::support::database;
 
 use {{ context.app_crate }}_api::ErasureApi;
+use {{ context.app_crate }}_bin::profile_erasure;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
 pub type FixtureErasureApi = ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure>;
@@ -32,7 +33,7 @@ pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
 /// [`started_hash_keys`] on the same database first.
 pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
     let hash_keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
-    let store = PostgresErasureStore::new(pool, hash_keys);
+    let store = PostgresErasureStore::new(pool.clone(), hash_keys);
     Ok(ErasureApi {
         service: ErasureService::new(
             store,
@@ -43,6 +44,6 @@ pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
                 max_attempts: 3,
             },
         )?,
-        product: Arc::new(PostgresProfileErasure::default()),
+        product: Arc::new(profile_erasure(pool)?),
     })
 }

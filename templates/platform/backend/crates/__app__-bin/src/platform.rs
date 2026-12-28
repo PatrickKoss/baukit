@@ -60,10 +60,16 @@ pub fn compose(
 
 {% if context.auth_enabled %}/// The product erasure of this configuration. With a hub it also erases and fences the suite
 /// subject, the key of the entitlement rows.
-#[must_use]
-pub fn product_erasure(config: &ProductConfig) -> PostgresProfileErasure {
-    PostgresProfileErasure::default()
-        .with_identity_domain(config.platform_hub.identity_domain.clone())
+///
+/// # Errors
+///
+/// The errors of [`crate::profile_erasure`].
+pub fn product_erasure(
+    pool: PgPool,
+    config: &ProductConfig,
+) -> Result<PostgresProfileErasure, baukit_audit::AuditError> {
+    Ok(crate::profile_erasure(pool)?
+        .with_identity_domain(config.platform_hub.identity_domain.clone()))
 }
 
 {% endif %}/// Products supply their event port and may replace the ticket source with a refreshing credential adapter.

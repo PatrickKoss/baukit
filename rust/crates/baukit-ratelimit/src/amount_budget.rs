@@ -3,7 +3,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use baukit_core::clock::{Clock, SystemClock};
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    error_text::error_without_values,
+};
 use baukit_telemetry::MetricLabel;
 
 use crate::{AmountBudgetStore, RateLimitFailMode};
@@ -329,7 +332,7 @@ where
                 record(self.options.namespace(), "error");
                 tracing::warn!(
                     namespace = self.options.namespace(),
-                    error = %error,
+                    error = error_without_values(&error),
                     "amount-budget store decision failed"
                 );
                 self.after_error(window.reset_at, Some(window.without_units()))
@@ -384,7 +387,7 @@ where
                 record(self.options.namespace(), "error");
                 tracing::warn!(
                     namespace = self.options.namespace(),
-                    error = %error,
+                    error = error_without_values(&error),
                     "amount-budget store release failed"
                 );
                 self.after_error(window.reset_at, Some(window))

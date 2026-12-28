@@ -3,7 +3,8 @@ use std::{
     sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
-use baukit_sync::horizon::{% if context.auth_enabled %}{PullCursorError, check_pull_cursor}{% else %}check_pull_cursor{% endif %};
+{% if context.auth_enabled %}use baukit_auth::access::Caller;
+{% endif %}use baukit_sync::horizon::{% if context.auth_enabled %}{PullCursorError, check_pull_cursor}{% else %}check_pull_cursor{% endif %};
 use uuid::Uuid;
 
 use {{ context.app_crate }}_domain::Item;
@@ -112,7 +113,7 @@ impl ItemRepository for InMemoryItemRepository {
             .map(|stored| stored.item.clone()))
     }
 
-    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
+    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
         let mut state = self.write();
         let key = (item.owner_id.clone(), item.id);
         if state.items.contains_key(&key) {
@@ -130,7 +131,7 @@ impl ItemRepository for InMemoryItemRepository {
         Ok(item)
     }
 
-    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
+    async fn update(&self, {% if context.auth_enabled %}_caller: &Caller, {% endif %}item: Item) -> Result<Option<Item>, RepositoryError> {
         let mut state = self.write();
         let Some(created) = state
             .live(&item.owner_id, item.id)
@@ -149,7 +150,12 @@ impl ItemRepository for InMemoryItemRepository {
         Ok(Some(item))
     }
 
-    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
+    async fn delete({% if context.auth_enabled %}
+        &self,
+        _caller: &Caller,
+        owner_id: &str,
+        id: Uuid,
+    {% else %}&self, owner_id: &str, id: Uuid{% endif %}) -> Result<bool, RepositoryError> {
         let mut state = self.write();
         if state.live(owner_id, id).is_none() {
             return Ok(false);
@@ -221,7 +227,11 @@ mod tests {
     const OWNER: &str = "owner";
     const TWO: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 
-    fn pull_after(after: SyncCursor) -> ItemPull {
+{% if context.auth_enabled %}    fn session() -> Caller {
+        Caller::from_principal(&baukit_auth::Principal::new(OWNER).with_session())
+    }
+
+{% endif %}    fn pull_after(after: SyncCursor) -> ItemPull {
         ItemPull {
             after,
             horizon_revision: None,
@@ -234,15 +244,15 @@ mod tests {
     async fn pull_pages_changes_and_keeps_tombstones() -> Result<(), Box<dyn std::error::Error>> {
         let repository = InMemoryItemRepository::new();
         let first = repository
-            .create(Item::new(Uuid::now_v7(), OWNER, "first")?)
+            .create({% if context.auth_enabled %}&session(), {% endif %}Item::new(Uuid::now_v7(), OWNER, "first")?)
             .await?;
         let second = repository
-            .create(Item::new(Uuid::now_v7(), OWNER, "second")?)
+            .create({% if context.auth_enabled %}&session(), {% endif %}Item::new(Uuid::now_v7(), OWNER, "second")?)
             .await?;
         repository
-            .create(Item::new(Uuid::now_v7(), "other", "hidden")?)
+            .create({% if context.auth_enabled %}&session(), {% endif %}Item::new(Uuid::now_v7(), "other", "hidden")?)
             .await?;
-        assert!(repository.delete(OWNER, first.id).await?);
+        assert!(repository.delete({% if context.auth_enabled %}&session(), {% endif %}OWNER, first.id).await?);
 
         let page = repository
             .pull(OWNER, pull_after(SyncCursor::after_revision(0)))
@@ -274,7 +284,7 @@ mod tests {
     async fn pull_rejects_cursors_outside_the_counter() -> Result<(), Box<dyn std::error::Error>> {
         let repository = InMemoryItemRepository::new();
         repository
-            .create(Item::new(Uuid::now_v7(), OWNER, "first")?)
+            .create({% if context.auth_enabled %}&session(), {% endif %}Item::new(Uuid::now_v7(), OWNER, "first")?)
             .await?;
         let ahead = repository
             .pull(OWNER, pull_after(SyncCursor::after_revision(2)))

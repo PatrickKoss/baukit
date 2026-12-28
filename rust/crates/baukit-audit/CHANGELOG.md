@@ -26,6 +26,7 @@ All notable changes to `baukit-audit` are documented here.
 ### Fixed
 
 - The crate builds without the features `maintenance` and `test-support` without a warning about an unused import.
+- The log line `audit chain verification failed` names the cause, without a value of a row. Before, it said only that the audit store failed.
 
 ## [0.52.0] - 2026-12-25
 

@@ -49,6 +49,7 @@ enum Command {
     },
     List {
         owner: u64,
+        at_s: u64,
     },
 }
 
@@ -69,7 +70,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         },
         3 => Command::Touch { token, at_s },
         4 => Command::Revoke { owner, token, at_s },
-        _ => Command::List { owner },
+        _ => Command::List { owner, at_s },
     }
 }
 
@@ -151,9 +152,9 @@ impl<S: ApiTokenStore> DifferentialSubject<Command> for Driver<S> {
                 .revoke(owner_id(owner), id(token), instant(at_s))
                 .await
                 .map(Observed::Revoked),
-            Command::List { owner } => self
+            Command::List { owner, at_s } => self
                 .0
-                .list_for_owner(owner_id(owner))
+                .list_for_owner(owner_id(owner), instant(at_s))
                 .await
                 .map(Observed::Listed),
         };

@@ -1,3 +1,4 @@
+use baukit_core::error_text::error_without_values;
 use baukit_telemetry::{metrics, tracing};
 
 use crate::{
@@ -220,7 +221,10 @@ impl<L: AuditLog> ChainVerification<L> {
     ) -> Result<(), AuditError> {
         let check = self.check_tenant(tenant).await;
         if let Some(error) = &check.unread {
-            tracing::warn!(message = "audit chain verification failed", error = %error);
+            tracing::warn!(
+                message = "audit chain verification failed",
+                error = error_without_values(error)
+            );
         }
         let outcome = if let Some((chain, chain_break)) = &check.broken {
             summary.broken = summary.broken.saturating_add(1);

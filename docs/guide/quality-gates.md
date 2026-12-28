@@ -30,8 +30,9 @@ capability leaves no placeholder job.
 Install the tools the enabled capabilities need. `mise install` reads `mise.toml`, which pins
 Rust, the linters, the scanners and cosign, and for a web or mobile app also Node and corepack.
 `scripts/rust-toolchain-pin.test.py` fails when a workflow, a Dockerfile or `engines` in a
-`package.json` disagrees with that Node version. Docker must run, because the PostgreSQL tests are
-`#[ignore]` tests and the gate runs them. Then:
+`package.json` disagrees with that Node version. `quality.pin_fixtures` in `baukit.toml` lists the
+folders of test fixtures that may name another version. Docker must run, because the PostgreSQL tests
+are `#[ignore]` tests and the gate runs them. Then:
 
 ```sh
 mise exec -- sh scripts/quality-gate.sh

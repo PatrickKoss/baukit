@@ -23,16 +23,16 @@ use baukit_test::FakeIdentityAccountDeleter;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::support::erasure;
+use crate::support::{erasure, sessions};
 
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
+use {{ context.app_crate }}_bin::profile_erasure;
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
-use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
 const ERASED: &str = "erased-subject";
 const KEPT: &str = "kept-subject";
@@ -72,7 +72,10 @@ impl<S, P, I: ItemRepository, C: ConsentStore> World<S, P, I, C> {
     /// Writes one row of each kind and returns the sync cursor after them.
     async fn seed(&self, subject: &str) -> Result<SyncCursor, Box<dyn Error>> {
         self.items
-            .create(Item::new(Uuid::now_v7(), subject, "item")?)
+            .create(
+                &sessions::caller(),
+                Item::new(Uuid::now_v7(), subject, "item")?,
+            )
             .await?;
         let consent = ConsentChange {
             purpose: Purpose::new("analytics")?,
@@ -324,7 +327,7 @@ async fn profile_erasure_on_postgres() -> Result<(), Box<dyn Error>> {
     let pool = store.pool().clone();
     check_profile_erasure(World {
         store,
-        product: PostgresProfileErasure::default(),
+        product: profile_erasure(pool.clone())?,
         items: PostgresItemRepository::new(pool.clone()),
         consents: PostgresConsentStore::new(pool),
     })

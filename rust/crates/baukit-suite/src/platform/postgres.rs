@@ -8,6 +8,7 @@ use baukit_erasure::{
     ErasureError, PostgresErasureStore, WriteFence, try_begin_fenced_write,
     try_begin_fenced_write_or,
 };
+use baukit_runtime::answer_limit::answered_on;
 use baukit_trace::{always, reachable};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool};
@@ -19,6 +20,9 @@ const RECEIPT_HASH_SQL: &str = "SELECT body_hash FROM platform_inbound_receipts 
 const PURGE_SQL: &str = "WITH batch AS MATERIALIZED (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM batch)";
 #[cfg(feature = "trace-validation")]
 const PURGE_RETURNING_SQL: &str = "WITH batch AS MATERIALIZED (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM batch) RETURNING event_id";
+
+/// How long the maintenance job waits for one batch. The network may have dropped the connection.
+const PURGE_LIMIT: std::time::Duration = std::time::Duration::from_mins(5);
 
 /// The sender may redeliver an event for up to 30 days.
 const RECEIPT_RETENTION: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
@@ -64,11 +68,13 @@ impl PostgresPlatformInbox {
     /// Purge a bounded batch. Keep receipts for at least 30 days before pruning.
     ///
     /// The purge locks the rows with `FOR UPDATE`, so the database role needs SELECT, DELETE and
-    /// UPDATE on at least one column of `platform_inbound_receipts`.
+    /// UPDATE on at least one column of `platform_inbound_receipts`. It ends after 5 minutes, also
+    /// when PostgreSQL never answers, and the next run deletes what is left.
     ///
     /// # Errors
     ///
-    /// `PlatformError::Invalid` when `batch` is 0. `Unavailable` when the database query fails.
+    /// `PlatformError::Invalid` when `batch` is 0. `Unavailable` when the database query fails or
+    /// takes too long.
     pub async fn purge_received_before(
         &self,
         cutoff: jiff::Timestamp,
@@ -77,40 +83,50 @@ impl PostgresPlatformInbox {
         if batch == 0 {
             return Err(PlatformError::Invalid);
         }
-        #[cfg(feature = "trace-validation")]
-        if self.trace.0.active() {
-            return self.purge_traced(cutoff, batch).await;
-        }
-        Ok(sqlx::query(PURGE_SQL)
-            .bind(cutoff.to_sqlx())
-            .bind(i64::from(batch))
-            .execute(&self.pool)
-            .await
-            .map_err(|error| storage(&error))?
-            .rows_affected())
+        self.purge_within(PURGE_LIMIT, cutoff, batch).await
+    }
+
+    async fn purge_within(
+        &self,
+        limit: std::time::Duration,
+        cutoff: jiff::Timestamp,
+        batch: u32,
+    ) -> Result<u64, PlatformError> {
+        answered_on(&self.pool, limit, async |connection| {
+            #[cfg(feature = "trace-validation")]
+            if self.trace.0.active() {
+                return self.purge_traced(connection, cutoff, batch).await;
+            }
+            let deleted = sqlx::query(PURGE_SQL)
+                .bind(cutoff.to_sqlx())
+                .bind(i64::from(batch))
+                .execute(connection)
+                .await?;
+            Ok(deleted.rows_affected())
+        })
+        .await
+        .map_err(|error| storage(&error))
     }
     /// The purge with one `Purge` line per deleted receipt, in its transaction.
     #[cfg(feature = "trace-validation")]
     async fn purge_traced(
         &self,
+        transaction: &mut PgConnection,
         cutoff: jiff::Timestamp,
         batch: u32,
-    ) -> Result<u64, PlatformError> {
-        let mut tx = self.pool.begin().await.map_err(|error| storage(&error))?;
-        let traced = self.trace.0.lock_exclusive(&mut tx).await;
+    ) -> Result<u64, sqlx::Error> {
+        let traced = self.trace.0.lock_exclusive(transaction).await;
         let purged: Vec<String> = sqlx::query_scalar(PURGE_RETURNING_SQL)
             .bind(cutoff.to_sqlx())
             .bind(i64::from(batch))
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|error| storage(&error))?;
+            .fetch_all(&mut *transaction)
+            .await?;
         if traced {
             for event_id in &purged {
-                self.trace.0.purged(&mut tx, event_id).await;
+                self.trace.0.purged(transaction, event_id).await;
             }
         }
-        tx.commit().await.map_err(|error| storage(&error))?;
-        u64::try_from(purged.len()).map_err(|_| PlatformError::Unavailable)
+        u64::try_from(purged.len()).map_err(|error| sqlx::Error::Decode(error.into()))
     }
 }
 impl PlatformInbox for PostgresPlatformInbox {
@@ -565,4 +581,7 @@ mod tests {
             ["platform_inbound_receipts"]
         );
     }
+
+    #[path = "purge_limit.rs"]
+    mod purge_limit;
 }
