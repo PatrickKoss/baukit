@@ -106,7 +106,8 @@ const app = {
   '(tabs)/profile': showing('Profile screen'),
   '(tabs)/settings': showing('Settings screen'),
   '(tabs)/workspace/privacy': showing('Privacy screen'),
-{% if context.backend %}  'settings/permissions': () => null,
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
 {% endif %}  'delete-profile': showing('Delete profile screen'),
 };
 
