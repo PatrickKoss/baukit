@@ -152,6 +152,27 @@ async fn a_second_user_sees_nothing_of_the_first() -> TestResult {
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn via_session_shows_only_what_the_caller_did_directly() -> TestResult {
+    let world = world().await?;
+    let support = NewActivity {
+        actor: ActivityActor::Support,
+        ..activity(ALICE, Note::Deleted, Via::Session, Some(ALICE_NOTE))
+    };
+    world.log.record(support, at(1)?).await?;
+    let path = format!("{PERIOD}&via=session");
+
+    let answer = get(&world.app, &path, Some("alice")).await?;
+    assert_eq!(answer.actions(), ["note.updated"]);
+    let entry = &answer.body["items"][0];
+    assert_eq!(entry["actor"], json!({"kind": "self"}));
+    assert_eq!(entry["via"], json!({"kind": "session"}));
+    let other = get(&world.app, &path, Some("bob")).await?;
+    assert_eq!(other.body, json!({"items": [], "nextCursor": null}));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_cursor_works_only_for_its_user_and_filters() -> TestResult {
     let world = world().await?;
     let first = get(&world.app, &format!("{PERIOD}&limit=4"), Some("alice")).await?;
@@ -164,6 +185,7 @@ async fn a_cursor_works_only_for_its_user_and_filters() -> TestResult {
     for (caller, path) in [
         ("bob", next.clone()),
         ("alice", format!("{next}&action=note.updated")),
+        ("alice", format!("{next}&via=session")),
     ] {
         let refused = get(&world.app, &path, Some(caller)).await?;
         assert_eq!(refused.refused(), (400, Some("validation_failed")));

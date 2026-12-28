@@ -323,18 +323,18 @@ mod tests {
 reference = "en"
 locales = ["en", "de"]
 catalogs = ["web/src/i18n/locales/{locale}/*.json"]
-allowed-identical = ["Redemut App"]
+allowed-identical = ["Example App"]
 "#,
         );
         write_file(
             dir.path(),
             "web/src/i18n/locales/en/common.json",
-            r#"{"brand": "Redemut App", "greeting": "Hello {{name}}", "single": "OK"}"#,
+            r#"{"brand": "Example App", "greeting": "Hello {{name}}", "single": "OK"}"#,
         );
         write_file(
             dir.path(),
             "web/src/i18n/locales/de/common.json",
-            r#"{"brand": "Redemut App", "greeting": "Hallo {{name}}", "single": "OK"}"#,
+            r#"{"brand": "Example App", "greeting": "Hallo {{name}}", "single": "OK"}"#,
         );
         let report = run_localization(dir.path());
         assert!(!report.failed, "unexpected failures: {:?}", report.lines);

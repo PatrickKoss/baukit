@@ -8,6 +8,7 @@ All notable changes to `baukit-audit` are documented here.
 
 - `Via` names the credential behind a change: a session, an API token, an OAuth client or the system.
 - The feature `activity` adds a feed that the owner of an account reads: `ActivityLog`, `PostgresActivityLog`, `MemoryActivityLog`, migration `0002_baukit_activity.sql` and `activity_purges`. Repeats of one edit within 10 minutes count in one entry. Entries go after 400 days.
+- `ActivityFilter::with_via` filters the feed by one credential or, with `ViaFilter::OwnSession`, by what the owner did in the own session.
 - `SecurityActivity` and `AffectedAccount::entry_for` say which audit events a user sees in the feed. `FeedAuditEvents` of `baukit-erasure` writes these copies.
 - `client_grant_changed` records a created, changed, revoked or reconnected client grant with the permissions after the change.
 - `billing_changed` records a sale with the number of the invoice or purchase. The entry stays 10 years after the end of its calendar year.
