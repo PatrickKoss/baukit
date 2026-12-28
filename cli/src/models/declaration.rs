@@ -15,7 +15,7 @@ pub(super) struct Declaration {
 }
 
 /// A test that drives production code and writes `model`'s traces under `BAUKIT_TRACE_DIR`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PairedTest {
     pub model: String,
@@ -40,7 +40,7 @@ pub(super) enum RunUnit {
 }
 
 /// A bug to plant in production code; the traces it leads to must be rejected.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CodeMutant {
     pub file: String,
