@@ -106,7 +106,9 @@ function AppNavigator({
           </Stack.Protected>
           <Stack.Protected guard={signedIn}>
             <Stack.Screen name="(tabs)" options={groupOptions} />
-          </Stack.Protected>
+{% if context.backend %}            <Stack.Screen name="settings/activity" />
+            <Stack.Screen name="settings/permissions" />
+{% endif %}          </Stack.Protected>
         </Stack>
       </BelowNotice>
     </AuthenticatedLocalDataProvider>

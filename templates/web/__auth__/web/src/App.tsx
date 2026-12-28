@@ -15,6 +15,8 @@ import { DELETE_PROFILE_HREF, DELETE_PROFILE_PAGE } from './account-deletion-lin
 import { DeleteProfileRoute } from './delete-profile-route';
 import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
+{% if context.backend %}import { PermissionsPage } from './permissions/permissions-page';
+{% endif %}import { usePressedLoad } from './pressed-load';
 import { profileMenu } from './profile-menu';
 import { settingsCopy } from './settings/copy';
 import { SETTINGS_PAGE } from './settings/page';
@@ -27,9 +29,11 @@ import { PRODUCT_NAME } from './product';
 function ItemsPanel({
   session,
   items,
+  onRetry,
 }: {
   readonly session: AuthSession;
   readonly items: UseQueryResult<readonly Item[]>;
+  readonly onRetry: () => Promise<void>;
 }): ReactElement {
   const { partition } = session;
   const copy = useCatalog().home;
@@ -44,7 +48,7 @@ function ItemsPanel({
       {partition !== undefined && items.isPending ? (
         <p className="muted">{copy.loadingItems}</p>
       ) : null}
-      <ItemsFailure error={items.error} onRetry={items.refetch} />
+      <ItemsFailure error={items.error} onRetry={onRetry} />
       {!session.authenticated && !session.finishingSignIn ? (
         <p className="muted">{copy.signInForItems}</p>
       ) : null}
@@ -103,27 +107,48 @@ function ConsentText({
   );
 }
 
-const itemsQuery = (subject: string | undefined, shown: boolean) =>
-  queryOptions({
-    queryKey: ['items', subject],
-    queryFn: () => listItems(),
-    enabled: shown && subject !== undefined,
-  });
+function useItems(subject: string | undefined, shown: boolean) {
+  const { queryFn, press } = usePressedLoad(listItems);
+  const items = useQuery(
+    queryOptions({
+      queryKey: ['items', subject],
+      queryFn,
+      enabled: shown && subject !== undefined,
+    }),
+  );
+  return { items, retryItems: () => press(items.refetch) };
+}
 
 export function App(): ReactElement {
   useAriaHiddenInert();
   const copy = useCatalog();
-  const [search, refreshSearch] = useLocationSearch();
+  const [search, refreshSearch{% if context.backend %}, path{% endif %}] = useLocationSearch();
   const session = useSignInReturn(useAuthSession(useQueryClient()), refreshSearch);
   const { partition, user } = session;
   const analyticsSetting = useConsent(session.authenticated, user?.id, session.sessionUnavailable);
   const { consent, notice, loading, choose, refresh } = analyticsSetting;
   const searchParams = new URLSearchParams(search);
-  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
-  const items = useQuery(itemsQuery(partition?.subject, !settingsOpen));
-  useItemsViewedEvent(items.data, consent);
+{% if context.backend %}  const permissionsOpen = path === '/settings/permissions';
+  const settingsOpen = !permissionsOpen && searchParams.get('page') === SETTINGS_PAGE;
+  const loadsItems = !settingsOpen && !permissionsOpen;
+  const { items, retryItems } = useItems(partition?.subject, loadsItems);
+{% else %}  const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
+  const { items, retryItems } = useItems(partition?.subject, !settingsOpen);
+{% endif %}  useItemsViewedEvent(items.data, consent);
 
-  if (settingsOpen) {
+{% if context.backend %}  if (permissionsOpen) {
+    return (
+      <main className="shell">
+        <AccountNavigation session={session} onLocationChange={refreshSearch} />
+        <SignInError error={session.authError} />
+        <SignInRefusalNotice session={session} />
+        <SessionUnavailable session={session} />
+        <PermissionsPage session={session} />
+      </main>
+    );
+  }
+
+{% endif %}  if (settingsOpen) {
     return (
       <main className="shell">
         <AccountNavigation session={session} onLocationChange={refreshSearch} />
@@ -160,7 +185,7 @@ export function App(): ReactElement {
         <ItemDetail detailId={searchParams.get('item')} items={items} />
       )}
       <IdentityPanel session={session} />
-      <ItemsPanel session={session} items={items} />
+      <ItemsPanel session={session} items={items} onRetry={retryItems} />
       <AccessibleDialogExample />
 
       <ConsentPanel

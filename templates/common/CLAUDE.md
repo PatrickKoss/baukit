@@ -64,7 +64,7 @@ Set `BAUKIT_BASE_REVISION` to the pull request base commit when running the migr
 
 Commit `Cargo.lock`{% if context.web %}, `web/pnpm-lock.yaml`{% endif %}{% if context.mobile %}, `mobile/pnpm-lock.yaml`{% endif %}. CI uses `--locked` or `--frozen-lockfile`. Use Corepack's pinned pnpm version. Do not use a globally installed pnpm.
 
-{% if context.backend %}The Rust workspace declares its minimum supported Rust version in `backend/Cargo.toml`. Keep code compatible with that version. Regenerate `backend/openapi.json` with `sh scripts/openapi.sh`. List every committed TypeScript declaration in `openapi.consumers` in `baukit.toml`, then regenerate all of them with `sh scripts/openapi-client.sh`.
+{% if context.backend %}The Rust workspace declares its minimum supported Rust version in `backend/Cargo.toml`. Keep code compatible with that version. Regenerate `backend/openapi.json` {% if context.auth_enabled %}and `backend/permissions.json` {% endif %}with `sh scripts/openapi.sh`. List every committed TypeScript declaration in `openapi.consumers` in `baukit.toml`, then regenerate all of them with `sh scripts/openapi-client.sh`.
 
 Applied files under `backend/migrations/` are immutable. Change the schema with a new forward migration. The strict profile compares existing migration files with the pull request base.
 
@@ -78,13 +78,15 @@ Use `make qa-android` or `make qa-ios` to open an isolated release build for exp
 
 {% if not context.web %}If `capabilities.pwa` becomes true, the Expo web export serves the PWA. Provide `mobile`'s `build:sw:check` command and commit its generated service-worker output. The strict runner treats drift as a failure.
 
-{% endif %}{% endif %}{% if context.mcp %}MCP tools live in `backend/crates/{{ context.app_name }}-mcp`. Call product services through ports, validate arguments, and declare required OAuth scopes. Review and regenerate `backend/mcp-tools.json` after changing schemas or scopes. Run `tool_drift` and follow `docs/remote-mcp.md` for OAuth configuration.
+{% endif %}{% endif %}{% if context.mcp %}MCP tools live in `backend/crates/{{ context.app_name }}-mcp`. Call product services through ports, validate arguments, and declare the permissions of each tool with the constants in `backend/crates/{{ context.app_name }}-api/src/access.rs`. Review and regenerate `backend/mcp-tools.json` after changing schemas or scopes. Run `tool_drift` and follow `docs/remote-mcp.md` for OAuth configuration.
 
 {% endif %}## Boundaries
 
 {% if context.backend %}The backend crates follow the hexagonal split in the shared rules below. API, PostgreSQL, and other adapters implement the ports. The binary crate owns configuration and composition. Do not import Axum or SQLx into the domain crate, or adapter crates into services.
 
 {% if context.auth_enabled %}Keep provider-specific authentication behavior inside the authentication adapter. Other backend code depends on verified identity, not provider names or claims.
+
+Every route needs a rule in `backend/crates/{{ context.app_name }}-api/src/access.rs`. A route without one answers 403 to everyone. Pass routers that are merged late to `protect_routes`.
 
 {% endif %}Run migrations as a release operation. Do not run them during API startup.
 

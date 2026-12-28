@@ -6,7 +6,8 @@ import type { SettingsGroupId } from '@baukit/preferences-core/settings';
 
 import { LoadFailure } from '../app-panels';
 import { LANGUAGE_NAMES, languageChoice, useLanguage } from '../localization/language';
-import { runtimeConfig } from '../runtime-config';
+{% if context.backend and context.auth_enabled %}import { ConnectionsSettings } from '../permissions/connections-settings';
+{% endif %}import { runtimeConfig } from '../runtime-config';
 import { APP_VERSION } from '../version';
 import { ACCENT_PRESETS } from './accent-presets';
 import { appearance, presetColor } from './appearance';
@@ -41,7 +42,8 @@ interface SettingsSection {
 const SECTIONS: readonly SettingsSection[] = [
   { id: 'appearance', Content: AppearanceSettings },
   { id: 'language', Content: LanguageSettings },
-  { id: 'privacy', Content: AnalyticsSettings },
+{% if context.backend and context.auth_enabled %}  { id: 'connections', Content: ConnectionsSettings },
+{% endif %}  { id: 'privacy', Content: AnalyticsSettings },
   { id: 'about', Content: AboutSettings },
 ];
 

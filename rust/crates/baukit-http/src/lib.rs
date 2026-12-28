@@ -95,6 +95,7 @@
 
 pub mod capture;
 pub mod client_telemetry;
+mod erased;
 mod error;
 mod extract;
 mod idempotency;
@@ -113,6 +114,7 @@ pub use baukit_openapi::{ErrorBody, ErrorEnvelope, ResponseEnvelope, Rfc3339Date
 pub use client_telemetry::{
     CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router,
 };
+pub use erased::{ErasedHandler, erased};
 pub use error::ApiError;
 pub use extract::{ApiJson, ApiPath, ApiQuery, Path, Query};
 #[cfg(any(feature = "idempotency-postgres", feature = "test-support"))]

@@ -8,6 +8,23 @@ All notable changes to `baukit-audit` are documented here.
 
 - `Via` names the credential behind a change: a session, an API token, an OAuth client or the system.
 - The feature `activity` adds a feed that the owner of an account reads: `ActivityLog`, `PostgresActivityLog`, `MemoryActivityLog`, migration `0002_baukit_activity.sql` and `activity_purges`. Repeats of one edit within 10 minutes count in one entry. Entries go after 400 days.
+- `SecurityActivity` and `AffectedAccount::entry_for` say which audit events a user sees in the feed. `FeedAuditEvents` of `baukit-erasure` writes these copies.
+- `client_grant_changed` records a created, changed, revoked or reconnected client grant with the permissions after the change.
+- `billing_changed` records a sale with the number of the invoice or purchase. The entry stays 10 years after the end of its calendar year.
+- `AuditAction::ConsentChanged` has `given_at`, the time a withdrawn consent was given.
+- `TransactionalAuditEvents::begin` begins the transaction of a change that `record_in` records. It has a default.
+
+### Changed
+
+- **Breaking:** `EVENT_VERSION` is 2. `ApiTokenCreated` has `permissions`. Entries of version 1 still verify.
+- **Breaking:** each tenant has three chains, `AuditChain::Main`, `Consent` and `Billing`, so a consent or a sale that stays for years holds no sign-in back. `AuditLog::entries` and `head` take the chain. `StoredEntry` and `EntryHeader` have a `chain`, `ChainVerifier::new` takes it, `ChainBreak::Chain` replaces `ChainBreak::Tenant` and `TenantVerification::Broken` names the chain. No migration is needed: the column `tenant_id` holds the tenant followed by `#consent` or `#billing` for the two new chains. An SQL query of your own that compares `tenant_id` reads only the main chain.
+- **Breaking:** a `TenantId` has at most 120 bytes and does not end with `#consent` or `#billing`.
+- **Breaking:** `AuditLog::retain_batch` takes a `RetentionCursor` and returns a `RetentionBatch` with the next one. `RetentionOutcome` has only `redacted` and `deleted`.
+- **Breaking:** `DataClass` has `Consent` and `Billing`, and `RetentionPolicy::cutoff` replaces `RetentionPolicy::period`. Privacy entries stay 400 days instead of 3 years. Consent entries stay while the consent is active and 3 years after it ends.
+
+### Fixed
+
+- The crate builds without the features `maintenance` and `test-support` without a warning about an unused import.
 
 ## [0.52.0] - 2026-12-25
 

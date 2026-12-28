@@ -173,10 +173,11 @@ This follows [MCP authorization 2026-07-28](https://modelcontextprotocol.io/spec
 ### Permissions of a tool
 
 A tool, a resource, a resource template and a prompt each have a list `permissions`, and the caller
-needs all of them. They are the same `Permission` constants that the
-[access table of the routes](auth.md#say-who-may-use-each-route) uses, such as `notes:read`. The name
-of the permission is also the OAuth scope. The router does not start when a list is empty or a name
-is not `<resource>:<action>`.
+needs all of them. They are the same `Permission` constants that the [access table of the
+routes](auth.md#say-who-may-use-each-route) uses, such as `notes:read`. In a generated product they
+are in `access.rs` of the `-api` crate, which the MCP crate depends on. The name of the permission
+is also the OAuth scope. The router does not start when a list is empty or a name is not
+`<resource>:<action>`.
 
 The actions decide the hints that a client reads before it runs a tool:
 
@@ -272,7 +273,7 @@ subject the `AuthenticationPolicy` resolves, so all of a user's tokens and clien
 `user_requests_per_minute`, or `requests_per_minute` when that is unset. Store keys are
 `mcp:<bucket>:<sha256 hex>`, so no issuer, subject or client id lands in Redis. Over either quota
 the server answers 429 `rate_limited` with `Retry-After`. If the store is down it answers 503
-`rate_limit_unavailable`. Rejected bearer tokens count against one shared bucket per resource, so a
+`rate_limit_unavailable`, also with `Retry-After`. Rejected bearer tokens count against one shared bucket per resource, so a
 flood of bad tokens turns into 429 as well.
 
 The bundled OIDC realm pre-registers its clients. It enables no anonymous dynamic registration and

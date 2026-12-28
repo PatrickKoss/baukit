@@ -120,7 +120,7 @@ technique follows Cirstea, Kuppe, Loillier and Merz (2024).
 | Path | What it is |
 |---|---|
 | `../scripts/trace_to_tla.py` | Converter: turns one NDJSON trace into a generated `TraceData` module that defines `TraceLog`, the trace as a tuple of records |
-| `lib/BaukitTrace.tla` | Shared module: extends `TraceData`, keeps the line cursor `l`, defines `IsEvent`, `Silent`, `Logged`, `TraceIncomplete` and `TraceProgress` |
+| `lib/BaukitTrace.tla` | Shared module: extends `TraceData`, keeps the line cursor `l`, defines `IsEvent`, `Silent`, `Logged`, `LoggedIn`, `Chosen`, `HasKeys`, `TraceIncomplete` and `TraceProgress` |
 | `<Name>/<Name>Trace.tla`, `<Name>Trace.cfg` | The trace spec: extends the model, instantiates `BaukitTrace WITH traceVars <- vars`, maps each event to its action |
 | `<Name>/traces/*.ndjson` | Golden traces. `*_rejected_at_<N>.ndjson` must be rejected with line N as the first unmatched line, `*_invalid_at_<N>.ndjson` must fail the event schema first at line N, every other `*.ndjson` accepted |
 | `smoke/Counter/` | A tiny counter model with one accepted and one rejected trace, as a smoke test of the converter, the library and TLC |
@@ -151,12 +151,23 @@ Each trace spec passes `Schema <- TraceSchema`, which maps every event to `[args
 keys]`, plus `optional |-> keys` for state keys a line may omit, and states `ASSUME TraceSchemaValid`. A
 line with an unknown event, a key outside its event's sets, or a missing `args` or `state` key stops TLC
 before model checking and prints
-`<<"trace schema error", n, problem>>`. trace-check.sh reports that as `invalid at line n`, not as a
+`"trace schema error n: problem"`. trace-check.sh reports that as `invalid at line n`, not as a
 rejection. Without this check a misspelled state key would turn its `Logged` comparison off, and the
 line would match anything.
 
 `TraceProgress`, the cfg's `CONSTRAINT`, prints `<<"trace cursor", n>>` each time the cursor reaches a new
 furthest line. On a rejected trace the last value is the first unmatched line.
+
+The verdict of a rejected line ends with the values that did not fit, for example `rejected at line 2: hi is 7 in
+the trace, the model expects 1`. The library prints them as `"trace mismatch n: text"`, up to five for a line. It
+knows only values that the spec compares through these operators:
+
+- `Logged(r, k, v)`: the key `k` of the record `r`, when the line has it, equals `v`.
+- `LoggedIn(r, k, vs)`: the same with a set of allowed values.
+- `HasKeys(r, ks)`: the line has all these keys.
+- `Chosen(r, k, v)`: the comparison of `Logged` without a message, for a value that the spec guesses under `\E`.
+
+A plain `=` or an action whose guard is false gives only the line number.
 
 The `<Name>Trace.cfg` sets `SPECIFICATION TraceSpec`, `CONSTRAINT TraceProgress`, `INVARIANT
 TraceIncomplete` and `CHECK_DEADLOCK FALSE`, plus the model's constants.

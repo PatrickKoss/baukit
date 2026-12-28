@@ -75,6 +75,37 @@ describe('OriginCooldown', () => {
     expect(cooldown.blockedUntil(ORIGIN)).toBe(60_000);
   });
 
+  it('holds no longer than its limits after the device clock was set back', () => {
+    let nowMs = 1_000_000_000;
+    const cooldown = new OriginCooldown(
+      {
+        networkFailureThreshold: 1,
+        networkFailureCooldownMs: 30_000,
+        maxCooldownMs: 30_000,
+        maxRetryAfterHoldMs: 60_000,
+        random: () => 0,
+      },
+      () => nowMs,
+    );
+    const route = 'GET /items';
+    const other = 'https://other.example.test';
+    cooldown.coolDown(ORIGIN, 20_000);
+    cooldown.coolDown(ORIGIN, 20_000, route);
+    cooldown.recordNetworkFailure(other);
+
+    nowMs = 0;
+    expect(cooldown.retryAfterUntil(ORIGIN)).toBe(60_000);
+    expect(cooldown.blockedUntil(ORIGIN, route)).toBe(60_000);
+    expect(cooldown.blockedUntil(other)).toBe(30_000);
+    cooldown.recordNetworkFailure(other);
+    cooldown.coolDown(ORIGIN, 5_000);
+
+    nowMs = 30_000;
+    expect(cooldown.blockedUntil(other)).toBeNull();
+    nowMs = 60_000;
+    expect(cooldown.blockedUntil(ORIGIN, route)).toBeNull();
+  });
+
   it('ignores network failures while the browser is offline', () => {
     vi.stubGlobal('navigator', { onLine: false });
     const cooldown = new OriginCooldown({ networkFailureThreshold: 1 }, () => 0);

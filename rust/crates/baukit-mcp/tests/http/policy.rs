@@ -29,7 +29,7 @@ fn policy_denial_cases() -> Vec<PolicyDenialCase> {
             None,
         ),
         (
-            PolicyDenial::RateLimited(Duration::from_secs(7)),
+            PolicyDenial::RateLimited(Duration::from_millis(6_001)),
             StatusCode::TOO_MANY_REQUESTS,
             "rate_limited",
             None,

@@ -120,6 +120,18 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust node cargo:cargo-mutants cargo:cargo-nextest aqua:ast-grep/ast-grep aqua:astral-sh/ruff
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-sops-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+          restore-keys: |
+            deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      - run: scripts/install-deploy-tools.sh --only sops
+      - name: Allow unprivileged user namespaces for loopback network tests
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-gate/mutants/last-nightly-sha
@@ -269,6 +281,18 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust node cargo:cargo-mutants cargo:cargo-nextest aqua:ast-grep/ast-grep aqua:astral-sh/ruff
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-sops-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+          restore-keys: |
+            deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      - run: scripts/install-deploy-tools.sh --only sops
+      - name: Allow unprivileged user namespaces for loopback network tests
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - env:
           BAUKIT_MUTANTS_NIGHTLY_JOB: ${{ matrix.job }}
           BAUKIT_MUTANTS_BLOCKING_ONLY: "1"
@@ -311,6 +335,18 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust node cargo:cargo-mutants cargo:cargo-nextest aqua:ast-grep/ast-grep aqua:astral-sh/ruff
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-sops-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+          restore-keys: |
+            deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      - run: scripts/install-deploy-tools.sh --only sops
+      - name: Allow unprivileged user namespaces for loopback network tests
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - env:
           BAUKIT_MUTANTS_NIGHTLY_JOB: ${{ matrix.job }}
           BAUKIT_MUTANTS_USE_WORKSPACE_TARGET: "1"

@@ -330,24 +330,26 @@ other devices. The web and mobile templates wire it in `src/consent.ts`.
 
 ## Audit log
 
-`baukit-audit` records sign-ins, role changes, API token creation and revocation, exports,
-erasures, admin actions, config changes and reads of `confidential-prototype` data (see
-[Compliance](compliance.md#prototype-data-and-tisax)) in a hash chain per tenant. Call
-`baukit_audit::append_in_transaction` inside the transaction that makes the change, so the entry
-and the change commit together. Entries carry a pseudonymous subject UUID from
-`AuditLog::pseudonym`, never the account id, an email address, a token, an IP address or a user
-agent.
+`baukit-audit` records sign-ins, role changes, API token creation and revocation, exports, erasures, admin actions,
+config changes and reads of `confidential-prototype` data (see [Compliance](compliance.md#prototype-data-and-tisax))
+in hash chains per tenant, one for consents, one for sales and one for the rest. SQL of your own on these tables
+compares `tenant_id` with three keys: the tenant, the tenant followed by `#consent`, and the tenant followed by
+`#billing`. Call `baukit_audit::append_in_transaction` inside the transaction that makes the change, so the entry and
+the change commit together. Entries carry a pseudonymous subject UUID from `AuditLog::pseudonym`, never the account
+id, an email address, a token, an IP address or a user agent.
 
 Erasure keeps the entries and deletes the pseudonym mapping with `AuditLog::forget_subject`. The
 chain still verifies, and the entries no longer point at a person. Run it in the same erasure job
 that deletes the profile.
 
-Retention runs per data class (security and administration 400 days, privacy 3 years by default).
-Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
-what remains still verifies. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every
-chain first and applies retention second. A break raises `BaukitAuditChainBroken`, or
-fails the maintenance CronJob of a product without a worker. Follow the
-[audit chain runbook](../runbooks/app/audit-chain-broken.md).
+Retention runs per data class. Security, privacy and administration entries stay 400 days by default. A consent entry
+stays while the consent is active and 3 years after it ends. A billing entry stays 10 years after the end of its
+calendar year. An erasure keeps both and deletes their link to the account. Have a tax adviser confirm the periods
+before you sell. Expired payloads are redacted, and the expired start of each chain is deleted behind an anchor, so
+what remains still verifies. Consents and sales have chains of their own, so they do not keep the entries of old
+sign-ins. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every chain first and applies
+retention second. A break raises `BaukitAuditChainBroken`, or fails the maintenance CronJob of a product without a
+worker. Follow the [audit chain runbook](../runbooks/app/audit-chain-broken.md).
 
 `data-inventory.toml` in a product with sign-in classifies the three audit tables.
 `baukit_audit_subjects.external_id` is the account subject, so it is personal data, and erasure
@@ -355,6 +357,18 @@ deletes its row through the `ErasureService` wired with `ProductAuditEvents`. Th
 pseudonym UUIDs and stay, exempt from erasure and export.
 
 The crate README documents the canonical encoding and the database triggers.
+
+## Activity feed
+
+A user reads what happened in the own account at `GET /me/activity`. The feed is a profile of behaviour, so only the
+user's own session may read it, and no API token, agent or MCP tool. It holds action codes, times and ids, but no
+content. The names of tokens and objects are looked up when the feed is read. An action of support shows as "support"
+without the person.
+
+Entries go after 400 days. Call `TransactionalActivityLog::forget_in` for the account in `ProductErasure`, which
+deletes the feed with all entries. In the feed of someone else, an erased member then reads as a former member.
+The [baukit-data-subject README](../../rust/crates/baukit-data-subject/README.md#activity) shows how to mount the
+route.
 
 ## Reference
 

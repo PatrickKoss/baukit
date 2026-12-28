@@ -100,6 +100,12 @@ const backToLibrary = useGoUp('/library'); // a "Back to library" button
 `useGoUp` also works on a screen of `Tabs` whose folder has no `Stack` layout, and for a destination
 in another tab. `router.dismissTo` does nothing in both cases.
 
+`useOpenLink` opens a link that the app follows itself, such as after a sign-in or from a tapped
+notification. Back then shows what it shows after a start with the link. When pages lie above the tabs
+that the link leads into, they close and the other tabs keep their state. `router.push` and
+`router.replace` add a second tab navigator there. `router.dismissTo` uses the tabs that are there, but
+leaves out the start page of the section.
+
 Expo Router can keep a page such as `items/[id]` open and only swap its parameters, for example when a
 link opens another item. `pageOfOneRecord` as `screenLayout` of a `Stack` or of `Tabs` starts the page
 anew then, so a form never saves the draft of one item into the next. The page keeps its state when only

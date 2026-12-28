@@ -53,6 +53,7 @@ fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
             features
         );
 {% endif %}{% if context.auth_enabled %}        assert_eq!(config.product.auth.authorized_parties, origins);
+        assert_eq!(config.product.auth.first_party_clients, origins);
         if mode != "empty" {
             assert_eq!(
                 config.product.auth.browser_session.redirect_uris,
@@ -301,7 +302,8 @@ pub fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command 
             "https://identity.example.com",
         )
         .env(format!("{ENV_PREFIX}__AUTH__CLIENT_ID"), "config-test")
-        .env(format!("{ENV_PREFIX}__AUTH__AUTHORIZED_PARTIES"), origins);
+        .env(format!("{ENV_PREFIX}__AUTH__AUTHORIZED_PARTIES"), origins)
+        .env(format!("{ENV_PREFIX}__AUTH__FIRST_PARTY_CLIENTS"), origins);
     if mode != "empty" {
         command.env(
             format!("{ENV_PREFIX}__AUTH__BROWSER_SESSION__REDIRECT_URIS"),

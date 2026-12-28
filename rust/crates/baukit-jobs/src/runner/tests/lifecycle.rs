@@ -204,6 +204,34 @@ async fn a_claim_that_commits_after_shutdown_is_released() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_drain_shorter_than_the_reserve_still_releases_a_late_claim() {
+    let store = Arc::new(FakeStore::with_jobs(1));
+    store.block_claim.store(true, Ordering::SeqCst);
+    let shutdown = ShutdownToken::new(Duration::from_secs(2));
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(SucceedingHandler),
+        WorkerConfig {
+            release_reserve: Duration::from_secs(5),
+            ..test_config()
+        },
+    )
+    .expect("valid runner");
+    let task = tokio::spawn(runner.run(shutdown.clone()));
+    tokio::time::timeout(WAIT, store.claim_started.notified())
+        .await
+        .expect("claim starts");
+
+    shutdown.trigger();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    store.claim_release.notify_one();
+    task.await.expect("runner task").expect("clean shutdown");
+
+    assert_eq!(store.remaining(), 0, "the claim committed");
+    assert_eq!(store.releases().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_hanging_store_call_turns_store_health_red() {
     let store = Arc::new(FakeStore::with_jobs(1));
     store.hang_claims.store(true, Ordering::SeqCst);

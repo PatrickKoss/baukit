@@ -555,11 +555,12 @@ async fn hub_client_reports_rejected_credentials_without_the_secret() -> TestRes
         .push_back((400, json!({"error": "invalid_client"})));
     let (client, clock) = hub.clocked_client("hebkit")?;
     let credits = HubCredits::new(Arc::clone(&client));
+    let retry_after = TOKEN_FAILURE_COOLDOWN;
     let unauthorized = Err(CreditsError::Hub(HubError::Unauthorized));
     assert_eq!(credits.balance(SUBJECT).await, unauthorized);
     assert_eq!(
         credits.balance(SUBJECT).await,
-        Err(CreditsError::Unavailable),
+        Err(CreditsError::CoolingDown { retry_after }),
         "a failed token request cools down instead of retrying per call"
     );
     assert_eq!(hub.state.token_calls(), 1);
@@ -567,8 +568,7 @@ async fn hub_client_reports_rejected_credentials_without_the_secret() -> TestRes
     assert_eq!(credits.balance(SUBJECT).await, unauthorized);
     assert_eq!(hub.state.token_calls(), 2);
     assert!(hub.state.requests().is_empty());
-    let config = hub.config();
-    assert!(!format!("{config:?}").contains(SECRET));
+    assert!(!format!("{:?}", hub.config()).contains(SECRET));
     assert!(!format!("{unauthorized:?}").contains(SECRET));
     Ok(())
 }

@@ -1,20 +1,23 @@
 use baukit_telemetry::{metrics, tracing};
 
-use crate::{AuditError, AuditLog, ChainBreak, ChainHead, ChainVerifier, TenantId, VerifyError};
+use crate::{
+    AuditChain, AuditError, AuditLog, ChainBreak, ChainHead, ChainVerifier, TenantId, VerifyError,
+};
 
 /// Counter of tenant chain verifications by `outcome` (`intact`, `broken`, `error`).
 pub const VERIFICATIONS_METRIC: &str = "audit_chain_verifications_total";
-/// Gauge of tenants whose chain was broken in the last full pass.
+/// Gauge of tenants with a broken chain in the last full pass.
 pub const BROKEN_TENANTS_METRIC: &str = "audit_chain_broken_tenants";
 
 const PAGE: u32 = 500;
 
-/// The result of verifying one tenant's chain.
+/// The result of verifying the chains of one tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TenantVerification {
-    /// Every entry from the anchor to the head links up. Holds the number checked.
+    /// Every entry of each chain links up from the anchor to the head. Holds the number checked.
     Intact(u64),
-    Broken(ChainBreak),
+    /// The first broken chain.
+    Broken(AuditChain, ChainBreak),
 }
 
 /// Totals of a pass over every tenant.
@@ -31,6 +34,13 @@ impl VerificationSummary {
             metrics::gauge!(BROKEN_TENANTS_METRIC).set(f64::from(broken));
         }
     }
+}
+
+#[derive(Default)]
+struct TenantCheck {
+    entries: u64,
+    broken: Option<(AuditChain, ChainBreak)>,
+    unread: Option<AuditError>,
 }
 
 #[derive(Clone, Copy)]
@@ -63,7 +73,7 @@ pub fn describe_metrics() {
     );
     metrics::describe_gauge!(
         BROKEN_TENANTS_METRIC,
-        "Tenants whose audit chain failed the last verification pass"
+        "Tenants with an audit chain that failed the last verification pass"
     );
 }
 
@@ -78,7 +88,7 @@ impl<L: AuditLog> ChainVerification<L> {
         &self.log
     }
 
-    /// Walks one tenant's chain from its anchor to its head. A tenant without a head is intact.
+    /// Walks each chain of one tenant from its anchor to its head. A chain without a head is intact.
     ///
     /// Appends and retention may run at the same time. The walk ends at the head it read first and
     /// then checks up to one page of the entries appended since. If retention deletes entries the
@@ -86,30 +96,60 @@ impl<L: AuditLog> ChainVerification<L> {
     ///
     /// # Errors
     ///
-    /// [`AuditError`] when the store fails; a broken chain is a result, not an error.
+    /// [`AuditError`] when the store fails and no chain is known to be broken. A broken chain is a result,
+    /// not an error.
     pub async fn verify_tenant(&self, tenant: &TenantId) -> Result<TenantVerification, AuditError> {
-        let Some(mut head) = self.log.head(tenant).await? else {
-            return Ok(TenantVerification::Intact(0));
+        let check = self.check_tenant(tenant).await;
+        match (check.broken, check.unread) {
+            (Some((chain, chain_break)), _) => Ok(TenantVerification::Broken(chain, chain_break)),
+            (None, Some(error)) => Err(error),
+            (None, None) => Ok(TenantVerification::Intact(check.entries)),
+        }
+    }
+
+    async fn check_tenant(&self, tenant: &TenantId) -> TenantCheck {
+        let mut check = TenantCheck::default();
+        for chain in AuditChain::ALL {
+            match self.verify_chain(tenant, chain).await {
+                Ok(entries) => check.entries = check.entries.saturating_add(entries),
+                Err(VerifyError::Audit(error)) => {
+                    check.unread.get_or_insert(error);
+                }
+                Err(VerifyError::Break(chain_break)) => {
+                    check.broken.get_or_insert((chain, chain_break));
+                }
+            }
+        }
+        check
+    }
+
+    async fn verify_chain(&self, tenant: &TenantId, chain: AuditChain) -> Result<u64, VerifyError> {
+        let Some(mut head) = self.log.head(tenant, chain).await? else {
+            return Ok(0);
         };
         loop {
-            let chain_break = match self.walk(tenant, &head).await {
-                Ok(count) => return Ok(TenantVerification::Intact(count)),
-                Err(VerifyError::Audit(error)) => return Err(error),
+            let chain_break = match self.walk(tenant, chain, &head).await {
                 Err(VerifyError::Break(chain_break)) => chain_break,
+                walked => return walked,
             };
-            let latest = self.log.head(tenant).await?;
+            let latest = self.log.head(tenant, chain).await?;
             match (chain_break.first_missing(), latest) {
                 (Some(missing), Some(latest)) if missing < latest.anchor_seq => head = latest,
-                _ => return Ok(TenantVerification::Broken(chain_break)),
+                _ => return Err(chain_break.into()),
             }
         }
     }
 
-    async fn walk(&self, tenant: &TenantId, head: &ChainHead) -> Result<u64, VerifyError> {
-        let mut verifier = ChainVerifier::new(tenant, head);
+    async fn walk(
+        &self,
+        tenant: &TenantId,
+        chain: AuditChain,
+        head: &ChainHead,
+    ) -> Result<u64, VerifyError> {
+        let mut verifier = ChainVerifier::new(tenant, chain, head);
         while verifier.next_seq() <= head.seq {
             let after = verifier.next_seq().saturating_sub(1);
-            let page = self.log.entries(tenant, after, PAGE).await?;
+            let page = self.log.entries(tenant, chain, after, PAGE).await?;
             let mut known = page.iter().filter(|entry| entry.seq <= head.seq).peekable();
             if known.peek().is_none() {
                 break;
@@ -119,22 +159,23 @@ impl<L: AuditLog> ChainVerification<L> {
             }
         }
         let checked = verifier.finish(head)?;
-        Ok(checked.saturating_add(self.check_appended(tenant, head).await?))
+        Ok(checked.saturating_add(self.check_appended(tenant, chain, head).await?))
     }
 
     async fn check_appended(
         &self,
         tenant: &TenantId,
+        chain: AuditChain,
         head: &ChainHead,
     ) -> Result<u64, VerifyError> {
-        let page = self.log.entries(tenant, head.seq, PAGE).await?;
+        let page = self.log.entries(tenant, chain, head.seq, PAGE).await?;
         let Some(last) = page.last() else {
             return Ok(0);
         };
-        let Some(latest) = self.log.head(tenant).await? else {
-            return Err(AuditError::Corrupt("the head of a tenant with entries is gone").into());
+        let Some(latest) = self.log.head(tenant, chain).await? else {
+            return Err(AuditError::Corrupt("the head of a chain with entries is gone").into());
         };
-        let mut verifier = ChainVerifier::after(tenant, head);
+        let mut verifier = ChainVerifier::after(tenant, chain, head);
         for entry in &page {
             verifier.check(entry)?;
         }
@@ -177,24 +218,22 @@ impl<L: AuditLog> ChainVerification<L> {
         tenant: &TenantId,
         summary: &mut VerificationSummary,
     ) -> Result<(), AuditError> {
-        let verified = self.verify_tenant(tenant).await;
-        let outcome = match &verified {
-            Ok(TenantVerification::Intact(_)) => {
-                summary.intact = summary.intact.saturating_add(1);
-                Outcome::Intact
-            }
-            Ok(TenantVerification::Broken(chain_break)) => {
-                summary.broken = summary.broken.saturating_add(1);
-                tracing::error!(message = "audit chain broken", reason = %chain_break);
-                tracing::debug!(message = "audit chain broken for tenant", tenant = %tenant);
-                Outcome::Broken
-            }
-            Err(error) => {
-                tracing::warn!(message = "audit chain verification failed", error = %error);
-                Outcome::Error
-            }
+        let check = self.check_tenant(tenant).await;
+        if let Some(error) = &check.unread {
+            tracing::warn!(message = "audit chain verification failed", error = %error);
+        }
+        let outcome = if let Some((chain, chain_break)) = &check.broken {
+            summary.broken = summary.broken.saturating_add(1);
+            tracing::error!(message = "audit chain broken", chain = chain.as_str(), reason = %chain_break);
+            tracing::debug!(message = "audit chain broken for tenant", tenant = %tenant);
+            Outcome::Broken
+        } else if check.unread.is_some() {
+            Outcome::Error
+        } else {
+            summary.intact = summary.intact.saturating_add(1);
+            Outcome::Intact
         };
         metrics::counter!(VERIFICATIONS_METRIC, "outcome" => outcome.as_str()).increment(1);
-        verified.map(drop)
+        check.unread.map_or(Ok(()), Err)
     }
 }

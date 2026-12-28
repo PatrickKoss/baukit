@@ -569,7 +569,7 @@ start_test_redis() {
   test_redis_image=$(compose_redis_image)
   [ -n "$test_redis_image" ] || return 0
   test_redis_container="{{ context.app_name }}-test-redis-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
-  docker run --detach --name "$test_redis_container" \
+  bash scripts/docker-retry.sh docker run --detach --name "$test_redis_container" \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
     --label "dev.baukit.test.started-at=$(date +%s)" \
@@ -604,7 +604,7 @@ start_test_postgres() {
     exit 1
   fi
   test_postgres_container="{{ context.app_name }}-test-postgres-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
-  docker run --detach --name "$test_postgres_container" \
+  bash scripts/docker-retry.sh docker run --detach --name "$test_postgres_container" \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
     --label "dev.baukit.test.started-at=$(date +%s)" \
@@ -950,6 +950,8 @@ step_openapi() {
       cp "$consumer" "$consumer_snapshot/$consumer"
     done
   fi
+  echo "quality gate: this step checks the clients against $(manifest_value openapi.schema)," \
+    "and the backend test openapi_drift checks that file against the Rust code"
   sh scripts/openapi-client.sh
   manifest_value openapi.consumers | while IFS= read -r consumer; do
     if [ "$has_git_history" = true ]; then

@@ -49,6 +49,7 @@ baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 metrics-util.workspace = true
+proptest = "1.12.0"
 testcontainers.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 

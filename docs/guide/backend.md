@@ -95,7 +95,7 @@ The HTTP layers bound every wait:
   to a listener that terminates TLS itself, and its header limit also bounds the TLS handshake. An
   API behind an ingress does not need it.
 - `ApiError::unavailable(retry_after)` answers `503` with `Retry-After` when a dependency is down
-  inside a request. Clients then hold back only that route. Add `.service_wide()` when every route fails
+  inside a request. Add `.with_cause(error)` so that the log says why. Clients then hold back only that route. Add `.service_wide()` when every route fails
   for the same reason, see [who returns 503](../platform/resilience-contract.md#who-returns-503).
 
 `api.rs` builds the shutdown token with `ShutdownToken::with_budget(DrainBudget::new(drain_timeout,
@@ -228,14 +228,15 @@ Follow the items resource. Each step names the template file to copy from.
    `ItemService<R>` holding `Arc<R>` with `R: ItemRepository`.
 6. Handler. Add the handler and DTOs to `notes-api/src/lib.rs` and register the route inside
    `routes`. Take `principal: Principal` for the owner and return `ApiError` for failures.
-   Annotate it with `utoipa::path` and add it to `openapi_document`.
+   Annotate it with `utoipa::path` and add it to `openapi_document`. In a backend with sign-in,
+   [add its rule](auth.md#say-who-may-use-each-route) to `ROUTES` in `notes-api/src/access.rs`.
 7. Wire it. Add an associated type for the port to `ApiPorts` in `notes-api`, set it on
    `ProductPorts` in `notes-bin/src/compose.rs`, add the service to `ApiState`, and build it in
    `Backend::connect` in `notes-bin/src/bin/api.rs`, next to `ItemService::new`.
 8. Regenerate and test:
 
    ```sh
-   make openapi          # rewrites backend/openapi.json
+   make openapi          # rewrites backend/openapi.json and, with sign-in, backend/permissions.json
    make openapi-client   # rewrites the TypeScript declarations
    make test             # includes the Docker-backed tests
    ```
@@ -264,6 +265,65 @@ All modules share one process under `cargo test`. Telemetry installs process-glo
 the Prometheus handle from `support::telemetry` instead of a second `TelemetryBuilder`. The
 `test-programs` rule of `baukit check` prints a note when a crate links more than ten test programs. It fails on a
 test or source file without a `mod` line, because Cargo would never compile it.
+
+### Build the router once per port set
+
+The API is generic over `ApiPorts`, so rustc compiles every route again for each type that a test passes as
+the ports. Much of that work runs on one core, so a machine with more cores doesn't shorten it. Follow two rules
+to keep the test build short:
+
+- **One function per port set.** Put a plain function without type parameters into `backend/tests/support/`. It
+  takes the state and returns the `Router`. Every test with these ports calls it. A generic
+  `fn router<P: ApiPorts>(...)` compiles the whole API again for each `P`.
+- **A new port set needs a reason.** `InMemoryPorts` in `support/ports.rs` serves most tests, and `FailingPorts`
+  in `support/failing.rs` the ones that need broken repositories. A test that only needs another clock or another
+  answer sets it as a value in one of them. Write a further `impl ApiPorts` only for a type that a value can't
+  replace, such as the PostgreSQL adapter.
+
+If a port set has a fixed clock by default, a test that needs the system clock asks for it by name. Otherwise a
+test passes on a time that its author didn't expect.
+
+### Hide the type of each handler
+
+In a backend with many routes, deep services and several port sets, register each handler that is generic over the
+ports through `baukit_http::erased`:
+
+```rust
+use axum::routing::get;
+use baukit_http::erased;
+
+Router::new().route("/notes", get(erased(list_notes::<P>)).post(erased(create_note::<P>)))
+```
+
+axum wraps a handler in a chain of types, and rustc proves for each of them that the handler's whole future is
+`Send`, with every service and database future inside. Without `erased` it does that for each handler and each
+port set. With `erased` all handlers of one state type reach axum as the same type, so rustc proves the chain once
+per state type.
+
+The gain depends on the number of routes and port sets and on the depth of the code behind a handler. A freshly
+generated backend with 10 such handlers gains nothing, its test build after a changed function takes 7 s either way.
+Time that build in your backend before and after, and keep `erased` if it helps. Each request pays for one more
+allocation of a few bytes and one more dynamic call, 14 to 22 ns when measured on an 8-core workstation. A handler
+without type parameters is compiled once in its own crate, so leave it as it is.
+
+`erased` doesn't change extractors, answers, layers or the OpenAPI document. It also doesn't replace the two rules
+above, because rustc still compiles each handler once for every port set.
+
+### Check that a second build compiles nothing
+
+Run the test build twice without a change in between:
+
+```sh
+cargo test --manifest-path backend/Cargo.toml --workspace --no-run
+cargo test --manifest-path backend/Cargo.toml --workspace --no-run
+```
+
+The second run must print no `Compiling` line. If it does, add `-v`, and the `Dirty` lines name the reason. A
+common one is a `build.rs` that prints `cargo:rerun-if-changed` for a file
+that doesn't exist. Cargo then runs the script every time and rebuilds each crate above it, the test program
+included.
+
+### Debug info
 
 `backend/Cargo.toml` sets how much debug info each profile keeps:
 

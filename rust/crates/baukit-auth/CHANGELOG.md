@@ -10,8 +10,12 @@ All notable changes to `baukit-auth` are documented here.
 - `OidcConfig::with_first_party_clients` names the product's own apps, whose tokens are the user's session. `Principal` has `is_session`, `with_session` and `with_scopes`.
 - `Permission::on_by_default` marks a read that is harmless for every user. `AccessTable::new` refuses the mark on any other action with `AccessTableError::OnByDefault`.
 - `AccessTable::rules` lists the rules.
+- `access::document_access` writes the rule of each route into the OpenAPI document, as `x-access` and as the scopes of the bearer scheme.
+- `access::permissions_schema` returns the content of a `permissions.json` that a product commits and compares in a test. `AccessTable::permissions` lists the permissions of the rules, and `Action::as_str` returns the text of an action.
 - `client_grant::ClientGrantService` stores a grant for each OAuth client that an account connected. It reads the grant on every request, so a revoke refuses the next one. `PostgresClientGrantStore` needs the new migration `0007_baukit_auth_client_grants.sql`.
 - `Principal::with_client` names the issuer and the OAuth client of a principal that a trusted adapter creates.
+- `PostgresClientGrantStore::with_audit_events` records each change of a client grant in its transaction. `with_audit_account` maps the owner to the account.
+- `ApiTokenService::record_created_in` records the creation of a token in the transaction that inserts it.
 - `Caller::via` returns `Via::OauthClient` for a caller that `ClientGrantService::caller` read.
 - `client_grant::GrantCheck` and the layer `check_client_grant` apply the stored grant of an OAuth client before `enforce_access`. A permission that the grant lacks answers 403 `grant_required` with the address of the settings page.
 - `Caller::recheck` and `client_grant::recheck_credential` read the grant or the API token again inside a write transaction, so a request or a job that waited cannot write after the revoke.
@@ -19,13 +23,22 @@ All notable changes to `baukit-auth` are documented here.
 
 ### Changed
 
+- **Breaking:** `PostgresClientGrantStore` has type parameters for the audit events and the account. The defaults record nothing.
+- The audit entry of a new API token has its permissions.
 - **Breaking:** `NewApiToken::new` takes the permissions and the expiry. A token needs 1 to 64 permissions of the form `<resource>:<action>` and expires within 365 days (`MAX_API_TOKEN_LIFETIME`). `expires_at` of `NewApiToken` and `ApiTokenRecord` is a `Timestamp`.
 - **Breaking:** a second call of `Caller::with_user_permissions` can only narrow the first limit. Before, it replaced it.
 - Recording the last use of an API token skips a row that a transaction holds, so it no longer waits for one.
+- **Breaking:** `ApiTokenStoreError::Internal` holds the error of the adapter as `Arc<dyn Error + Send + Sync>` and returns it from `source()`. Before, it held a `String`. `ApiTokenStoreError::internal` takes an error, a `String` or a `&str`, no longer any type with `Display`. The enum no longer has `PartialEq` and `Eq`, so compare with `matches!`.
+- `API token store verification failed` has the field `cause` with the SQLSTATE, table and constraint of a database error.
+- The router of the browser session writes one ERROR line for a store or an audit log that is down, `request answered as unavailable` with the cause. Before, it wrote two lines.
 
 ### Removed
 
 - **Breaking:** `NewApiToken::with_grants`, `NewApiToken::expiring_at` and `MAX_API_TOKEN_GRANT_LENGTH`.
+
+### Fixed
+
+- A sign-in whose audit event cannot be written answers `503 audit_unavailable` with `Retry-After: 5`. The header was missing.
 
 ## [0.52.0] - 2026-12-25
 

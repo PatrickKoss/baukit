@@ -81,6 +81,12 @@ export interface SecureStoragePort {
   delete(key: string): Promise<void>;
 }
 
+/** What only the process that opened the sign-in page knows. Both values are secret until the answer. */
+export interface StartedAuthorization {
+  readonly state: string;
+  readonly codeVerifier: string;
+}
+
 export interface AuthorizationRequest {
   readonly authorizationEndpoint: string;
   readonly clientId: string;
@@ -93,6 +99,8 @@ export interface AuthorizationRequest {
   readonly uiLocales?: string;
   /** Segments a decorating browser flow puts in front of its random state. Other flows ignore them. */
   readonly stateDecoration?: readonly string[];
+  /** Await it before the page opens. Without the call a new process cannot finish the sign-in. */
+  readonly beforeOpen?: (started: StartedAuthorization) => Promise<void>;
 }
 
 export type AuthorizationResult =
@@ -137,5 +145,11 @@ export interface NativeOidcEnvironment {
   readonly fetch: FetchPort;
   readonly storage: SecureStoragePort;
   readonly browser: BrowserFlowPort;
+  /**
+   * The last link that opened the app, `null` without one. With it `initialize()` finishes a sign-in
+   * whose process the system ended while the page was open. The client then keeps the state and the
+   * verifier of an open page in `storage` for at most ten minutes.
+   */
+  readonly startLink?: () => string | null;
   readonly now: () => number;
 }

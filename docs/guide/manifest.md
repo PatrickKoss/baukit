@@ -426,7 +426,7 @@ With `images` in `never` the step runs in every gate instead.
 
 Settings for `scripts/gate_admission.py`. Before a heavy step of the strict gate leases a counted
 resource or draws cores, it waits until the host is inside these limits, tightened by `band`.
-`docs/quality-gate.md` in a generated product explains the settle window and how the defaults were
+`docs/gate-shared-host.md` in a strict product explains the settle window and how the defaults were
 measured.
 
 | Key | Type | Default |

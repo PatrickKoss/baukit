@@ -498,6 +498,12 @@ class RunTests(RemoteGateCase):
         self.assertIn("environment does not name BAUKIT_EXTRA_CHECKS", output)
         self.assertIn("rust-tests", self.ran())
 
+    def test_the_build_dir_of_the_cli_here_does_not_keep_the_step_here(self):
+        output = self.passing_run(BAUKIT_CLI_TARGET_DIR=str(self.root / "cli-target"))
+        self.assertRegex(output, r"rust-tests passed on builder")
+        seen = (self.root / "hosts/builder/environment").read_text()
+        self.assertNotIn("BAUKIT_CLI_TARGET_DIR", seen)
+
     def test_an_emulator_setting_does_not_keep_other_steps_here(self):
         output = self.passing_run(BAUKIT_QA_ANDROID_EMULATORS="1")
         self.assertRegex(output, r"rust-tests passed on builder")

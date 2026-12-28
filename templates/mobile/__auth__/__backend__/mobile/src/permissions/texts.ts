@@ -1,0 +1,54 @@
+import {
+  credentialState,
+  type AgentGrant,
+  type ApiToken,
+  type PermissionFailure,
+} from '@baukit/api-runtime/permissions';
+import { useTranslation } from 'react-i18next';
+
+import { supportedLocales } from '../localization/i18n';
+import { permissionLabel } from './permission-labels';
+
+/** A failed change. `token_may_exist`: a token was perhaps made, and nobody saw its secret. */
+export type SectionFailure = PermissionFailure | { readonly code: 'token_may_exist' };
+
+type Values = Readonly<Record<string, string | number>>;
+
+export interface Texts {
+  /** A text of `copy.ts`. */
+  readonly t: (key: string, values?: Values) => string;
+  readonly label: (scope: string) => string;
+  /** Hermes has no `Intl.ListFormat`, so the permissions stand between commas. */
+  readonly list: (scopes: readonly string[]) => string;
+  readonly day: (time: string) => string;
+  readonly state: (credential: ApiToken | AgentGrant) => string;
+  readonly failure: (failure: SectionFailure) => string;
+}
+
+export function useTexts(): Texts {
+  const { t: translate, i18n } = useTranslation('permissions');
+  const language = supportedLocales.find((locale) => locale === i18n.resolvedLanguage) ?? 'en';
+  const t: Texts['t'] = (key, values = {}) => translate(key, values);
+  const label: Texts['label'] = (scope) => permissionLabel(language, scope);
+  const list: Texts['list'] = (scopes) => scopes.map(label).join(', ');
+  const day: Texts['day'] = (time) =>
+    new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', year: 'numeric' }).format(
+      new Date(time),
+    );
+  return {
+    t,
+    label,
+    list,
+    day,
+    state: (credential) => {
+      const state = credentialState(credential);
+      const end = state === 'revoked' ? credential.revokedAt : undefined;
+      return t(`state.${state}`, { date: day(end ?? credential.expiresAt) });
+    },
+    failure: (failure) =>
+      t(
+        `failure.${failure.code}`,
+        failure.code === 'unknown_permission' ? { permissions: list(failure.permissions) } : {},
+      ),
+  };
+}

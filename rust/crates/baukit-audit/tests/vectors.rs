@@ -1,12 +1,20 @@
-//! Replays `fixtures/audit/chain-v1.json`, written by an independent reference encoder.
+//! Replays the chains in `fixtures/audit`, written by an independent reference encoder.
 use std::{error::Error, fs, path::PathBuf};
 
 use baukit_audit::{
-    AuditEvent, ChainHead, ChainVerifier, EVENT_VERSION, GENESIS, Hash, StoredEntry, TenantId,
+    AuditChain, AuditEvent, ChainHead, ChainVerifier, GENESIS, Hash, StoredEntry, TenantId,
     chain_hash, entry_bytes, payload_bytes, payload_digest,
 };
 use jiff::Timestamp;
 use serde_json::Value;
+
+/// The version of each fixture file and the chains it holds.
+const CHAINS: [(u32, AuditChain); 4] = [
+    (1, AuditChain::Main),
+    (2, AuditChain::Main),
+    (2, AuditChain::Consent),
+    (2, AuditChain::Billing),
+];
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -37,24 +45,42 @@ fn hash(value: &Value, name: &str) -> Result<Hash, Box<dyn Error>> {
     Ok(Hash::try_from(bytes.as_slice())?)
 }
 
-fn load() -> Result<Value, Box<dyn Error>> {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/audit/chain-v1.json");
+fn load(version: u32) -> Result<Value, Box<dyn Error>> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../../fixtures/audit/chain-v{version}.json"));
     Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
 }
 
-fn stored(tenant: &TenantId, vector: &Value) -> Result<StoredEntry, Box<dyn Error>> {
+/// The vectors of one chain. The file of version 1 has the main chain only and does not name it.
+fn vectors(fixture: &Value, chain: AuditChain) -> Result<Vec<&Value>, Box<dyn Error>> {
+    let entries = field(fixture, "entries")?.as_array().ok_or("entries")?;
+    Ok(entries
+        .iter()
+        .filter(|vector| {
+            vector
+                .get("chain")
+                .map_or(chain == AuditChain::Main, |name| name == chain.as_str())
+        })
+        .collect())
+}
+
+fn stored(
+    tenant: &TenantId,
+    (version, chain): (u32, AuditChain),
+    vector: &Value,
+) -> Result<StoredEntry, Box<dyn Error>> {
     let event: AuditEvent = serde_json::from_value(field(vector, "event")?.clone())?;
     let micros = field(vector, "occurred_at_micros")?
         .as_i64()
         .ok_or("micros")?;
     Ok(StoredEntry {
         tenant: tenant.clone(),
+        chain,
         seq: field(vector, "seq")?.as_u64().ok_or("seq")?,
         occurred_at: Timestamp::from_microsecond(micros)?,
         data_class: event.data_class(),
         event_type: event.event_type().to_owned(),
-        event_version: EVENT_VERSION,
+        event_version: version,
         subject: event.subject(),
         payload: Some(field(vector, "event")?.clone()),
         payload_digest: payload_digest(&event)?,
@@ -65,39 +91,46 @@ fn stored(tenant: &TenantId, vector: &Value) -> Result<StoredEntry, Box<dyn Erro
 
 #[test]
 fn encoding_matches_the_reference_vectors() -> Result<(), Box<dyn Error>> {
-    let fixture = load()?;
-    let tenant = TenantId::new(text(&fixture, "tenant")?)?;
-    let entries = field(&fixture, "entries")?.as_array().ok_or("entries")?;
-    assert!(!entries.is_empty());
-    let mut prev = GENESIS;
-    for vector in entries {
-        let event: AuditEvent = serde_json::from_value(field(vector, "event")?.clone())?;
-        assert_eq!(hex(&payload_bytes(&event)?), text(vector, "payload_bytes")?);
-        assert_eq!(
-            hex(&payload_digest(&event)?),
-            text(vector, "payload_digest")?
-        );
-        let entry = stored(&tenant, vector)?;
-        assert_eq!(
-            hex(&entry_bytes(&entry.header())?),
-            text(vector, "entry_bytes")?
-        );
-        assert_eq!(entry.prev_hash, prev);
-        assert_eq!(chain_hash(&prev, &entry.header())?, entry.hash);
-        assert_eq!(serde_json::to_value(&event)?, *field(vector, "event")?);
-        prev = entry.hash;
+    for (version, chain) in CHAINS {
+        let fixture = load(version)?;
+        let tenant = TenantId::new(text(&fixture, "tenant")?)?;
+        let entries = vectors(&fixture, chain)?;
+        assert!(!entries.is_empty(), "{version} {chain:?}");
+        let mut prev = GENESIS;
+        for vector in entries {
+            let event: AuditEvent = serde_json::from_value(field(vector, "event")?.clone())?;
+            assert_eq!(hex(&payload_bytes(&event)?), text(vector, "payload_bytes")?);
+            assert_eq!(
+                hex(&payload_digest(&event)?),
+                text(vector, "payload_digest")?
+            );
+            let entry = stored(&tenant, (version, chain), vector)?;
+            assert_eq!(
+                hex(&entry_bytes(&entry.header())?),
+                text(vector, "entry_bytes")?
+            );
+            assert_eq!(entry.prev_hash, prev);
+            assert_eq!(chain_hash(&prev, &entry.header())?, entry.hash);
+            assert_eq!(serde_json::to_value(&event)?, *field(vector, "event")?);
+            prev = entry.hash;
+        }
     }
     Ok(())
 }
 
 fn chain() -> Result<(TenantId, Vec<StoredEntry>, ChainHead), Box<dyn Error>> {
-    let fixture = load()?;
+    chain_of(1, AuditChain::Main)
+}
+
+fn chain_of(
+    version: u32,
+    chain: AuditChain,
+) -> Result<(TenantId, Vec<StoredEntry>, ChainHead), Box<dyn Error>> {
+    let fixture = load(version)?;
     let tenant = TenantId::new(text(&fixture, "tenant")?)?;
-    let entries = field(&fixture, "entries")?
-        .as_array()
-        .ok_or("entries")?
-        .iter()
-        .map(|vector| stored(&tenant, vector))
+    let entries = vectors(&fixture, chain)?
+        .into_iter()
+        .map(|vector| stored(&tenant, (version, chain), vector))
         .collect::<Result<Vec<_>, _>>()?;
     let last = entries.last().ok_or("empty")?;
     let head = ChainHead {
@@ -114,7 +147,7 @@ fn verify(
     entries: &[StoredEntry],
     head: &ChainHead,
 ) -> Result<u64, Box<dyn Error>> {
-    let mut verifier = ChainVerifier::new(tenant, head);
+    let mut verifier = ChainVerifier::new(tenant, entries.first().ok_or("empty")?.chain, head);
     for entry in entries {
         verifier.check(entry)?;
     }
@@ -123,8 +156,10 @@ fn verify(
 
 #[test]
 fn intact_chain_verifies() -> Result<(), Box<dyn Error>> {
-    let (tenant, entries, head) = chain()?;
-    assert_eq!(verify(&tenant, &entries, &head)?, 3);
+    for (version, chain) in CHAINS {
+        let (tenant, entries, head) = chain_of(version, chain)?;
+        assert_eq!(verify(&tenant, &entries, &head)?, head.seq);
+    }
     Ok(())
 }
 
@@ -212,8 +247,35 @@ fn entry_of_another_tenant_is_rejected() -> Result<(), Box<dyn Error>> {
     let error = verify(&tenant, &entries, &head)
         .err()
         .ok_or("expected a break")?;
-    assert_eq!(error.to_string(), "entry 1: belongs to another tenant");
+    assert_eq!(error.to_string(), "entry 1: belongs to another chain");
     Ok(())
+}
+
+#[test]
+fn billing_references_take_invoice_numbers_and_no_personal_data() {
+    use baukit_audit::BillingReference;
+    for reference in [
+        "INV-2026/0042",
+        "GPA.3388-1234#1",
+        "in_1QxYz",
+        &"9".repeat(128),
+    ] {
+        assert!(BillingReference::new(reference).is_ok(), "{reference}");
+    }
+    for reference in [
+        "",
+        "Jane Doe",
+        "jane@example.com",
+        "M\u{fc}ller",
+        &"9".repeat(129),
+    ] {
+        assert!(BillingReference::new(reference).is_err(), "{reference}");
+    }
+    let parsed: Result<AuditEvent, _> = serde_json::from_value(serde_json::json!({
+        "type": "billing_changed", "subject": "0190a4c2-7e11-7c3a-9f00-00000000a11c",
+        "change": "purchased", "reference": "Jane Doe"
+    }));
+    assert!(parsed.is_err());
 }
 
 #[test]

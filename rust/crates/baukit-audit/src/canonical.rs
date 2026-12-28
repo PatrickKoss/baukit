@@ -1,16 +1,14 @@
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
-use uuid::Uuid;
 
 use crate::{
-    AuditError, AuditEvent, DataClass, SubjectRef, TenantId,
-    event::{Actor, ConsentChange, LoginMethod, Outcome, RoleChange},
+    AuditChain, AuditError, AuditEvent, DataClass, SubjectRef, TenantId, payload::payload_fields,
 };
 
 /// A SHA-256 digest.
 pub type Hash = [u8; 32];
 
-/// The `prev_hash` of a tenant's first entry.
+/// The `prev_hash` of the first entry of a chain.
 pub const GENESIS: Hash = [0; 32];
 
 const ENTRY_DOMAIN: &[u8] = b"baukit-audit/entry/v1";
@@ -22,6 +20,7 @@ const PRESENT: u8 = 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryHeader<'a> {
     pub tenant: &'a TenantId,
+    pub chain: AuditChain,
     pub seq: u64,
     pub occurred_at: Timestamp,
     pub data_class: DataClass,
@@ -77,7 +76,7 @@ pub fn payload_digest(event: &AuditEvent) -> Result<Hash, AuditError> {
 pub fn entry_bytes(header: &EntryHeader<'_>) -> Result<Vec<u8>, AuditError> {
     let mut out = Vec::new();
     put_bytes(&mut out, ENTRY_DOMAIN)?;
-    put_bytes(&mut out, header.tenant.as_str().as_bytes())?;
+    put_bytes(&mut out, header.chain.key(header.tenant).as_bytes())?;
     out.extend_from_slice(&header.seq.to_be_bytes());
     out.extend_from_slice(&micros(header.occurred_at).to_be_bytes());
     put_bytes(&mut out, header.data_class.as_str().as_bytes())?;
@@ -110,149 +109,4 @@ pub fn chain_hash(prev_hash: &Hash, header: &EntryHeader<'_>) -> Result<Hash, Au
 #[must_use]
 pub fn micros(at: Timestamp) -> i64 {
     at.as_microsecond()
-}
-
-fn actor(actor: Actor) -> Option<String> {
-    match actor {
-        Actor::Subject(subject) => Some(subject.as_uuid().hyphenated().to_string()),
-        Actor::System => None,
-    }
-}
-
-fn subject(subject: SubjectRef) -> Option<String> {
-    Some(subject.as_uuid().hyphenated().to_string())
-}
-
-const fn method(method: LoginMethod) -> &'static str {
-    match method {
-        LoginMethod::Oidc => "oidc",
-        LoginMethod::Password => "password",
-        LoginMethod::Passkey => "passkey",
-        LoginMethod::MagicLink => "magic_link",
-        LoginMethod::ApiToken => "api_token",
-    }
-}
-
-const fn outcome(outcome: Outcome) -> &'static str {
-    match outcome {
-        Outcome::Succeeded => "succeeded",
-        Outcome::Denied => "denied",
-    }
-}
-
-const fn change(change: RoleChange) -> &'static str {
-    match change {
-        RoleChange::Granted => "granted",
-        RoleChange::Revoked => "revoked",
-    }
-}
-
-const fn consent(change: ConsentChange) -> &'static str {
-    match change {
-        ConsentChange::Granted => "granted",
-        ConsentChange::Withdrawn => "withdrawn",
-    }
-}
-
-fn some(value: &str) -> Option<String> {
-    Some(value.to_owned())
-}
-
-fn id(value: Uuid) -> Option<String> {
-    Some(value.hyphenated().to_string())
-}
-
-fn actor_subject_id(
-    by: Actor,
-    who: SubjectRef,
-    id_name: &'static str,
-    value: Uuid,
-) -> Vec<(&'static str, Option<String>)> {
-    vec![
-        ("actor", actor(by)),
-        ("subject", subject(who)),
-        (id_name, id(value)),
-    ]
-}
-
-fn payload_fields(event: &AuditEvent) -> Vec<(&'static str, Option<String>)> {
-    match event {
-        AuditEvent::Login {
-            subject: who,
-            method: how,
-            outcome: result,
-        } => vec![
-            ("subject", subject(*who)),
-            ("method", some(method(*how))),
-            ("outcome", some(outcome(*result))),
-        ],
-        AuditEvent::RoleChanged {
-            actor: by,
-            subject: who,
-            role,
-            change: what,
-        } => vec![
-            ("actor", actor(*by)),
-            ("subject", subject(*who)),
-            ("role", some(role.as_str())),
-            ("change", some(change(*what))),
-        ],
-        AuditEvent::ApiTokenCreated {
-            actor: by,
-            subject: who,
-            token_id,
-        }
-        | AuditEvent::ApiTokenRevoked {
-            actor: by,
-            subject: who,
-            token_id,
-        } => actor_subject_id(*by, *who, "token_id", *token_id),
-        AuditEvent::DataExported {
-            actor: by,
-            subject: who,
-            request_id,
-        }
-        | AuditEvent::SubjectErased {
-            actor: by,
-            subject: who,
-            request_id,
-        } => actor_subject_id(*by, *who, "request_id", *request_id),
-        AuditEvent::AdminAction {
-            actor: by,
-            action,
-            target,
-        } => vec![
-            ("actor", actor(*by)),
-            ("action", some(action.as_str())),
-            (
-                "target",
-                target.as_ref().map(|code| code.as_str().to_owned()),
-            ),
-        ],
-        AuditEvent::ConfigChanged { actor: by, key } => {
-            vec![("actor", actor(*by)), ("key", some(key.as_str()))]
-        }
-        AuditEvent::ConsentChanged {
-            subject: who,
-            purpose,
-            policy_version,
-            change: what,
-        } => vec![
-            ("subject", subject(*who)),
-            ("purpose", some(purpose.as_str())),
-            ("policy_version", some(policy_version.as_str())),
-            ("change", some(consent(*what))),
-        ],
-        AuditEvent::ConfidentialRead {
-            actor: by,
-            table,
-            record_id,
-            purpose,
-        } => vec![
-            ("actor", actor(*by)),
-            ("table", some(table.as_str())),
-            ("record_id", id(*record_id)),
-            ("purpose", some(purpose.as_str())),
-        ],
-    }
 }

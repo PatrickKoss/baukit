@@ -258,7 +258,8 @@ at 14:05". Do not set the option for a call that a timer or a loop makes, or the
 wrapper or an `openapi-fetch` middleware builds a new `Request`, hand the option on in the `init`, because a new
 `Request` does not carry it.
 
-Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Retry-After` dates.
+Pass `cooldown: false` to turn it off. `now` is the clock for cooldowns and `Retry-After` dates. After the
+device clock was set back, the next call cuts each hold to its limit from the new time.
 
 Each runtime keeps its own cooldown. To share one between runtimes that call the same API, for
 example an app runtime and a separate erasure runtime with different auth handling, create one
@@ -396,6 +397,9 @@ if (receipt.status === 'pending' && receipt.operationId !== null) {
 }
 ```
 
+Call `erase` only when a person confirmed the deletion. It passes the hold after network failures. Pass
+`passNetworkHold: true` to `poll` for a press on "Check again"; only its first read passes the hold.
+
 `erase` sends `DELETE /me` with `Idempotency-Key`, and `poll` reads `GET /me/erasures/{operationId}`. Pass `routes: { eraseMethod, erasePath, statusPath }` for other routes, for example `{ eraseMethod: 'POST', erasePath: '/v1/me/erasure', statusPath: '/v1/me/erasure/{operationId}' }`; `templateProfileErasureRoutes` holds the defaults. It validates the 200 completed
 and 202 pending bodies. A network drop, abort after sending, malformed success
 body, or uncertain server error throws `AmbiguousProfileErasureError`. Its code
@@ -451,7 +455,78 @@ const { consent: state, notice, loading } = consent.getSnapshot();
 - An app that also stores the choice in its own settings calls `choose` for a refusal first and saves after. If the app closes in between, a refusal that waits for the save is lost. A grant can come after the save.
 
 `notice` tells the UI why to say something: `policy_changed`, `global_privacy_control` or `not_saved`.
-`loading` is true until the first read of a signed-in account's choice ends. Show a loading text instead of `state` until then, and a retry that calls `refresh()` for `not_saved`.
+`loading` is true until the first read of a signed-in account's choice ends. Show a loading text instead of `state` until then, and for `not_saved` a button that calls `refresh({ passNetworkHold: true })`. Call `refresh()` without it when no person asked. `choose` always passes the hold after network failures.
+
+## API tokens and connected agents
+
+`@baukit/api-runtime/permissions` has no React in it. `createPermissionsClient` calls the routes `/permissions`,
+`/api-tokens` and `/agent-grants` of the backend template, and the functions beside it work on a form.
+
+```ts
+import {
+  createPermissionsClient,
+  groupPermissions,
+  newTokenForm,
+  permissionFailure,
+  withPermission,
+} from '@baukit/api-runtime/permissions';
+
+const client = createPermissionsClient(runtime.fetch);
+const known = await client.permissions({ signal });
+let form = newTokenForm(known); // read permissions that are on by default, 90 days
+form = { ...form, permissions: withPermission(known, form.permissions, 'items:write', true) };
+try {
+  const { token } = await client.createApiToken({ ...form, name: 'Backup' });
+} catch (error) {
+  const failure = permissionFailure(error); // { code: 'token_limit_reached', limit: 20 }, ...
+}
+```
+
+- `token` is the secret, and only this answer holds it. Keep it in the state of the page that shows it. Never put it into storage, a query cache, a URL, a log or an analytics event.
+- `groupPermissions(known, held)` puts a scope that the server no longer lists into the group `unknown`. Show it, so that a person can remove it.
+- `addedRisks(known, before, selected)` names the added scopes that delete, send, spend or fetch.
+- `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing.
+- `credentialState` tells `active`, `expires_soon`, `expired` and `revoked` apart. `expires_soon` starts 7 days before the expiry.
+- After the failure `no_answer` the server may have done the change. Load the list again before another try.
+
+## Activity of the account
+
+`@baukit/api-runtime/activity` has no React in it. It reads `GET /me/activity` of the backend template, newest first,
+and turns a form into a search.
+
+```ts
+import {
+  activityFailure,
+  activityParts,
+  createActivityClient,
+  EMPTY_ACTIVITY_FORM,
+  firstActivityPosition,
+  groupActivityByDay,
+  planActivitySearch,
+  readActivity,
+} from '@baukit/api-runtime/activity';
+
+const client = createActivityClient(runtime.fetch);
+const plan = planActivitySearch({ ...EMPTY_ACTIVITY_FORM, text: 'deleted' }, actions, credentials);
+if (plan.status === 'ready') {
+  try {
+    const start = firstActivityPosition(plan.search, timeZone);
+    const { entries, next } = await readActivity(client, plan.search, start, { signal });
+    for (const { date, entries: ofDay } of groupActivityByDay(entries, timeZone)) {
+      show(date, ofDay.map(activityParts));
+    }
+    // "More entries": readActivity(client, plan.search, next), until `next` is undefined
+  } catch (error) {
+    const failure = activityFailure(error); // { code: 'no_answer' }, ...
+  }
+}
+```
+
+- `actions` are your action codes with their translated texts and the kind you list them under. `credentials` come from `activityCredentials(tokens, grants)`.
+- The text stays on the device. When it is part of the text of an action, the search asks for these actions. Otherwise it asks for the one token or agent with the text in its name. `match` tells which of the two applied, so show it. `several_credentials` and `too_many_actions` need another choice from the person, and `no_match` needs no request.
+- One request covers at most 92 days. `readActivity` passes empty parts by itself, so an empty result means that the period has no more entries. After a failure, call it again with the same position.
+- `activityParts` returns who did what for one sentence. An unknown action code stays as it is, so give it a text such as "Other action". Unknown kinds of actors become `other`, and unknown kinds of credentials `me_other_way`.
+- Don't store the entries on the device and don't send them to analytics. They are a profile of what a person does.
 
 ## Base origin and path
 

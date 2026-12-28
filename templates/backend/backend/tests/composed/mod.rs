@@ -1,4 +1,5 @@
-{% if context.auth_enabled %}mod auth_order;
+{% if context.auth_enabled %}mod access;
+mod auth_order;
 {% endif %}mod client_telemetry;
 {% if context.auth_enabled %}mod foreign_item;
 {% endif %}mod layer_coverage;

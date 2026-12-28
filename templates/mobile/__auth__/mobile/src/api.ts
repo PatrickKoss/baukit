@@ -3,6 +3,7 @@ import {
   OriginCooldown,
   trackNetworkConnectivity,
   type AccountBoundFetch,
+  type ApiRequestInit,
   type FetchImplementation,
 } from '@baukit/api-runtime';
 import { isRecord } from '@baukit/type-guards';
@@ -50,13 +51,19 @@ export const apiFetch: AccountBoundFetch = Object.assign(
   { accountBound: api.fetch.accountBound },
 );
 
-export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
-  const response = await fetch('/items');
+export async function listItems(
+  init: ApiRequestInit = {},
+  fetch: FetchImplementation = apiFetch,
+): Promise<readonly Item[]> {
+  const response = await fetch('/items', init);
   return parseItems(await response.json());
 }
 
-export async function currentUser(fetch: FetchImplementation = apiFetch): Promise<CurrentUser> {
-  const response = await fetch('/me');
+export async function currentUser(
+  init: ApiRequestInit = {},
+  fetch: FetchImplementation = apiFetch,
+): Promise<CurrentUser> {
+  const response = await fetch('/me', init);
   const value: unknown = await response.json();
   if (!isCurrentUser(value)) {
     throw new TypeError('The API returned an invalid current-user response.');

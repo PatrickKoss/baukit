@@ -224,6 +224,8 @@ has_stage() {
 start_redis() {
   redis_image=$(sed -n 's/^ *image: \(redis:[^ ]*\)$/\1/p' compose.yaml | head -n 1)
   [ -n "$redis_image" ] || fail "compose.yaml names no redis image"
+  docker image inspect "$redis_image" >/dev/null 2>&1 ||
+    bash scripts/docker-retry.sh docker pull --quiet "$redis_image" >/dev/null
   start redis --detach "$redis_image" redis-server --bind 127.0.0.1 --save '' >/dev/null
   attempt=0
   until docker exec "$run-redis" redis-cli ping >/dev/null 2>&1; do

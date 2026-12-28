@@ -1,7 +1,7 @@
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 use baukit_audit::{
-    AuditEvent, AuditLog, AuditMaintenanceJob, BROKEN_TENANTS_METRIC, LoginMethod,
+    AuditChain, AuditEvent, AuditLog, AuditMaintenanceJob, BROKEN_TENANTS_METRIC, LoginMethod,
     MAINTENANCE_JOB_TYPE, Outcome, PostgresAuditLog, RetentionPolicy, SubjectRef, TenantId,
     VERIFICATIONS_METRIC, purges,
 };
@@ -238,14 +238,20 @@ async fn a_second_login_purges_entries_that_the_writer_cannot_delete() -> Result
 
     let refused = purge_all(&purges(log.clone(), RetentionPolicy::default()), expired).await;
     assert!(refused.is_err(), "the writer purged {refused:?}");
-    assert_eq!(log.entries(&tenant, 0, 10).await?.len(), 3);
+    assert_eq!(
+        log.entries(&tenant, AuditChain::Main, 0, 10).await?.len(),
+        3
+    );
 
     let purges = purges(PostgresAuditLog::new(retention), RetentionPolicy::default());
     let deleted = purge_all(&purges, expired)
         .await
         .map_err(|error| error.to_string())?;
     assert_eq!(deleted, 3);
-    assert_eq!(log.entries(&tenant, 0, 10).await?.len(), 0);
+    assert_eq!(
+        log.entries(&tenant, AuditChain::Main, 0, 10).await?.len(),
+        0
+    );
     log.append(&tenant, &login(), expired).await?;
     Ok(())
 }

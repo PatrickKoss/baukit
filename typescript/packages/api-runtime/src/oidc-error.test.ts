@@ -36,3 +36,7 @@ it('never shows the text of a code that it does not know', () => {
   });
   expect(safeAuthErrorMessage(newer)).toBe('OIDC login failed.');
 });
+
+it('accepts an instance before its constructor has set the fields', () => {
+  expect(Object.create(OidcError.prototype) instanceof OidcError).toBe(true);
+});

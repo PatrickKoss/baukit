@@ -1,12 +1,17 @@
+use std::collections::BTreeSet;
+
+use baukit_audit::{GrantChange, NoAuditEvents, TransactionalAuditEvents};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{PgExecutor, PgPool, Row as _, postgres::PgRow};
+use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use super::{
     ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, NewClientGrant,
     ReplacementGrant,
+    audit::{ChangedGrant, GrantAudit},
 };
+use crate::{ApiTokenAuditAccount, OwnerIdIsSubject};
 
 macro_rules! grant_columns {
     () => {
@@ -21,18 +26,58 @@ macro_rules! grant_columns {
 /// It keeps no grant in memory. `touch_last_used` skips a row that another transaction holds, so a
 /// request never waits for the write of another request of the same client. A row that names chosen
 /// objects fails to load, because this release cannot apply them.
+///
+/// `A` records a `client_grant_changed` audit entry in the transaction of each stored change, naming
+/// the account `K` resolves; see [`Self::with_audit_events`].
 #[derive(Clone, Debug)]
-pub struct PostgresClientGrantStore {
+pub struct PostgresClientGrantStore<A = NoAuditEvents, K = OwnerIdIsSubject> {
     pool: PgPool,
+    audit: GrantAudit<A, K>,
 }
 
 impl PostgresClientGrantStore {
     /// Creates a store on `pool`.
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            audit: GrantAudit {
+                events: NoAuditEvents,
+                account: OwnerIdIsSubject,
+            },
+        }
+    }
+}
+
+impl<A, K> PostgresClientGrantStore<A, K> {
+    /// Records each created, changed, revoked and reconnected grant through `audit`. A failed audit
+    /// write rolls the change back.
+    #[must_use]
+    pub fn with_audit_events<B>(self, audit: B) -> PostgresClientGrantStore<B, K> {
+        PostgresClientGrantStore {
+            pool: self.pool,
+            audit: GrantAudit {
+                events: audit,
+                account: self.audit.account,
+            },
+        }
     }
 
+    /// Names the entries by the subject `account` resolves. Set it when owner ids are internal user
+    /// ids, so that an erasure unlinks the entries.
+    #[must_use]
+    pub fn with_audit_account<J>(self, account: J) -> PostgresClientGrantStore<A, J> {
+        PostgresClientGrantStore {
+            pool: self.pool,
+            audit: GrantAudit {
+                events: self.audit.events,
+                account,
+            },
+        }
+    }
+}
+
+impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresClientGrantStore<A, K> {
     async fn current(&self, client: &NewClientGrant) -> Result<Option<ClientGrant>, sqlx::Error> {
         let row = sqlx::query(concat!(
             "SELECT ",
@@ -48,46 +93,61 @@ impl PostgresClientGrantStore {
         row.as_ref().map(client_grant).transpose()
     }
 
-    async fn insert(&self, first: &NewClientGrant) -> Result<Option<ClientGrant>, sqlx::Error> {
-        let row = sqlx::query(concat!(
-            "INSERT INTO client_grants
-                 (id, owner_id, issuer, client_id, permissions, created_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (owner_id, issuer, client_id) WHERE replaced_at IS NULL DO NOTHING
-             RETURNING ",
-            grant_columns!()
-        ))
-        .bind(first.id)
-        .bind(first.owner_id)
-        .bind(&first.issuer)
-        .bind(&first.client_id)
-        .bind(first.permissions.iter().collect::<Vec<_>>())
-        .bind(first.created_at.to_sqlx())
-        .bind(first.expires_at.to_sqlx())
-        .fetch_optional(&self.pool)
-        .await?;
-        row.as_ref().map(client_grant).transpose()
+    async fn insert(
+        &self,
+        first: &NewClientGrant,
+    ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
+        let account = self.audit.account_of(first.owner_id).await?;
+        let mut transaction = self.audit.begin(&self.pool).await?;
+        let inserted = insert_first(&mut transaction, first)
+            .await
+            .map_err(ClientGrantStoreError::new)?;
+        let Some(grant) = inserted else {
+            return Ok(None);
+        };
+        let created = ChangedGrant {
+            id: grant.id,
+            change: GrantChange::Created,
+            permissions: &grant.permissions,
+            at: first.created_at,
+        };
+        self.audit
+            .commit_recorded(transaction, &account, created)
+            .await?;
+        Ok(Some(grant))
     }
 
-    async fn current_or_insert(&self, first: &NewClientGrant) -> Result<ClientGrant, sqlx::Error> {
-        if let Some(grant) = self.current(first).await? {
+    async fn current_or_insert(
+        &self,
+        first: &NewClientGrant,
+    ) -> Result<ClientGrant, ClientGrantStoreError> {
+        let current = || async {
+            self.current(first)
+                .await
+                .map_err(ClientGrantStoreError::new)
+        };
+        if let Some(grant) = current().await? {
             return Ok(grant);
         }
         if let Some(grant) = self.insert(first).await? {
             return Ok(grant);
         }
-        self.current(first).await?.ok_or(sqlx::Error::RowNotFound)
+        current()
+            .await?
+            .ok_or_else(|| ClientGrantStoreError::new(sqlx::Error::RowNotFound))
     }
 }
 
-impl ClientGrantStore for PostgresClientGrantStore {
+impl<A, K> ClientGrantStore for PostgresClientGrantStore<A, K>
+where
+    A: TransactionalAuditEvents + 'static,
+    K: ApiTokenAuditAccount + 'static,
+{
     async fn find_or_create(
         &self,
         first: NewClientGrant,
     ) -> Result<ClientGrant, ClientGrantStoreError> {
-        self.current_or_insert(&first)
-            .await
-            .map_err(ClientGrantStoreError::new)
+        self.current_or_insert(&first).await
     }
 
     async fn touch_last_used(
@@ -120,6 +180,8 @@ impl ClientGrantStore for PostgresClientGrantStore {
         change: ClientGrantChange,
         now: Timestamp,
     ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
+        let account = self.audit.account_of(owner_id).await?;
+        let mut transaction = self.audit.begin(&self.pool).await?;
         let row = sqlx::query(concat!(
             "UPDATE client_grants SET label = $3, permissions = $4, expires_at = $5
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
@@ -133,13 +195,23 @@ impl ClientGrantStore for PostgresClientGrantStore {
         .bind(change.permissions.iter().collect::<Vec<_>>())
         .bind(change.expires_at.to_sqlx())
         .bind(now.to_sqlx())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(ClientGrantStoreError::new)?;
-        row.as_ref()
-            .map(client_grant)
-            .transpose()
-            .map_err(ClientGrantStoreError::new)
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let grant = client_grant(&row).map_err(ClientGrantStoreError::new)?;
+        let changed = ChangedGrant {
+            id: grant.id,
+            change: GrantChange::Changed,
+            permissions: &grant.permissions,
+            at: now,
+        };
+        self.audit
+            .commit_recorded(transaction, &account, changed)
+            .await?;
+        Ok(Some(grant))
     }
 
     async fn revoke(
@@ -148,6 +220,8 @@ impl ClientGrantStore for PostgresClientGrantStore {
         grant_id: Uuid,
         revoked_at: Timestamp,
     ) -> Result<bool, ClientGrantStoreError> {
+        let account = self.audit.account_of(owner_id).await?;
+        let mut transaction = self.audit.begin(&self.pool).await?;
         let revoked = sqlx::query(
             "UPDATE client_grants SET revoked_at = $3
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL AND revoked_at IS NULL",
@@ -155,11 +229,23 @@ impl ClientGrantStore for PostgresClientGrantStore {
         .bind(owner_id)
         .bind(grant_id)
         .bind(revoked_at.to_sqlx())
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await
         .map_err(ClientGrantStoreError::new)?
         .rows_affected();
-        Ok(revoked == 1)
+        if revoked == 0 {
+            return Ok(false);
+        }
+        let changed = ChangedGrant {
+            id: grant_id,
+            change: GrantChange::Revoked,
+            permissions: &BTreeSet::new(),
+            at: revoked_at,
+        };
+        self.audit
+            .commit_recorded(transaction, &account, changed)
+            .await?;
+        Ok(true)
     }
 
     async fn reconnect(
@@ -168,6 +254,8 @@ impl ClientGrantStore for PostgresClientGrantStore {
         grant_id: Uuid,
         replacement: ReplacementGrant,
     ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
+        let account = self.audit.account_of(owner_id).await?;
+        let mut transaction = self.audit.begin(&self.pool).await?;
         let row = sqlx::query(concat!(
             "WITH replaced AS (
                  UPDATE client_grants SET replaced_at = $5
@@ -187,13 +275,23 @@ impl ClientGrantStore for PostgresClientGrantStore {
         .bind(replacement.permissions.iter().collect::<Vec<_>>())
         .bind(replacement.created_at.to_sqlx())
         .bind(replacement.expires_at.to_sqlx())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(ClientGrantStoreError::new)?;
-        row.as_ref()
-            .map(client_grant)
-            .transpose()
-            .map_err(ClientGrantStoreError::new)
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let grant = client_grant(&row).map_err(ClientGrantStoreError::new)?;
+        let changed = ChangedGrant {
+            id: grant.id,
+            change: GrantChange::Reconnected,
+            permissions: &grant.permissions,
+            at: replacement.created_at,
+        };
+        self.audit
+            .commit_recorded(transaction, &account, changed)
+            .await?;
+        Ok(Some(grant))
     }
 
     async fn list_for_owner(
@@ -243,6 +341,30 @@ where
         .await?
         .rows_affected();
     Ok(deleted)
+}
+
+async fn insert_first(
+    connection: &mut PgConnection,
+    first: &NewClientGrant,
+) -> Result<Option<ClientGrant>, sqlx::Error> {
+    let row = sqlx::query(concat!(
+        "INSERT INTO client_grants
+                 (id, owner_id, issuer, client_id, permissions, created_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (owner_id, issuer, client_id) WHERE replaced_at IS NULL DO NOTHING
+             RETURNING ",
+        grant_columns!()
+    ))
+    .bind(first.id)
+    .bind(first.owner_id)
+    .bind(&first.issuer)
+    .bind(&first.client_id)
+    .bind(first.permissions.iter().collect::<Vec<_>>())
+    .bind(first.created_at.to_sqlx())
+    .bind(first.expires_at.to_sqlx())
+    .fetch_optional(connection)
+    .await?;
+    row.as_ref().map(client_grant).transpose()
 }
 
 fn client_grant(row: &PgRow) -> Result<ClientGrant, sqlx::Error> {

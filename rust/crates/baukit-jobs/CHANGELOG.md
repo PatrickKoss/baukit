@@ -4,6 +4,14 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- `database_error_without_values` also names the table: `SQLSTATE 23505, table people, constraint one_per_email`. The function moved to `baukit_core::error_text`, and `baukit_jobs` still exports it.
+
+### Fixed
+
+- A worker whose drain timeout is not longer than `WorkerConfig::release_reserve` (5 s) releases a claim that commits after shutdown began. Before, it gave up on that claim at once, and the job stayed `running` until its lease expired and lost an attempt. The reserve now takes at most half of the drain timeout, so running attempts also get the other half to finish.
+
 ## [0.52.0] - 2026-12-25
 
 ### Changed

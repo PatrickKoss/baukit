@@ -1,7 +1,7 @@
 use crate::{postgres_database, profiles_product};
 
 use baukit_audit::{
-    AuditLog, ChainVerification, PostgresAuditEvents, PostgresAuditLog, RecordedAction,
+    AuditChain, AuditLog, ChainVerification, PostgresAuditEvents, PostgresAuditLog, RecordedAction,
     RecordingAuditEvents, TenantId, TenantVerification,
 };
 use baukit_erasure::{ErasureService, ErasureState, IdentityRetention, NoAccountDeleter};
@@ -61,7 +61,7 @@ async fn erasure_appends_to_the_chain_and_forgets_the_pseudonym() -> Result<(), 
         .await?;
 
     let log = PostgresAuditLog::new(pool.clone());
-    let entries = log.entries(&tenant, 0, PAGE).await?;
+    let entries = log.entries(&tenant, AuditChain::Main, 0, PAGE).await?;
     let [entry] = entries.as_slice() else {
         return Err(format!("expected one entry, found {}", entries.len()).into());
     };

@@ -12,10 +12,16 @@
 - **Breaking:** `permissions` replaces `required_scopes` on `ScopedTool`, `ScopedResource`, `ScopedResourceTemplate` and `ScopedPrompt`. Each is a `Permission` of the form `<resource>:<action>`, and its name is the OAuth scope.
 - **Breaking:** the actions of the permissions decide the hints of a tool. Only `read` is read-only, `delete` is destructive, `send` and `fetch` are open world. A `write` tool is no longer destructive unless its `annotations` say so. The router refuses `readOnlyHint` true on a tool that does more than read.
 - **Breaking:** the first `401` challenge and `scopes_supported` name the permissions marked with `Permission::on_by_default`, plus `McpConfig::required_scopes`. A server with neither names no scope.
+- A failed rate limit store writes the ERROR line `the rate limit store of MCP failed` with the cause and the SQLSTATE. Before, the client got `rate_limit_unavailable` and no log line said why.
 
 ### Removed
 
 - **Breaking:** `ScopedTool::read_only` and `McpServices::with_initial_scopes`.
+
+### Fixed
+
+- The `503 rate_limit_unavailable` of `/mcp` has `Retry-After: 1`, like the other rate limits. The header was missing.
+- The `Retry-After` of a `429` from `/mcp` is rounded up to whole seconds. It was rounded down, so a client that waited exactly that long could be refused again.
 
 ## [0.52.0] - 2026-12-25
 

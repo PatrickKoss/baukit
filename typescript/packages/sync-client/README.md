@@ -105,9 +105,10 @@ A failing run reaches `onError` and does not stop scheduling.
 
 ### Retry and backoff
 
-Retries are on by default: up to 5 retries, with `SyncRateLimitError.retryAt` honoured, no retry
-for a `SyncTransportError` whose `retryable` is false, and full jitter (1 s doubling to 60 s)
-otherwise. `now` (default `Date.now`) is the clock for `retryAt`. The same policy is exported as
+Retries are on by default: up to 5 retries, with `SyncRateLimitError.retryAt` honoured for at most
+60 s, no retry for a `SyncTransportError` whose `retryable` is false, and full jitter (1 s doubling
+to 60 s) otherwise. The limit keeps a wrong date from the server, or a device clock that jumped,
+from stopping the sync. `now` (default `Date.now`) is the clock for `retryAt`. The same policy is exported as
 `defaultSyncRetryDelayMs(error, retryIndex, random, now)`. Pass `retry: false` to wait for the next
 trigger instead.
 
@@ -118,12 +119,14 @@ Override `maxRetries` or `delayMs` when the product knows its error types better
 import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
 import { SyncRateLimitError, SyncScheduler, SyncTransportError } from '@baukit/sync-client';
 
+const MAX_WAIT_MS = 60_000;
+
 const scheduler = new SyncScheduler(() => engine.syncOnce(), environment, {
   retry: {
     maxRetries: 4,
     delayMs: (error, retryIndex) => {
       if (error instanceof SyncRateLimitError)
-        return Math.max(0, Date.parse(error.retryAt) - Date.now());
+        return Math.min(MAX_WAIT_MS, Math.max(0, Date.parse(error.retryAt) - Date.now()));
       if (error instanceof SyncTransportError && !error.retryable) return null;
       return fullJitterBackoffMs(retryIndex, { baseDelayMs: 500, maxDelayMs: 30_000 });
     },

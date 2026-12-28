@@ -281,6 +281,42 @@ was ever erased and holds the subject lock until its transaction ends.
 one order and tells whether the information is older than the erasure. A handler of hub events uses
 it through `EventWriteGuard` of `baukit-suite`.
 
+### Security events in the activity feed
+
+With the feature `activity`, `FeedAuditEvents` records audit entries and copies the ones a user may see into the
+feed of baukit-audit. Give it to every service that takes audit events, and open a scope for each request:
+
+```rust,ignore
+let events = FeedAuditEvents::new(PostgresAuditEvents::new(pool.clone(), tenant), PostgresActivityLog::new(pool));
+
+let fence = WriteFence::new(store, subject, principal.authenticated_at());
+with_security_feed(FeedScope::new(account_id, via, fence), next.run(request)).await
+```
+
+`via` comes from the authenticated caller, never from the request body. Only actions on the account of the
+scope get a copy. Outside a scope there is only the audit entry. For support that opens the data of a user,
+open the scope of that user around the call and give the fence the time the profile was created. The user then
+sees that support opened the data. The first request of an OAuth client creates its grant during
+authentication, so that check needs a scope too.
+
+A copy takes the subject lock and checks the fence. After an erasure a late audit entry is still written, but
+no copy, so the feed does not come back. `PostgresClientGrantStore` takes the lock before it changes a row and
+refuses the change of an erased account. `record` opens a transaction of its own, so the rule above applies to
+it: end an open fenced write first, or call `record_in` on its connection.
+
+A transaction of your own that calls `record_in` takes the subject lock before it changes a row. Begin it with
+`TransactionalAuditEvents::begin` or `begin_fenced_write`, also after `Caller::recheck`:
+
+```rust,ignore
+let mut transaction = events.begin(&pool).await?;
+shares.insert(&mut transaction, &share).await?;
+events.record_in(&mut transaction, action, now).await?;
+transaction.commit().await?;
+```
+
+After a plain `pool.begin()` the write holds its row and waits for the lock, while an erasure holds the lock and
+waits for the row. PostgreSQL ends one of them with 40P01.
+
 The [privacy guide](../../../docs/guide/privacy.md) lists the baukit writes that check the fence and shows a job that does.
 
 ## Re-onboarding

@@ -765,6 +765,7 @@ async fn disabled_resources_are_absent_and_store_failure_fails_closed() -> Resul
     let (status, headers, body) = send(&app, Some(&token), list()).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers[header::RETRY_AFTER], "1");
     assert_eq!(body, json!({"error": "rate_limit_unavailable"}));
     Ok(())
 }
@@ -934,6 +935,7 @@ mod ids;
 mod initial_scopes;
 mod metadata;
 mod policy;
+mod rate_limit_store;
 mod tool_labels;
 mod user_quota;
 
