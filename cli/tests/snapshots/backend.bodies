@@ -1810,21 +1810,24 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 1157 backend/.cargo/mutants.toml
+=== 1387 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 2.0
+# A mutated body leaves its parameters and imports unused. With `warnings = "deny"` such a mutant
+# would not build, and no test would show whether it is caught. Only the builds of mutants get this.
+cap_lints = true
 # A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
 # the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone. `--workspace`
 # goes to the build too, so the tests run on what the build compiled instead of compiling again.
 additional_cargo_args = ["--workspace"]
 # A mutant fails at its first failing test, and the `mutants` profile of .config/nextest.toml runs the
-# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers of
-# the tests that the stop cut short.
+# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers and
+# databases of the tests that the stop cut short.
 additional_cargo_test_args = ["--run-ignored=all", "--max-fail=1:immediate", "--profile=mutants"]
 
 === 571 backend/.config/nextest.toml
@@ -2050,7 +2053,7 @@ disallowed-methods = [
   { path = "reqwest::get", reason = "raw HTTP client skips the SSRF guard; send outbound requests through baukit_egress::GuardedClient" },
 ]
 
-=== 569 backend/crates/snapshot-app-api/Cargo.toml
+=== 535 backend/crates/snapshot-app-api/Cargo.toml
 [package]
 name = "snapshot-app-api"
 version.workspace = true
@@ -2067,7 +2070,6 @@ baukit-config.workspace = true
 baukit-http.workspace = true
 baukit-openapi.workspace = true
 baukit-sync.workspace = true
-baukit-telemetry.workspace = true
 snapshot-app-domain.workspace = true
 snapshot-app-ports.workspace = true
 snapshot-app-services.workspace = true
@@ -2076,7 +2078,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 1951 backend/crates/snapshot-app-bin/Cargo.toml
+=== 1983 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -2126,7 +2128,7 @@ tower.workspace = true
 [features]
 # Local trace runs only: `BAUKIT_TRACE_VALIDATION=1` in the compose trace
 # profile builds it, and the binary then refuses staging and production.
-trace-validation = ["dep:baukit-trace", "baukit-trace/postgres", "baukit-telemetry/trace-validation", "baukit-sync/trace-validation"]
+trace-validation = ["dep:baukit-trace", "baukit-trace/postgres", "baukit-test/trace-validation", "baukit-telemetry/trace-validation", "baukit-sync/trace-validation"]
 
 [[bin]]
 name = "api"
@@ -2153,7 +2155,7 @@ test = false
 name = "integration"
 path = "../../tests/main.rs"
 
-=== 1710 backend/crates/snapshot-app-bin/src/bin/migrate.rs
+=== 2060 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
     env,
     error::Error,
@@ -2195,7 +2197,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let pool = baukit_ops::connect_for_migrations(&database, config.startup.budget).await?;
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let migrator = sqlx::migrate::Migrator::new(migrations.clone()).await?;
-    migrator.run(&pool).await?;
+    let applied = migrator.run(&pool).await;
+    match baukit_ops::repair_invalid_indexes(&pool).await {
+        Ok(repair) if repair.is_empty() => {}
+        Ok(repair) => writeln!(io::stdout().lock(), "{repair}")?,
+        Err(error) if applied.is_err() => writeln!(io::stderr().lock(), "{error}")?,
+        Err(error) => return Err(error.to_string().into()),
+    }
+    applied?;
     #[cfg(feature = "trace-validation")]
     baukit_trace::database::create_events_table(&pool).await?;
     pool.close().await;
@@ -3586,7 +3595,7 @@ mod operator_routes;
 mod router_proptest;
 mod support;
 
-=== 1458 backend/tests/composed/nul_character.rs
+=== 1520 backend/tests/composed/nul_character.rs
 use std::{error::Error, net::SocketAddr};
 
 use axum::http::{Method, StatusCode};
@@ -3622,9 +3631,11 @@ async fn a_nul_character_in_the_url_is_a_documented_400() -> Result<(), Box<dyn 
 #[tokio::test]
 async fn refused_urls_count_against_the_rate_limit() -> Result<(), Box<dyn Error>> {
     let composed = support::compose(&Quota::ONE)?;
+    let authorization = None;
     let client: SocketAddr = "10.10.0.2:40000".parse()?;
     for status in [StatusCode::BAD_REQUEST, StatusCode::TOO_MANY_REQUESTS] {
-        let request = support::request(Method::GET, "/items?note=a%00b", client, None, Vec::new())?;
+        let url = "/items?note=a%00b";
+        let request = support::request(Method::GET, url, client, authorization, Vec::new())?;
         let reply = support::send(&composed.api.router, request).await?;
         assert_eq!(reply.status, status);
     }
@@ -5515,7 +5526,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2923 docs/openapi-drift.md
+=== 2925 docs/openapi-drift.md
 # OpenAPI drift
 
 `backend/openapi.json` is the contract. The Rust code is the only thing allowed
@@ -5526,7 +5537,7 @@ to author it, and every client reads it. The `api-drift` job in
 
 The specification could be generated on demand, but then no reviewer ever sees
 an API change. Committing it puts every added field, renamed property, and
-removed endpoint into the diff, next to the code that caused it. The job's job
+removed endpoint into the diff, next to the code that caused it. The check's job
 is to make sure that file cannot lie.
 
 ## What the job checks
@@ -6341,15 +6352,16 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2465 scripts/mutants_cargo.py
+=== 2767 scripts/mutants_cargo.py
 #!/usr/bin/env python3
 """The cargo that cargo-mutants calls during a mutation run.
 
 It runs the real cargo from BAUKIT_MUTANTS_CARGO. Around each test run it removes the test
 containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they created during the
-mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
-stops the run at once, before the tests that started containers clean up after themselves, and
-cargo-mutants stops a test run that times out the same way.
+mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. It also drops the test
+databases that nothing is connected to on the server in BAUKIT_MUTANTS_POSTGRES, which the mutation
+run started for itself. A mutant that fails a test stops the run at once, before the running tests
+clean up after themselves, and cargo-mutants stops a test run that times out the same way.
 
 Before each call it copies the outcomes.json that BAUKIT_MUTANTS_OUTCOMES names. cargo-mutants
 writes that file again after every mutant, so a kill can leave half of it.
@@ -6364,11 +6376,12 @@ import sys
 from pathlib import Path
 
 from process_runner import start_process
-from shared_postgres import remove_leftover_containers
+from shared_postgres import drop_leftover_databases, remove_leftover_containers
 
 CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
 TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
 STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+POSTGRES_VARIABLE = "BAUKIT_MUTANTS_POSTGRES"
 OUTCOMES_VARIABLE = "BAUKIT_MUTANTS_OUTCOMES"
 SAVED_SUFFIX = ".saved"
 SIGNALLED_EXIT = 128
@@ -6383,6 +6396,8 @@ def runs_tests(arguments: list[str]) -> bool:
 def remove_leftovers() -> None:
     tree = Path(os.environ[TREE_VARIABLE])
     remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
+    if server_url := os.environ.get(POSTGRES_VARIABLE):
+        drop_leftover_databases(server_url)
 
 
 def saved_outcomes(outcomes: Path) -> Path:
@@ -6819,7 +6834,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 3301 scripts/release.sh
+=== 3639 scripts/release.sh
 #!/usr/bin/env bash
 # Builds, pushes and signs the backend images for HEAD, attests a CycloneDX SBOM, an OpenVEX
 # document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing
@@ -6885,13 +6900,18 @@ if [[ -n ${REGISTRY_TOKEN:-} ]]; then
     -u "${REGISTRY_USER:?REGISTRY_USER must name the registry user}" --password-stdin
 fi
 
+# Asks the registry for the images that the Dockerfile names first, with retries, because BuildKit fails
+# the whole build with the first reset connection there.
+build_and_push() {
+  run bash "$repo_root/scripts/docker-retry.sh" sh "$repo_root/scripts/docker.sh" buildx build \
+    "$@" --call=outline "$repo_root" >/dev/null
+  run sh "$repo_root/scripts/docker.sh" buildx build "$@" --push "$repo_root"
+}
 # Builds and pushes <process> as <image>. Every build uses the repository root as its context.
 build_image() {
   local process=$1 image=$2
-  run sh "$repo_root/scripts/docker.sh" buildx build \
-    --file "$repo_root/backend/Dockerfile" --target "$process" \
-    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" \
-    --tag "$image" --push "$repo_root"
+  build_and_push --file "$repo_root/backend/Dockerfile" --target "$process" \
+    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" --tag "$image"
 }
 
 pins=()

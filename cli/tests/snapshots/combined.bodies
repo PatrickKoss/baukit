@@ -2047,21 +2047,24 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 1157 backend/.cargo/mutants.toml
+=== 1387 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 2.0
+# A mutated body leaves its parameters and imports unused. With `warnings = "deny"` such a mutant
+# would not build, and no test would show whether it is caught. Only the builds of mutants get this.
+cap_lints = true
 # A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
 # the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone. `--workspace`
 # goes to the build too, so the tests run on what the build compiled instead of compiling again.
 additional_cargo_args = ["--workspace"]
 # A mutant fails at its first failing test, and the `mutants` profile of .config/nextest.toml runs the
-# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers of
-# the tests that the stop cut short.
+# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers and
+# databases of the tests that the stop cut short.
 additional_cargo_test_args = ["--run-ignored=all", "--max-fail=1:immediate", "--profile=mutants"]
 
 === 571 backend/.config/nextest.toml
@@ -2287,7 +2290,7 @@ disallowed-methods = [
   { path = "reqwest::get", reason = "raw HTTP client skips the SSRF guard; send outbound requests through baukit_egress::GuardedClient" },
 ]
 
-=== 569 backend/crates/snapshot-app-api/Cargo.toml
+=== 535 backend/crates/snapshot-app-api/Cargo.toml
 [package]
 name = "snapshot-app-api"
 version.workspace = true
@@ -2304,7 +2307,6 @@ baukit-config.workspace = true
 baukit-http.workspace = true
 baukit-openapi.workspace = true
 baukit-sync.workspace = true
-baukit-telemetry.workspace = true
 snapshot-app-domain.workspace = true
 snapshot-app-ports.workspace = true
 snapshot-app-services.workspace = true
@@ -2313,7 +2315,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 1951 backend/crates/snapshot-app-bin/Cargo.toml
+=== 1983 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -2363,7 +2365,7 @@ tower.workspace = true
 [features]
 # Local trace runs only: `BAUKIT_TRACE_VALIDATION=1` in the compose trace
 # profile builds it, and the binary then refuses staging and production.
-trace-validation = ["dep:baukit-trace", "baukit-trace/postgres", "baukit-telemetry/trace-validation", "baukit-sync/trace-validation"]
+trace-validation = ["dep:baukit-trace", "baukit-trace/postgres", "baukit-test/trace-validation", "baukit-telemetry/trace-validation", "baukit-sync/trace-validation"]
 
 [[bin]]
 name = "api"
@@ -2390,7 +2392,7 @@ test = false
 name = "integration"
 path = "../../tests/main.rs"
 
-=== 1710 backend/crates/snapshot-app-bin/src/bin/migrate.rs
+=== 2060 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
     env,
     error::Error,
@@ -2432,7 +2434,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let pool = baukit_ops::connect_for_migrations(&database, config.startup.budget).await?;
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let migrator = sqlx::migrate::Migrator::new(migrations.clone()).await?;
-    migrator.run(&pool).await?;
+    let applied = migrator.run(&pool).await;
+    match baukit_ops::repair_invalid_indexes(&pool).await {
+        Ok(repair) if repair.is_empty() => {}
+        Ok(repair) => writeln!(io::stdout().lock(), "{repair}")?,
+        Err(error) if applied.is_err() => writeln!(io::stderr().lock(), "{error}")?,
+        Err(error) => return Err(error.to_string().into()),
+    }
+    applied?;
     #[cfg(feature = "trace-validation")]
     baukit_trace::database::create_events_table(&pool).await?;
     pool.close().await;
@@ -3823,7 +3832,7 @@ mod operator_routes;
 mod router_proptest;
 mod support;
 
-=== 1458 backend/tests/composed/nul_character.rs
+=== 1520 backend/tests/composed/nul_character.rs
 use std::{error::Error, net::SocketAddr};
 
 use axum::http::{Method, StatusCode};
@@ -3859,9 +3868,11 @@ async fn a_nul_character_in_the_url_is_a_documented_400() -> Result<(), Box<dyn 
 #[tokio::test]
 async fn refused_urls_count_against_the_rate_limit() -> Result<(), Box<dyn Error>> {
     let composed = support::compose(&Quota::ONE)?;
+    let authorization = None;
     let client: SocketAddr = "10.10.0.2:40000".parse()?;
     for status in [StatusCode::BAD_REQUEST, StatusCode::TOO_MANY_REQUESTS] {
-        let request = support::request(Method::GET, "/items?note=a%00b", client, None, Vec::new())?;
+        let url = "/items?note=a%00b";
+        let request = support::request(Method::GET, url, client, authorization, Vec::new())?;
         let reply = support::send(&composed.api.router, request).await?;
         assert_eq!(reply.status, status);
     }
@@ -5853,7 +5864,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2923 docs/openapi-drift.md
+=== 2925 docs/openapi-drift.md
 # OpenAPI drift
 
 `backend/openapi.json` is the contract. The Rust code is the only thing allowed
@@ -5864,7 +5875,7 @@ to author it, and every client reads it. The `api-drift` job in
 
 The specification could be generated on demand, but then no reviewer ever sees
 an API change. Committing it puts every added field, renamed property, and
-removed endpoint into the diff, next to the code that caused it. The job's job
+removed endpoint into the diff, next to the code that caused it. The check's job
 is to make sure that file cannot lie.
 
 ## What the job checks
@@ -6172,11 +6183,12 @@ coverage/
 reports/
 .stryker-tmp/
 
-=== 311 mobile/.maestro/consent.yaml
+=== 330 mobile/.maestro/consent.yaml
 appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
+    stopApp: false
 - runFlow: shared/sign-in.yaml
 - runFlow:
     file: shared/open-screen.yaml
@@ -6242,7 +6254,7 @@ appId: ${APP_ID}
 # Paths `pnpm run screens` leaves out of screens.yaml, one per line. List routes that only
 # redirect or finish a callback, such as an OAuth redirect, so no screen ever shows their marker.
 
-=== 565 mobile/.maestro/screens.yaml
+=== 584 mobile/.maestro/screens.yaml
 # @generated by `pnpm run screens` from the files in app/.
 appId: ${APP_ID}
 tags:
@@ -6251,6 +6263,7 @@ tags:
 ---
 - launchApp:
     clearState: true
+    stopApp: false
 - extendedWaitUntil:
     visible:
       id: screen<.*>
@@ -6273,7 +6286,7 @@ tags:
     env:
       SCREEN: /workspace/privacy
 
-=== 180 mobile/.maestro/shared/open-screen.yaml
+=== 184 mobile/.maestro/shared/open-screen.yaml
 appId: ${APP_ID}
 ---
 - openLink: snapshot-app://${SCREEN}
@@ -6281,7 +6294,7 @@ appId: ${APP_ID}
     visible:
       id: screen<${SCREEN}>
     timeout: 30000
-- assertNotVisible: Something went wrong
+- assertNotVisible: .*Something went wrong.*
 
 === 94 mobile/.maestro/shared/sign-in.yaml
 appId: ${APP_ID}
@@ -6291,11 +6304,12 @@ appId: ${APP_ID}
       id: screen</>
     timeout: 30000
 
-=== 86 mobile/.maestro/smoke.yaml
+=== 105 mobile/.maestro/smoke.yaml
 appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
+    stopApp: false
 - runFlow: shared/sign-in.yaml
 
 === 1985 mobile/Makefile
@@ -6363,7 +6377,7 @@ qa-down:
 	@bash scripts/qa/android-env.sh stop
 	@bash scripts/qa/ios-env.sh stop
 
-=== 1671 mobile/app/(tabs)/_layout.tsx
+=== 1715 mobile/app/(tabs)/_layout.tsx
 import type { ReactElement } from 'react';
 import { Tabs } from 'expo-router';
 import { Text, useWindowDimensions } from 'react-native';
@@ -6377,7 +6391,7 @@ import { useTheme } from '../../src/theme';
 
 export default function TabLayout(): ReactElement {
   const { theme } = useTheme();
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation(['settings', 'navigation']);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   return (
@@ -6404,8 +6418,8 @@ export default function TabLayout(): ReactElement {
         tabBarPosition: getNavigationLayout(width) === 'rail' ? 'left' : 'bottom',
       }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Today' }} />
-      <Tabs.Screen name="workspace" options={{ title: 'Workspace' }} />
+      <Tabs.Screen name="index" options={{ title: t('navigation:today') }} />
+      <Tabs.Screen name="workspace" options={{ title: t('navigation:workspace') }} />
       <Tabs.Screen name="settings" options={{ title: t('menu.settings') }} />
     </Tabs>
   );
@@ -6425,28 +6439,35 @@ export default function WorkspaceLayout(): ReactElement {
   return <Stack screenOptions={{ headerShown: false }} screenLayout={pageOfOneRecord} />;
 }
 
-=== 417 mobile/app/(tabs)/workspace/items.tsx
+=== 630 mobile/app/(tabs)/workspace/items.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import TodayScreen from '../index';
 import { WorkspacePicker } from '../../../src/navigation-shell';
+import { useTheme } from '../../../src/theme';
 export default function ItemsScreen(): ReactElement {
+  const { theme } = useTheme();
   return (
-    <View style={styles.screen}>
-      <WorkspacePicker />
+    <View style={[styles.screen, { backgroundColor: theme.color.background }]}>
+      <View style={{ padding: theme.space.medium, paddingBottom: 0 }}>
+        <WorkspacePicker />
+      </View>
       <TodayScreen />
     </View>
   );
 }
 const styles = StyleSheet.create({ screen: { flex: 1 } });
 
-=== 929 mobile/app/(tabs)/workspace/privacy.tsx
+=== 893 mobile/app/(tabs)/workspace/privacy.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+
 import { WorkspacePicker } from '../../../src/navigation-shell';
 import { useTheme } from '../../../src/theme';
 export default function PrivacyScreen(): ReactElement {
   const { theme } = useTheme();
+  const { t } = useTranslation('settings');
   return (
     <View
       style={[
@@ -6459,12 +6480,9 @@ export default function PrivacyScreen(): ReactElement {
     >
       <WorkspacePicker />
       <Text accessibilityRole="header" style={{ color: theme.color.text }}>
-        Analytics privacy
+        {t('privacyPage.title')}
       </Text>
-      <Text style={{ color: theme.color.text }}>
-        Analytics starts with no consent. Use App settings to allow or deny analytics. The generated
-        app sends no analytics events to a provider.
-      </Text>
+      <Text style={{ color: theme.color.text }}>{t('privacyPage.detail')}</Text>
     </View>
   );
 }
@@ -6735,9 +6753,10 @@ module.exports = {
   "jest": false
 }
 
-=== 1073 mobile/metro.config.js
+=== 1220 mobile/metro.config.js
 import path from 'node:path';
 import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
+import { getConfig } from 'expo/config/index.js';
 import metroConfig from 'expo/metro-config.js';
 
 import { assertQaBuildFlagFromShell } from './scripts/qa-build-flag.mjs';
@@ -6749,7 +6768,11 @@ assertQaBuildFlagFromShell(import.meta.dirname);
 isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const config = getDefaultConfig(import.meta.dirname);
-config.cacheVersion = variantCacheVersion(process.env) ?? config.cacheVersion;
+const { exp: appConfig } = getConfig(import.meta.dirname, {
+  isPublicConfig: true,
+  skipPlugins: true,
+});
+config.cacheVersion = variantCacheVersion(process.env, appConfig);
 const existingBlockList = config.resolver.blockList;
 const ignoredSiblings = new RegExp(
   `^${repositoryRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?!mobile/)[^/]+/`,
@@ -7013,7 +7036,7 @@ overrides:
   glob@14: 14.0.7
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
-  node-forge@1: 1.4.4
+  node-forge@1: 1.5.0
   parse5@7: 8.1.1
   parse5@8: 8.1.1
   plist@3: 5.2.2
@@ -7098,7 +7121,7 @@ set -euo pipefail
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED"
 exec "$@"
 
-=== 2628 mobile/scripts/back-flow.mjs
+=== 2647 mobile/scripts/back-flow.mjs
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -7168,6 +7191,7 @@ tags:
 ---
 - launchApp:
     clearState: true
+    stopApp: false
 - runFlow: shared/sign-in.yaml
 - runFlow:
     when:
@@ -7190,7 +7214,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await main(process.argv.includes('--check'));
 }
 
-=== 3702 mobile/scripts/back-flow.test.mjs
+=== 3927 mobile/scripts/back-flow.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -7229,6 +7253,11 @@ test('each row starts the app again, walks its steps and goes back until the app
     'notVisible:',
     'id: screen<.*>',
   ]);
+});
+
+test('the flow clears the app once and does not stop it a second time', () => {
+  const [, launch] = backFlow([ROW]).split('\n---\n');
+  assert.match(launch, /^- launchApp:\n {4}clearState: true\n {4}stopApp: false\n/);
 });
 
 test('the flow carries the tags of both platforms', () => {
@@ -7741,7 +7770,7 @@ if (import.meta.main) {
   }
 }
 
-=== 3314 mobile/scripts/csp.test.mjs
+=== 3381 mobile/scripts/csp.test.mjs
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -7780,6 +7809,7 @@ test('the export policy allows runtime styles but never inline scripts', async (
 
     assert.deepEqual(directive(policy, 'style-src'), ["'self'", "'unsafe-inline'"]);
     assert.deepEqual(directive(policy, 'script-src'), ["'self'"]);
+    assert.deepEqual(directive(policy, 'worker-src'), ["'self'"]);
     assert.deepEqual(directive(policy, 'connect-src').slice(0, 2), [
       "'self'",
       'https://api.example.test',
@@ -8626,118 +8656,6 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 3769 mobile/scripts/qa/maestro-lint.py
-"""Reject Maestro steps that hide a failure or break with the layout.
-
-Usage: maestro-lint.py FLOW...
-
-The rejected steps are taps by coordinate or index, `optional`, and `waitForAnimationToEnd`.
-"""
-
-import re
-import sys
-from dataclasses import dataclass
-from pathlib import Path
-
-USAGE_ERROR = 2
-TAPS = frozenset({"tapOn", "doubleTapOn", "longPressOn"})
-DOCUMENT_START = "---"
-WAIT = "waitForAnimationToEnd"
-# The keys below these hold variable names, not command options.
-VARIABLES = frozenset({"env"})
-STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*'")
-COMMENT = re.compile(r"(?:^| )#.*$")
-INDENT = re.compile(r"^ *(?:- +)*")
-KEY = re.compile(r"(?:^|(?<=[{,\[])) *(?P<key>[A-Za-z][\w-]*) *:(?= |$)")
-BLOCK_SCALAR = re.compile(r"[:-] +[|>][+-]?\d?[+-]?$")
-
-
-@dataclass(frozen=True)
-class Key:
-    column: int
-    name: str
-
-
-def bare(match: re.Match[str]) -> str:
-    """Keeps a quoted word, so a quoted key still reads as one, and blanks any other string."""
-    content = match[0][1:-1]
-    return content if re.fullmatch(r"[A-Za-z]\w*", content) else "_"
-
-
-def broken_rule(path: list[str]) -> str | None:
-    name, parents = path[-1], path[:-1]
-    if VARIABLES.intersection(parents):
-        return None
-    if name == WAIT:
-        return f"{WAIT} passes when the animation never ends; wait for an element instead"
-    if name == "optional":
-        return "optional steps hide a failure"
-    tap = next((parent for parent in parents if parent in TAPS), None)
-    if tap and name == "point":
-        return f"{tap} by coordinate breaks with the layout; use an id or text"
-    if tap and name == "index":
-        return f"{tap} by index breaks with the order on screen; use an id or text"
-    return None
-
-
-def keys_of(content: str, column: int) -> list[Key]:
-    """Lists the keys of one line. Each open brace moves a key one column in, like a nested line."""
-    if content == WAIT:
-        return [Key(column, WAIT)]
-    keys = []
-    for match in KEY.finditer(content):
-        before = content[: match.start("key")]
-        keys.append(Key(column + before.count("{") - before.count("}"), match["key"]))
-    return keys
-
-
-def line_findings(text: str, parents: list[Key]) -> list[str]:
-    line = COMMENT.sub("", STRING.sub(bare, text)).rstrip()
-    prefix = INDENT.match(line)
-    column = prefix.end() if prefix else 0
-    content = line[column:]
-    if not content:
-        return []
-    findings = []
-    for key in keys_of(content, column):
-        while parents and parents[-1].column >= key.column:
-            parents.pop()
-        parents.append(key)
-        rule = broken_rule([parent.name for parent in parents])
-        if rule is not None:
-            findings.append(rule)
-    return findings
-
-
-def rule_findings(flow: Path) -> list[str]:
-    parents: list[Key] = []
-    scalar_indent: int | None = None
-    findings = []
-    for number, text in enumerate(flow.read_text(encoding="utf-8").splitlines(), start=1):
-        indent = len(text) - len(text.lstrip(" "))
-        if scalar_indent is not None and (not text.strip() or indent > scalar_indent):
-            continue
-        if text.startswith(DOCUMENT_START):
-            parents.clear()
-        scalar_indent = indent if BLOCK_SCALAR.search(text.rstrip()) else None
-        findings += [f"{flow}:{number}: {rule}" for rule in line_findings(text, parents)]
-    return findings
-
-
-def main(arguments: list[str]) -> int:
-    if not arguments:
-        print(f"usage: {sys.argv[0]} FLOW...", file=sys.stderr)
-        return USAGE_ERROR
-    findings = [finding for flow in arguments for finding in rule_findings(Path(flow))]
-    if not findings:
-        return 0
-    print("\n".join(findings), file=sys.stderr)
-    return 1
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
-
 === 1136 mobile/scripts/qa/maestro-lint.sh
 #!/usr/bin/env bash
 # Checks every flow below mobile/.maestro*. Needs no device.
@@ -8863,7 +8781,7 @@ test('a QA flag in any env file Expo loads is refused', () =>
     },
   ));
 
-=== 2642 mobile/scripts/screens-flow.mjs
+=== 2661 mobile/scripts/screens-flow.mjs
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -8923,6 +8841,7 @@ tags:
 ---
 - launchApp:
     clearState: true
+    stopApp: false
 - extendedWaitUntil:
     visible:
       id: screen<.*>
@@ -9053,32 +8972,42 @@ describe('announcements through @baukit/a11y-core', () => {
   );
 });
 
-=== 1558 mobile/src/action-button.tsx
-import type { ReactElement } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+=== 2000 mobile/src/action-button.tsx
+import type { ReactElement, RefObject } from 'react';
+import { Pressable, StyleSheet, Text, type View } from 'react-native';
 
 import { useTheme, type AppTheme } from './theme';
 
+const TOUCH_TARGET = 44;
+
 export interface ActionButtonProps {
+  readonly buttonRef?: RefObject<View | null>;
   readonly disabled?: boolean;
   readonly label: string;
   readonly onPress: () => void;
   readonly secondary?: boolean;
+  /** For a screen reader, when `label` alone does not tell what the button acts on. */
+  readonly spoken?: { readonly label: string; readonly hint: string };
 }
 
 export function ActionButton({
+  buttonRef,
   disabled = false,
   label,
   onPress,
   secondary = false,
+  spoken,
 }: ActionButtonProps): ReactElement {
   const { theme } = useTheme();
   const styles = createStyles(theme);
   return (
     <Pressable
+      accessibilityHint={spoken?.hint}
+      accessibilityLabel={spoken?.label}
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}
+      ref={buttonRef}
       style={[
         styles.button,
         secondary ? styles.buttonSecondary : undefined,
@@ -9095,6 +9024,8 @@ export function ActionButton({
 function createStyles(theme: AppTheme) {
   return StyleSheet.create({
     button: {
+      justifyContent: 'center',
+      minHeight: TOUCH_TARGET,
       paddingHorizontal: theme.space.medium,
       paddingVertical: theme.space.small,
       backgroundColor: theme.color.accent,
@@ -9857,6 +9788,39 @@ export function checkText(field: string, value: string): void {
   );
 }
 
+=== 1050 mobile/src/failure-report.ts
+import type { TelemetryClient } from '@baukit/telemetry-native';
+
+const MAX_CAUSES = 5;
+
+function causeNames(error: unknown): string {
+  const names: string[] = [];
+  let cause = error;
+  while (cause instanceof Error && names.length < MAX_CAUSES) {
+    const code: unknown = Reflect.get(cause, 'code');
+    names.push(typeof code === 'string' ? `${cause.name} ${code}` : cause.name);
+    cause = cause.cause;
+  }
+  return names.length === 0 ? 'unknown' : names.join(', ');
+}
+
+/**
+ * Reports a failure of the storage on the device. The report holds only names and codes, because the
+ * message of an error can contain the profile ID or the name of its database.
+ */
+export function reportStorageFailure(
+  telemetry: Pick<TelemetryClient, 'captureError'>,
+  failure: {
+    readonly message: string;
+    readonly error: unknown;
+    readonly componentName: string;
+  },
+): void {
+  const report = new Error(failure.message);
+  report.name = causeNames(failure.error);
+  void telemetry.captureError(report, { componentName: failure.componentName });
+}
+
 === 849 mobile/src/flags.test.tsx
 import { Text } from 'react-native';
 import { useFlag } from '@baukit/flags-core/react';
@@ -9932,7 +9896,7 @@ it('has the same settings texts in German as in English', () => {
   expect(compareCatalogKeys(englishSettings, germanSettings)).toEqual({ missing: [], extra: [] });
 });
 
-=== 913 mobile/src/localization/de.ts
+=== 1036 mobile/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -9954,6 +9918,7 @@ export const germanCatalog = {
   home: {
     emptyItems: 'Noch keine Einträge.',
     itemsTitle: 'Einträge',
+    subtitle: 'Einträge aus der gemeinsamen Backend-API',
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
@@ -9961,10 +9926,11 @@ export const germanCatalog = {
     crashedDetail:
       'Die App hatte einen unerwarteten Fehler. Versuche es erneut, um diese Ansicht neu zu laden.',
     retry: 'Erneut versuchen',
+    itemsFailed: 'Die Einträge konnten nicht geladen werden.',
   },
 } as const;
 
-=== 802 mobile/src/localization/en.ts
+=== 895 mobile/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -9986,12 +9952,14 @@ export const englishCatalog = {
   home: {
     emptyItems: 'No items yet.',
     itemsTitle: 'Items',
+    subtitle: 'Items from the shared backend API',
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
     crashed: 'Something went wrong',
     crashedDetail: 'The app hit an unexpected error. Try again to reload this screen.',
     retry: 'Try again',
+    itemsFailed: 'Could not load items.',
   },
 } as const;
 
@@ -10215,6 +10183,100 @@ it('leads from an unknown address to the start screen', async () => {
   expect(screen.getByText('Start screen')).toBeOnTheScreen();
 });
 
+=== 1343 mobile/src/page-languages.test.tsx
+import { act, render } from '@testing-library/react-native';
+
+import TodayScreen from '../app/(tabs)/index';
+import { PRODUCT_NAME } from './product';
+import { untranslated } from './test/untranslated';
+
+jest.mock('./api', () => ({ listItems: jest.fn() }));
+jest.mock('./app-shell', () => ({
+  useAnalyticsConsent: () => ({ consent: 'unknown', setConsent: jest.fn() }),
+}));
+jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+import { listItems } from './api';
+
+const ITEM = { id: 'item-1', name: 'First item' };
+
+async function renderHome() {
+  const rendered = await render(<TodayScreen />);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  return rendered;
+}
+
+it.each([
+  ['shows items', () => Promise.resolve([ITEM])],
+  ['has no items', () => Promise.resolve([])],
+  ['loads', () => new Promise<never>(() => undefined)],
+  ['could not load', () => Promise.reject(new Error('offline'))],
+])('translates the home page when it %s', async (_when, answer) => {
+  jest.mocked(listItems).mockReset().mockImplementation(answer);
+  expect(await untranslated(renderHome, [PRODUCT_NAME, ITEM.id, ITEM.name])).toEqual([]);
+});
+
+=== 2170 mobile/src/preferences-not-opened.test.tsx
+import { render, screen } from '@testing-library/react-native';
+import { Text } from 'react-native';
+
+jest.mock('./analytics', () => ({
+  loadAnalytics: () => Promise.resolve({ setConsent: () => undefined }),
+}));
+jest.mock('./app-status', () => ({
+  ApiUnavailableBanner: () => null,
+  ThemedErrorBoundary: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./purchases', () => ({
+  purchaseFlow: () => ({ signOut: () => Promise.resolve() }),
+}));
+jest.mock('@baukit/purchases-core/react', () => ({
+  PurchasesProvider: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./localization/i18n', () => ({
+  initializeI18n: () => Promise.resolve(),
+  supportedLocales: ['en', 'de'],
+}));
+jest.mock('./settings/device-appearance', () => ({
+  createDeviceAppearance: () => ({
+    read: () => ({ mode: 'system', primary: 'product', secondary: 'product' }),
+    write: () => undefined,
+  }),
+}));
+jest.mock('./record-store', () => ({ openAppPreferenceStore: jest.fn() }));
+jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
+
+import { AppShell } from './app-shell';
+import { openAppPreferenceStore } from './record-store';
+
+it('reports why the preferences did not open, without the message, and starts the app', async () => {
+  const cause = Object.assign(new Error('unable to open /data/person-1.db'), {
+    code: 'ERR_INTERNAL_SQLITE_ERROR',
+  });
+  jest
+    .mocked(openAppPreferenceStore)
+    .mockRejectedValue(new TypeError('person-1 has no database', { cause }));
+  const captureError = jest.fn((_error: unknown, _context?: object) => Promise.resolve());
+  const telemetry = { captureError };
+
+  await render(
+    <AppShell telemetry={telemetry}>
+      <Text>the app</Text>
+    </AppShell>,
+  );
+
+  expect(await screen.findByText('the app')).toBeOnTheScreen();
+  expect(captureError).toHaveBeenCalledTimes(1);
+  const [report, context] = captureError.mock.calls[0] ?? [];
+  expect(report).toMatchObject({ name: 'TypeError, Error ERR_INTERNAL_SQLITE_ERROR' });
+  expect(context).toEqual({ componentName: 'preferences' });
+  expect(JSON.stringify([String(report), context])).not.toContain('person-1');
+});
+
 === 2114 mobile/src/privacy-manifest.test.ts
 import { globSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10268,6 +10330,22 @@ it('reads categories and reasons in either key order', () => {
       'Disk B.1',
     ]);
   }
+});
+
+=== 559 mobile/src/privacy-page.test.tsx
+import { render } from '@testing-library/react-native';
+
+import PrivacyScreen from '../app/(tabs)/workspace/privacy';
+import { untranslated } from './test/untranslated';
+
+jest.mock('./navigation-shell', () => ({ WorkspacePicker: () => null }));
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+it('translates the privacy page', async () => {
+  expect(await untranslated(() => render(<PrivacyScreen />))).toEqual([]);
 });
 
 === 813 mobile/src/product.ts
@@ -10429,15 +10507,17 @@ it('drops the draft when a page above the tabs closes to another record', async 
   expect(screen.getByLabelText('Note')).toHaveDisplayValue('');
 });
 
-=== 1180 mobile/src/record-store.test.ts
+=== 1266 mobile/src/record-store.test.ts
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { NodeSqliteDatabase } from '@baukit/data-contracts-expo-sqlite/testing';
 
 const mockDatabase = new NodeSqliteDatabase();
-const mockOpenDatabase = jest.fn<(name: string) => Promise<NodeSqliteDatabase>>(() =>
-  Promise.resolve(mockDatabase),
+const mockOpenDatabase = jest.fn<(name: string, options: object) => Promise<NodeSqliteDatabase>>(
+  () => Promise.resolve(mockDatabase),
 );
-jest.mock('expo-sqlite', () => ({ openDatabaseAsync: (name: string) => mockOpenDatabase(name) }));
+jest.mock('expo-sqlite', () => ({
+  openDatabaseAsync: (name: string, options: object) => mockOpenDatabase(name, options),
+}));
 
 import { PRODUCT_NAME } from './product';
 import { openAppPreferenceStore } from './record-store';
@@ -10456,14 +10536,16 @@ describe('app preference store', () => {
       analytics_consent: 'unknown',
     });
 
-    expect(mockOpenDatabase).toHaveBeenCalledWith(`${PRODUCT_NAME}-preferences.db`);
+    expect(mockOpenDatabase).toHaveBeenCalledWith(`${PRODUCT_NAME}-preferences.db`, {
+      useNewConnection: true,
+    });
     expect(await mockDatabase.getAllAsync('SELECT namespace, id FROM baukit_records')).toEqual([
       { namespace: 'app-preferences', id: 'appearance' },
     ]);
   });
 });
 
-=== 931 mobile/src/record-store.ts
+=== 966 mobile/src/record-store.ts
 import * as SQLite from 'expo-sqlite';
 import { ignoreFailure } from '@baukit/async';
 import type { RecordStore } from '@baukit/data-contracts';
@@ -10478,7 +10560,9 @@ export interface AppPreferenceStore {
 }
 
 export async function openAppPreferenceStore(): Promise<AppPreferenceStore> {
-  const database = await SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`);
+  const database = await SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`, {
+    useNewConnection: true,
+  });
   const records = new SqliteRecordStore<AppPreferenceRecord>(database, 'app-preferences');
   try {
     await records.initialize();
@@ -10866,112 +10950,6 @@ export function presetColor(id: string, mode: 'light' | 'dark'): string {
   return typeof color === 'string' ? color : color[mode];
 }
 
-=== 3259 mobile/src/settings/choice-group.tsx
-import type { ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useAsyncAction } from '@baukit/async/react';
-import { useTranslation } from 'react-i18next';
-
-import { useTheme, type AppTheme } from '../theme';
-
-const TOUCH_TARGET = 44;
-const SWATCH_SIZE = 16;
-
-export interface Choice<T extends string> {
-  readonly value: T;
-  readonly label: string;
-  /** Shown as a colored dot before the label. */
-  readonly color?: string;
-}
-
-/** A list of choices that saves on press and says so when saving fails. */
-export function ChoiceGroup<T extends string>({
-  label,
-  choices,
-  selected,
-  onSelect,
-}: {
-  readonly label: string;
-  readonly choices: readonly Choice<T>[];
-  readonly selected: string;
-  readonly onSelect: (value: T) => Promise<void>;
-}): ReactElement {
-  const { t } = useTranslation('settings');
-  const { theme } = useTheme();
-  const styles = createStyles(theme);
-  const saving = useAsyncAction(onSelect);
-
-  return (
-    <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
-      <View
-        accessibilityHint={t('choiceHint')}
-        accessibilityLabel={label}
-        accessibilityRole="radiogroup"
-        style={styles.choices}
-      >
-        {choices.map((choice) => {
-          const checked = choice.value === selected;
-          return (
-            <Pressable
-              accessibilityRole="radio"
-              aria-checked={checked}
-              key={choice.value}
-              onPress={() => {
-                saving.run(choice.value);
-              }}
-              style={[styles.choice, checked ? styles.choiceChecked : undefined]}
-            >
-              {choice.color === undefined ? null : (
-                <View style={[styles.swatch, { backgroundColor: choice.color }]} />
-              )}
-              <Text style={[styles.choiceText, checked ? styles.choiceTextChecked : undefined]}>
-                {choice.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      {saving.state.status === 'failed' ? (
-        <Text accessibilityLiveRegion="assertive" style={styles.error}>
-          {t('saveFailed')}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-function createStyles(theme: AppTheme) {
-  return StyleSheet.create({
-    field: { gap: theme.space.small },
-    label: { color: theme.color.text, fontSize: 16, fontWeight: '600' },
-    choices: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.small },
-    choice: {
-      alignItems: 'center',
-      borderColor: theme.color.border,
-      borderRadius: theme.radius.button,
-      borderWidth: 2,
-      flexDirection: 'row',
-      gap: theme.space.small,
-      minHeight: TOUCH_TARGET,
-      minWidth: TOUCH_TARGET,
-      paddingHorizontal: theme.space.medium,
-      paddingVertical: theme.space.small,
-    },
-    choiceChecked: { borderColor: theme.color.accentControl },
-    choiceText: { color: theme.color.text },
-    choiceTextChecked: { color: theme.color.accentText, fontWeight: '700' },
-    swatch: {
-      borderColor: theme.color.border,
-      borderRadius: SWATCH_SIZE / 2,
-      borderWidth: 1,
-      height: SWATCH_SIZE,
-      width: SWATCH_SIZE,
-    },
-    error: { color: theme.color.error },
-  });
-}
-
 === 1455 mobile/src/settings/device-appearance.test.ts
 import { createDeviceAppearance } from './device-appearance';
 import { defaultAppearance } from './appearance';
@@ -11080,9 +11058,40 @@ export function parseLegalLinks(configured: unknown): readonly LegalLink[] {
   });
 }
 
-=== 1078 mobile/src/tab-layout.test.tsx
+=== 954 mobile/src/spoken-hint.tsx
+import { useId, type ReactElement } from 'react';
+import { Platform, StyleSheet, Text } from 'react-native';
+
+export interface SpokenHint {
+  /** Spread these on the element, beside its `accessibilityHint`. Empty on Android and iOS. */
+  readonly described: { readonly 'aria-describedby'?: string };
+  /** Render this next to the element. */
+  readonly hintText: ReactElement | null;
+}
+
+/**
+ * Reads an `accessibilityHint` to a screen reader in a browser. `react-native-web` drops that
+ * property, so on the web the hint is also a hidden text that `aria-describedby` names.
+ */
+export function useSpokenHint(hint: string): SpokenHint {
+  const id = useId();
+  if (Platform.OS !== 'web') return { described: {}, hintText: null };
+  return {
+    described: { 'aria-describedby': id },
+    hintText: (
+      <Text id={id} style={styles.hidden}>
+        {hint}
+      </Text>
+    ),
+  };
+}
+
+const styles = StyleSheet.create({ hidden: { display: 'none' } });
+
+=== 1826 mobile/src/tab-layout.test.tsx
 import { render } from '@testing-library/react-native';
 import { Tabs } from 'expo-router';
+import { Children } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { initializeI18n } from './localization/i18n';
@@ -11095,6 +11104,9 @@ jest.mock('expo-router', () => ({
   ),
 }));
 jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<typeof import('react-native-safe-area-context')>(
+    'react-native-safe-area-context',
+  ),
   useSafeAreaInsets: jest.fn(),
 }));
 jest.mock('./theme', () => ({
@@ -11114,6 +11126,23 @@ it.each([0, 36])('places tab scenes below the %s dp top inset', async (top) => {
   expect(jest.mocked(Tabs).mock.calls[0]?.[0]).toMatchObject({
     screenOptions: { sceneStyle: { paddingTop: top } },
   });
+});
+
+it('names the tabs in German', async () => {
+  await initializeI18n('de');
+  jest.mocked(Tabs).mockClear();
+  jest.mocked(useSafeAreaInsets).mockReturnValue({ top: 0, bottom: 0, left: 0, right: 0 });
+  await render(<TabLayout />);
+
+  const screens = jest.mocked(Tabs).mock.calls[0]?.[0].children;
+  expect(Children.toArray(screens)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ props: { name: 'index', options: { title: 'Heute' } } }),
+      expect.objectContaining({
+        props: { name: 'workspace', options: { title: 'Arbeitsbereich' } },
+      }),
+    ]),
+  );
 });
 
 === 3921 mobile/src/telemetry.test.tsx
@@ -11280,6 +11309,53 @@ it('matches the React Native runtime, which has no BroadcastChannel', () => {
 Reflect.deleteProperty(globalThis, 'BroadcastChannel');
 // React Native has no global `crypto` either. Code that needs it must fail here as on a device.
 Reflect.deleteProperty(globalThis, 'crypto');
+
+=== 1683 mobile/src/test/untranslated.ts
+import { screen } from '@testing-library/react-native';
+
+import { initializeI18n } from '../localization/i18n';
+
+type Tree = ReturnType<typeof screen.toJSON>;
+type Element = Extract<NonNullable<Tree>, { readonly props: unknown }>;
+
+const SPOKEN_PROPS = ['accessibilityLabel', 'accessibilityHint', 'placeholder'] as const;
+
+function textsOf({ props, children }: Element): string[] {
+  const shown = children.filter((part) => typeof part === 'string').join('');
+  const spoken = SPOKEN_PROPS.map((name): unknown => props[name]).filter(
+    (text) => typeof text === 'string',
+  );
+  const nested = children.flatMap((part) => (typeof part === 'string' ? [] : textsOf(part)));
+  return [shown, ...spoken, ...nested];
+}
+
+function shownTexts(): string[] {
+  const tree = screen.toJSON();
+  const roots = tree === null ? [] : [tree].flat();
+  return roots.flatMap((root) => (typeof root === 'string' ? [root] : textsOf(root)));
+}
+
+/**
+ * The texts that a page shows or a screen reader speaks in German exactly as in English. Texts
+ * without a small letter count as names, and `names` lists the others.
+ */
+export async function untranslated(
+  renderPage: () => Promise<{ readonly unmount: () => unknown }>,
+  names: readonly string[] = [],
+): Promise<string[]> {
+  const textsIn = async (language: 'de' | 'en'): Promise<string[]> => {
+    await initializeI18n(language);
+    const page = await renderPage();
+    const texts = shownTexts();
+    await page.unmount();
+    return texts;
+  };
+  const english = new Set(await textsIn('en'));
+  const german = await textsIn('de');
+  return german.filter(
+    (text) => english.has(text) && /\p{Ll}/u.test(text) && !names.includes(text),
+  );
+}
 
 === 4063 mobile/src/theme-provider.test.tsx
 import { act, render, screen } from '@testing-library/react-native';
@@ -12280,15 +12356,16 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2465 scripts/mutants_cargo.py
+=== 2767 scripts/mutants_cargo.py
 #!/usr/bin/env python3
 """The cargo that cargo-mutants calls during a mutation run.
 
 It runs the real cargo from BAUKIT_MUTANTS_CARGO. Around each test run it removes the test
 containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they created during the
-mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
-stops the run at once, before the tests that started containers clean up after themselves, and
-cargo-mutants stops a test run that times out the same way.
+mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. It also drops the test
+databases that nothing is connected to on the server in BAUKIT_MUTANTS_POSTGRES, which the mutation
+run started for itself. A mutant that fails a test stops the run at once, before the running tests
+clean up after themselves, and cargo-mutants stops a test run that times out the same way.
 
 Before each call it copies the outcomes.json that BAUKIT_MUTANTS_OUTCOMES names. cargo-mutants
 writes that file again after every mutant, so a kill can leave half of it.
@@ -12303,11 +12380,12 @@ import sys
 from pathlib import Path
 
 from process_runner import start_process
-from shared_postgres import remove_leftover_containers
+from shared_postgres import drop_leftover_databases, remove_leftover_containers
 
 CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
 TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
 STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+POSTGRES_VARIABLE = "BAUKIT_MUTANTS_POSTGRES"
 OUTCOMES_VARIABLE = "BAUKIT_MUTANTS_OUTCOMES"
 SAVED_SUFFIX = ".saved"
 SIGNALLED_EXIT = 128
@@ -12322,6 +12400,8 @@ def runs_tests(arguments: list[str]) -> bool:
 def remove_leftovers() -> None:
     tree = Path(os.environ[TREE_VARIABLE])
     remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
+    if server_url := os.environ.get(POSTGRES_VARIABLE):
+        drop_leftover_databases(server_url)
 
 
 def saved_outcomes(outcomes: Path) -> Path:
@@ -12758,7 +12838,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 3495 scripts/release.sh
+=== 3769 scripts/release.sh
 #!/usr/bin/env bash
 # Builds, pushes and signs the backend and web images for HEAD, attests a CycloneDX SBOM, an OpenVEX
 # document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing
@@ -12824,18 +12904,22 @@ if [[ -n ${REGISTRY_TOKEN:-} ]]; then
     -u "${REGISTRY_USER:?REGISTRY_USER must name the registry user}" --password-stdin
 fi
 
+# Asks the registry for the images that the Dockerfile names first, with retries, because BuildKit fails
+# the whole build with the first reset connection there.
+build_and_push() {
+  run bash "$repo_root/scripts/docker-retry.sh" sh "$repo_root/scripts/docker.sh" buildx build \
+    "$@" --call=outline "$repo_root" >/dev/null
+  run sh "$repo_root/scripts/docker.sh" buildx build "$@" --push "$repo_root"
+}
 # Builds and pushes <process> as <image>. Every build uses the repository root as its context.
 build_image() {
   local process=$1 image=$2
   if [[ $process == web ]]; then
-    run sh "$repo_root/scripts/docker.sh" buildx build \
-      --file "$repo_root/web/Dockerfile" --tag "$image" --push "$repo_root"
+    build_and_push --file "$repo_root/web/Dockerfile" --tag "$image"
     return
   fi
-  run sh "$repo_root/scripts/docker.sh" buildx build \
-    --file "$repo_root/backend/Dockerfile" --target "$process" \
-    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" \
-    --tag "$image" --push "$repo_root"
+  build_and_push --file "$repo_root/backend/Dockerfile" --target "$process" \
+    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" --tag "$image"
 }
 
 pins=()
@@ -13459,10 +13543,11 @@ export const PAYMENT_PROVIDER: PaymentProvider | undefined = undefined;
   }
 }
 
-=== 2107 web/csp/vite-plugin.test.ts
+=== 2846 web/csp/vite-plugin.test.ts
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { build } from 'vite';
@@ -13483,12 +13568,17 @@ const APP_FILES: Record<string, string> = {
   'helper.js': "export const helper = 'helper';\n",
 };
 
-async function builtScripts(): Promise<string> {
+async function smallApp(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'csp-preload-'));
   directories.push(root);
   await Promise.all(
     Object.entries(APP_FILES).map(([name, source]) => writeFile(join(root, name), source)),
   );
+  return root;
+}
+
+async function builtScripts(): Promise<string> {
+  const root = await smallApp();
   await build({
     root,
     logLevel: 'silent',
@@ -13516,6 +13606,19 @@ describe('module preloads', () => {
 
     expect(scripts).toMatch(/import\(`\.\/route-[\w-]+\.js`\)/u);
     expect(scripts).not.toContain('__vite__mapDeps');
+  });
+});
+
+describe('the policy of the product', () => {
+  it('allows workers from its own files only and scripts from no blob URL', async () => {
+    const root = await smallApp();
+    const configFile = fileURLToPath(new URL('../vite.config.ts', import.meta.url));
+    await build({ root, logLevel: 'silent', configFile });
+
+    const policy = await readFile(join(root, 'dist', 'csp-template.txt'), 'utf8');
+    const directives = policy.split('\n');
+    expect(directives).toContain("worker-src 'self'");
+    expect(directives.find((line) => line.startsWith('script-src'))).not.toContain('blob:');
   });
 });
 
@@ -14296,11 +14399,14 @@ test.describe('auth expiry', () => {
   }
 });
 
-=== 2043 web/e2e/tests/qa-auth-isolation.spec.ts
-import { expect, test } from '@playwright/test';
+=== 2137 web/e2e/tests/qa-auth-isolation.spec.ts
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
+
+const seen = (page: Page, text: string): Locator =>
+  page.getByText(text, { exact: false }).filter({ visible: true }).first();
 
 /**
  * An account switch round trip: A, then B, then A again. B must never see A's
@@ -14324,7 +14430,7 @@ test.describe('auth isolation', () => {
 
       await stubApi(page, owner.apiStubs);
       await openRoute(page, route.path, route.authenticated);
-      await expect(page.getByText(owner.privateText, { exact: false }).first()).toBeVisible();
+      await expect(seen(page, owner.privateText)).toBeVisible();
 
       await context.clearCookies();
       await page.evaluate(() => {
@@ -14337,7 +14443,7 @@ test.describe('auth isolation', () => {
       await stubApi(page, other.apiStubs);
       await page.reload();
 
-      await expect(page.getByText(other.privateText, { exact: false }).first()).toBeVisible();
+      await expect(seen(page, other.privateText)).toBeVisible();
       await expect(page.getByText(owner.privateText, { exact: false })).toHaveCount(0);
 
       await context.clearCookies();
@@ -15063,7 +15169,7 @@ overrides:
   glob@14: 14.0.7
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
-  node-forge@1: 1.4.4
+  node-forge@1: 1.5.0
   parse5@8: 8.1.1
   semver@6: 6.3.2
   semver@7: 7.8.6
@@ -15409,7 +15515,39 @@ fi
 exec sh "$web/scripts/playwright-image.sh" test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 3125 web/src/App.tsx
+=== 991 web/src/App.test.tsx
+// @vitest-environment jsdom
+
+import { QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+const listItems = vi.hoisted(() => vi.fn());
+vi.mock('./api', () => ({
+  listItems,
+  telemetry: { captureError: () => Promise.resolve() },
+}));
+
+import { App } from './App';
+import { createAppQueryClient } from './query-client';
+
+afterEach(cleanup);
+
+it('asks for the items again past the network hold when a person presses the button', async () => {
+  listItems.mockRejectedValueOnce(new Error('offline')).mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={createAppQueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+  await screen.findByText('No items yet.');
+  expect(listItems.mock.calls).toEqual([[{ passNetworkHold: false }], [{ passNetworkHold: true }]]);
+});
+
+=== 3202 web/src/App.tsx
 import type { ReactElement } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
@@ -15420,14 +15558,14 @@ import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
+import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
+import { usePressedLoad } from './pressed-load';
 import { settingsCopy } from './settings/copy';
 import { isSettingsAddress, SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
 import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
-
-const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems() });
 
 export function App(): ReactElement {
   useAriaHiddenInert();
@@ -15435,9 +15573,11 @@ export function App(): ReactElement {
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
   const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
-  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
+  const { queryFn, press } = usePressedLoad(listItems);
+  const items = useQuery(queryOptions({ queryKey: ['items'], queryFn, enabled: !settingsOpen }));
   useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
+  const copy = useCatalog();
   const navigation = (
     <NavigationShell
       onLocationChange={refreshSearch}
@@ -15476,23 +15616,23 @@ export function App(): ReactElement {
       <main className="shell">
         <p className="eyebrow">BAUKIT WEB</p>
         <h1>{PRODUCT_NAME}</h1>
-        <p className="lede">A small Vite app reading the shared backend through TanStack Query.</p>
+        <p className="lede">{copy.home.intro}</p>
 
         <ItemDetail detailId={searchParams.get('item')} items={items} />
 
         <section className="panel" aria-labelledby="items-title">
-          <h2 id="items-title">Items</h2>
-          {items.isPending ? <p className="muted">Loading items…</p> : null}
-          <ItemsFailure error={items.error} onRetry={items.refetch} />
-          {items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
+          <h2 id="items-title">{copy.home.itemsTitle}</h2>
+          {items.isPending ? <p className="muted">{copy.home.loadingItems}</p> : null}
+          <ItemsFailure error={items.error} onRetry={() => press(items.refetch)} />
+          {items.data?.length === 0 ? <p className="muted">{copy.home.emptyItems}</p> : null}
           <ItemList items={items.data} />
         </section>
 
         <AccessibleDialogExample />
 
         <ConsentPanel onChoose={choose}>
-          Consent is <strong>{consent}</strong>. Events are dropped unless you explicitly allow
-          analytics, and the generated app uses a no-op transport by default.
+          {copy.consent.current} <strong>{copy.consent.state[consent]}</strong>.{' '}
+          {copy.consent.eventsDropped}
         </ConsentPanel>
       </main>
     </>
@@ -15551,7 +15691,7 @@ describe('generated accessibility scan', () => {
   });
 });
 
-=== 3163 web/src/accessible-dialog.test.tsx
+=== 3534 web/src/accessible-dialog.test.tsx
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -15566,6 +15706,11 @@ async function flushFocusRestore(): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+function descriptionOf(field: HTMLElement): (string | null | undefined)[] {
+  const ids = field.getAttribute('aria-describedby')?.split(' ') ?? [];
+  return ids.map((id) => document.getElementById(id)?.textContent);
 }
 
 describe('AccessibleDialogExample', () => {
@@ -15622,9 +15767,15 @@ describe('AccessibleDialogExample', () => {
     const note = screen.getByRole('textbox', { name: 'Example note' });
     const alerts = screen.getAllByRole('alert');
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    expect(input.getAttribute('aria-describedby')).toBe('dialog-name-help dialog-name-error');
+    expect(descriptionOf(input)).toEqual([
+      'Validation keeps its help and error linked to this field.',
+      'Enter a name for this example.',
+    ]);
     expect(note.getAttribute('aria-invalid')).toBe('true');
-    expect(note.getAttribute('aria-describedby')).toBe('dialog-note-help dialog-note-error');
+    expect(descriptionOf(note)).toEqual([
+      'Submit guards must retain every entered field after another field fails validation.',
+      'Enter a note for this example.',
+    ]);
     expect(alerts.map((alert) => alert.textContent)).toEqual([
       'Enter a name for this example.',
       'Enter a note for this example.',
@@ -15898,7 +16049,7 @@ export function useApiAvailability(store: ApiAvailabilityStore = apiAvailability
   return useSyncExternalStore(store.subscribe, store.retryAt, store.retryAt);
 }
 
-=== 881 web/src/api.test.ts
+=== 885 web/src/api.test.ts
 import { createApiRuntime, MockFetch } from '@baukit/api-runtime';
 import { describe, expect, it } from 'vitest';
 
@@ -15916,7 +16067,7 @@ describe('listItems', () => {
       requestIdFactory: () => '00000000-0000-4000-8000-000000000001',
     });
 
-    await expect(listItems(runtime.fetch)).resolves.toEqual([
+    await expect(listItems({}, runtime.fetch)).resolves.toEqual([
       { id: '018f0000-0000-7000-8000-000000000001', name: 'First item' },
     ]);
     mock.assertRequest(0, {
@@ -15927,9 +16078,9 @@ describe('listItems', () => {
   });
 });
 
-=== 1264 web/src/api.ts
+=== 1320 web/src/api.ts
 import { createApiRuntime } from '@baukit/api-runtime';
-import type { FetchImplementation } from '@baukit/api-runtime';
+import type { ApiRequestInit, FetchImplementation } from '@baukit/api-runtime';
 import { isRecord } from '@baukit/type-guards';
 
 import { apiAvailability, trackApiAvailability } from './api-availability';
@@ -15952,8 +16103,11 @@ const api = createApiRuntime({
 });
 const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
 
-export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
-  const response = await fetch('/items');
+export async function listItems(
+  init: ApiRequestInit = {},
+  fetch: FetchImplementation = apiFetch,
+): Promise<readonly Item[]> {
+  const response = await fetch('/items', init);
   return parseItems(await response.json());
 }
 
@@ -15968,7 +16122,7 @@ function isItem(value: unknown): value is Item {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
 
-=== 945 web/src/app-hooks.ts
+=== 1072 web/src/app-hooks.ts
 import { useCallback, useEffect, useState } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 
@@ -15987,13 +16141,15 @@ export function useItemsViewedEvent(
   }, [consent, items]);
 }
 
-/** `window.location.search`, refreshed when the navigation shell reports a location change. */
-export function useLocationSearch(): readonly [string, () => void] {
+/** The query and the path of the page, refreshed when the navigation shell reports a change. */
+export function useLocationSearch(): readonly [search: string, refresh: () => void, path: string] {
   const [search, setSearch] = useState(window.location.search);
-  const refreshSearch = useCallback((): void => {
+  const [path, setPath] = useState(window.location.pathname);
+  const refresh = useCallback((): void => {
     setSearch(window.location.search);
+    setPath(window.location.pathname);
   }, []);
-  return [search, refreshSearch];
+  return [search, refresh, path];
 }
 
 === 1231 web/src/app-panels.test.tsx
@@ -16030,7 +16186,7 @@ it('shows nothing while the items are fine', () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-=== 3773 web/src/app-panels.tsx
+=== 3904 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 import { isAccountChangedError } from '@baukit/api-runtime';
@@ -16038,6 +16194,7 @@ import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@bauki
 
 import type { Item } from './api';
 import { statusCopy } from './api-status';
+import { useCatalog } from './localization/catalog';
 import { DetailRouteStateView } from './route-state-view';
 
 const ITEM_ID_PATTERN =
@@ -16061,6 +16218,7 @@ export function ItemDetail({
   readonly detailId: string | null;
   readonly items: ItemsResult;
 }): ReactElement | null {
+  const { home } = useCatalog();
   if (detailId === null) {
     return null;
   }
@@ -16078,10 +16236,10 @@ export function ItemDetail({
       onExit={backToItems}
       renderReady={(item) => (
         <section className="panel" aria-labelledby="detail-title">
-          <h2 id="detail-title">Item detail</h2>
+          <h2 id="detail-title">{home.itemDetail}</h2>
           <p>{item.name}</p>
           <button className="action secondary" type="button" onClick={backToItems}>
-            Back to items
+            {home.backToItems}
           </button>
         </section>
       )}
@@ -16150,9 +16308,10 @@ export function ConsentPanel({
   readonly notice?: ReactNode;
   readonly children: ReactNode;
 }): ReactElement {
+  const { consent } = useCatalog();
   return (
     <aside className="consent" aria-labelledby="privacy-title">
-      <h2 id="privacy-title">Analytics privacy</h2>
+      <h2 id="privacy-title">{consent.title}</h2>
       <p className="muted">{children}</p>
       {notice}
       <div className="actions">
@@ -16163,7 +16322,7 @@ export function ConsentPanel({
             onChoose('granted');
           }}
         >
-          Allow analytics
+          {consent.allow}
         </button>
         <button
           className="action secondary"
@@ -16172,7 +16331,7 @@ export function ConsentPanel({
             onChoose('denied');
           }}
         >
-          Deny analytics
+          {consent.deny}
         </button>
       </div>
     </aside>
@@ -16474,7 +16633,19 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 959 web/src/localization/de.ts
+=== 395 web/src/localization/catalog.ts
+import { germanCatalog } from './de';
+import { englishCatalog } from './en';
+import { useLanguage } from './language';
+
+const CATALOGS = { en: englishCatalog, de: germanCatalog } as const;
+
+/** The texts of the pages. Renders the caller again when the person picks another language. */
+export function useCatalog(): (typeof CATALOGS)[keyof typeof CATALOGS] {
+  return CATALOGS[useLanguage()];
+}
+
+=== 3188 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -16486,6 +16657,58 @@ export const germanCatalog = {
     workspace: 'Arbeitsbereich',
     items: 'Einträge',
     privacy: 'Datenschutz',
+  },
+  home: {
+    intro: 'Eine kleine Vite-App, die das gemeinsame Backend über TanStack Query liest.',
+    signInFirst: 'Melde dich an, um dein Konto zu öffnen.',
+    itemsTitle: 'Einträge',
+    loadingItems: 'Einträge werden geladen…',
+    emptyItems: 'Noch keine Einträge.',
+    localDataOpening: 'Die lokalen Daten deines Kontos werden vorbereitet…',
+    signInForItems: 'Melde dich an, um deine lokalen Daten zu öffnen.',
+    itemDetail: 'Eintrag im Detail',
+    backToItems: 'Zurück zu den Einträgen',
+  },
+  detailState: {
+    loading: { title: 'Eintrag wird geladen', text: 'Bitte warte, bis der Eintrag geladen ist.' },
+    invalid: {
+      title: 'Ungültiger Link',
+      text: 'Dieser Link enthält keine gültige Kennung eines Eintrags.',
+    },
+    'not-found': {
+      title: 'Eintrag nicht gefunden',
+      text: 'Der gesuchte Eintrag ist nicht mehr verfügbar.',
+    },
+    error: {
+      title: 'Der Eintrag konnte nicht geladen werden',
+      text: 'Prüfe deine Verbindung und versuche es erneut.',
+    },
+  },
+  consent: {
+    title: 'Datenschutz bei der Nutzungsanalyse',
+    current: 'Deine Zustimmung:',
+    state: { unknown: 'noch offen', granted: 'erteilt', denied: 'abgelehnt' },
+    eventsDropped:
+      'Ohne deine Erlaubnis verwirft die App alle Ereignisse, und die generierte App sendet von sich aus keine.',
+    noEvents: 'Von sich aus sendet die App keine Ereignisse.',
+    allow: 'Nutzungsanalyse erlauben',
+    deny: 'Nutzungsanalyse ablehnen',
+  },
+  account: {
+    signInWith: 'Mit {provider} anmelden',
+    unreachable: 'Der Anmeldedienst ist nicht erreichbar. Du bist weiterhin angemeldet.',
+    signedInAs: 'Angemeldet als {subject}; interne Nutzer-ID {id}.',
+    confirming: 'wird bestätigt…',
+    organization: 'Organisation {id}',
+    localData: {
+      'signed-out': 'Lokale Daten: abgemeldet.',
+      initializing: 'Lokale Daten: werden geöffnet.',
+      ready: 'Lokale Daten: bereit.',
+      blocked: 'Lokale Daten: gesperrt.',
+    },
+    localDataNotOpened: 'Die lokalen Daten deines Kontos konnten nicht geöffnet werden.',
+    localDataBlocked:
+      'Die lokalen Daten sind gesperrt. Melde dich erneut an oder wende dich an den Support, bevor du weitermachst.',
   },
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
@@ -16502,7 +16725,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 823 web/src/localization/en.ts
+=== 2743 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -16514,6 +16737,55 @@ export const englishCatalog = {
     workspace: 'Workspace',
     items: 'Items',
     privacy: 'Privacy',
+  },
+  home: {
+    intro: 'A small Vite app reading the shared backend through TanStack Query.',
+    signInFirst: 'Sign in to open your account.',
+    itemsTitle: 'Items',
+    loadingItems: 'Loading items…',
+    emptyItems: 'No items yet.',
+    localDataOpening: 'Preparing local account data…',
+    signInForItems: 'Sign in to open your local data partition.',
+    itemDetail: 'Item detail',
+    backToItems: 'Back to items',
+  },
+  detailState: {
+    loading: { title: 'Loading detail', text: 'Please wait while the detail loads.' },
+    invalid: {
+      title: 'Invalid link',
+      text: 'This link does not contain a valid detail identifier.',
+    },
+    'not-found': {
+      title: 'Detail not found',
+      text: 'The requested detail is no longer available.',
+    },
+    error: { title: 'Could not load detail', text: 'Check your connection and try again.' },
+  },
+  consent: {
+    title: 'Analytics privacy',
+    current: 'Consent is',
+    state: { unknown: 'unknown', granted: 'granted', denied: 'denied' },
+    eventsDropped:
+      'Events are dropped unless you explicitly allow analytics, and the generated app uses a no-op transport by default.',
+    noEvents: 'No events leave the app by default.',
+    allow: 'Allow analytics',
+    deny: 'Deny analytics',
+  },
+  account: {
+    signInWith: 'Sign in with {provider}',
+    unreachable: 'Could not reach sign-in. You are still signed in.',
+    signedInAs: 'Signed in as {subject}; internal user ID {id}.',
+    confirming: 'confirming…',
+    organization: 'Organization {id}',
+    localData: {
+      'signed-out': 'Local data: signed-out.',
+      initializing: 'Local data: initializing.',
+      ready: 'Local data: ready.',
+      blocked: 'Local data: blocked.',
+    },
+    localDataNotOpened: 'Could not open your local account data.',
+    localDataBlocked:
+      'Local account data is blocked. Sign in again or contact support before continuing.',
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
@@ -16610,6 +16882,189 @@ async function start(root: Root): Promise<void> {
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
+=== 3417 web/src/page-languages.test.tsx
+// @vitest-environment jsdom
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+const listItems = vi.hoisted(() => vi.fn());
+vi.mock('./api', () => ({
+  listItems,
+  telemetry: { captureError: () => Promise.resolve() },
+}));
+vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
+
+import { App } from './App';
+import { PRODUCT_NAME } from './product';
+import { untranslated } from './test-untranslated';
+import { APP_VERSION } from './version';
+
+const ITEM_ID = '5d9f0d62-8f0e-4d53-9c39-0f6d3f6f1a11';
+const NAMES = [
+  PRODUCT_NAME,
+  ITEM_ID,
+  `Version ${APP_VERSION}`,
+  'English',
+  'Deutsch',
+  'System',
+  'Pink',
+  'Orange',
+];
+
+async function openApp(address = '/') {
+  window.history.replaceState(null, '', address);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <App />
+    </QueryClientProvider>,
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  listItems.mockReset().mockResolvedValue([]);
+});
+afterEach(cleanup);
+
+it('translates the start page without items and with each analytics choice', async () => {
+  await openApp();
+  expect(await screen.findByText('No items yet.')).toBeDefined();
+  expect(untranslated(NAMES)).toEqual([]);
+
+  for (const choice of ['Allow analytics', 'Deny analytics']) {
+    fireEvent.click(screen.getByRole('button', { name: choice }));
+    expect(untranslated(NAMES)).toEqual([]);
+  }
+});
+
+it('translates the start page while the items load and after that failed', async () => {
+  listItems.mockReturnValue(new Promise(() => undefined));
+  await openApp();
+  expect(await screen.findByText('Loading items…')).toBeDefined();
+  expect(untranslated(NAMES)).toEqual([]);
+  cleanup();
+
+  listItems.mockRejectedValue(new Error('offline'));
+  await openApp();
+  expect(await screen.findByText('Could not load the items.')).toBeDefined();
+  expect(untranslated(NAMES)).toEqual([]);
+});
+
+it('translates every state of the item page', async () => {
+  listItems.mockResolvedValue([{ id: ITEM_ID, name: 'ITEM' }]);
+  await openApp(`/?item=${ITEM_ID}`);
+  expect(await screen.findByRole('heading', { name: 'Item detail' })).toBeDefined();
+  expect(untranslated(NAMES)).toEqual([]);
+  cleanup();
+
+  await openApp('/?item=unknown');
+  expect(await screen.findByText('Invalid link')).toBeDefined();
+  expect(untranslated(NAMES)).toEqual([]);
+  cleanup();
+
+  await openApp('/?item=00000000-0000-4000-8000-000000000000');
+  expect(await screen.findByText('Detail not found')).toBeDefined();
+  expect(untranslated(NAMES)).toEqual([]);
+  cleanup();
+
+  listItems.mockReturnValue(new Promise(() => undefined));
+  await openApp(`/?item=${ITEM_ID}`);
+  expect(await screen.findByText('Loading detail')).toBeDefined();
+  expect(untranslated(NAMES)).toEqual([]);
+  cleanup();
+
+  listItems.mockRejectedValue(new Error('offline'));
+  await openApp(`/?item=${ITEM_ID}`);
+  expect(await screen.findByText('Could not load detail')).toBeDefined();
+  expect(untranslated(NAMES)).toEqual([]);
+});
+
+it('translates the settings page', async () => {
+  await openApp('/?page=settings');
+  expect(untranslated(NAMES)).toEqual([]);
+});
+
+=== 1716 web/src/pressed-load.test.tsx
+// @vitest-environment jsdom
+import type { PropsWithChildren } from 'react';
+import { ApiUnavailableError, type ApiRequestInit } from '@baukit/api-runtime';
+import { QueryClientProvider, queryOptions, useQuery } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { expect, it } from 'vitest';
+
+import { usePressedLoad } from './pressed-load';
+import { createAppQueryClient } from './query-client';
+
+const sent: string[] = [];
+
+/** Answers like the API client while network failures hold the API. */
+function loadWhileHeld({ passNetworkHold }: ApiRequestInit): Promise<string> {
+  if (passNetworkHold !== true) return Promise.reject(new ApiUnavailableError('request', 0));
+  sent.push('request');
+  return Promise.resolve('items');
+}
+
+it('sends a request for a press while the API is held, and for nothing else', async () => {
+  const client = createAppQueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(
+    () => {
+      const { queryFn, press } = usePressedLoad(loadWhileHeld);
+      return { items: useQuery(queryOptions({ queryKey: ['items'], queryFn })), press };
+    },
+    { wrapper },
+  );
+  await waitFor(() => {
+    expect(result.current.items.isError).toBe(true);
+  });
+  expect(sent).toEqual([]);
+
+  await act(() => result.current.press(result.current.items.refetch));
+  await waitFor(() => {
+    expect(result.current.items.data).toBe('items');
+  });
+  await act(() => client.invalidateQueries());
+
+  await waitFor(() => {
+    expect(result.current.items.isError).toBe(true);
+  });
+  expect(sent).toHaveLength(1);
+});
+
+=== 913 web/src/pressed-load.ts
+import { useCallback, useRef } from 'react';
+import type { ApiRequestInit } from '@baukit/api-runtime';
+
+interface PressedLoad<T> {
+  readonly queryFn: () => Promise<T>;
+  /** Runs `refetch` for a press on "Try again". Only its request passes the hold after network failures. */
+  readonly press: (refetch: () => Promise<unknown>) => Promise<void>;
+}
+
+/** Makes a query function of `load`, which hands its argument to `fetch`. Define `load` outside the component. */
+export function usePressedLoad<T>(load: (init: ApiRequestInit) => Promise<T>): PressedLoad<T> {
+  const pressed = useRef(false);
+  const queryFn = useCallback(() => load({ passNetworkHold: pressed.current }), [load]);
+  const press = useCallback(async (refetch: () => Promise<unknown>) => {
+    pressed.current = true;
+    try {
+      await refetch();
+    } finally {
+      pressed.current = false;
+    }
+  }, []);
+  return { queryFn, press };
+}
+
 === 44 web/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 
@@ -16697,9 +17152,11 @@ it('keeps the draft when another part of the address changes', () => {
   expect(draft()).toBe('typed for one');
 });
 
-=== 2091 web/src/route-state-view.tsx
+=== 1908 web/src/route-state-view.tsx
 import { Fragment, type ReactElement, type ReactNode } from 'react';
 import type { DetailRouteState } from '@baukit/navigation';
+
+import { useCatalog } from './localization/catalog';
 
 interface DetailRouteStateViewProps<T> {
   /** The id from the address. Another one starts the page anew, so a draft of the last record goes. */
@@ -16720,16 +17177,12 @@ export function DetailRouteStateView<T>({
   onExit,
   renderReady,
 }: DetailRouteStateViewProps<T>): ReactNode {
+  const { detailState } = useCatalog();
   if (state.status === 'ready') {
     return <Fragment key={record}>{renderReady(state.value)}</Fragment>;
   }
 
-  const content = {
-    loading: ['Loading detail', 'Please wait while the detail loads.'],
-    invalid: ['Invalid link', 'This link does not contain a valid detail identifier.'],
-    'not-found': ['Detail not found', 'The requested detail is no longer available.'],
-    error: ['Could not load detail', 'Check your connection and try again.'],
-  }[state.status];
+  const { title, text } = detailState[state.status];
 
   return (
     <section
@@ -16738,19 +17191,20 @@ export function DetailRouteStateView<T>({
       aria-live={state.status === 'error' ? 'assertive' : 'polite'}
       role={state.status === 'error' ? 'alert' : 'status'}
     >
-      <h2>{content[0]}</h2>
-      <p className={state.status === 'error' ? 'error' : 'muted'}>{content[1]}</p>
+      <h2>{title}</h2>
+      <p className={state.status === 'error' ? 'error' : 'muted'}>{text}</p>
       <ExitControl status={state.status} onExit={onExit} />
     </section>
   );
 }
 
 function ExitControl({ status, onExit }: ExitControlProps): ReactElement | null {
+  const { backToItems } = useCatalog().home;
   if (status === 'loading') return null;
   if (status !== 'not-found') {
     return (
       <button className="action secondary" type="button" onClick={onExit}>
-        Back to items
+        {backToItems}
       </button>
     );
   }
@@ -16763,7 +17217,7 @@ function ExitControl({ status, onExit }: ExitControlProps): ReactElement | null 
         onExit();
       }}
     >
-      Back to items
+      {backToItems}
     </a>
   );
 }
@@ -17290,7 +17744,7 @@ export function isSettingsAddress(address: string): boolean {
   return address.split('#', 1)[0] === SETTINGS_HREF;
 }
 
-=== 3498 web/src/settings/settings-page.test.tsx
+=== 3578 web/src/settings/settings-page.test.tsx
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { checkSettingsGroups, type SettingsApp } from '@baukit/preferences-core/settings';
@@ -17365,7 +17819,8 @@ it('shows the version of the build, only configured legal pages and no sign out'
   });
   renderSettings();
   expect(screen.getByText(`Version ${packageJson.version}`)).toBeTruthy();
-  expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+  const about = within(screen.getByRole('region', { name: 'About and legal' }));
+  expect(about.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
     'https://example.test/imprint',
     'https://example.test/accessibility',
   ]);
@@ -17539,6 +17994,100 @@ vi.mock('./runtime-config', async (importOriginal) => {
   actual.setRuntimeConfig(TEST_RUNTIME_CONFIG);
   return actual;
 });
+
+=== 1241 web/src/test-untranslated.ts
+import { act } from '@testing-library/react';
+
+import { languageChoice, type Language } from './localization/language';
+
+const SPOKEN_ATTRIBUTES = ['aria-label', 'alt', 'placeholder', 'title'] as const;
+
+function shownTexts(): string[] {
+  return [...document.body.querySelectorAll('*')].flatMap((element) => {
+    const own = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
+    const spoken = SPOKEN_ATTRIBUTES.map((name) => element.getAttribute(name) ?? '');
+    return [
+      own
+        .map((node) => node.textContent)
+        .join('')
+        .trim(),
+      ...spoken,
+    ];
+  });
+}
+
+/**
+ * The texts of the rendered page that are the same in German as in English. Texts without a small
+ * letter count as names, and `names` lists the others.
+ */
+export function untranslated(names: readonly string[] = []): string[] {
+  const textsIn = (language: Language): string[] => {
+    act(() => {
+      languageChoice.set(language);
+    });
+    return shownTexts();
+  };
+  const english = new Set(textsIn('en'));
+  const german = textsIn('de');
+  act(() => {
+    languageChoice.set('system');
+  });
+  return german.filter(
+    (text) => english.has(text) && /\p{Ll}/u.test(text) && !names.includes(text),
+  );
+}
+
+=== 1274 web/src/text-field.tsx
+import { useId, type ReactElement, type RefObject } from 'react';
+
+import { validationAccessibilityProps } from './validation';
+import { ValidationError } from './validation-error';
+
+interface TextFieldProps {
+  readonly label: string;
+  readonly help: string;
+  readonly inputRef: RefObject<HTMLInputElement | null>;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly error: string | undefined;
+  readonly autoComplete?: 'off';
+}
+
+/** A labelled text input that links its help text and its error for screen readers. */
+export function TextField({
+  label,
+  help,
+  inputRef,
+  value,
+  onChange,
+  error,
+  autoComplete,
+}: TextFieldProps): ReactElement {
+  const id = useId();
+  return (
+    <>
+      <label htmlFor={id}>{label}</label>
+      <input
+        autoComplete={autoComplete}
+        id={id}
+        ref={inputRef}
+        value={value}
+        onChange={(event) => {
+          onChange(event.currentTarget.value);
+        }}
+        {...validationAccessibilityProps({
+          describedBy: `${id}-help`,
+          error,
+          errorId: `${id}-error`,
+        })}
+      />
+      <p className="field-help" id={`${id}-help`}>
+        {help}
+      </p>
+      <ValidationError error={error} id={`${id}-error`} />
+    </>
+  );
+}
 
 === 963 web/src/tokens.css
 /* @generated by @baukit/ui-tokens. Do not edit. */
