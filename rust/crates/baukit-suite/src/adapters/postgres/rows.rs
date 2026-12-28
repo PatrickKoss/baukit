@@ -76,6 +76,22 @@ impl TryFrom<LinkRow> for SuiteLink {
         })
     }
 }
+pub(super) fn readable_links(rows: Vec<LinkRow>) -> Vec<SuiteLink> {
+    let mut links = Vec::with_capacity(rows.len());
+    for row in rows {
+        let link_id = row.id;
+        match SuiteLink::try_from(row) {
+            Ok(link) => links.push(link),
+            Err(error) => tracing::warn!(
+                %link_id,
+                code = "internal_error",
+                error = error.cause_without_values(),
+                "Skipping corrupt suite erasure revoke"
+            ),
+        }
+    }
+    links
+}
 #[derive(FromRow)]
 pub(super) struct RequestRow {
     pub(super) id: Uuid,
@@ -206,4 +222,61 @@ pub(super) struct DeliveryRow {
     pub(super) last_error: Option<String>,
     pub(super) created_at: jiff_sqlx::Timestamp,
     pub(super) updated_at: jiff_sqlx::Timestamp,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALUE: &str = "a private note";
+
+    fn row(role: &str) -> LinkRow {
+        let now = jiff::Timestamp::UNIX_EPOCH;
+        LinkRow {
+            id: Uuid::now_v7(),
+            user_id: Uuid::now_v7(),
+            peer_app: "beta".to_owned(),
+            role: role.to_owned(),
+            remote_link_id: Uuid::now_v7(),
+            remote_subject: "peer-subject".to_owned(),
+            remote_display_name: None,
+            suite_subject: None,
+            status: "active".to_owned(),
+            secret_ciphertext: Vec::new(),
+            secret_nonce: Vec::new(),
+            secret_ring: "suite".to_owned(),
+            secret_key_version: 1,
+            secret_record_id: Uuid::now_v7(),
+            sends: Vec::new(),
+            receives: Vec::new(),
+            share_xp: false,
+            reward_mode: "native".to_owned(),
+            delivery_health: "healthy".to_owned(),
+            consecutive_failures: 0,
+            next_probe_at: None,
+            failed_probes: 0,
+            last_delivery_at: None,
+            last_failure_at: None,
+            last_failure_code: None,
+            last_received_at: None,
+            created_at: now.into(),
+            updated_at: now.into(),
+            revoked_at: None,
+        }
+    }
+
+    #[test]
+    fn a_corrupt_link_is_skipped_and_logged_without_its_stored_text() {
+        let corrupt = row(VALUE);
+        let id = corrupt.id.to_string();
+        let capture = baukit_test::TraceCapture::install();
+        let links = readable_links(vec![corrupt, row("initiator")]);
+        assert_eq!(links.len(), 1);
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let line = lines[0].to_string();
+        assert!(line.contains(&id), "{line}");
+        assert!(line.contains("invalid suite persistence data"), "{line}");
+        assert!(!line.contains(VALUE), "{line}");
+    }
 }

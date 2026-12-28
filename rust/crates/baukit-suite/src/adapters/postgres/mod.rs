@@ -923,7 +923,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         })
         .collect()
     }
-    #[tracing::instrument(skip_all, err(level = "warn"))]
+    #[tracing::instrument(skip_all)]
     async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
         cleanup::run(&self.pool, now, cleanup::STATEMENT_LIMIT).await
     }
@@ -947,16 +947,7 @@ pub(crate) async fn links_for_erasure(
     .bind(owner)
     .fetch_all(pool)
     .await?;
-    let mut links = Vec::new();
-    for row in rows {
-        match row.try_into() {
-            Ok(link) => links.push(link),
-            Err(error) => {
-                tracing::warn!(code="internal_error", %error, "Skipping corrupt suite erasure revoke")
-            }
-        }
-    }
-    Ok(links)
+    Ok(rows::readable_links(rows))
 }
 
 async fn lock_owner(tx: &mut sqlx::PgConnection, owner: Uuid) -> Result<(), SuiteStoreError> {

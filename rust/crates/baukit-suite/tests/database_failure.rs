@@ -9,16 +9,25 @@ use axum::{
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 use baukit_core::error_text::database_error_without_values;
+use baukit_erasure::{PgUnitOfWork, ProductErasure};
 use baukit_ratelimit::InMemoryRateLimitStore;
 use baukit_suite::{
-    adapters::{http::SuiteOpenApi, postgres::PostgresSuiteLinkStore},
+    adapters::{
+        http::SuiteOpenApi,
+        postgres::{PostgresSuiteErasure, PostgresSuiteLinkStore, SuiteErasureOwnerLookup},
+    },
     compose::{PostgresSuite, SuiteSettings},
     config::SuiteConfig,
-    domain::{PeerUrls, SuiteEvent},
-    ports::{SuiteIdentity, SuiteIdentitySource, SuiteReplaySource, SuiteStoreError},
-    services::SuiteUser,
+    domain::{PeerUrls, SuiteEvent, SuiteLink},
+    ports::{
+        SuiteErasureNotifier, SuiteIdentity, SuiteIdentitySource, SuiteProfileRevoker,
+        SuiteReplaySource, SuiteStoreError,
+    },
+    services::{SuiteErasureNotificationService, SuiteUser},
 };
-use baukit_test::{RefusingPort, rejected_value_error, start_postgres};
+use baukit_test::{
+    RefusingPort, TraceCapture, assert_failure_logged_once, rejected_value_error, start_postgres,
+};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, postgres::PgPoolOptions};
 use tower::ServiceExt as _;
@@ -276,5 +285,56 @@ async fn an_erasure_that_gets_no_owner_lock_returns_the_error_of_postgres() -> T
 
     let refused = refused.err().ok_or("the erasure passed a held lock")?;
     assert_eq!(database_error_without_values(&refused), "SQLSTATE 55P03");
+    Ok(())
+}
+
+struct RefusedLookup;
+
+impl SuiteErasureOwnerLookup for RefusedLookup {
+    async fn owner(&self, _: &str) -> Result<Option<Uuid>, sqlx::Error> {
+        Err(rejected_value_error("a private note"))
+    }
+    async fn owner_in_transaction(
+        &self,
+        _: &mut PgConnection,
+        _: &str,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        Ok(None)
+    }
+    async fn lock_owner_in_transaction(
+        &self,
+        _: &mut PgConnection,
+        _: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+}
+
+struct NothingToErase;
+
+impl ProductErasure for NothingToErase {
+    async fn erase(&self, _: &mut PgUnitOfWork, _: &str) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+}
+
+struct NoRevokes;
+
+impl SuiteProfileRevoker for NoRevokes {
+    async fn revoke_before_erasure(&self, _: &[SuiteLink]) {}
+}
+
+#[tokio::test]
+async fn a_failed_link_lookup_before_an_erasure_logs_its_cause_once() -> TestResult {
+    let pool = PgPoolOptions::new().connect_lazy("postgres://suite:suite@localhost/suite")?;
+    let links = PostgresSuiteErasure::new(
+        PostgresSuiteLinkStore::new(pool),
+        Arc::new(RefusedLookup),
+        Arc::new(NothingToErase),
+    );
+    let notifier = SuiteErasureNotificationService::new(Arc::new(links), Arc::new(NoRevokes));
+    let capture = TraceCapture::install();
+    notifier.notify_before_erasure("alice").await;
+    assert_failure_logged_once(&capture, "a private note");
     Ok(())
 }

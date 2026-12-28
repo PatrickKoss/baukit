@@ -248,7 +248,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// # Errors
     ///
     /// `Store` when the cleanup query fails or times out.
-    #[tracing::instrument(skip_all, err(level = "warn"))]
+    #[tracing::instrument(skip_all)]
     pub async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
         Ok(self.context.store.cleanup(now).await?)
     }
@@ -312,7 +312,7 @@ impl<P: SuitePorts> SuiteProfileRevoker for SuiteDeliveryService<P> {
                     tracing::warn!(link_id=%link.id, outcome=?action, "Suite erasure revoke was rejected")
                 }
                 Ok(Err(error)) => {
-                    tracing::warn!(link_id=%link.id, code=error.code(), "Suite erasure revoke failed")
+                    tracing::warn!(link_id=%link.id, code=error.code(), error=error.cause_without_values(), "Suite erasure revoke failed")
                 }
                 Err(_) => tracing::warn!(link_id=%link.id, "Suite erasure revoke timed out"),
             }

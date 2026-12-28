@@ -389,3 +389,35 @@ async fn a_commit_of_the_applier_is_not_answered_as_applied() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_rejected_emission_logs_its_cause_once_and_no_value_of_a_row() -> TestResult {
+    let (db, context, owner) = authorizer_fixture().await?;
+    let links = SuiteLinkService::new(Arc::clone(&context));
+    exchange_link(&links, owner, None, None).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM 'a private note'::text::uuid; RETURN NEW; END $$; \
+         CREATE TRIGGER reject BEFORE INSERT ON job_outbox FOR EACH ROW EXECUTE FUNCTION reject()",
+    )
+    .execute(&db.pool)
+    .await?;
+    let outbox = PostgresSuiteEventOutbox::new(
+        db.pool.clone(),
+        Arc::clone(&context.registry),
+        Arc::clone(&context.catalog),
+        Arc::new(Identities(db.pool.clone())),
+        true,
+    );
+    let mut transaction = db.pool.begin().await?;
+    let capture = baukit_test::TraceCapture::install();
+
+    let queued = outbox
+        .enqueue_in_transaction(&mut transaction, owner, &[activity(5, None)])
+        .await;
+
+    assert!(queued.is_err(), "{queued:?}");
+    baukit_test::assert_failure_logged_once(&capture, "a private note");
+    Ok(())
+}

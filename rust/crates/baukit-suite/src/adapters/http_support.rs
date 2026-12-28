@@ -60,8 +60,8 @@ impl HttpError {
     pub(super) fn bad_request_with_code(code: SuiteErrorCode, message: &str) -> Self {
         ApiError::new(StatusCode::BAD_REQUEST, code.as_str(), message).into()
     }
-    fn internal_response(error: impl std::error::Error + Send + Sync + 'static) -> Self {
-        tracing::error!(error = %error_without_values(&error), "Suite request failed");
+    fn internal_response(cause: &str) -> Self {
+        tracing::error!(error = cause, "Suite request failed");
         ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             SuiteErrorCode::InternalServerError.as_str(),
@@ -70,7 +70,7 @@ impl HttpError {
         .into()
     }
     pub(super) fn internal(error: impl std::error::Error + Send + Sync + 'static) -> Self {
-        Self::internal_response(error)
+        Self::internal_response(&error_without_values(&error))
     }
 }
 #[track_caller]
@@ -115,7 +115,7 @@ impl From<SuiteServiceError> for HttpError {
             | E::Store(S::CodeInvalid | S::EventIdConflict | S::PayloadInvalid(_)) => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
-            _ => return Self::internal(error),
+            _ => return Self::internal_response(&error.cause_without_values()),
         };
         let mut api = ApiError::new(status, code, "Suite request failed");
         match error {
@@ -191,5 +191,35 @@ impl utoipa::Modify for DocumentedOutage {
                     .insert("503".to_owned(), RefOr::T(response.clone()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use baukit_test::{TraceCapture, assert_failure_logged_once, rejected_value_error};
+
+    const VALUE: &str = "a private note";
+
+    #[test]
+    fn a_rejected_statement_logs_its_cause_once_and_no_value_of_a_row() {
+        let rejected = SuiteStoreError::from(rejected_value_error(VALUE));
+        let capture = TraceCapture::install();
+        let response = HttpError::from(SuiteServiceError::from(rejected)).into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_failure_logged_once(&capture, VALUE);
+    }
+
+    #[test]
+    fn unreadable_stored_data_is_logged_without_its_text() {
+        let capture = TraceCapture::install();
+        let error = SuiteServiceError::from(SuiteStoreError::InvalidData(VALUE.to_owned()));
+        let response = HttpError::from(error).into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let line = lines[0].to_string();
+        assert!(line.contains("invalid suite persistence data"), "{line}");
+        assert!(!line.contains(VALUE), "{line}");
     }
 }
