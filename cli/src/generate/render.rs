@@ -477,7 +477,10 @@ pub(crate) fn render_directory(
         let output_path = PathBuf::from(name.replace("__app__", &context.app_name));
         rendered.insert(output_path, output.into_bytes());
     }
-    for child in directory.dirs() {
+    let (overlays, plain): (Vec<_>, Vec<_>) = directory
+        .dirs()
+        .partition(|child| child.path().ends_with("__backend__"));
+    for child in plain.into_iter().chain(overlays) {
         if !context.auth.is(AuthProvider::Oidc)
             && !context.components.backend()
             && is_client_stack_only(child.path())
@@ -634,6 +637,47 @@ mod generator_tests {
             rendered.map_err(|error| error.to_string()),
             Err("could not render template base.py".to_owned())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_of_the_backend_overlay_replaces_the_file_beside_it() -> anyhow::Result<()> {
+        static OVERLAY_FILES: &[DirEntry<'_>] = &[DirEntry::File(File::new(
+            "__backend__/web/home.png",
+            b"with a backend",
+        ))];
+        static PLAIN_FILES: &[DirEntry<'_>] = &[DirEntry::File(File::new(
+            "web/home.png",
+            b"without a backend",
+        ))];
+        static ENTRIES: &[DirEntry<'_>] = &[
+            DirEntry::Dir(Dir::new("__backend__", OVERLAY_FILES)),
+            DirEntry::Dir(Dir::new("web", PLAIN_FILES)),
+        ];
+        static TEMPLATE: Dir<'_> = Dir::new("", ENTRIES);
+        let mut context = test_context()?;
+
+        for (components, expected) in [
+            (
+                Components::from([Component::Backend, Component::Web]),
+                "with a backend",
+            ),
+            (Components::from([Component::Web]), "without a backend"),
+        ] {
+            context.components = components;
+            let mut rendered = BTreeMap::new();
+            render_directory(
+                &TEMPLATE,
+                &Environment::new(),
+                &context,
+                &mut rendered,
+                false,
+            )?;
+            assert_eq!(
+                rendered,
+                BTreeMap::from([(PathBuf::from("web/home.png"), expected.as_bytes().to_vec())])
+            );
+        }
         Ok(())
     }
 
