@@ -127,6 +127,10 @@ run_counted_step() {
   counts_file=$gate_log_dir/counts/$1
   mkdir -p "$gate_log_dir/counts"
   rm -f "$counts_file" "$counts_file.json"
+  case $1 in
+    native-android | expo-device | apk-bundle) ;;
+    *) unset DISPLAY WAYLAND_DISPLAY ;;
+  esac
   "step_$(printf %s "$1" | tr - _)"
   count finish "$1" scripts/ci-gate.toml
 }

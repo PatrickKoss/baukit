@@ -52,6 +52,7 @@ shopt -s inherit_errexit
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/own-session.sh
 . "$REPO/scripts/own-session.sh"
+unset DISPLAY WAYLAND_DISPLAY
 SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync suite-peer-leaves membership-cache suite-link fixture-gate"
 REVERTS="joblease-attempt bff-inline-refresh erasure-any-not-found erasure-lock-free-guard membership-no-epoch suitelink-fresh-prepare"
 DRAIN_SECONDS=180
