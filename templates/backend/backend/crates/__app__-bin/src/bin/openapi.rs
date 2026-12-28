@@ -13,6 +13,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         path.with_file_name("permissions.json"),
         format!("{permissions:#}\n"),
     )?;
+    let actions = {{ context.app_crate }}_bin::activity_action_list();
+    std::fs::write(
+        path.with_file_name("activity-actions.json"),
+        format!("{actions:#}\n"),
+    )?;
 {% endif %}    writeln!(std::io::stdout().lock(), "wrote {}", path.display())?;
     Ok(())
 }

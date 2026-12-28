@@ -1,6 +1,166 @@
 {
   "components": {
     "schemas": {
+      "ActivityActorDto": {
+        "description": "Who acted.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ActivityActorKindDto"
+          },
+          "label": {
+            "description": "The name of a member.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ActivityActorKindDto": {
+        "enum": [
+          "self",
+          "member",
+          "former_member",
+          "support",
+          "system"
+        ],
+        "type": "string"
+      },
+      "ActivityEntryDto": {
+        "description": "One thing that happened in the account.",
+        "properties": {
+          "action": {
+            "description": "The code of the action, such as `note.deleted`.",
+            "type": "string"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActivityActorDto"
+          },
+          "count": {
+            "description": "How many objects or repeats the entry counts.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "occurredAt": {
+            "description": "RFC 3339 in UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ActivityOutcomeDto"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ActivityTargetDto",
+            "description": "What the action changed. Missing when the action has no target."
+          },
+          "via": {
+            "$ref": "#/components/schemas/ActivityViaDto",
+            "description": "The credential, only when the caller acted."
+          }
+        },
+        "required": [
+          "id",
+          "occurredAt",
+          "action",
+          "outcome",
+          "actor",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ActivityOutcomeDto": {
+        "description": "Whether the action happened or was refused.",
+        "enum": [
+          "succeeded",
+          "denied"
+        ],
+        "type": "string"
+      },
+      "ActivityPageDto": {
+        "description": "One page of the feed, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityEntryDto"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "The `cursor` of the next page, null on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "ActivityTargetDto": {
+        "description": "What an action changed.",
+        "properties": {
+          "id": {
+            "description": "Missing for a batch.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "The kind of object, such as `note`.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Its name now. Missing after its deletion.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ActivityViaDto": {
+        "description": "The credential of an action.",
+        "properties": {
+          "active": {
+            "description": "False after its revocation or expiry. Missing after its deletion.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The id of the API token or client grant.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActivityViaKindDto"
+          },
+          "label": {
+            "description": "Its name now. Missing after its deletion.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ActivityViaKindDto": {
+        "enum": [
+          "session",
+          "api_token",
+          "oauth_client",
+          "system"
+        ],
+        "type": "string"
+      },
       "AgentGrantDto": {
         "description": "An OAuth client that is connected to the account.",
         "properties": {
@@ -3711,6 +3871,285 @@
         "x-access": "sessionOnly"
       }
     },
+    "/me/activity": {
+      "get": {
+        "operationId": "list_activity",
+        "parameters": [
+          {
+            "description": "Start of the period, included. Keep it while you follow `nextCursor`.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "End of the period, excluded, at most 92 days after `from`.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only these action codes. Repeat the parameter for more than one.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "via",
+            "required": false,
+            "schema": {
+              "enum": [
+                "session"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only actions made with this API token or client grant. Not with `via`.",
+            "in": "query",
+            "name": "viaId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only actions on this object.",
+            "in": "query",
+            "name": "targetId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`nextCursor` of the page before, with the same period and filters.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPageDto"
+                }
+              }
+            },
+            "description": "One page of the caller's activity, newest first",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "validation_failed",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "unauthenticated",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: not the user's own session",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request body is too large; every route caps bodies.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An internal error occurred.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "unavailable",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request deadline passed; a write may have committed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "activity"
+        ],
+        "x-access": "sessionOnly"
+      }
+    },
     "/me/consents": {
       "get": {
         "operationId": "current_consents",
@@ -4638,7 +5077,7 @@
                 }
               }
             },
-            "description": "Everything stored about the caller, in the baukit data subject export format version 1",
+            "description": "Everything stored about the caller, in the baukit data subject export format version 1. The category activity holds the newest 10000 entries of the feed; GET /me/activity reads older ones",
             "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
@@ -5296,6 +5735,10 @@
     {
       "description": "API tokens and connected OAuth clients of the account",
       "name": "permissions"
+    },
+    {
+      "description": "What happened in the caller's account",
+      "name": "activity"
     }
   ]
 }

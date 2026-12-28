@@ -9,6 +9,7 @@ use baukit_config::{BaukitConfig, Environment};
 {% if not (context.web or context.pwa) %}use baukit_telemetry::tracing;
 {% endif %}
 use {{ context.app_crate }}_api::CredentialApi;
+use {{ context.app_crate }}_postgres::FeedClientGrants;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 
 use crate::{ProductAuditEvents, ProductConfig, audit_events, permissions::permissions};
@@ -23,7 +24,7 @@ const TOKEN_LIMIT_REACHED: &str = "api_token_limit_reached";
 pub type ProductApiTokenStore = PostgresApiTokenStore<ProductAuditEvents, PostgresUserRepository>;
 /// Client grants in PostgreSQL. Each change commits together with its audit entry.
 pub type ProductClientGrantStore =
-    PostgresClientGrantStore<ProductAuditEvents, PostgresUserRepository>;
+    FeedClientGrants<PostgresClientGrantStore<ProductAuditEvents, PostgresUserRepository>>;
 
 /// The credentials that the binary serves.
 ///
@@ -44,7 +45,7 @@ pub fn product_credentials(
     let grants = PostgresClientGrantStore::new(pool.clone())
         .with_audit_events(audit)
         .with_audit_account(users.clone());
-    credential_api(tokens, grants)
+    credential_api(tokens, FeedClientGrants::new(grants, users.clone()))
 }
 
 /// API tokens and client grants over any stores. A new OAuth client starts with the permissions that

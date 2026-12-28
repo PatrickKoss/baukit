@@ -48,7 +48,8 @@ use {{ context.app_crate }}_bin::end_background_work;
 use {{ context.app_crate }}_bin::operations_router;
 {% if context.platform and context.auth_enabled %}use {{ context.app_crate }}_bin::platform::product_erasure;
 {% elif context.platform %}use {{ context.app_crate }}_bin::platform::spawn_erasure_reports;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::product_credentials;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::product_activity;
+use {{ context.app_crate }}_bin::product_credentials;
 {% endif %}{% if context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::profile_erasure;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
 {% endif %}use {{ context.app_crate }}_bin::spawn_secret_reload;
@@ -205,6 +206,7 @@ impl Backend {
                 config.product.consent.policy()?,
             ),
             credentials,
+            activity: product_activity(&pool),
         };
         Ok(Self {
             api: ApiDependencies {

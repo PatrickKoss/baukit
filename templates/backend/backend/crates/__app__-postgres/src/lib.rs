@@ -1,11 +1,15 @@
 {% if context.platform %}mod platform;
 pub use platform::*;
 
-{% endif %}{% if context.auth_enabled %}mod credentials;
+{% endif %}{% if context.auth_enabled %}mod activity;
+mod credentials;
 mod erasure;
+mod feed_scopes;
 {% endif %}mod fenced;
 
-{% if context.auth_enabled %}pub use erasure::PostgresProfileErasure;
+{% if context.auth_enabled %}pub use activity::ItemLabels;
+pub use erasure::PostgresProfileErasure;
+pub use feed_scopes::{FeedClientGrants, FeedSignIns};
 
 use baukit_auth::access::Caller;
 {% endif %}{% if context.worker %}use baukit_jobs::{JobTrace, NewJob, PostgresJobStore};
@@ -30,6 +34,7 @@ use {{ context.app_crate }}_ports::ItemCreatedJob;
 {% endif %}use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+use {{ context.app_crate }}_ports::activity::ItemActivity;
 use {{ context.app_crate }}_ports::permissions::{ITEMS_DELETE, ITEMS_WRITE};
 {% endif %}
 #[derive(Clone)]
@@ -265,6 +270,14 @@ impl ItemRepository for PostgresItemRepository {
             .await
             .map_err(RepositoryError::unavailable)?;
 {% endif %}{% if context.auth_enabled %}        credentials::recheck(&mut transaction, caller, &item.owner_id, &[ITEMS_WRITE]).await?;
+        self.record_activity(
+            &mut transaction,
+            caller,
+            &item.owner_id,
+            ItemActivity::Created,
+            created.id,
+        )
+        .await?;
 {% endif %}        let row = TracedRow {
             table: ITEMS_TABLE,
             id: created.id,
@@ -296,6 +309,14 @@ impl ItemRepository for PostgresItemRepository {
             return Ok(None);
         };
 {% if context.auth_enabled %}        credentials::recheck(&mut transaction, caller, &item.owner_id, &[ITEMS_WRITE]).await?;
+        self.record_activity(
+            &mut transaction,
+            caller,
+            &item.owner_id,
+            ItemActivity::Updated,
+            updated.0,
+        )
+        .await?;
 {% endif %}        let row = TracedRow {
             table: ITEMS_TABLE,
             id: updated.0,
@@ -326,6 +347,14 @@ impl ItemRepository for PostgresItemRepository {
             return Ok(false);
         }
 {% if context.auth_enabled %}        credentials::recheck(&mut transaction, caller, owner_id, &[ITEMS_DELETE]).await?;
+        self.record_activity(
+            &mut transaction,
+            caller,
+            owner_id,
+            ItemActivity::Deleted,
+            id,
+        )
+        .await?;
 {% endif %}        let row = TracedRow {
             table: ITEMS_TABLE,
             id,
@@ -433,16 +462,9 @@ impl UserRepository for PostgresUserRepository {
                     RepositoryError::unavailable(error)
                 }
             })?;
-        let (id, subject) = sqlx::query_as::<_, (Uuid, String)>(
-            "INSERT INTO user_identities (user_id, subject) VALUES ($1, $2) \
-             ON CONFLICT (subject) DO UPDATE SET subject = EXCLUDED.subject \
-             RETURNING user_id, subject",
-        )
-        .bind(Uuid::now_v7())
-        .bind(subject)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(RepositoryError::unavailable)?;
+        let id = credentials::ensure_user_id(&mut transaction, &subject)
+            .await
+            .map_err(RepositoryError::unavailable)?;
         transaction
             .commit()
             .await

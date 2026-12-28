@@ -500,6 +500,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
                 erasure: fixture.erasure.clone(),
                 consent: ports::test_consent()?,
                 credentials: ports::test_credentials()?,
+                activity: crate::support::ports::test_activity(),
             },
             access_table()?,
             &baukit_config::HttpConfig::default(),

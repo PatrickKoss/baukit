@@ -5435,8 +5435,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/tests/tool_drift.rs",
-            "services(Arc",
-            "product_services(Arc",
+            "exported_services",
+            "exported_product_services",
         ),
         (
             "backend/crates/product-tools-mcp/src/bin/mcp-tools.rs",
@@ -5445,8 +5445,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/crates/product-tools-mcp/src/lib.rs",
-            "&services(",
-            "&product_services(",
+            "exported_services",
+            "exported_product_services",
         ),
     ] {
         let path = root.join(relative);
@@ -6516,7 +6516,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [35_u64, 36, 9999] {
+    for highest in [36_u64, 37, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6538,7 +6538,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0035_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0036_platform.sql").exists());
     }
     Ok(())
 }
@@ -6569,8 +6569,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0035_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0035_platform.sql").exists());
+    assert!(root.join("backend/schema/0036_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0036_platform.sql").exists());
     Ok(())
 }
 
@@ -6581,7 +6581,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0035_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0036_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6611,7 +6611,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0035_platform.sql", "0036_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0036_platform.sql", "0037_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6619,8 +6619,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0036_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0035_platform.sql").exists());
+    assert!(root.join("backend/migrations/0037_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0036_platform.sql").exists());
     Ok(())
 }
 
