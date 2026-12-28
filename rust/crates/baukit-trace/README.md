@@ -167,7 +167,8 @@ baukit-auth (the ErasureSaga `Login`) write through it.
 
 A login without `CREATE` on the schema cannot create the table. Call
 `baukit_trace::database::create_events_table` after the migrations, with the login that ran them, and
-grant the other login `SELECT` and `INSERT` on it.
+grant the other login `SELECT` and `INSERT` on it. The fixtures of `baukit-test` do both for their app
+role with the feature `baukit-test/trace-validation`.
 
 ## Writes are synchronous
 

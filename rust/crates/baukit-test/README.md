@@ -520,6 +520,19 @@ With these grants a test passes although a migration forgot one. When the runtim
 its tables, create it with `PostgresAppRole::new(..)?.with_migration_grants_only()`. It then has only the rights
 that your migrations grant.
 
+A build with `trace-validation` writes its trace lines to `baukit_trace_events`, which the app role may not create.
+With the feature `trace-validation` of `baukit-test`, a fixture with an app role and migrations creates that table
+with the login of the migrations and grants the app role `SELECT` and `INSERT` on it. Turn the feature on where the
+traced build of the product is turned on:
+
+```toml
+[features]
+trace-validation = ["baukit-jobs/trace-validation", "baukit-test/trace-validation"]
+```
+
+A test that applies its migrations after the start of the fixture calls
+`baukit_trace::database::create_events_table` itself.
+
 Run the product under test with that login, not only the migrations, or a missing right shows up in production
 first:
 
