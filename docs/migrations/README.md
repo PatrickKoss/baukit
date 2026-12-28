@@ -578,6 +578,10 @@ crates and packages your product uses.
       entry. The step fails on an entry whose files all run.
     - The step stops with an error on an inline module whose folder comes from `#[cfg_attr(..., path = "...")]`. Write a
       plain `#[path]` there.
+69. Mobile products: a QA run that is stopped right after Maestro started lets Maestro finish. Before, the stop could
+    end the process that writes Maestro's log, and Maestro then died at its next line of output, before it had closed
+    its session. Copy `mobile/scripts/qa/run-maestro.sh`. If you changed the script, take over `start_maestro`, the line
+    in `log_output` that writes `$maestro_log.ready`, and the call of `start_maestro` in `run_maestro_once`.
 
 ## Upgrading 0.51.4 to 0.52.0
 

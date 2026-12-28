@@ -77,6 +77,7 @@
 {% endif %}- `quality.pin_fixtures` in `baukit.toml` names folders of test fixtures that `scripts/rust-toolchain-pin.test.py` does not compare with the Node and corepack versions of the product. Copy the script.
 {% if context.backend %}- The feature `trace-validation` of the bin crate turns on `baukit-test/trace-validation`, so a traced test with an app role finds the table `baukit_trace_events`. Copy the line in `backend/crates/<app>-bin/Cargo.toml`.
 {% endif %}{% if context.quality_strict %}- The gate step `test-inventory` finds Rust test files that a `mod` line inside an inline module such as `mod tests { }` loads, also with `#[path]`. Before, it called some of them orphans. It also looks for each module only in the folder where Rust looks. A test file with the right name in the wrong folder is now an orphan, because nothing compiles it. Move it to the right folder, or delete it. Copy `scripts/test-inventory.py` and `test-inventory.test.py`.
+{% endif %}{% if context.mobile %}- A mobile QA run that is stopped right after Maestro started lets Maestro finish. Before, the stop could end the process that writes Maestro's log, and Maestro then died at its next line of output, before it had closed its session. Copy `mobile/scripts/qa/run-maestro.sh`.
 {% endif %}
 ## [0.52.0] - 2026-12-25
 
