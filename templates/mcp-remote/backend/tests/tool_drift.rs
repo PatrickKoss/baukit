@@ -1,10 +1,10 @@
-use baukit_mcp::McpConfigError;
+use baukit_mcp::{McpConfigError, service_schema};
 use serde_json::Value;
 
-use {{ context.app_crate }}_mcp::tools_schema;
+use {{ context.app_crate }}_mcp::exported_services;
 
 fn served_schema() -> Result<Value, McpConfigError> {
-    tools_schema()
+    service_schema(&exported_services())
 }
 
 fn committed_schema() -> serde_json::Result<Value> {

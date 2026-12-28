@@ -165,12 +165,11 @@ where
     late.push(platform.router);
 {% endif %}{% if context.mcp %}    let item_reads = Arc::new(deps.item_service.clone());
     let accounts = deps.api_state.account_scopes();
-    let mcp_services = {{ context.app_crate }}_mcp::services(item_reads, accounts);
     // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp = baukit_mcp::router(
         config.product.mcp.clone(),
         mcp_caller_verifier(config, &deps.verifier).await?,
-        mcp_services,
+        {{ context.app_crate }}_mcp::services(item_reads, accounts),
         mcp_store(config, limits.as_ref())?,
         ClientGrantPolicy::new(
             mcp_policy(&config.product.auth, &config.product.mcp)?,

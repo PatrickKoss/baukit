@@ -93,7 +93,7 @@ plain text, without Markdown, HTML or links.
 
 A person decides by these texts, so keep them in the code and do not build them from user data or from
 the output of a model. `mcp-tools.json` holds them, so a changed label shows up in review. The
-generated `tool_drift` test compares that file with `tools_schema()`, which describes the same
+generated `tool_drift` test compares that file with `exported_services()`, which describes the same
 services that the router gets. `tool_schema` and `capability_schema` take plain tool definitions and
 do not see labels.
 

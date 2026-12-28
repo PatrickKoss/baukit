@@ -79,9 +79,14 @@ impl ItemReadService for NoItems {
     }
 }
 
+/// What [`services`] serves, without an account or an item store behind it.
+pub fn exported_services() -> McpServices<ItemTools<NoItems>> {
+    describe(ItemTools::new(Arc::new(NoItems)))
+}
+
 /// The export of the tools that `mcp-tools.json` pins.
 pub fn tools_schema() -> Result<Value, baukit_mcp::McpConfigError> {
-    baukit_mcp::service_schema(&describe(ItemTools::new(Arc::new(NoItems))))
+    baukit_mcp::service_schema(&exported_services())
 }
 
 /// The names a person reads when a client asks to approve a tool call.

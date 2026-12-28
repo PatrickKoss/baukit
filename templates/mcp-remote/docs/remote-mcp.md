@@ -78,7 +78,7 @@ existing output schema.
 
 The generated `services` function returns tools-only `McpServices` for the
 router's third argument. Add optional resource and prompt services in
-`describe`, which `services` and `tools_schema` share, so `mcp-tools.json`
+`describe`, which `services` and `exported_services` share, so `mcp-tools.json`
 also records resources, prompts and tool labels, and the empty registries of
 services you did not add. Export it again and review it when you add either service.
 
