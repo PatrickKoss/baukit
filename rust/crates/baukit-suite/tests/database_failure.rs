@@ -8,9 +8,10 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
+use baukit_core::error_text::database_error_without_values;
 use baukit_ratelimit::InMemoryRateLimitStore;
 use baukit_suite::{
-    adapters::http::SuiteOpenApi,
+    adapters::{http::SuiteOpenApi, postgres::PostgresSuiteLinkStore},
     compose::{PostgresSuite, SuiteSettings},
     config::SuiteConfig,
     domain::{PeerUrls, SuiteEvent},
@@ -251,4 +252,29 @@ fn a_store_error_has_the_sqlstate_and_no_value_of_a_row() {
     for error in [rejected, unreadable] {
         assert!(!format!("{error} {error:?}").contains(value), "{error:?}");
     }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_erasure_that_gets_no_owner_lock_returns_the_error_of_postgres() -> TestResult {
+    let database = start_postgres().await?;
+    let pool = PgPool::connect(database.connection_url()).await?;
+    let mut erasure = pool.begin().await?;
+    sqlx::raw_sql("SET LOCAL lock_timeout = '50ms'")
+        .execute(&mut *erasure)
+        .await?;
+    let owner = Uuid::now_v7();
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("baukit_suite.owner:{owner}"))
+        .execute(&mut *holder)
+        .await?;
+
+    let refused = PostgresSuiteLinkStore::new(pool.clone())
+        .erase_owner(&mut erasure, owner)
+        .await;
+
+    let refused = refused.err().ok_or("the erasure passed a held lock")?;
+    assert_eq!(database_error_without_values(&refused), "SQLSTATE 55P03");
+    Ok(())
 }

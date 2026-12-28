@@ -1,4 +1,4 @@
-use super::{PostgresSuiteLinkStore, links_for_erasure, lock_owner};
+use super::{PostgresSuiteLinkStore, links_for_erasure};
 use crate::{
     domain::{SUITE_JOB_TYPES, SuiteLink},
     ports::{SuiteErasureLinks, SuiteStoreError},
@@ -8,6 +8,17 @@ use baukit_erasure::{ErasureError, PgUnitOfWork, ProductErasure};
 use sqlx::PgConnection;
 use std::sync::Arc;
 use uuid::Uuid;
+
+pub(super) async fn take_owner_lock(
+    connection: &mut PgConnection,
+    owner: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("baukit_suite.owner:{owner}"))
+        .execute(connection)
+        .await
+        .map(drop)
+}
 
 /// A fenced transaction that did not open. An erased profile has no suite rows, so its caller gets
 /// the answer for a missing one, and the fence refuses its next request with `profile_erased`.
@@ -81,9 +92,7 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
             .owner_in_transaction(connection, subject)
             .await?;
         if let Some(owner) = owner {
-            super::lock_owner(connection, owner)
-                .await
-                .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            take_owner_lock(connection, owner).await?;
             self.owners
                 .lock_owner_in_transaction(connection, owner)
                 .await?;
@@ -140,16 +149,13 @@ impl PostgresSuiteLinkStore {
     ///
     /// # Errors
     ///
-    /// Returns `sqlx::Error::Protocol` when the owner lock fails and the `sqlx::Error` of any failed
-    /// select or delete.
+    /// Returns the `sqlx::Error` of the lock, select or delete that failed.
     pub async fn erase_owner(
         &self,
         connection: &mut sqlx::PgConnection,
         owner: Uuid,
     ) -> Result<(), sqlx::Error> {
-        lock_owner(connection, owner)
-            .await
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        take_owner_lock(connection, owner).await?;
         sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM suite_links WHERE user_id=$1 ORDER BY id FOR UPDATE",
         )
