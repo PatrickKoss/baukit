@@ -74,6 +74,31 @@ KIB_PER_GIB = 1024 * 1024
 MB_PER_GIB = 1024
 CARGO_JOB_MEMORY_MB = 1536
 CARGO_JOBS_VARIABLE = "CARGO_BUILD_JOBS"
+LOST_SECONDS_VARIABLE = "BAUKIT_GATE_LOST_SECONDS"
+CGROUPS = Path("/sys/fs/cgroup")
+KILLED_FOR_MEMORY = "oom-kill"
+BUILD_PROGRAMS = frozenset(
+    {
+        "cc",
+        "cc1",
+        "cc1plus",
+        "clang",
+        "clang++",
+        "clippy-driver",
+        "collect2",
+        "g++",
+        "gcc",
+        "ld",
+        "ld.bfd",
+        "ld.gold",
+        "ld.lld",
+        "lld",
+        "lto1",
+        "mold",
+        "rust-lld",
+        "rustc",
+    }
+)
 LOST_EXIT = 1
 LOCK_FILE = "host.lock"
 SLOT_OWNER_FILE = "owner"
@@ -748,6 +773,37 @@ def dependency_variables(directory: Path, dependencies: dict[str, str]) -> dict[
     return variables
 
 
+class LargestProcess:
+    """The program with the most memory in a scope, as it was before the kernel killed one there."""
+
+    def __init__(self, unit: str):
+        self.unit = unit
+        self.cgroup: Path | None = None
+        self.program: str | None = None
+
+    def look(self) -> None:
+        if self.cgroup is None:
+            path = systemctl("show", "--property=ControlGroup", "--value", self.unit).strip("/\n")
+            self.cgroup = CGROUPS / path if path else None
+        if self.cgroup is None:
+            return
+        with contextlib.suppress(OSError):
+            pids = (self.cgroup / "cgroup.procs").read_text(encoding="utf-8").split()
+            program = max(filter(None, map(resident_program, pids)), default=(0, None))[1]
+            events = (self.cgroup / "memory.events").read_text(encoding="utf-8").splitlines()
+            if "oom_kill 0" in events:
+                self.program = program
+
+
+def resident_program(pid: str) -> tuple[int, str] | None:
+    """The resident pages and the name of a process, None when it ended."""
+    try:
+        pages = (Path("/proc") / pid / "statm").read_text(encoding="utf-8").split()[1]
+        return int(pages), (Path("/proc") / pid / "comm").read_text(encoding="utf-8").strip()
+    except (OSError, IndexError):
+        return None
+
+
 class StepRun:
     def __init__(self, request: dict, root: Path, link: Link, unit: str):
         self.request = request
@@ -757,6 +813,8 @@ class StepRun:
         self.directory = root / request["repository"]
         self.repository = Repository(self.directory)
         self.log_directory = self.directory / "gate"
+        self.begun: dict[str, float] = {}
+        self.largest: str | None = None
         mutants_target = self.directory / CACHES_DIRECTORY / MUTANTS_TARGET_DIRECTORY
         self.env = {
             **shared_cache_defaults(root),
@@ -770,7 +828,12 @@ class StepRun:
             MEMORY_VARIABLE: str(int(request["memory_gib"] * BYTES_PER_GIB)),
         }
 
+    def seconds_since_begin(self, name: str) -> int:
+        """Since the first start of the step, so a build that runs again has only the rest."""
+        return int(time.monotonic() - self.begun.setdefault(name, time.monotonic()))
+
     def scope(self, name: str) -> list[str]:
+        seconds = max(1, MAX_RUN_SECONDS - self.seconds_since_begin(name))
         return [
             "systemd-run",
             "--user",
@@ -782,7 +845,7 @@ class StepRun:
             "--property=MemorySwapMax=0",
             "--property=OOMPolicy=kill",
             f"--property=TimeoutStopSec={STOP_SECONDS}",
-            f"--property=RuntimeMaxSec={MAX_RUN_SECONDS}",
+            f"--property=RuntimeMaxSec={seconds}",
             "--",
         ]
 
@@ -791,10 +854,11 @@ class StepRun:
         if self.link.lost():
             return None, "lost"
         unit = f"{self.unit}-{name}.scope"
+        largest = LargestProcess(unit)
         process = start_process(
             [*self.scope(name), *self.request["script"], "--step", name],
             cwd=self.repository.checkout,
-            env=self.env,
+            env={**self.env, LOST_SECONDS_VARIABLE: str(self.seconds_since_begin(name))},
             stdin=subprocess.DEVNULL,
             stderr=subprocess.STDOUT,
         )
@@ -804,10 +868,21 @@ class StepRun:
                 lost = True
                 # systemd lists a new scope a moment after its start, so one stop may miss it.
                 stop_units(unit)
+            largest.look()
             time.sleep(POLL_SECONDS)
+        self.largest = largest.program
         result = "lost" if lost else unit_result(unit)
         stop_units(unit)
         return None if lost else process.returncode, result
+
+    def fewer_jobs(self, name: str, result: str) -> int | None:
+        """How many cargo jobs a build gets that the kernel killed for its memory. None when the
+        step fails: a test needed the memory, nobody knows what did, or no job or time is left."""
+        jobs = int(self.env.get(CARGO_JOBS_VARIABLE) or 1)
+        killed_build = result == KILLED_FOR_MEMORY and self.largest in BUILD_PROGRAMS
+        if not killed_build or jobs == 1 or self.seconds_since_begin(name) >= MAX_RUN_SECONDS:
+            return None
+        return jobs // 2
 
     def records(self, name: str) -> list[str]:
         try:
@@ -816,7 +891,8 @@ class StepRun:
             return []
         return [line for line in text.splitlines() if line.strip()]
 
-    def run(self, shard: str | None) -> int:
+    def run(self, shard: str | None) -> int | None:
+        """The exit code of this program, or None when the steps start over with fewer jobs."""
         if shard is not None:
             self.env[SHARD_VARIABLE] = shard
         self.repository.check_out(self.request["run"])
@@ -829,6 +905,10 @@ class StepRun:
             code, result = self.run_step(name)
             if code is None:
                 return LOST_EXIT
+            if jobs := self.fewer_jobs(name, result):
+                before, self.env[CARGO_JOBS_VARIABLE] = self.env[CARGO_JOBS_VARIABLE], str(jobs)
+                emit("again", step=name, jobs=jobs, before=int(before))
+                return None
             if code or result != "success":
                 emit("end", passed=False, step=name, exit=code, result=result)
                 return 0
@@ -896,15 +976,24 @@ def run_started(request: dict, step_run: StepRun, link: Link) -> int:
     start = link.receive()
     if start is None:
         return LOST_EXIT
+    while (code := run_once(step_run, start["shard"])) is None:
+        pass
+    return code
+
+
+def run_once(step_run: StepRun, shard: str | None) -> int | None:
+    """Runs the steps in a clean checkout and leaves nothing but the build and the caches."""
     containers = Containers(step_run.directory, step_run.env)
     containers.claim()
     try:
-        code = step_run.run(start["shard"])
+        code = step_run.run(shard)
         step_run.repository.finish()
-        return code
     finally:
         containers.remove()
         empty_temporary_directory(step_run.root)
+    if code is None and containers.docker.failures:
+        raise RuntimeError("a killed build cannot run again beside containers that stay")
+    return code
 
 
 def main(argv: list[str]) -> int:

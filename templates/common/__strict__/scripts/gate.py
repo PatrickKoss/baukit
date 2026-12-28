@@ -102,6 +102,7 @@ from gate_remote import (
     remote_error,
     remote_switch_error,
     request_file,
+    rerun_jobs,
     write_request,
 )
 from gate_remote_host import SHARD_VARIABLE
@@ -1879,6 +1880,7 @@ class Runner:
             return None
         record = self.records[step.name]
         record.hosts = claimed_hosts(self.log_directory, step.name)
+        record.rerun_jobs = rerun_jobs(self.log_directory, step.name)
         record.started_at, record.ended_at = round(started_at, 3), round(time.time(), 3)
         return self.finish_step(lane, step, log, returncode, seconds)
 
@@ -2667,6 +2669,16 @@ def report_uncounted(runner: Runner) -> None:
         print(f"gate: steps that cannot count what they checked: {'; '.join(uncounted)}")
 
 
+def report_reruns(runner: Runner) -> None:
+    for step, record in runner.records.items():
+        for host, jobs in record.rerun_jobs.items():
+            print(
+                f"gate: {step} ran again on {host}, because its build went over the memory limit, "
+                f"and ended with {jobs} cargo job{'s' if jobs > 1 else ''}; "
+                f"set workers or a higher memory-gib in [gate.remote.{step}]"
+            )
+
+
 def report_untested(runner: Runner) -> None:
     """The last lines of a gate, so that nobody takes its pass for these checks."""
     untested = untested_steps({name: record.counts for name, record in runner.records.items()})
@@ -3046,6 +3058,7 @@ def run_command(arguments: argparse.Namespace) -> int:
     )
     report_cache_hits(planned, cached, log_directory)
     report_uncounted(runner)
+    report_reruns(runner)
     failures.extend(budget_failures)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))
