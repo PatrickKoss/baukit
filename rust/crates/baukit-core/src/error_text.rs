@@ -8,11 +8,17 @@
 //! [`error_without_values`] prints each text as it is.
 
 #[cfg(feature = "sqlx-postgres")]
+mod left_out;
+
+#[cfg(feature = "sqlx-postgres")]
 use std::fmt;
 use std::{error::Error, iter::successors};
 
 #[cfg(feature = "sqlx-postgres")]
 use crate::savepoint::TRANSACTION_ENDED;
+
+#[cfg(feature = "sqlx-postgres")]
+pub use left_out::sqlx_error_without_values;
 
 const LINK: &str = ": ";
 const MASK: &str = "\0";
@@ -183,9 +189,16 @@ impl fmt::Debug for Carried {
 }
 
 #[cfg(feature = "sqlx-postgres")]
+fn names_only(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error
+        .code()
+        .is_some_and(|code| NAMES_ONLY.iter().any(|class| code.starts_with(class)))
+}
+
+#[cfg(feature = "sqlx-postgres")]
 fn server_error(error: &dyn sqlx::error::DatabaseError) -> String {
     let code = error.code().unwrap_or_default();
-    if NAMES_ONLY.iter().any(|class| code.starts_with(class)) {
+    if names_only(error) {
         return format!("SQLSTATE {code}: {}", error.message());
     }
     let table = error.table().map(|table| format!(", table {table}"));
