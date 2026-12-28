@@ -36,7 +36,9 @@ use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 {% endif %}use baukit_config::{Environment, HttpConfig};
 {% if context.auth_enabled %}use baukit_data_subject::activity::{ActivityLabels, ActivityOpenApi, activity_routes};
 use baukit_data_subject::consent::{ConsentOpenApi, ConsentService, ConsentStore, consent_routes};
-use baukit_erasure::{ErasureOutcome, ErasureService, IdentityAccountDeleter, ProductErasure};
+use baukit_erasure::{
+    ErasureError, ErasureOutcome, ErasureService, IdentityAccountDeleter, ProductErasure,
+};
 {% endif %}
 {% if context.auth_enabled %}use baukit_http::IdempotencyKeyRule;
 {% endif %}use baukit_http::{
@@ -686,11 +688,9 @@ async fn pull_items<P: ApiPorts>(
 
 fn map_service_error(error: ServiceError) -> ApiError {
     match error {
-{% if context.auth_enabled %}        ServiceError::Repository(RepositoryError::ProfileErased) => ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "profile_erased",
-            "The profile has been erased",
-        ),
+{% if context.auth_enabled %}        ServiceError::Repository(RepositoryError::ProfileErased) => {
+            ErasureError::ProfileErased.into()
+        }
         ServiceError::Repository(RepositoryError::GrantRequired(denial)) => ApiError::from(denial),
         ServiceError::Repository(RepositoryError::InactiveToken) => ApiError::unauthenticated(),
         ServiceError::Repository(RepositoryError::PermissionDenied) => {
