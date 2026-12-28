@@ -84,6 +84,20 @@ pub enum SuiteStoreError {
     #[error("the data key of the suite secret is gone")]
     DataKeyGone,
 }
+#[cfg(feature = "postgres")]
+impl SuiteStoreError {
+    pub(crate) fn cause_without_values(&self) -> String {
+        match self {
+            Self::InvalidData(_) => "invalid suite persistence data".to_owned(),
+            Self::PayloadInvalid(error) => payload_cause(error),
+            error => baukit_core::error_text::error_without_values(error),
+        }
+    }
+}
+#[cfg(feature = "postgres")]
+pub(crate) fn payload_cause(error: &crate::domain::PayloadError) -> String {
+    format!("suite payload is invalid: {}", error.kind())
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuiteInboundEvent {

@@ -28,7 +28,7 @@ enum EmissionSkipReason {
 impl EmissionSkipReason {
     fn from_error(error: &SuiteStoreError) -> Self {
         match error {
-            SuiteStoreError::InvalidData(_) => Self::Invalid,
+            SuiteStoreError::InvalidData(_) | SuiteStoreError::PayloadInvalid(_) => Self::Invalid,
             SuiteStoreError::Timeout => Self::Timeout,
             _ => Self::Storage,
         }
@@ -91,6 +91,7 @@ fn record_emission_skip(event_type: &str, error: &SuiteStoreError, kind: Emissio
         event_type,
         code = reason.code(),
         reason = reason.as_str(),
+        error = error.cause_without_values(),
         "Skipping suite emission"
     );
     if kind == EmissionKind::Live {
@@ -203,7 +204,7 @@ impl<I: SuiteIdentitySource, C: Clock> PostgresSuiteEventOutbox<I, C> {
                 .catalog
                 .validate(&event.event_type, event.payload.clone())
             {
-                record_emission_skip(&event.event_type, &invalid(error), kind);
+                record_emission_skip(&event.event_type, &error.into(), kind);
                 continue;
             }
             let identity = match &known_identity {
@@ -450,8 +451,10 @@ fn ensure_active(link: &SuiteLink) -> Result<(), SuiteStoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::delivery_job;
-    use crate::domain::SUITE_EVENTS_DELIVER_JOB_TYPE;
+    use super::*;
+    use baukit_test::{TraceCapture, assert_failure_logged_once, rejected_value_error};
+
+    const VALUE: &str = "a private note";
 
     #[test]
     fn delivery_jobs_are_keyed_by_peer_app() {
@@ -465,5 +468,29 @@ mod tests {
         assert_eq!(job.job_type, SUITE_EVENTS_DELIVER_JOB_TYPE);
         assert_eq!(job.concurrency_key.as_deref(), Some("suite-peer:beta"));
         assert_eq!(job.idempotency_key.as_deref(), Some("event:link"));
+    }
+
+    #[test]
+    fn a_skipped_emission_logs_the_cause_of_the_database_and_no_value_of_a_row() {
+        let capture = TraceCapture::install();
+        let error = storage(rejected_value_error(VALUE));
+        record_emission_skip("activity.logged", &error, EmissionKind::Replay);
+        assert_failure_logged_once(&capture, VALUE);
+    }
+
+    #[test]
+    fn a_skipped_payload_is_logged_with_its_kind_and_without_its_text() {
+        let capture = TraceCapture::install();
+        let error = PayloadError::InvalidPayload(VALUE.to_owned()).into();
+        record_emission_skip("activity.logged", &error, EmissionKind::Replay);
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let line = lines[0].to_string();
+        assert!(line.contains(r#""reason":"invalid""#), "{line}");
+        assert!(
+            line.contains("suite payload is invalid: invalid_payload"),
+            "{line}"
+        );
+        assert!(!line.contains(VALUE), "{line}");
     }
 }

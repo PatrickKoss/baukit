@@ -1,6 +1,8 @@
 #![cfg(test)]
-//! The identity worker logs the cause behind each code it returns.
-use baukit_erasure::{IDENTITY_DELETE_JOB_TYPE, PostgresErasureStore};
+//! The identity worker and the inline attempt log the cause behind each failure.
+use baukit_erasure::{
+    ErasureState, IDENTITY_DELETE_JOB_TYPE, IdentityDeletionError, PostgresErasureStore,
+};
 use baukit_jobs::{
     ClaimedJob, JobCancellation, JobError, JobHandler as _, JobLease, JobStore as _,
 };
@@ -9,6 +11,7 @@ use sqlx::PgPool;
 
 use crate::operator_requeue::{DELETED, Erasure, LEASE, TestError, WORKER};
 use crate::postgres_database::database;
+use crate::postgres_fixture::{Product, fixture};
 
 const VALUE: &str = "a private note";
 const REJECT: &str = "CREATE FUNCTION reject() RETURNS trigger LANGUAGE plpgsql AS \
@@ -116,5 +119,38 @@ async fn an_unreadable_payload_logs_the_kind_of_the_error_and_no_value() -> Resu
     assert!(attempt(&erasure, &job).await.is_err());
 
     assert_eq!(causes(&capture, "does not match the expected type"), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_failed_inline_attempt_logs_its_cause_once_and_no_value_of_a_row()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (message, answer, trigger) in [
+        (
+            "inline identity job release failed",
+            Err(IdentityDeletionError::Retryable),
+            "CREATE TRIGGER reject BEFORE UPDATE ON job_outbox FOR EACH ROW EXECUTE FUNCTION reject()",
+        ),
+        (
+            "inline erasure reconciliation failed",
+            Ok(()),
+            "CREATE TRIGGER reject BEFORE UPDATE ON erasure_operations FOR EACH ROW EXECUTE FUNCTION reject()",
+        ),
+    ] {
+        let (_container, pool, _store, provider, service) = fixture().await?;
+        sqlx::raw_sql(REJECT).execute(&pool).await?;
+        sqlx::raw_sql(trigger).execute(&pool).await?;
+        provider.push_outcome(answer);
+        let capture = TraceCapture::install();
+
+        let outcome = service
+            .erase("alice", None, "inline-cause-00001", &Product)
+            .await?;
+
+        assert_eq!(outcome.status, ErasureState::Pending, "{message}");
+        assert_eq!(causes(&capture, "SQLSTATE 22P02"), 1, "{message}");
+        assert_eq!(causes(&capture, message), 1, "{message}");
+    }
     Ok(())
 }

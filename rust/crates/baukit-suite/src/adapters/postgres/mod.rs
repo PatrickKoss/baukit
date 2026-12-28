@@ -947,16 +947,7 @@ pub(crate) async fn links_for_erasure(
     .bind(owner)
     .fetch_all(pool)
     .await?;
-    let mut links = Vec::new();
-    for row in rows {
-        match row.try_into() {
-            Ok(link) => links.push(link),
-            Err(error) => {
-                tracing::warn!(code="internal_error", %error, "Skipping corrupt suite erasure revoke")
-            }
-        }
-    }
-    Ok(links)
+    Ok(rows::readable_links(rows))
 }
 
 async fn lock_owner(tx: &mut sqlx::PgConnection, owner: Uuid) -> Result<(), SuiteStoreError> {

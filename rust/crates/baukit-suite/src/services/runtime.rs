@@ -5,6 +5,7 @@ use std::{sync::Arc, time::Duration};
 use crate::domain::*;
 use crate::ports::*;
 use baukit_core::clock::Clock;
+use baukit_core::error_text::error_without_values;
 use baukit_core::rng::SecretRng;
 use baukit_credential_vault::managed::{ManagedKeyError, ManagedKeys, PostgresKeyRingStore};
 use baukit_events::IngestOutcome;
@@ -103,6 +104,13 @@ impl SuiteServiceError {
             | Self::Store(SuiteStoreError::Storage(_) | SuiteStoreError::DataKeyGone) => {
                 SuiteErrorCode::InternalError
             }
+        }
+    }
+    pub(crate) fn cause_without_values(&self) -> String {
+        match self {
+            Self::Store(error) => error.cause_without_values(),
+            Self::Inbound(InboundValidationError::Payload(error)) => payload_cause(error),
+            error => error_without_values(error),
         }
     }
     /// Whether the database serves nobody right now, so every route of the service fails.

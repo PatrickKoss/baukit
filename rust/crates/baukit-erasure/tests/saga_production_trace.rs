@@ -654,3 +654,60 @@ async fn old_lock_free_request(cluster: &Cluster) -> Result<(), TestError> {
         &lines,
     )
 }
+
+const REJECT_INLINE_LINES: &str = "
+    CREATE FUNCTION reject_line() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN PERFORM 'a private note'::text::uuid; RETURN NEW; END $$;
+    CREATE TRIGGER reject_line BEFORE INSERT ON baukit_trace_events
+        FOR EACH ROW WHEN (NEW.line LIKE '%\"Inline\"%') EXECUTE FUNCTION reject_line();
+";
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_lost_inline_line_logs_its_cause_once_and_no_value_of_a_row() -> Result<(), TestError> {
+    let (_container, pool, _) = database().await.map_err(|error| error.to_string())?;
+    sqlx::raw_sql(
+        "CREATE TABLE product_rows (subject text NOT NULL, written_at timestamptz NOT NULL)",
+    )
+    .execute(&pool)
+    .await?;
+    let api = process(&pool, "api").await?;
+    api.begin_guarded_write("bob", None)
+        .await?
+        .rollback()
+        .await?;
+    sqlx::raw_sql(REJECT_INLINE_LINES).execute(&pool).await?;
+    let idp = MockServer::start().await;
+    script(&idp, "alice", &[Reply::Unavailable]).await;
+    let service = ErasureService::new(
+        api,
+        IdentityRetention::Delete {
+            deleter: clerk(&idp)?,
+            provider_id: PROVIDER.into(),
+            inline_timeout: INLINE_TIMEOUT,
+            max_attempts: MAX_ATTEMPTS,
+        },
+    )?;
+    let capture = baukit_test::TraceCapture::install();
+
+    service
+        .erase("alice", None, "lost-inline-line-01", &Rows)
+        .await?;
+
+    let lines: Vec<String> = capture
+        .log_lines()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let causes: Vec<_> = lines
+        .iter()
+        .filter(|line| line.contains("SQLSTATE 22P02"))
+        .collect();
+    assert_eq!(causes.len(), 1, "{lines:#?}");
+    assert!(causes[0].contains("inline identity deletion trace line failed"));
+    assert!(
+        lines.iter().all(|line| !line.contains("a private note")),
+        "{lines:#?}"
+    );
+    Ok(())
+}
