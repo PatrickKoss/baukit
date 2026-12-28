@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, {% if context.auth_enabled %}readFileSync, {% endif %}rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, test } from 'node:test';
 
-import { RuleTester } from 'eslint';
+import { {% if context.auth_enabled %}ESLint, Linter, {% endif %}RuleTester } from 'eslint';
 
 import sensitiveData, { personalFields, readPersonalFields } from './eslint-sensitive-data.mjs';
 
@@ -144,3 +144,21 @@ test('a product without an inventory has no personal fields', (context) => {
     'subject',
   ]);
 });
+{% if context.auth_enabled %}
+test('the report of blocked local data passes in a product with a personal column "state"', async () => {
+  const root = join(import.meta.dirname, '..');
+  const file = join(root, 'src/local-data-failure.ts');
+  const { languageOptions } = await new ESLint({ cwd: root }).calculateConfigForFile(file);
+  const findings = new Linter().verify(
+    readFileSync(file, 'utf8'),
+    {
+      files: ['**/*.ts'],
+      languageOptions: { parser: languageOptions.parser },
+      plugins: { 'sensitive-data': sensitiveData },
+      rules: { 'sensitive-data/no-sensitive-log': ['error', { personalFields: ['state'] }] },
+    },
+    'local-data-failure.ts',
+  );
+  assert.deepEqual(findings, []);
+});
+{% endif %}
