@@ -36,7 +36,8 @@ tracing.workspace = true
 x509-parser = "0.18.1"
 
 [dev-dependencies]
-baukit-test = { path = "../baukit-test" }
+baukit-core = { path = "../baukit-core", features = ["sqlx-postgres"] }
+baukit-test = { path = "../baukit-test", features = ["observability", "sqlx-postgres"] }
 metrics-util.workspace = true
 proptest = "1.12.0"
 proptest-state-machine.workspace = true

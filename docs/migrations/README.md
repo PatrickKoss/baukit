@@ -386,6 +386,8 @@ crates and packages your product uses.
 45. Optional, for apps in more than one language: let the gate find texts that nobody translated.
     - Add `[localization]` with `locales` and `catalogs` to `baukit-check.toml`. The
       [check settings](../guide/check-settings.md#localization) have an example. Run `baukit check localization`.
+      Each language needs the plural forms of its own. Spanish, French, Italian and Portuguese need `_many` beside
+      `_one` and `_other`, and Japanese has only `_other`.
     - Pass `localized: true` to `webApp`, `mobileApp` or `extension` in `eslint.config.js`, then run the lint. Put brand
       names into `allowedText`.
 46. Backend products: database errors no longer show values of a row in the log lines of `baukit-auth`,
@@ -459,12 +461,40 @@ crates and packages your product uses.
     - `/me/export` has the categories `api_tokens` and `agent_grants`. Merge `data-inventory.toml` and the rows A-15 to
       A-20 of `docs/threat-model.md`, and copy `tests/credentials.rs`.
     - Regenerate `openapi.json` and `openapi.d.ts`.
+    - Run `baukit compliance render` again. In Google Play's data safety form, "Other user-generated content" gets the
+      purpose "Account management", because a person names a token or a connected client.
 57. Code that uses `baukit-auth` or `baukit-test` directly:
     - `list_for_owner` of an API token store takes the time as second argument and returns at most 200 tokens, active
       ones first. `ApiTokenVerifier` has a type parameter for the resolver of the subject.
     - `PostgresApiTokenStore::with_audit_events` commits the entry with the change. Remove `with_audit_events` from the
       `ApiTokenService` then, or each change has two entries.
     - `assert_access_table` probes with an API token, so its router keeps the layer `check_client_grant`.
+58. Mobile apps with sign-in, and strict products with trace models:
+    - Copy `mobile/src/page-of-one-account.tsx` and its test. This matters if your app starts its shell anew for each
+      account, for example with a `key`. A page with parameters stayed open for the next account.
+    - Copy `scripts/quality-gate.sh`, `docs/quality-gate.md` and `docs/openapi-drift.md`. If a paired model test imports
+      a package of your own workspace, add a step that builds it to `scripts/quality-gate.local.sh` and set
+      `export model_traces_after=<step>`. The example is in `docs/quality-gate.md`.
+    - Run `make openapi` after each route change. `rust-tests` fails on an old `backend/openapi.json`, the `openapi`
+      step does not.
+    - If your app has its own preference repository from before 0.52.0, run its `upsert` calls one after another, as
+      `RecordPreferenceRepository` in `mobile/src/app-preferences.ts` does. Otherwise one of two changes made at once
+      is lost.
+    - If your data inventory has a personal column named `state`, copy `mobile/src/local-data-failure.ts` and
+      `mobile/src/failure-report.ts`. The lint rule for personal data reports the old files.
+59. Test fixtures with other Node versions, and traced tests with an app role:
+    - Copy `scripts/rust-toolchain-pin.test.py`. If test fixtures of your app pin other Node or corepack versions, name
+      their folders under `[quality]` in `baukit.toml`, for example
+      `pin_fixtures = ["backend/tests/fixtures/old-app"]`. The check fails for a folder that does not exist or names no
+      version.
+    - In the `Cargo.toml` of the bin crate, add `"baukit-test/trace-validation"` to the feature `trace-validation`. A
+      traced test with an app role then finds the table `baukit_trace_events`. Remove code in your tests that creates
+      the table or grants `CREATE` for it.
+60. Database errors in the lines of the worker, the audit check and the rate limiter show the SQLSTATE, table and
+    constraint, and no longer PostgreSQL's message:
+    - Log searches and alerts that match the message must match the SQLSTATE, for example `SQLSTATE 22P02`.
+    - Code that compares the text of `StoreError::Database` matches its source instead.
+    - If you have a rate-limit store of your own on PostgreSQL, turn on the feature `sqlx-postgres` of `baukit-core`.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -1021,6 +1051,20 @@ After the bump, run the steps that release branches often miss before you start 
     queries that read a whole page path. The error log has only `emerg` lines, so look for a failed request by its
     status in the access log. A location in `product.d` can set its own `error_log`, but its lines hold whole
     addresses. Old log lines keep their codes until your log retention removes them.
+    - The map `$baukit_request_path` expects the page at `/tmp/baukit-web/index.html`, as in the template. If your
+      image serves the page from `/usr/share/nginx/html/index.html`, the log would show `/index.html` for every page.
+      Put a line for the page before the line with `$sent_file`, because nginx takes the first expression that
+      matches:
+
+      ```nginx
+      map "$upstream_status:$sent_http_etag:$request_filename" $baukit_request_path {
+          default $baukit_requested_part;
+          '~^:[^:]+:/usr/share/nginx/html/index\.html$' $baukit_requested_part;
+          '~^:[^:]+:/usr/share/nginx/html(?<sent_file>/.+)$' $sent_file;
+      }
+      ```
+
+      Then `/invite/CODE` is `/invite/*` in the log, `/settings` stays `/settings`, and a file keeps its full path.
 49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
     web image logs the first path segment, and the API logs the route pattern in `request completed`.
 50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,

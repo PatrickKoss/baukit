@@ -4,6 +4,7 @@ use baukit_auth::browser_session::{
     BrowserSessionRateLimit, BrowserSessionRateLimiter, RateLimitOutcome, RateLimitSubject,
 };
 use baukit_config::RateLimitFailMode;
+use baukit_core::error_text::error_without_values;
 
 use crate::{Quota, RateLimitOptions, RateLimitStore, SharedRateLimitStore, resolve_client_ip};
 
@@ -94,7 +95,11 @@ impl<S: RateLimitStore> BrowserSessionRateLimiter for StoreBrowserSessionRateLim
                 retry_after: decision.retry_after,
             },
             Err(error) => {
-                tracing::warn!(group = limit.group, %error, "browser session rate-limit store failed");
+                tracing::warn!(
+                    group = limit.group,
+                    error = error_without_values(&error),
+                    "browser session rate-limit store failed"
+                );
                 self.on_failure()
             }
         }

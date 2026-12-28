@@ -1,3 +1,4 @@
+use baukit_core::error_text::error_without_values;
 use baukit_jobs::{RunnerError, StoreError, database_error_without_values, is_database_outage};
 use baukit_test::PostgresTestOptions;
 use sqlx::PgPool;
@@ -19,6 +20,21 @@ fn a_value_the_client_or_the_store_rejects_stays_out_of_the_text() {
     assert_eq!(
         database_error_without_values(&sqlx::Error::PoolTimedOut),
         sqlx::Error::PoolTimedOut.to_string()
+    );
+}
+
+#[test]
+fn the_text_of_a_store_error_names_the_cause_and_no_value() {
+    let error = StoreError::Database(baukit_test::rejected_value_error(SUBJECT));
+    assert_eq!(
+        error.to_string(),
+        "PostgreSQL job store operation failed: SQLSTATE 22P02"
+    );
+    assert_eq!(error_without_values(&error), error.to_string());
+    let error = RunnerError::from(error);
+    assert_eq!(
+        error.to_string(),
+        "PostgreSQL job store operation failed: SQLSTATE 22P02"
     );
 }
 

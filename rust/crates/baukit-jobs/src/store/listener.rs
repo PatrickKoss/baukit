@@ -13,7 +13,7 @@ use sqlx::{
 use tokio::{task::JoinHandle, time::timeout};
 use tracing::Instrument as _;
 
-use crate::JobWakeup;
+use crate::{JobWakeup, database_error_without_values};
 
 /// Channel the store notifies on every inserted or requeued job.
 pub const JOB_ENQUEUED_CHANNEL: &str = "job_enqueued";
@@ -79,7 +79,10 @@ async fn listen_forever(mut listener: impl Listen, wakeup: &JobWakeup) {
         match catch_panic(pin!(listener.until_lost(&mut failures))).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                tracing::warn!(%error, "job enqueue listener failed; polling continues");
+                tracing::warn!(
+                    error = database_error_without_values(&error),
+                    "job enqueue listener failed; polling continues"
+                );
             }
             Err(Panicked) => {
                 tracing::error!("job enqueue listener panicked; polling continues");
@@ -190,6 +193,34 @@ mod tests {
         tokio::time::timeout(RECONNECT_MAX, wakeup.woken())
             .await
             .expect("the panic wakes the runner once");
+    }
+
+    struct FailsOnce {
+        failure: Option<sqlx::Error>,
+    }
+
+    impl Listen for FailsOnce {
+        async fn until_lost(&mut self, _failures: &mut u32) -> Result<(), sqlx::Error> {
+            match self.failure.take() {
+                Some(failure) => Err(failure),
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_listener_logs_its_cause_once_and_no_value_of_a_row() {
+        let value = "a private note";
+        let capture = baukit_test::TraceCapture::install();
+        let listener = FailsOnce {
+            failure: Some(baukit_test::rejected_value_error(value)),
+        };
+
+        tokio::time::timeout(RECONNECT_MAX, listen_forever(listener, &JobWakeup::new()))
+            .await
+            .expect_err("the second call still listens");
+
+        baukit_test::assert_failure_logged_once(&capture, value);
     }
 
     /// The session of the listener after `previous`.

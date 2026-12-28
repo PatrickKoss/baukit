@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- `PostgresPlatformInbox::purge_received_before` returns an error after 5 minutes without an answer from the database, for example while another session locks the table. Before, the maintenance job could wait without an end.
 - `SuiteStoreError` and the log lines of the suite show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
 
 ## [0.52.0] - 2026-12-25
