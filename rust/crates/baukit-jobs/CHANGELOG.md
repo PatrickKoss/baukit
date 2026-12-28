@@ -4,6 +4,10 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `JobError::log_cause` logs the error behind a code in one WARN line, `cause of a job error`, without a value of a row. For JSON that does not parse, it logs the kind of the error and the position.
+
 ### Changed
 
 - `database_error_without_values` also names the table: `SQLSTATE 23505, table people, constraint one_per_email`. The function moved to `baukit_core::error_text`, and `baukit_jobs` still exports it.

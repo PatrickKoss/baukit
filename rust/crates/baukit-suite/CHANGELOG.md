@@ -14,6 +14,7 @@
 - `PostgresPlatformInbox::purge_received_before` returns an error after 5 minutes without an answer from the database, for example while another session locks the table. Before, the maintenance job could wait without an end.
 - `SuiteStoreError` and the log lines of the suite show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
 - An erasure that fails at the owner lock returns the error of PostgreSQL. Before, it returned `sqlx::Error::Protocol`, and the log did not name the cause.
+- The log line `Suite job service failed` names the cause in `error`, without stored data. A job payload that does not parse logs the kind of the error.
 
 ## [0.52.0] - 2026-12-25
 

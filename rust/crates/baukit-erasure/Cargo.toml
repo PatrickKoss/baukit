@@ -65,7 +65,7 @@ metrics-util.workspace = true
 baukit-auth = { path = "../baukit-auth", features = ["sqlx-postgres"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
-baukit-test = { path = "../baukit-test" }
+baukit-test = { path = "../baukit-test", features = ["observability"] }
 baukit-trace = { path = "../baukit-trace" }
 reqwest = { workspace = true, features = ["form"] }
 testcontainers.workspace = true

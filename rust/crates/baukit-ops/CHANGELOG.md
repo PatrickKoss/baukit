@@ -16,6 +16,7 @@ All notable changes to `baukit-ops` are documented here.
 
 - `audited_rotate_keys_router` and `audited_log_level_router` send `Retry-After: 5` with `503 audit_unavailable`. The header was missing.
 - The log line `purge failed` shows the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+- The maintenance job logs why it could not read its payload or enqueue the next slot. Before, only the code was left.
 
 ## [0.52.0] - 2026-12-25
 

@@ -30,7 +30,7 @@ pub struct Payload {
 /// not exactly one well-formed provider path segment.
 pub fn parse_payload(value: &serde_json::Value, provider_id: &str) -> Result<Payload, JobError> {
     let payload: Payload = serde_json::from_value(value.clone())
-        .map_err(|_| JobError::permanent("invalid_deletion_payload"))?;
+        .map_err(|error| JobError::permanent("invalid_deletion_payload").log_cause(&error))?;
     if payload.provider_id != provider_id {
         return Err(JobError::permanent("identity_provider_mismatch"));
     }
@@ -132,7 +132,7 @@ impl<D, S: ErasureStore> IdentityDeletionHandler<D, S> {
                 Err(error) => Err(error),
             },
         };
-        emitted.map_err(|_| JobError::retryable("trace_line_unavailable"))
+        emitted.map_err(|error| JobError::retryable("trace_line_unavailable").log_cause(&error))
     }
 }
 
@@ -176,7 +176,7 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
         self.store
             .prepare_trace()
             .await
-            .map_err(|_| JobError::retryable("trace_table_unavailable"))?;
+            .map_err(|error| JobError::retryable("trace_table_unavailable").log_cause(&error))?;
         let (result, recorded) = observing(self.deleter.delete_account(&payload.subject)).await;
         let answer = answer_of(recorded, &result);
         let attempt = Some((payload.subject.as_str(), answer));
@@ -234,12 +234,12 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
             .store
             .begin()
             .await
-            .map_err(|_| JobError::retryable("database_unavailable"))?;
+            .map_err(|error| JobError::retryable("database_unavailable").log_cause(&error))?;
         let owned = self
             .store
             .complete_lease(&mut work, cancellation.lease())
             .await
-            .map_err(|_| JobError::retryable("job_store_unavailable"))?;
+            .map_err(|error| JobError::retryable("job_store_unavailable").log_cause(&error))?;
         if !owned {
             return Err(JobError::retryable("job_lease_lost"));
         }
@@ -251,19 +251,19 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
                 crate::ErasureError::OperationFailed => {
                     JobError::permanent("erasure_already_failed")
                 }
-                _ => JobError::retryable("receipt_unavailable"),
+                error => JobError::retryable("receipt_unavailable").log_cause(&error),
             })?;
         self.store
             .delete_job(&mut work, job.id)
             .await
-            .map_err(|_| JobError::retryable("job_cleanup_unavailable"))?;
+            .map_err(|error| JobError::retryable("job_cleanup_unavailable").log_cause(&error))?;
         let completed = Saga::COMPLETED;
         self.trace_attempt(Some(&mut work), &payload.subject, job, answer, completed)
             .await?;
         self.store
             .commit(work)
             .await
-            .map_err(|_| JobError::retryable("commit_failed"))?;
+            .map_err(|error| JobError::retryable("commit_failed").log_cause(&error))?;
         Ok(())
     }
 }

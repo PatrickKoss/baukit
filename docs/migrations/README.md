@@ -501,6 +501,13 @@ crates and packages your product uses.
       `crates/<app>-postgres/Cargo.toml`, and copy `storage` from `src/platform.rs` of that crate. Copy
       `REJECT_REPORTS` and the test `a_failed_erasure_write_logs_its_cause_once_and_no_value_of_the_row` from
       `platform_integration.rs`.
+    - A job handler that turns an error into a code loses the cause. Replace
+      `.map_err(|_| JobError::retryable("code"))` with
+      `.map_err(|error| JobError::retryable("code").log_cause(&error))`, unless the code below already logs the error.
+    - Products with a worker: take over the changes in `crates/<app>-worker/src/lib.rs`. The new tests in
+      `backend/tests/worker_integration.rs` also need
+      `baukit-jobs = { workspace = true, features = ["test-support"] }` under `[dev-dependencies]` of
+      `crates/<app>-bin/Cargo.toml`.
 61. Web and mobile web apps with sign-in: a tab deletes the data of an account that another tab erased, also when the
     news arrives after the next sign-in. A late sign-out from a tab with an older version no longer ends the new session.
     - Copy `web/src/sign-in/provider-client.ts`, or `mobile/src/sign-in/browser-client.ts` in a mobile web app.
