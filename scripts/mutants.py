@@ -887,13 +887,13 @@ class RunsWithoutMutant:
 
 
 def jobserver_tasks() -> int:
-    """Under a jobserver Cargo ignores its own limit and runs one job more than the jobserver has, see
+    """Under a jobserver Cargo ignores its own limit and runs one job more than it has, see
     https://github.com/rust-lang/cargo/blob/0.101.0/src/compiler/build_runner/mod.rs#L101-L117"""
     return build_jobs() - 1
 
 
 def lost_seconds() -> int:
-    """What a try of this step took that the gate ended, because its build needed too much memory."""
+    """What an earlier try took, which ended because its build needed too much memory."""
     return int(os.environ.get("BAUKIT_GATE_LOST_SECONDS") or 0)
 
 

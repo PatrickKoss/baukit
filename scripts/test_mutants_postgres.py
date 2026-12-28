@@ -539,6 +539,7 @@ class SharedServerTest(MutationRun):
         self.assert_one_server_for_every_package()
 
     def test_cargo_mutants_shares_the_gate_workers_grant_through_its_jobserver(self) -> None:
+        self.environment.pop("CARGO_BUILD_JOBS", None)
         self.environment["BAUKIT_GATE_WORKERS"] = "3"
         status, output = self.step()
         self.assertEqual(status, 0, output)

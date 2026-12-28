@@ -1187,7 +1187,7 @@ class Budget:
 
 
 def lost_seconds() -> int:
-    """What a try of this step took that the gate ended, because its build needed too much memory."""
+    """What an earlier try took, which ended because its build needed too much memory."""
     return int(os.environ.get("BAUKIT_GATE_LOST_SECONDS") or 0)
 
 

@@ -71,7 +71,7 @@ Each lost try costs the time up to the kill, and it comes back with every cold b
 2. Set `memory-gib` at least 2 GiB above the largest compiler. A crate that takes 7 GiB needs `memory-gib = 10`.
 3. Set `workers` so that the largest compilers that run side by side fit. With one crate far above the rest, `workers = 2` is a good start. `workers` also limits how many tests run at once.
 
-A crate gets that large when it instantiates many generic types. For each binary the compiler collects every generic function that the binary uses, before it generates any code, and holds them all in memory. An integration test crate that starts the whole application from one `tests/main.rs` instantiates every service, handler and router again, in addition to the binary. A split into several test crates helps only when each uses a part of the application.
+A crate gets that large when it instantiates many generic types. The compiler collects every generic function that a binary uses before it generates code, and holds them all in memory. Look first at a crate that links all integration tests into one program and builds the whole router there. When the helper that builds the router is generic over the ports, each set of test ports instantiates the services, handlers and routes again. Fewer such sets, or a split into test crates that each build a part of the router, leave the compiler less to hold.
 
 ## Docker on a host
 
