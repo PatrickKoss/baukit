@@ -18,7 +18,7 @@ case $gate_log_dir in
   *) gate_log_dir=$repository_root/$gate_log_dir ;;
 esac
 assertion_output=$gate_log_dir/assertions
-generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos"
+generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth mobile-pwa-clerk mobile-pwa-workos combined mcp auth clerk workos"
 
 list_steps() {
   cat <<'STEPS'
@@ -672,7 +672,7 @@ step_keycloak_browser() {
 
 # The fixture lanes take flavors from one queue per gate run, longest first, so the lanes
 # end close together however the flavor times shift.
-fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp web mobile-pwa mobile backend"
+fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp mobile-pwa-clerk mobile-pwa-workos web mobile-pwa mobile backend"
 
 run_fixture_flavors() {
   typescript_built fixture-ts-packages
