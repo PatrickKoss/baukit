@@ -9,7 +9,7 @@ def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
 def mirrorName = 'MavenCentralMirror'
 
 def mirrorCentral = { RepositoryHandler repositories ->
-  repositories.whenObjectAdded { repository ->
+  repositories.all { repository ->
     if (!(repository instanceof MavenArtifactRepository)) return
     if (!(repository.url.host in centralHosts) || repositories.findByName(mirrorName)) return
     def added = repositories.maven {
