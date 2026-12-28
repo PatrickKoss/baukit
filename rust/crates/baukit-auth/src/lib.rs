@@ -105,6 +105,8 @@ mod provider_verifier;
 mod providers;
 mod secret;
 mod startup;
+#[cfg(feature = "sqlx-postgres")]
+mod store_audit;
 #[cfg(test)]
 mod test_discovery;
 mod verifier;
@@ -114,8 +116,8 @@ pub use api_token::{
     ApiTokenPolicyRejection, ApiTokenPolicyRejectionError, ApiTokenRecord, ApiTokenService,
     ApiTokenStore, ApiTokenStoreError, ApiTokenVerifier, DEFAULT_API_TOKEN_MARKER,
     GeneratedApiToken, IssuedApiToken, MAX_API_TOKEN_GRANTS, MAX_API_TOKEN_LIFETIME,
-    MAX_API_TOKEN_NAME_LENGTH, NewApiToken, OwnerIdIsSubject, PreparedApiToken, StoredApiToken,
-    hash_api_token,
+    MAX_API_TOKEN_NAME_LENGTH, MAX_LISTED_API_TOKENS, NewApiToken, OwnerIdIsSubject,
+    PreparedApiToken, StoredApiToken, hash_api_token,
 };
 pub use axum_integration::{AuthRejection, AuthState, HasAuthState, establish_principal};
 pub use baukit_openapi::{BEARER_AUTH_SCHEME, OpenApiMetadata};

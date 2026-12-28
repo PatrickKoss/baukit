@@ -78,7 +78,8 @@ fn provider_claims(
 ) -> Result<baukit_test::JwtClaims, Box<dyn Error>> {
     let mut claims = server
         .claims("user_123", "api", Duration::from_secs(300))?
-        .claim("azp", "https://app.example");
+        .claim("azp", "https://app.example")
+        .claim("sid", "session_123");
     if provider != "oidc" {
         claims.aud = None;
     }
@@ -474,6 +475,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
     use crate::support::{erasure, ports};
 
     use {{ context.app_crate }}_api::ApiState;
+    use {{ context.app_crate }}_api::access::access_table;
     use {{ context.app_crate }}_api::router;
     use {{ context.app_crate }}_bin::InMemoryItemRepository;
     use {{ context.app_crate }}_bin::InMemoryUserRepository;
@@ -486,7 +488,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
     let mut user_id = None;
     for provider in ["oidc", "clerk", "workos"] {
         let config = load_auth_config(&format!(
-            "[auth]\nprovider = {provider:?}\nissuer = {issuer:?}\naudience = \"api\"\nclient_id = \"client_app\"\nauthorized_parties = [\"https://app.example\"]\njwks_uri = {:?}\n",
+            "[auth]\nprovider = {provider:?}\nissuer = {issuer:?}\naudience = \"api\"\nclient_id = \"client_app\"\nauthorized_parties = [\"https://app.example\"]\nfirst_party_clients = [\"https://app.example\"]\njwks_uri = {:?}\n",
             server.jwks_url(),
         ))?;
         let verifier = auth_verifier(&config.product.auth, STARTUP_BUDGET).await?;
@@ -497,7 +499,9 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
                 auth: AuthState::from_shared(verifier),
                 erasure: fixture.erasure.clone(),
                 consent: ports::test_consent()?,
+                credentials: ports::test_credentials()?,
             },
+            access_table()?,
             &baukit_config::HttpConfig::default(),
             baukit_config::Environment::Local,
         )?;

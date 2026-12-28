@@ -199,8 +199,10 @@ crates and packages your product uses.
     - Call `Caller::recheck` in every write transaction, after your own statements and before an audit entry. Store
       `Caller::via` with a job and call `recheck_credential` in the transaction in which the job writes. API tokens need
       this too, because a user can revoke them.
-    - An account erasure locks the owner row with `FOR UPDATE` first, then deletes your own rows, then the grants and API
-      tokens, and writes audit entries last. In another order an erasure and a write can end in a deadlock.
+    - An account erasure takes its locks in the order of the writes, or an erasure and a write can end in a deadlock.
+      First lock the row that your writes lock first, such as the sync counter of the owner. Then delete your own rows,
+      then the grants and API tokens, then the owner row, and write audit entries last. Don't lock the owner row at the
+      start when the grants have a foreign key to it: a reconnect holds its grant and then waits for that row.
     - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
 23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
     OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
@@ -437,6 +439,45 @@ crates and packages your product uses.
       run `pnpm run back-flow` and `pnpm run screens` in `mobile/`.
     - Add `stopApp: false` to each of your own flows that launches with `clearState: true`. `maestro-lint.sh` reports a
       flow without it.
+56. Backends with sign-in: people can create API tokens and manage connected OAuth clients.
+    - Copy the migrations `0032_baukit_auth_api_tokens.sql`, `0033_baukit_auth_client_grants.sql` and
+      `0034_credential_owners.sql` under your next free numbers. Tokens and grants belong to `user_identities`, so they
+      go with that row. The platform migration of a new product has a later number now. Keep your own file and its path
+      in `baukit.toml`.
+    - Copy `credentials.rs` in the `-api`, `-bin` and `-postgres` crates and `erasure.rs` in `-postgres`. Merge
+      `access.rs`, `export.rs`, `lib.rs`, `compose.rs`, `permissions.rs`, `rate_limits.rs` and `bin/api.rs`.
+    - Set `auth.manage_url` in every environment except local. The API does not start without it. It is the page where
+      a person changes a grant, `<web origin>/settings/permissions`. A product with only a phone app needs an https
+      address on its domain that opens the app on that page. A custom scheme is refused.
+    - The write methods of your repositories take the `Caller` and call `recheck` after your own statements and before
+      an audit entry. A job that a request asked for stores `Requester` and calls `recheck_credential` in its own
+      transaction. The payload of the item job has the new field `requested_by`. Drain the old jobs before the upgrade.
+    - `PostgresProfileErasure::new` takes the audit log. Use `profile_erasure(pool)`. It withdraws consents with
+      `withdraw_and_erase_consents`. Step 22 has the order of its locks. Keep it when you add tables.
+    - `router(..)` takes the access table, `ApiDependencies.auth` is an `Arc`, and `protect_routes` takes the grant
+      check. A router nested under a prefix needs access rules with that prefix.
+    - `/me/export` has the categories `api_tokens` and `agent_grants`. Merge `data-inventory.toml` and the rows A-15 to
+      A-20 of `docs/threat-model.md`, and copy `tests/credentials.rs`.
+    - Regenerate `openapi.json` and `openapi.d.ts`.
+57. Code that uses `baukit-auth` or `baukit-test` directly:
+    - `list_for_owner` of an API token store takes the time as second argument and returns at most 200 tokens, active
+      ones first. `ApiTokenVerifier` has a type parameter for the resolver of the subject.
+    - `PostgresApiTokenStore::with_audit_events` commits the entry with the change. Remove `with_audit_events` from the
+      `ApiTokenService` then, or each change has two entries.
+    - `assert_access_table` probes with an API token, so its router keeps the layer `check_client_grant`.
+58. Mobile apps with sign-in, and strict products with trace models:
+    - Copy `mobile/src/page-of-one-account.tsx` and its test. This matters if your app starts its shell anew for each
+      account, for example with a `key`. A page with parameters stayed open for the next account.
+    - Copy `scripts/quality-gate.sh`, `docs/quality-gate.md` and `docs/openapi-drift.md`. If a paired model test imports
+      a package of your own workspace, add a step that builds it to `scripts/quality-gate.local.sh` and set
+      `export model_traces_after=<step>`. The example is in `docs/quality-gate.md`.
+    - Run `make openapi` after each route change. `rust-tests` fails on an old `backend/openapi.json`, the `openapi`
+      step does not.
+    - If your app has its own preference repository from before 0.52.0, run its `upsert` calls one after another, as
+      `RecordPreferenceRepository` in `mobile/src/app-preferences.ts` does. Otherwise one of two changes made at once
+      is lost.
+    - If your data inventory has a personal column named `state`, copy `mobile/src/local-data-failure.ts` and
+      `mobile/src/failure-report.ts`. The lint rule for personal data reports the old files.
 
 ## Upgrading 0.51.4 to 0.52.0
 
@@ -1974,8 +2015,8 @@ Work through the parts in order. The numbers run through all of them.
 
 18. Backends with sign-in: copy `backend/migrations/0027_identity_erasure_cancelled_job.sql` under your next free
     number. sqlx refuses two migrations with one version, and a platform product can already have a
-    `0027_platform.sql`. The fresh render of 0.51.4 calls that one `0028_platform.sql`, and the one of 0.52.0
-    calls it `0032_platform.sql`. Keep your file and its path in
+    `0027_platform.sql`. The fresh render of 0.51.4 calls that one `0028_platform.sql`, the one of 0.52.0
+    calls it `0032_platform.sql`, and the one of 0.53.0 calls it `0035_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
     are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for

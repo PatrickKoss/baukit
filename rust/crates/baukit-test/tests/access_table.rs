@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::{
     Router,
     extract::Request,
@@ -8,11 +10,17 @@ use axum::{
 use baukit_auth::{
     AuthState, IdentityVerifier, Principal, VerificationError,
     access::{Access, AccessTable, Permission, Route, enforce_access},
+    client_grant::{
+        ClientGrantService, GrantCheck, GrantOwner, GrantOwnerError, ManageUrl, check_client_grant,
+    },
     establish_principal,
 };
-use baukit_test::{AccessTableReport, AccessTableViolations, check_access_table};
+use baukit_test::{
+    AccessTableReport, AccessTableViolations, InMemoryClientGrantStore, check_access_table,
+};
 use serde_json::json;
 use utoipa::openapi::OpenApi;
+use uuid::Uuid;
 
 const NOTES_READ: Permission = Permission::new("notes:read");
 const NOTES_WRITE: Permission = Permission::new("notes:write");
@@ -124,10 +132,10 @@ async fn a_handler_outside_the_layer_is_named() {
         violations(router, ROUTES).await,
         [
             "GET /v1/notes/{noteId}: without a credential: expected 401, got 204",
-            "GET /v1/notes/{noteId}: an agent without notes:read: expected 403 permission_denied, got 204",
+            "GET /v1/notes/{noteId}: an API token without notes:read: expected 403 permission_denied, got 204",
             "PUT /v1/notes/{noteId}: without a credential: expected 401, got 204",
-            "PUT /v1/notes/{noteId}: an agent without notes:write: expected 403 permission_denied, got 204",
-            "PUT /v1/notes/{noteId}: an agent without pages:fetch: expected 403 permission_denied, got 204",
+            "PUT /v1/notes/{noteId}: an API token without notes:write: expected 403 permission_denied, got 204",
+            "PUT /v1/notes/{noteId}: an API token without pages:fetch: expected 403 permission_denied, got 204",
         ]
     );
 }
@@ -147,8 +155,8 @@ async fn a_router_that_enforces_a_weaker_rule_is_named() {
     assert_eq!(
         violations(guarded(routes()), STRICT).await,
         [
-            "GET /files/{*path}: an agent with every permission: expected 403 permission_denied, got 204",
-            "PUT /v1/notes/{noteId}: an agent without notes:read: expected 403 permission_denied, got 204",
+            "GET /files/{*path}: an API token with every permission: expected 403 permission_denied, got 204",
+            "PUT /v1/notes/{noteId}: an API token without notes:read: expected 403 permission_denied, got 204",
         ]
     );
 }
@@ -161,7 +169,7 @@ async fn a_403_from_something_else_does_not_count() {
     let violations = violations(router, ROUTES).await;
     assert!(
         violations.contains(
-            &"GET /v1/me/export: an agent with every permission: expected 403 permission_denied, got 403"
+            &"GET /v1/me/export: an API token with every permission: expected 403 permission_denied, got 403"
                 .to_owned()
         ),
         "{violations:?}"
@@ -169,16 +177,33 @@ async fn a_403_from_something_else_does_not_count() {
 }
 
 #[tokio::test]
-async fn a_router_with_its_client_grant_check_gets_a_hint() {
-    let router = routes().layer(middleware::from_fn(async |_: Request, _: Next| {
-        let body = json!({"error": {"code": "grant_required"}});
-        (StatusCode::FORBIDDEN, body.to_string())
-    }));
-    let violations = violations(router, ROUTES).await;
-    assert!(
-        violations[0].ends_with("(pass the router without its client grant check)"),
-        "{violations:?}"
+async fn the_router_keeps_its_client_grant_check() {
+    struct NoAccounts;
+
+    impl GrantOwner for NoAccounts {
+        async fn owner_of(&self, _: &Principal) -> Result<Option<Uuid>, GrantOwnerError> {
+            Err(GrantOwnerError::new("no lookup expected"))
+        }
+    }
+
+    let grants = ClientGrantService::new(Arc::new(InMemoryClientGrantStore::new()), &[]);
+    let check = GrantCheck::new(
+        grants.expect("grants"),
+        Arc::new(NoAccounts),
+        ManageUrl::new("https://app.example/settings").expect("address"),
     );
+    let router = routes()
+        .route_layer(middleware::from_fn_with_state(
+            table(ROUTES),
+            enforce_access,
+        ))
+        .route_layer(middleware::from_fn_with_state(check, check_client_grant))
+        .layer(middleware::from_fn_with_state(
+            AuthState::new(RejectingVerifier),
+            establish_principal,
+        ));
+    let report = check_access_table(&router, &table(ROUTES), &document()).await;
+    assert_eq!(report.expect("every route refuses").guarded.len(), 4);
 }
 
 #[tokio::test]

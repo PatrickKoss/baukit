@@ -3,15 +3,14 @@
 use axum::http::Method;
 use baukit_auth::access::{
     Access::{self, Granted, Public, SessionOnly},
-    AccessTable, AccessTableError, Permission, Route,
+    AccessTable, AccessTableError, Route,
 };
 
-use crate::openapi_document;
+pub use {{ context.app_crate }}_ports::permissions::ITEMS_DELETE;
+pub use {{ context.app_crate }}_ports::permissions::ITEMS_READ;
+pub use {{ context.app_crate }}_ports::permissions::ITEMS_WRITE;
 
-/// A new AI assistant asks for this permission first.
-pub const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
-pub const ITEMS_WRITE: Permission = Permission::new("items:write");
-pub const ITEMS_DELETE: Permission = Permission::new("items:delete");
+use crate::openapi_document;
 
 const READ: Access = Granted(&[ITEMS_READ]);
 const WRITE: Access = Granted(&[ITEMS_WRITE]);
@@ -39,6 +38,14 @@ const DELETE: Access = Granted(&[ITEMS_DELETE]);
     (Method::GET, "/me/consents/history", SessionOnly),
     (Method::PUT, "/me/consents/{purpose}", SessionOnly),
     (Method::GET, "/me/erasures/{operationId}", SessionOnly),
+    (Method::GET, "/permissions", SessionOnly),
+    (Method::GET, "/api-tokens", SessionOnly),
+    (Method::POST, "/api-tokens", SessionOnly),
+    (Method::DELETE, "/api-tokens/{id}", SessionOnly),
+    (Method::GET, "/agent-grants", SessionOnly),
+    (Method::PATCH, "/agent-grants/{id}", SessionOnly),
+    (Method::DELETE, "/agent-grants/{id}", SessionOnly),
+    (Method::POST, "/agent-grants/{id}/reconnect", SessionOnly),
 {% if context.platform %}    (
         Method::GET,
         "/organizations/{organizationId}/membership",

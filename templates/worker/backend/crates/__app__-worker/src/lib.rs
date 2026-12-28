@@ -1,12 +1,67 @@
-use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
-use baukit_ops::maintenance::{MAINTENANCE_JOB_TYPE, Maintenance, MaintenanceJob};
+{% if context.auth_enabled %}use baukit_auth::client_grant::{RecheckError, recheck_credential};
+use baukit_core::clock::SystemClock;
+use baukit_jobs::{
+    ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, PostgresJobStore,
+};
+{% else %}use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
+{% endif %}use baukit_ops::maintenance::{MAINTENANCE_JOB_TYPE, Maintenance, MaintenanceJob};
 use baukit_telemetry::tracing;
 
-use {{ context.app_crate }}_domain::{ITEM_CREATED_JOB_TYPE, ItemCreatedJob};
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::permissions::ITEMS_WRITE;
+{% endif %}use {{ context.app_crate }}_ports::{ITEM_CREATED_JOB_TYPE, ItemCreatedJob};
 
 const JOB_TYPES: &[&str] = &[ITEM_CREATED_JOB_TYPE];
 
-#[derive(Clone, Copy, Debug, Default)]
+{% if context.auth_enabled %}#[derive(Clone, Debug)]
+pub struct DemoJobHandler {
+    store: PostgresJobStore,
+}
+
+impl DemoJobHandler {
+    /// `store` holds the jobs and, in the same database, the credentials that asked for them.
+    #[must_use]
+    pub const fn new(store: PostgresJobStore) -> Self {
+        Self { store }
+    }
+
+    /// Ends the job as cancelled when the token or the OAuth client that asked for it lost its
+    /// permission in the meantime.
+    ///
+    /// A job that writes calls [`recheck_credential`] in the transaction of that write instead.
+    async fn check_requester(
+        &self,
+        job: &ClaimedJob,
+        payload: &ItemCreatedJob,
+    ) -> Result<(), JobError> {
+        let Some(user_id) = payload.requested_by.user_id else {
+            return Ok(());
+        };
+        let mut transaction = baukit_ops::begin(self.store.pool())
+            .await
+            .map_err(|_| JobError::retryable("credential_check_failed"))?;
+        let checked = recheck_credential(
+            &mut transaction,
+            user_id,
+            payload.requested_by.via,
+            &[ITEMS_WRITE],
+            &SystemClock,
+        )
+        .await;
+        drop(transaction);
+        match checked {
+            Ok(()) => Ok(()),
+            Err(RecheckError::Database(_)) => Err(JobError::retryable("credential_check_failed")),
+            Err(_) => {
+                self.store
+                    .request_cancellation(job.id, jiff::Timestamp::now())
+                    .await
+                    .map_err(|_| JobError::retryable("cancellation_failed"))?;
+                Err(JobError::retryable("credential_revoked"))
+            }
+        }
+    }
+}
+{% else %}#[derive(Clone, Copy, Debug, Default)]
 pub struct DemoJobHandler;
 
 impl DemoJobHandler {
@@ -15,12 +70,13 @@ impl DemoJobHandler {
         Self
     }
 }
-
+{% endif %}
 /// Handles every job type of the worker: the demo job and the daily maintenance run.
 #[derive(Clone, Debug)]
 pub struct WorkerJobHandler {
     maintenance: MaintenanceJob<PostgresJobStore>,
-}
+{% if context.auth_enabled %}    demo: DemoJobHandler,
+{% endif %}}
 
 impl WorkerJobHandler {
     /// # Errors
@@ -28,7 +84,8 @@ impl WorkerJobHandler {
     /// The errors of [`MaintenanceJob::new`].
     pub fn new(maintenance: Maintenance, store: PostgresJobStore) -> Result<Self, JobError> {
         Ok(Self {
-            maintenance: MaintenanceJob::new(maintenance, store)?,
+{% if context.auth_enabled %}            demo: DemoJobHandler::new(store.clone()),
+{% endif %}            maintenance: MaintenanceJob::new(maintenance, store)?,
         })
     }
 
@@ -53,7 +110,7 @@ impl JobHandler for WorkerJobHandler {
         if job.job_type == MAINTENANCE_JOB_TYPE {
             return self.maintenance.handle(job, cancellation).await;
         }
-        DemoJobHandler.handle(job, cancellation).await
+        {{ "self.demo" if context.auth_enabled else "DemoJobHandler" }}.handle(job, cancellation).await
     }
 }
 
@@ -75,7 +132,8 @@ impl JobHandler for DemoJobHandler {
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
             .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
-        tracing::info!(
+{% if context.auth_enabled %}        self.check_requester(job, &payload).await?;
+{% endif %}        tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
             item_id = %payload.item_id,

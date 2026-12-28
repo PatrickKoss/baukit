@@ -24,8 +24,9 @@ use sqlx::PgPool;
 use tower::ServiceExt as _;
 use url::Url;
 
-use crate::support::database;
-
+{% if context.auth_enabled %}use crate::support::{database, sessions};
+{% else %}use crate::support::database;
+{% endif %}
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_services::ItemService;
 
@@ -55,7 +56,7 @@ async fn create_quoted_item<C: Clock>(
         .ok_or(StatusCode::BAD_REQUEST)?;
     let item = state
         .items
-        .create("replay-owner", name.to_owned())
+        .create({% if context.auth_enabled %}&sessions::caller(), {% endif %}"replay-owner", name.to_owned())
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(json!({

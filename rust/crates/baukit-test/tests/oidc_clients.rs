@@ -3,6 +3,7 @@
 
 use std::{error::Error, path::Path, time::Duration};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use baukit_auth::client_auth::{ClientAuth, OAuthClient, OAuthClientError, OAuthErrorCode};
 use baukit_config::{LiveSecret, Secret};
 use baukit_egress::{AddressPolicy, EgressOptions, GuardedClient};
@@ -22,6 +23,11 @@ const SECRET: &str = "p@ss w%+\u{fc}";
 const AUDIENCE: &str = "orders";
 const SUBJECT: &str = "system:serviceaccount:shop:api";
 const GRANT: &[(&str, &str)] = &[("grant_type", "client_credentials")];
+
+fn payload(token: &str) -> TestResult<Value> {
+    let payload = token.split('.').nth(1).ok_or("no payload")?;
+    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)
+}
 
 fn basic(secret: &str) -> ClientAuth {
     ClientAuth::ClientSecretBasic {
@@ -491,5 +497,36 @@ fn write_secret(directory: &Path, secret: &str) -> TestResult {
     let next = directory.join("next");
     std::fs::write(&next, secret)?;
     std::fs::rename(next, directory.join("OAUTH_APP__IDP__CLIENT_SECRET"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_session_names_its_client_in_every_access_token() -> TestResult {
+    let server = MockOidcServer::start().await?;
+    let session =
+        server.issue_client_session("alice", AUDIENCE, "agent-1", Duration::from_secs(60))?;
+    let refreshed: Value = baukit_test::test_http_client()
+        .build()?
+        .post(endpoint(&server, "token")?)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", session.refresh_token()),
+        ])
+        .send()
+        .await?
+        .json()
+        .await?;
+    let refreshed = refreshed["access_token"]
+        .as_str()
+        .ok_or("no access token")?;
+    let own = server.issue_session("alice", AUDIENCE, Duration::from_secs(60))?;
+
+    for token in [session.access_token(), refreshed] {
+        let claims = payload(token)?;
+        assert_eq!(claims["azp"], "agent-1");
+        assert_eq!(claims["client_id"], "agent-1");
+        assert_eq!(claims["sub"], "alice");
+    }
+    assert!(payload(own.access_token())?.get("azp").is_none());
     Ok(())
 }
