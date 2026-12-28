@@ -196,9 +196,10 @@ fn a_new_column_fails_until_it_is_classified() -> anyhow::Result<()> {
             "data-inventory.toml: items.email from backend/migrations is not classified".to_owned()
         ]
     );
-    let inventory = fs::read_to_string(root.join("data-inventory.toml"))?.replace(
+    let inventory = fs::read_to_string(root.join("data-inventory.toml"))?.replacen(
         "name = { category = \"user-content\", personal = true }\n",
         "name = { category = \"user-content\", personal = true }\nemail = { category = \"email\", personal = true }\n",
+        1,
     );
     fs::write(root.join("data-inventory.toml"), inventory)?;
     assert_eq!(messages(&root)?, Vec::<String>::new());
@@ -213,9 +214,10 @@ fn a_confidential_prototype_column_needs_a_read_audit_in_the_backend() -> anyhow
         root.join("backend/migrations/9001_items_drawing.sql"),
         "ALTER TABLE items ADD COLUMN drawing TEXT;\n",
     )?;
-    let classified = fs::read_to_string(root.join("data-inventory.toml"))?.replace(
+    let classified = fs::read_to_string(root.join("data-inventory.toml"))?.replacen(
         "name = { category = \"user-content\", personal = true }\n",
         "name = { category = \"user-content\", personal = true }\ndrawing = { category = \"user-content\", personal = true, class = \"confidential-prototype\" }\n",
+        1,
     );
     fs::write(root.join("data-inventory.toml"), &classified)?;
     assert_eq!(

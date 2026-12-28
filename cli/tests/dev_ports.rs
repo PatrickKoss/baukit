@@ -41,6 +41,7 @@ const RENDERED_FILES: &[&str] = &[
     "keycloak/reconcile.json",
     "backend/crates/dev-ports-product-bin/src/lib.rs",
     "backend/crates/dev-ports-product-bin/src/browser_session.rs",
+    "backend/crates/dev-ports-product-bin/src/credentials.rs",
     "backend/tests/snapshots/integration__config_loader__effective_settings.snap",
     "config/local.toml",
     "scripts/pkce-login.py",

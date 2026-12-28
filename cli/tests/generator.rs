@@ -6486,8 +6486,9 @@ fn assert_platform_receiver_wiring(
     };
     assert!(api.contains(mount));
     if auth.is_some() {
-        let erasure =
-            fs::read_to_string(root.join(format!("backend/crates/{name}-postgres/src/lib.rs")))?;
+        let erasure = fs::read_to_string(
+            root.join(format!("backend/crates/{name}-postgres/src/erasure.rs")),
+        )?;
         assert!(erasure.contains("forget_in_transaction"));
     }
     doctor(root)?;
