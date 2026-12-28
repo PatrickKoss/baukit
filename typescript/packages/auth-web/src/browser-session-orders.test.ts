@@ -18,11 +18,11 @@ afterEach(() => {
 });
 
 /** Runs every order of up to `depth` moves and returns the ones after which the tabs disagree. */
-async function failingOrders(tabCount: number, depth: number): Promise<string[]> {
+async function failingOrders(tabCount: number, depth: number, oldTab?: number): Promise<string[]> {
   const failing: string[] = [];
   const pending: string[][] = [[]];
   for (let order = pending.pop(); order !== undefined; order = pending.pop()) {
-    const orders = await SessionOrders.signedIn(tabCount);
+    const orders = await SessionOrders.signedIn(tabCount, oldTab === undefined ? {} : { oldTab });
     for (const move of order) await orders.take(move);
     if (order.length < depth) {
       for (const move of orders.moves().keys()) pending.push([...order, move]);
@@ -32,6 +32,25 @@ async function failingOrders(tabCount: number, depth: number): Promise<string[]>
     if (problems.length > 0) failing.push(`${order.join(', ')} => ${problems.join('; ')}`);
   }
   return failing;
+}
+
+async function checkRandomOrders(options: { readonly oldTab?: number }): Promise<void> {
+  await fc.assert(
+    fc.asyncProperty(fc.array(fc.nat(), { maxLength: 14 }), async (picks) => {
+      const orders = await SessionOrders.signedIn(3, options);
+      const order: string[] = [];
+      for (const pick of picks) {
+        const moves = [...orders.moves().keys()];
+        const move = moves[pick % moves.length];
+        if (move === undefined) break;
+        order.push(move);
+        await orders.take(move);
+      }
+      await orders.settle();
+      expect(await orders.problems(), order.join(', ')).toEqual([]);
+    }),
+    { numRuns: 300 },
+  );
 }
 
 describe('the tabs agree on the last sign-in or sign-out', () => {
@@ -47,26 +66,24 @@ describe('the tabs agree on the last sign-in or sign-out', () => {
     TIMEOUT_MS,
   );
 
-  it(
-    'after longer random orders in 3 tabs',
-    async () => {
-      await fc.assert(
-        fc.asyncProperty(fc.array(fc.nat(), { maxLength: 14 }), async (picks) => {
-          const orders = await SessionOrders.signedIn(3);
-          const order: string[] = [];
-          for (const pick of picks) {
-            const moves = [...orders.moves().keys()];
-            const move = moves[pick % moves.length];
-            if (move === undefined) break;
-            order.push(move);
-            await orders.take(move);
-          }
-          await orders.settle();
-          expect(await orders.problems(), order.join(', ')).toEqual([]);
-        }),
-        { numRuns: 300 },
-      );
+  it.each([
+    { tabCount: 2, depth: 4, oldTab: 0 },
+    { tabCount: 2, depth: 4, oldTab: 1 },
+    { tabCount: 3, depth: 3, oldTab: 1 },
+  ])(
+    'after every order of $depth moves in $tabCount tabs, when tab $oldTab sends no numbers',
+    async ({ tabCount, depth, oldTab }) => {
+      const failing = await failingOrders(tabCount, depth, oldTab);
+      expect(failing.slice(0, SHOWN_FAILURES)).toEqual([]);
     },
+    TIMEOUT_MS,
+  );
+
+  it('after longer random orders in 3 tabs', () => checkRandomOrders({}), TIMEOUT_MS);
+
+  it(
+    'after longer random orders in 3 tabs, when one sends no numbers',
+    () => checkRandomOrders({ oldTab: 1 }),
     TIMEOUT_MS,
   );
 });

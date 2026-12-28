@@ -8,6 +8,10 @@
 - `browserSessionEnvironment()` returns the environment that `BrowserSessionClient` uses by default. Spread it to replace one part, such as `fetch`.
 - `locale: () => string | undefined` in the configuration of `BrowserSessionClient` and `OidcClient`. Each sign-in calls it and sends the answer as `ui_locales`, so the sign-in page opens in the language of the app. Before, it opened in the language of the browser. A function that throws or returns no language tag never stops a sign-in. Keycloak needs `internationalizationEnabled` and the language in `supportedLocales`.
 
+### Fixed
+
+- `BrowserSessionClient` no longer ends the session of the next person when a tab of a version before 0.51.4 reports an older end late. Such a tab does not say which sign-in it means, so this tab asks the backend and ends the session only on a 401. While the backend cannot be reached, the session goes on, and the next refresh asks again. A sign-out by the person in the old tab still ends the session at once.
+
 ## 0.52.0
 
 ### Fixed

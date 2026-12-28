@@ -19,13 +19,13 @@ const ACCOUNT = {
 };
 
 async function twoTabs() {
-  const { browser } = setup();
+  const { browser, server } = setup();
   const other = new BrowserSessionClient(CONFIG, browser.tab().environment);
   const client = await signIn(browser.tab());
   await Promise.resolve();
   const events: SessionExpiredEvent[] = [];
   other.onSessionExpired((event) => events.push(event));
-  return { browser, client, other, events };
+  return { browser, server, client, other, events };
 }
 
 function send(browser: Browser, message: object): Promise<void> {
@@ -83,12 +83,13 @@ describe('an erasure that ends the session of other tabs', () => {
     expect(browser.hub.posted.at(-1)).toMatchObject({ type: 'signed-out', cause: 'cleared' });
   });
 
-  it('is a sign-out when a tab of an older version reports it', async () => {
-    const { browser, events } = await twoTabs();
+  it('is a sign-out when a tab of an older version reports it and the backend refuses', async () => {
+    const { browser, events, server } = await twoTabs();
+    server.refresh = () => problem(401, 'session_expired');
 
     await send(browser, { type: 'signed-out', cause: 'profile_erased' });
 
-    expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
+    await expect.poll(() => events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
   });
 
   it.each([
@@ -100,7 +101,7 @@ describe('an erasure that ends the session of other tabs', () => {
   ])('ignores a malformed name: %j', async (erased) => {
     const { browser, events } = await twoTabs();
 
-    await send(browser, { type: 'signed-out', cause: 'cleared', erased });
+    await send(browser, { type: 'signed-out', cause: 'cleared', erased, generation: 1 });
 
     expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
   });

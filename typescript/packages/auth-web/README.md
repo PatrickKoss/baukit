@@ -178,7 +178,9 @@ grace window answers the loser. Call `dispose()` to close the channel.
 
 Each message carries the number of the sign-in it belongs to, and a message about an earlier sign-in never
 changes the session of a tab. When it names an erased profile, `onOtherProfileErased` tells it, so the tab can
-delete the data of that profile. A refresh never brings back a session that another tab ended meanwhile. When the account hint is gone
+delete the data of that profile. A tab of a version before 0.51.4 sends no number. When its message
+would end or replace this session, the client refreshes at once and lets the backend decide: a 401 ends the
+session, any other failure keeps it until the next refresh. A refresh never brings back a session that another tab ended meanwhile. When the account hint is gone
 after the answer, the tab waits up to 2 seconds for the message of the other tab, so it learns about
 `profile_erased`, and otherwise reports `signed_out`. Without Web Locks one case stays open. When a tab clears the
 session and signs in again while another tab still refreshes the old one, the later answer sets the cookie.
