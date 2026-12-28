@@ -46,7 +46,7 @@ baukit-mcp = { path = ".", features = ["suite"] }
 baukit-config = { path = "../baukit-config" }
 jsonschema.workspace = true
 jiff.workspace = true
-baukit-test = { path = "../baukit-test", default-features = false }
+baukit-test = { path = "../baukit-test", features = ["observability"] }
 metrics-util.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 testcontainers.workspace = true

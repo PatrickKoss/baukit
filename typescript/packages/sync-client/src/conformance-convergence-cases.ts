@@ -1,4 +1,8 @@
-import type { SyncConformanceChange, SyncConformanceTestCase } from './conformance.js';
+import type {
+  SyncConformanceChange,
+  SyncConformanceEntityRef,
+  SyncConformanceTestCase,
+} from './conformance.js';
 import type { SyncConformanceKit, SyncConformanceTypes } from './conformance-kit.js';
 import {
   assert,
@@ -16,6 +20,7 @@ export function convergenceCases<T extends SyncConformanceTypes>(
   return [
     ...lateAnswerCases(kit),
     ...refusedEditCases(kit),
+    equalTimeCase(kit),
     {
       name: 'pushes referenced records before dependent records',
       run: () =>
@@ -172,4 +177,57 @@ function refusedEditCases<T extends SyncConformanceTypes>(
       change('change-refused', 'refused', seeded.logicalTime, 'local'),
     ),
   ];
+}
+
+function equalTimeCase<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+): SyncConformanceTestCase {
+  const { adapter, inScenario, assertPendingState, push, pullAll } = kit;
+  const sameTime = 20;
+  const isTested = ({ entityType, entityId }: SyncConformanceEntityRef): boolean =>
+    entityType === 'record' && entityId === 'same-time';
+
+  return {
+    name: 'an edit and a pulled row with the same time end as one row on both devices',
+    run: () =>
+      inScenario(async ({ clientA, clientB, server }) => {
+        await adapter.server.seed(server, change('seed-same-time', 'same-time', 10, 'server'));
+        await pullAll(clientA, server);
+        await pullAll(clientB, server);
+        await adapter.outbox.enqueue(clientA, change('change-a', 'same-time', sameTime, 'from A'));
+        await adapter.outbox.enqueue(clientB, change('change-b', 'same-time', sameTime, 'from B'));
+        await push(clientB, server);
+
+        await pullAll(clientA, server);
+        const shown = (await adapter.local.snapshot(clientA)).find(isTested);
+        assert(
+          shown?.value === 'from A',
+          'a pulled row with the same time replaced an edit that was not sent yet',
+        );
+        await assertPendingState(clientA, 1);
+
+        await push(clientA, server);
+        await assertPendingState(clientA, 0);
+        const serverRow = (await adapter.server.snapshot(server)).find(isTested);
+        if (serverRow?.value === 'from A') {
+          assert(
+            serverRow.logicalTime > sameTime,
+            'the server took an edit that is not newer than its row',
+          );
+        } else {
+          const rejected = await adapter.outbox.listRejected(clientA);
+          assert(rejected.some(isTested), 'the client did not record the refusal of its edit');
+        }
+
+        await pullAll(clientA, server);
+        await pullAll(clientB, server);
+        const serverRows = await adapter.server.snapshot(server);
+        for (const client of [clientA, clientB]) {
+          assert(
+            sameRows(await adapter.local.snapshot(client), serverRows),
+            'the clients show different rows after two edits with the same time',
+          );
+        }
+      }),
+  };
 }

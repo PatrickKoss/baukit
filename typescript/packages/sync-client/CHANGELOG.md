@@ -5,6 +5,7 @@
 ### Added
 
 - The conformance suite has three cases for a full resync that swaps all rows in one transaction, with unsent changes, a failure before the commit and refused rows. They run when `fullResync` has the new optional `swap`.
+- The conformance kit has a case for an edit that waits while a page brings another row with the same time. The device keeps its edit until the server answers, and afterwards both devices show the row of the server. The device either records the refusal or sends the edit with a later time. The adapter interface is unchanged. A product with its own adapter can see this case fail after the upgrade.
 
 ### Changed
 

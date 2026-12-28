@@ -16,7 +16,9 @@ use baukit_auth::{
     },
 };
 use baukit_core::clock::{Clock as _, SystemClock};
-use baukit_test::InMemoryClientGrantStore;
+use baukit_test::{
+    InMemoryClientGrantStore, TraceCapture, assert_failure_logged_once, rejected_value_error,
+};
 use jiff::SignedDuration;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -24,6 +26,7 @@ use uuid::Uuid;
 
 use crate::credential_recheck::{NOTES_READ, NOTES_WRITE, TestError, assistant, client_id_of};
 
+const ROW_VALUE: &str = "a private note";
 const MANAGE: &str = "https://app.example/settings/agents";
 
 struct Accounts(Result<Option<Uuid>, GrantOwnerError>);
@@ -217,6 +220,30 @@ async fn a_failed_lookup_is_an_outage_and_an_unknown_account_is_refused() -> Res
     world.store.fail_with(ClientGrantStoreError::new("down"));
     let refused = world.send(Method::GET, "/notes", Some(assistant())).await?;
     assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_read_logs_its_cause_once_and_without_the_value() -> Result<(), TestError> {
+    let world = World::new();
+    let account = Err(GrantOwnerError::new(rejected_value_error(ROW_VALUE)));
+    let capture = TraceCapture::install();
+    send(
+        world.check(account),
+        Method::GET,
+        "/notes",
+        Some(assistant()),
+    )
+    .await?;
+    assert_failure_logged_once(&capture, ROW_VALUE);
+    drop(capture);
+
+    let error = ClientGrantStoreError::new(rejected_value_error(ROW_VALUE));
+    assert!(!format!("{error:?}").contains(ROW_VALUE));
+    world.store.fail_with(error);
+    let capture = TraceCapture::install();
+    world.send(Method::GET, "/notes", Some(assistant())).await?;
+    assert_failure_logged_once(&capture, ROW_VALUE);
     Ok(())
 }
 

@@ -12,6 +12,7 @@ use baukit_data_subject::activity::{ActivityLabels, ActivityOpenApi, LabelSet, W
 use baukit_ratelimit::{
     InMemoryRateLimitStore, Quota, RateLimitOptions, RateLimitScopeOptions, layers,
 };
+use baukit_test::{TraceCapture, assert_failure_logged_once, rejected_value_error};
 use jiff::Timestamp;
 use serde_json::json;
 use utoipa::OpenApi as _;
@@ -59,12 +60,14 @@ impl ActivityLabels for Names {
     }
 }
 
+const ROW_VALUE: &str = "a private note";
+
 /// A store that is down, so an answer other than 503 proves that no query ran.
 #[derive(Clone)]
 struct Down;
 
 fn down<T>() -> Result<T, ActivityError> {
-    Err(ActivityError::Store("connection refused".into()))
+    Err(rejected_value_error(ROW_VALUE).into())
 }
 
 impl ActivityLog for Down {
@@ -181,10 +184,12 @@ async fn a_bad_query_is_refused_before_the_store() -> TestResult {
         );
     }
 
+    let capture = TraceCapture::install();
     let answer = get(&app, &most, Some("alice")).await?;
     assert_eq!(answer.refused(), (503, Some("unavailable")));
     assert!(answer.headers.contains_key(header::RETRY_AFTER));
-    assert!(!answer.text.contains("connection refused"));
+    assert!(!answer.text.contains(ROW_VALUE));
+    assert_failure_logged_once(&capture, ROW_VALUE);
     Ok(())
 }
 

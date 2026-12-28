@@ -1,6 +1,7 @@
 use super::cache::{CONTESTED_VALID_UNTIL, Origin};
 use super::inbox_trace::pre_read_outcome;
 use super::*;
+use baukit_core::error_text::error_without_values;
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_core::savepoint::{BEGIN_LENT, take_back_transaction};
 use baukit_erasure::{
@@ -533,7 +534,7 @@ pub(super) fn erasure(error: &ErasureError) -> PlatformError {
     if let ErasureError::Database(error) = error {
         return storage(error);
     }
-    tracing::warn!(%error, "erasure fence of the platform storage failed");
+    tracing::warn!(error = %error_without_values(error), "erasure fence of the platform storage failed");
     PlatformError::Unavailable
 }
 pub(super) fn storage(error: &sqlx::Error) -> PlatformError {

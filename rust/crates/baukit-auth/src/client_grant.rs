@@ -29,21 +29,22 @@
 //! # }
 //! ```
 
-use std::{collections::BTreeSet, fmt, future::Future, sync::Arc};
+use std::{collections::BTreeSet, error::Error, fmt, future::Future, sync::Arc};
 
 use baukit_core::{
     clock::{Clock, SystemClock},
     limits::check_no_nul,
 };
 use jiff::{SignedDuration, Timestamp};
-use thiserror::Error;
 use uuid::Uuid;
 
+use self::adapter_error::AdapterError;
 use crate::{
     Principal,
     access::{Action, Caller, Permission, action_of},
 };
 
+mod adapter_error;
 #[cfg(feature = "sqlx-postgres")]
 mod audit;
 mod check;
@@ -53,8 +54,8 @@ mod postgres;
 mod recheck;
 
 pub use check::{
-    GRANT_REQUIRED_CODE, GrantCheck, GrantDenial, GrantOwner, GrantOwnerError, GrantRequired,
-    ManageUrl, ManageUrlError, check_client_grant,
+    GRANT_REQUIRED_CODE, GrantCheck, GrantDenial, GrantOwner, GrantOwnerError, GrantReadError,
+    GrantRequired, ManageUrl, ManageUrlError, check_client_grant,
 };
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{PostgresClientGrantStore, erase_owner_client_grants};
@@ -160,15 +161,26 @@ pub struct ClientGrantChange {
 
 /// A [`ClientGrantStore`] could not complete an operation.
 ///
-/// It keeps the diagnostic text of the adapter for logs. The display text never includes it.
-#[derive(Clone, Debug, Eq, Error, PartialEq)]
-#[error("client grant store failed")]
-pub struct ClientGrantStoreError(String);
+/// It keeps the error of the adapter as its source. The display text never includes it.
+#[derive(Clone, Debug)]
+pub struct ClientGrantStoreError(AdapterError);
 
 impl ClientGrantStoreError {
-    /// Wraps the failure of an adapter.
-    pub fn new(error: impl fmt::Display) -> Self {
-        Self(error.to_string())
+    /// Keeps the error of an adapter as the source.
+    pub fn new(error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self(AdapterError::new(error))
+    }
+}
+
+impl fmt::Display for ClientGrantStoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("client grant store failed")
+    }
+}
+
+impl Error for ClientGrantStoreError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.0.as_source())
     }
 }
 
@@ -231,7 +243,7 @@ pub trait ClientGrantStore: Send + Sync + 'static {
 }
 
 /// The product named a default permission that a new client must not get.
-#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, thiserror::Error, PartialEq)]
 pub enum DefaultPermissionError {
     /// The permission is malformed or its action is not `read`.
     #[error("`{0}` cannot be a default permission of a new client, only `<resource>:read` can")]
@@ -242,7 +254,7 @@ pub enum DefaultPermissionError {
 }
 
 /// Failure to use, change or list a grant.
-#[derive(Debug, Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ClientGrantError {
     /// The token names no issuer or client, or one of them is too long to store.
     #[error("the token does not name an OAuth client")]

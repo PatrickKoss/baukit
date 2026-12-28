@@ -31,6 +31,9 @@ All notable changes to `baukit-auth` are documented here.
 - **Breaking:** `ApiTokenStoreError::Internal` holds the error of the adapter as `Arc<dyn Error + Send + Sync>` and returns it from `source()`. Before, it held a `String`. `ApiTokenStoreError::internal` takes an error, a `String` or a `&str`, no longer any type with `Display`. The enum no longer has `PartialEq` and `Eq`, so compare with `matches!`.
 - `API token store verification failed` has the field `cause` with the SQLSTATE, table and constraint of a database error.
 - The router of the browser session writes one ERROR line for a store or an audit log that is down, `request answered as unavailable` with the cause. Before, it wrote two lines.
+- `client_grant::ClientGrantStoreError` and `GrantOwnerError` keep the error of the adapter and return it from `source()`. `new` takes an error, a `String` or a `&str`. They no longer implement `PartialEq` and `Eq`.
+- `GrantDenial::Unavailable` holds a `GrantReadError` with the cause. The response of a denial writes the log line, so code that answers without this response has to log the cause itself.
+- A client grant or an API token that cannot be read writes one ERROR line, `request answered as unavailable` with the cause.
 
 ### Removed
 
@@ -39,6 +42,7 @@ All notable changes to `baukit-auth` are documented here.
 ### Fixed
 
 - A sign-in whose audit event cannot be written answers `503 audit_unavailable` with `Retry-After: 5`. The header was missing.
+- The log lines of client grants, credential rechecks and browser sessions show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
 
 ## [0.52.0] - 2026-12-25
 
