@@ -337,7 +337,7 @@ class InventoryTests(unittest.TestCase):
             fn borrow<'a>(text: &'a str) -> &'a str { text }
         """
         self.write_modules(
-            {"inner.rs": f"mod tests {{{noise}mod plain;\n}}\nmod beside;\n"},
+            {"inner.rs": "mod tests {" + noise + "mod plain;\n}\nmod beside;\n"},
             ["inner/tests/plain.rs", "inner/beside.rs"],
         )
         self.assert_clean()
