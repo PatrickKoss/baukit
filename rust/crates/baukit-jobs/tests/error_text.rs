@@ -1,4 +1,4 @@
-use baukit_core::error_text::error_without_values;
+use baukit_core::error_text::{error_without_values, into_sqlx_error};
 use baukit_jobs::{RunnerError, StoreError, database_error_without_values, is_database_outage};
 use baukit_test::PostgresTestOptions;
 use sqlx::PgPool;
@@ -62,6 +62,12 @@ fn a_lost_or_full_connection_is_an_outage_and_a_rejected_value_is_none() {
         assert!(is_database_outage(&error), "{error}");
     }
     assert!(!is_database_outage(&sqlx::Error::RowNotFound));
+    assert!(is_database_outage(&into_sqlx_error(RunnerError::from(
+        StoreError::Database(sqlx::Error::PoolTimedOut)
+    ))));
+    assert!(!is_database_outage(&into_sqlx_error(RunnerError::from(
+        StoreError::Database(sqlx::Error::RowNotFound)
+    ))));
     assert!(StoreError::Database(refused()).is_database_outage());
     assert!(!StoreError::Database(sqlx::Error::RowNotFound).is_database_outage());
     assert!(!StoreError::InvalidInput(SUBJECT.to_owned()).is_database_outage());

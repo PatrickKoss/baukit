@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use baukit_core::error_text::{
-    database_cause, database_error_without_values, error_without_values,
+    database_cause, database_error_without_values, error_without_values, into_sqlx_error,
 };
 use baukit_test::PostgresTestOptions;
 use sqlx::postgres::PgConnectOptions;
@@ -47,6 +47,28 @@ fn a_value_that_sqlx_could_not_decode_stays_out_of_every_message() {
         "saving the profile failed: the profile store failed: \
          the database client rejected a query or a row"
     );
+}
+
+#[test]
+fn an_error_in_a_sqlx_error_keeps_its_cause_and_shows_no_value() {
+    let rejected = || StoreError(baukit_test::rejected_value_error(VALUE));
+    assert!(rejected().to_string().contains(VALUE));
+
+    let carried = into_sqlx_error(ServiceError(rejected()));
+
+    let cause = "saving the profile failed: the profile store failed: SQLSTATE 22P02";
+    assert_eq!(database_error_without_values(&carried), cause);
+    assert!(!format!("{carried} {carried:?}").contains(VALUE));
+    assert_eq!(
+        error_without_values(&StoreError(carried)),
+        format!("the profile store failed: {cause}")
+    );
+    assert!(matches!(
+        into_sqlx_error(sqlx::Error::PoolTimedOut),
+        sqlx::Error::PoolTimedOut
+    ));
+    let of_sqlx = sqlx::Error::AnyDriverError(VALUE.into());
+    assert!(!database_error_without_values(&of_sqlx).contains(VALUE));
 }
 
 #[test]
