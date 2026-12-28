@@ -348,9 +348,9 @@ crates and packages your product uses.
       `"trace schema error n: problem"` now, or expects a verdict to end after the line number.
 40. Web apps with a backend and sign-in: add the page for connected assistants and API tokens at
     `/settings/permissions`.
-    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts` and
-      `web/e2e/tests/permissions.spec.ts`. If you still have the dialog example, its `ValidatedField` in
-      `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
+    - Copy `web/src/permissions/`, `web/src/text-field.tsx`, `web/e2e/qa-permissions.ts`,
+      `web/e2e/explore/permission-stubs.test.ts` and `web/e2e/tests/permissions.spec.ts`. If you still have the dialog
+      example, its `ValidatedField` in `web/src/accessible-dialog.tsx` can go: use `TextField` without `id`.
     - Merge the changes in `web/src/App.tsx`, `web/src/app-hooks.ts` (`useLocationSearch` also returns the path),
       `web/src/routes.ts` and its test, `web/src/settings/settings-page.tsx` and its test, `web/e2e/qa.config.ts`,
       `web/e2e/navigation-back.json`, and the specs `qa-api-failure`, `qa-keyboard` and `qa-back`.
@@ -672,6 +672,13 @@ crates and packages your product uses.
     - Where a route takes other credentials than a Bearer token, set its own challenge with
       `.with_header(WWW_AUTHENTICATE, ...)`.
     - Update tests that expect a 401 of these constructors without the header.
+77. Web and mobile apps: tests that open a server of their own on a random port.
+    - Copy `web/scripts/ui-explore.mjs` and `web/scripts/ui-explore.test.mjs`.
+    - Search your tests for `listen(0`. A server that listens on `127.0.0.1` needs `http://127.0.0.1:PORT` as its URL. With
+      `localhost` the browser asks `::1` first, where another program can hold the same port. `listen(0, 'localhost')` has
+      the same fault. Service workers also run on `http://127.0.0.1`.
+    - Mobile apps with sign-in: don't open a Maestro flow that signs in with `runFlow` behind long flows. All flows of one
+      file share a session token that lasts 300 seconds. Let `run-maestro.sh` start it as a file of its own.
 
 ## Upgrading 0.51.4 to 0.52.0
 

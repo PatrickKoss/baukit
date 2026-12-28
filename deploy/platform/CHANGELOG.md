@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The local platform no longer picks a port that another program holds on `::1`. Browsers ask that address first for
+  `localhost`.
+
 ## [0.52.0] - 2026-12-25
 
 ### Security

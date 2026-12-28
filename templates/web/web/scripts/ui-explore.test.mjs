@@ -102,7 +102,7 @@ afterEach(() => {
 async function freePort() {
   for (;;) {
     const port = randomInt(...PORTS_OUTSIDE_THE_EPHEMERAL_RANGE);
-    const server = createServer().listen(port, 'localhost');
+    const server = createServer().listen(port, '127.0.0.1');
     const free = await once(server, 'listening').then(
       () => true,
       () => false,
@@ -173,6 +173,15 @@ for (const code of [0, 1]) {
     await assertNothingRuns();
   });
 }
+
+test('the browser opens the address on which the server listens', async () => {
+  const port = await freePort();
+  const run = await start({ FAKE_BOMBADIL: '0', E2E_WEB_PORT: port });
+
+  assert.equal(await run.exit, 0, run.stderr);
+  const args = readFileSync(join(product, 'web/bombadil.args'), 'utf8').split(' ');
+  assert.ok(args.includes(`http://127.0.0.1:${port}`), args.join(' '));
+});
 
 test('the browser sees no display', async () => {
   const run = await start({ FAKE_BOMBADIL: '0', DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' });
