@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::database;
-use crate::support::world::{Answer, OWNER, STRANGER, TestResult, World, send, text};
+use crate::support::world::{AGENT, Answer, OWNER, STRANGER, TestResult, World, send, text};
 
 use {{ context.app_crate }}_bin::audit_events;
 use {{ context.app_crate }}_postgres::FeedSignIns;
@@ -87,17 +87,17 @@ async fn a_person_sees_what_the_own_account_did_and_nobody_else_does() -> TestRe
     assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
 
     let entries = feed(&world, OWNER).await?;
-    let name = Some("renamed again");
+    let (name, token_name) = (Some("renamed again"), Some("script"));
     assert_eq!(
         outline(&entries),
         [
-            ("api_token.created", "session", None),
-            ("client_grant.created", "oauth_client", None),
+            ("api_token.created", "session", token_name),
+            ("client_grant.created", "oauth_client", Some(AGENT)),
             ("item.created", "api_token", name),
             ("item.created", "session", None),
             ("item.updated", "session", name),
             ("item.deleted", "session", None),
-            ("api_token.revoked", "session", None),
+            ("api_token.revoked", "session", token_name),
         ]
     );
     let find = |action: &str, via: &str| {
@@ -151,8 +151,10 @@ async fn the_export_holds_the_whole_feed_of_its_account() -> TestResult {
 
     let export = world.get(&session, "/me/export").await?;
     assert_eq!(export.status, StatusCode::OK, "{}", export.body);
-    let entries = export.body["categories"]["activity"]
+    let entries = export.body["categories"]
         .as_array()
+        .and_then(|categories| categories.iter().find(|one| one["category"] == "activity"))
+        .and_then(|activity| activity["records"].as_array())
         .ok_or_else(|| format!("no activity in {}", export.body))?;
     let targets: Vec<_> = entries
         .iter()

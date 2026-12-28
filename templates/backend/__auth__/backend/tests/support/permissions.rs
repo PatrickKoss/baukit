@@ -37,6 +37,7 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("post", "/platform/inbound", HUB_ONLY)
 {% endif %}        .route("get", "/me", SIGNED_IN)
         .route("get", "/me/export", SIGNED_IN)
+        .route("get", "/me/activity", SIGNED_IN)
         .route("get", "/me/consents", SIGNED_IN)
         .route("get", "/me/consents/history", SIGNED_IN)
         .route("put", "/me/consents/{purpose}", SIGNED_IN)

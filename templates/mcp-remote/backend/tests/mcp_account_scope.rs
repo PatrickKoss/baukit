@@ -30,8 +30,13 @@ struct WriteTool {
 impl WriteTool {
     async fn write(&self, subject: &str) -> TestResult {
         let mut transaction = begin_fenced_write(&self.pool).await?;
+        let owner = Uuid::new_v4();
+        sqlx::query("INSERT INTO sync_revisions (owner_id, last_revision) VALUES ($1, 1)")
+            .bind(owner)
+            .execute(&mut *transaction)
+            .await?;
         sqlx::query("INSERT INTO items (owner_id, id, name, revision) VALUES ($1, $2, 'tool', 1)")
-            .bind(Uuid::new_v4())
+            .bind(owner)
             .bind(Uuid::now_v7())
             .execute(&mut *transaction)
             .await?;
