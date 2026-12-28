@@ -65,6 +65,10 @@ A `[[rust]]` entry covers a Cargo workspace. `ignored` is the text that shows th
 tests too. Set `features = "all"` when the step passes `--all-features`. A package of its own outside
 `backend/` needs its own entry.
 
+The script follows the `mod` lines from each Cargo target, also inside inline modules, and looks for a
+module only where Rust looks. A test file in another folder is an orphan. It stops with an error on an
+inline module whose folder comes from `#[cfg_attr(..., path = "...")]`.
+
 A `[[not_run]]` entry that matches no file, or only files that a step runs, fails, so the list cannot go
 stale. With `optional = true` the entry passes in both cases. Use it for files that a template brings and a
 product may drop or run itself.

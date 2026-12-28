@@ -252,6 +252,111 @@ class InventoryTests(unittest.TestCase):
             "backend/crates/one/src/forgotten.rs", "no Cargo target and no `mod` line includes it"
         )
 
+    def write_modules(self, files: dict[str, str], tests: list[str]) -> None:
+        """Files below `src/` of package `one`; those in `tests` hold a test."""
+        for path, content in {**files, **dict.fromkeys(tests, TEST)}.items():
+            self.write(f"backend/crates/one/src/{path}", content)
+
+    def test_files_of_inline_modules_run(self) -> None:
+        self.write_rust()
+        inline = (
+            'mod tests {\n    #[path = "limit.rs"]\n    mod limit;\n    mod plain;\n'
+            "    mod further { mod below; }\n}\n"
+        )
+        self.write_modules(
+            {
+                "lib.rs": f'mod inner;\nmod folder;\n#[path = "else/entry.rs"]\nmod entry;\n{inline}',
+                "inner.rs": inline,
+                "folder/mod.rs": inline,
+                "else/entry.rs": inline,
+            },
+            [
+                f"{parent}tests/{name}.rs"
+                for parent in ("", "inner/", "folder/", "else/")
+                for name in ("limit", "plain", "further/below")
+            ],
+        )
+        self.assert_clean()
+
+    def test_the_path_of_an_inline_module_names_its_folder(self) -> None:
+        self.write_rust()
+        moved = '#[path = "shelf"]\nmod tests {\n    mod book;\n    #[path = "page.rs"]\n    mod other;\n}'
+        self.write_modules({"inner.rs": moved}, ["shelf/book.rs", "shelf/page.rs"])
+        self.assert_clean()
+
+    def test_a_file_in_the_wrong_folder_is_not_the_module(self) -> None:
+        self.write_rust()
+        self.write_modules(
+            {
+                "inner.rs": 'mod tests {\n    #[path = "limit.rs"]\n    mod limit;\n    mod plain;\n}\n'
+            },
+            ["inner/tests/limit.rs", "inner/tests/plain.rs"],
+        )
+        self.assert_clean()
+        for wrong in ("limit.rs", "plain.rs", "inner/limit.rs", "inner/plain.rs", "tests/plain.rs"):
+            with self.subTest(wrong):
+                self.write_modules({}, [wrong])
+                self.assert_orphan(
+                    f"backend/crates/one/src/{wrong}",
+                    "no Cargo target and no `mod` line includes it",
+                )
+                (self.root / "backend/crates/one/src" / wrong).unlink()
+
+    def test_a_feature_on_an_inline_module_reaches_the_files_below_it(self) -> None:
+        path = "backend/crates/one/src/inner/tests/plain.rs"
+        for inline in (
+            '#[cfg(feature = "trace")]\nmod tests {\n    mod plain;\n}\n',
+            'mod tests {\n    #![cfg(feature = "trace")]\n    mod plain;\n}\n',
+        ):
+            with self.subTest(inline):
+                self.write_rust("[features]\ntrace = []\n")
+                self.write_modules({"inner.rs": inline}, ["inner/tests/plain.rs"])
+                self.assert_orphan(path, 'the run leaves `cfg(feature = "trace")` off')
+                self.write_rust(
+                    "[features]\ntrace = []\n", config=f'{RUST_CONFIG}features = "all"\n'
+                )
+                self.assert_clean()
+
+    def test_a_feature_on_an_inline_module_ends_with_it(self) -> None:
+        self.write_rust("[features]\ntrace = []\n")
+        self.write_modules(
+            {"inner.rs": '#[cfg(feature = "trace")]\nmod traced {\n}\nmod plain;\n'},
+            ["inner/plain.rs"],
+        )
+        self.assert_clean()
+
+    def test_braces_and_modules_in_comments_and_strings_do_not_count(self) -> None:
+        self.write_rust()
+        noise = """
+            // mod lost; {
+            /* { /* mod lost; */ { */
+            const TEXT: &str = "{ \\" mod lost; {";
+            const RAW: &str = r#"{ " mod lost; {"#;
+            const OPEN: [char; 3] = ['{', '\\'', '"'];
+            #[doc = "] mod lost; {"]
+            fn borrow<'a>(text: &'a str) -> &'a str { text }
+        """
+        self.write_modules(
+            {"inner.rs": "mod tests {" + noise + "mod plain;\n}\nmod beside;\n"},
+            ["inner/tests/plain.rs", "inner/beside.rs"],
+        )
+        self.assert_clean()
+        self.write_modules({}, ["inner/lost.rs", "inner/tests/lost.rs"])
+        for lost in ("inner/lost.rs", "inner/tests/lost.rs"):
+            self.assert_orphan(
+                f"backend/crates/one/src/{lost}", "no Cargo target and no `mod` line includes it"
+            )
+
+    def test_a_conditional_path_on_an_inline_module_stops_the_check(self) -> None:
+        self.write_rust()
+        self.write_modules(
+            {"inner.rs": '#[cfg_attr(unix, path = "shelf")]\nmod tests {\n    mod book;\n}\n'},
+            ["shelf/book.rs"],
+        )
+        result = self.run_inventory()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot tell where the files of `mod tests` lie", result.stderr)
+
     def test_a_package_outside_every_workspace_is_an_orphan(self) -> None:
         self.write_rust()
         self.write("tools/bench/Cargo.toml", '[package]\nname = "bench"\n')
