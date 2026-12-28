@@ -21,6 +21,8 @@
 - `baukit new` refuses a mobile app named `clerk` with Clerk sign-in. The name becomes the scheme of the app's links, and Clerk returns from sign-in on Android through `clerk://`, so the app took its own links for that return. `baukit doctor` fails when `scheme` in `mobile/app.config.ts` leads to the same clash.
 - A product on a local checkout takes `@baukit/localization-core` from that checkout. Before, `@baukit/api-runtime` brought the version from npm.
 - `baukit doctor` looks through a `ToolService` that only forwards to another one, so a wrapper no longer counts as registered tools.
+- `baukit doctor` requires `web/e2e/tests/svg-text-contrast.ts` in every web app. The axe scan uses it for text in an `<svg>`.
+- `baukit new` gives a product with sign-in and a backend the settings screenshots of that kind of product. Before, it wrote those of a product without a backend, and `pnpm test:screenshots` failed.
 
 ## [0.52.0] - 2026-12-25
 

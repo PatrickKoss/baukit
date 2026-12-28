@@ -68,11 +68,14 @@ it('returns to the permissions after a sign-in that started there', async () => 
   expect(window.location.pathname).toBe(PATH);
 });
 
-it('opens from the settings and closes with Back', async () => {
+it.each([
+  ['Manage assistants and API tokens', 'Assistants and API tokens'],
+  ['Show activity', 'Activity'],
+])('opens from the settings with "%s" and closes with Back', async (link, title) => {
   mocks.signedIn = true;
   openApp('/?page=settings');
-  fireEvent.click(screen.getByRole('link', { name: 'Manage assistants and API tokens' }));
-  expect(await screen.findByRole('heading', { name: AGENT.label })).toBeTruthy();
+  fireEvent.click(screen.getByRole('link', { name: link }));
+  expect(await screen.findByRole('heading', { level: 1, name: title })).toBeTruthy();
   expect(mocks.listItems).not.toHaveBeenCalled();
 
   window.history.back();

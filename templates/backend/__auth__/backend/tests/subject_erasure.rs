@@ -5,6 +5,7 @@
 use std::{error::Error, path::PathBuf, sync::Arc};
 
 use baukit_auth::{NewApiToken, Principal};
+use baukit_core::error_text::error_without_values;
 use baukit_data_subject::consent::{
     ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _, PolicyVersion, Purpose,
 };
@@ -63,6 +64,54 @@ async fn no_column_holds_the_subject_after_the_account_is_erased() -> Result<(),
     let mut tables: Vec<&str> = kept.iter().map(|kept| kept.rows.table.as_str()).collect();
     tables.sort_unstable();
     assert_eq!(tables, ["sync_purge_horizons", "sync_revisions"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_failed_erasure_names_its_cause_and_no_value() -> Result<(), Box<dyn Error>> {
+    let fixture = erasure::erasure_fixture().await?;
+    let store = fixture.erasure.service.store().clone();
+    seed(&store).await?;
+    let product = profile_erasure(store.pool().clone())?;
+    let owner = database::owner_pool(&fixture.container).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused a private note' USING ERRCODE = '23503'; END $$",
+    )
+    .execute(&owner)
+    .await?;
+
+    for (table, cause) in [
+        (
+            "baukit_activity_feeds",
+            "activity store failed: SQLSTATE 23503",
+        ),
+        ("consent_records", "consent store failed: SQLSTATE 23503"),
+{% if context.platform %}        ("platform_entitlement_cache", "platform_unavailable"),
+{% endif %}    ] {
+        let refuse = format!(
+            "CREATE TRIGGER refuse BEFORE DELETE ON {table} \
+             FOR EACH STATEMENT EXECUTE FUNCTION refuse_delete()"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(refuse))
+            .execute(&owner)
+            .await?;
+        let refused = fixture
+            .erasure
+            .service
+            .erase(SUBJECT, None, ERASE_KEY, &product)
+            .await;
+        let refused = refused.err().ok_or("the erasure deleted a refused row")?;
+        assert_eq!(
+            error_without_values(&refused),
+            format!("erasure database operation failed: {cause}")
+        );
+        let allow = format!("DROP TRIGGER refuse ON {table}");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(allow))
+            .execute(&owner)
+            .await?;
+    }
     Ok(())
 }
 

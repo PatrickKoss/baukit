@@ -73,7 +73,8 @@ const QUERY_CANCELED: &str = "57014";
 /// Whether PostgreSQL or the pool cannot serve any request right now, so a later try can succeed.
 ///
 /// A route answers such a failure with 503 and `Retry-After`. A statement that PostgreSQL refuses
-/// for its own content, or cancels at the statement timeout, is no outage.
+/// for its own content, or cancels at the statement timeout, is no outage. An error from
+/// [`into_sqlx_error`](baukit_core::error_text::into_sqlx_error) counts as its database error.
 #[must_use]
 pub fn is_database_outage(error: &sqlx::Error) -> bool {
     match error {
@@ -87,6 +88,12 @@ pub fn is_database_outage(error: &sqlx::Error) -> bool {
                 || (code != QUERY_CANCELED
                     && OUTAGE_CLASSES.iter().any(|class| code.starts_with(class)))
         }),
+        sqlx::Error::AnyDriverError(source) => std::iter::successors(
+            Some(source.as_ref() as &(dyn std::error::Error + 'static)),
+            |link| (*link).source(),
+        )
+        .find_map(|link| link.downcast_ref())
+        .is_some_and(is_database_outage),
         _ => false,
     }
 }

@@ -9,9 +9,12 @@ it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
   },
 );
 
-{% if context.backend %}it('opens the permissions page after the sign-in', () => {
-  expect(parseSignInReturn('/settings/permissions')).toBe('/settings/permissions');
-});
+{% if context.backend %}it.each(['/settings/activity', '/settings/permissions'])(
+  'opens the page %s of the account after the sign-in',
+  (route) => {
+    expect(parseSignInReturn(route)).toBe(route);
+  },
+);
 
 {% endif %}it.each([
   'https://evil.example',

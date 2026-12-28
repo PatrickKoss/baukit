@@ -4,6 +4,7 @@ use baukit_auth::{
     client_grant::{GrantOwner, GrantOwnerError, RecheckError},
 };
 use baukit_core::clock::SystemClock;
+use baukit_erasure::ErasureError;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -126,8 +127,9 @@ impl ApiTokenAuditAccount for PostgresUserRepository {
             .map_err(ApiTokenStoreError::internal)?;
         sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
             .bind(owner_id)
-            .fetch_one(&mut *connection)
+            .fetch_optional(&mut *connection)
             .await
-            .map_err(ApiTokenStoreError::internal)
+            .map_err(ApiTokenStoreError::internal)?
+            .ok_or_else(|| ApiTokenStoreError::internal(ErasureError::ProfileErased))
     }
 }

@@ -10,6 +10,7 @@
 ### Fixed
 
 - The log line `a hook left a transaction that cannot commit` shows the SQLSTATE of a database error instead of its message, which can hold values of a row.
+- `is_profile_erased` finds `ErasureError::ProfileErased` behind the error of a store.
 
 ## [0.52.0] - 2026-12-25
 

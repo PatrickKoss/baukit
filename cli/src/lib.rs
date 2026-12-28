@@ -216,6 +216,7 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/e2e/qa.config.ts",
     "web/e2e/tsconfig.json",
     "web/e2e/tests/qa.ts",
+    "web/e2e/tests/svg-text-contrast.ts",
     "web/e2e/tests/geometry.ts",
     "web/e2e/tests/console-warnings.ts",
     "web/e2e/tests/qa-axe.spec.ts",

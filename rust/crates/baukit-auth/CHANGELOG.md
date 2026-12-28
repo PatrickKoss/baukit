@@ -46,6 +46,7 @@ All notable changes to `baukit-auth` are documented here.
 
 - A sign-in whose audit event cannot be written answers `503 audit_unavailable` with `Retry-After: 5`. The header was missing.
 - The log lines of client grants, credential rechecks and browser sessions show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+- A login trace that fails outside the database keeps its cause.
 
 ## [0.52.0] - 2026-12-25
 

@@ -960,12 +960,7 @@ pub(crate) async fn links_for_erasure(
 }
 
 async fn lock_owner(tx: &mut sqlx::PgConnection, owner: Uuid) -> Result<(), SuiteStoreError> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-        .bind(format!("baukit_suite.owner:{owner}"))
-        .execute(tx)
-        .await
-        .map_err(storage)?;
-    Ok(())
+    erasure::take_owner_lock(tx, owner).await.map_err(storage)
 }
 
 async fn try_lock_owner(tx: &mut sqlx::PgConnection, owner: Uuid) -> Result<bool, SuiteStoreError> {

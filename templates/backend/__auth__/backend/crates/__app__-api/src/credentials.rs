@@ -17,6 +17,7 @@ use baukit_auth::{
     access::{Permission, permissions_schema},
     client_grant::{ClientGrant, ClientGrantChange, ClientGrantError, ClientGrantService},
 };
+use baukit_erasure::{ErasureError, is_profile_erased};
 use baukit_http::{ApiError, ApiJson, ApiPath, ErrorEnvelope};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -408,6 +409,9 @@ async fn reconnect_agent_grant<P: ApiPorts>(
 }
 
 pub(crate) fn token_error(error: ApiTokenError) -> ApiError {
+    if is_profile_erased(&error) {
+        return ErasureError::ProfileErased.into();
+    }
     match error {
         ApiTokenError::InvalidName => ApiError::validation_field("name", error.to_string()),
         ApiTokenError::InvalidExpiry => ApiError::validation_field(
@@ -440,6 +444,9 @@ pub(crate) fn token_error(error: ApiTokenError) -> ApiError {
 }
 
 pub(crate) fn grant_error(error: ClientGrantError) -> ApiError {
+    if is_profile_erased(&error) {
+        return ErasureError::ProfileErased.into();
+    }
     match error {
         ClientGrantError::InvalidLabel => ApiError::validation_field("label", error.to_string()),
         ClientGrantError::InvalidExpiry => {
