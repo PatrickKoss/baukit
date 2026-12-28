@@ -1,4 +1,4 @@
-use baukit_core::error_text::{error_without_values, into_sqlx_error};
+use baukit_core::error_text::error_without_values;
 use baukit_jobs::{RunnerError, StoreError, database_error_without_values, is_database_outage};
 use baukit_test::PostgresTestOptions;
 use sqlx::PgPool;
@@ -53,6 +53,8 @@ fn a_transaction_that_borrowed_code_ended_has_its_own_text() {
 
 #[test]
 fn a_lost_or_full_connection_is_an_outage_and_a_rejected_value_is_none() {
+    use baukit_core::error_text::into_sqlx_error;
+
     let refused = || sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into());
     for error in [
         refused(),
