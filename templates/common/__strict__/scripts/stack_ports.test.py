@@ -1,9 +1,11 @@
+import errno
 import os
 import socket
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import stack_ports
 from process_runner import run_process
@@ -64,11 +66,23 @@ class HostPortTests(unittest.TestCase):
         self.assertLessEqual(max(ports), 27999)
 
     def test_a_port_in_use_is_left_out(self):
-        with socket.socket() as used:
-            used.bind(("127.0.0.1", 0))
-            port = used.getsockname()[1]
-            with self.assertRaisesRegex(stack_ports.PortError, "fewer than 1 free ports"):
-                stack_ports.free_ports(1, range(port, port + 1))
+        for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            with self.subTest(host=host), socket.socket(family) as used:
+                used.bind((host, 0))
+                port = used.getsockname()[1]
+                with self.assertRaisesRegex(stack_ports.PortError, "fewer than 1 free ports"):
+                    stack_ports.free_ports(1, range(port, port + 1))
+
+    def test_a_host_without_ipv6_still_has_free_ports(self):
+        create = socket.socket
+
+        def without_ipv6(family=socket.AF_INET, *arguments):
+            if family == socket.AF_INET6:
+                raise OSError(errno.EAFNOSUPPORT, "Address family not supported by protocol")
+            return create(family, *arguments)
+
+        with mock.patch.object(socket, "socket", without_ipv6):
+            self.assertEqual(len(stack_ports.free_ports(1)), 1)
 
 
 if __name__ == "__main__":

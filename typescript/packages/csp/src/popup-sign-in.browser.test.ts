@@ -50,20 +50,21 @@ function pageAt(url: string): string {
 async function listen(host: string, listener: RequestListener): Promise<string> {
   const server = createServer(listener);
   servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
   const address = server.address();
   if (address === null || typeof address === 'string') {
     throw new Error('the test server has no port');
   }
-  return `http://${host}:${String(address.port)}`;
+  const { family, port } = address;
+  return `http://${family === 'IPv6' ? `[${host}]` : host}:${String(port)}`;
 }
 
 beforeAll(async () => {
-  app = await listen('localhost', ({ url = '/' }, response) => {
+  app = await listen('127.0.0.1', ({ url = '/' }, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html', ...headersFor(url) });
     response.end(pageAt(url));
   });
-  provider = await listen('127.0.0.1', (_request, response) => {
+  provider = await listen('::1', (_request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' });
     response.end(`<!doctype html><a href="${app}/callback?code=x&state=y">Allow</a>`);
   });
