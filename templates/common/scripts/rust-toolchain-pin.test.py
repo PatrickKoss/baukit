@@ -7,12 +7,13 @@ import sys
 import tomllib
 import unittest
 from collections.abc import Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 GITHUB = ROOT / ".github"
 COREPACK_MANIFEST = GITHUB / "corepack/package.json"
+PRODUCT_PARTS = {"backend", "web", "mobile"}
 BUILD_FOLDERS = {"node_modules", "target", "dist", "build", "coverage"}
 TOOLCHAIN_INPUT = re.compile(r'^\s*toolchain:\s*"?(.+?)"?\s*(?:#.*)?$', re.MULTILINE)
 MSRV_OUTPUT = "$" + "{" + "{ steps.msrv.outputs.version }" + "}"
@@ -21,6 +22,7 @@ NODE_INPUT = re.compile(r"""^[^#\n]*\bnode-version:\s*["']?([^\s"',}]+)""", re.M
 NODE_IMAGE = re.compile(
     r"^\s*(?:ARG|FROM)\b.*?[\s=/\"']node:([\w.]+)", re.MULTILINE | re.IGNORECASE
 )
+NODE_FILES = {".nvmrc", ".node-version"}
 COREPACK_INSTALL = re.compile(r"\bcorepack@([\w.]+)")
 EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
 COMPARATOR = re.compile(r"(>=|<=|>|<|=|\^|~|)\s*v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?")
@@ -38,7 +40,42 @@ def mise_version(tool: str) -> str | None:
     return entry["version"] if isinstance(entry, dict) else entry
 
 
-def product_files() -> Iterator[Path]:
+def pin_fixtures() -> list[str]:
+    manifest = tomllib.loads((ROOT / "baukit.toml").read_text())
+    folders = manifest.get("quality", {}).get("pin_fixtures", [])
+    if not isinstance(folders, list) or not all(isinstance(folder, str) for folder in folders):
+        raise TypeError("quality.pin_fixtures in baukit.toml must be a list of folders")
+    return folders
+
+
+def fixture_error(folder: str) -> str | None:
+    path = PurePosixPath(folder)
+    if str(path) != folder or not path.parts or path.is_absolute() or ".." in path.parts:
+        return "must be a path from the repository root such as backend/tests/fixtures/app"
+    if folder in PRODUCT_PARTS:
+        return "is a part of the product"
+    if not (ROOT / path).is_dir():
+        return "is no folder"
+    if not names_a_version(folder):
+        return "names no version, so remove it"
+    return None
+
+
+def names_a_version(folder: str) -> bool:
+    below = [path for path in every_file() if path.is_relative_to(ROOT / folder)]
+    return bool(node_file_pins(below) or image_pins(below) or engines_of(below))
+
+
+def product_files() -> list[Path]:
+    fixtures = [ROOT / folder for folder in pin_fixtures()]
+    return [
+        path
+        for path in every_file()
+        if not any(path.is_relative_to(fixture) for fixture in fixtures)
+    ]
+
+
+def every_file() -> Iterator[Path]:
     for folder, folders, names in os.walk(ROOT):
         folders[:] = sorted(
             name for name in folders if name not in BUILD_FOLDERS and not name.startswith(".")
@@ -56,23 +93,34 @@ def pins(pattern: re.Pattern[str], paths: list[Path]) -> dict[str, str]:
     return found
 
 
-def dockerfiles() -> list[Path]:
-    return [path for path in product_files() if "Dockerfile" in path.name]
+def dockerfiles(paths: list[Path]) -> list[Path]:
+    return [path for path in paths if "Dockerfile" in path.name]
+
+
+def image_pins(paths: list[Path]) -> dict[str, str]:
+    return pins(NODE_IMAGE, dockerfiles(paths)) | pins(COREPACK_INSTALL, dockerfiles(paths))
+
+
+def node_file_pins(paths: list[Path]) -> dict[str, str]:
+    return {
+        str(path.relative_to(ROOT)): path.read_text().strip().removeprefix("v")
+        for path in paths
+        if path.name in NODE_FILES
+    }
 
 
 def node_pins() -> dict[str, str]:
     workflows = sorted(path for path in GITHUB.rglob("*.y*ml") if path.is_file())
-    found = pins(NODE_INPUT, workflows) | pins(NODE_IMAGE, dockerfiles())
-    for path in product_files():
-        if path.name in {".nvmrc", ".node-version"}:
-            found[str(path.relative_to(ROOT))] = path.read_text().strip().removeprefix("v")
+    files = product_files()
+    found = pins(NODE_INPUT, workflows) | pins(NODE_IMAGE, dockerfiles(files))
+    found |= node_file_pins(files)
     if version := mise_version("node"):
         found["mise.toml"] = version
     return found
 
 
 def corepack_pins() -> dict[str, str]:
-    found = pins(COREPACK_INSTALL, dockerfiles())
+    found = pins(COREPACK_INSTALL, dockerfiles(product_files()))
     if COREPACK_MANIFEST.exists():
         manifest = json.loads(COREPACK_MANIFEST.read_text())
         found[str(COREPACK_MANIFEST.relative_to(ROOT))] = manifest["dependencies"]["corepack"]
@@ -82,8 +130,12 @@ def corepack_pins() -> dict[str, str]:
 
 
 def node_engines() -> dict[str, str]:
+    return engines_of(product_files())
+
+
+def engines_of(paths: list[Path]) -> dict[str, str]:
     ranges = {}
-    for path in product_files():
+    for path in paths:
         if path.name == "package.json":
             engines = json.loads(path.read_text()).get("engines", {})
             if "node" in engines:
@@ -149,6 +201,12 @@ class NodePinTest(unittest.TestCase):
                 self.assertRegex(version, rf"\A{EXACT_VERSION.pattern}\Z")
         places = "\n".join(f"  {place}: {version}" for place, version in found.items())
         self.assertLessEqual(len(set(found.values())), 1, f"{tool} versions differ:\n{places}")
+
+    def test_each_fixture_folder_hides_a_version(self) -> None:
+        for folder in pin_fixtures():
+            with self.subTest(folder=folder):
+                error = fixture_error(folder)
+                self.assertIsNone(error, f"quality.pin_fixtures: {folder!r} {error}")
 
     def test_every_place_names_one_node_version(self) -> None:
         self.assert_one_exact_version("Node", node_pins())

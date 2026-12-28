@@ -230,7 +230,7 @@ pub fn list_gate_steps(root: &Path) -> Option<Result<GateSteps, String>> {
     Some(parse_gate_steps(&String::from_utf8_lossy(&output.stdout)))
 }
 
-const STEP_TABLE_START: &str = "cat <<'STEPS'\n";
+const STEP_TABLE_START: &str = "cat <<STEPS\n";
 const STEP_TABLE_END: &str = "STEPS\n";
 
 /// Renders the template gate's step table for `capabilities` and returns its step names.

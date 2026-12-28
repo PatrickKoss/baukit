@@ -45,8 +45,6 @@ use crate::{
 };
 
 mod adapter_error;
-#[cfg(feature = "sqlx-postgres")]
-mod audit;
 mod check;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
@@ -79,6 +77,8 @@ pub const MAX_CLIENT_GRANT_LIFETIME: SignedDuration = SignedDuration::from_hours
 pub const MAX_CLIENT_GRANT_PERMISSIONS: usize = 64;
 /// Longest label of a grant, in characters after trimming.
 pub const MAX_CLIENT_GRANT_LABEL_LENGTH: usize = 100;
+/// Most grants that [`ClientGrantStore::list_for_owner`] returns.
+pub const MAX_LISTED_CLIENT_GRANTS: usize = 200;
 /// Longest OAuth client id, in bytes. A client id can be the URL of a metadata document.
 pub const MAX_CLIENT_ID_LENGTH: usize = 2048;
 const MAX_ISSUER_LENGTH: usize = 512;
@@ -235,10 +235,12 @@ pub trait ClientGrantStore: Send + Sync + 'static {
         replacement: ReplacementGrant,
     ) -> impl Future<Output = Result<Option<ClientGrant>, ClientGrantStoreError>> + Send;
 
-    /// Lists the current grants of one account, newest first, with the revoked and expired ones.
+    /// Lists at most [`MAX_LISTED_CLIENT_GRANTS`] current grants of one account: those that are active
+    /// at `now` first, then newest first.
     fn list_for_owner(
         &self,
         owner_id: Uuid,
+        now: Timestamp,
     ) -> impl Future<Output = Result<Vec<ClientGrant>, ClientGrantStoreError>> + Send;
 }
 
@@ -407,7 +409,8 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         })
     }
 
-    /// Lists the clients connected to the account, newest first.
+    /// Lists at most [`MAX_LISTED_CLIENT_GRANTS`] clients connected to the account, active ones first,
+    /// then newest first.
     ///
     /// Revoked and expired grants are in the list, so the user can reconnect them. A grant that a
     /// reconnect replaced is not.
@@ -419,7 +422,10 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         &self,
         owner_id: Uuid,
     ) -> Result<Vec<ClientGrant>, ClientGrantError> {
-        Ok(self.store.list_for_owner(owner_id).await?)
+        Ok(self
+            .store
+            .list_for_owner(owner_id, self.clock.now())
+            .await?)
     }
 
     /// Sets label, permissions and expiry of an active grant of the account.

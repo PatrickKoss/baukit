@@ -502,12 +502,20 @@ Three places use the grant:
 A client without the needed grant gets `grant_required` with the address of the settings page, and does
 not sign in again.
 
-No template generates the table or the routes. Copy
-`rust/crates/baukit-auth/migrations/0007_baukit_auth_client_grants.sql`, add the foreign key to the
-owner table, and allow the routes that list and change grants for sessions only. Every such route
-needs a test that a second principal is denied. The
-[README section](../../rust/crates/baukit-auth/README.md#connected-oauth-clients) has the rules and
-the SQL.
+A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
+`DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
+`GET /permissions` lists what a grant can name. Every write method takes the `Caller` first and
+calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
+PostgreSQL.
+
+`auth.manage_url` is the address of the settings page, `https://<web app>/settings/permissions`. Outside
+`local` the API does not start without it. A product with only a phone app sets an `https` link that
+opens the app on that page, a universal link on iOS and an App Link on Android. A custom scheme is
+refused.
+
+For a table of your own, see the
+[README section](../../rust/crates/baukit-auth/README.md#connected-oauth-clients), which has the rules
+and the SQL.
 
 ## Accept personal access tokens
 
@@ -532,11 +540,11 @@ let _auth = AuthState::new(ApiTokenVerifier::new(tokens, oidc));
 
 Every token needs at least one permission such as `builds:write` and an expiry at most 365 days away.
 
-No template generates token routes. Add the table from
-`rust/crates/baukit-auth/migrations/0001_baukit_auth_api_tokens.sql`, use `PostgresApiTokenStore`
-behind the `sqlx-postgres` feature, and write the issue and revoke routes in the product. Every such
-route needs a test that a second principal cannot list or revoke the first one's tokens. For tokens
-at `/mcp`, see [personal access tokens in the MCP guide](mcp.md#personal-access-tokens).
+A generated backend accepts these tokens on every REST route whose permission they have, whichever
+identity provider signs people in. `GET` and `POST /api-tokens` and `DELETE /api-tokens/{id}` are for
+sessions only. An account has at most 20 active tokens. The marker of the tokens and the limit are
+constants in `credentials.rs` of the `-bin` crate. `/mcp` takes OAuth tokens only. To accept API tokens
+there, see [personal access tokens in the MCP guide](mcp.md#personal-access-tokens).
 
 ## Run a local Keycloak
 

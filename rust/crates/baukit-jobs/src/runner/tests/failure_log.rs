@@ -256,3 +256,28 @@ async fn a_burst_writes_one_line_per_job() {
     jobs.sort();
     assert_eq!(logged, jobs);
 }
+
+#[tokio::test]
+async fn a_failed_claim_logs_its_cause_once_and_no_value_of_a_row() {
+    let value = "a private note";
+    let capture = TraceCapture::install();
+    let store = Arc::new(FakeStore::with_jobs(0));
+    let failure = baukit_test::rejected_value_error(value);
+    *lock(&store.next_claim_error) = Some(StoreError::Database(failure));
+    let shutdown = ShutdownToken::new(Duration::from_secs(1));
+    let runner = WorkerRunner::new(Arc::clone(&store), Arc::new(PendingHandler), test_config())
+        .expect("valid runner");
+    let task = tokio::spawn(runner.run(shutdown.clone()));
+
+    tokio::time::timeout(WAIT, async {
+        while lock(&store.claimed_job_types).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the worker claims again");
+    shutdown.trigger();
+    task.await.expect("runner task").expect("clean stop");
+
+    baukit_test::assert_failure_logged_once(&capture, value);
+}

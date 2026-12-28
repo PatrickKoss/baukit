@@ -154,3 +154,22 @@ fn auth_template_consent_migration_matches_the_crate_sql() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn auth_template_credential_migrations_match_the_crate_sql() -> Result<()> {
+    for (template, source) in [
+        (
+            "0032_baukit_auth_api_tokens.sql",
+            "0001_baukit_auth_api_tokens.sql",
+        ),
+        (
+            "0033_baukit_auth_client_grants.sql",
+            "0007_baukit_auth_client_grants.sql",
+        ),
+    ] {
+        let copy = fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join(template))?;
+        let original = fs::read_to_string(repository_path(CRATE_MIGRATIONS).join(source))?;
+        ensure!(copy == original, "{template} drifted from baukit-auth");
+    }
+    Ok(())
+}

@@ -1,9 +1,15 @@
 {% if context.platform %}mod platform;
 pub use platform::*;
 
+{% endif %}{% if context.auth_enabled %}pub mod permissions;
+
 {% endif %}use std::future::Future;
 
-{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
+{% if context.auth_enabled %}{% if context.worker %}use baukit_audit::Via;
+{% endif %}use baukit_auth::{access::Caller, client_grant::GrantRequired};
+{% endif %}{% if context.worker %}use serde::{Deserialize, Serialize};
+{% endif %}{% if context.auth_enabled or context.worker %}
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::ItemPullPage;
@@ -17,7 +23,10 @@ pub use baukit_core::clock::Clock;
 pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
 
 /// Item storage. Every read and write is scoped to the owner, so one owner never sees another's items.
-pub trait ItemRepository: Send + Sync + 'static {
+{% if context.auth_enabled %}///
+/// A write checks in its own transaction that the caller still may do it, so a token or an OAuth
+/// client that the user revoked meanwhile changes nothing.
+{% endif %}pub trait ItemRepository: Send + Sync + 'static {
     fn list<'a>(
         &'a self,
         owner_id: &'a str,
@@ -27,15 +36,26 @@ pub trait ItemRepository: Send + Sync + 'static {
         owner_id: &'a str,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
-    fn create(&self, item: Item)
+{% if context.auth_enabled %}    fn create<'a>(
+        &'a self,
+        caller: &'a Caller,
+        item: Item,
+    ) -> impl Future<Output = Result<Item, RepositoryError>> + Send + 'a;
+    fn update<'a>(
+        &'a self,
+        caller: &'a Caller,
+        item: Item,
+    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
+{% else %}    fn create(&self, item: Item)
     -> impl Future<Output = Result<Item, RepositoryError>> + Send + '_;
     fn update(
         &self,
         item: Item,
     ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + '_;
-    fn delete<'a>(
+{% endif %}    fn delete<'a>(
         &'a self,
-        owner_id: &'a str,
+{% if context.auth_enabled %}        caller: &'a Caller,
+{% endif %}        owner_id: &'a str,
         id: Uuid,
     ) -> impl Future<Output = Result<bool, RepositoryError>> + Send + 'a;
     /// The owner's item changes after the pull's cursor, deleted items included.
@@ -47,7 +67,23 @@ pub trait ItemRepository: Send + Sync + 'static {
     fn ready(&self) -> impl Future<Output = Result<(), RepositoryError>> + Send + '_;
 }
 
-{% if context.auth_enabled %}pub trait UserRepository: Send + Sync + 'static {
+{% if context.worker %}pub const ITEM_CREATED_JOB_TYPE: &str = "item.created";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ItemCreatedJob {
+    pub item_id: Uuid,
+{% if context.auth_enabled %}    /// The credential that asked for the job, checked again when the job runs.
+    pub requested_by: Requester,
+{% endif %}}
+
+{% if context.auth_enabled %}#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Requester {
+    /// The account that owns the credential. A session has none, because nothing is stored for it.
+    pub user_id: Option<Uuid>,
+    pub via: Via,
+}
+
+{% endif %}{% endif %}{% if context.auth_enabled %}pub trait UserRepository: Send + Sync + 'static {
     fn resolve_subject(
         &self,
         subject: String,
@@ -59,6 +95,13 @@ pub trait ItemRepository: Send + Sync + 'static {
 pub enum RepositoryError {
 {% if context.auth_enabled %}    #[error("profile erased")]
     ProfileErased,
+    /// The user has to change the grant of this OAuth client first.
+    #[error(transparent)]
+    GrantRequired(GrantRequired),
+    #[error("the API token is revoked, expired or deleted")]
+    InactiveToken,
+    #[error("the caller lacks the permission")]
+    PermissionDenied,
 {% endif %}    #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.
