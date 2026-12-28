@@ -199,8 +199,10 @@ crates and packages your product uses.
     - Call `Caller::recheck` in every write transaction, after your own statements and before an audit entry. Store
       `Caller::via` with a job and call `recheck_credential` in the transaction in which the job writes. API tokens need
       this too, because a user can revoke them.
-    - An account erasure locks the owner row with `FOR UPDATE` first, then deletes your own rows, then the grants and API
-      tokens, and writes audit entries last. In another order an erasure and a write can end in a deadlock.
+    - An account erasure takes its locks in the order of the writes, or an erasure and a write can end in a deadlock.
+      First lock the row that your writes lock first, such as the sync counter of the owner. Then delete your own rows,
+      then the grants and API tokens, then the owner row, and write audit entries last. Don't lock the owner row at the
+      start when the grants have a foreign key to it: a reconnect holds its grant and then waits for that row.
     - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
 23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
     OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
