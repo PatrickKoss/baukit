@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use baukit_core::error_text::error_without_values;
 use uuid::Uuid;
 
 use super::{ErasureError, ErasureOutcome, ErasureService};
@@ -32,6 +33,7 @@ where
             tracing::warn!(
                 operation_id = %outcome.operation_id,
                 error_class = error.class(),
+                error = error_without_values(&error),
                 "inline erasure reconciliation failed",
             );
             outcome
@@ -128,13 +130,17 @@ where
     ) {
         let state = Some(Saga::PENDING);
         let line = Event::inline(answer, state);
-        if self.emit_now(subject, line).await.is_err() {
-            tracing::warn!(%operation_id, "inline identity deletion trace line failed");
-        }
-        let released = self.store.release_job(job_id).await;
-        if released.is_err() {
+        if let Err(error) = self.emit_now(subject, line).await {
             tracing::warn!(
                 %operation_id,
+                error = error_without_values(&error),
+                "inline identity deletion trace line failed"
+            );
+        }
+        if let Err(error) = self.store.release_job(job_id).await {
+            tracing::warn!(
+                %operation_id,
+                error = error_without_values(&error),
                 "inline identity job release failed; a worker claims it after the reservation"
             );
         }
