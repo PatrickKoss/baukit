@@ -131,14 +131,7 @@ impl AuthRejection {
 impl IntoResponse for AuthRejection {
     fn into_response(self) -> Response {
         match self {
-            Self::Unauthenticated => {
-                let mut response = baukit_http::ApiError::unauthenticated().into_response();
-                response.headers_mut().insert(
-                    header::WWW_AUTHENTICATE,
-                    header::HeaderValue::from_static("Bearer"),
-                );
-                response
-            }
+            Self::Unauthenticated => baukit_http::ApiError::unauthenticated().into_response(),
             Self::InvalidToken => invalid_token_response(INVALID_TOKEN_CHALLENGE),
             Self::ExpiredToken => invalid_token_response(EXPIRED_TOKEN_CHALLENGE),
             Self::Unavailable => identity_unavailable().into_response(),
@@ -180,12 +173,12 @@ const INVALID_TOKEN_CHALLENGE: &str =
 const UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 5;
 
 fn invalid_token_response(challenge: &'static str) -> Response {
-    let mut response = baukit_http::ApiError::unauthenticated().into_response();
-    response.headers_mut().insert(
-        header::WWW_AUTHENTICATE,
-        header::HeaderValue::from_static(challenge),
-    );
-    response
+    baukit_http::ApiError::unauthenticated()
+        .with_header(
+            header::WWW_AUTHENTICATE,
+            header::HeaderValue::from_static(challenge),
+        )
+        .into_response()
 }
 
 impl<S: HasAuthState> FromRequestParts<S> for Principal {
@@ -326,6 +319,11 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
     }
 
+    fn challenges(response: &Response) -> Vec<&header::HeaderValue> {
+        let values = response.headers().get_all(header::WWW_AUTHENTICATE);
+        values.iter().collect()
+    }
+
     #[tokio::test]
     async fn extractor_uses_standard_unauthenticated_envelope() {
         let verifier = AcceptFixture::new();
@@ -341,7 +339,7 @@ mod tests {
             .await
             .expect("response");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
+        assert_eq!(challenges(&response), ["Bearer"]);
         let json: Value = serde_json::from_slice(
             &to_bytes(response.into_body(), usize::MAX)
                 .await
@@ -376,7 +374,7 @@ mod tests {
                 .await
                 .expect("response");
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-            assert_eq!(response.headers()[header::WWW_AUTHENTICATE], challenge);
+            assert_eq!(challenges(&response), [challenge]);
             let json: Value = serde_json::from_slice(
                 &to_bytes(response.into_body(), usize::MAX)
                     .await
@@ -519,7 +517,7 @@ mod tests {
                 .await
                 .expect("response");
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-            assert_eq!(response.headers()[header::WWW_AUTHENTICATE], challenge);
+            assert_eq!(challenges(&response), [challenge]);
             let json: Value = serde_json::from_slice(
                 &to_bytes(response.into_body(), usize::MAX)
                     .await
