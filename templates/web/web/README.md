@@ -157,6 +157,8 @@ axe can't measure the contrast of text in an `<svg>`, so `e2e/tests/svg-text-con
 
 `qa-api-failure` reads the calls from what each route sends, so there is no list to keep. The error must have `role="alert"` and contain a button or a link. If a call may fail without a message, such as a background refresh, add its path and the reason to `silentCalls`, of the route when it holds only there. If a link loads the document again on purpose, add its path and the reason to `reloadingLinks`. If a page loads nothing from the API, set `loadsNothing` with the reason on its route. `qa-route-state` then holds every API call open and expects the settled page without loading text.
 
+`qa-back` notes the headings of a page once they stayed the same for 500 ms in which no `fetch`, XHR or script request ran. A request that never ends, or one that repeats more often, fails the test after 20 seconds, and the message names its address. Give a stream or a long poll a stub in `apiStubs` that ends. An `EventSource` doesn't count.
+
 The product-root `limits.json` is the resource policy that backend and client checks share. Read [resource budgets](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/resource-budgets.md) in baukit's guide before replacing its example values.
 
 Install the browsers once with `pnpm exec playwright install --with-deps chromium webkit`. Narrow a run with `pnpm exec playwright test --config e2e/playwright.config.ts --project=desktop-chromium`.
