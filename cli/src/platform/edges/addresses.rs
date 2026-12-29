@@ -289,6 +289,37 @@ impl Reader<'_> {
         if self.reading(workload, setting, false) == Reading::NoCall {
             return Ok(());
         }
+        if let Some(target) = self
+            .cluster
+            .services
+            .get(&(namespace.to_owned(), name.to_owned()))
+            .and_then(|service| service.external_name.as_deref())
+        {
+            let target_address = Address {
+                scheme: address.scheme.clone().or_else(|| Some("https".to_owned())),
+                host: target.to_lowercase(),
+                port: address.port,
+            };
+            if target_address.host.parse::<Ipv4Addr>().is_ok() {
+                self.graph.add_gap(format!(
+                    "{} calls ExternalName Service {namespace}/{name} pointing to an IP address",
+                    workload.node
+                ));
+                return Ok(());
+            }
+            if self.cluster.hosts.contains_key(&target_address.host) {
+                return self.follow_route(workload, setting, &target_address);
+            }
+            if target_address.host.contains('.') {
+                return self.follow_external(workload, setting, &target_address);
+            }
+            self.graph.add_gap(format!(
+                "{} calls ExternalName Service {namespace}/{name} pointing to {target}, which the \
+                 map cannot resolve",
+                workload.node
+            ));
+            return Ok(());
+        }
         let port = address.known_port().map(PortName::Number);
         let callee = self.cluster.callee(namespace, name, port.as_ref())?;
         if callee

@@ -186,6 +186,7 @@ pub struct Service {
     pub namespace: String,
     pub labels: Labels,
     pub address: Option<String>,
+    pub external_name: Option<String>,
     /// The position of the workload whose pods it selects.
     pub workload: Option<usize>,
     ports: Vec<ServicePort>,
@@ -397,9 +398,20 @@ impl<'a> Cluster<'a> {
                     target: PortName::at(port, "/targetPort").unwrap_or(PortName::Number(number)),
                 })
             });
+            let is_external = text(object, "/spec/type") == Some("ExternalName");
+            let external_name = is_external
+                .then(|| text(object, "/spec/externalName").map(str::to_owned))
+                .flatten();
+            if is_external && external_name.is_none() {
+                self.gaps.insert(format!(
+                    "Service {namespace}/{} has type ExternalName without externalName",
+                    name_of(object)
+                ));
+            }
             let service = Service {
                 labels: labels(object, "/metadata/labels"),
                 address: text(object, "/spec/clusterIP").map(str::to_owned),
+                external_name,
                 workload,
                 ports: ports.collect(),
                 namespace,
@@ -458,6 +470,7 @@ impl<'a> Cluster<'a> {
                     namespace: namespace.to_owned(),
                     labels: Labels::new(),
                     address: None,
+                    external_name: None,
                     workload: position,
                     ports: ports.to_vec(),
                 });

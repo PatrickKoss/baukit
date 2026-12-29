@@ -399,3 +399,37 @@ config = "billing.url"
     assert!(!has_gap(&graph, "[egress.billing]"));
     Ok(())
 }
+
+#[test]
+fn an_external_name_service_leads_to_its_target_host() -> Result<()> {
+    let service = r"
+apiVersion: v1
+kind: Service
+metadata: {name: vendor, namespace: orders-testing}
+spec:
+  type: ExternalName
+  externalName: api.vendor.example
+";
+    let graph = map(&[
+        APPS,
+        service,
+        &orders("env: [{name: VENDOR_URL, value: 'https://vendor.orders-testing.svc'}]"),
+    ])?;
+    assert_eq!(
+        lines(&graph),
+        ["app/orders -> external/api-vendor-example https:443"]
+    );
+    let incomplete = r"
+apiVersion: v1
+kind: Service
+metadata: {name: broken, namespace: orders-testing}
+spec:
+  type: ExternalName
+";
+    let broken = map(&[APPS, incomplete])?;
+    assert!(has_gap(
+        &broken,
+        "Service orders-testing/broken has type ExternalName without externalName"
+    ));
+    Ok(())
+}
