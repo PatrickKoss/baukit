@@ -492,10 +492,16 @@ class ParallelTlcCheckTests(unittest.TestCase):
             root,
             jar,
             fake_dir,
-            extra_env={"BAUKIT_GATE_WORKERS": "2", "FAIL_CFGS": "Alpha.cfg"},
+            extra_env={
+                "BAUKIT_GATE_WORKERS": "2",
+                "FAIL_CFGS": "Alpha.cfg",
+                "TLC_DURATION_CACHE": str(fake_dir / "durations.tsv"),
+            },
         )
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(calls), 2, calls)
+        durations = (fake_dir / "durations.tsv").read_text(encoding="utf-8")
+        self.assertRegex(durations, r"^\d+\tAlpha/Alpha_current\.cfg\n$")
         self.assertIn("FAIL  Alpha/Alpha.cfg expected pass:", result.stdout)
         self.assertEqual(counts, "checked 1 TLC runs")
 
@@ -668,6 +674,33 @@ class ParallelTlcCheckTests(unittest.TestCase):
         self.assertIn("\tGamma/Gamma.cfg\n", updated)
         self.assertIn("\tBeta/Beta.cfg\n", updated)
         self.assertIn("\tAlpha/Alpha.cfg\n", updated)
+
+    def test_a_long_run_without_a_known_duration_starts_first(self):
+        models = {
+            "Known": {
+                "Known.tla": "MODULE Known\n",
+                "Known.cfg": "INVARIANTS Safety\n",
+            },
+            "New": {
+                "New.tla": "MODULE New\n",
+                "New.cfg": "SPECIFICATION Spec\nPROPERTIES Liveness\n",
+            },
+        }
+        root, jar, fake_dir = self.make_workspace(models)
+        cache_file = fake_dir / "durations.tsv"
+        cache_file.write_text("40\tKnown/Known.cfg\n", encoding="utf-8")
+        result, calls, _ = self.run_check(
+            root,
+            jar,
+            fake_dir,
+            extra_env={
+                "BAUKIT_GATE_WORKERS": "1",
+                "TLC_WORKERS": "1",
+                "TLC_DURATION_CACHE": str(cache_file),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([row[0] for row in calls], ["New.cfg", "Known.cfg"])
 
 
 if __name__ == "__main__":

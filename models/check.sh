@@ -247,6 +247,7 @@ order_queue() {
         BEGIN {
             FS = "\t"
             OFS = "\t"
+            longest = 1000000
             if (cache != "") {
                 while ((getline line < cache) > 0) {
                     n = split(line, f, "\t")
@@ -257,7 +258,8 @@ order_queue() {
         }
         {
             key = $2 "/" $3
-            d = (key in dur) ? dur[key] : -1
+            unmeasured = $4 > 0 ? longest : -1
+            d = (key in dur) ? dur[key] : unmeasured
             print d, $4, $1
         }
     ' "$scratch/queue.tsv" | sort -t "$tab" -k1,1nr -k2,2nr -k3,3n | cut -f3 | tr '\n' ' '
@@ -388,12 +390,10 @@ fi
 
 idx=1
 while [ "$idx" -le "$total_jobs" ]; do
-    if [ -f "$scratch/job-$idx.dur" ]; then
-        IFS="$tab" read -r spec cfg _ _ <"$scratch/job-$idx.meta"
-        printf '%s\t%s/%s\n' "$(cat "$scratch/job-$idx.dur")" "$spec" "$cfg" >>"$scratch/durations.tsv"
-    fi
     if [ -f "$scratch/job-$idx.status" ] && [ "$(cat "$scratch/job-$idx.status")" = pass ]; then
         passed=$((passed + 1))
+        IFS="$tab" read -r spec cfg _ _ <"$scratch/job-$idx.meta"
+        printf '%s\t%s/%s\n' "$(cat "$scratch/job-$idx.dur")" "$spec" "$cfg" >>"$scratch/durations.tsv"
     else
         failures=$((failures + 1))
         if [ -f "$scratch/job-$idx.out" ]; then
