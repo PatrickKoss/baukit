@@ -449,7 +449,8 @@ ALTER TABLE client_grants
 ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
 ```
 
-The store also needs the columns of [the daily write limit](#daily-write-limit).
+The store also needs the columns of [the daily write limit](#daily-write-limit) and of
+[the actions that ask first](#ask-the-user-first).
 
 `erase_owner_client_grants` deletes the grants of one account when the owner row stays. Never purge a
 revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
@@ -584,8 +585,8 @@ async fn delete_note(
   `Caller::recheck_own_token`, or to `recheck_own_token` in a job. The docs of the method have the
   code.
 - An account erasure takes its locks in the order of the writes, or the two can deadlock:
-  1. the row that the product's writes lock first, such as the sync counter of the owner, with
-     `SELECT ... FOR UPDATE`
+  1. `erase_owner_pending_actions`, then the row that the product's writes lock first, such as the
+     sync counter of the owner, with `SELECT ... FOR UPDATE`
   2. the product's own rows
   3. `erase_owner_client_grants` and `erase_owner_api_tokens`
   4. `erase_owner_spend_holds`, then `erase_owner_credential_usage`
@@ -601,6 +602,88 @@ async fn delete_note(
   `RecheckError::LimitReached`. After `LimitReached`, run the job again from `resets_at`.
 - For a mail or a call to another service, check in the transaction that claims the send. A revoke
   stops new actions at once. It does not undo what was sent.
+
+### Ask the user first
+
+The user can let an agent delete, send or spend and still approve each time. `ask_first` on a
+`ClientGrant` and an `ApiToken` names those permissions. The agent's request is then stored as a
+pending action, and the user approves or rejects it in the app.
+
+1. Mark the permission with `Permission::askable`. Only the actions `delete`, `send` and `spend` can
+   carry the mark.
+2. Give each route that needs it the rule `Access::AsksFirst` and let the handler store the question.
+   Every other route refuses such an agent with 403 `must_ask_first`.
+3. Pass the permissions to `ClientGrantService::with_ask_first` and `ApiTokenService::with_ask_first`.
+4. Write an `ActionRunner`, which runs an approved action, and build a `PostgresPendingActionStore`
+   with it. Its docs have an example.
+5. Add routes for the list, the approval and the rejection, all with `Access::SessionOnly`.
+
+```rust
+use axum::response::{IntoResponse, Response};
+use baukit_auth::{
+    access::{Caller, Permission},
+    pending_action::{ApprovalRequired, NewPendingAction, PendingActionError, PendingActionStore},
+};
+use serde_json::json;
+use uuid::Uuid;
+
+const NOTES_DELETE: Permission = Permission::new("notes:delete").askable();
+
+/// `version` is the version of the note that the account has now. Answer 404 before when it has none.
+async fn ask_to_delete(
+    actions: &impl PendingActionStore,
+    caller: &Caller,
+    owner_id: Uuid,
+    note_id: Uuid,
+    version: i64,
+) -> Result<Option<Response>, PendingActionError> {
+    if !caller.asks_first(NOTES_DELETE) {
+        return Ok(None);
+    }
+    let payload = json!({ "noteId": note_id, "version": version });
+    let question =
+        NewPendingAction::new(owner_id, caller, "note.delete", &[NOTES_DELETE], payload)?;
+    let action = actions.ask(question).await?;
+    Ok(Some(ApprovalRequired::new(&action, caller).into_response()))
+}
+```
+
+The agent gets 202 with the code `approval_required`, the id of the action and the address of the
+settings page. The same question again gives the same action. An MCP tool returns the
+`ApprovalRequired` as its error.
+
+| Case | Answer |
+|---|---|
+| The credential has 20 open actions | 429 `too_many_pending_actions` |
+| Another device decided first, or the action expired after 24 hours | 409 `action_decided` with the state |
+| The object changed since the question | 409 `action_outdated`. Nothing runs |
+| The credential reached its daily limit | 429 `grant_limit_reached`. The action still waits |
+| The user revoked the credential | 409 `action_decided` with `cancelled`. A reconnect does not bring the action back |
+| The account has no such action | 404 |
+
+- A connected client starts with "ask me first" on each askable permission that the user allows. An API
+  token starts without it, because a script has nobody waiting. `ASK_FIRST_DEFAULTS` holds both.
+  Existing credentials and the grants of `with_own_clients` start without it.
+- `Caller::recheck` refuses a write of an agent that has to ask with `must_ask_first`, also when the
+  user set that after the request passed the door.
+- A mail or a call to another service does not belong into `run_in`. Enqueue a job there with the id of
+  the action as its idempotency key. In the job, call `recheck_approved_send` right before the send. If
+  it refuses, store the code with `record_refused_send`, so the app can show "not sent".
+- The payload goes when the user decides. Text in it that the agent wrote is a quote. Show it as such,
+  and describe the action from the product's own data.
+- Call `erase_owner_pending_actions` first in an erasure, because an approval locks its action first.
+
+Copy `POSTGRES_PENDING_ACTIONS_MIGRATION_SQL` (`migrations/0009_baukit_auth_pending_actions.sql`)
+after the other migrations of this crate and add the owner key:
+
+```sql
+ALTER TABLE pending_actions
+    ADD CONSTRAINT pending_actions_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
+```
+
+`purges` cancels an expired action, which drops its payload, and deletes a decided one after 30 days.
 
 ### Daily write limit
 

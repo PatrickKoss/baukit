@@ -1,0 +1,234 @@
+use std::{
+    future::ready,
+    sync::{Mutex, MutexGuard},
+};
+
+use baukit_audit::Via;
+use baukit_auth::pending_action::{
+    MAX_LISTED_PENDING_ACTIONS, MAX_OPEN_PENDING_ACTIONS, NewPendingAction, PendingAction,
+    PendingActionError, PendingActionState, PendingActionStore, PendingActionStoreError,
+};
+use baukit_core::clock::{Clock, SystemClock};
+use uuid::Uuid;
+
+/// In-memory [`PendingActionStore`] for tests that need questions and approvals without PostgreSQL.
+///
+/// The closure runs an approved action. What it returns as an error is the answer of the approval, and
+/// the action still waits, as after a rollback. It must not call the store. The fake reads no
+/// credentials, so tell it with [`end_credential`](Self::end_credential) when one ends.
+///
+/// ```
+/// use baukit_test::InMemoryPendingActionStore;
+///
+/// let store = InMemoryPendingActionStore::new(|action| {
+///     assert_eq!(action.kind, "note.delete");
+///     Ok(())
+/// });
+/// ```
+pub struct InMemoryPendingActionStore<R, C = SystemClock> {
+    runner: R,
+    clock: C,
+    state: Mutex<StoreState>,
+}
+
+struct StoreState {
+    actions: Vec<Stored>,
+    ended: Vec<Via>,
+    failure: Option<PendingActionStoreError>,
+}
+
+struct Stored {
+    action: PendingAction,
+    payload_hash: [u8; 32],
+}
+
+impl<R> InMemoryPendingActionStore<R>
+where
+    R: Fn(&PendingAction) -> Result<(), PendingActionError> + Send + Sync + 'static,
+{
+    /// Creates an empty store that runs approved actions with `runner`.
+    #[must_use]
+    pub const fn new(runner: R) -> Self {
+        Self {
+            runner,
+            clock: SystemClock,
+            state: Mutex::new(StoreState {
+                actions: Vec::new(),
+                ended: Vec::new(),
+                failure: None,
+            }),
+        }
+    }
+}
+
+impl<R, C> InMemoryPendingActionStore<R, C> {
+    /// Reads the current time from `clock`.
+    #[must_use]
+    pub fn with_clock<D: Clock>(self, clock: D) -> InMemoryPendingActionStore<R, D> {
+        InMemoryPendingActionStore {
+            runner: self.runner,
+            clock,
+            state: self.state,
+        }
+    }
+
+    /// Ends the API token or OAuth client `via`, as its revoke or expiry does: the list hides its open
+    /// actions, and an approval cancels them.
+    pub fn end_credential(&self, via: Via) {
+        self.lock().ended.push(via);
+    }
+
+    /// Makes every later operation fail.
+    pub fn fail_with(&self, error: PendingActionStoreError) {
+        self.lock().failure = Some(error);
+    }
+
+    fn check(&self) -> Result<(), PendingActionError> {
+        match &self.lock().failure {
+            Some(error) => Err(error.clone().into()),
+            None => Ok(()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, StoreState> {
+        self.state.lock().unwrap_or_else(|poisoned| {
+            self.state.clear_poison();
+            poisoned.into_inner()
+        })
+    }
+}
+
+impl<R, C> InMemoryPendingActionStore<R, C>
+where
+    R: Fn(&PendingAction) -> Result<(), PendingActionError> + Send + Sync + 'static,
+    C: Clock,
+{
+    fn answer_ask(&self, question: NewPendingAction) -> Result<PendingAction, PendingActionError> {
+        let now = self.clock.now();
+        let mut state = self.lock();
+        let (owner_id, via) = (question.owner_id(), question.via());
+        let of_credential =
+            |stored: &Stored| stored.action.owner_id == owner_id && stored.action.via == via;
+        for stored in state.actions.iter_mut().filter(|stored| {
+            of_credential(stored)
+                && stored.action.state == PendingActionState::Pending
+                && !stored.action.is_open_at(now)
+        }) {
+            stored.action = stored
+                .action
+                .clone()
+                .decided(PendingActionState::Cancelled, now);
+        }
+        let open: Vec<_> = state
+            .actions
+            .iter()
+            .filter(|stored| of_credential(stored) && stored.action.is_open_at(now))
+            .collect();
+        if let Some(known) = open
+            .iter()
+            .find(|stored| stored.payload_hash == *question.payload_hash())
+        {
+            return Ok(known.action.clone());
+        }
+        if open.len() >= MAX_OPEN_PENDING_ACTIONS {
+            return Err(PendingActionError::TooMany);
+        }
+        let payload_hash = *question.payload_hash();
+        let action = question.into_action(Uuid::now_v7(), now);
+        state.actions.push(Stored {
+            action: action.clone(),
+            payload_hash,
+        });
+        Ok(action)
+    }
+
+    fn answer_list(&self, owner_id: Uuid) -> Vec<PendingAction> {
+        let now = self.clock.now();
+        let state = self.lock();
+        let mut listed: Vec<_> = state
+            .actions
+            .iter()
+            .map(|stored| &stored.action)
+            .filter(|action| action.owner_id == owner_id)
+            .filter(|action| {
+                action.state != PendingActionState::Pending
+                    || (action.is_open_at(now) && !state.ended.contains(&action.via))
+            })
+            .cloned()
+            .collect();
+        listed.sort_by_key(|action| {
+            let newest_first = std::cmp::Reverse((action.created_at, action.id));
+            (action.state != PendingActionState::Pending, newest_first)
+        });
+        listed.truncate(MAX_LISTED_PENDING_ACTIONS);
+        listed
+    }
+
+    fn decide(
+        &self,
+        owner_id: Uuid,
+        action_id: Uuid,
+        wanted: PendingActionState,
+    ) -> Result<PendingAction, PendingActionError> {
+        let now = self.clock.now();
+        let mut state = self.lock();
+        let StoreState { actions, ended } = &mut *state;
+        let stored = actions
+            .iter_mut()
+            .find(|stored| stored.action.owner_id == owner_id && stored.action.id == action_id)
+            .ok_or(PendingActionError::NotFound)?;
+        stored.action.check_open_at(now)?;
+        if wanted == PendingActionState::Done {
+            if ended.contains(&stored.action.via) {
+                let cancelled = PendingActionState::Cancelled;
+                stored.action = stored.action.clone().decided(cancelled, now);
+                return Err(PendingActionError::Decided(cancelled));
+            }
+            (self.runner)(&stored.action)?;
+        }
+        stored.action = stored.action.clone().decided(wanted, now);
+        Ok(stored.action.clone())
+    }
+}
+
+impl<R, C> PendingActionStore for InMemoryPendingActionStore<R, C>
+where
+    R: Fn(&PendingAction) -> Result<(), PendingActionError> + Send + Sync + 'static,
+    C: Clock,
+{
+    fn ask(
+        &self,
+        action: NewPendingAction,
+    ) -> impl Future<Output = Result<PendingAction, PendingActionError>> + Send {
+        ready(self.check().and_then(|()| self.answer_ask(action)))
+    }
+
+    fn list_for_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<PendingAction>, PendingActionError>> + Send {
+        ready(self.check().map(|()| self.answer_list(owner_id)))
+    }
+
+    fn approve(
+        &self,
+        owner_id: Uuid,
+        action_id: Uuid,
+    ) -> impl Future<Output = Result<PendingAction, PendingActionError>> + Send {
+        ready(
+            self.check()
+                .and_then(|()| self.decide(owner_id, action_id, PendingActionState::Done)),
+        )
+    }
+
+    fn reject(
+        &self,
+        owner_id: Uuid,
+        action_id: Uuid,
+    ) -> impl Future<Output = Result<PendingAction, PendingActionError>> + Send {
+        ready(
+            self.check()
+                .and_then(|()| self.decide(owner_id, action_id, PendingActionState::Rejected)),
+        )
+    }
+}

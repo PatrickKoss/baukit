@@ -84,6 +84,7 @@ mod log_hygiene;
 mod metrics;
 mod openapi_response;
 mod ops;
+mod pending_action;
 mod permission_table;
 mod postgres;
 #[cfg(feature = "sqlx-postgres")]
@@ -245,6 +246,7 @@ pub use ops::{
     OpsConformanceError, assert_ops_base_url_conformance, assert_ops_router_conformance,
     check_ops_base_url_conformance, check_ops_router_conformance,
 };
+pub use pending_action::InMemoryPendingActionStore;
 pub use permission_table::{
     Access, Caller, PermissionError, PermissionReport, PermissionTable, assert_permission_table,
     check_permission_table,

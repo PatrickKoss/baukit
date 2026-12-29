@@ -702,6 +702,9 @@ store, never moves `last_used_at` backwards. Call `fail_with` with `ApiTokenStor
 their principal with `Principal::with_client` and `Principal::with_scopes`, and call `fail_with` to test
 a store outage.
 
+`InMemoryPendingActionStore` implements `PendingActionStore` for tests of "ask me first". Its closure runs an
+approved action. Call `end_credential` when a test revokes a credential, because the fake reads none.
+
 `InMemoryCredentialUsage` counts writes and spending against daily limits like `credential_usage` and
 `spend_holds` on PostgreSQL. It is a plain value, so a fake transaction works on a clone and keeps it only when it commits.
 

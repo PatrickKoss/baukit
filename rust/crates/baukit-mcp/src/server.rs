@@ -3,6 +3,7 @@ use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc};
 
 use baukit_auth::{
     access::{Action, Permission},
+    ask_first::MUST_ASK_FIRST_CODE,
     client_grant::GRANT_REQUIRED_CODE,
 };
 use rmcp::{
@@ -21,7 +22,7 @@ use crate::capabilities::{
     ScopedPrompt, ScopedResource, ScopedResourceTemplate, template_matches, validate_permissions,
     validate_prompts, validate_resources,
 };
-use crate::client_grant::{denial_content, grant_required};
+use crate::client_grant::{denial_content, grant_required, must_ask_first, must_ask_first_content};
 use crate::tool_metrics::{self, ToolOutcome};
 use crate::{
     CancellationToken, McpConfig, McpConfigError, McpServices, Principal, PromptService,
@@ -39,6 +40,11 @@ pub struct ScopedTool {
     pub output_schema: Option<Value>,
     /// The caller needs all of them. Each one is also the OAuth scope of the same name.
     pub permissions: &'static [Permission],
+    /// The tool stores a pending action when
+    /// [`Caller::asks_first`](baukit_auth::access::Caller::asks_first), and answers with the
+    /// [`ApprovalRequired`](baukit_auth::pending_action::ApprovalRequired) as its error. The server
+    /// refuses such a caller with `must_ask_first` on a tool that says `false`.
+    pub asks_first: bool,
     /// Hints that replace the ones from the actions of `permissions`.
     ///
     /// Without them, `readOnlyHint` is true when every action is `read`, `destructiveHint` when one
@@ -574,6 +580,12 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             }
             return Err(ErrorData::invalid_request("insufficient_scope", None));
         }
+        if !definition.asks_first
+            && let Some(denial) = must_ask_first(principal, &scopes(definition.permissions))
+        {
+            span.in_scope(|| tool_metrics::record(definition, ToolOutcome::Denied, None));
+            return Ok(ToolError::from(denial).into_result().into());
+        }
         self.run_tool(principal, definition, request, &context)
             .instrument(span)
             .await
@@ -648,7 +660,12 @@ pub(crate) fn permitted_scopes(principal: &Principal, scopes: &[&str]) -> bool {
 
 fn require_scopes(principal: &Principal, scopes: &[&'static str]) -> Result<(), ErrorData> {
     if permitted_scopes(principal, scopes) {
-        return Ok(());
+        return must_ask_first(principal, scopes).map_or(Ok(()), |denial| {
+            Err(ErrorData::invalid_request(
+                MUST_ASK_FIRST_CODE,
+                Some(must_ask_first_content(&denial)),
+            ))
+        });
     }
     if let Some(denial) = grant_required(principal, scopes) {
         return Err(ErrorData::invalid_request(
@@ -672,6 +689,7 @@ mod tests {
             input_schema: json!({"type": "object", "additionalProperties": false}),
             output_schema: Some(json!({"type": "object", "required": ["id"]})),
             permissions: &[ACCOUNT_READ],
+            asks_first: false,
             annotations: Default::default(),
         }
     }
@@ -759,6 +777,7 @@ mod tests {
     fn with(permissions: &'static [Permission], annotations: ToolAnnotations) -> ScopedTool {
         ScopedTool {
             permissions,
+            asks_first: false,
             annotations,
             ..definition()
         }

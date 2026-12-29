@@ -66,3 +66,9 @@ name = "client-grant-recheck"
 table = "client_grants"
 model = "GrantRevoke"
 test = "rust/crates/baukit-auth/tests/grant_revoke_trace.rs#grant_revoke_trace_matches_the_model"
+
+[[protocol]]
+name = "pending-action"
+table = "pending_actions"
+model = "PendingAction"
+test = "rust/crates/baukit-auth/tests/pending_action_trace.rs#pending_action_trace_matches_the_model"

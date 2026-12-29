@@ -21,7 +21,7 @@ use crate::{
 
 macro_rules! grant_columns {
     () => {
-        "id, owner_id, issuer, client_id, label, permissions, write_limit_per_day, spend_limit_per_day, resources <> '{}'::jsonb AS narrowed,
+        "id, owner_id, issuer, client_id, label, permissions, ask_first, write_limit_per_day, spend_limit_per_day, resources <> '{}'::jsonb AS narrowed,
          created_at, expires_at, last_used_at, revoked_at"
     };
 }
@@ -222,7 +222,11 @@ where
         let row = sqlx::query(concat!(
             "UPDATE client_grants SET label = $3, permissions = $4, expires_at = $5,
                  write_limit_per_day = CASE WHEN $7 THEN write_limit_per_day ELSE $8 END,
-                 spend_limit_per_day = CASE WHEN $9 THEN spend_limit_per_day ELSE $10 END
+                 spend_limit_per_day = CASE WHEN $9 THEN spend_limit_per_day ELSE $10 END,
+                 ask_first = COALESCE($11::text[], ARRAY(
+                     SELECT wanted FROM unnest($4::text[]) AS wanted
+                     WHERE CASE WHEN wanted = ANY(permissions) THEN wanted = ANY(ask_first)
+                                ELSE wanted = ANY($12::text[]) END))
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
                AND revoked_at IS NULL AND expires_at > $6
              RETURNING ",
@@ -248,6 +252,13 @@ where
                 .applied_to(None)
                 .map(limit_to_sql),
         )
+        .bind(
+            change
+                .ask_first
+                .chosen()
+                .map(|chosen| chosen.iter().collect::<Vec<_>>()),
+        )
+        .bind(change.ask_first.added().iter().collect::<Vec<_>>())
         .fetch_optional(&mut *transaction)
         .await
         .map_err(ClientGrantStoreError::new)?;
@@ -431,6 +442,7 @@ fn client_grant(row: &PgRow) -> Result<ClientGrant, sqlx::Error> {
         ));
     }
     let permissions: Vec<String> = row.try_get("permissions")?;
+    let ask_first: Vec<String> = row.try_get("ask_first")?;
     Ok(ClientGrant {
         id: row.try_get("id")?,
         owner_id: row.try_get("owner_id")?,
@@ -438,6 +450,7 @@ fn client_grant(row: &PgRow) -> Result<ClientGrant, sqlx::Error> {
         client_id: row.try_get("client_id")?,
         label: row.try_get("label")?,
         permissions: permissions.into_iter().collect(),
+        ask_first: ask_first.into_iter().collect(),
         write_limit_per_day: limit_from_sql(row.try_get("write_limit_per_day")?)?,
         spend_limit_per_day: limit_from_sql(row.try_get("spend_limit_per_day")?)?,
         created_at: row.try_get::<SqlTimestamp, _>("created_at")?.to_jiff(),

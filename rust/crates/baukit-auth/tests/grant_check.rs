@@ -13,6 +13,7 @@ use axum::{
 use baukit_auth::{
     Principal,
     access::{Access, AccessTable, Caller, enforce_access},
+    ask_first::AskFirstChange,
     client_grant::{
         ClientGrantChange, ClientGrantService, ClientGrantStoreError, GrantCheck, GrantDenial,
         GrantOwner, GrantOwnerError, LimitChange, ManageUrl, check_client_grant,
@@ -177,6 +178,7 @@ async fn a_permission_that_only_the_token_has_needs_the_user() -> Result<(), Tes
             .map(|permission| permission.as_str().to_owned())
             .into(),
         expires_at: SystemClock.now() + SignedDuration::from_hours(1),
+        ask_first: AskFirstChange::keep(),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
     };

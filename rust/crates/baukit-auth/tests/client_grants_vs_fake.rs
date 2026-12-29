@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeSet, error::Error, num::NonZeroU32};
 
+use baukit_auth::ask_first::AskFirstChange;
 use baukit_auth::client_grant::{
     ClientGrant, ClientGrantChange, ClientGrantStore, LimitChange, NewClientGrant,
     PostgresClientGrantStore, ReplacementGrant,
@@ -33,6 +34,25 @@ struct Target {
     at_s: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum AskFirst {
+    Keep,
+    KeepAndAskForNew,
+    Set(&'static [&'static str]),
+}
+
+impl AskFirst {
+    fn change(self) -> AskFirstChange {
+        match self {
+            Self::Keep => AskFirstChange::keep(),
+            Self::KeepAndAskForNew => {
+                AskFirstChange::keep().with_added(permissions(&["notes:write", "notes:delete"]))
+            }
+            Self::Set(chosen) => AskFirstChange::set(chosen.iter().copied()),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Command {
     Contact {
@@ -45,7 +65,8 @@ enum Command {
     Change {
         target: Target,
         labelled: bool,
-        writes: bool,
+        permissions: &'static [&'static str],
+        ask_first: AskFirst,
         write_limit: LimitChange,
         spend_limit: LimitChange,
         lifetime_s: u64,
@@ -80,7 +101,16 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         3 | 7 => Command::Change {
             target,
             labelled: rng.below(4) > 0,
-            writes: rng.below(2) == 0,
+            permissions: match rng.below(3) {
+                0 => &[],
+                1 => &["notes:write"],
+                _ => &["notes:write", "notes:delete"],
+            },
+            ask_first: match rng.below(4) {
+                0 => AskFirst::Keep,
+                1 | 2 => AskFirst::KeepAndAskForNew,
+                _ => AskFirst::Set(&[]),
+            },
             write_limit: limit_change(rng),
             spend_limit: limit_change(rng),
             lifetime_s,
@@ -183,7 +213,8 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
             Command::Change {
                 target,
                 labelled,
-                writes,
+                permissions: allowed,
+                ask_first,
                 write_limit,
                 spend_limit,
                 lifetime_s,
@@ -193,7 +224,8 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                     id(target.grant),
                     ClientGrantChange {
                         label: labelled.then(|| "Work laptop".to_owned()),
-                        permissions: permissions(if writes { &["notes:write"] } else { &[] }),
+                        permissions: permissions(allowed),
+                        ask_first: ask_first.change(),
                         write_limit_per_day: write_limit,
                         spend_limit_per_day: spend_limit,
                         expires_at: instant(MAX_OFFSET_S + target.at_s + lifetime_s),
@@ -280,6 +312,9 @@ async fn generated_streams_reach_every_outcome() {
             outcomes.insert(match observed {
                 Observed::Contacted(grant) if grant.revoked_at.is_some() => "contacted revoked",
                 Observed::Contacted(grant) if grant.last_used_at.is_some() => "contacted used",
+                Observed::Changed(Some(grant)) if grant.ask_first.len() == 1 => {
+                    "asks for one of two"
+                }
                 Observed::Changed(Some(_)) => "changed",
                 Observed::Revoked(true) => "revoked",
                 Observed::Reconnected(Some(grant)) if grant.label.is_some() => "kept the label",
@@ -293,6 +328,7 @@ async fn generated_streams_reach_every_outcome() {
         "contacted revoked",
         "contacted used",
         "changed",
+        "asks for one of two",
         "revoked",
         "kept the label",
         "kept the limit",

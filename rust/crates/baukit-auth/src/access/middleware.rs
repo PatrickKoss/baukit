@@ -6,7 +6,7 @@ use axum::{
 };
 
 use super::{Access, AccessTable, Caller};
-use crate::{AuthRejection, Principal, client_grant::GrantRequired};
+use crate::{AuthRejection, Principal, ask_first::MustAskFirst, client_grant::GrantRequired};
 
 /// Lets a request through only when the [`AccessTable`] allows its [`Caller`].
 ///
@@ -19,6 +19,9 @@ use crate::{AuthRejection, Principal, client_grant::GrantRequired};
 /// user can add it. Every other caller without the right gets `403 permission_denied`. Add
 /// [`check_client_grant`](crate::client_grant::check_client_grant) outside this layer to read the
 /// grants.
+///
+/// An agent that has to ask the user before it uses a needed permission gets `403 must_ask_first`,
+/// unless the rule is [`Access::AsksFirst`]. There the handler stores the question.
 ///
 /// A route without a rule answers 403 to everyone, and so does a method that its path does not have.
 /// A route that needs a caller answers 401 without one. An unknown path stays 404.
@@ -56,6 +59,7 @@ fn caller(request: &Request) -> Option<Caller> {
 enum Refusal {
     Rejection(AuthRejection),
     GrantRequired(GrantRequired),
+    MustAskFirst(MustAskFirst),
 }
 
 impl From<AuthRejection> for Refusal {
@@ -69,6 +73,7 @@ impl IntoResponse for Refusal {
         match self {
             Self::Rejection(rejection) => rejection.into_response(),
             Self::GrantRequired(denial) => denial.into_response(),
+            Self::MustAskFirst(denial) => denial.into_response(),
         }
     }
 }
@@ -79,20 +84,23 @@ fn decide(rule: Option<Access>, caller: Option<&Caller>) -> Result<(), Refusal> 
         return Ok(());
     }
     let caller = caller.ok_or(AuthRejection::Unauthenticated)?;
-    let allowed = match rule {
-        Access::Public => true,
-        Access::SessionOnly => caller.is_session(),
-        Access::Granted(permissions) => {
-            if let Some(denial) = caller.grant_required(permissions) {
-                return Err(Refusal::GrantRequired(denial));
+    let Some(needed) = rule.needed() else {
+        return match rule {
+            Access::SessionOnly if !caller.is_session() => {
+                Err(AuthRejection::PermissionDenied.into())
             }
-            permissions.iter().all(|permission| caller.may(*permission))
-        }
+            _ => Ok(()),
+        };
     };
-    if allowed {
-        Ok(())
-    } else {
-        Err(AuthRejection::PermissionDenied.into())
+    if let Some(denial) = caller.grant_required(needed) {
+        return Err(Refusal::GrantRequired(denial));
+    }
+    if !needed.iter().all(|permission| caller.may(*permission)) {
+        return Err(AuthRejection::PermissionDenied.into());
+    }
+    match caller.must_ask_first(needed) {
+        Some(denial) if !matches!(rule, Access::AsksFirst(_)) => Err(Refusal::MustAskFirst(denial)),
+        _ => Ok(()),
     }
 }
 

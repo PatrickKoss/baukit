@@ -515,6 +515,10 @@ A method that spends credits calls `Caller::reserve_spend` instead of the rechec
 units against `spend_limit_per_day`, before the hub reserves them. The
 [order of the steps](../platform/platform-receiver.md#a-daily-spending-limit) covers a refusal and a crash.
 
+The user can also say "ask me first" for a permission that deletes, sends or spends. The agent then gets 202
+`approval_required`, and the action waits for the user. The
+[baukit-auth README](../../rust/crates/baukit-auth/README.md#ask-the-user-first) has the rules.
+
 A client without the needed grant gets `grant_required` with the address of the settings page, and does
 not sign in again.
 

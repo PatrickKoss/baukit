@@ -3,7 +3,7 @@
 An agent wants to write or send, and the user set its grant to "ask me first". The question is stored as a
 pending action, and the user approves or rejects it on one of two devices. Meanwhile the agent repeats its
 question, the user revokes the grant, connects the client again, changes the object or erases the account, and
-the clock passes the expiry. This model was written before its code.
+the clock passes the expiry.
 
 ## The protocol
 
@@ -24,15 +24,15 @@ the clock passes the expiry. This model was written before its code.
 
 | Model | Code |
 |---|---|
-| `Ask` | the handler that answers 202 `approval_required` |
+| `Ask` | `PostgresPendingActionStore::ask`, before the handler answers 202 `approval_required` |
 | `DirectCheck`, `DirectCommit` | a write of a grant that need not ask: the door, then the transaction that ends with `Caller::recheck` |
 | `Approve` | `POST /pending-actions/{id}/approve` arrives, also as a retry after a lost answer |
-| `Claim` | `begin_fenced_write`, then `UPDATE ... WHERE state = 'pending' AND expires_at > now` |
+| `Claim` | `ActionRunner::begin` with `begin_fenced_write`, then the row of the action with `FOR UPDATE`, and only then the clock |
 | `Write` | the product's `ActionRunner::run_in` |
-| `Recheck` | `recheck_credential` |
+| `Recheck` | the recheck of the stored credential in `PostgresPendingActionStore::approve` |
 | `Commit`, `Answer`, `Crash` | the commit, the answer, and a server that dies before or after the commit |
 | `Cancel` | the second statement after a rollback |
-| `RunJob` | the job of an approved send. `SendOnce` models how a job sends at most once |
+| `RunJob` | the job of an approved send with `recheck_approved_send`. `SendOnce` models how a job sends at most once |
 | `Revoke`, `Reconnect`, `ChangeAskFirst` | the methods of `ClientGrantService` |
 | `EraseBegin`, `EraseCommit` | the erasure: subject lock and the product's rows, then the actions and the grants |
 
@@ -53,7 +53,8 @@ the clock passes the expiry. This model was written before its code.
 
 ## Configs
 
-The `_current` configs are rejected designs, because the code does not exist yet.
+The `_current` configs are rejected designs. `PendingAction.cfg` and `PendingAction_sends_fixed.cfg` are what the
+code does.
 
 | Config | Expect |
 |---|---|
@@ -90,3 +91,21 @@ revoke between claim and recheck, or a retry after the commit.
 - The erasure never fails, and nobody signs up again after it.
 - A crash of the job counts as "nothing was sent". `ApprovedSendIsNotLimited` says only that the limit is not the reason.
 - The job carries its own copy of what it sends. The model does not follow that copy.
+
+## Trace validation
+
+`pending_action_trace_matches_the_model` in `baukit-auth` asks, approves, rejects and sends in a seeded random order
+against PostgreSQL. The user also revokes, reconnects, edits and waits between the claim and the recheck of an
+approval. The trace has one device. `pending_actions.rs` in the same crate runs two approvals of one action at once.
+
+| Golden | Verdict |
+|---|---|
+| `approve_twice_runs_once.ndjson` | accepted. The second approval ends at its claim |
+| `approved_send_after_the_limit.ndjson` | accepted. The job sends although the limit of the day is reached |
+| `revoke_during_the_approval.ndjson` | accepted. The recheck refuses and the action is cancelled, and the new grant asks again |
+| `second_run_rejected_at_9.ndjson` | rejected at the second claim |
+| `write_after_revoke_rejected_at_6.ndjson` | rejected at the recheck |
+| `outdated_write_rejected_at_5.ndjson` | rejected at the write |
+| `expired_claim_rejected_at_4.ndjson` | rejected at the claim |
+| `send_after_revoke_rejected_at_9.ndjson` | rejected at the job |
+| `unapproved_write_rejected_at_4.ndjson` | rejected at a write that nobody approved, after the user set "ask me first" |

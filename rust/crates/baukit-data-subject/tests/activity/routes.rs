@@ -1,5 +1,9 @@
 //! `GET /me/activity` over an in-memory feed.
-use std::{collections::BTreeMap, num::NonZeroU32, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
+    time::Duration,
+};
 
 use axum::http::header;
 use baukit_audit::{
@@ -111,6 +115,7 @@ async fn only_the_users_own_session_may_read() -> TestResult {
         name: "CLI".to_owned(),
         display_prefix: "bk_test".to_owned(),
         grants: ["activity:read".to_owned()].into(),
+        ask_first: BTreeSet::new(),
         write_limit_per_day: None,
         spend_limit_per_day: None,
         created_at: Timestamp::UNIX_EPOCH,

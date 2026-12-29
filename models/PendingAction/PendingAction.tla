@@ -2,6 +2,9 @@
 \* M-23: an action of an agent that waits until the user approves it.
 \* Guards: rust/crates/baukit-auth/src/client_grant/recheck.rs
 \* Guards: rust/crates/baukit-auth/src/client_grant/recheck/postgres.rs
+\* Guards: rust/crates/baukit-auth/src/pending_action/postgres.rs
+\* Guards: rust/crates/baukit-auth/src/pending_action/postgres/send.rs
+\* Guards: rust/crates/baukit-auth/src/pending_action/postgres/cleanup.rs
 \* Mutant: models/PendingAction/PendingAction.tla: `ClaimGuard = "state" => state[a] = "pending"` -> `TRUE`
 \* Mutant: models/PendingAction/PendingAction.tla: `IF ~Alive(d) \/ (reached` -> `IF (reached`
 \* Synced: 0a48b10636c59562995bad68ce888171ee93ba5b

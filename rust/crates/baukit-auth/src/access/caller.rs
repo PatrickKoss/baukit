@@ -5,6 +5,7 @@ use baukit_audit::Via;
 use super::Permission;
 use crate::{
     Principal,
+    ask_first::MustAskFirst,
     client_grant::{ClientGrant, GrantRequired, ManageUrl},
 };
 
@@ -49,6 +50,7 @@ pub struct Caller {
     user: Rights,
     grant: Rights,
     token: Rights,
+    ask_first: BTreeSet<String>,
     manage_url: Option<ManageUrl>,
 }
 
@@ -65,7 +67,10 @@ impl Caller {
     #[must_use]
     pub fn from_principal(principal: &Principal) -> Self {
         if let Some(token) = principal.api_token() {
-            return Self::agent(Some(Via::ApiToken(token.id)), &token.grants);
+            return Self {
+                ask_first: token.ask_first.clone(),
+                ..Self::agent(Some(Via::ApiToken(token.id)), &token.grants)
+            };
         }
         if principal.is_session() {
             return Self {
@@ -73,6 +78,7 @@ impl Caller {
                 user: Rights::All,
                 grant: Rights::All,
                 token: Rights::All,
+                ask_first: BTreeSet::new(),
                 manage_url: None,
             };
         }
@@ -85,6 +91,7 @@ impl Caller {
             user: Rights::All,
             grant: Rights::Only(grant.permissions.clone()),
             token: Rights::Only(principal.scopes().clone()),
+            ask_first: grant.ask_first.clone(),
             manage_url: None,
         }
     }
@@ -95,8 +102,15 @@ impl Caller {
             user: Rights::All,
             grant: Rights::Only(permissions.clone()),
             token: Rights::Only(permissions.clone()),
+            ask_first: BTreeSet::new(),
             manage_url: None,
         }
+    }
+
+    /// The agent `via` while it runs an action that the user approved. It may do nothing else.
+    #[cfg(feature = "sqlx-postgres")]
+    pub(crate) fn approved(via: Via, permissions: &BTreeSet<String>) -> Self {
+        Self::agent(Some(via), permissions)
     }
 
     pub(crate) fn with_manage_url(mut self, manage_url: ManageUrl) -> Self {
@@ -165,7 +179,27 @@ impl Caller {
         (!missing.is_empty()).then(|| GrantRequired::new(missing, self.manage_url.clone()))
     }
 
-    #[cfg(feature = "sqlx-postgres")]
+    /// Returns whether the user wants to approve each use of `permission`.
+    ///
+    /// A handler whose route has the rule [`Access::AsksFirst`](super::Access::AsksFirst) then stores a
+    /// [pending action](crate::pending_action) and does not run the request. A session never asks.
+    #[must_use]
+    pub fn asks_first(&self, permission: Permission) -> bool {
+        self.ask_first.contains(permission.as_str())
+    }
+
+    /// Returns the denial for a request that needs `needed` and cannot ask the user, when the caller
+    /// has to ask for one of them.
+    #[must_use]
+    pub fn must_ask_first(&self, needed: &[Permission]) -> Option<MustAskFirst> {
+        let asks: Vec<_> = needed
+            .iter()
+            .filter(|needed| self.asks_first(**needed))
+            .map(|needed| needed.as_str().to_owned())
+            .collect();
+        (!asks.is_empty()).then(|| MustAskFirst::new(asks, self.manage_url.clone()))
+    }
+
     pub(crate) const fn manage_url(&self) -> Option<&ManageUrl> {
         self.manage_url.as_ref()
     }
@@ -240,6 +274,7 @@ mod tests {
             name: "CLI".to_owned(),
             display_prefix: "bk_test".to_owned(),
             grants,
+            ask_first: BTreeSet::new(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
             created_at: Timestamp::UNIX_EPOCH,
@@ -257,6 +292,7 @@ mod tests {
             client_id: "assistant".to_owned(),
             label: None,
             permissions,
+            ask_first: BTreeSet::new(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
             created_at: Timestamp::UNIX_EPOCH,
@@ -293,6 +329,7 @@ mod tests {
                 user: user.clone(),
                 grant: grant.clone(),
                 token: token.clone(),
+                ask_first: BTreeSet::new(),
                 manage_url: None,
             };
             let result = allowed(&caller);

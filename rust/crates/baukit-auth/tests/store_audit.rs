@@ -10,6 +10,7 @@ use baukit_auth::{
     ApiTokenAuditAccount, ApiTokenError, ApiTokenService, ApiTokenStoreError, NewApiToken,
     PostgresApiTokenStore, Principal,
     access::Permission,
+    ask_first::AskFirstChange,
     client_grant::{
         ClientGrantChange, ClientGrantError, ClientGrantService, LimitChange,
         PostgresClientGrantStore,
@@ -104,6 +105,7 @@ fn wider() -> ClientGrantChange {
         label: Some("Work laptop".to_owned()),
         permissions: BTreeSet::from(["notes:write".to_owned(), "notes:read".to_owned()]),
         expires_at: Timestamp::now() + SignedDuration::from_hours(24),
+        ask_first: AskFirstChange::keep(),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
     }

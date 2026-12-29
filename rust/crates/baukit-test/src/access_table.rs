@@ -179,6 +179,7 @@ impl Agent {
             name: SUBJECT.to_owned(),
             display_prefix: String::new(),
             grants: self.permissions.iter().copied().map(Into::into).collect(),
+            ask_first: BTreeSet::new(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
             created_at: Timestamp::UNIX_EPOCH,
@@ -193,10 +194,7 @@ impl Agent {
 fn every_permission(table: &AccessTable) -> BTreeSet<&'static str> {
     table
         .rules()
-        .filter_map(|(_, _, access)| match access {
-            Access::Granted(permissions) => Some(permissions),
-            Access::Public | Access::SessionOnly => None,
-        })
+        .filter_map(|(_, _, access)| access.needed())
         .flatten()
         .map(|permission| permission.as_str())
         .collect()
@@ -209,7 +207,7 @@ fn refused_agents(access: Access, every_permission: &BTreeSet<&'static str>) -> 
             name: "an API token with every permission".to_owned(),
             permissions: every_permission.iter().copied().collect(),
         }],
-        Access::Granted(needed) => needed
+        Access::Granted(needed) | Access::AsksFirst(needed) => needed
             .iter()
             .map(|missing| Agent {
                 name: format!("an API token without {missing}"),

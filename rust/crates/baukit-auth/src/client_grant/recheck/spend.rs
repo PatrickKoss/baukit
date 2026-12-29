@@ -3,7 +3,7 @@ use baukit_core::clock::Clock;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{RecheckError, count, hold};
+use super::{Approval, RecheckError, count, hold, names};
 use crate::{
     access::{Caller, Permission},
     credential_usage::{
@@ -46,7 +46,9 @@ pub async fn reserve_spend(
     spend: Spend,
     clock: &impl Clock,
 ) -> Result<SpendHold, RecheckError> {
-    let Some(held) = hold(connection, owner_id, via, needed, clock).await? else {
+    let needed = &names(needed)[..];
+    let Some(held) = hold(connection, owner_id, via, needed, Approval::Missing, clock).await?
+    else {
         return Ok(SpendHold::Uncounted);
     };
     let now = clock.now();
