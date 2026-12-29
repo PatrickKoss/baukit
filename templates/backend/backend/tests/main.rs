@@ -21,6 +21,7 @@ mod local_realm;
 {% if context.mcp %}mod mcp_account_scope;
 {% endif %}mod openapi_drift;
 {% if context.platform and context.auth_enabled %}mod organization_membership;
+{% endif %}{% if context.auth_enabled %}mod pending_actions;
 {% endif %}{% if context.platform %}mod platform_integration;
 {% endif %}mod postgres_integration;
 mod postgres_outage;

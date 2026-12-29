@@ -5,6 +5,7 @@ use baukit_auth::{
     client_grant::erase_owner_client_grants,
     credential_usage::{erase_owner_credential_usage, erase_owner_spend_holds},
     erase_owner_api_tokens,
+    pending_action::erase_owner_pending_actions,
 };
 use baukit_core::error_text::{into_sqlx_error, sqlx_error_without_values};
 use baukit_data_subject::consent::withdraw_and_erase_consents;
@@ -55,8 +56,9 @@ impl PostgresProfileErasure {
             .map(|domain| format!("{domain}|{subject}"))
     }
 {% endif %}
-    /// Takes its locks in the order of the writes, or an erasure and a write can deadlock: the sync
-    /// counter and the items, the credentials and their counts, the feed, the account row, the audit log.
+    /// Takes its locks in the order of the writes, or an erasure and a write can deadlock: the
+    /// pending actions, the sync counter and the items, the credentials and their counts, the feed,
+    /// the account row, the audit log.
     async fn erase_account(
         &self,
         work: &mut baukit_erasure::PgUnitOfWork,
@@ -71,7 +73,11 @@ impl PostgresProfileErasure {
             .await
             .map_err(into_sqlx_error)?;
         }
-{% endif %}        let owner = sync_owner_id(subject);
+{% endif %}        let account = credentials::user_id(&mut *connection, subject).await?;
+        if let Some(user_id) = account {
+            erase_owner_pending_actions(&mut *connection, user_id).await?;
+        }
+        let owner = sync_owner_id(subject);
         sqlx::query("SELECT 1 FROM sync_revisions WHERE owner_id = $1 FOR UPDATE")
             .bind(owner)
             .execute(&mut *connection)
@@ -85,7 +91,7 @@ impl PostgresProfileErasure {
         }
         baukit_auth::browser_session::erase_subject_browser_sessions(&mut *connection, subject)
             .await?;
-        if let Some(user_id) = credentials::user_id(&mut *connection, subject).await? {
+        if let Some(user_id) = account {
             erase_owner_client_grants(&mut *connection, user_id).await?;
             erase_owner_api_tokens(&mut *connection, user_id).await?;
             erase_owner_spend_holds(&mut *connection, user_id).await?;

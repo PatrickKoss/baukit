@@ -32,7 +32,7 @@ use crate::support::{
     database,
     ports::{
         TestAuditEvents, TestConsent, TestPorts, TestUsers, postgres_items, test_activity,
-        test_credentials,
+        test_credentials, test_pending_actions,
     },
     sessions::{self, AUDIENCE},
 };
@@ -167,6 +167,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
                         ConsentConfig::default().policy()?,
                     ),
                     credentials: test_credentials().map_err(|error| error.to_string())?,
+                    pending_actions: test_pending_actions().map_err(|error| error.to_string())?,
                     activity: test_activity(),
                 },
                 access_table_under(self.prefix)?,
@@ -469,6 +470,7 @@ async fn retaining_adapter()
                 ConsentConfig::default().policy()?,
             ),
             credentials: test_credentials().map_err(|error| error.to_string())?,
+            pending_actions: test_pending_actions().map_err(|error| error.to_string())?,
             activity: test_activity(),
         },
         access_table()?,

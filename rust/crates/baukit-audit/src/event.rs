@@ -299,6 +299,9 @@ pub enum AuditEvent {
         /// What the token may do. `None` only in an entry of version 1, which did not record it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permissions: Option<BTreeSet<Code>>,
+        /// The permissions the token has to ask for first. `None` in an entry of version 1 or 2.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask_first: Option<BTreeSet<Code>>,
     },
     ApiTokenRevoked {
         actor: Actor,
@@ -357,11 +360,14 @@ pub enum AuditEvent {
         change: GrantChange,
         /// What the client may do after the change. A revoke leaves nothing.
         permissions: BTreeSet<Code>,
+        /// The permissions the client has to ask for first. `None` in an entry of version 2.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask_first: Option<BTreeSet<Code>>,
     },
 }
 
-/// The schema version of every entry this release writes. Entries of version 1 still verify.
-pub const EVENT_VERSION: u32 = 2;
+/// The schema version of every entry this release writes. Entries of versions 1 and 2 still verify.
+pub const EVENT_VERSION: u32 = 3;
 
 impl AuditEvent {
     #[must_use]

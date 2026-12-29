@@ -84,9 +84,10 @@ async fn resolve(
             account,
             token_id,
             permissions,
+            ask_first,
         } => {
             let subject = pseudonym_in(connection, tenant, account).await?;
-            token_created(subject, token_id, permissions)
+            token_created(subject, token_id, permissions, ask_first)
         }
         AuditAction::ApiTokenRevoked { account, token_id } => {
             let subject = pseudonym_in(connection, tenant, account).await?;
@@ -129,12 +130,18 @@ async fn resolve(
     })
 }
 
-fn token_created(subject: SubjectRef, token_id: Uuid, permissions: &BTreeSet<Code>) -> AuditEvent {
+fn token_created(
+    subject: SubjectRef,
+    token_id: Uuid,
+    permissions: &BTreeSet<Code>,
+    ask_first: &BTreeSet<Code>,
+) -> AuditEvent {
     AuditEvent::ApiTokenCreated {
         actor: Actor::Subject(subject),
         subject,
         token_id,
         permissions: Some(permissions.clone()),
+        ask_first: Some(ask_first.clone()),
     }
 }
 
@@ -172,6 +179,7 @@ async fn grant_changed(
         grant_id: grant.grant_id,
         change: grant.change,
         permissions: grant.permissions.clone(),
+        ask_first: Some(grant.ask_first.clone()),
     })
 }
 

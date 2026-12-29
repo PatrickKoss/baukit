@@ -437,6 +437,10 @@ A period that begins before the oldest entry returns the entries there are.
 }
 ```
 
+When an agent had to ask first, the entry has a `decision`: `{"answer": "approved", "pendingActionId": "..."}` or
+`"rejected"`. Only the user's own session can answer, so a client shows it as "approved by you". A rejected
+action has the outcome `denied`.
+
 A field without a value is left out, except `nextCursor`. `actor.kind` is `self`, `member`, `former_member`,
 `support` or `system`. Only an entry of the caller has a `via`, so the credential of another person never shows. The
 answer has no id of a member or of support staff.

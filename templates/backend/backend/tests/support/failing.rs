@@ -4,12 +4,18 @@ use baukit_auth::{
     ApiTokenAuditAccount, ApiTokenStoreError, Principal,
     access::Caller,
     client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
+    pending_action::PendingActionStoreError,
 };
+use baukit_data_subject::activity::ActivityApi;
 use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore};
 {% endif %}use uuid::Uuid;
 
-{% if context.auth_enabled %}use super::ports::{TestApiTokens, TestClientGrants};
+{% if context.auth_enabled %}use super::ports::{
+    TestActivityLabels, TestActivityLog, TestApiTokens, TestClientGrants, TestPendingActions,
+    in_memory_actions, pending_actions_over,
+};
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
@@ -36,7 +42,11 @@ impl ItemRepository for FailingItemRepository {
         Err(outage())
     }
 
-    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, _item: Item{% else %}&self, _item: Item{% endif %}) -> Result<Item, RepositoryError> {
+{% if context.auth_enabled %}    async fn revision(&self, _owner_id: &str, _id: Uuid) -> Result<Option<i64>, RepositoryError> {
+        Err(outage())
+    }
+
+{% endif %}    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, _item: Item{% else %}&self, _item: Item{% endif %}) -> Result<Item, RepositoryError> {
         Err(outage())
     }
 
@@ -103,6 +113,21 @@ pub fn failing_credentials()
         TestApiTokens::InMemory(tokens),
         TestClientGrants::InMemory(grants),
     )
+}
+
+/// An activity feed over a log that fails every call.
+pub fn failing_activity() -> ActivityApi<TestActivityLog, TestActivityLabels> {
+    ActivityApi {
+        log: TestActivityLog::Failing,
+        labels: TestActivityLabels::None,
+    }
+}
+
+/// Pending actions over a store that fails every call.
+pub fn failing_pending_actions() -> Result<PendingActionApi<TestPendingActions>, Box<dyn Error>> {
+    let store = in_memory_actions();
+    store.fail_with(PendingActionStoreError::new("the store is down"));
+    pending_actions_over(TestPendingActions::InMemory(store))
 }
 
 /// A consent store that fails every call, so the consent routes answer 5xx.

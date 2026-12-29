@@ -2,6 +2,7 @@
   "permissions": [
     {
       "action": "delete",
+      "askable": true,
       "onByDefault": false,
       "scope": "items:delete"
     },

@@ -1,7 +1,7 @@
 //! The ports of an account in [`TestPorts`](super::ports::TestPorts), each with a variant per
 //! adapter that a test runs on.
 
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, sync::Arc};
 
 use baukit_audit::{
     ActivityAction, ActivityEntry, ActivityError, ActivityFilter, ActivityLog, AuditAction,
@@ -11,17 +11,19 @@ use baukit_audit::{
 use baukit_auth::{
     ApiToken, ApiTokenAuditAccount, ApiTokenRecord, ApiTokenStore, ApiTokenStoreError, Principal,
     StoredApiToken,
+    access::Caller,
     client_grant::{
         ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, GrantOwner,
         GrantOwnerError, NewClientGrant, ReplacementGrant,
     },
+    pending_action::{NewPendingAction, PendingAction, PendingActionError, PendingActionStore},
 };
 use baukit_core::pagination::{Page, PageParams};
 use baukit_data_subject::{
     activity::{ActivityLabels, LabelSet, WantedLabels},
     consent::{ConsentChange, ConsentError, ConsentRecord, ConsentStore, InMemoryConsentStore},
 };
-use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore};
+use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore, InMemoryPendingActionStore};
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -33,6 +35,7 @@ use {{ context.app_crate }}_bin::ProductActivityLabels;
 use {{ context.app_crate }}_bin::ProductApiTokenStore;
 use {{ context.app_crate }}_bin::ProductClientGrantStore;
 use {{ context.app_crate }}_bin::ProductConsentStore;
+use {{ context.app_crate }}_bin::ProductPendingActionStore;
 use {{ context.app_crate }}_domain::InternalUser;
 use {{ context.app_crate }}_ports::RepositoryError;
 use {{ context.app_crate }}_ports::UserRepository;
@@ -280,10 +283,83 @@ impl ClientGrantStore for TestClientGrants {
     }
 }
 
+type InMemoryActions =
+    InMemoryPendingActionStore<fn(&PendingAction) -> Result<(), PendingActionError>>;
+
+/// Pending actions in memory. An approval changes nothing but the action.
+pub fn in_memory_actions() -> InMemoryActions {
+    InMemoryPendingActionStore::new(|_| Ok(()))
+}
+
+pub enum TestPendingActions {
+    InMemory(InMemoryActions),
+    Postgres(Arc<ProductPendingActionStore>),
+}
+
+impl PendingActionStore for TestPendingActions {
+    async fn ask(&self, action: NewPendingAction) -> Result<PendingAction, PendingActionError> {
+        match self {
+            Self::InMemory(store) => store.ask(action).await,
+            Self::Postgres(store) => store.ask(action).await,
+        }
+    }
+
+    async fn list_for_owner(
+        &self,
+        reader: &Caller,
+        owner_id: Uuid,
+    ) -> Result<Vec<PendingAction>, PendingActionError> {
+        match self {
+            Self::InMemory(store) => store.list_for_owner(reader, owner_id).await,
+            Self::Postgres(store) => store.list_for_owner(reader, owner_id).await,
+        }
+    }
+
+    async fn export_for_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> Result<Vec<PendingAction>, PendingActionError> {
+        match self {
+            Self::InMemory(store) => store.export_for_owner(owner_id).await,
+            Self::Postgres(store) => store.export_for_owner(owner_id).await,
+        }
+    }
+
+    async fn approve(
+        &self,
+        approver: &Caller,
+        owner_id: Uuid,
+        action_id: Uuid,
+    ) -> Result<PendingAction, PendingActionError> {
+        match self {
+            Self::InMemory(store) => store.approve(approver, owner_id, action_id).await,
+            Self::Postgres(store) => store.approve(approver, owner_id, action_id).await,
+        }
+    }
+
+    async fn reject(
+        &self,
+        decider: &Caller,
+        owner_id: Uuid,
+        action_id: Uuid,
+    ) -> Result<PendingAction, PendingActionError> {
+        match self {
+            Self::InMemory(store) => store.reject(decider, owner_id, action_id).await,
+            Self::Postgres(store) => store.reject(decider, owner_id, action_id).await,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum TestActivityLog {
     InMemory(MemoryActivityLog),
     Postgres(PostgresActivityLog),
+    /// Fails every call.
+    Failing,
+}
+
+fn activity_outage() -> ActivityError {
+    ActivityError::Store("the activity log is down".into())
 }
 
 impl ActivityLog for TestActivityLog {
@@ -295,6 +371,7 @@ impl ActivityLog for TestActivityLog {
         match self {
             Self::InMemory(log) => log.record(activity, at).await,
             Self::Postgres(log) => log.record(activity, at).await,
+            Self::Failing => Err(activity_outage()),
         }
     }
 
@@ -307,6 +384,7 @@ impl ActivityLog for TestActivityLog {
         match self {
             Self::InMemory(log) => log.list(owner, filter, page).await,
             Self::Postgres(log) => log.list(owner, filter, page).await,
+            Self::Failing => Err(activity_outage()),
         }
     }
 
@@ -314,6 +392,7 @@ impl ActivityLog for TestActivityLog {
         match self {
             Self::InMemory(log) => log.forget(owner).await,
             Self::Postgres(log) => log.forget(owner).await,
+            Self::Failing => Err(activity_outage()),
         }
     }
 
@@ -325,6 +404,7 @@ impl ActivityLog for TestActivityLog {
         match self {
             Self::InMemory(log) => log.delete_expired(now, limit).await,
             Self::Postgres(log) => log.delete_expired(now, limit).await,
+            Self::Failing => Err(activity_outage()),
         }
     }
 }

@@ -2,7 +2,7 @@
 
 use axum::http::Method;
 use baukit_auth::access::{
-    Access::{self, Granted, Public, SessionOnly},
+    Access::{self, AsksFirst, Granted, Public, SessionOnly},
     AccessTable, AccessTableError, Route,
 };
 
@@ -14,7 +14,7 @@ use crate::openapi_document;
 
 const READ: Access = Granted(&[ITEMS_READ]);
 const WRITE: Access = Granted(&[ITEMS_WRITE]);
-const DELETE: Access = Granted(&[ITEMS_DELETE]);
+const DELETE: Access = AsksFirst(&[ITEMS_DELETE]);
 
 /// The rule of each route. A route without one answers 403 to everyone, and [`access_table`] fails
 /// when the OpenAPI document has an operation without one.
@@ -47,6 +47,9 @@ const DELETE: Access = Granted(&[ITEMS_DELETE]);
     (Method::PATCH, "/agent-grants/{id}", SessionOnly),
     (Method::DELETE, "/agent-grants/{id}", SessionOnly),
     (Method::POST, "/agent-grants/{id}/reconnect", SessionOnly),
+    (Method::GET, "/pending-actions", SessionOnly),
+    (Method::POST, "/pending-actions/{id}/approve", SessionOnly),
+    (Method::POST, "/pending-actions/{id}/reject", SessionOnly),
 {% if context.platform %}    (
         Method::GET,
         "/organizations/{organizationId}/membership",

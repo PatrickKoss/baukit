@@ -8,7 +8,7 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
 };
-use baukit_auth::{AuthState, ProviderVerifier};
+use baukit_auth::{AuthState, ProviderVerifier, client_grant::ManageUrl};
 use baukit_config::BaukitConfig;
 use baukit_data_subject::consent::ConsentService;
 use baukit_ratelimit::{InMemoryRateLimitStore, SharedRateLimitStore};
@@ -23,13 +23,14 @@ use super::{
     erasure::{ErasureFixture, erasure_fixture},
     ports::{
         TestActivityLabels, TestActivityLog, TestApiTokens, TestClientGrants, TestConsent,
-        TestPorts, TestUsers, postgres_items,
+        TestPendingActions, TestPorts, TestUsers, postgres_items,
     },
     sessions::{self, AUDIENCE},
 };
 
 use {{ context.app_crate }}_api::ActivityApi;
 use {{ context.app_crate }}_api::ApiState;
+use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::ApiDependencies;
 use {{ context.app_crate }}_bin::ConsentConfig;
 use {{ context.app_crate }}_bin::ProductConfig;
@@ -38,6 +39,8 @@ use {{ context.app_crate }}_bin::consent_store;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_bin::product_activity;
 use {{ context.app_crate }}_bin::product_credential_stores;
+use {{ context.app_crate }}_bin::product_pending_actions;
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 use {{ context.app_crate }}_services::UserService;
 
@@ -98,6 +101,10 @@ impl World {
         let users = PostgresUserRepository::new(pool.clone(), store);
         let (tokens, grants) = product_credential_stores(&pool, &users)?;
         let activity = product_activity(&pool);
+        let pending = product_pending_actions(
+            PostgresItemRepository::new(pool.clone()),
+            ManageUrl::new(MANAGE_URL)?,
+        );
         let deps = ApiDependencies {
             session_keys: {{ context.app_crate }}_bin::browser_session_keys(
                 pool.clone(),
@@ -112,6 +119,10 @@ impl World {
                     TestApiTokens::Postgres(tokens),
                     TestClientGrants::Postgres(grants),
                 )?,
+                pending_actions: PendingActionApi {
+                    store: Arc::new(TestPendingActions::Postgres(pending.store)),
+                    manage_url: pending.manage_url,
+                },
                 users: UserService::new(Arc::new(TestUsers::Postgres(users))),
                 auth: AuthState::from_shared(Arc::clone(&verifier)),
                 erasure: fixture.erasure.clone(),

@@ -77,6 +77,9 @@ without a stored grant.
   `insufficient_scope`. A permission that only the token lacks keeps the 403 challenge.
 - `Principal::caller()` returns the caller with its grant. Before a tool commits a write, call
   `Caller::recheck` in the transaction. A `GrantRequired` converts into a `ToolError`.
+- `ScopedTool::asks_first` says that the tool stores a pending action when `Caller::asks_first`. It
+  returns the `ApprovalRequired`, which converts into a `ToolError` with the code `approval_required`.
+  On a tool that says `false`, the server refuses such a caller with `must_ask_first`.
 - A write above the daily limit of its credential fails that recheck with a `GrantLimitReached`. It
   converts into a `ToolError` with the code `grant_limit_reached`, `limit`, `resetsAt` and
   `manageUrl`.
@@ -119,6 +122,7 @@ let tool = ScopedTool {
     input_schema: json!({"type": "object"}),
     output_schema: None,
     permissions: &[NOTES_READ, NOTES_WRITE],
+    asks_first: false,
     annotations: Default::default(),
 };
 ```

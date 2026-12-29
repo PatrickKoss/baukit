@@ -1,0 +1,4 @@
+{"v":1,"model":"PendingAction","seq":1,"clock":1,"node":"owner","event":"ChangeAskFirst","args":{},"state":{"asks":false}}
+{"v":1,"model":"PendingAction","seq":2,"clock":2,"node":"agent","event":"DirectCheck","args":{},"state":{}}
+{"v":1,"model":"PendingAction","seq":3,"clock":3,"node":"owner","event":"ChangeAskFirst","args":{},"state":{"asks":true}}
+{"v":1,"model":"PendingAction","seq":4,"clock":4,"node":"agent","event":"DirectCommit","args":{},"state":{"used":1}}
