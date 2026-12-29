@@ -499,6 +499,28 @@ class CopyTest(unittest.TestCase):
             self.assertEqual((copy / "script.sh").read_text(), "#!/bin/sh\ntrue\n")
             self.assertFalse((copy / "gone.md").exists())
 
+    def test_a_listed_file_that_another_step_removes_is_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root, copy = Path(directory, "checkout"), Path(directory, "copy")
+            root.mkdir()
+            mutants.run_process(["git", "init", "-q", str(root)], check=True)
+            (root / "guide.md").write_text("text")
+            (root / "temporary.ts").write_text("")
+            removed = root / "temporary.ts"
+
+            def list_then_remove(path: Path) -> bool:
+                listed = path.is_file()
+                if path == removed:
+                    path.unlink()
+                return listed
+
+            with (
+                mock.patch.object(mutants, "ROOT", root),
+                mock.patch.object(mutants, "is_file_or_link", list_then_remove),
+            ):
+                mutants.sync_copy(copy)
+            self.assertEqual([path.name for path in copy.iterdir()], ["guide.md"])
+
 
 def running(pid: str) -> bool:
     command = ["ps", "-o", "stat=", "-p", pid]

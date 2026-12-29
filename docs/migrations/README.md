@@ -704,6 +704,9 @@ crates and packages your product uses.
     - Run the gate and look for "ran again" at its end. Measure the build of a step named there as "Memory of a build" in
       `docs/gate-remote-hosts.md` describes, and set `workers` and `memory-gib`. The `mutants` build of a crate whose
       `rustc` needs 7 GiB passed with `workers = 2` and `memory-gib = 10`.
+    - A file that another gate step removes while the mutation run copies the repository is left out. Before, the run
+      stopped with `FileNotFoundError`. Put the temporary files of your own steps into `.gitignore`: a file that comes
+      or goes during a mutation run makes the run discard its results.
 81. Web apps: copy `web/e2e/tests/qa-back.spec.ts`. The test waits until a page has no running `fetch`, XHR or script
     request before it notes the headings.
     - If it fails with "the page waits for no request" or with a list of addresses that grew, the page has a request that
