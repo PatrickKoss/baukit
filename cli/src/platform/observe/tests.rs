@@ -371,3 +371,16 @@ fn counted_calls_without_the_recording_rule_are_an_error() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn unsafe_destination_label_never_reaches_edges_or_gaps() -> Result<()> {
+    let bad = "bad|pipe\n<script>";
+    let cluster = Cluster::of_the_map()
+        .with(CALLS, [call("orders-testing", "api", bad)])
+        .with(HOSTS, [host("orders-testing", bad, "api.mail.example")]);
+    let (_, json) = observed(&cluster)?;
+    assert!(!json.contains("bad|pipe"), "{json}");
+    assert!(!json.contains("<script>"), "{json}");
+    assert!(json.contains("whose name the map cannot write"), "{json}");
+    Ok(())
+}

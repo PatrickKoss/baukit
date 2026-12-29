@@ -84,6 +84,12 @@ fn add_call(declared: &Declared, traffic: &Traffic, call: &Call, graph: &mut Gra
         graph.add_gap(not_on_the_map(&call.namespace));
         return Ok(());
     };
+    if NodeId::unknown_destination(&call.destination).is_err() {
+        graph.add_gap(format!(
+            "{caller}: calls of a destination were seen whose name the map cannot write"
+        ));
+        return Ok(());
+    }
     let hosts = traffic
         .hosts
         .get(&(call.namespace.clone(), call.destination.clone()));
