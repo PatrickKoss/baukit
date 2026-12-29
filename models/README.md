@@ -60,6 +60,9 @@ sh models/check.sh                 # every model
 sh models/check.sh JobLease        # one model
 ```
 
+`check.sh` prints each result with its seconds when that run ends, and starts the longest runs first. It takes the
+durations of passed runs from `$TLC_DURATION_CACHE` (default `baukit/tlc-durations.tsv` in the user's cache folder).
+
 `check.sh` uses `$TLA2TOOLS_JAR` (default `.tools/bin/tla2tools`, the version the gate pins, installed by
 `scripts/install-deploy-tools.sh --only tla2tools`) and `$TLC_WORKERS` (default 4), runs TLC with `-deadlock` (the models are finite and stop when their bounds are reached), and exits
 non-zero if any config gives the wrong verdict.
