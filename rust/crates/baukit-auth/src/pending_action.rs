@@ -436,7 +436,7 @@ pub trait PendingActionStore: Send + Sync + 'static {
     /// `approver` has to be the user's own session, and it needs each permission of the action now. So a
     /// user who lost a right since the question cannot use it through the agent. The action runs only
     /// while the credential that asked is alive and allows it. A credential that ended cancels the
-    /// action. After [`PendingActionError::LimitReached`], [`PendingActionError::PermissionDenied`] and
+    /// action, whether or not the object changed. After [`PendingActionError::LimitReached`], [`PendingActionError::PermissionDenied`] and
     /// [`PendingActionError::Outdated`] it still waits.
     fn approve(
         &self,

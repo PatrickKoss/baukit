@@ -228,15 +228,20 @@ Claim(d) ==
     /\ wrong' = wrong \cup Note("expired", Claimable(d, a) /\ expired[a])
     /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, direct, erasure, runs>>
 
-\* The product's write, not committed yet. An outdated object rolls back and answers 409.
+\* The product's write, not committed yet. An outdated object rolls back and answers 409. A dead grant
+\* cancels the action then too. The check has no step of its own, because this transaction wrote nothing.
 Write(d) ==
     LET a == act[d]
         runsIt == VersionRead = "claim" \/ aver[a] = ver
+        checksIt == ~runsIt /\ CredCheck = "last"
         sendsNow == runsIt /\ akind[a] = "send" /\ SendFrom = "transaction"
     IN
     /\ pc[d] = "claimed"
     /\ ObjectFree
-    /\ IF runsIt THEN GoTo(d, "written") ELSE End(d)
+    /\ checksIt => revoker = "idle"
+    /\ IF runsIt THEN GoTo(d, "written")
+       ELSE IF checksIt /\ ~Alive(d) THEN GoTo(d, "cancelling")
+       ELSE End(d)
     /\ runs' = IF sendsNow THEN [runs EXCEPT ![a] = @ + 1] ELSE runs
     /\ wrong' = wrong \cup Note("outdated", runsIt /\ aver[a] # ver)
     /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, direct, erasure>>

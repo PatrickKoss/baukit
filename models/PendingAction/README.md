@@ -15,7 +15,8 @@ the clock passes the expiry.
    not expired. It writes only when the object still has the version in the payload. Then it rechecks the
    grant, counts the write under the daily limit and commits. The statement that decides also drops the payload.
 3. **Refused.** The transaction rolls back. A dead grant cancels the action in a second statement, which
-   changes only a pending action. A reached limit or an outdated object leaves it pending.
+   changes only a pending action. A reached limit leaves it pending, and so does an outdated object while the
+   credential is alive.
 4. **Send.** The transaction enqueues a job with the action id as its key. The job claims the send in a commit of its
    own, which works once per action. Then it checks again that the grant is alive, without a second count, and
    sends. A retry after a crash finds the claim of the lost worker and sends nothing.
@@ -30,7 +31,7 @@ the clock passes the expiry.
 | `DirectCheck`, `DirectCommit` | a write of a grant that need not ask: the door, then the transaction that ends with `Caller::recheck` |
 | `Approve` | `POST /pending-actions/{id}/approve` arrives, also as a retry after a lost answer |
 | `Claim` | `ActionRunner::begin` with `begin_fenced_write`, then the row of the action with `FOR UPDATE`, and only then the clock |
-| `Write` | the product's `ActionRunner::run_in` |
+| `Write` | the product's `ActionRunner::run_in`, and for an outdated object the check of the credential |
 | `Recheck` | the recheck of the stored credential in `PostgresPendingActionStore::approve` |
 | `Commit`, `Answer`, `Crash` | the commit, the answer, and a server that dies before or after the commit |
 | `Cancel` | the second statement after a rollback |

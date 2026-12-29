@@ -348,6 +348,45 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Test
 }
 
 #[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_ended_credential_cancels_its_question_about_a_changed_note() -> Result<(), TestError> {
+    let ask = |owner, credential, note, version| Command::Ask {
+        owner,
+        credential,
+        note,
+        version,
+    };
+    let stream = [
+        Command::End {
+            owner: 0,
+            credential: 1,
+        },
+        ask(0, 0, 0, 1),
+        ask(0, 1, 1, 1),
+        ask(0, 0, 1, 2),
+        ask(0, 1, 2, 1),
+        ask(1, 1, 0, 2),
+        Command::Approve {
+            owner: 0,
+            action: 3,
+        },
+    ];
+    let (_container, pool) = fixture().await?;
+    prepare(&pool).await?;
+    let mut stored = postgres(&pool).await?;
+    let mut fake = memory::driver().await?;
+    let mut last = None;
+    for command in &stream {
+        let answer = stored.apply(command).await;
+        assert_eq!(answer, fake.apply(command).await, "{command:?}");
+        last = Some(answer);
+    }
+    let cancelled = Observed::Decided(PendingActionState::Cancelled);
+    assert_eq!(last, Some(cancelled));
+    Ok(())
+}
+
+#[tokio::test]
 async fn generated_streams_reach_every_outcome() {
     let mut outcomes = BTreeSet::new();
     for seed in 0..STREAMS {
