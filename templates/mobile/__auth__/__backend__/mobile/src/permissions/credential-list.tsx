@@ -1,6 +1,6 @@
 import { useRef, type ReactElement, type ReactNode } from 'react';
 import { Text, View } from 'react-native';
-import type { AgentGrant, ApiToken } from '@baukit/api-runtime/permissions';
+import type { AgentGrant, ApiToken, Permission } from '@baukit/api-runtime/permissions';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../action-button';
@@ -59,16 +59,18 @@ export function CredentialRow({
   name,
   detail,
   credential,
+  known,
   noPermissions,
   children,
 }: {
   readonly name: string;
   readonly detail: string;
   readonly credential: ApiToken | AgentGrant;
+  readonly known: readonly Permission[] | undefined;
   readonly noPermissions?: string;
   readonly children: ReactNode;
 }): ReactElement {
-  const { t, day, label, state } = useTexts();
+  const { t, day, label, limits, state } = useTexts();
   const styles = usePermissionStyles();
   const { createdAt, lastUsedAt, permissions } = credential;
   return (
@@ -81,6 +83,11 @@ export function CredentialRow({
       {permissions.length === 0 ? <Text style={styles.muted}>{noPermissions}</Text> : null}
       {permissions.map((scope) => (
         <Text key={scope} style={styles.text}>{`• ${label(scope)}`}</Text>
+      ))}
+      {limits(known, credential).map((line) => (
+        <Text key={line} style={styles.text}>
+          {line}
+        </Text>
       ))}
       <Text style={styles.muted}>{t('created', { date: day(createdAt) })}</Text>
       <Text style={styles.muted}>

@@ -74,6 +74,30 @@ impl ToolService for WriteTool {
     }
 }
 
+const HELD_BYTES: usize = 128 * 1024;
+
+/// Keeps a large local across an await, as a tool with transactions and nested scopes does.
+struct LargeTool;
+
+impl ToolService for LargeTool {
+    fn tools(&self) -> Vec<ScopedTool> {
+        Vec::new()
+    }
+
+    async fn call(
+        &self,
+        _principal: &Principal,
+        _name: &str,
+        _arguments: Value,
+        _cancellation: CancellationToken,
+    ) -> Result<Value, ToolError> {
+        let held = [1_u8; HELD_BYTES];
+        tokio::task::yield_now().await;
+        let sum: usize = held.iter().copied().map(usize::from).sum();
+        Ok(json!({ "held": sum }))
+    }
+}
+
 fn person() -> Principal {
     let identity = Identity::new(OWNER).with_session();
     Principal::from(identity.clone()).with_caller(Caller::from_principal(&identity))
@@ -129,5 +153,22 @@ async fn a_tool_that_writes_during_an_erasure_stores_nothing() -> TestResult {
     let export = world.get(&world.session(OWNER)?, "/me/export").await?;
     assert_ne!(export.status, StatusCode::OK, "the routes refuse the same");
     assert_eq!(world.count("user_identities").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_tool_that_holds_much_does_not_grow_the_stack_of_its_callers() -> TestResult {
+    let world = World::start().await?;
+    let store = world.fixture.erasure.service.store().clone();
+    let users = PostgresUserRepository::new(world.pool.clone(), store.clone());
+    let tools = AccountTools::new(LargeTool, AccountScopes::new(Arc::new(users), store));
+    let person = person();
+
+    let call = tools.call(&person, "large", json!({}), CancellationToken::new());
+    let size = std::mem::size_of_val(&call);
+    assert!(size < HELD_BYTES, "the call holds {size} bytes");
+    let answer = call.await.map_err(|error| error.code)?;
+    assert_eq!(answer, json!({ "held": HELD_BYTES }));
     Ok(())
 }

@@ -524,7 +524,8 @@ A generated backend has the table, the three places and the routes: `GET /agent-
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
 `GET /permissions` lists what a grant can name. `writeLimitPerDay` and `spendLimitPerDay` in
 `PATCH /agent-grants/{id}` and in `POST /api-tokens` set the limits. A `PATCH` without one keeps that
-limit, and `null` removes it. Every write method takes the `Caller` first and
+limit, and `null` removes it. The settings pages for web and phone show and change both limits. They ask for a
+spending limit as soon as somebody allows a permission with the action `spend`. Every write method takes the `Caller` first and
 calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
 PostgreSQL.
 

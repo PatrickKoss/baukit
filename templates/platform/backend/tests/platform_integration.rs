@@ -92,6 +92,15 @@ impl Drop for Hub {
         .route(
             "/down/platform/v1/erasures/{erasure_id}/receipts",
             post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        )
+        .route(
+            "/finalized/platform/v1/erasures/{erasure_id}/receipts",
+            post(|| async {
+                (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": {"code": "erasure_finalized"}})),
+                )
+            }),
         ){% endif %};
     let task = tokio::spawn(async move { axum::serve(listener, app).await });
 {% if context.auth_enabled %}    Ok(Hub { base, task })
@@ -434,6 +443,15 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
             json!({"state": "completed"})
         )]
     );
+
+    sqlx::query("UPDATE platform_erasures SET reported_at = NULL")
+        .execute(&pool)
+        .await?;
+    let mut closed = config.platform_hub.clone();
+    closed.api_url = Some(format!("{}/finalized", hub.base));
+    let finalized = HubErasureCompletions::new(&config.platform, &closed)?;
+    assert_eq!(report_erasures(&erasures, &finalized).await?, 1);
+    assert!(erasures.unreported(10).await?.is_empty());
 
     assert_eq!(purge_erasure_fences(&erasures).await?, 0);
     sqlx::query("UPDATE platform_erasures SET reported_at = now() - interval '31 days'")

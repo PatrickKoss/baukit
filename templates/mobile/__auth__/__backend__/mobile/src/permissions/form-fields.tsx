@@ -19,6 +19,7 @@ export function TextField({
   value,
   onChange,
   error,
+  inputMode,
   inputRef,
 }: {
   readonly label: string;
@@ -26,6 +27,7 @@ export function TextField({
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly error: string | undefined;
+  readonly inputMode?: 'numeric';
   readonly inputRef: RefObject<TextInput | null>;
 }): ReactElement {
   const styles = usePermissionStyles();
@@ -40,6 +42,7 @@ export function TextField({
         accessibilityLabel={label}
         autoComplete="off"
         autoCorrect={false}
+        inputMode={inputMode}
         onChangeText={onChange}
         ref={inputRef}
         style={[styles.input, error === undefined ? undefined : styles.invalid]}

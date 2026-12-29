@@ -46,11 +46,8 @@ function createPageStyles(theme: AppTheme) {
 
 function createDialogStyles(theme: AppTheme) {
   return StyleSheet.create({
-    backdrop: {
-      backgroundColor: theme.color.surface,
-      flexGrow: 1,
-      justifyContent: 'center',
-    },
+    backdrop: { backgroundColor: theme.color.surface },
+    dialogScroll: { flexGrow: 1, justifyContent: 'center', padding: theme.space.medium },
     dialog: {
       alignSelf: 'center',
       backgroundColor: theme.color.background,

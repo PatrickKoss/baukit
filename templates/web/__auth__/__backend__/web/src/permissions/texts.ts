@@ -1,7 +1,11 @@
 import {
   credentialState,
+  limitFields,
+  MAX_DAILY_LIMIT,
+  nextLimitReset,
   type AgentGrant,
   type ApiToken,
+  type Permission,
   type PermissionFailure,
 } from '@baukit/api-runtime/permissions';
 
@@ -27,6 +31,37 @@ export function formatDay(time: string): string {
   return new Intl.DateTimeFormat(currentLocale(), { dateStyle: 'medium' }).format(new Date(time));
 }
 
+const formatNumber = (value: number): string =>
+  new Intl.NumberFormat(currentLocale()).format(value);
+
+/** The local time at which the daily counts start again. */
+export function formatResetTime(resetAt: number = nextLimitReset()): string {
+  return new Intl.DateTimeFormat(currentLocale(), { timeStyle: 'short' }).format(resetAt);
+}
+
+/** The values that a daily limit may have, for a text. */
+export function limitRange(): { readonly min: string; readonly max: string } {
+  return { min: formatNumber(1), max: formatNumber(MAX_DAILY_LIMIT) };
+}
+
+/** What a token or grant may do at most on one day, and when the day ends if there is a limit. */
+export function limitLines(
+  { copy: { limits } }: Texts,
+  known: readonly Permission[] | undefined,
+  credential: ApiToken | AgentGrant,
+): readonly string[] {
+  const fields = limitFields(known ?? [], credential);
+  const lines = fields.map((field) => {
+    const limit = credential[field];
+    return limit === undefined
+      ? limits.none[field]
+      : fillText(limits.set[field], { limit: formatNumber(limit) });
+  });
+  return fields.some((field) => credential[field] !== undefined)
+    ? [...lines, fillText(limits.reset, { time: formatResetTime() })]
+    : lines;
+}
+
 export function permissionList({ language }: Texts, scopes: readonly string[]): string {
   return new Intl.ListFormat(language).format(
     scopes.map((scope) => permissionLabel(language, scope)),
@@ -41,7 +76,10 @@ export function stateText({ copy }: Texts, credential: ApiToken | AgentGrant): s
 
 export function failureText(texts: Texts, failure: SectionFailure): string {
   const text = texts.copy.failure[failure.code];
-  return failure.code === 'unknown_permission'
-    ? fillText(text, { permissions: permissionList(texts, failure.permissions) })
+  if (failure.code === 'unknown_permission') {
+    return fillText(text, { permissions: permissionList(texts, failure.permissions) });
+  }
+  return failure.code === 'daily_limit_reached'
+    ? fillText(text, { time: formatResetTime(failure.resetAt) })
     : text;
 }

@@ -7977,7 +7977,7 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 3968 mobile/scripts/qa/android-engine-google.sh
+=== 4034 mobile/scripts/qa/android-engine-google.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -8078,6 +8078,7 @@ case "${1:-}" in
   logs) print_device_log "${2:-}" ;;
   version) emulator_version ;;
   devices) check_devices ;;
+  capacity) python3 "$scripts/android-adb.py" --spare-capacity ;;
   keyboard) run_adb --warm-keyboard "$adb" "$2" ;;
   attached) run_adb --attached "$adb" "$2" ;;
   connect) exec bash "$scripts/android-env.sh" reverse "$2" ;;
@@ -8188,7 +8189,7 @@ def main() -> int:
 if __name__ == "__main__":
     sys.exit(main())
 
-=== 3202 mobile/scripts/qa/android.sh
+=== 3339 mobile/scripts/qa/android.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -8200,6 +8201,7 @@ action="${1:-}"
 usage() {
   cat >&2 <<USAGE
 usage: $0 start|boot|install|serial|stop
+       $0 capacity                              google only: fails and prints why when the host has no room for an emulator
        $0 logs DEVICE
        $0 engine|version [SETTINGS_FILE]
 For run-maestro.sh, one engine at a time:
@@ -8289,7 +8291,7 @@ case "$action:$#" in
     print_version
     exec bash "$(engine_script "$engine")" "$action"
     ;;
-  install:1 | serial:1 | devices:1) run_engine 1 "$@" ;;
+  install:1 | serial:1 | devices:1 | capacity:1) run_engine 1 "$@" ;;
   logs:2 | keyboard:2 | attached:2 | connect:2 | open-log:2 | follow-log:2) run_engine 2 "$@" ;;
   processes:3) run_engine 3 "$@" ;;
   unready:*) run_engine 2 "$@" ;;

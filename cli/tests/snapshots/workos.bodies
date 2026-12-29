@@ -9146,7 +9146,7 @@ export default function NotFoundScreen(): ReactElement {
   );
 }
 
-=== 3743 mobile/app/_layout.tsx
+=== 4079 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
@@ -9168,6 +9168,10 @@ import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
 
 const groupOptions = { headerShown: false };
+
+type NoticePage = Parameters<typeof pageOfOneAccount>[0] & {
+  readonly options: { readonly headerShown?: boolean | undefined };
+};
 
 installNativeErrorHandlers(telemetry);
 
@@ -9239,23 +9243,30 @@ function AppNavigator({
     headerStyle: { backgroundColor: theme.color.surface },
     headerTintColor: theme.color.text,
   };
+  const layoutWithNotice = (page: NoticePage) => {
+    const failed = profileError !== undefined;
+    const hasHeader = page.options.headerShown !== false;
+    return (
+      <>
+        {failed ? (
+          <ProfileFailure error={profileError} onRetry={onRetryProfile} belowHeader={hasHeader} />
+        ) : null}
+        <BelowNotice shown={failed && !hasHeader}>{pageOfOneAccount(page)}</BelowNotice>
+      </>
+    );
+  };
   return (
     <AuthenticatedLocalDataProvider {...persistence}>
-      {profileError === undefined ? null : (
-        <ProfileFailure error={profileError} onRetry={onRetryProfile} />
-      )}
-      <BelowNotice shown={profileError !== undefined}>
-        <Stack screenOptions={screenOptions} screenLayout={pageOfOneAccount}>
-          <Stack.Protected guard={!signedIn}>
-            <Stack.Screen name="(auth)" options={groupOptions} />
-          </Stack.Protected>
-          <Stack.Protected guard={signedIn}>
-            <Stack.Screen name="(tabs)" options={groupOptions} />
-            <Stack.Screen name="settings/activity" />
-            <Stack.Screen name="settings/permissions" />
-          </Stack.Protected>
-        </Stack>
-      </BelowNotice>
+      <Stack screenOptions={screenOptions} screenLayout={layoutWithNotice}>
+        <Stack.Protected guard={!signedIn}>
+          <Stack.Screen name="(auth)" options={groupOptions} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn}>
+          <Stack.Screen name="(tabs)" options={groupOptions} />
+          <Stack.Screen name="settings/activity" />
+          <Stack.Screen name="settings/permissions" />
+        </Stack.Protected>
+      </Stack>
     </AuthenticatedLocalDataProvider>
   );
 }
@@ -10926,7 +10937,7 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 3968 mobile/scripts/qa/android-engine-google.sh
+=== 4034 mobile/scripts/qa/android-engine-google.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -11027,6 +11038,7 @@ case "${1:-}" in
   logs) print_device_log "${2:-}" ;;
   version) emulator_version ;;
   devices) check_devices ;;
+  capacity) python3 "$scripts/android-adb.py" --spare-capacity ;;
   keyboard) run_adb --warm-keyboard "$adb" "$2" ;;
   attached) run_adb --attached "$adb" "$2" ;;
   connect) exec bash "$scripts/android-env.sh" reverse "$2" ;;
@@ -11137,7 +11149,7 @@ def main() -> int:
 if __name__ == "__main__":
     sys.exit(main())
 
-=== 3202 mobile/scripts/qa/android.sh
+=== 3339 mobile/scripts/qa/android.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -11149,6 +11161,7 @@ action="${1:-}"
 usage() {
   cat >&2 <<USAGE
 usage: $0 start|boot|install|serial|stop
+       $0 capacity                              google only: fails and prints why when the host has no room for an emulator
        $0 logs DEVICE
        $0 engine|version [SETTINGS_FILE]
 For run-maestro.sh, one engine at a time:
@@ -11238,7 +11251,7 @@ case "$action:$#" in
     print_version
     exec bash "$(engine_script "$engine")" "$action"
     ;;
-  install:1 | serial:1 | devices:1) run_engine 1 "$@" ;;
+  install:1 | serial:1 | devices:1 | capacity:1) run_engine 1 "$@" ;;
   logs:2 | keyboard:2 | attached:2 | connect:2 | open-log:2 | follow-log:2) run_engine 2 "$@" ;;
   processes:3) run_engine 3 "$@" ;;
   unready:*) run_engine 2 "$@" ;;
@@ -16769,7 +16782,7 @@ export const SIGN_IN = { openRegistration: false };
 /** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
 export const OIDC_REDIRECT_PATH = 'oauth';
 
-=== 1803 mobile/src/profile-failure.tsx
+=== 2041 mobile/src/profile-failure.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16785,17 +16798,23 @@ function failureMessage(error: Error): 'accountChanged' | 'accountMismatch' | 'p
   return isPersistenceIdentityMismatchError(error) ? 'accountMismatch' : 'profileFailed';
 }
 
-/** Says that the profile of the signed-in account did not load, and loads it again. */
+/**
+ * Says that the profile of the signed-in account did not load, and loads it again. The native header of a stack always
+ * adds the top inset itself, so the notice belongs below the header of a page, and at the top edge without one.
+ */
 export function ProfileFailure({
   error,
   onRetry,
+  belowHeader,
 }: {
   readonly error: Error;
   readonly onRetry: () => void;
+  readonly belowHeader: boolean;
 }): ReactElement {
   const { t } = useTranslation('status');
   const { theme } = useTheme();
-  const styles = createStyles(theme, useSafeAreaInsets().top);
+  const { top } = useSafeAreaInsets();
+  const styles = createStyles(theme, belowHeader ? 0 : top);
   const message = failureMessage(error);
   return (
     <View accessibilityRole="alert" style={styles.banner} testID="profile-failure">

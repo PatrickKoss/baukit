@@ -11,7 +11,7 @@ use baukit_config::{LiveSecret, Secret};
 use baukit_egress::{AddressPolicy, EgressOptions, GuardedClient};
 use baukit_suite::platform::{
     Credits, ErasureReport, HubClient, HubClientConfig, HubCredits, HubOrganizations,
-    OrganizationDirectory, PlatformTicketSource, TicketSource,
+    HubPreferences, OrganizationDirectory, PlatformTicketSource, TicketSource,
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -62,8 +62,8 @@ async fn record(State(requests): State<Arc<Mutex<Vec<Recorded>>>>, request: Requ
         body: (!bytes.is_empty()).then(|| serde_json::from_slice(&bytes).unwrap_or(Value::Null)),
     });
     (
-        StatusCode::SERVICE_UNAVAILABLE,
-        Json(json!({"error": {"code": "platform_unavailable"}})),
+        StatusCode::FORBIDDEN,
+        Json(json!({"error": {"code": "platform_scope_missing"}})),
     )
         .into_response()
 }
@@ -119,6 +119,8 @@ async fn recorded_requests_of_every_hub_call() -> Result<Vec<Recorded>, Box<dyn 
             },
         )
         .await;
+
+    let _ = HubPreferences::new(hub).read(SUBJECT, 1).await;
 
     server.abort();
     let recorded = requests.lock().expect("requests").clone();
@@ -218,7 +220,7 @@ fn check_body(document: &Value, operation: &Value, request: &Recorded) -> Result
 async fn every_hub_request_matches_the_pinned_platform_contract() -> TestResult {
     let document: Value = serde_json::from_str(OPENAPI)?;
     let requests = recorded_requests_of_every_hub_call().await?;
-    assert_eq!(requests.len(), 10, "{requests:#?}");
+    assert_eq!(requests.len(), 11, "{requests:#?}");
     let failures = requests
         .iter()
         .filter_map(|request| {

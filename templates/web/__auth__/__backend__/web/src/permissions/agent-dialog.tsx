@@ -9,16 +9,16 @@ import {
   type AgentGrantChange,
   type GrantForm,
   type Permission,
-  type PermissionField,
 } from '@baukit/api-runtime/permissions';
 
 import { AccessibleDialog } from '../accessible-dialog';
 import { fillText } from '../fill-text';
 import { TextField } from '../text-field';
-import { focusFirstInvalid } from '../validation';
 import { DialogEnd, type DialogState } from './dialog-parts';
 import { ExpiryField, PermissionFields } from './form-fields';
+import { LimitFields } from './limit-fields';
 import { formatDay, useTexts } from './texts';
+import { useFormErrors } from './use-form-errors';
 
 export function AgentDialog({
   grant,
@@ -32,18 +32,15 @@ export function AgentDialog({
 }): ReactElement {
   const { copy } = useTexts();
   const [form, setForm] = useState(() => grantForm(grant));
-  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const label = useRef<HTMLInputElement>(null);
-  const refused = state.failure?.code === 'invalid_fields' ? state.failure.fields : [];
-  const errorOf = (field: PermissionField, text: string): string | undefined =>
-    invalid.includes(field) || refused.includes(field) ? text : undefined;
+  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, { label });
   const change = (patch: Partial<GrantForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
-    const fields = invalidGrantFields(form);
-    setInvalid(fields);
-    if (focusFirstInvalid([{ invalid: fields.includes('label'), element: label.current }])) return;
+    const fields = invalidGrantFields(known, form);
+    mark(fields);
+    if (fields.length > 0) return;
     if (isGrantChanged(grant, form)) onSubmit(grantChange(grant, form));
     else state.onClose();
   };
@@ -80,6 +77,14 @@ export function AgentDialog({
             change({ permissions });
           }}
           selected={form.permissions}
+        />
+        <LimitFields
+          credential={grant}
+          errorOf={errorOf}
+          form={form}
+          inputRefs={limitInputs}
+          known={known}
+          onChange={change}
         />
         <ExpiryField
           days={form.expiresInDays}

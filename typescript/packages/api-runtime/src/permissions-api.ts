@@ -57,6 +57,10 @@ export interface AgentGrant extends Credential {
 export interface NewApiToken {
   readonly name: string;
   readonly permissions: readonly string[];
+  /** Most writes on one day in UTC. Without it there is no limit. */
+  readonly writeLimitPerDay?: number;
+  /** Most units to spend on one day in UTC. Without it there is no limit. */
+  readonly spendLimitPerDay?: number;
   readonly expiresInDays: number;
 }
 

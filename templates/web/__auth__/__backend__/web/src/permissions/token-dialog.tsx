@@ -1,18 +1,20 @@
 import { useRef, useState, type ReactElement } from 'react';
 import {
   invalidTokenFields,
+  newToken,
   newTokenForm,
   type NewApiToken,
   type Permission,
-  type PermissionField,
+  type TokenForm,
 } from '@baukit/api-runtime/permissions';
 
 import { AccessibleDialog } from '../accessible-dialog';
 import { TextField } from '../text-field';
-import { focusFirstInvalid } from '../validation';
 import { DialogEnd, type DialogState } from './dialog-parts';
 import { ExpiryField, PermissionFields } from './form-fields';
+import { LimitFields } from './limit-fields';
 import { useTexts } from './texts';
+import { useFormErrors } from './use-form-errors';
 
 export function TokenDialog({
   known,
@@ -24,26 +26,19 @@ export function TokenDialog({
 }): ReactElement {
   const { copy } = useTexts();
   const [form, setForm] = useState(() => newTokenForm(known));
-  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const name = useRef<HTMLInputElement>(null);
   const firstPermission = useRef<HTMLInputElement>(null);
-  const refused = state.failure?.code === 'invalid_fields' ? state.failure.fields : [];
-  const errorOf = (field: PermissionField, text: string): string | undefined =>
-    invalid.includes(field) || refused.includes(field) ? text : undefined;
-  const change = (patch: Partial<NewApiToken>): void => {
+  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, {
+    name,
+    permissions: firstPermission,
+  });
+  const change = (patch: Partial<TokenForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
-    const fields = invalidTokenFields(form);
-    setInvalid(fields);
-    if (fields.length === 0) {
-      onSubmit({ ...form, name: form.name.trim() });
-      return;
-    }
-    focusFirstInvalid([
-      { invalid: fields.includes('name'), element: name.current },
-      { invalid: fields.includes('permissions'), element: firstPermission.current },
-    ]);
+    const fields = invalidTokenFields(known, form);
+    mark(fields);
+    if (fields.length === 0) onSubmit(newToken(form));
   };
   return (
     <AccessibleDialog
@@ -79,6 +74,13 @@ export function TokenDialog({
             change({ permissions });
           }}
           selected={form.permissions}
+        />
+        <LimitFields
+          errorOf={errorOf}
+          form={form}
+          inputRefs={limitInputs}
+          known={known}
+          onChange={change}
         />
         <ExpiryField
           days={form.expiresInDays}

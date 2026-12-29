@@ -57,6 +57,11 @@
   font-weight: var(--bk-typography-weight-bold);
 }
 
+.limits {
+  display: grid;
+  gap: 8px;
+}
+
 .permission {
   display: flex;
   align-items: center;
