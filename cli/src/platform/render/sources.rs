@@ -15,7 +15,10 @@ use super::{
     step::{Step, Stop, below, gap},
 };
 use crate::{
-    platform::lock::{Lock, is_revision},
+    platform::{
+        lock::{Lock, is_revision},
+        object::text,
+    },
     policy::{ToolOutput, Tools, name_of, namespace_of},
 };
 
@@ -293,13 +296,6 @@ fn label(source: &Value) -> String {
         namespace_of(source).unwrap_or_default(),
         name_of(source)
     )
-}
-
-pub fn text<'a>(object: &'a Value, pointer: &str) -> Option<&'a str> {
-    object
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
 }
 
 /// `host/owner/name`, the same for every way to write the URL of a repository.

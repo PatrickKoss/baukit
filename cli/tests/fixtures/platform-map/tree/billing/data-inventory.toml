@@ -1,0 +1,17 @@
+[processing]
+controller = "Acme"
+contact = "privacy@acme.example"
+data_subjects = "customers"
+
+[egress.hub]
+recipient = "the hub that links the apps"
+role = "own-infrastructure"
+purpose = "list the linked apps"
+location = "EU"
+
+[egress.reports]
+recipient = "the report store"
+role = "own-infrastructure"
+purpose = "keep the monthly reports"
+location = "EU"
+callers = ["outside-chart"]

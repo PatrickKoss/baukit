@@ -1,0 +1,23 @@
+# The platform parts of baukit that span two namespaces, share one or have another name than it.
+
+[[member]]
+namespace = "observability-agents"
+node = "platform/observability"
+
+[[member]]
+namespace = "platform-redis"
+node = "platform/redis"
+
+[groups]
+"platform/cert-manager" = "edge"
+"platform/cnpg-system" = "data"
+"platform/falco" = "security"
+"platform/flagger-system" = "delivery"
+"platform/flux-system" = "delivery"
+"platform/keycloak" = "identity"
+"platform/kyverno" = "security"
+"platform/observability" = "observability"
+"platform/postgres" = "data"
+"platform/redis" = "data"
+"platform/tailscale" = "edge"
+"platform/traefik" = "edge"
