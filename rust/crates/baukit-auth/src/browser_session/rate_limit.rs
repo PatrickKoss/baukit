@@ -13,7 +13,7 @@ pub struct BrowserSessionRateLimit {
     pub burst: u64,
 }
 
-/// Per client IP bucket for exchange, refresh and logout.
+/// Per client IP bucket for every browser session route.
 pub const AUTH_SESSION_IP_LIMIT: BrowserSessionRateLimit = BrowserSessionRateLimit {
     group: "auth-session-ip",
     requests_per_minute: 30,
@@ -33,7 +33,7 @@ pub const AUTH_SESSION_ID_LIMIT: BrowserSessionRateLimit = BrowserSessionRateLim
 /// names are fixed; `BrowserSessionConfig::with_rate_limits` resets them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BrowserSessionRateLimits {
-    /// Bucket per client IP for exchange, refresh and logout.
+    /// Bucket per client IP for every browser session route.
     pub client_ip: BrowserSessionRateLimit,
     /// Bucket per session id for refresh.
     pub session_id: BrowserSessionRateLimit,
