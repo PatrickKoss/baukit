@@ -5,7 +5,7 @@ import {
   type OAuthSessionOutcome,
 } from '@baukit/integrations-client';
 import type { SuiteClient } from './api.js';
-import { SuiteFlowError, type SuiteLink } from './api.js';
+import { SuiteFlowError, type SuiteLink, type SuiteRequestOptions } from './api.js';
 import { SUITE_CONNECT_LIMIT_MS } from './connect-limit.js';
 import {
   checkedAuthorizeUrl,
@@ -110,10 +110,16 @@ export class SuiteSession {
   public dropPreparing(): void {
     for (const attempt of this.#attempts) this.#drop(attempt);
   }
-  public handleRedirect(url: string): Promise<SuiteConnectionResult> {
+  /** Pass `passNetworkHold: true` when a person pressed a button for it. */
+  public handleRedirect(
+    url: string,
+    options?: SuiteRequestOptions,
+  ): Promise<SuiteConnectionResult> {
     if (this.#nativeConnection !== undefined) return this.#nativeConnection;
     if (this.#redirect?.url === url) return this.#redirect.result;
-    const result = this.#coordinator.handleRedirect(url).then((outcome) => this.complete(outcome));
+    const result = this.#coordinator
+      .handleRedirect(url)
+      .then((outcome) => this.complete(outcome, options));
     this.#redirect = { url, result };
     return result;
   }
@@ -121,7 +127,10 @@ export class SuiteSession {
     attempt.abort();
     if (!this.#nativeOpen) this.#nativeConnection = undefined;
   }
-  private async complete(outcome: OAuthSessionOutcome): Promise<SuiteConnectionResult> {
+  private async complete(
+    outcome: OAuthSessionOutcome,
+    options?: SuiteRequestOptions,
+  ): Promise<SuiteConnectionResult> {
     if (outcome.type === 'cancelled') return outcome;
     if (outcome.type !== 'success') throw new SuiteFlowError('suite_code_invalid');
     const params = outcome.callbackParams;
@@ -139,7 +148,7 @@ export class SuiteSession {
     return {
       type: 'connected',
       requestId,
-      link: await this.options.client.complete(requestId, code),
+      link: await this.options.client.complete(requestId, code, options),
     };
   }
 }

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -92,22 +93,28 @@ interface SettledOrganizationPlan {
 /** An organization's plan state with `retry`, which reads the plan again. */
 export type OrganizationPlan = OrganizationPlanState & { readonly retry: () => void };
 
-/** Loads the plan of the organization the account acts for. */
+/** Loads the plan of the organization the account acts for. `retry` passes the network hold. */
 export function useOrganizationPlan(
   backend: Pick<EntitlementBackend, 'organizationEntitlement'>,
   organizationId: string,
 ): OrganizationPlan {
   const [attempt, setAttempt] = useState(0);
   const [settled, setSettled] = useState<SettledOrganizationPlan | null>(null);
+  const pressed = useRef(false);
   const retry = useCallback(() => {
+    pressed.current = true;
     setAttempt((previous) => previous + 1);
   }, []);
   useEffect(() => {
     let active = true;
+    const passNetworkHold = pressed.current;
+    pressed.current = false;
     const settle = (state: OrganizationPlanState): void => {
       if (active) setSettled({ backend, organizationId, attempt, state });
     };
-    const load = backend.organizationEntitlement?.(organizationId) ?? Promise.resolve(null);
+    const load =
+      backend.organizationEntitlement?.(organizationId, { passNetworkHold }) ??
+      Promise.resolve(null);
     load.then(
       (entitlement) => {
         settle(

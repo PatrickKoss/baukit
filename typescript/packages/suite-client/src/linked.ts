@@ -1,4 +1,5 @@
 import { ignoreFailure } from '@baukit/async';
+import type { SuiteRequestOptions } from './api.js';
 import { suiteFailure } from './failure.js';
 import type { SuiteSession } from './session.js';
 import type { SuiteNavigationStore } from './navigation.js';
@@ -14,7 +15,7 @@ export interface SuiteLinkedOptions {
   readonly navigation: SuiteNavigationStore;
   readonly scrubHistory: (path: string) => void;
   /** A rejection keeps the completion notice; the link already exists. */
-  readonly refresh: () => Promise<void>;
+  readonly refresh: (options?: SuiteRequestOptions) => Promise<void>;
 }
 /** Retains the callback in memory while removing codes from browser history. */
 export class SuiteLinkedMachine {
@@ -26,7 +27,12 @@ export class SuiteLinkedMachine {
   public get state(): LinkedState {
     return this.#state;
   }
-  public async restore(restoring: boolean, signedIn: boolean): Promise<LinkedState> {
+  /** Pass `passNetworkHold: true` when a person pressed a button for it. */
+  public async restore(
+    restoring: boolean,
+    signedIn: boolean,
+    options?: SuiteRequestOptions,
+  ): Promise<LinkedState> {
     if (restoring) return this.#state;
     if (!signedIn) {
       this.#state = {
@@ -35,7 +41,7 @@ export class SuiteLinkedMachine {
       };
       return this.#state;
     }
-    this.#operation ??= this.complete();
+    this.#operation ??= this.complete(options);
     return this.#operation;
   }
   /** A web sign-in leaves the page, so its return path is stored and must not hold the one-time code. */
@@ -43,11 +49,11 @@ export class SuiteLinkedMachine {
     if (this.options.platform === 'web') return LINKED_PATH;
     return `${LINKED_PATH}${new URL(this.options.originalUrl).search}`;
   }
-  private async complete(): Promise<LinkedState> {
+  private async complete(options?: SuiteRequestOptions): Promise<LinkedState> {
     this.#state = { type: 'completing' };
     try {
-      const result = await this.options.session.handleRedirect(this.options.originalUrl);
-      await ignoreFailure(this.options.refresh(), 'the connection is stored already');
+      const result = await this.options.session.handleRedirect(this.options.originalUrl, options);
+      await ignoreFailure(this.options.refresh(options), 'the connection is stored already');
       this.#state = {
         type: 'connected_apps',
         ...(result.type === 'connected'

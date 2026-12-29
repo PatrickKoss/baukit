@@ -117,7 +117,8 @@ mod tracing;
 mod webhook;
 
 pub use access_table::{
-    AccessTableReport, AccessTableViolations, assert_access_table, check_access_table,
+    AccessTableCaller, AccessTableReport, AccessTableViolations, assert_access_table,
+    assert_access_table_with_callers, check_access_table, check_access_table_with_callers,
 };
 pub use api_token::InMemoryApiTokenStore;
 pub use auth::{
