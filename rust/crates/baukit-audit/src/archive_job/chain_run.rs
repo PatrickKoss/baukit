@@ -136,3 +136,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
 #[cfg(test)]
 #[path = "chain_run_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "chain_commit_tests.rs"]
+mod commit_tests;

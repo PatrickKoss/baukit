@@ -3,6 +3,7 @@
 mod activity;
 mod adapter_vs_fake;
 mod archive;
+mod archive_rights;
 mod archive_schema;
 mod chains;
 mod confidential_read;

@@ -101,6 +101,12 @@ class AddNewTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name, "head")
         self.release = Path(directory.name, "release")
+        self.release_plan('[[crate]]\nname = "jobs"\n[[crate]]\nname = "sync"\n')
+
+    def release_plan(self, crates: str) -> None:
+        manifest = self.release / "rust" / "migrations.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(f'postgres_image = ""\n{crates}[shipped]\nfiles = []\n')
 
     def migration(self, root: Path, crate: str, name: str, sql: str) -> Path:
         path = root / "rust" / "crates" / crate / "migrations" / name
@@ -143,6 +149,25 @@ class AddNewTest(unittest.TestCase):
         check_migrations.add_new(plan, self.release, self.root)
         self.assertIn("SELECT 3;", base.read_text())
         self.assertEqual(separate.read_text(), "SELECT 2;\n")
+
+    def add_to_sync_after_jobs(self) -> str:
+        self.in_both("jobs", "0001_a.sql", "SELECT 1;\n")
+        released = self.in_both("sync", "0001_a.sql", "SELECT 9;\n")
+        self.migration(self.root, "sync", "0002_b.sql", "SELECT 10;\n")
+        plan = check_migrations.Plan(
+            [{"name": "jobs"}, {"name": "sync", "after": ["jobs"]}], frozenset(), ""
+        )
+        check_migrations.add_new(plan, self.release, self.root)
+        return " ".join(
+            line for line in released.read_text().splitlines() if line.startswith("SELECT")
+        )
+
+    def test_the_tables_of_a_crate_that_after_names_since_the_release_come_first(self) -> None:
+        self.assertEqual(self.add_to_sync_after_jobs(), "SELECT 9; SELECT 1; SELECT 10;")
+
+    def test_a_crate_that_after_named_in_the_release_is_not_added_again(self) -> None:
+        self.release_plan('[[crate]]\nname = "jobs"\n[[crate]]\nname = "sync"\nafter = ["jobs"]\n')
+        self.assertEqual(self.add_to_sync_after_jobs(), "SELECT 9; SELECT 10;")
 
     def test_the_joined_file_runs_in_one_transaction(self) -> None:
         last = self.in_both(

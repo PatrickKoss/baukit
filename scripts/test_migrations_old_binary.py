@@ -68,6 +68,7 @@ class OldBinaryTest(unittest.TestCase):
         for root in (self.sandbox.root, self.sandbox.root / "release"):
             program(root / MIGRATIONS / "0001_a.sql", "SELECT 1;\n")
             program(root / SYNC_MIGRATIONS / "0001_a.sql", "SELECT 9;\n")
+            program(root / "rust/migrations.toml", MANIFEST.replace("{tests}", ""))
 
     def run_step(self, tests: str, **environment: str) -> subprocess.CompletedProcess[str]:
         program(self.sandbox.root / "rust/migrations.toml", MANIFEST.replace("{tests}", tests))

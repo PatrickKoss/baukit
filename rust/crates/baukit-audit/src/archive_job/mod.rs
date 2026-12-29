@@ -4,6 +4,8 @@ mod activity_segment;
 mod chain_run;
 mod chain_segment;
 mod error;
+#[cfg(test)]
+mod fixture;
 mod limits;
 mod lines;
 mod postgres;

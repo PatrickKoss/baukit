@@ -252,11 +252,20 @@ def double_apply(plan: Plan) -> int:
     return 1 if errors else 0
 
 
+def new_parents(crate: dict, released: list[dict]) -> list[str]:
+    """The crates that `after` names now and did not name in the release. The release's tests of
+    this crate apply no migration of theirs."""
+    before = next((other for other in released if other["name"] == crate["name"]), {})
+    return [name for name in crate.get("after", []) if name not in before.get("after", [])]
+
+
 def add_new(plan: Plan, release: Path, root: Path = ROOT) -> list[str]:
     """Adds each crate's new migrations to the end of its last released file that is not
-    `separate`. Every test that builds the released schema applies that file, from the file or from
-    the crate's constant. A crate that the release does not have is left out."""
+    `separate`, behind the migrations of every crate that `after` names since the release. Every
+    test that builds the released schema applies that file, from the file or from the crate's
+    constant. A crate that the release does not have is left out."""
     added = []
+    released_crates = load_plan(release / "rust" / "migrations.toml").crates
     for crate in plan.crates:
         migrations = Path("rust", "crates", crate["name"], "migrations")
         released = sorted((release / migrations).glob("*.sql"))
@@ -266,7 +275,12 @@ def add_new(plan: Plan, release: Path, root: Path = ROOT) -> list[str]:
             continue
         separate = crate.get("separate", [])
         base = [path for path in released if path.name not in separate][-1]
-        base.write_text(one_script([base, *new]), encoding="utf-8")
+        parents = [
+            path
+            for parent in new_parents(crate, released_crates)
+            for path in sorted((root / "rust" / "crates" / parent / "migrations").glob("*.sql"))
+        ]
+        base.write_text(one_script([base, *parents, *new]), encoding="utf-8")
         added += [path.relative_to(root).as_posix() for path in new]
     return added
 

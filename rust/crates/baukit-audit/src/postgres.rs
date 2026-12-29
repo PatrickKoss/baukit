@@ -121,18 +121,14 @@ pub async fn append_in_transaction(
     append_to(connection, tenant, chain, event, occurred_at).await
 }
 
-/// Whether the consent chain of the subject has a consent, as an entry row or in the archive. The tables of the
-/// archive come with a later migration, which a product without an archive may not have.
+/// Whether the consent chain of the subject has a consent, as an entry row or in the archive.
 async fn has_consents(
     connection: &mut PgConnection,
     tenant: &TenantId,
     subject: SubjectRef,
 ) -> Result<bool, AuditError> {
-    let archive: bool =
-        sqlx::query_scalar("SELECT to_regclass('baukit_audit_archived_consents') IS NOT NULL")
-            .fetch_one(&mut *connection)
-            .await?;
-    let sql = if archive {
+    let chain = AuditChain::Consent.key(tenant);
+    let sql = if has_archive(connection, &chain).await? {
         "SELECT EXISTS (SELECT 1 FROM baukit_audit_entries \
          WHERE tenant_id = $1 AND subject = $2 AND event_type = 'consent_changed') \
          OR EXISTS (SELECT 1 FROM baukit_audit_archived_consents \
@@ -142,10 +138,29 @@ async fn has_consents(
          WHERE tenant_id = $1 AND subject = $2 AND event_type = 'consent_changed')"
     };
     Ok(sqlx::query_scalar(sql)
-        .bind(AuditChain::Consent.key(tenant))
+        .bind(chain)
         .bind(subject.as_uuid())
         .fetch_one(connection)
         .await?)
+}
+
+/// Whether a segment of the archive holds the start of the chain. The archive comes with a later migration,
+/// which a product may not have yet.
+async fn has_archive(connection: &mut PgConnection, chain: &str) -> Result<bool, AuditError> {
+    let migrated: bool = sqlx::query_scalar(
+        "SELECT to_regprocedure('baukit_audit_archive_started(text)') IS NOT NULL",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    if !migrated {
+        return Ok(false);
+    }
+    Ok(
+        sqlx::query_scalar("SELECT baukit_audit_archive_started($1)")
+            .bind(chain)
+            .fetch_one(connection)
+            .await?,
+    )
 }
 
 /// Locks the head of the chain and returns its last `seq` and hash. The first entry of a tenant also creates

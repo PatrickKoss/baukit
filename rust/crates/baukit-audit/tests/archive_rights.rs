@@ -1,0 +1,214 @@
+//! What a login with only the rights of the audit log may do once the tables of the archive exist.
+use std::{error::Error, num::NonZeroU32};
+
+use baukit_audit::{
+    Actor, AuditChain, AuditEvent, AuditLog as _, LoginMethod, Outcome,
+    POSTGRES_ACTIVITY_MIGRATION_SQL, POSTGRES_ARCHIVE_MIGRATION_SQL, POSTGRES_MIGRATION_SQL,
+    PostgresAuditLog, RetentionCursor, RetentionPolicy, RetentionWork, SubjectRef, TenantId,
+};
+use baukit_test::{PostgresAppRole, PostgresTestContainer, PostgresTestOptions};
+use jiff::{SignedDuration, Timestamp};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use uuid::Uuid;
+
+const APP_ROLE: &str = "audit_app";
+/// The rights that a login needed before the archive.
+const AUDIT_RIGHTS: &str = "GRANT USAGE ON SCHEMA public TO audit_app; \
+    GRANT SELECT, INSERT, DELETE ON baukit_audit_entries TO audit_app; \
+    GRANT UPDATE (payload) ON baukit_audit_entries TO audit_app; \
+    GRANT SELECT, INSERT, UPDATE ON baukit_audit_heads TO audit_app; \
+    GRANT SELECT, INSERT, DELETE ON baukit_audit_subjects TO audit_app";
+const INSUFFICIENT_PRIVILEGE: &str = "42501";
+
+struct Fixture {
+    _container: PostgresTestContainer,
+    owner: PgPool,
+    app: PgPool,
+    log: PostgresAuditLog,
+    start: Timestamp,
+}
+
+impl Fixture {
+    /// The tables of the audit log, and one login that owns none of them.
+    async fn before_the_archive() -> Result<Self, Box<dyn Error>> {
+        let role = PostgresAppRole::new(APP_ROLE, "audit-app")?.with_migration_grants_only();
+        let container = PostgresTestOptions::new()
+            .with_app_role(role)
+            .start()
+            .await?;
+        let owner = PgPool::connect(container.connection_url()).await?;
+        for sql in [
+            POSTGRES_MIGRATION_SQL,
+            POSTGRES_ACTIVITY_MIGRATION_SQL,
+            AUDIT_RIGHTS,
+        ] {
+            sqlx::raw_sql(sql).execute(&owner).await?;
+        }
+        let url = container.app_connection_url().ok_or("no app role")?;
+        let app = PgPoolOptions::new().max_connections(1).connect(url).await?;
+        let log = PostgresAuditLog::new(app.clone());
+        let start = Timestamp::from_second(Timestamp::now().as_second())? - days(1000);
+        Ok(Self {
+            _container: container,
+            owner,
+            app,
+            log,
+            start,
+        })
+    }
+
+    async fn add_the_archive(&self) -> Result<(), sqlx::Error> {
+        sqlx::raw_sql(POSTGRES_ARCHIVE_MIGRATION_SQL)
+            .execute(&self.owner)
+            .await?;
+        Ok(())
+    }
+
+    async fn log_in(&self, tenant: &TenantId, day: i64) -> Result<(), Box<dyn Error>> {
+        let login = AuditEvent::Login {
+            subject: SubjectRef::from_uuid(Uuid::new_v4()),
+            method: LoginMethod::Oidc,
+            outcome: Outcome::Succeeded,
+        };
+        self.log
+            .append(tenant, &login, self.start + days(day))
+            .await?;
+        Ok(())
+    }
+
+    async fn last_seq(&self, tenant: &TenantId) -> Result<Option<u64>, Box<dyn Error>> {
+        let head = self.log.head(tenant, AuditChain::Main).await?;
+        Ok(head.map(|head| head.seq))
+    }
+
+    async fn purge(&self, tenant: &TenantId) -> Result<u64, Box<dyn Error>> {
+        let batch = self
+            .log
+            .retain_batch(
+                tenant,
+                &RetentionPolicy::default(),
+                Timestamp::now(),
+                RetentionCursor {
+                    chain: AuditChain::Main,
+                    work: RetentionWork::Delete,
+                },
+                NonZeroU32::new(10).ok_or("no rows")?,
+            )
+            .await?;
+        Ok(batch.outcome.deleted)
+    }
+
+    async fn refusal(&self, sql: &'static str) -> Option<String> {
+        let error = sqlx::raw_sql(sql).execute(&self.app).await.err()?;
+        error
+            .into_database_error()?
+            .code()
+            .map(|code| code.into_owned())
+    }
+}
+
+fn days(count: i64) -> SignedDuration {
+    SignedDuration::from_hours(24 * count)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_login_with_the_rights_of_the_log_still_appends() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::before_the_archive().await?;
+    let (old, new) = (TenantId::new("old")?, TenantId::new("new")?);
+    fixture.log_in(&old, 0).await?;
+    fixture.add_the_archive().await?;
+
+    fixture.log_in(&old, 1).await?;
+    fixture.log_in(&new, 1).await?;
+
+    assert_eq!(fixture.last_seq(&old).await?, Some(2));
+    assert_eq!(fixture.last_seq(&new).await?, Some(1));
+    for refused in [
+        "INSERT INTO baukit_audit_archive_chains (tenant_id, kind) VALUES ('other', 'main')",
+        "UPDATE baukit_audit_archive_chains SET oldest_at = now()",
+        "DELETE FROM baukit_audit_archive_chains",
+        "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
+         VALUES (gen_random_uuid(), 'main', 'old', 'writing', 1, now())",
+        "UPDATE baukit_audit_archive_segments SET status = 'stored'",
+        "SELECT baukit_audit_archive_follow_head()",
+    ] {
+        assert_eq!(
+            fixture.refusal(refused).await.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "{refused}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_login_with_the_rights_of_the_log_still_purges_and_records_erasures()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::before_the_archive().await?;
+    let tenant = TenantId::new("tenant-a")?;
+    fixture.add_the_archive().await?;
+    fixture.log_in(&tenant, 0).await?;
+    fixture.log_in(&tenant, 900).await?;
+
+    assert_eq!(fixture.purge(&tenant).await?, 1);
+    let head = fixture.log.head(&tenant, AuditChain::Main).await?;
+    assert_eq!(head.map(|head| head.anchor_seq), Some(2));
+
+    let erased = AuditEvent::SubjectErased {
+        subject: SubjectRef::from_uuid(Uuid::new_v4()),
+        actor: Actor::System,
+        request_id: Uuid::new_v4(),
+    };
+    let entry = fixture
+        .log
+        .append(&tenant, &erased, Timestamp::now())
+        .await?;
+    assert_eq!(entry.chain, AuditChain::Main);
+    Ok(())
+}
+
+/// The session of the login resolves its temporary tables first.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_temporary_table_does_not_stand_in_for_the_archive() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::before_the_archive().await?;
+    let tenant = TenantId::new("tenant-a")?;
+    fixture.add_the_archive().await?;
+    fixture.log_in(&tenant, 0).await?;
+    fixture.log_in(&tenant, 1).await?;
+    sqlx::raw_sql(
+        "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
+         VALUES ('00000000-0000-4000-8000-000000000001', 'main', 'tenant-a', 'writing', 1, now()); \
+         UPDATE baukit_audit_archive_segments SET status = 'stored', first_seq = seq, \
+           last_seq = seq, first_prev_hash = prev_hash, last_hash = entry.hash, \
+           first_at = occurred_at, last_at = occurred_at \
+         FROM baukit_audit_entries AS entry WHERE entry.seq = 1; \
+         UPDATE baukit_audit_archive_chains AS chain SET first_seq = segment.first_seq, \
+           first_prev_hash = segment.first_prev_hash \
+         FROM baukit_audit_archive_segments AS segment;",
+    )
+    .execute(&fixture.owner)
+    .await?;
+    sqlx::raw_sql(
+        "CREATE TEMPORARY TABLE baukit_audit_archive_segments AS \
+         SELECT 'tenant-a'::text AS tenant_id, 'stored'::text AS status, 1::bigint AS first_seq, \
+           head.anchor_prev_hash AS first_prev_hash, 2::bigint AS last_seq, head.hash AS last_hash \
+         FROM baukit_audit_heads AS head; \
+         CREATE TEMPORARY TABLE baukit_audit_archive_chains (tenant_id text, first_seq bigint)",
+    )
+    .execute(&fixture.app)
+    .await?;
+
+    let moved =
+        sqlx::raw_sql("UPDATE baukit_audit_heads SET anchor_seq = 3, anchor_prev_hash = hash")
+            .execute(&fixture.app)
+            .await;
+    let refused = moved.err().map(|error| error.to_string());
+    let guard = "no stored segment holds the entries before the new anchor";
+    assert!(refused.is_some_and(|text| text.contains(guard)));
+    let head = fixture.log.head(&tenant, AuditChain::Main).await?;
+    assert_eq!(head.map(|head| head.anchor_seq), Some(1));
+    Ok(())
+}

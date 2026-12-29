@@ -239,10 +239,15 @@ So do not let the API and the worker log in as the owner of the tables. Their lo
 `SELECT ... FOR UPDATE` on the entries is covered by `UPDATE (payload)`. A login that only appends needs
 neither `DELETE` nor `UPDATE (payload)`. See [Retention](#retention) for a purge with a login of its own.
 
-`migrations/0003_baukit_audit_archive.sql` adds the tables of the [archive](#the-archive-of-the-chains). Its trigger on
-`baukit_audit_heads` keeps one row for each chain, also in a product without an archive. So every login that
-appends needs `SELECT`, `INSERT` and `UPDATE` on `baukit_audit_archive_chains`, and `SELECT` on
-`baukit_audit_archived_consents`. The triggers of these tables also raise SQLSTATE `42501` for:
+`migrations/0003_baukit_audit_archive.sql` adds the tables of the [archive](#the-archive-of-the-chains). Its triggers on
+`baukit_audit_heads` keep one row for each chain, also in a product without an archive. They run with the rights of
+the login that applied the migration, so appends and the purge need no new rights. No login of the API or the
+worker should write these tables. Revoke `INSERT`, `UPDATE` and `DELETE` when your default privileges give them.
+
+Two kinds of logins need `SELECT` on `baukit_audit_archived_consents` once an archive is configured: one that records the
+erasure of an account, and one that runs the purge. A login that only appends other events never reads it.
+
+The triggers of these tables also raise SQLSTATE `42501` for:
 
 - a new anchor of an archived chain that no stored segment ends at, so the purge cannot delete an entry that
   the archive does not hold;
@@ -489,7 +494,7 @@ A segment of a chain has one object with the entries without their payloads, and
 data class.
 
 Billing entries leave PostgreSQL only with `ArchiveStores::Two`. Then every object of every chain goes to both stores
-and is read back from both. The second store must not have an object that only the first one got, or the run stops with
+and is read back from both, so main and consent entries have two copies too. The second store must not have an object that only the first one got, or the run stops with
 `AuditArchiveError::SameStore`. A product may lock the second bucket on its side.
 
 The purge does not know the archive yet. On an archived chain the database refuses to let it delete an entry that no

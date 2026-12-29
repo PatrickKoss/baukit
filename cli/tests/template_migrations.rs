@@ -140,18 +140,25 @@ fn auth_template_audit_migration_matches_the_crate_sql() -> Result<()> {
     Ok(())
 }
 
-/// The copy ends with the rights of the app role, which only the template knows.
+/// The copies end with the rights of the app role, which only the template knows.
 #[test]
-fn auth_template_activity_migration_starts_with_the_crate_sql() -> Result<()> {
-    let copy =
-        fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join("0035_baukit_activity.sql"))?;
-    let original = fs::read_to_string(repository_path(
-        "../rust/crates/baukit-audit/migrations/0002_baukit_activity.sql",
-    ))?;
-    ensure!(
-        copy.starts_with(&original),
-        "0035_baukit_activity.sql drifted from baukit-audit"
-    );
+fn auth_template_audit_migrations_with_grants_start_with_the_crate_sql() -> Result<()> {
+    for (template, source) in [
+        ("0035_baukit_activity.sql", "0002_baukit_activity.sql"),
+        (
+            "0036_baukit_audit_archive.sql",
+            "0003_baukit_audit_archive.sql",
+        ),
+    ] {
+        let copy = fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join(template))?;
+        let original = fs::read_to_string(
+            repository_path("../rust/crates/baukit-audit/migrations").join(source),
+        )?;
+        ensure!(
+            copy.starts_with(&original),
+            "{template} drifted from baukit-audit"
+        );
+    }
     Ok(())
 }
 

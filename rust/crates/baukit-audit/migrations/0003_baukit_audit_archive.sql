@@ -83,9 +83,10 @@ CREATE INDEX IF NOT EXISTS baukit_audit_archived_consents_subject
     ON baukit_audit_archived_consents (tenant_id, subject);
 
 -- Keeps the row of a chain in step with its head. An append writes its entry before the head, and
--- retention moves the anchor before it deletes, so the entry at the anchor is there.
+-- retention moves the anchor before it deletes, so the entry at the anchor is there. It runs with the
+-- rights of its owner, so a login that appends or purges needs none on the tables of the archive.
 CREATE OR REPLACE FUNCTION baukit_audit_archive_follow_head() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
         INSERT INTO baukit_audit_archive_chains (tenant_id, kind) VALUES (
@@ -108,9 +109,10 @@ CREATE OR REPLACE TRIGGER baukit_audit_archive_follow_head
     AFTER INSERT OR UPDATE ON baukit_audit_heads
     FOR EACH ROW EXECUTE FUNCTION baukit_audit_archive_follow_head();
 
--- The anchor of an archived chain moves only over entries that one stored segment holds.
+-- The anchor of an archived chain moves only over entries that one stored segment holds. It runs with the
+-- rights of its owner too.
 CREATE OR REPLACE FUNCTION baukit_audit_archive_anchor_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     IF EXISTS (
         SELECT FROM baukit_audit_archive_chains
@@ -202,6 +204,41 @@ CREATE OR REPLACE TRIGGER baukit_audit_archive_segments_guard
 CREATE OR REPLACE TRIGGER baukit_audit_archive_segments_no_truncate
     BEFORE TRUNCATE ON baukit_audit_archive_segments
     FOR EACH STATEMENT EXECUTE FUNCTION baukit_audit_archive_segments_guard();
+
+-- Whether a chain has an archive. Every login may ask, so one that appends or purges needs rights on the
+-- tables of the archive only after the first segment of a chain is stored.
+CREATE OR REPLACE FUNCTION baukit_audit_archive_started(chain text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER AS $$
+    SELECT EXISTS (
+        SELECT FROM baukit_audit_archive_chains WHERE tenant_id = chain AND first_seq IS NOT NULL
+    )
+$$;
+
+-- Without a fixed search path a temporary table of the session could stand in for a table of the archive.
+DO $$
+DECLARE
+    tables text := (
+        SELECT namespace.nspname FROM pg_catalog.pg_class AS class
+        JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+        WHERE class.oid = 'baukit_audit_archive_chains'::regclass
+    );
+    guard text;
+BEGIN
+    FOREACH guard IN ARRAY ARRAY[
+        'baukit_audit_archive_follow_head', 'baukit_audit_archive_anchor_guard',
+        'baukit_audit_archive_chains_guard', 'baukit_audit_archive_segments_guard'
+    ] LOOP
+        EXECUTE format(
+            'ALTER FUNCTION %I.%I() SET search_path = pg_catalog, %I, pg_temp', tables, guard, tables
+        );
+        EXECUTE format('REVOKE ALL ON FUNCTION %I.%I() FROM PUBLIC', tables, guard);
+    END LOOP;
+    EXECUTE format(
+        'ALTER FUNCTION %I.baukit_audit_archive_started(text) SET search_path = pg_catalog, %I, pg_temp',
+        tables, tables
+    );
+END;
+$$;
 
 INSERT INTO baukit_audit_archive_chains (tenant_id, kind, oldest_at)
 SELECT head.tenant_id,

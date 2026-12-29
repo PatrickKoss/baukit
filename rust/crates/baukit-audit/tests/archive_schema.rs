@@ -154,7 +154,8 @@ async fn the_row_of_a_chain_follows_its_oldest_entry() -> Result<(), Box<dyn Err
 async fn the_migration_adds_the_chains_that_exist_already() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new().await?;
     sqlx::raw_sql(
-        "DROP FUNCTION baukit_audit_archive_follow_head, baukit_audit_archive_anchor_guard CASCADE; \
+        "DROP FUNCTION baukit_audit_archive_follow_head, baukit_audit_archive_anchor_guard, \
+           baukit_audit_archive_started CASCADE; \
          DROP TABLE baukit_audit_archived_consents, baukit_audit_archive_objects, \
            baukit_audit_archive_segments, baukit_audit_archive_chains;",
     )
