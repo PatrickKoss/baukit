@@ -1,0 +1,15 @@
+appId: dev.baukit.deviceconformance
+---
+- launchApp:
+    clearState: true
+    permissions:
+      notifications: allow
+- extendedWaitUntil:
+    visible: "starts: 1"
+    timeout: 60000
+- tapOn:
+    id: local-notifications
+- extendedWaitUntil:
+    visible: local-notifications (passed|failed)
+    timeout: 60000
+- assertVisible: local-notifications passed
