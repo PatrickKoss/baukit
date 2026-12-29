@@ -6,7 +6,7 @@ use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_core::savepoint::{BEGIN_LENT, take_back_transaction};
 use baukit_erasure::{
     ErasureError, PostgresErasureStore, WriteFence, try_begin_fenced_write,
-    try_begin_fenced_write_or,
+    try_begin_fenced_write_or, with_system_writes,
 };
 use baukit_runtime::answer_limit::answered_on;
 use baukit_trace::{always, reachable};
@@ -215,13 +215,7 @@ pub struct PostgresEntitlementCache {
     erasures: Option<PostgresErasureStore>,
 }
 impl PostgresEntitlementCache {
-    pub fn new(pool: PgPool) -> Self {
-        Self {
-            pool,
-            erasures: None,
-        }
-    }
-    /// Keeps a late platform event or read from creating a row for an erased subject.
+    /// A cache that keeps a late platform event or read from creating a row for an erased subject.
     ///
     /// The event writes under the subject lock of `erasures`. Once an erasure fenced its subject,
     /// an event only updates a row that is there. A person who signs in again gets the row from
@@ -236,12 +230,22 @@ impl PostgresEntitlementCache {
     /// The subject of the entitlement has to be a subject that the erasure fences. Name it in
     /// [`baukit_erasure::ProductErasure::further_subjects`] when it is not the login itself.
     #[must_use]
-    pub fn with_erasure_fence<C: baukit_core::clock::Clock>(
-        mut self,
+    pub fn new<C: baukit_core::clock::Clock>(
+        pool: PgPool,
         erasures: PostgresErasureStore<C>,
     ) -> Self {
-        self.erasures = Some(erasures.with_clock(baukit_core::clock::SystemClock));
-        self
+        Self {
+            pool,
+            erasures: Some(erasures.with_clock(baukit_core::clock::SystemClock)),
+        }
+    }
+    /// A cache for a product without sign-in, which erases no account. It stores every entitlement.
+    #[must_use]
+    pub const fn without_accounts(pool: PgPool) -> Self {
+        Self {
+            pool,
+            erasures: None,
+        }
     }
     /// Stores `snapshot` over the row of its subject by the rule of
     /// [`EntitlementCache::store_after`], and nothing when there is no row.
@@ -374,7 +378,7 @@ impl PostgresEntitlementCache {
                 let fence = WriteFence::new(erasures.clone(), &snapshot.subject, None);
                 try_begin_fenced_write_or(&fence).await
             }
-            None => try_begin_fenced_write(&self.pool).await,
+            None => with_system_writes(try_begin_fenced_write(&self.pool)).await,
         };
         match begun {
             Ok(Some(mut transaction)) => {

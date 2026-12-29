@@ -74,7 +74,7 @@ pub(super) async fn withhold(
     lease: &DeliveryLease,
     now: Timestamp,
 ) -> Result<(), SuiteStoreError> {
-    let mut tx = store.begin_transaction().await?;
+    let mut tx = store.begin_system_transaction().await?;
     stamp_link(&mut tx, lease.job_id, now).await?;
     complete(store, &mut tx, lease, now).await?;
     changed(

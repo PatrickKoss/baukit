@@ -32,10 +32,18 @@ use tower::ServiceExt as _;
 use utoipa::OpenApi as _;
 use uuid::Uuid;
 
+use crate::system_scope::InSystemScope as _;
+
 const PEERS: &str = include_str!("../../../../fixtures/suite-events/v1/peers.json");
 const CATALOG: &str = include_str!("../../../../fixtures/suite-events/v1/catalog.json");
 const TOKEN: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const LINK_ID: &str = "01999999-9999-7999-8999-999999999990";
+/// The routes whose first statement is a write for the signed-in account.
+const ROUTES_THAT_WRITE_FIRST: [&str; 3] = [
+    "PATCH /suite/links/{id}",
+    "POST /suite/authorizations",
+    "POST /suite/links/{id}/reenable",
+];
 const ANSWERED_WITHOUT_DATABASE: [(&str, &str); 1] = [("POST", "/suite/authorizations/deny")];
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -196,6 +204,10 @@ struct Answer {
 }
 
 async fn answers(router: &Router) -> TestResult<Vec<Answer>> {
+    answers_as_mounted(router).in_system_scope().await
+}
+
+async fn answers_as_mounted(router: &Router) -> TestResult<Vec<Answer>> {
     let mut answers = Vec::new();
     for (method, path) in documented_operations()? {
         let response = router.clone().oneshot(request(&method, &path)?).await?;
@@ -245,6 +257,38 @@ async fn an_unreachable_database_asks_the_client_of_every_route_to_retry() -> Te
             && answer.body["error"]["message"] == "Suite is temporarily unavailable"
     });
     assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_routes_of_an_account_need_a_write_fence() -> TestResult {
+    let down = RefusingPort::new()?;
+    let pool = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(50))
+        .connect_lazy(&format!("postgres://suite:suite@{}/suite", down.address()))?;
+    let capture = TraceCapture::install();
+    let answers = answers_as_mounted(&router("alpha", "beta", pool)?).await?;
+    let refused: Vec<_> = answers
+        .iter()
+        .filter(|answer| answer.status == StatusCode::INTERNAL_SERVER_ERROR)
+        .map(|answer| answer.operation.as_str())
+        .collect();
+    assert_eq!(refused, ROUTES_THAT_WRITE_FIRST);
+    let wrong = wrong(&answers, |answer| {
+        ROUTES_THAT_WRITE_FIRST.contains(&answer.operation.as_str())
+            || answer.status == StatusCode::SERVICE_UNAVAILABLE
+    });
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let logged = capture
+        .log_lines()
+        .into_iter()
+        .filter(|line| line["level"] == "ERROR")
+        .filter(|line| {
+            line.to_string()
+                .contains("fenced write outside a write fence")
+        })
+        .count();
+    assert_eq!(logged, ROUTES_THAT_WRITE_FIRST.len());
     Ok(())
 }
 

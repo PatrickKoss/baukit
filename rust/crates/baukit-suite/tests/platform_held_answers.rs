@@ -347,7 +347,7 @@ macro_rules! in_both_caches {
                 let pool = PgPool::connect(database.connection_url()).await?;
                 sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
                 World::new(
-                    PostgresEntitlementCache::new(pool.clone()),
+                    PostgresEntitlementCache::without_accounts(pool.clone()),
                     PostgresPlatformInbox::new(pool),
                 )?
                 .$name()
@@ -411,7 +411,7 @@ async fn the_previous_release_reads_the_new_rows_as_expired() -> TestResult {
     let database = baukit_test::start_postgres().await?;
     let pool = PgPool::connect(database.connection_url()).await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-    let cache = PostgresEntitlementCache::new(pool.clone());
+    let cache = PostgresEntitlementCache::without_accounts(pool.clone());
     let organization = PreviousRelease {
         pool: pool.clone(),
         subject: organization_cache_subject(STUDIO),

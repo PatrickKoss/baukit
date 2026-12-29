@@ -22,7 +22,7 @@ async fn the_postgres_cache_orders_answers() -> TestResult {
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
     let mut connection = pool.acquire().await?;
     let mut context = EventContext::with_postgres(&mut connection);
-    let cache = PostgresEntitlementCache::new(pool);
+    let cache = PostgresEntitlementCache::without_accounts(pool);
     assert_entitlement_cache_conformance(&cache, &mut context, SUBJECT, PRODUCT).await;
     Ok(())
 }
@@ -205,7 +205,7 @@ async fn memory_and_postgres_agree_on_the_order_of_pulls() -> TestResult {
     let database = baukit_test::start_postgres().await?;
     let pool = sqlx::PgPool::connect(database.connection_url()).await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-    let postgres = PostgresEntitlementCache::new(pool);
+    let postgres = PostgresEntitlementCache::without_accounts(pool);
     let pull = (0..4_u64, 1..4_i64, proptest::bool::ANY, 0..4_usize);
     let strategy = proptest::collection::vec(pull, 1..16);
     let mut runner = proptest::test_runner::TestRunner::deterministic();

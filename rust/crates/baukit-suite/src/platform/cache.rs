@@ -217,7 +217,7 @@ pub trait EntitlementCache: Send + Sync + 'static {
     /// Remove every product snapshot and revision cursor for this subject, for an erasure.
     /// After a change use [`Self::require_revision`]. Without the cursor an older answer that
     /// arrives late is stored again. A late event or read can also create the row again, unless the
-    /// cache checks the erasure, as `PostgresEntitlementCache::with_erasure_fence` does.
+    /// cache checks the erasure, as `PostgresEntitlementCache::new` does.
     fn forget(&self, subject: &str) -> impl Future<Output = Result<(), PlatformError>> + Send;
     /// Ignore older revisions and shorter-lived repeats of the same revision. An adapter may
     /// store nothing for a subject without a row, so do not read the row back.

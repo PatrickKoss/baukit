@@ -16,7 +16,7 @@ use baukit_data_subject::consent::{
 };
 use baukit_erasure::{
     ErasureError, PostgresErasureStore, WriteFence, test_support::started_hash_keys,
-    with_write_fence,
+    with_system_writes, with_write_fence,
 };
 use baukit_test::TraceCapture;
 use jiff::{SignedDuration, Timestamp};
@@ -52,23 +52,21 @@ async fn history_is_scoped_to_the_account_and_audited() -> Result<(), Box<dyn Er
     let tenant = TenantId::new("tenant-a")?;
     let store = PostgresConsentStore::new(pool.clone())
         .with_audit_events(PostgresAuditEvents::new(pool.clone(), tenant.clone()));
-    store
-        .record(
-            "alice",
-            &[
-                change("analytics", ConsentDecision::Granted)?,
-                change("sale", ConsentDecision::Withdrawn)?,
-            ],
-            at(1)?,
-        )
-        .await?;
-    store
-        .record(
-            "bob",
-            &[change("analytics", ConsentDecision::Withdrawn)?],
-            at(2)?,
-        )
-        .await?;
+    with_system_writes(store.record(
+        "alice",
+        &[
+            change("analytics", ConsentDecision::Granted)?,
+            change("sale", ConsentDecision::Withdrawn)?,
+        ],
+        at(1)?,
+    ))
+    .await?;
+    with_system_writes(store.record(
+        "bob",
+        &[change("analytics", ConsentDecision::Withdrawn)?],
+        at(2)?,
+    ))
+    .await?;
 
     let alice = store.history("alice").await?;
     assert_eq!(alice.len(), 2);
@@ -98,13 +96,12 @@ async fn history_is_scoped_to_the_account_and_audited() -> Result<(), Box<dyn Er
 async fn records_cannot_be_updated_or_truncated() -> Result<(), Box<dyn Error>> {
     let (_container, pool) = database().await?;
     let store = PostgresConsentStore::new(pool.clone());
-    store
-        .record(
-            "alice",
-            &[change("analytics", ConsentDecision::Granted)?],
-            at(1)?,
-        )
-        .await?;
+    with_system_writes(store.record(
+        "alice",
+        &[change("analytics", ConsentDecision::Granted)?],
+        at(1)?,
+    ))
+    .await?;
     let update =
         sqlx::query("UPDATE consent_records SET decision = 'withdrawn' WHERE account = $1")
             .bind("alice")
@@ -132,23 +129,21 @@ async fn records_cannot_be_updated_or_truncated() -> Result<(), Box<dyn Error>> 
 async fn erasure_deletes_only_the_account_records() -> Result<(), Box<dyn Error>> {
     let (_container, pool) = database().await?;
     let store = PostgresConsentStore::new(pool.clone());
-    store
-        .record(
-            "alice",
-            &[
-                change("analytics", ConsentDecision::Granted)?,
-                change("sale", ConsentDecision::Granted)?,
-            ],
-            at(1)?,
-        )
-        .await?;
-    store
-        .record(
-            "bob",
-            &[change("analytics", ConsentDecision::Granted)?],
-            at(1)?,
-        )
-        .await?;
+    with_system_writes(store.record(
+        "alice",
+        &[
+            change("analytics", ConsentDecision::Granted)?,
+            change("sale", ConsentDecision::Granted)?,
+        ],
+        at(1)?,
+    ))
+    .await?;
+    with_system_writes(store.record(
+        "bob",
+        &[change("analytics", ConsentDecision::Granted)?],
+        at(1)?,
+    ))
+    .await?;
     let mut connection = pool.acquire().await?;
     assert_eq!(erase_consents(&mut connection, "alice").await?, 2);
     assert!(store.history("alice").await?.is_empty());
@@ -166,13 +161,12 @@ async fn a_failed_audit_append_rolls_back_the_record() -> Result<(), Box<dyn Err
     sqlx::raw_sql("DROP TABLE baukit_audit_subjects CASCADE")
         .execute(&pool)
         .await?;
-    let result = store
-        .record(
-            "alice",
-            &[change("analytics", ConsentDecision::Granted)?],
-            at(1)?,
-        )
-        .await;
+    let result = with_system_writes(store.record(
+        "alice",
+        &[change("analytics", ConsentDecision::Granted)?],
+        at(1)?,
+    ))
+    .await;
     assert!(result.is_err());
     assert!(store.history("alice").await?.is_empty());
     Ok(())
@@ -229,11 +223,23 @@ async fn a_repeated_decision_is_not_stored_again() -> Result<(), Box<dyn Error>>
     let (_container, pool) = database().await?;
     let store = PostgresConsentStore::new(pool.clone());
     let grant = [change("analytics", ConsentDecision::Granted)?];
-    assert_eq!(store.record("alice", &grant, at(1)?).await?, 1);
-    assert_eq!(store.record("alice", &grant, at(2)?).await?, 0);
+    assert_eq!(
+        with_system_writes(store.record("alice", &grant, at(1)?)).await?,
+        1
+    );
+    assert_eq!(
+        with_system_writes(store.record("alice", &grant, at(2)?)).await?,
+        0
+    );
     let withdraw = [change("analytics", ConsentDecision::Withdrawn)?];
-    assert_eq!(store.record("alice", &withdraw, at(3)?).await?, 1);
-    assert_eq!(store.record("alice", &grant, at(4)?).await?, 1);
+    assert_eq!(
+        with_system_writes(store.record("alice", &withdraw, at(3)?)).await?,
+        1
+    );
+    assert_eq!(
+        with_system_writes(store.record("alice", &grant, at(4)?)).await?,
+        1
+    );
     assert_eq!(store.history("alice").await?.len(), 3);
     Ok(())
 }
@@ -253,17 +259,14 @@ async fn the_check_reads_the_callers_transaction() -> Result<(), Box<dyn Error>>
     )?;
     let grant = change("health", ConsentDecision::Granted)?;
     for account in ["alice", "bob"] {
-        store
-            .record(account, std::slice::from_ref(&grant), at(1)?)
-            .await?;
+        with_system_writes(store.record(account, std::slice::from_ref(&grant), at(1)?)).await?;
     }
-    store
-        .record(
-            "bob-2",
-            &[change("health", ConsentDecision::Withdrawn)?],
-            at(2)?,
-        )
-        .await?;
+    with_system_writes(store.record(
+        "bob-2",
+        &[change("health", ConsentDecision::Withdrawn)?],
+        at(2)?,
+    ))
+    .await?;
 
     let mut transaction = pool.begin().await?;
     assert!(consent_permits(&mut transaction, &policy, &health, &["alice"]).await?);
@@ -355,13 +358,16 @@ async fn a_withdrawal_lost_to_a_hidden_audit_error_is_not_reported_as_saved()
     let withdrawal = [change("analytics", ConsentDecision::Withdrawn)?];
     let store = PostgresConsentStore::new(pool);
     let silent = store.clone().with_audit_events(SilentAudit);
-    let recorded = silent.record("alice", &withdrawal, at(1)?).await;
+    let recorded = with_system_writes(silent.record("alice", &withdrawal, at(1)?)).await;
     assert!(store.history("alice").await?.is_empty());
     assert!(
         matches!(recorded, Err(ConsentError::Store(_))),
         "{recorded:?}"
     );
-    assert_eq!(store.record("alice", &withdrawal, at(2)?).await?, 1);
+    assert_eq!(
+        with_system_writes(store.record("alice", &withdrawal, at(2)?)).await?,
+        1
+    );
     Ok(())
 }
 
@@ -424,7 +430,7 @@ async fn no_change_is_stored_when_the_audit_sink_ended_the_transaction()
     ] {
         let ending = store.clone().with_audit_events(audit);
         let capture = TraceCapture::install();
-        let recorded = ending.record("alice", &changes, at(1)?).await;
+        let recorded = with_system_writes(ending.record("alice", &changes, at(1)?)).await;
         assert_eq!(blamed(&capture), ["TransactionalAuditEvents::record_in"]);
         assert!(
             matches!(recorded, Err(ConsentError::Store(_))),
@@ -432,10 +438,13 @@ async fn no_change_is_stored_when_the_audit_sink_ended_the_transaction()
         );
         assert_eq!(store.history("alice").await?.len(), 0, "{audit:?}");
     }
-    assert_eq!(store.record("alice", &changes, at(2)?).await?, 2);
+    assert_eq!(
+        with_system_writes(store.record("alice", &changes, at(2)?)).await?,
+        2
+    );
 
     let committing = store.clone().with_audit_events(EndingAudit::Sql("COMMIT"));
-    let recorded = committing.record("bob", &changes, at(3)?).await;
+    let recorded = with_system_writes(committing.record("bob", &changes, at(3)?)).await;
     assert!(
         matches!(recorded, Err(ConsentError::Store(_))),
         "{recorded:?}"

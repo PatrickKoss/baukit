@@ -11,6 +11,7 @@ use baukit_data_subject::consent::{
     CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _,
     PolicyVersion, PostgresConsentStore, Purpose, erase_consents, withdraw_and_erase_consents,
 };
+use baukit_erasure::with_system_writes;
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -65,9 +66,8 @@ impl Fixture {
         decision: ConsentDecision,
         at: Timestamp,
     ) -> Result<(), TestError> {
-        self.consents
-            .record(account, &[change(purpose, decision)?], at)
-            .await?;
+        let changes = [change(purpose, decision)?];
+        with_system_writes(self.consents.record(account, &changes, at)).await?;
         Ok(())
     }
 
