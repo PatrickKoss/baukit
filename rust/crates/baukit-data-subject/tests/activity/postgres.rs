@@ -78,6 +78,7 @@ async fn world() -> TestResult<World> {
         baukit_auth::client_grant::POSTGRES_CLIENT_GRANTS_MIGRATION_SQL,
         baukit_auth::credential_usage::POSTGRES_CREDENTIAL_LIMITS_MIGRATION_SQL,
         baukit_auth::pending_action::POSTGRES_PENDING_ACTIONS_MIGRATION_SQL,
+        baukit_auth::chosen_objects::POSTGRES_CHOSEN_OBJECTS_MIGRATION_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
