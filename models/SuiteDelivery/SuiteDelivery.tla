@@ -5,7 +5,7 @@
 \* Guards: rust/crates/baukit-suite/src/adapters/postgres/probe.rs
 \* Mutant: models/SuiteDelivery/SuiteDelivery.tla: `"defer" ELSE "refuse"` -> `"refuse" ELSE "refuse"`
 \* Mutant: models/SuiteDelivery/SuiteDelivery.tla: `Claimable(at[j]) \/ Design = "unlocked_claim"` -> `Claimable(at[j]) \/ TRUE`
-\* Synced: ab938ded8744ed6243435c4c151cbe577fb17101
+\* Synced: 4b6e3ca50e894cf8194eba0090bdff8ab3a096a0
 (* Left out: revoked links, 401 answers, the attempt limit of a job, and the lease. *)
 EXTENDS Integers, FiniteSets
 
@@ -61,7 +61,7 @@ Claimable(t) == Due(t) \/ Abandoned(t)
 Waits(t) ==
     \/ Design \notin {"deferral_burns_probe", "refuse_during_probe"} /\ ResultOpen
     \/ Design \notin {"deferral_burns_probe", "refuse_during_probe", "own_time_refuses"}
-       /\ link.due < t + ResultWait
+       /\ link.due <= t + ResultWait
 Turned(t) == IF Waits(t) THEN "defer" ELSE "refuse"
 Turn(j) == pc' = [pc EXCEPT ![j] = IF Turned(at[j]) = "defer" THEN "waiting" ELSE "refused"]
 
@@ -99,6 +99,7 @@ Claim(j) ==
     /\ verdict' = "open"
     /\ UNCHANGED <<clock, at>>
 
+\* trace: not observed (the reload of the link follows in the same call, so ReadAgain logs both)
 \* The claim is lost. The job reads the link again and decides with the time it began.
 LoseClaim(j) ==
     /\ pc[j] = "claiming"

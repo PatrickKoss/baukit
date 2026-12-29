@@ -58,6 +58,39 @@ probes that find out whether the peer is back. Several jobs of the link run at o
 | `SuiteDelivery_release_unchecked_current.cfg` | violation: a late release gives back the probe of another job |
 | `SuiteDelivery_late_failure_current.cfg` | violation of `ProbesStayRare`: a call that outlived the result time overwrites `last_failure_at` with an older time |
 
+## Trace validation
+
+`tests/support/delivery_trace.rs` in `baukit-suite` runs up to three deliveries of one link at once on the real
+delivery service and store. An attempt stops before it claims a probe and again at the peer. A seeded driver
+lets one attempt go on at a time and chooses the answer of the peer. So the read, the claim and the result of
+one job are separate lines, with steps of other jobs between them. Each line holds the link row after the step.
+The line of a job also says what the job does next. The trace spec has the constants of the code, with times in
+minutes.
+
+The traces do not show these steps:
+
+- `LoseClaim`. A job that lost its claim reads the link again in the same call, so `ReadAgain` logs both. No
+  other job runs between the two.
+- Two claims in the database at the same moment. The driver lets one job claim at a time, so the later one finds
+  the probe claimed. `one_worker_claims_a_due_probe_and_a_delivered_probe_heals_the_link` runs four at once.
+- The start time of an attempt before its first read. `Take` is a step of the driver, which gives this time to
+  the service at `Read`.
+- A process that stops. `Crash` cancels the attempt before the claim or during the call, but never inside a
+  transaction.
+- `verdict`, `probe` and `early`, which exist only in the model.
+
+The golden traces are short schedules in the format of the test. They start with the failures that disable the
+link.
+
+| Trace | Shows |
+|---|---|
+| `older_attempt_waits_after_a_deferred_probe` | accepted: rule 7, the older job waits for the probe that a later attempt gave back |
+| `older_attempt_loses_its_event_rejected_at_68` | without rule 7 the older job ends for good |
+| `late_failure_keeps_the_newer_time` | accepted: rule 6, an abandoned probe fails after the next one |
+| `late_failure_moves_the_time_back_rejected_at_70` | without rule 6 the late failure stores its older time |
+| `lost_claim_waits_for_the_probe` | accepted: two jobs find the probe due, one claims it, and the other delivers later |
+| `two_jobs_claim_one_probe_rejected_at_67` | a claim that does not check again |
+
 ## Limits
 
 - `OneProbeAtATime` holds only while no call reports later than `ResultWait` after its start. A call that
