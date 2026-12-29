@@ -111,8 +111,10 @@ class EmulatorSettingTests(unittest.TestCase):
 
     EMULATOR_FILES = frozenset(
         {
+            "android.sh",
             "android-adb.py",
             "android-broker.sh",
+            "android-engine-google.sh",
             "android-env.sh",
             "android-host-lock.py",
             "local.sh.example",
@@ -132,6 +134,8 @@ class EmulatorSettingTests(unittest.TestCase):
             words = set(re.findall(r"\bBAUKIT_QA_\w+", path.read_text(errors="replace")))
             if path.name == "quality-gate.sh":
                 words.discard("BAUKIT_QA_HEADLESS")
+            if path.name == "Makefile":
+                words.discard("BAUKIT_QA_ANDROID_ENGINE")
             readers.extend(f"{path.name}: {name}" for name in sorted(words & variables))
         self.assertEqual(readers, [])
 

@@ -118,13 +118,23 @@ install-skills:
 android-sdk-setup:
 	./scripts/android-sdk-setup.sh
 
+ifeq ($(origin ANDROID_ENGINE),command line)
+export BAUKIT_QA_ANDROID_ENGINE := $(ANDROID_ENGINE)
+endif
+ASK_ANDROID_ENGINE := ANDROID_HOME="$${ANDROID_HOME:-$$HOME/Android/Sdk}" bash templates/mobile/mobile/scripts/qa/android.sh
+
+.PHONY: android-engine
+android-engine:
+	@$(ASK_ANDROID_ENGINE) version scripts/ci-gate.toml
+
 NATIVE_EMULATOR_PORT ?= $(shell python3 -c 'import tomllib; print(tomllib.load(open("scripts/ci-gate.toml", "rb"))["quality"]["android_emulator_port"])')
 NATIVE_EMULATORS ?= $(shell python3 -c 'import tomllib; print(tomllib.load(open("scripts/ci-gate.toml", "rb"))["quality"]["android_emulators"])')
 PLAYWRIGHT_BROWSERS_PATH ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/ms-playwright
 
 # EXPO_OFFLINE: Expo API "expected" versions move with upstream releases; the release-age cooldown blocks following them.
-native-android-gate: android-sdk-setup
+native-android-gate: android-engine android-sdk-setup
 	@set -e; \
+	android_engine="$$($(ASK_ANDROID_ENGINE) engine scripts/ci-gate.toml)"; \
 	fixture_parent="$${NATIVE_FIXTURE_PARENT:-$(CURDIR)/.generated-fixture/native-android}"; \
 	if [ -z "$${NATIVE_FIXTURE_PARENT:-}" ]; then rm -rf "$(CURDIR)/.generated-fixture/native-android"; fi; \
 	mkdir -p "$$fixture_parent"; \
@@ -143,8 +153,9 @@ native-android-gate: android-sdk-setup
 	python3 scripts/check-gradle-deprecations.py --project "$$fixture_parent/fixture/mobile" "$$fixture_parent/assemble.log"; \
 	cp "$$fixture_parent/fixture/mobile/.maestro/smoke.yaml" "$$fixture_parent/fixture/mobile/.maestro/smoke-second-shard.yaml"; \
 	ANDROID_HOME="$${ANDROID_HOME:-$$HOME/Android/Sdk}" ANDROID_SDK_ROOT="$${ANDROID_SDK_ROOT:-$${ANDROID_HOME:-$$HOME/Android/Sdk}}" \
-		BAUKIT_QA_SKIP_BUILD=1 BAUKIT_QA_ANDROID_AVD=baukit-native-qa BAUKIT_QA_ANDROID_PORT=$(NATIVE_EMULATOR_PORT) BAUKIT_QA_ANDROID_EMULATORS=$(NATIVE_EMULATORS) BAUKIT_QA_HEADLESS=1 \
+		BAUKIT_QA_ANDROID_ENGINE="$$android_engine" BAUKIT_QA_SKIP_BUILD=1 BAUKIT_QA_ANDROID_AVD=baukit-native-qa BAUKIT_QA_ANDROID_PORT=$(NATIVE_EMULATOR_PORT) BAUKIT_QA_ANDROID_EMULATORS=$(NATIVE_EMULATORS) BAUKIT_QA_HEADLESS=1 \
 		make --no-print-directory -C "$$fixture_parent/fixture/mobile" qa-android-setup e2e-android
+	@$(ASK_ANDROID_ENGINE) version scripts/ci-gate.toml
 
 apk-bundle-gate: android-sdk-setup
 	@set -e; \

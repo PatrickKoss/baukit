@@ -32,6 +32,7 @@ expo_android_init() {
   export ANDROID_AVD_HOME ANDROID_HOME ANDROID_SDK_ROOT
   export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/emulator:$ANDROID_SDK_ROOT/platform-tools:$PATH"
 
+  expo_android_choose_engine
   avd_name="${BAUKIT_ANDROID_AVD:-baukit-api-36}"
   METRO_PORT="${METRO_PORT:-8081}"
   if [[ ! "$METRO_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( METRO_PORT > 65535 )); then
@@ -45,6 +46,11 @@ expo_android_init() {
   : > "$artifacts/metro.log"
   : > "$artifacts/logcat.txt"
   : > "$artifacts/result.txt"
+  echo "$android_engine" > "$artifacts/android-engine.txt"
+  if [[ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]]; then
+    mkdir -p "$BAUKIT_GATE_TEST_REPORT_DIR"
+    cp "$artifacts/android-engine.txt" "$BAUKIT_GATE_TEST_REPORT_DIR/"
+  fi
 
   android_serial="${ANDROID_SERIAL:-}"
   if [[ -n "$android_serial" && ! "$android_serial" =~ ^emulator-[0-9]+$ ]]; then
@@ -58,6 +64,17 @@ expo_android_init() {
   trap 'expo_android_cleanup || true; trap - EXIT; exit 129' HUP
   trap 'expo_android_cleanup || true; trap - EXIT; exit 130' INT
   trap 'expo_android_cleanup || true; trap - EXIT; exit 143' TERM
+}
+
+expo_android_choose_engine() {
+  local settings="$EXPO_ANDROID_REPO/scripts/ci-gate.toml" name
+  name="$(bash "$EXPO_ANDROID_QA/android.sh" engine "$settings")" || exit
+  if [[ "$name" != google ]]; then
+    echo "The Expo device conformance cannot start the Android engine $name yet; use google" >&2
+    exit 2
+  fi
+  android_engine="$(bash "$EXPO_ANDROID_QA/android.sh" version "$settings")" || exit
+  echo "$android_engine"
 }
 
 # A signal can arrive before the run keeps the pid of the job it just started. The emulator is the
@@ -88,6 +105,7 @@ expo_android_cleanup() {
     expo_adb emu kill >/dev/null 2>&1 || true
   fi
   if [[ -n "$emulator_pid" ]]; then expo_android_reap "$emulator_pid"; fi
+  echo "$android_engine"
   python3 "$EMULATOR_HOST_LOCK_SCRIPT" release "$EMULATOR_HOST_LOCK" "$example_dir"
 }
 
