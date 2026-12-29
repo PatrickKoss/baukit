@@ -27,6 +27,8 @@ const GRANT = {
   clientId: 'https://assistant.example/client.json',
   label: 'Helper',
   permissions: ['items:read'],
+  writeLimitPerDay: 20,
+  spendLimitPerDay: 50,
   active: true,
   ...CREATED,
 };

@@ -109,6 +109,7 @@ export function AgentsSection({
             credential={grant}
             detail={fillText(copy.agents.clientId, { id: grant.clientId })}
             key={grant.id}
+            known={known}
             name={agentName(grant)}
             noPermissions={copy.agents.noPermissions}
           >
