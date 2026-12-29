@@ -1,6 +1,6 @@
 //! The scope in which every route and every MCP tool call of an account runs.
 
-use std::sync::Arc;
+use std::{pin::Pin, sync::Arc};
 
 use axum::{
     Extension, Router,
@@ -78,15 +78,25 @@ impl<U: GrantOwner> AccountScopes<U> {
     /// copies to the feed.
     ///
     /// The scope belongs to the task. Work that `work` spawns on another task runs without it.
+    /// `work` lives on the heap, so a large one does not grow the stack of its callers.
     ///
     /// # Errors
     ///
     /// [`AccountScopeError`] when the account is erased or cannot be read. `work` then never runs.
-    pub async fn run<F: Future>(
+    pub fn run<F: Future>(
         &self,
         principal: &Principal,
         caller: Option<&Caller>,
         work: F,
+    ) -> impl Future<Output = Result<F::Output, AccountScopeError>> {
+        self.run_pinned(principal, caller, Box::pin(work))
+    }
+
+    async fn run_pinned<F: Future>(
+        &self,
+        principal: &Principal,
+        caller: Option<&Caller>,
+        work: Pin<Box<F>>,
     ) -> Result<F::Output, AccountScopeError> {
         let (subject, authenticated_at) = (principal.subject(), principal.authenticated_at());
         reject_fenced_subject(&self.erasures, subject, authenticated_at).await?;

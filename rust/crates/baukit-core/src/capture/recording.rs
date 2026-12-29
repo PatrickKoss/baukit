@@ -86,8 +86,8 @@ impl RecordingHandle {
 }
 
 /// Runs `future` with `handle` as the current recording.
-pub async fn scope<F: Future>(handle: RecordingHandle, future: F) -> F::Output {
-    CURRENT.scope(handle, future).await
+pub fn scope<F: Future>(handle: RecordingHandle, future: F) -> impl Future<Output = F::Output> {
+    CURRENT.scope(handle, future)
 }
 
 /// Whether the current task runs inside a captured request.
