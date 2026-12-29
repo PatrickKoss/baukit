@@ -11,6 +11,8 @@ mod exports;
 mod identity;
 mod lent_transaction;
 mod long_operations;
+#[cfg(feature = "trace-validation")]
+mod operation_trace;
 mod worker_log;
 
 use jiff::Timestamp;

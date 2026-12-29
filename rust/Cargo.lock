@@ -452,6 +452,7 @@ dependencies = [
  "baukit-ratelimit",
  "baukit-runtime",
  "baukit-test",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "jsonschema",
