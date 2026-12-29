@@ -18,7 +18,7 @@ use crate::{
     retention::count,
 };
 
-const MIGRATION: &str = "0003_baukit_audit_archive.sql";
+const MIGRATION: &str = "0004_baukit_audit_archive.sql";
 const TABLES: [&str; 5] = [
     "baukit_audit_archive_chains",
     "baukit_audit_archive_segments",

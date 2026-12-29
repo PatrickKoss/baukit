@@ -1,5 +1,5 @@
 -- The key of each activity feed and the place of its entries in the archive. Copy after
--- 0003_baukit_audit_archive.sql and after 0001_baukit_data_keys.sql of baukit-credential-vault, and
+-- 0004_baukit_audit_archive.sql and after 0001_baukit_data_keys.sql of baukit-credential-vault, and
 -- only when the product archives the activity feeds.
 --
 -- Both tables cascade from the feed, so an erasure also makes the archived entries unreadable.

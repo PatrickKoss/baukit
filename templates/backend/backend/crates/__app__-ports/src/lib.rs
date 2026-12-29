@@ -2,13 +2,15 @@
 pub use platform::*;
 
 {% endif %}{% if context.auth_enabled %}pub mod activity;
+pub mod pending_actions;
 pub mod permissions;
 
 {% endif %}use std::future::Future;
 
 {% if context.auth_enabled %}{% if context.worker %}use baukit_audit::Via;
 {% endif %}use baukit_auth::{
-    access::Caller, client_grant::GrantRequired, credential_usage::GrantLimitReached,
+    access::Caller, ask_first::MustAskFirst, client_grant::GrantRequired,
+    credential_usage::GrantLimitReached,
 };
 {% endif %}{% if context.worker %}use serde::{Deserialize, Serialize};
 {% endif %}{% if context.auth_enabled or context.worker %}
@@ -39,7 +41,13 @@ pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
         owner_id: &'a str,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
-{% if context.auth_enabled %}    fn create<'a>(
+{% if context.auth_enabled %}    /// The revision of the item, for an action that waits until the user approves it.
+    fn revision<'a>(
+        &'a self,
+        owner_id: &'a str,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<i64>, RepositoryError>> + Send + 'a;
+    fn create<'a>(
         &'a self,
         caller: &'a Caller,
         item: Item,
@@ -112,6 +120,9 @@ pub enum RepositoryError {
     /// The API token or OAuth client used up its writes of this day.
     #[error(transparent)]
     GrantLimitReached(GrantLimitReached),
+    /// The user approves each use of this permission, and nobody approved this one.
+    #[error(transparent)]
+    MustAskFirst(MustAskFirst),
 {% endif %}    #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.

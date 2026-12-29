@@ -76,6 +76,11 @@ fn list(values: &BTreeSet<Code>) -> Option<String> {
     Some(sorted.join(","))
 }
 
+/// A list that an older version did not record.
+fn recorded(name: &'static str, values: Option<&BTreeSet<Code>>) -> Option<Field> {
+    values.map(|codes| (name, list(codes)))
+}
+
 fn some(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
@@ -129,13 +134,11 @@ fn details(event: &AuditEvent) -> Vec<Field> {
         AuditEvent::ApiTokenCreated {
             token_id,
             permissions,
+            ask_first,
             ..
         } => std::iter::once(("token_id", id(*token_id)))
-            .chain(
-                permissions
-                    .as_ref()
-                    .map(|codes| ("permissions", list(codes))),
-            )
+            .chain(recorded("permissions", permissions.as_ref()))
+            .chain(recorded("ask_first", ask_first.as_ref()))
             .collect(),
         AuditEvent::ApiTokenRevoked { token_id, .. } => vec![("token_id", id(*token_id))],
         AuditEvent::DataExported { request_id, .. }
@@ -182,11 +185,15 @@ fn details(event: &AuditEvent) -> Vec<Field> {
             grant_id,
             change,
             permissions,
+            ask_first,
             ..
-        } => vec![
+        } => [
             ("grant_id", id(*grant_id)),
             ("change", some(grant_change(*change))),
             ("permissions", list(permissions)),
-        ],
+        ]
+        .into_iter()
+        .chain(recorded("ask_first", ask_first.as_ref()))
+        .collect(),
     }
 }

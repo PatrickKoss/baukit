@@ -71,6 +71,7 @@ class ProviderSpec:
             "with-qa-local-network.cjs": "module.exports = (c) => c;\n",
         }
     )
+    module_files: dict[str, str] = field(default_factory=dict)
     privacy_manifest: str | None = '{"NSPrivacyTracking": false}'
 
 
@@ -96,12 +97,11 @@ export default ({{ config }}) => ({{
 """,
         encoding="utf-8",
     )
-    plugins_dir = mobile / "plugins"
-    plugins_dir.mkdir(exist_ok=True)
-    for rel, content in spec.plugin_files.items():
-        target = plugins_dir / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+    for folder, files in (("plugins", spec.plugin_files), ("modules", spec.module_files)):
+        for rel, content in files.items():
+            target = mobile / folder / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
     if spec.privacy_manifest is not None:
         (mobile / "privacy-manifest.json").write_text(spec.privacy_manifest, encoding="utf-8")
     return mobile
@@ -238,7 +238,7 @@ class MobileNativeMatrixTests(unittest.TestCase):
                     },
                     privacy_manifest='{"scope": "auth"}',
                 ),
-                "workos local plugin files differ from oidc",
+                "workos local plugin or module files differ from oidc",
             ),
             (
                 "privacy-manifest",
@@ -258,6 +258,37 @@ class MobileNativeMatrixTests(unittest.TestCase):
                 result = self.run_checker("--fixtures-dir", str(root))
                 self.assertEqual(result.returncode, EXIT_FAILURE, result.stdout + result.stderr)
                 self.assertIn(expected_message, result.stderr)
+
+    def test_module_that_only_the_smaller_product_has_fails_loudly(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            write_valid_matrix(root)
+            write_provider(
+                root,
+                "none",
+                ProviderSpec(
+                    dependencies=dict(BASE_DEPS),
+                    plugins=list(BASE_PLUGINS),
+                    module_files={"custom/android/Custom.kt": "class Custom\n"},
+                ),
+            )
+            result = self.run_checker("--fixtures-dir", str(root))
+            self.assertEqual(result.returncode, EXIT_FAILURE)
+            self.assertIn(
+                "none has local plugin or module files missing from oidc: "
+                "modules/custom/android/Custom.kt",
+                result.stderr,
+            )
+
+    def test_build_output_of_a_module_does_not_count(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            write_valid_matrix(root)
+            output = root / "none/fixture/mobile/modules/custom/android/build/Custom.class"
+            output.parent.mkdir(parents=True)
+            output.write_text("compiled\n", encoding="utf-8")
+            result = self.run_checker("--fixtures-dir", str(root))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_none_adding_auth_native_dependency_fails_loudly(self) -> None:
         with tempfile.TemporaryDirectory() as work:

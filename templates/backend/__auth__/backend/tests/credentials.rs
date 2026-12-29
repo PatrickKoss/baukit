@@ -352,6 +352,7 @@ async fn an_erasure_during_a_write_finishes_and_leaves_no_credential() -> TestRe
         "items",
         "api_tokens",
         "client_grants",
+        "pending_actions",
         "credential_usage",
         "spend_holds",
         "baukit_activity_feeds",

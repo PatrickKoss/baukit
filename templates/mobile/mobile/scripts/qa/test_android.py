@@ -690,6 +690,9 @@ touch "$apk"
         (mobile / "app.config.ts").write_text("export default { name: 'test' };\n")
         (mobile / "plugins").mkdir(parents=True)
         (mobile / "plugins/custom.cjs").write_text("module.exports = (c) => c;\n")
+        kotlin = mobile / "modules/custom/android/src/main/java/Custom.kt"
+        kotlin.parent.mkdir(parents=True)
+        kotlin.write_text("class Custom\n")
 
         self.run_script("build-android.sh")
         stamp = mobile / "android/.baukit-prebuild.sha256"
@@ -703,9 +706,21 @@ touch "$apk"
             1,
         )
 
+        gradle_output = mobile / "modules/custom/android/build/classes/Custom.class"
+        gradle_output.parent.mkdir(parents=True)
+        gradle_output.write_text("compiled\n")
         self.events.unlink()
         self.run_script("build-android.sh")
         self.assertNotIn("expo prebuild", self.events.read_text())
+
+        kotlin.write_text("class Custom { val changed = true }\n")
+        self.events.unlink()
+        self.run_script("build-android.sh")
+        self.assertIn(
+            "expo prebuild --clean --platform android --no-install", self.events.read_text()
+        )
+        module_hash = stamp.read_text().strip()
+        self.assertNotEqual(module_hash, first_hash)
 
         (mobile / "plugins/custom.cjs").write_text("module.exports = (c) => ({ ...c });\n")
         self.events.unlink()
@@ -713,7 +728,7 @@ touch "$apk"
         self.assertIn(
             "expo prebuild --clean --platform android --no-install", self.events.read_text()
         )
-        self.assertNotEqual(stamp.read_text().strip(), first_hash)
+        self.assertNotIn(stamp.read_text().strip(), (first_hash, module_hash))
 
         self.events.unlink()
         self.environment["BAUKIT_FORCE_PREBUILD"] = "1"

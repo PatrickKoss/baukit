@@ -118,7 +118,7 @@ impl Caller {
     ///
     /// Returns [`RecheckError::InactiveToken`] for a missing, revoked or expired token. Returns
     /// [`RecheckError::PermissionDenied`] when the caller is no API token, or when the caller or the row
-    /// lacks one of `needed`.
+    /// lacks one of `needed`, and [`RecheckError::MustAskFirst`] when the caller has to ask for one.
     pub fn recheck_own_token(
         &self,
         row: Option<&OwnTokenRow>,
@@ -128,6 +128,9 @@ impl Caller {
         let is_token = matches!(self.via(), Some(Via::ApiToken(_)));
         if !is_token || !needed.iter().all(|needed| self.may(*needed)) {
             return Err(RecheckError::PermissionDenied);
+        }
+        if let Some(denial) = self.must_ask_first(needed) {
+            return Err(RecheckError::MustAskFirst(denial));
         }
         recheck_own_token(row, needed, clock)
     }

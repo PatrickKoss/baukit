@@ -36,6 +36,7 @@ impl ToolService for Subject {
             input_schema: json!({"type":"object","properties":{}}),
             output_schema: None,
             permissions: &[ITEMS_READ],
+            asks_first: false,
             annotations: Default::default(),
         }]
     }

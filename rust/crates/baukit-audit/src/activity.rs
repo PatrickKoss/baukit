@@ -14,7 +14,8 @@ mod postgres_plan_tests;
 mod security;
 
 pub use entry::{
-    ActivityAction, ActivityActor, ActivityEntry, FeedOwner, NewActivity, RecordedActor,
+    ActivityAction, ActivityActor, ActivityDecision, ActivityEntry, FeedOwner, NewActivity,
+    RecordedActor,
 };
 pub use error::ActivityError;
 pub use filter::{ActivityFilter, MAX_ACTIVITY_ACTIONS, MAX_ACTIVITY_PERIOD, ViaFilter};

@@ -1748,7 +1748,7 @@ Use TalkBack on Android and VoiceOver on iOS for important workflows when the en
 
 Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
 
-=== 739 .dockerignore
+=== 764 .dockerignore
 .git
 .env
 .quality-gate
@@ -1764,8 +1764,9 @@ backend/fuzz/**/Cargo.lock
 mobile/**/node_modules
 mobile/**/.expo
 mobile/**/expo-env.d.ts
-mobile/**/android
-mobile/**/ios
+mobile/android
+mobile/ios
+mobile/modules/*/android/build
 mobile/**/ios-build
 mobile/**/.qa
 mobile/**/maestro-debug
@@ -8436,12 +8437,13 @@ EXPO_PUBLIC_PRIVACY_POLICY_URL=
 EXPO_PUBLIC_TERMS_URL=
 EXPO_PUBLIC_ACCESSIBILITY_URL=
 
-=== 178 mobile/.gitignore
+=== 206 mobile/.gitignore
 node_modules/
 .expo/
 expo-env.d.ts
-android/
-ios/
+/android/
+/ios/
+/modules/*/android/build/
 ios-build/
 .qa/
 maestro-debug/
@@ -9481,7 +9483,7 @@ module.exports = {
   transformIgnorePatterns: [],
 };
 
-=== 655 mobile/knip.json
+=== 702 mobile/knip.json
 {
   "include": [
     "files",
@@ -9501,6 +9503,7 @@ module.exports = {
     "metro.config.js!",
     "plugins/*.cjs!",
     "scripts/*.mjs!",
+    "src/permissions/recent-apps.android.ts!",
     "src/sign-in/qa-bootstrap.ts!",
     "src/suite-connection.ts!"
   ],
@@ -9570,6 +9573,62 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 };
 
 export default config;
+
+=== 218 mobile/modules/recent-apps-picture/android/build.gradle
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.baukit.recentapps'
+version = '1.0.0'
+
+android {
+  namespace 'dev.baukit.recentapps'
+  defaultConfig {
+    versionName '1.0.0'
+  }
+}
+
+=== 1003 mobile/modules/recent-apps-picture/android/src/main/java/dev/baukit/recentapps/RecentAppsPictureModule.kt
+package dev.baukit.recentapps
+
+import android.app.Activity
+import android.os.Build
+import android.view.WindowManager
+import expo.modules.kotlin.functions.Queues
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+/** Lets JavaScript keep the content of the app out of the list of recent apps. */
+class RecentAppsPictureModule : Module() {
+    override fun definition() =
+        ModuleDefinition {
+            Name("RecentAppsPicture")
+
+            AsyncFunction("setHidden") { hidden: Boolean ->
+                appContext.throwingActivity.setPictureHidden(hidden)
+            }.runOnQueue(Queues.MAIN)
+        }
+}
+
+private fun Activity.setPictureHidden(hidden: Boolean) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        setRecentsScreenshotEnabled(!hidden)
+    } else if (hidden) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    } else {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+}
+
+=== 116 mobile/modules/recent-apps-picture/expo-module.config.json
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["dev.baukit.recentapps.RecentAppsPictureModule"]
+  }
+}
 
 === 3751 mobile/package.json
 {
@@ -15592,7 +15651,7 @@ export function ConnectionsSettings(): ReactElement {
   );
 }
 
-=== 2589 mobile/src/permissions/created-token.tsx
+=== 2848 mobile/src/permissions/created-token.tsx
 import { useEffect, useRef, useSyncExternalStore, type ReactElement } from 'react';
 import { AppState, Text, View } from 'react-native';
 import { focusAccessibilityElement } from '@baukit/a11y-core';
@@ -15602,6 +15661,7 @@ import { setStringAsync } from 'expo-clipboard';
 
 import { ActionButton } from '../action-button';
 import { Notice } from './notice';
+import { useHiddenFromRecentApps } from './recent-apps';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
 
@@ -15623,8 +15683,9 @@ function isAppInBack(): boolean {
 }
 
 /**
- * The only place that shows the secret of a new token. It goes with this component. While the app is
- * not in front the secret is covered, so that the picture in the app switcher does not show it.
+ * The only place that shows the secret of a new token. It goes with this component. On Android the
+ * secret is covered until the app's picture in the list of recent apps is hidden, and stays covered
+ * when that fails. On iOS and in a browser it is covered while the app is not in front.
  */
 export function CreatedToken({
   created,
@@ -15636,8 +15697,10 @@ export function CreatedToken({
   const { t } = useTexts();
   const styles = usePermissionStyles();
   const heading = useRef<Text>(null);
-  const isCovered = useSyncExternalStore(subscribeToAppState, isAppInBack);
+  const isInBack = useSyncExternalStore(subscribeToAppState, isAppInBack);
+  const isHidden = useHiddenFromRecentApps();
   const copying = useAsyncAction(copyToClipboard);
+  const copyFailed = isHidden ? t('secret.copyFailed') : t('secret.copyFailedCovered');
   useEffect(() => {
     focusAccessibilityElement(heading);
   }, [created]);
@@ -15648,7 +15711,7 @@ export function CreatedToken({
       </Text>
       <Text style={styles.text}>{t('secret.text')}</Text>
       <Text selectable style={styles.token}>
-        {isCovered ? COVER : created.token}
+        {isHidden && !isInBack ? created.token : COVER}
       </Text>
       <View style={styles.actions}>
         <ActionButton
@@ -15660,10 +15723,7 @@ export function CreatedToken({
         <ActionButton label={t('secret.done')} onPress={onDone} secondary />
       </View>
       <Notice text={copying.state.status === 'done' ? t('secret.copied') : undefined} tone="done" />
-      <Notice
-        text={copying.state.status === 'failed' ? t('secret.copyFailed') : undefined}
-        tone="error"
-      />
+      <Notice text={copying.state.status === 'failed' ? copyFailed : undefined} tone="error" />
     </View>
   );
 }
@@ -16010,6 +16070,72 @@ export function PermissionsPage(): ReactElement {
       <AccountPermissions />
     </AccountPage>
   );
+}
+
+=== 1993 mobile/src/permissions/recent-apps.android.ts
+import { useEffect, useState } from 'react';
+import { ignoreFailure } from '@baukit/async';
+import { requireOptionalNativeModule } from 'expo';
+
+interface RecentAppsPicture {
+  readonly setHidden: (hidden: boolean) => Promise<void>;
+}
+
+const LEAVE_ANIMATION_MS = 1000;
+
+let secretsOnScreen = 0;
+
+function nativePicture(): RecentAppsPicture {
+  const picture = requireOptionalNativeModule<RecentAppsPicture>('RecentAppsPicture');
+  if (picture === null) throw new Error('This build of the app has no module RecentAppsPicture.');
+  return picture;
+}
+
+async function hidePicture(): Promise<void> {
+  secretsOnScreen += 1;
+  await nativePicture().setHidden(true);
+}
+
+async function showPicture(): Promise<void> {
+  secretsOnScreen -= 1;
+  if (secretsOnScreen === 0) await nativePicture().setHidden(false);
+}
+
+function showPictureOnceDrawnWithoutSecret(): void {
+  setTimeout(() => {
+    requestAnimationFrame(() => {
+      void ignoreFailure(showPicture(), 'The app stays hidden in the list of recent apps.');
+    });
+  }, LEAVE_ANIMATION_MS);
+}
+
+/**
+ * Hides the app's picture in the list of recent apps while the calling component is mounted. Returns
+ * whether the window has the mark, and a secret may be drawn only then: React Native draws nothing
+ * after Android pauses the app, so covering the secret at that moment is too late. The mark outlives
+ * the component until the page is drawn without it. React Native stops timers and animation frames
+ * while the app is paused, so the mark never goes before the app is back in front.
+ */
+export function useHiddenFromRecentApps(): boolean {
+  const [isHidden, setIsHidden] = useState(false);
+  useEffect(() => {
+    let isMounted = true;
+    const marked = hidePicture().then(() => {
+      if (isMounted) setIsHidden(true);
+    });
+    void ignoreFailure(marked, 'The secret stays covered and can still be copied.');
+    return () => {
+      isMounted = false;
+      showPictureOnceDrawnWithoutSecret();
+    };
+  }, []);
+  return isHidden;
+}
+
+=== 175 mobile/src/permissions/recent-apps.ts
+/** Whether a secret may be drawn now. Only Android needs a mark first, see `recent-apps.android.ts`. */
+export function useHiddenFromRecentApps(): boolean {
+  return true;
 }
 
 === 3375 mobile/src/permissions/styles.ts
@@ -22413,6 +22539,53 @@ for (const theme of THEMES) {
     }
   });
 }
+
+=== 1767 web/e2e/stack/activity.spec.ts
+import { expect, type Locator, type Page } from '@playwright/test';
+
+import { apiUrl } from './session';
+import { test } from './signed-in';
+
+const CREATED = 201;
+
+function entry(page: Page, what: string): Locator {
+  return page
+    .getByRole('region', { name: 'Entries' })
+    .getByRole('listitem')
+    .filter({ hasText: what });
+}
+
+test('the activity names a new API token and what it did', async ({ page, request }) => {
+  await page.goto('/settings/permissions');
+  await page.getByRole('button', { name: 'New token' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create an API token' });
+  await dialog.getByLabel('Token name').fill('Backup');
+  await dialog.getByLabel('Create and change items').check();
+  await dialog.getByRole('button', { name: 'Create token' }).click();
+  await expect(page.getByRole('heading', { name: 'Your new token Backup' })).toBeVisible();
+  const token = await page.locator('code').innerText();
+
+  const created = await request.post(`${apiUrl}/items`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { name: 'Written by the token' },
+  });
+  expect(created.status()).toBe(CREATED);
+
+  await page.goto('/settings/activity');
+  await expect(entry(page, 'API token created, "Backup".')).toContainText('by you.');
+  await expect(entry(page, 'Item created, "Written by the token".')).toContainText(
+    'by you with the API token Backup.',
+  );
+});
+
+test('the activity of a new account is empty', async ({ page }) => {
+  await page.goto('/settings/activity');
+  const entries = page.getByRole('region', { name: 'Entries' });
+  await expect(
+    entries.getByText('Nothing here yet. Changes appear here from now on.'),
+  ).toBeVisible();
+  await expect(entries.getByRole('listitem')).toHaveCount(0);
+});
 
 === 745 web/e2e/stack/global-setup.ts
 import { chromium, type FullConfig } from '@playwright/test';

@@ -1,5 +1,7 @@
 use baukit_audit::ActivityAction;
 
+use crate::pending_actions::DeleteItem;
+
 /// The kind of an item in the activity feed.
 pub const ITEM_TARGET: &str = "item";
 
@@ -16,6 +18,12 @@ pub enum ItemActivity {
 
 impl ItemActivity {
     pub const ALL: [Self; 3] = [Self::Created, Self::Updated, Self::Deleted];
+
+    /// What a pending action of `kind` does once the user approves it.
+    #[must_use]
+    pub fn asked_by(kind: &str) -> Option<Self> {
+        (kind == DeleteItem::KIND).then_some(Self::Deleted)
+    }
 }
 
 impl ActivityAction for ItemActivity {

@@ -11,9 +11,9 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row as _, postgres::PgR
 use uuid::Uuid;
 
 use super::{
-    ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityEntry, ActivityError,
-    ActivityFilter, ActivityLog, FeedOwner, NewActivity, RecordedActor, TransactionalActivityLog,
-    ViaFilter,
+    ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityDecision, ActivityEntry,
+    ActivityError, ActivityFilter, ActivityLog, FeedOwner, NewActivity, RecordedActor,
+    TransactionalActivityLog, ViaFilter,
     entry::{Draft, MergeRange, Subject},
     filter::PageQuery,
 };
@@ -203,7 +203,7 @@ async fn count_repeat(
            WHERE feed = $1 AND id >= $2 AND id < $3 AND target_id = $5 AND target_kind = $6 \
              AND action = $7 AND outcome = $8 AND actor_kind = $9 \
              AND actor_feed IS NOT DISTINCT FROM $10 AND via = $11 \
-             AND via_id IS NOT DISTINCT FROM $12 \
+             AND via_id IS NOT DISTINCT FROM $12 AND decision IS NULL \
            ORDER BY id DESC LIMIT 1)",
     )
     .bind(feed)
@@ -232,10 +232,12 @@ async fn insert_entry(
 ) -> Result<(), ActivityError> {
     let subject = &draft.subject;
     let (via, via_id) = via_columns(subject.via);
+    let (decision, pending_action) = decision_columns(subject.decision);
     sqlx::query(
         "INSERT INTO baukit_activity_entries (feed, id, occurred_at, action, outcome, actor_kind, \
-         actor_feed, via, via_id, target_kind, target_id, item_count) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+         actor_feed, via, via_id, target_kind, target_id, item_count, decision, \
+         pending_action_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
     )
     .bind(feed)
     .bind(draft.id)
@@ -249,6 +251,8 @@ async fn insert_entry(
     .bind(subject.target_kind.as_ref().map(Code::as_str))
     .bind(subject.target_id)
     .bind(draft.count)
+    .bind(decision)
+    .bind(pending_action)
     .execute(&mut *connection)
     .await?;
     Ok(())
@@ -262,7 +266,7 @@ pub(super) fn page_statement(
 ) -> Result<QueryBuilder<Postgres>, ActivityError> {
     let mut statement = QueryBuilder::new(
         "SELECT e.id, e.occurred_at, e.action, e.outcome, e.actor_kind, e.via, e.via_id, \
-         e.target_kind, e.target_id, e.item_count, \
+         e.target_kind, e.target_id, e.item_count, e.decision, e.pending_action_id, \
          (SELECT m.owner_id FROM baukit_activity_feeds m WHERE m.feed = e.actor_feed) AS member \
          FROM baukit_activity_entries e \
          WHERE e.feed = (SELECT f.feed FROM baukit_activity_feeds f WHERE f.owner_kind = ",
@@ -325,6 +329,7 @@ pub(crate) struct EntryColumns {
     pub(crate) target_kind: Option<Code>,
     pub(crate) target_id: Option<Uuid>,
     pub(crate) count: NonZeroU64,
+    pub(crate) decision: Option<ActivityDecision>,
 }
 
 impl EntryColumns {
@@ -356,6 +361,12 @@ impl EntryColumns {
                 .ok()
                 .and_then(NonZeroU64::new)
                 .ok_or(ActivityError::Corrupt("count is not positive"))?,
+            decision: match (row.try_get("decision")?, row.try_get("pending_action_id")?) {
+                (None, None) => None,
+                (Some("approved"), Some(id)) => Some(ActivityDecision::Approved(id)),
+                (Some("rejected"), Some(id)) => Some(ActivityDecision::Rejected(id)),
+                _ => return Err(ActivityError::Corrupt("unknown decision")),
+            },
         })
     }
 
@@ -370,6 +381,7 @@ impl EntryColumns {
             target_kind: self.target_kind,
             target_id: self.target_id,
             count: self.count,
+            decision: self.decision,
         }
     }
 }
@@ -403,6 +415,16 @@ const fn via_columns(via: Via) -> (&'static str, Option<Uuid>) {
     }
 }
 
+const fn decision_columns(
+    decision: Option<ActivityDecision>,
+) -> (Option<&'static str>, Option<Uuid>) {
+    match decision {
+        Some(ActivityDecision::Approved(id)) => (Some("approved"), Some(id)),
+        Some(ActivityDecision::Rejected(id)) => (Some("rejected"), Some(id)),
+        None => (None, None),
+    }
+}
+
 /// The advisory lock that puts writers of one repeat in a row.
 fn merge_lock(draft: &Draft) -> i64 {
     let Subject {
@@ -412,6 +434,7 @@ fn merge_lock(draft: &Draft) -> i64 {
         target_kind,
         target_id,
         outcome,
+        decision: _,
     } = &draft.subject;
     let member = match actor {
         ActivityActor::Member(account) => Some(*account),

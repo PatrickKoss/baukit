@@ -1,14 +1,23 @@
+use std::collections::BTreeSet;
+
 use bytes::Bytes;
 use proptest::prelude::*;
 
 use super::*;
 use crate::{
-    Actor, AuditEvent, BillingChange, BillingReference, Code, ConsentChange, EntryHeader, GENESIS,
-    LoginMethod, Outcome, chain_hash, payload_digest,
+    Actor, AuditEvent, BillingChange, BillingReference, Code, ConsentChange, EVENT_VERSION,
+    EntryHeader, GENESIS, LoginMethod, Outcome, chain_hash, payload_digest,
 };
 
 const FIRST_VERSION: u32 = 1;
 const FIRST_MICROSECOND: i64 = 1_700_000_000_000_000;
+
+fn codes(values: &[&str]) -> BTreeSet<Code> {
+    values
+        .iter()
+        .map(|value| Code::new(value).expect("code"))
+        .collect()
+}
 
 fn event(kind: u8, person: u128) -> AuditEvent {
     let subject = SubjectRef::from_uuid(Uuid::from_u128(person));
@@ -35,9 +44,16 @@ fn event(kind: u8, person: u128) -> AuditEvent {
             change: BillingChange::Purchased,
             reference: BillingReference::new("INV/2026#1").expect("reference"),
         },
-        _ => AuditEvent::ConfigChanged {
+        4 => AuditEvent::ConfigChanged {
             actor: Actor::System,
             key: Code::new("flags").expect("key"),
+        },
+        _ => AuditEvent::ApiTokenCreated {
+            actor: Actor::Subject(subject),
+            subject,
+            token_id: Uuid::from_u128(person),
+            permissions: Some(codes(&["notes:delete", "notes:read"])),
+            ask_first: Some(codes(&["notes:delete"])),
         },
     }
 }
@@ -53,9 +69,9 @@ struct Step {
 
 fn step() -> impl Strategy<Value = Step> {
     (
-        0_u8..5,
+        0_u8..6,
         0_u128..3,
-        1_u32..=2,
+        1_u32..=EVENT_VERSION,
         0_i64..9_000_000_000,
         any::<bool>(),
     )
@@ -226,6 +242,28 @@ fn a_consent_of_version_1_goes_with_the_consent_payloads() {
             SegmentPart::Payloads(DataClass::Consent),
         ]
     );
+}
+
+#[test]
+fn an_entry_of_version_3_proves_what_a_token_has_to_ask_for() {
+    let token = Step {
+        kind: 5,
+        version: 3,
+        ..LOGIN
+    };
+    let written = segment(chain_of(&[LOGIN, token], 1));
+    let mut objects = written.encode().expect("objects");
+    let read = decode(&objects).expect("decoded");
+    let Some(AuditEvent::ApiTokenCreated { ask_first, .. }) = read.entries()[1].event() else {
+        panic!("the payload is another event");
+    };
+    assert_eq!(ask_first, Some(codes(&["notes:delete"])));
+
+    let security = std::str::from_utf8(&objects[1].body).expect("text");
+    let changed = security.replace(r#""ask_first":["notes:delete"]"#, r#""ask_first":[]"#);
+    assert_ne!(changed, security);
+    objects[1].body = Bytes::from(changed);
+    assert!(decode(&objects).is_err());
 }
 
 #[test]

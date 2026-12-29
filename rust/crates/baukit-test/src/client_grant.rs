@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     future::ready,
     sync::{Mutex, MutexGuard},
 };
@@ -122,6 +122,7 @@ impl StoreState {
         let new = self.insert(ClientGrant {
             id: replacement.id,
             permissions: replacement.permissions,
+            ask_first: BTreeSet::new(),
             created_at: replacement.created_at,
             expires_at: replacement.expires_at,
             last_used_at: None,
@@ -155,6 +156,7 @@ impl ClientGrantStore for InMemoryClientGrantStore {
                 client_id: first.client_id,
                 label: None,
                 permissions: first.permissions,
+                ask_first: BTreeSet::new(),
                 write_limit_per_day: None,
                 spend_limit_per_day: None,
                 created_at: first.created_at,
@@ -192,6 +194,11 @@ impl ClientGrantStore for InMemoryClientGrantStore {
                 .filter(|grant| grant.is_active_at(now));
             Ok(active.map(|grant| {
                 grant.label = change.label;
+                grant.ask_first = change.ask_first.applied_to(
+                    &change.permissions,
+                    &grant.permissions,
+                    &grant.ask_first,
+                );
                 grant.permissions = change.permissions;
                 grant.write_limit_per_day = change
                     .write_limit_per_day

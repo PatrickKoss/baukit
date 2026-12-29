@@ -15,6 +15,22 @@ pub enum Access {
     SessionOnly,
     /// A session, or an agent that holds every one of these permissions.
     Granted(&'static [Permission]),
+    /// Like [`Self::Granted`], and the handler stores a
+    /// [pending action](crate::pending_action) when [`Caller::asks_first`](super::Caller::asks_first)
+    /// says so. At least one of the permissions is [`askable`](Permission::askable).
+    AsksFirst(&'static [Permission]),
+}
+
+impl Access {
+    /// Returns the permissions that an agent needs, or `None` when no permission lets one in or keeps
+    /// one out.
+    #[must_use]
+    pub const fn needed(self) -> Option<&'static [Permission]> {
+        match self {
+            Self::Public | Self::SessionOnly => None,
+            Self::Granted(permissions) | Self::AsksFirst(permissions) => Some(permissions),
+        }
+    }
 }
 
 /// The rule of one route: its method, its full path as the router matches it, and who may use it.
@@ -45,7 +61,18 @@ pub enum AccessTableError {
         /// The permission with the mark.
         permission: &'static str,
     },
-    /// A [`Access::Granted`] rule lists no permission, which would let every agent in.
+    /// A permission that the user cannot be asked about is marked as askable, or no permission of a
+    /// [`Access::AsksFirst`] rule is.
+    #[error("{method} {path} needs {permission}, for which nobody can be asked first")]
+    NotAskable {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+        /// The permission with the wrong mark, or the first one of the rule.
+        permission: &'static str,
+    },
+    /// A [`Access::Granted`] or [`Access::AsksFirst`] rule lists no permission, which would let every agent in.
     #[error("{method} {path} is granted without a permission")]
     NoPermission {
         /// The method of the rule.
@@ -118,11 +145,9 @@ impl AccessTable {
     /// Returns the permissions that the rules name. One that several rules need appears several times.
     pub fn permissions(&self) -> impl Iterator<Item = Permission> {
         self.rules()
-            .filter_map(|(_, _, access)| match access {
-                Access::Granted(permissions) => Some(permissions.iter().copied()),
-                Access::Public | Access::SessionOnly => None,
-            })
+            .filter_map(|(_, _, access)| access.needed())
             .flatten()
+            .copied()
     }
 
     pub(super) fn rule(&self, method: &Method, path: &str) -> Option<Access> {
@@ -146,16 +171,26 @@ fn check_permissions(
     path: &'static str,
     access: &Access,
 ) -> Result<(), AccessTableError> {
-    let Access::Granted(permissions) = access else {
+    let Some(permissions) = access.needed() else {
         return Ok(());
     };
-    if permissions.is_empty() {
+    let Some(first) = permissions.first() else {
         return Err(AccessTableError::NoPermission {
             method: method.clone(),
             path,
         });
+    };
+    let not_askable = |permission: &Permission| AccessTableError::NotAskable {
+        method: method.clone(),
+        path,
+        permission: permission.as_str(),
+    };
+    if matches!(access, Access::AsksFirst(_))
+        && !permissions.iter().any(|permission| permission.is_askable())
+    {
+        return Err(not_askable(first));
     }
-    for permission in *permissions {
+    for permission in permissions {
         let action = permission
             .action()
             .ok_or_else(|| AccessTableError::InvalidPermission {
@@ -169,6 +204,9 @@ fn check_permissions(
                 path,
                 permission: permission.as_str(),
             });
+        }
+        if permission.is_askable() && !action.can_ask_first() {
+            return Err(not_askable(permission));
         }
     }
     Ok(())
@@ -224,6 +262,8 @@ mod tests {
     #[test]
     fn a_rule_that_cannot_hold_stops_the_start() {
         const BROKEN: &[Permission] = &[NOTES_READ, Permission::new("notes:nuke")];
+        const NOTES_ASKABLE: &[Permission] = &[NOTES_READ.askable()];
+        const NOBODY_ASKS: &[Permission] = &[NOTES_READ];
         const EAGER: &[Permission] = &[
             NOTES_READ.on_by_default(),
             Permission::new("pages:fetch").on_by_default(),
@@ -261,6 +301,20 @@ mod tests {
                 path: "/v1/notes",
             }
         );
+        for access in [
+            Access::Granted(NOTES_ASKABLE),
+            Access::AsksFirst(NOTES_ASKABLE),
+            Access::AsksFirst(NOBODY_ASKS),
+        ] {
+            assert_eq!(
+                error(&[(Method::GET, "/v1/notes", access)], &document),
+                AccessTableError::NotAskable {
+                    method: Method::GET,
+                    path: "/v1/notes",
+                    permission: "notes:read",
+                }
+            );
+        }
         assert_eq!(
             error(
                 &[

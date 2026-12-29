@@ -22,6 +22,7 @@ mod ownership;
 mod partial;
 mod postgres;
 mod postgres_activity;
+mod postgres_activity_verify;
 mod postgres_cleanup;
 mod postgres_feed_keys;
 mod postgres_ownership;

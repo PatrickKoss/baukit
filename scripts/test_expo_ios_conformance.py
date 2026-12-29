@@ -1010,6 +1010,10 @@ printf 'PODS: v1\n' > "$PWD/Pods/Manifest.lock"
 """,
         )
 
+        module = self.mobile / "modules/custom"
+        module.mkdir(parents=True)
+        (module / "expo-module.config.json").write_text('{"platforms": ["android"]}\n')
+
         first = self.run_build(BAUKIT_NO_CCACHE="1")
         self.assertEqual(first.returncode, 0, first.stderr)
         first_events = self.events.read_text(encoding="utf-8")
@@ -1017,6 +1021,8 @@ printf 'PODS: v1\n' > "$PWD/Pods/Manifest.lock"
         self.assertEqual(first_events.count("pod install"), 1)
         self.assertEqual(first_events.count("node scripts/check-data-protection.mjs ios"), 1)
 
+        (module / "android/build").mkdir(parents=True)
+        (module / "android/build/module.aar").write_text("compiled\n")
         self.events.write_text("", encoding="utf-8")
         second = self.run_build(BAUKIT_NO_CCACHE="1")
         self.assertEqual(second.returncode, 0, second.stderr)
@@ -1025,6 +1031,14 @@ printf 'PODS: v1\n' > "$PWD/Pods/Manifest.lock"
         self.assertEqual(second_events.count("pod install"), 0)
         self.assertEqual(second_events.count("node scripts/check-data-protection.mjs ios"), 1)
         self.assertEqual(second_events.count("xcodebuild "), 1)
+
+        (module / "expo-module.config.json").write_text('{"platforms": ["apple"]}\n')
+        self.events.write_text("", encoding="utf-8")
+        changed_module = self.run_build(BAUKIT_NO_CCACHE="1")
+        self.assertEqual(changed_module.returncode, 0, changed_module.stderr)
+        module_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(module_events.count("expo prebuild"), 1)
+        self.assertEqual(module_events.count("pod install"), 1)
 
         (self.mobile / "app.json").write_text(
             '{"expo": {"name": "SampleApp", "version": "2.0.0"}}',

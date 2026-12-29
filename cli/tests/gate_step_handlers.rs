@@ -23,11 +23,20 @@ fn strict_options(
     }
 }
 
-fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
-    Ok(Command::new("sh")
+/// A shell in the product at `root` that writes its gate reports there, also when a gate runs this test.
+pub(crate) fn product_shell(root: &Path) -> Command {
+    let mut shell = Command::new("sh");
+    shell
+        .current_dir(root)
+        .env_remove("BAUKIT_GATE_COUNTS")
+        .env_remove("BAUKIT_GATE_LOG_DIR");
+    shell
+}
+
+pub(crate) fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
+    Ok(product_shell(root)
         .arg("scripts/quality-gate.sh")
         .args(args)
-        .current_dir(root)
         .output()?)
 }
 
@@ -388,9 +397,8 @@ fn the_strict_mutation_run_shares_one_postgres_server_and_removes_it() -> anyhow
         std::fs::set_permissions(tools.join(name), std::fs::Permissions::from_mode(0o755))?;
     }
     let calls = parent.path().join("calls");
-    let run = Command::new("sh")
+    let run = product_shell(&root)
         .args(["scripts/quality-gate.sh", "--step", "mutants-full"])
-        .current_dir(&root)
         .env(
             "PATH",
             format!("{}:{}", tools.display(), std::env::var("PATH")?),
@@ -430,9 +438,8 @@ fn a_signal_at_any_command_leaves_no_test_server() -> anyhow::Result<()> {
         let run = tempfile::tempdir()?;
         let (calls, commands) = (run.path().join("calls"), run.path().join("commands"));
         std::fs::write(&calls, "")?;
-        Command::new("sh")
+        product_shell(&root)
             .args(["-x", "scripts/quality-gate.sh", "--test-postgres"])
-            .current_dir(&root)
             .stdin(std::process::Stdio::null())
             .env("PATH", &path)
             .env("PS4", "$(signal_at)")

@@ -11,7 +11,7 @@ use super::{
     SegmentError, SegmentKind, SegmentObject, SegmentPart,
     lines::{push_line, read_first, read_line},
 };
-use crate::{Code, Outcome, Via};
+use crate::{ActivityDecision, Code, Outcome, Via};
 
 const BLOCKS_FORMAT: &[u8] = b"baukit-activity-blocks/v1\n";
 const BLOCK_FORMAT: &str = "baukit-activity-block/v1";
@@ -43,6 +43,7 @@ pub struct ArchivedActivity {
     pub target_kind: Option<Code>,
     pub target_id: Option<Uuid>,
     pub count: NonZeroU64,
+    pub decision: Option<ActivityDecision>,
 }
 
 /// Where the sealed entries of one feed lie in the object of a segment.

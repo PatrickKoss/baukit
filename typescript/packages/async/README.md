@@ -12,6 +12,7 @@ Promise helpers for web, React Native and Node. The main entry has no dependenci
 | `retryableOnce(load)`            | `this.loading ??= load()`, which returns a failed load to every later call |
 | `createCallQueue()`              | a `previous.then(next)` chain, which stops at the first failed call        |
 | `withTimeLimit(work, ms)`        | a `Promise.race` that leaves its timer running                             |
+| `createStuckWorkWatch(ms)`       | a limit per caller, which ends a request that others still wait for        |
 
 ```ts
 import { ignoreFailure, retryableOnce, runInBackground } from '@baukit/async';
@@ -34,6 +35,10 @@ resolves or rejects with that call's own result.
 
 `withTimeLimit` rejects when the time passes. It does not cancel the work and drops its late result, so
 the work can still take effect. Pass an `AbortSignal` to work that can stop.
+
+`createStuckWorkWatch` is for an SDK that gives one running request to every caller. The watch it returns
+calls `onStuck` when the work of the first call has no answer in time, for example to clear the cache of
+the SDK.
 
 `ignoreFailure` resolves to the value, or to `undefined` after a failure. It drops the failure
 unless you pass your telemetry client once at startup:

@@ -1,6 +1,7 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
@@ -75,6 +76,21 @@ pub enum RecordedActor {
     System,
 }
 
+/// What the owner of the feed answered to an agent that had to ask first, with the id of the pending
+/// action. Only the owner's own session can answer, never a token or an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "decision",
+    content = "pending_action_id",
+    rename_all = "snake_case"
+)]
+pub enum ActivityDecision {
+    /// The owner approved the action, and the entry records that it ran.
+    Approved(Uuid),
+    /// The owner said no. Record it with [`Outcome::Denied`], because the action did not run.
+    Rejected(Uuid),
+}
+
 /// One thing that happened, before the feed stores it.
 #[derive(Clone, Copy, Debug)]
 pub struct NewActivity<A> {
@@ -88,6 +104,8 @@ pub struct NewActivity<A> {
     /// How many objects a batch changed, 1 for a single object.
     pub count: NonZeroU32,
     pub outcome: Outcome,
+    /// The answer of the owner, when an agent had to ask first. Such an entry counts no repeats.
+    pub decision: Option<ActivityDecision>,
 }
 
 /// One line of a feed.
@@ -103,6 +121,7 @@ pub struct ActivityEntry {
     pub target_kind: Option<Code>,
     pub target_id: Option<Uuid>,
     pub count: NonZeroU64,
+    pub decision: Option<ActivityDecision>,
 }
 
 /// What two entries have in common when the later one only raises the count of the earlier one.
@@ -114,6 +133,7 @@ pub(super) struct Subject {
     pub(super) target_kind: Option<Code>,
     pub(super) target_id: Option<Uuid>,
     pub(super) outcome: Outcome,
+    pub(super) decision: Option<ActivityDecision>,
 }
 
 /// A checked [`NewActivity`] with its id.
@@ -158,7 +178,8 @@ impl Draft {
             ));
         }
         let (occurred_at, id) = stamp(at)?;
-        let merges = action.merges_repeats() && activity.target.is_some();
+        let merges =
+            action.merges_repeats() && activity.target.is_some() && activity.decision.is_none();
         Ok(Self {
             owner: activity.owner,
             subject: Subject {
@@ -168,6 +189,7 @@ impl Draft {
                 target_kind,
                 target_id: activity.target,
                 outcome: activity.outcome,
+                decision: activity.decision,
             },
             id,
             occurred_at,

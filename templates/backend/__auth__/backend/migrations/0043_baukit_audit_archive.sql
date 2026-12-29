@@ -1,5 +1,5 @@
--- What the archive of the audit chains holds. Copy after 0002_baukit_activity.sql. See the section
--- on the archive in baukit-audit/README.md.
+-- What the archive of the audit chains holds. Copy after 0003_baukit_activity_decisions.sql. See the
+-- section on the archive in baukit-audit/README.md.
 --
 -- Without a configured archive the tables only say how old each chain is.
 
@@ -325,3 +325,8 @@ FROM baukit_audit_heads AS head
 LEFT JOIN baukit_audit_entries AS entry
     ON entry.tenant_id = head.tenant_id AND entry.seq = head.anchor_seq
 ON CONFLICT (tenant_id) DO NOTHING;
+
+-- Only a login of the archive job writes these tables.
+REVOKE INSERT, UPDATE, DELETE ON baukit_audit_archive_chains, baukit_audit_archive_segments,
+    baukit_audit_archive_objects, baukit_audit_archived_consents,
+    baukit_audit_archive_owners FROM {{ context.app_crate }}_app;

@@ -4,7 +4,7 @@ use baukit_core::clock::SystemClock;
 
 use super::*;
 use crate::{
-    ArchiveKey, DataClass, MemoryArchiveStore, RetentionPolicy,
+    ArchiveKey, AuditEvent, DataClass, MemoryArchiveStore, RetentionPolicy,
     archive_job::{
         chain_run::{ChainOutcome, archive_batch},
         fixture::{Fixture, OLD_DAYS, SlowClock, TestResult, login, main_of, objects, one, two},
@@ -65,6 +65,33 @@ async fn an_archive_is_intact_up_to_the_rows_also_when_payloads_expired() -> Tes
     assert_eq!(fixture.clean(one(&store), &policy).await?.segments, 2);
     assert_eq!(objects(&store), []);
     assert_eq!(archive.verify_chains().await?, INTACT);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_archived_entry_of_version_3_verifies() -> TestResult {
+    let store = MemoryArchiveStore::new();
+    let fixture = Fixture::new().await?;
+    let asks: AuditEvent = serde_json::from_value(serde_json::json!({
+        "type": "api_token_created",
+        "actor": {"kind": "system"},
+        "subject": uuid::Uuid::from_u128(1),
+        "token_id": uuid::Uuid::from_u128(4),
+        "permissions": ["notes:delete"],
+        "ask_first": ["notes:delete"],
+    }))?;
+    fixture.append("tenant-a", &asks, OLD_DAYS).await?;
+    fixture.append("tenant-a", &login(1), 1).await?;
+    let key = main_of("tenant-a")?;
+    assert_eq!(fixture.rows(&key).await?[0].event_version, 3);
+    let moved = archive_batch(&fixture.tables, &one(&store), &SystemClock, &key, 1).await?;
+    assert_eq!(moved, ChainOutcome::Stored(1));
+
+    let archive = fixture.archive(one(&store)).await?;
+    assert_eq!(archive.verify_chains().await?, INTACT);
+    let archived = fixture.archived(&key, &store).await?;
+    assert_eq!(archived[0].event(), Some(asks));
     Ok(())
 }
 

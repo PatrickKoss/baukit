@@ -191,9 +191,10 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | `client_grants` | the grants of connected OAuth clients stay unless `ProductErasure` calls `erase_owner_client_grants`, and the first request of a client that ends after the erasure writes a row again |
 | `credential_usage` | the daily counts of writes and spending stay unless `ProductErasure` calls `erase_owner_credential_usage` |
 | `spend_holds` | the units and IDs of paid operations stay unless `ProductErasure` calls `erase_owner_spend_holds` |
+| `pending_actions` | the actions that wait for the user stay, with the payload of an open one, unless `ProductErasure` calls `erase_owner_pending_actions` |
 | `baukit_idempotency_receipts` | the answer of a write that ends after the erasure stays until its retention ends |
 
-A generated backend has the key for `api_tokens`, `client_grants`, `credential_usage` and `spend_holds`, on `user_identities (user_id)`. With
+A generated backend has the key for `api_tokens`, `client_grants`, `credential_usage`, `spend_holds` and `pending_actions`, on `user_identities (user_id)`. With
 the key, the late insert fails because the owner is gone. For API tokens you can also call
 `insert_api_token` on the connection of a `begin_fenced_write` transaction. Claim an idempotency key the
 same way. Its receipts have a text owner, so a key to a table with another type needs a generated column. The
@@ -384,7 +385,8 @@ The crate README documents the canonical encoding and the database triggers.
 
 A user reads what happened in the own account at `GET /me/activity`. The feed is a profile of behaviour, so only the
 user's own session may read it, and no API token, agent or MCP tool. It holds action codes, times and ids, but no
-content. The names of tokens and objects are looked up when the feed is read. With `via=session` the user sees
+content. When an agent had to ask first, the entry says that the user approved or rejected the action and has its
+id. The names of tokens and objects are looked up when the feed is read. With `via=session` the user sees
 only what they did without a token or an agent. An action of support shows as "support" without the person.
 
 Entries go after 400 days. Call `TransactionalActivityLog::forget_in` for the account in `ProductErasure`, which

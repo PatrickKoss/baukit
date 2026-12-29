@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use axum::extract::FromRef;
 use baukit_audit::{
-    ACTIVITY_RETENTION, ActivityEntry, ActivityError, ActivityFilter, ActivityLog, Code, FeedOwner,
-    MAX_ACTIVITY_PERIOD, Outcome, RecordedActor, Via,
+    ACTIVITY_RETENTION, ActivityDecision, ActivityEntry, ActivityError, ActivityFilter,
+    ActivityLog, Code, FeedOwner, MAX_ACTIVITY_PERIOD, Outcome, RecordedActor, Via,
 };
 use baukit_core::pagination::{MAX_PAGE_LIMIT, PageParams};
 use baukit_data_subject::activity::ActivityService;
@@ -55,6 +55,30 @@ pub struct ExportedActivity {
     pub target_id: Option<Uuid>,
     /// How many objects or repeats the entry counts.
     pub count: u64,
+    /// What the owner answered to an agent that had to ask first.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<ExportedDecision>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedDecision {
+    /// `approved` or `rejected`.
+    pub decision: &'static str,
+    pub pending_action_id: Uuid,
+}
+
+impl From<ActivityDecision> for ExportedDecision {
+    fn from(decision: ActivityDecision) -> Self {
+        let (decision, pending_action_id) = match decision {
+            ActivityDecision::Approved(id) => ("approved", id),
+            ActivityDecision::Rejected(id) => ("rejected", id),
+        };
+        Self {
+            decision,
+            pending_action_id,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -99,6 +123,7 @@ impl From<ActivityEntry> for ExportedActivity {
                 .map(str::to_owned),
             target_id: entry.target_id,
             count: entry.count.get(),
+            decision: entry.decision.map(Into::into),
         }
     }
 }

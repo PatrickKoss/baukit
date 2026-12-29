@@ -19,7 +19,7 @@ with the change it records.
 
 ## Events
 
-`AuditEvent` is a typed enum, schema version 2 (`EVENT_VERSION`):
+`AuditEvent` is a typed enum, schema version 3 (`EVENT_VERSION`):
 
 | Event | Data class |
 |---|---|
@@ -36,10 +36,14 @@ token cannot go into a role, action or config key. There is no field for IP addr
 agents. A new field in an existing event bumps `EVENT_VERSION`. A new event type starts at the
 current version, because no stored entry of that type exists yet.
 
-An entry says in `event_version` which version wrote it, and entries of version 1 still verify. Version 2
+An entry says in `event_version` which version wrote it, and entries of older versions still verify. Version 2
 added `permissions` to `api_token_created` and `given_at` to `consent_changed`. In an entry of version 1 they
 are `None`, and the payload digest leaves them out. Version 1 stored `consent_changed` in the privacy class.
 Such an entry keeps that class and follows the retention of consent.
+
+Version 3 added `ask_first` to `api_token_created` and `client_grant_changed`: the permissions for which the
+credential has to ask the user before each use. In an older entry it is `None`, and the payload digest leaves
+it out.
 
 `client_grant_changed` records what an OAuth client may do for an account. Its `change` is `created`,
 `changed`, `revoked` or `reconnected`, and `permissions` holds what the client may do after it. That is
@@ -176,9 +180,9 @@ then for each field, in the order of the table below:
 |---|---|
 | `login` | `subject`, `method`, `outcome` |
 | `role_changed` | `actor`, `subject`, `role`, `change` |
-| `api_token_created` | `actor`, `subject`, `token_id`, and from version 2 `permissions` |
+| `api_token_created` | `actor`, `subject`, `token_id`, from version 2 `permissions`, from version 3 `ask_first` |
 | `api_token_revoked` | `actor`, `subject`, `token_id` |
-| `client_grant_changed` | `actor`, `subject`, `grant_id`, `change`, `permissions` |
+| `client_grant_changed` | `actor`, `subject`, `grant_id`, `change`, `permissions`, from version 3 `ask_first` |
 | `data_exported`, `subject_erased` | `actor`, `subject`, `request_id` |
 | `admin_action` | `actor`, `action`, `target` |
 | `config_changed` | `actor`, `key` |
@@ -186,8 +190,8 @@ then for each field, in the order of the table below:
 | `consent_changed` | `subject`, `purpose`, `policy_version`, `change`, and `given_at` when the entry has it |
 | `billing_changed` | `subject`, `change`, `reference` |
 
-UUIDs are lowercase hyphenated text. `permissions` is the sorted codes joined with a comma, and empty text when there
-is none. `given_at` is the text in the JSON payload, RFC 3339 in UTC. `actor` is absent for the system and the subject
+UUIDs are lowercase hyphenated text. `permissions` and `ask_first` are the sorted codes joined with a comma, and
+empty text when there is none. `given_at` is the text in the JSON payload, RFC 3339 in UTC. `actor` is absent for the system and the subject
 UUID otherwise. Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`,
 `withdrawn`).
 
@@ -239,7 +243,7 @@ So do not let the API and the worker log in as the owner of the tables. Their lo
 `SELECT ... FOR UPDATE` on the entries is covered by `UPDATE (payload)`. A login that only appends needs
 neither `DELETE` nor `UPDATE (payload)`. See [Retention](#retention) for a purge with a login of its own.
 
-`migrations/0003_baukit_audit_archive.sql` adds the tables of the [archive](#the-archive-of-the-chains). Its triggers on
+`migrations/0004_baukit_audit_archive.sql` adds the tables of the [archive](#the-archive-of-the-chains). Its triggers on
 `baukit_audit_heads` keep one row for each chain, also in a product without an archive. They run with the rights of
 the login that applied the migration, so appends and the purge need no new rights. No login of the API or the
 worker should write these tables. Revoke `INSERT`, `UPDATE` and `DELETE` when your default privileges give them.
@@ -336,7 +340,8 @@ The second login needs `SELECT`, `DELETE` and `UPDATE (payload)` on `baukit_audi
 
 The audit log is for the operator. The feature `activity` adds a second log that the owner of an account
 reads: which app, token or person did what. It has its own tables, no hash chain and no payload. Copy
-`migrations/0002_baukit_activity.sql` after the first one, or take it from `POSTGRES_ACTIVITY_MIGRATION_SQL`.
+`migrations/0002_baukit_activity.sql` and `migrations/0003_baukit_activity_decisions.sql` after the first one, or
+take them from `POSTGRES_ACTIVITY_MIGRATION_SQL` and `POSTGRES_ACTIVITY_DECISIONS_MIGRATION_SQL`.
 
 ```rust,ignore
 #[derive(Clone, Copy)]
@@ -358,6 +363,7 @@ let activity = NewActivity {
     target: Some(note),
     count: NonZeroU32::MIN,
     outcome: Outcome::Succeeded,
+    decision: None,
 };
 log.record_in(&mut transaction, activity, now).await?;
 ```
@@ -366,12 +372,19 @@ An entry holds codes, ids, a time and a count. The types take no text of a user,
 for the codes. So a title, a name or an IP address has no place in it. Look up names when you show the
 feed.
 
+When an agent had to ask first, `decision` holds the answer of the owner and the id of the pending action. An
+approved action keeps the agent as `via` and gets `ActivityDecision::Approved`. A rejection gets
+`ActivityDecision::Rejected` and the outcome `Denied`. Leave its `target` empty, because nothing happened to the
+object.
+
 ### Repeated edits
 
 An editor that saves every few seconds would fill the feed. When `merges_repeats` is `true`, a repeat within
 10 minutes of an entry raises the count of that entry. Owner, actor, credential, action, object and outcome
 must be the same. The entry keeps the time of its first edit, so a long session gets one entry per
 10 minutes. Answer `false` for actions whose order matters, such as delete and restore.
+
+An entry with a `decision` never merges.
 
 A batch writes one entry with its count and no target. Such entries never merge. Do not record each object of
 a batch on its own: every merging record holds one advisory lock until the transaction ends.
@@ -488,7 +501,7 @@ its copies, so treat an id as data. It names the objects, not the address or the
 - An empty bucket gets a new id. With an old id the job stops, because the bucket has lost the object that names its database.
 - The order of `first` and `second` has no meaning. You can swap them.
 
-`open` fails without `migrations/0003_baukit_audit_archive.sql`, when a period of the `RetentionPolicy` is
+`open` fails without `migrations/0004_baukit_audit_archive.sql`, when a period of the `RetentionPolicy` is
 99 days or shorter, and when the login lacks a right. `MissingRight` names the right and the table.
 
 `archive_chains` takes the chain with the oldest entry first and goes on until nothing is due or 2 minutes have passed.
@@ -598,7 +611,7 @@ until one of the two has claimed. That leaves these limits:
 ### The archive of the activity log
 
 `ActivityArchive` does the same for the [activity feed](#the-activity-feed). It needs
-`migrations/0004_baukit_activity_archive.sql`, which comes after the migrations of `baukit-credential-vault`. A product that
+`migrations/0005_baukit_activity_archive.sql`, which comes after the migrations of `baukit-credential-vault`. A product that
 archives only the chains leaves it out, and `ActivityArchive::open` then fails with the name of the file.
 
 ```rust

@@ -34,6 +34,12 @@ impl Action {
         }
     }
 
+    /// Returns whether the user can make an agent ask before each use.
+    #[must_use]
+    pub const fn can_ask_first(self) -> bool {
+        matches!(self, Self::Delete | Self::Send | Self::Spend)
+    }
+
     fn parse(value: &str) -> Option<Self> {
         match value {
             "read" => Some(Self::Read),
@@ -55,6 +61,7 @@ impl Action {
 pub struct Permission {
     name: &'static str,
     on_by_default: bool,
+    askable: bool,
 }
 
 impl Permission {
@@ -65,6 +72,7 @@ impl Permission {
         Self {
             name: permission,
             on_by_default: false,
+            askable: false,
         }
     }
 
@@ -83,6 +91,25 @@ impl Permission {
     #[must_use]
     pub const fn is_on_by_default(self) -> bool {
         self.on_by_default
+    }
+
+    /// Marks a permission for which the user can say "ask me first".
+    ///
+    /// An agent then cannot use it on its own. Its request is stored as a
+    /// [pending action](crate::pending_action) that waits for the user. Only [`Action::Delete`],
+    /// [`Action::Send`] and [`Action::Spend`] may carry the mark. Give each route that needs the
+    /// permission the rule [`Access::AsksFirst`](super::Access::AsksFirst), because every other route
+    /// refuses an agent that has to ask.
+    #[must_use]
+    pub const fn askable(mut self) -> Self {
+        self.askable = true;
+        self
+    }
+
+    /// Returns whether the permission carries the mark of [`askable`](Self::askable).
+    #[must_use]
+    pub const fn is_askable(self) -> bool {
+        self.askable
     }
 
     /// Returns the text of the permission.

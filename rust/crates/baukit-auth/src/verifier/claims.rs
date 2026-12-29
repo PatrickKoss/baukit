@@ -68,6 +68,7 @@ impl JwtClaims {
             scopes,
             profile_claims,
             api_token: None,
+            api_token_is_stored: false,
             session,
         })
     }

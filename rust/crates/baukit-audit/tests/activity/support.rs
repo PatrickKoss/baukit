@@ -60,6 +60,7 @@ pub fn note(owner: FeedOwner, action: Note, target: u128) -> NewActivity<Note> {
         target: Some(Uuid::from_u128(target)),
         count: NonZeroU32::MIN,
         outcome: Outcome::Succeeded,
+        decision: None,
     }
 }
 

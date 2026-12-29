@@ -12,4 +12,4 @@ export {
   type NetworkConnectivity,
 } from './network-connectivity.js';
 export { retryableOnce, type RetryableOnce } from './retryable-once.js';
-export { withTimeLimit } from './time-limit.js';
+export { createStuckWorkWatch, withTimeLimit, type StuckWorkWatch } from './time-limit.js';

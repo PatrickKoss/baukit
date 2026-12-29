@@ -3,7 +3,7 @@ use baukit_core::clock::Clock;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{RecheckError, count, hold};
+use super::{Approval, RecheckError, count, hold, names};
 use crate::{
     access::{Caller, Permission},
     credential_usage::{
@@ -46,12 +46,29 @@ pub async fn reserve_spend(
     spend: Spend,
     clock: &impl Clock,
 ) -> Result<SpendHold, RecheckError> {
-    let Some(held) = hold(connection, owner_id, via, needed, clock).await? else {
+    let work = (via, needed, Approval::Missing);
+    reserve(connection, owner_id, work, spend, clock).await
+}
+
+/// An approved spend counts no write here, because the store of the pending actions counts one after
+/// the runner.
+async fn reserve(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+    (via, needed, approval): (Via, &[Permission], Approval),
+    spend: Spend,
+    clock: &impl Clock,
+) -> Result<SpendHold, RecheckError> {
+    let needed = &names(needed)[..];
+    let Some(held) = hold(connection, owner_id, via, needed, approval, clock).await? else {
         return Ok(SpendHold::Uncounted);
     };
     let now = clock.now();
+    let counts_write = approval == Approval::Missing;
     if spend.units == 0 {
-        count(connection, owner_id, held, needed, now).await?;
+        if counts_write {
+            count(connection, owner_id, held, needed, now).await?;
+        }
         return Ok(SpendHold::Uncounted);
     }
     let (day, limit) = (usage_day(now), held.limits.spend_limit_per_day);
@@ -67,7 +84,9 @@ pub async fn reserve_spend(
             _ => Err(RecheckError::OperationReused),
         };
     }
-    count(connection, owner_id, held, needed, now).await?;
+    if counts_write {
+        count(connection, owner_id, held, needed, now).await?;
+    }
     let added = add_units(connection, owner_id, held.id, day, spend.units, limit).await?;
     match limit {
         Some(limit) if !added => Err(refused(limit)),
@@ -80,6 +99,11 @@ impl Caller {
     /// operation is about to spend against the daily limit of its credential.
     ///
     /// Call it instead of [`Caller::recheck`]. [`reserve_spend`] describes the order of the steps.
+    ///
+    /// It also works for the caller that
+    /// [`ActionRunner::run_in`](crate::pending_action::ActionRunner::run_in) gets, last in that method.
+    /// There it does not ask again and counts no write, because the approval counts one. Use the id of
+    /// the pending action as the operation ID.
     ///
     /// ```
     /// use baukit_auth::{
@@ -127,7 +151,12 @@ impl Caller {
         clock: &impl Clock,
     ) -> Result<SpendHold, RecheckError> {
         let via = self.via_for(needed)?;
-        reserve_spend(connection, owner_id, via, needed, spend, clock)
+        let approval = if self.is_approved() {
+            Approval::Given
+        } else {
+            Approval::Missing
+        };
+        reserve(connection, owner_id, (via, needed, approval), spend, clock)
             .await
             .map_err(|error| self.with_settings_page(error))
     }

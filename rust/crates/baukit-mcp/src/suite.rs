@@ -89,6 +89,7 @@ pub fn suite_links_definition() -> ScopedTool {
             ]
         })),
         permissions: &[LINKS_READ],
+        asks_first: false,
         annotations: Default::default(),
     }
 }

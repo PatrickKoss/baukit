@@ -4,10 +4,11 @@ use jiff_sqlx::ToSqlx as _;
 
 use super::*;
 use crate::{
-    ActivityActor, ActivityEntry, ActivityLog as _, FeedOwner, MemoryArchiveStore, RecordedActor,
+    ActivityActor, ActivityDecision, ActivityEntry, ActivityLog as _, FeedOwner,
+    MemoryArchiveStore, NewActivity, Outcome, RecordedActor, Via,
     archive_job::{
-        ArchivedFeeds,
-        activity_fixture::{ActivityFixture, OTHER, OWNER, ring_of},
+        ArchivedActivity, ArchivedActor, ArchivedFeeds,
+        activity_fixture::{ActivityFixture, Edited, OTHER, OWNER, ring_of},
         activity_service::ActivityArchive,
         fixture::{Fixture, OLD_DAYS, TestResult, objects, one, two},
         limits::BATCH_ROWS,
@@ -216,6 +217,124 @@ async fn a_second_run_keeps_the_key_of_the_feed() -> TestResult {
     Ok(())
 }
 
+/// The row of `feed` that `entry` came from, by the names of its columns.
+fn as_row(feed: Uuid, entry: &ArchivedActivity) -> serde_json::Value {
+    let ArchivedActivity {
+        id,
+        occurred_at,
+        action,
+        outcome,
+        actor,
+        via,
+        target_kind,
+        target_id,
+        count,
+        decision,
+    } = entry;
+    let (actor_kind, actor_feed) = match actor {
+        ArchivedActor::Owner => ("self", None),
+        ArchivedActor::Member(member) => ("member", Some(member)),
+        ArchivedActor::Support => ("support", None),
+        ArchivedActor::System => ("system", None),
+    };
+    let (via, via_id) = match via {
+        Via::Session => ("session", None),
+        Via::ApiToken(token) => ("api_token", Some(token)),
+        Via::OauthClient(grant) => ("oauth_client", Some(grant)),
+        Via::System => ("system", None),
+    };
+    let (decision, pending_action_id) = match decision {
+        None => (None, None),
+        Some(ActivityDecision::Approved(action)) => (Some("approved"), Some(action)),
+        Some(ActivityDecision::Rejected(action)) => (Some("rejected"), Some(action)),
+    };
+    serde_json::json!({
+        "feed": feed,
+        "id": id,
+        "occurred_at": occurred_at.as_millisecond(),
+        "action": action,
+        "outcome": outcome,
+        "actor_kind": actor_kind,
+        "actor_feed": actor_feed,
+        "via": via,
+        "via_id": via_id,
+        "target_kind": target_kind,
+        "target_id": target_id,
+        "item_count": count,
+        "decision": decision,
+        "pending_action_id": pending_action_id,
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_archived_entry_holds_every_column_of_its_row() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    let organization = FeedOwner::Organization(Uuid::from_u128(9));
+    let approved = Some(ActivityDecision::Approved(Uuid::from_u128(5)));
+    let rejected = Some(ActivityDecision::Rejected(Uuid::from_u128(6)));
+    for (outcome, decision, days_ago) in [
+        (Outcome::Succeeded, approved, OLD_DAYS + 1),
+        (Outcome::Denied, rejected, OLD_DAYS),
+    ] {
+        let activity = NewActivity {
+            owner: organization,
+            actor: ActivityActor::Member(OWNER.id()),
+            via: Via::OauthClient(Uuid::from_u128(7)),
+            action: Edited,
+            target: Some(Uuid::from_u128(3)),
+            count: std::num::NonZeroU32::new(4).ok_or("no count")?,
+            outcome,
+            decision,
+        };
+        fixture
+            .log
+            .record(activity, fixture.base.days_ago(days_ago))
+            .await?;
+    }
+    let feed = fixture
+        .tables
+        .feed_of(organization)
+        .await?
+        .ok_or("no feed")?;
+    let rows: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(entry) || jsonb_build_object('occurred_at', \
+           (extract(epoch FROM occurred_at) * 1000)::bigint) \
+         FROM baukit_activity_entries AS entry WHERE feed = $1 ORDER BY id DESC",
+    )
+    .bind(feed)
+    .fetch_all(&fixture.base.pool)
+    .await?;
+    let empty: Vec<_> = rows[0]
+        .as_object()
+        .ok_or("no row")?
+        .iter()
+        .filter(|(_, value)| value.is_null())
+        .collect();
+    assert!(empty.is_empty(), "the test must fill {empty:?}");
+
+    fixture.archive().await?.archive_feeds().await?;
+    assert_eq!(fixture.hot().await?, 0);
+    let mut blocks = fixture.tables.blocks_of(feed).await?;
+    let stored = blocks.pop().ok_or("no block")?;
+    let bytes = fixture
+        .stores
+        .read_block(stored.segment, stored.block.range.clone(), &stored.stores)
+        .await?;
+    let keys = fixture.keys.load(&[feed]).await?.keys;
+    let key = keys.get(&feed).ok_or("no key")?;
+    let mut archived = open_activity_block(stored.segment, feed, key, &bytes)?;
+    archived.sort_by_key(|entry| std::cmp::Reverse(entry.id));
+    let archived: Vec<_> = archived.iter().map(|entry| as_row(feed, entry)).collect();
+    assert_eq!(archived, rows);
+
+    let read = fixture.feed(organization).await?;
+    let decisions: Vec<_> = read.iter().map(|entry| entry.decision).collect();
+    assert_eq!(decisions, [rejected, approved]);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_rotation_of_the_ring_keeps_every_block_readable() -> TestResult {
@@ -421,7 +540,7 @@ async fn the_feed_works_without_the_tables_of_its_archive_and_only_the_archive_n
 -> TestResult {
     let base = Fixture::new().await?;
     let log = crate::PostgresActivityLog::new(base.pool.clone());
-    let activity = crate::NewActivity {
+    let activity = NewActivity {
         owner: OWNER,
         actor: ActivityActor::Owner,
         via: crate::Via::Session,
@@ -429,6 +548,7 @@ async fn the_feed_works_without_the_tables_of_its_archive_and_only_the_archive_n
         target: None,
         count: std::num::NonZeroU32::MIN,
         outcome: crate::Outcome::Succeeded,
+        decision: None,
     };
     log.record(activity, base.days_ago(401)).await?;
     assert_eq!(
@@ -448,7 +568,7 @@ async fn the_feed_works_without_the_tables_of_its_archive_and_only_the_archive_n
     assert!(
         error
             .to_string()
-            .contains("0004_baukit_activity_archive.sql"),
+            .contains("0005_baukit_activity_archive.sql"),
         "{error}"
     );
     Ok(())

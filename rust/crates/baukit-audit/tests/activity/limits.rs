@@ -1,12 +1,13 @@
 //! What a caller cannot ask for or write, on the fake. Both adapters share this code.
 use baukit_audit::{
-    ActivityAction, ActivityError, ActivityFilter, ActivityLog as _, Code, MAX_ACTIVITY_ACTIONS,
-    MAX_ACTIVITY_PERIOD, MemoryActivityLog, NewActivity, ViaFilter,
+    ActivityAction, ActivityDecision, ActivityError, ActivityFilter, ActivityLog as _, Code,
+    MAX_ACTIVITY_ACTIONS, MAX_ACTIVITY_PERIOD, MemoryActivityLog, NewActivity, ViaFilter,
 };
 use baukit_core::pagination::{PageParams, PaginationError};
 use jiff::SignedDuration;
+use uuid::Uuid;
 
-use super::support::{Note, TestError, account, after, everything, note, start};
+use super::support::{Note, TestError, account, after, entries, everything, note, start};
 
 struct Raw(&'static str, Option<&'static str>);
 
@@ -119,6 +120,7 @@ async fn an_action_that_is_not_a_code_is_refused() -> Result<(), TestError> {
             target,
             count,
             outcome,
+            decision,
             ..
         } = note(account(1), Note::Deleted, 1);
         let activity = NewActivity {
@@ -129,11 +131,35 @@ async fn an_action_that_is_not_a_code_is_refused() -> Result<(), TestError> {
             target,
             count,
             outcome,
+            decision,
         };
         assert!(matches!(
             log.record(activity, start()).await,
             Err(ActivityError::InvalidInput(_))
         ));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_edit_that_the_owner_approved_keeps_an_entry_of_its_own() -> Result<(), TestError> {
+    let log = MemoryActivityLog::new();
+    let edit = note(account(1), Note::Updated, 7);
+    let question = Uuid::from_u128(50);
+    let approved = NewActivity {
+        decision: Some(ActivityDecision::Approved(question)),
+        ..edit
+    };
+    for (minute, activity) in [(0, edit), (1, approved), (2, approved), (3, edit)] {
+        let at = after(SignedDuration::from_mins(minute));
+        log.record(activity, at).await?;
+    }
+    let shown: Vec<_> = entries(&log, account(1))
+        .await?
+        .iter()
+        .map(|entry| (entry.count.get(), entry.decision))
+        .collect();
+    let decision = approved.decision;
+    assert_eq!(shown, [(1, decision), (1, decision), (2, None)]);
     Ok(())
 }

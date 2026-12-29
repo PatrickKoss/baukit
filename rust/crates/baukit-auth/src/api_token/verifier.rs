@@ -62,7 +62,7 @@ where
             return self.fallback.verify(presented).await;
         }
         match self.subject_and_token(presented).await {
-            Ok((subject, token)) => Ok(Principal::from_api_token(subject, token)),
+            Ok((subject, token)) => Ok(Principal::from_stored_api_token(subject, token)),
             Err(ApiTokenError::Expired) => Err(VerificationError::Expired),
             Err(ApiTokenError::Storage(error)) => {
                 let kind = match &error {

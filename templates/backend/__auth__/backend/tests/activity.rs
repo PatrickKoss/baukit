@@ -32,7 +32,7 @@ fn feed_path() -> String {
     format!("/me/activity?from={from}&to={to}")
 }
 
-async fn feed(world: &World, subject: &str) -> TestResult<Vec<Value>> {
+pub(crate) async fn feed(world: &World, subject: &str) -> TestResult<Vec<Value>> {
     let page = world.get(&world.session(subject)?, &feed_path()).await?;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let items = page.body.get("items").and_then(Value::as_array);

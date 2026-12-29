@@ -14,6 +14,7 @@ impl ToolService for TextErrorTool {
                 json!({"type":"object","properties":{"draft":{"type":"string"}},"required":["draft"],"additionalProperties":false}),
             ),
             permissions: &[DRAFT_READ],
+            asks_first: false,
             annotations: Default::default(),
         }]
     }

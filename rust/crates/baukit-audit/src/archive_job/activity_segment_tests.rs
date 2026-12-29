@@ -24,18 +24,29 @@ fn entry() -> impl Strategy<Value = ArchivedActivity> {
         actor(),
         prop::option::of(any::<u128>()),
         1_u64..=u64::MAX,
+        prop::option::of((any::<bool>(), any::<u128>())),
     )
-        .prop_map(|(id, millis, actor, target, count)| ArchivedActivity {
-            id: Uuid::from_u128(id),
-            occurred_at: Timestamp::from_millisecond(millis).expect("time"),
-            action: code("note.updated"),
-            outcome: Outcome::Succeeded,
-            actor,
-            via: target.map_or(Via::Session, |id| Via::ApiToken(Uuid::from_u128(id))),
-            target_kind: target.map(|_| code("note")),
-            target_id: target.map(Uuid::from_u128),
-            count: NonZeroU64::new(count).expect("count"),
-        })
+        .prop_map(
+            |(id, millis, actor, target, count, decision)| ArchivedActivity {
+                id: Uuid::from_u128(id),
+                occurred_at: Timestamp::from_millisecond(millis).expect("time"),
+                action: code("note.updated"),
+                outcome: Outcome::Succeeded,
+                actor,
+                via: target.map_or(Via::Session, |id| Via::ApiToken(Uuid::from_u128(id))),
+                target_kind: target.map(|_| code("note")),
+                target_id: target.map(Uuid::from_u128),
+                count: NonZeroU64::new(count).expect("count"),
+                decision: decision.map(|(approved, action)| {
+                    let action = Uuid::from_u128(action);
+                    if approved {
+                        ActivityDecision::Approved(action)
+                    } else {
+                        ActivityDecision::Rejected(action)
+                    }
+                }),
+            },
+        )
 }
 
 fn feeds() -> impl Strategy<Value = Vec<Vec<ArchivedActivity>>> {
@@ -110,6 +121,7 @@ fn one_entry() -> ArchivedActivity {
         target_kind: None,
         target_id: None,
         count: NonZeroU64::MIN,
+        decision: None,
     }
 }
 

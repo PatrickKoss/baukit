@@ -259,6 +259,7 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityArchive<S, K,
                     target_kind: entry.target_kind,
                     target_id: entry.target_id,
                     count: entry.count,
+                    decision: entry.decision,
                 }
             })
             .collect())

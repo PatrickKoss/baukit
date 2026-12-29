@@ -141,14 +141,29 @@ fn auth_template_audit_migration_matches_the_crate_sql() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn auth_template_activity_decisions_migration_matches_the_crate_sql() -> Result<()> {
+    let copy = fs::read_to_string(
+        repository_path(TEMPLATE_MIGRATIONS).join("0042_baukit_activity_decisions.sql"),
+    )?;
+    let original = fs::read_to_string(repository_path(
+        "../rust/crates/baukit-audit/migrations/0003_baukit_activity_decisions.sql",
+    ))?;
+    ensure!(
+        copy == original,
+        "0042_baukit_activity_decisions.sql drifted from baukit-audit"
+    );
+    Ok(())
+}
+
 /// The copies end with the rights of the app role, which only the template knows.
 #[test]
 fn auth_template_audit_migrations_with_grants_start_with_the_crate_sql() -> Result<()> {
     for (template, source) in [
         ("0035_baukit_activity.sql", "0002_baukit_activity.sql"),
         (
-            "0038_baukit_audit_archive.sql",
-            "0003_baukit_audit_archive.sql",
+            "0043_baukit_audit_archive.sql",
+            "0004_baukit_audit_archive.sql",
         ),
     ] {
         let copy = fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join(template))?;
@@ -192,6 +207,10 @@ fn auth_template_credential_migrations_match_the_crate_sql() -> Result<()> {
         (
             "0036_baukit_auth_credential_limits.sql",
             "0008_baukit_auth_credential_limits.sql",
+        ),
+        (
+            "0040_baukit_auth_pending_actions.sql",
+            "0009_baukit_auth_pending_actions.sql",
         ),
     ] {
         let copy = fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join(template))?;

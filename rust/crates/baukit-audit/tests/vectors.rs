@@ -9,11 +9,12 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 /// The version of each fixture file and the chains it holds.
-const CHAINS: [(u32, AuditChain); 4] = [
+const CHAINS: [(u32, AuditChain); 5] = [
     (1, AuditChain::Main),
     (2, AuditChain::Main),
     (2, AuditChain::Consent),
     (2, AuditChain::Billing),
+    (3, AuditChain::Main),
 ];
 
 fn hex(bytes: &[u8]) -> String {

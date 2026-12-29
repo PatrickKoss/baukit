@@ -145,6 +145,7 @@ impl ActivityFixture {
             target: Some(Uuid::from_u128(target)),
             count: NonZeroU32::MIN,
             outcome: Outcome::Succeeded,
+            decision: None,
         };
         self.log
             .record(activity, self.base.days_ago(days_ago))

@@ -18,7 +18,7 @@ use crate::{
     retention::count,
 };
 
-const MIGRATION: &str = "0004_baukit_activity_archive.sql";
+const MIGRATION: &str = "0005_baukit_activity_archive.sql";
 
 /// What the login of the job needs beside `SELECT` and the rights on the tables of the archive.
 const RIGHTS: &[(&str, &[&str])] = &[
@@ -288,6 +288,7 @@ fn entry_from_row(row: &PgRow) -> Result<ArchivedActivity, AuditArchiveError> {
         target_kind: columns.target_kind,
         target_id: columns.target_id,
         count: columns.count,
+        decision: columns.decision,
     })
 }
 

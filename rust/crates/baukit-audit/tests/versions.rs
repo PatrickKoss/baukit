@@ -1,4 +1,4 @@
-//! Entries of version 1 next to those of the version this release writes.
+//! Entries of versions 1 and 2 next to those of the version this release writes.
 use std::collections::BTreeSet;
 
 use baukit_audit::{
@@ -222,6 +222,7 @@ fn a_grant_change_follows_the_documented_encoding() -> TestResult {
             grant_id: Uuid::parse_str(ID)?,
             change,
             permissions: codes.clone(),
+            ask_first: None,
         };
         let fields = [
             ("actor", SUBJECT),
@@ -251,13 +252,67 @@ fn a_grant_change_follows_the_documented_encoding() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn entries_of_version_2_keep_their_digest_and_entries_of_version_3_record_the_questions()
+-> TestResult {
+    let grant = json!({
+        "type": "client_grant_changed",
+        "actor": {"kind": "subject", "subject": SUBJECT},
+        "subject": SUBJECT,
+        "grant_id": ID,
+        "change": "changed",
+        "permissions": ["notes:delete", "notes:read"],
+    });
+    let grant_fields = [
+        ("actor", SUBJECT),
+        ("subject", SUBJECT),
+        ("grant_id", ID),
+        ("change", "changed"),
+        ("permissions", "notes:delete,notes:read"),
+    ];
+    let token_fields = [
+        ("actor", SUBJECT),
+        ("subject", SUBJECT),
+        ("token_id", ID),
+        ("permissions", "notes:delete,notes:read"),
+    ];
+    let token = token_created(Some(&["notes:delete", "notes:read"]));
+    let tenant = TenantId::new("tenant-a")?;
+    for (event_type, written, fields) in [
+        ("client_grant_changed", grant, grant_fields.as_slice()),
+        ("api_token_created", token, token_fields.as_slice()),
+    ] {
+        let event: AuditEvent = serde_json::from_value(written.clone())?;
+        assert_eq!(payload_bytes(&event)?, encoded(event_type, fields)?);
+        assert_eq!(serde_json::to_value(&event)?, written);
+        let mut old = first_entry(&tenant, 2, DataClass::Security, written.clone())?;
+        assert_eq!(verdict(&tenant, &old), Ok(()));
+
+        let mut asking = written;
+        asking["ask_first"] = json!(["notes:delete"]);
+        let event: AuditEvent = serde_json::from_value(asking.clone())?;
+        let mut fields = fields.to_vec();
+        fields.push(("ask_first", "notes:delete"));
+        assert_eq!(payload_bytes(&event)?, encoded(event_type, &fields)?);
+        let new = first_entry(&tenant, 3, DataClass::Security, asking.clone())?;
+        assert_eq!(verdict(&tenant, &new), Ok(()));
+
+        old.payload = Some(asking);
+        assert_eq!(
+            verdict(&tenant, &old),
+            Err("entry 1: payload does not match its digest".to_owned())
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
-async fn a_new_entry_has_version_2() -> TestResult {
+async fn a_new_entry_has_version_3() -> TestResult {
     let tenant = TenantId::new("tenant-a")?;
     let event: AuditEvent = serde_json::from_value(token_created(Some(&["notes:read"])))?;
     let entry = MemoryAuditLog::new()
         .append(&tenant, &event, Timestamp::UNIX_EPOCH)
         .await?;
-    assert_eq!(entry.event_version, 2);
+    assert_eq!(entry.event_version, 3);
     Ok(())
 }

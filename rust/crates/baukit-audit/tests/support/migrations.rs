@@ -1,7 +1,7 @@
 use std::path::Path;
 
 /// Needs the data keys of baukit-credential-vault, which a product with an audit log may not have.
-const SEPARATE: &str = "0004_baukit_activity_archive.sql";
+const SEPARATE: &str = "0005_baukit_activity_archive.sql";
 
 /// The migrations that every product with the audit log and the activity feed applies.
 pub fn migrations() -> std::io::Result<tempfile::TempDir> {

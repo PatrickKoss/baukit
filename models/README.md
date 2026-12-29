@@ -29,7 +29,7 @@ interleaving of a small instance.
 | M-20 | [AuditArchive](AuditArchive/README.md) | `rust/crates/baukit-audit/src/archive_job`, with the consent stream and the marked deletes | none | `archive_job/cleanup/trace_tests.rs` in `baukit-audit` |
 | M-21 | [SuiteDelivery](SuiteDelivery/README.md) | `rust/crates/baukit-suite/src/domain/probe.rs`, `services/delivery.rs` and `adapters/postgres/probe.rs` | none | `support/delivery_trace.rs`, `delivery_probe_wait.rs` and `support/delivery_probe.rs` in `baukit-suite` |
 | M-22 | [DataSubjectOperation](DataSubjectOperation/README.md) | `rust/crates/baukit-data-subject` | none | `server/operation_trace.rs` in `baukit-data-subject` |
-| M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs` and `recheck/postgres.rs` | none | none until the pending actions exist |
+| M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs`, `recheck/postgres.rs`, `pending_action/postgres.rs`, `pending_action/postgres/send.rs` and `pending_action/postgres/cleanup.rs` | none | `pending_action_trace.rs` in `baukit-auth` |
 | M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership_tests.rs` in `baukit-audit` |
 | M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service_tests.rs` in `baukit-audit` |
 
@@ -40,7 +40,7 @@ The `models` CI step depends on file names, so keep to them.
 - `models/<Name>/<Name>.cfg` models the fixed design. TLC must finish with "No error has been found".
 - `models/<Name>/<Name>*_current.cfg` models today's code. TLC must report a violated invariant or
   property. A model may have several, one per finding, so each counterexample stays short. For a protocol
-  that was modelled before its code, such as KeyRotation or PendingAction, it models a rejected design.
+  that was modelled before its code, such as KeyRotation, it models a rejected design.
 - `models/<Name>/<Name>_*_fixed.cfg` models the fixed design under other settings and must pass too. For
   example, `BffSessionFamily_outages_fixed.cfg` checks that a session survives two database outages, and
   `BffSessionFamily_dead_owner_fixed.cfg` checks that another request takes over from a process that died.
