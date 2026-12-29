@@ -702,6 +702,9 @@ store, never moves `last_used_at` backwards. Call `fail_with` with `ApiTokenStor
 their principal with `Principal::with_client` and `Principal::with_scopes`, and call `fail_with` to test
 a store outage.
 
+`InMemoryCredentialUsage` counts writes against a daily limit like `credential_usage` on PostgreSQL. It
+is a plain value, so a fake transaction works on a clone and keeps it only when it commits.
+
 `FakeConnector` plays back scripted outbound-integration scenarios, including signature headers, for
 testing retry and failure handling without a real upstream.
 

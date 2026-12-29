@@ -287,6 +287,7 @@ async fn a_write_a_revoke_and_an_erasure_at_once_all_finish() -> TestResult {
     for table in [
         "items",
         "api_tokens",
+        "credential_usage",
         "baukit_activity_feeds",
         "baukit_activity_entries",
         "user_identities",

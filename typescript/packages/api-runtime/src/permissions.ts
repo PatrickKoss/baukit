@@ -160,6 +160,7 @@ export function grantChange(
     permissions: isSameSet(grant.permissions, form.permissions)
       ? grant.permissions
       : form.permissions,
+    ...(grant.writeLimitPerDay !== undefined && { writeLimitPerDay: grant.writeLimitPerDay }),
     expiresAt:
       form.expiresInDays === undefined
         ? grant.expiresAt

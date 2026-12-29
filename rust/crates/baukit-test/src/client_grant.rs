@@ -155,6 +155,7 @@ impl ClientGrantStore for InMemoryClientGrantStore {
                 client_id: first.client_id,
                 label: None,
                 permissions: first.permissions,
+                write_limit_per_day: None,
                 created_at: first.created_at,
                 expires_at: first.expires_at,
                 last_used_at: None,
@@ -191,6 +192,7 @@ impl ClientGrantStore for InMemoryClientGrantStore {
             Ok(active.map(|grant| {
                 grant.label = change.label;
                 grant.permissions = change.permissions;
+                grant.write_limit_per_day = change.write_limit_per_day;
                 grant.expires_at = change.expires_at;
                 grant.clone()
             }))

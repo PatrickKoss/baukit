@@ -1,7 +1,7 @@
 #![cfg(test)]
 //! Holds `InMemoryClientGrantStore` equal to `PostgresClientGrantStore` on generated command streams.
 
-use std::{collections::BTreeSet, error::Error};
+use std::{collections::BTreeSet, error::Error, num::NonZeroU32};
 
 use baukit_auth::client_grant::{
     ClientGrant, ClientGrantChange, ClientGrantStore, NewClientGrant, PostgresClientGrantStore,
@@ -45,6 +45,7 @@ enum Command {
         target: Target,
         labelled: bool,
         writes: bool,
+        write_limit: u32,
         lifetime_s: u64,
     },
     Revoke(Target),
@@ -78,6 +79,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             target,
             labelled: rng.below(4) > 0,
             writes: rng.below(2) == 0,
+            write_limit: u32::try_from(rng.below(3)).unwrap_or(0),
             lifetime_s,
         },
         4 => Command::Revoke(target),
@@ -162,6 +164,7 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                 target,
                 labelled,
                 writes,
+                write_limit,
                 lifetime_s,
             } => store
                 .change(
@@ -170,7 +173,8 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                     ClientGrantChange {
                         label: labelled.then(|| "Work laptop".to_owned()),
                         permissions: permissions(if writes { &["notes:write"] } else { &[] }),
-                        expires_at: instant(MAX_OFFSET_S + target.at_s + lifetime_s),
+                        write_limit_per_day: NonZeroU32::new(write_limit),
+                        expires_at: instant(target.at_s + lifetime_s),
                     },
                     instant(target.at_s),
                 )
@@ -247,6 +251,11 @@ async fn generated_streams_reach_every_outcome() {
         let mut driver = memory().await.expect("driver");
         for _ in 0..DifferentialConfig::default().steps {
             let observed = driver.apply(&generate(&mut rng)).await;
+            if let Observed::Reconnected(Some(grant)) = &observed
+                && grant.write_limit_per_day.is_some()
+            {
+                outcomes.insert("kept the limit");
+            }
             outcomes.insert(match observed {
                 Observed::Contacted(grant) if grant.revoked_at.is_some() => "contacted revoked",
                 Observed::Contacted(grant) if grant.last_used_at.is_some() => "contacted used",
@@ -265,6 +274,7 @@ async fn generated_streams_reach_every_outcome() {
         "changed",
         "revoked",
         "kept the label",
+        "kept the limit",
         "listed several",
         "failed",
     ] {

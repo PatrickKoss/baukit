@@ -2,6 +2,7 @@
 use std::{
     collections::BTreeSet,
     error::Error,
+    num::NonZeroU32,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -79,6 +80,7 @@ fn change(permissions: &[Permission], now: Timestamp) -> ClientGrantChange {
             .map(|permission| permission.as_str().to_owned())
             .collect(),
         expires_at: now + SignedDuration::from_hours(24),
+        write_limit_per_day: NonZeroU32::new(20),
     }
 }
 
@@ -215,6 +217,7 @@ async fn a_change_is_checked_and_acts_on_the_next_request() -> Result<(), TestEr
         .change(owner_id, id, ClientGrantChange { label, ..valid })
         .await?;
     assert_eq!(changed.label.as_deref(), Some("Work laptop"));
+    assert_eq!(changed.write_limit_per_day, NonZeroU32::new(20));
     let caller = grants.caller(owner_id, &assistant()).await?;
     assert!(caller.may(NOTES_WRITE));
     assert!(!caller.may(NOTES_READ));

@@ -370,6 +370,8 @@ fn add_mobile_worker_scripts(rendered: &mut RenderedFiles) -> Result<()> {
     Ok(())
 }
 
+const AUTH_RATE_LIMIT_DESCRIPTION: &str = "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.";
+
 #[derive(serde::Deserialize)]
 struct OpenApiFragment {
     paths: serde_json::Map<String, serde_json::Value>,
@@ -397,6 +399,8 @@ fn add_platform_files(context: &TemplateContext, rendered: &mut RenderedFiles) -
         serde_json::from_str(include_str!("../../resources/platform-openapi.json"))?;
     if context.auth.enabled() {
         schema_object(&mut inbound, "/post")?.insert("x-access".to_owned(), "public".into());
+        schema_object(&mut inbound, "/post/responses/429")?
+            .insert("description".to_owned(), AUTH_RATE_LIMIT_DESCRIPTION.into());
         let organizations: OpenApiFragment = serde_json::from_str(include_str!(
             "../../resources/platform-organizations-openapi.json"
         ))?;

@@ -82,6 +82,7 @@ impl Principal {
     /// Creates an internal principal without organization, tenant, or OAuth client context.
     ///
     /// It counts as an agent without scopes until [`Self::with_session`] or [`Self::with_scopes`].
+    /// To rename a verified principal, use [`Self::with_subject`], which keeps its credential.
     #[must_use]
     pub fn new(subject: impl Into<String>) -> Self {
         Self {
@@ -115,6 +116,13 @@ impl Principal {
             api_token: Some(api_token),
             ..Self::new(subject)
         }
+    }
+
+    /// Changes the subject and keeps the session, the OAuth client, the scopes and the API token.
+    #[must_use]
+    pub fn with_subject(mut self, subject: impl Into<String>) -> Self {
+        self.subject = subject.into();
+        self
     }
 
     /// Adds organization context to a principal created by a trusted adapter.

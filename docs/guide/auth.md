@@ -505,12 +505,19 @@ Three places use the grant:
    entry. Without it, a request that waited can still write after the revoke. It also covers a revoked
    API token.
 
+The same recheck counts the writes of a client and of an API token against `write_limit_per_day`. A
+write above it gets 429 `grant_limit_reached` with `limit`, `resetsAt` and `manageUrl`, and the count
+starts again at midnight UTC. Without a limit the user sets, there is none. **A write method that does
+not call the recheck is neither counted nor limited.** The
+[baukit-auth README](../../rust/crates/baukit-auth/README.md#daily-write-limit) has the details.
+
 A client without the needed grant gets `grant_required` with the address of the settings page, and does
 not sign in again.
 
 A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
-`GET /permissions` lists what a grant can name. Every write method takes the `Caller` first and
+`GET /permissions` lists what a grant can name. `writeLimitPerDay` in `PATCH /agent-grants/{id}` and in
+`POST /api-tokens` sets the limit. A `PATCH` without it removes the limit. Every write method takes the `Caller` first and
 calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
 PostgreSQL.
 

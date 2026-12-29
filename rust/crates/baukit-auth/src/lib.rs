@@ -93,6 +93,7 @@ pub mod browser_session;
 pub mod client_auth;
 pub mod client_grant;
 mod config;
+pub mod credential_usage;
 mod decision_metrics;
 mod failure_log;
 mod kernels;

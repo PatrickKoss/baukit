@@ -111,6 +111,7 @@ async fn only_the_users_own_session_may_read() -> TestResult {
         name: "CLI".to_owned(),
         display_prefix: "bk_test".to_owned(),
         grants: ["activity:read".to_owned()].into(),
+        write_limit_per_day: None,
         created_at: Timestamp::UNIX_EPOCH,
         expires_at: None,
         last_used_at: None,
