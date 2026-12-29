@@ -521,6 +521,9 @@ class CiGateTests(unittest.TestCase):
             "templates/backend/__auth__/scripts/pkce-login.py",
             "templates/backend/backend/Dockerfile.jinja",
             "templates/backend/compose.yaml",
+            "templates/backend/__auth__/backend/crates/__app__-api/src/access.rs",
+            "templates/worker/backend/crates/__app__-worker/src/lib.rs",
+            "templates/platform/backend/crates/__app__-ports/src/platform.rs",
             "cli/src/models/mod.rs",
             "cli/src/tools.rs",
         ):
