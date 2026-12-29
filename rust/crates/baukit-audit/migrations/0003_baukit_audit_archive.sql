@@ -144,6 +144,33 @@ CREATE OR REPLACE TRIGGER baukit_audit_archive_anchor_guard
     FOR EACH ROW WHEN (NEW.anchor_seq <> OLD.anchor_seq)
     EXECUTE FUNCTION baukit_audit_archive_anchor_guard();
 
+-- Ends archived consents in the transaction that writes the ending, whichever version of the application
+-- writes it, so the end is known before retention empties the payload that names the purpose. An erasure in
+-- the main chain ends the consents given up to its time too, because an older version writes none to the
+-- consent chain once the consents are archived. The rule is the one of consent_end in baukit-audit.
+CREATE OR REPLACE FUNCTION baukit_audit_archive_end_consents() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    UPDATE baukit_audit_archived_consents AS consent SET ended_at = NEW.occurred_at
+    WHERE consent.tenant_id IN (NEW.tenant_id, left(NEW.tenant_id, -8), NEW.tenant_id || '#consent')
+        AND consent.subject = NEW.subject
+        AND consent.event_type = 'consent_changed' AND consent.change <> 'withdrawn'
+        AND (consent.ended_at IS NULL OR consent.ended_at > NEW.occurred_at)
+        AND (NEW.event_type = 'subject_erased' OR consent.purpose = NEW.payload->>'purpose')
+        AND (consent.tenant_id = NEW.tenant_id
+            OR (consent.data_class = 'privacy' AND right(NEW.tenant_id, 8) = '#consent'
+                AND consent.tenant_id = left(NEW.tenant_id, -8))
+            OR (NEW.event_type = 'subject_erased' AND consent.tenant_id = NEW.tenant_id || '#consent'
+                AND consent.occurred_at <= NEW.occurred_at));
+    RETURN NULL;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER baukit_audit_archive_end_consents
+    AFTER INSERT ON baukit_audit_entries
+    FOR EACH ROW WHEN (NEW.event_type IN ('consent_changed', 'subject_erased'))
+    EXECUTE FUNCTION baukit_audit_archive_end_consents();
+
 -- The archive of a chain begins with its first segment and then only loses segments at the front.
 CREATE OR REPLACE FUNCTION baukit_audit_archive_chains_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -235,7 +262,8 @@ DECLARE
 BEGIN
     FOREACH guard IN ARRAY ARRAY[
         'baukit_audit_archive_follow_head', 'baukit_audit_archive_anchor_guard',
-        'baukit_audit_archive_chains_guard', 'baukit_audit_archive_segments_guard'
+        'baukit_audit_archive_end_consents', 'baukit_audit_archive_chains_guard',
+        'baukit_audit_archive_segments_guard'
     ] LOOP
         EXECUTE format(
             'ALTER FUNCTION %I.%I() SET search_path = pg_catalog, %I, pg_temp', tables, guard, tables

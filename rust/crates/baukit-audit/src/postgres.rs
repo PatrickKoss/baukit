@@ -140,8 +140,17 @@ async fn has_consents(
     tenant: &TenantId,
     subject: SubjectRef,
 ) -> Result<bool, AuditError> {
-    let chain = AuditChain::Consent.key(tenant);
-    let sql = if has_archive(connection, &chain).await? {
+    let archived = has_archive(connection, &AuditChain::Consent.key(tenant)).await?;
+    finds_consents(connection, tenant, subject, archived).await
+}
+
+pub(crate) async fn finds_consents(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    subject: SubjectRef,
+    archived: bool,
+) -> Result<bool, AuditError> {
+    let sql = if archived {
         "SELECT EXISTS (SELECT 1 FROM baukit_audit_entries \
          WHERE tenant_id = $1 AND subject = $2 AND event_type = 'consent_changed') \
          OR EXISTS (SELECT 1 FROM baukit_audit_archived_consents \
@@ -151,7 +160,7 @@ async fn has_consents(
          WHERE tenant_id = $1 AND subject = $2 AND event_type = 'consent_changed')"
     };
     Ok(sqlx::query_scalar(sql)
-        .bind(chain)
+        .bind(AuditChain::Consent.key(tenant))
         .bind(subject.as_uuid())
         .fetch_one(connection)
         .await?)
@@ -159,7 +168,10 @@ async fn has_consents(
 
 /// Whether a segment of the archive holds the start of the chain. The archive comes with a later migration,
 /// which a product may not have yet.
-async fn has_archive(connection: &mut PgConnection, chain: &str) -> Result<bool, AuditError> {
+pub(crate) async fn has_archive(
+    connection: &mut PgConnection,
+    chain: &str,
+) -> Result<bool, AuditError> {
     let migrated: bool = sqlx::query_scalar(
         "SELECT to_regprocedure('baukit_audit_archive_started(text)') IS NOT NULL",
     )
@@ -203,7 +215,7 @@ async fn lock_head(
     ))
 }
 
-async fn append_to(
+pub(crate) async fn append_to(
     connection: &mut PgConnection,
     tenant: &TenantId,
     chain: AuditChain,

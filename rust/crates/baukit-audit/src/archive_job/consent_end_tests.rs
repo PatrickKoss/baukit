@@ -38,7 +38,9 @@ SET ended_at = CASE entry.change WHEN 'withdrawn' THEN entry.occurred_at ELSE LE
     SELECT min(later.occurred_at) FROM ending AS later \
     WHERE later.subject = entry.subject \
       AND ((later.tenant_id = entry.tenant_id AND later.seq > entry.seq) \
-        OR (entry.data_class = 'privacy' AND later.tenant_id = $2)) \
+        OR (entry.data_class = 'privacy' AND later.tenant_id = $2) \
+        OR (entry.data_class <> 'privacy' AND later.tenant_id = $1 \
+          AND later.event_type = 'subject_erased' AND later.occurred_at >= entry.occurred_at)) \
       AND (later.event_type = 'subject_erased' OR later.purpose = entry.purpose))) END \
 WHERE entry.tenant_id IN ($1, $2) AND entry.event_type = 'consent_changed' \
   AND entry.subject IN (SELECT subject FROM baukit_audit_archived_consents \
@@ -133,17 +135,17 @@ async fn enlarge(fixture: &Fixture, tenant: &str) -> TestResult {
          SELECT name, 0, zero, 1, zero FROM (SELECT 'other-' || n AS name, \
            decode(repeat('00', 32), 'hex') AS zero FROM generate_series(0, 499) n \
            UNION ALL SELECT '{tenant}#consent', decode(repeat('00', 32), 'hex')) AS head; \
-         INSERT INTO baukit_audit_archived_consents \
-           (tenant_id, seq, subject, event_type, data_class, purpose, change, occurred_at) \
-         SELECT CASE WHEN n < 500000 THEN 'other-' || n % 500 ELSE '{tenant}#consent' END, n + 1, \
-           md5(n::text)::uuid, 'consent_changed', 'consent', 'analytics', 'granted', \
-           now() - interval '200 days' FROM generate_series(0, 549999) n; \
          INSERT INTO baukit_audit_entries (tenant_id, seq, occurred_at, data_class, event_type, \
            event_version, subject, payload, payload_digest, prev_hash, hash) \
          SELECT CASE WHEN n < 500000 THEN 'other-' || n % 500 ELSE '{tenant}#consent' END, n + 1, now(), \
            'consent', 'consent_changed', 2, md5(n::text)::uuid, \
            '{{\"purpose\": \"analytics\", \"change\": \"granted\"}}'::jsonb, zero, zero, zero \
          FROM generate_series(0, 549999) n, (SELECT decode(repeat('00', 32), 'hex') AS zero) AS hash; \
+         INSERT INTO baukit_audit_archived_consents \
+           (tenant_id, seq, subject, event_type, data_class, purpose, change, occurred_at) \
+         SELECT CASE WHEN n < 500000 THEN 'other-' || n % 500 ELSE '{tenant}#consent' END, n + 1, \
+           md5(n::text)::uuid, 'consent_changed', 'consent', 'analytics', 'granted', \
+           now() - interval '200 days' FROM generate_series(0, 549999) n; \
          ANALYZE baukit_audit_heads, baukit_audit_entries, baukit_audit_archive_chains, \
            baukit_audit_archived_consents"
     )))

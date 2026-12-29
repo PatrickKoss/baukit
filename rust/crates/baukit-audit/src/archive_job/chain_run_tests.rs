@@ -371,6 +371,7 @@ async fn an_archive_without_its_migration_or_with_short_retention_does_not_open(
 
     sqlx::raw_sql(
         "DROP TRIGGER baukit_audit_archive_follow_head ON baukit_audit_heads; \
+         DROP TRIGGER baukit_audit_archive_end_consents ON baukit_audit_entries; \
          DROP TABLE baukit_audit_archived_consents, baukit_audit_archive_objects, \
            baukit_audit_archive_segments, baukit_audit_archive_chains;",
     )
