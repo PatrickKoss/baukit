@@ -185,7 +185,7 @@ Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `mis
 
 ## Step 5: accept verified webhooks
 
-`verify_webhook(headers, body)` checks the signature before it parses the body. A bad signature returns `WebhookVerificationError::InvalidSignature`. A good signature over an unusable payload returns `InvalidEvent`. Count the two under separate metric labels, because they mean different things during an incident.
+`verify_webhook(headers, body)` checks the signature before it parses the body. A bad signature returns `WebhookVerificationError::InvalidSignature`. A good signature over an unusable payload returns `InvalidEvent`. Answer `401` to the first and `422` to the second, and add `.route_layer(baukit_http::count_webhooks("<provider>"))` to the route. `webhook_requests_total` then counts them as `revoked` and `permanent`, because they mean different things during an incident. Use the `<name>` of the `[ingress.<name>]` entry as the provider.
 
 A good delivery returns `VerifiedWebhook` with `provider`, `delivery_id`, `signature_digest`, `connection_id`, `job_kind` and `job_payload`. Your store decides whether `delivery_id` was seen before, with `signature_digest` as the fallback key. It reports `WebhookIngestResult::Accepted` or `Duplicate`.
 

@@ -26,7 +26,9 @@ Never log credentials, authorization headers, signature secrets, provider payloa
    `location`, `data` and `callers`. `callers` names the processes that open the connection: `api`, `worker`,
    `migration-job` or, for a process the product's chart does not deploy, `outside-chart`. Set `recipient_id` when baukit's catalog
    knows the recipient. A vendor that the app calls itself needs an entry of its own with `side = "client"`. Write
-   the name as a string literal in `GuardedClient::new`. Declare each webhook in an `[ingress.<name>]` entry.
+   the name as a string literal in `GuardedClient::new`, or in `UnguardedCalls::new` for a library that opens its own
+   connection. Declare each webhook in an `[ingress.<name>]` entry and count its route with
+   `.route_layer(baukit_http::count_webhooks("<name>"))`.
    `baukit check data-inventory` fails on a destination without an entry and on an entry that nothing opens. Then run `make architecture` and commit `docs/architecture.md`.
 3. Start an OAuth link with `OAuthStateService` from `baukit_integrations::oauth_state` and complete the
    callback with it. It binds the state to the browser, uses it once and expires it. Do not write your own

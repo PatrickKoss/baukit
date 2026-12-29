@@ -106,7 +106,8 @@ hosts = ["cdn.fonts.example"]
 ```
 
 `[ingress.<name>]` declares a webhook, a route that an outside party calls to deliver data. `route` is the
-method and path as the product serves it. `recipient_id` is optional and works as above:
+method and path as the product serves it. `recipient_id` is optional and works as above. Count the
+route with `baukit_http::count_webhooks("<name>")`, so its `webhook_requests_total` carries the same name:
 
 ```toml
 [ingress.revenuecat]
