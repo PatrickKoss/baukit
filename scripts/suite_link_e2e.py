@@ -52,7 +52,8 @@ def overlay(product: Path) -> None:
         "        routes(deps.api_state.clone()),\n",
         "        routes(deps.api_state.clone())\n"
         "            .merge("
-        "crate::suite::router(deps.api_state.erasure.service.store()).await?),\n",
+        "crate::suite::router("
+        "deps.api_state.erasure.service.store()).await?),\n",
     )
     replace_once(
         crate / "Cargo.toml",
