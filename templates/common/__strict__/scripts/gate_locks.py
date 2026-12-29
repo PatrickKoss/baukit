@@ -435,11 +435,13 @@ class CorePool:
 
 @dataclass(frozen=True)
 class CountedRule:
-    """A machine-wide resource that admits `capacity` holders, one per slot file."""
+    """A machine-wide resource that admits `capacity` holders, one per slot file. The steps of
+    a `group` that run at the same time are one holder."""
 
     name: str
     members: frozenset[str]
     capacity: int
+    group: str | None = None
 
 
 @dataclass(frozen=True)
@@ -487,6 +489,25 @@ def counted_for(names: set[str], rules: list[CountedRule]) -> list[CountedRule]:
     return [rule for rule in rules if rule.members & names]
 
 
+def slot_group_of(settings: Mapping) -> dict[str, str]:
+    """Return the `[quality.slot_groups]` group of each step that has one."""
+    groups = settings.get("quality", {}).get("slot_groups", {})
+    return {step: group for group, steps in groups.items() for step in steps}
+
+
+def slot_groups_error(settings: Mapping, step_names: set[str]) -> str | None:
+    group_of: dict[str, str] = {}
+    for group, steps in settings.get("quality", {}).get("slot_groups", {}).items():
+        unknown = sorted(set(steps) - step_names)
+        if unknown:
+            return f"gate: quality.slot_groups.{group} names unknown steps: {', '.join(unknown)}"
+        for step in steps:
+            other = group_of.setdefault(step, group)
+            if other != group:
+                return f"gate: quality.slot_groups names {step} in {other} and in {group}"
+    return None
+
+
 def slot_resource(entry: str) -> str:
     match = SLOT_NAME.fullmatch(Path(entry).name)
     return match.group(1) if match else Path(entry).name
@@ -504,6 +525,13 @@ class Loans:
 
     borrow: Callable[[str, ExitStack], Path | None]
     preferred: bool
+
+
+@dataclass
+class GroupSlot:
+    descriptor: int
+    path: Path
+    users: int = 0
 
 
 class SlotLeases:
@@ -524,6 +552,8 @@ class SlotLeases:
         self.directory = directory
         self.held = held
         self.wait_seconds = wait_seconds
+        self.group_slots: dict[tuple[str, str], GroupSlot] = {}
+        self.guard = threading.Lock()
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str]) -> SlotLeases | None:
@@ -565,13 +595,41 @@ class SlotLeases:
             slots[rule.name] = taken
         return slots
 
+    def take(self, rule: CountedRule, stack: ExitStack) -> Path | None:
+        if rule.group is not None:
+            return self.join_group((rule.name, rule.group), rule, stack)
+        taken = self.try_take(rule)
+        if taken is None:
+            return None
+        descriptor, path = taken
+        stack.callback(os.close, descriptor)
+        return path
+
+    def join_group(self, key: tuple[str, str], rule: CountedRule, stack: ExitStack) -> Path | None:
+        """Use the slot the group holds, or take one for it. The last step to end frees it."""
+        with self.guard:
+            slot = self.group_slots.get(key)
+            if slot is None:
+                taken = self.try_take(rule)
+                if taken is None:
+                    return None
+                slot = self.group_slots[key] = GroupSlot(*taken)
+            slot.users += 1
+            stack.callback(self.leave_group, key)
+            return slot.path
+
+    def leave_group(self, key: tuple[str, str]) -> None:
+        with self.guard:
+            slot = self.group_slots[key]
+            slot.users -= 1
+            if slot.users == 0:
+                del self.group_slots[key]
+                os.close(slot.descriptor)
+
     def find(self, rule: CountedRule, stack: ExitStack, loans: Loans | None) -> Path | None:
         if loans is not None and loans.preferred and (path := loans.borrow(rule.name, stack)):
             return path
-        taken = self.try_take(rule)
-        if taken is not None:
-            descriptor, path = taken
-            stack.callback(os.close, descriptor)
+        if path := self.take(rule, stack):
             return path
         return loans.borrow(rule.name, stack) if loans is not None else None
 

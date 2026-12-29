@@ -90,7 +90,9 @@ vectors vectors - selected -
 twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
 platform-e2e-nodes platform-e2e-nodes - selected -
-trace-e2e trace-e2e fixture-ts-packages,fixture-cli selected -
+trace-suite-link trace-suite-link fixture-ts-packages,fixture-cli selected trace-e2e
+trace-web trace-web fixture-ts-packages,fixture-cli selected trace-e2e
+trace-platform trace-platform fixture-ts-packages,fixture-cli selected trace-e2e
 release-diff release-diff - selected -
 STEPS
 }
@@ -259,9 +261,20 @@ step_platform_e2e_nodes() {
   ./deploy/platform/e2e/run.sh --three-nodes
   count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e-nodes}/chainsaw-report.xml"
 }
-# The lanes run side by side, so the packages and the CLI they share are built once before them.
-step_trace_e2e() {
+step_trace_suite_link() {
   scripts/install-deploy-tools.sh --only tla2tools
+  trace_lane suite-link
+}
+step_trace_web() {
+  scripts/install-deploy-tools.sh --only tla2tools
+  trace_lane web
+}
+step_trace_platform() {
+  scripts/install-deploy-tools.sh --only tla2tools
+  trace_lane platform
+}
+# Runs one lane of the trace suite, with the packages and the CLI built once before it.
+trace_lane() {
   typescript_built fixture-ts-packages
   cli_built fixture-cli
   if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
@@ -273,7 +286,7 @@ step_trace_e2e() {
   fi
   counted env BAUKIT_TYPESCRIPT_BUILT=1 BAUKIT_CLI="$repository_root/cli/target/debug/baukit" \
     python3 scripts/trace_e2e_suite.py --work .generated-fixture/trace-e2e --out .ci-gate/trace-e2e \
-    ${BAUKIT_TRACE_E2E_LANE:+--lane "$BAUKIT_TRACE_E2E_LANE"}
+    --lane "$1"
 }
 step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy,pyyaml

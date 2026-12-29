@@ -98,12 +98,31 @@ class TraceE2eSuiteTests(unittest.TestCase):
     def test_a_second_suite_in_the_same_work_directory_stops_before_it_runs(self) -> None:
         runner = FakeTraceE2e({})
         with (
-            suite.only_suite_in(self.root / "work"),
+            suite.only_suite_in(self.root / "work", ["web"]),
             self.assertRaisesRegex(SystemExit, "another trace-e2e suite runs in .*/work"),
         ):
             self.run_suite(runner)
         self.assertEqual(runner.calls, [])
         self.assertEqual(self.run_suite(runner)[0], 0)
+
+    def test_the_lanes_run_side_by_side_as_suites_of_their_own(self) -> None:
+        """The gate runs one suite for each lane in the same directory. Their counts add up."""
+        total: dict[str, int] = {}
+        rejected = []
+        for lane in suite.LANES:
+            others = [other.name for other in suite.LANES if other != lane]
+            self.counts.write_text("")
+            runner = FakeTraceE2e({})
+            with suite.only_suite_in(self.root / "work", others):
+                code, output = self.run_suite(runner, "--lane", lane.name)
+            self.assertEqual(code, 0, output)
+            rejected += re.findall(r"^\S+ +(\S+) +rejected ", output, re.M)
+            for line in self.counts.read_text().splitlines():
+                _, number, what = line.split(" ", 2)
+                total[what] = total.get(what, 0) + int(number)
+        self.assertEqual(total, {"trace scenarios": 11, "design reverts": 6})
+        reverts = re.search(r'^REVERTS="([^"]+)"', SCRIPT, re.M)[1].split()
+        self.assertCountEqual(rejected, reverts)
 
     def test_a_port_offset_in_use_goes_to_no_second_lane(self) -> None:
         env = {"XDG_CACHE_HOME": str(self.root / "cache")}

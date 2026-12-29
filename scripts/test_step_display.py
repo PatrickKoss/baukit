@@ -44,7 +44,7 @@ def step_output(gate, step):
 class StepDisplayTests(unittest.TestCase):
     def test_a_step_with_a_browser_sees_no_display(self):
         for gate, steps in (
-            (CI_GATE, ("ts-browser", "keycloak-browser", "fixture-1", "trace-e2e", "ui-explore")),
+            (CI_GATE, ("ts-browser", "keycloak-browser", "fixture-1", "trace-web", "ui-explore")),
             (GATE, ("playwright", "webkit-repeats", "full-stack-e2e", "web-test")),
         ):
             for step in steps:

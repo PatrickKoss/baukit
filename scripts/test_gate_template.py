@@ -163,7 +163,9 @@ class BaukitCountedResourceTests(unittest.TestCase):
             "ts-browser": "emulator-browser",
             "keycloak-browser": "emulator-browser",
             "platform-e2e": "docker-heavy",
-            "trace-e2e": "docker-heavy",
+            "trace-suite-link": "docker-heavy",
+            "trace-web": "docker-heavy",
+            "trace-platform": "docker-heavy",
         }
         for step, resource in expected.items():
             with self.subTest(step=step):

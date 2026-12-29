@@ -82,6 +82,8 @@ from gate_locks import (
     parse_capacities,
     resource_map,
     resources_for,
+    slot_group_of,
+    slot_groups_error,
     unknown_resource_members,
 )
 from gate_main_branch import MainState, check_main
@@ -282,8 +284,16 @@ class HostSharing:
     sampler: HostSampler | None = None
     leases: SlotLeases | None = None
     counted: list[CountedRule] = field(default_factory=list)
+    slot_groups: dict[str, str] = field(default_factory=dict)
     admission: Admission | None = None
     emulator_span: EmulatorSpan | None = None
+
+    def counted_by(self, step: Step) -> list[CountedRule]:
+        """The counted resources the step leases a slot of, alone or with its slot group."""
+        group = self.slot_groups.get(step.name)
+        return [
+            replace(rule, group=group) for rule in counted_for({step.name, step.lane}, self.counted)
+        ]
 
 
 @dataclass
@@ -1241,7 +1251,7 @@ class Runner:
         self.waits = sharing.waits
         self.sampler = sharing.sampler
         self.leases = sharing.leases
-        self.counted = sharing.counted
+        self.counted_by = sharing.counted_by
         self.admission = sharing.admission
         self.span = sharing.emulator_span
         self.queued: dict[str, int] = {}
@@ -1639,7 +1649,7 @@ class Runner:
     def step_counted(self, step: Step) -> list[CountedRule]:
         if self.leases is None or is_light(step, self.light):
             return []
-        return counted_for({step.name, step.lane}, self.counted)
+        return self.counted_by(step)
 
     def reserved_memory(self, step: Step) -> int:
         with self.lock:
@@ -2626,10 +2636,12 @@ def lease_lines(
     for item in planned:
         if is_light(item.step, light):
             continue
-        for rule in counted_for({item.step.name, item.step.lane}, sharing.counted):
+        for rule in sharing.counted_by(item.step):
+            shared = f", shared in {rule.group}" if rule.group else ""
             held = " (held by the caller)" if rule.name in sharing.leases.held else ""
             lines.append(
-                f"leases: {item.step.name} takes one {rule.name} slot of {rule.capacity}{held}"
+                f"leases: {item.step.name} takes one {rule.name} slot of "
+                f"{rule.capacity}{shared}{held}"
             )
     return lines
 
@@ -2670,6 +2682,7 @@ def host_sharing(
         HostSampler.from_environment(environment, log_directory / HOST_LOG),
         SlotLeases.from_environment(environment),
         counted_map(settings, environment),
+        slot_group_of(settings),
         Admission.from_environment(
             environment, admission_limits(settings), log_directory, quiet_steps(settings)
         ),
@@ -3044,6 +3057,7 @@ def validate_gate_settings(
         or replacing_globs_error(settings)
         or fast_lane_wait_error(steps, resource_map(settings))
         or waits_for_error(steps, settings)
+        or slot_groups_error(settings, {step.name for step in steps})
         or worker_caps_error(settings)
         or remote_error(
             settings,

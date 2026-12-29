@@ -336,7 +336,7 @@ evidence = [
 ]
 
 [[run]]
-step = "trace-e2e"
+step = "trace-web"
 files = ["templates/web/__auth__/web/e2e/faults/*.spec.ts"]
 evidence = [
   "python3 scripts/trace_e2e_suite.py",

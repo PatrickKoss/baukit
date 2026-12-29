@@ -16,9 +16,10 @@ GATE_SCRIPT = ROOT / "scripts/ci-gate.sh"
 FIXTURE_SCRIPT = ROOT / "scripts/generated-fixture-gate.sh"
 GATE_PY = ROOT / "templates/common/__strict__/scripts/gate.py"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+TRACE_STEPS = ("trace-suite-link", "trace-web", "trace-platform")
 # Deploy tool steps that run outside the `platform` job, mapped to their CI job.
 OWN_DEPLOY_JOBS = {
-    "trace-e2e": "trace-e2e",
+    **dict.fromkeys(TRACE_STEPS, "trace-e2e"),
     "platform-e2e": "platform-e2e",
     "platform-e2e-nodes": "platform-e2e-nodes",
     "models-inductive": "models-inductive",
@@ -96,7 +97,14 @@ def workflow_jobs():
 
 
 def job_steps(body):
-    return re.findall(r"^\s+(?:- )?run: scripts/ci-gate\.sh --step (\S+)$", body, re.MULTILINE)
+    steps = re.findall(r"^\s+(?:- )?run: scripts/ci-gate\.sh --step (.+)$", body, re.MULTILINE)
+    lanes = re.search(r"^        lane: \[(.+)\]$", body, re.MULTILINE)
+    names = lanes[1].split(", ") if lanes else []
+    return [
+        step.replace("${{ matrix.lane }}", name)
+        for step in steps
+        for name in (names if "matrix.lane" in step else [""])
+    ]
 
 
 def deploy_tool_steps():
@@ -308,7 +316,7 @@ class CiGateTests(unittest.TestCase):
             earlier = set(steps[name].after)
             return earlier.union(*(before(other) for other in earlier))
 
-        for name in ("trace-e2e", "native-android", "fixture-1", "fixture-2", "fixture-3"):
+        for name in (*TRACE_STEPS, "native-android", "fixture-1", "fixture-2", "fixture-3"):
             with self.subTest(step=name):
                 waits_for = before(name)
                 self.assertIn("fixture-ts-packages", waits_for)
@@ -467,6 +475,24 @@ class CiGateTests(unittest.TestCase):
         suite = (ROOT / "scripts/trace_e2e_suite.py").read_text()
         listed = re.findall(r'^    Lane\(\n        "([^"]+)"', suite, re.M)
         self.assertEqual(lanes.group(1).split(", "), listed)
+        self.assertEqual(TRACE_STEPS, tuple(f"trace-{lane}" for lane in listed))
+        self.assertEqual(tuple(job_steps(workflow_jobs()["trace-e2e"])), TRACE_STEPS)
+
+    def test_the_trace_steps_run_beside_each_other_under_one_slot(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        steps = [step for step in listed_steps() if "trace-e2e" in step.tokens]
+        self.assertEqual(tuple(step.name for step in steps), TRACE_STEPS)
+        self.assertEqual(len({step.lane for step in steps}), len(steps))
+        sharing = gate.HostSharing(
+            counted=gate.counted_map(settings, {}), slot_groups=gate.slot_group_of(settings)
+        )
+        for step in steps:
+            with self.subTest(step=step.name):
+                slots = [(rule.name, rule.group) for rule in sharing.counted_by(step)]
+                self.assertEqual(slots, [("docker-heavy", "trace-e2e")])
+                lane = step.name.removeprefix("trace-")
+                self.assertIn(f"  trace_lane {lane}\n", step_body(step.name.replace("-", "_")))
 
     def test_the_trace_job_uses_the_toolchain_of_the_other_jobs_and_keeps_its_logs(self):
         jobs = workflow_jobs()
@@ -508,7 +534,7 @@ class CiGateTests(unittest.TestCase):
                 )
                 self.assertFalse(selection.full, selection.reasons)
                 planned = {item.step.name for item in gate.plan(steps, selection)}
-                self.assertIn("trace-e2e", planned)
+                self.assertLessEqual(set(TRACE_STEPS), planned)
 
     def test_plan_job_derives_platform_and_native_flags_from_gate_plan(self):
         plan_body = workflow_jobs()["plan"]
@@ -516,7 +542,8 @@ class CiGateTests(unittest.TestCase):
         self.assertIn('sh scripts/ci-gate.sh --affected "$base" --plan --json', plan_body)
         self.assertIn('native_android = "native-android" in steps', plan_body)
         self.assertIn('expo_device = "expo-device" in steps', plan_body)
-        self.assertIn('trace_e2e = "trace-e2e" in steps', plan_body)
+        flag = re.search(r"trace_e2e = bool\(steps & \{(.+)\}\)\n", plan_body)
+        self.assertEqual(flag[1], ", ".join(f'"{step}"' for step in TRACE_STEPS))
         self.assertIn('platform_e2e = "platform-e2e" in steps', plan_body)
 
     def test_crate_integration_tests_select_the_rust_lane_not_fixtures_fuzz_or_proofs(self):
