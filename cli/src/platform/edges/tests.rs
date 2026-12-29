@@ -417,7 +417,7 @@ spec:
     ])?;
     assert_eq!(
         lines(&graph),
-        ["app/orders -> external/api-vendor-example https:443"]
+        ["app/orders -> external/host:api.vendor.example https:443"]
     );
     let incomplete = r"
 apiVersion: v1
