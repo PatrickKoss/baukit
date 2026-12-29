@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: billing-testing
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: billing
+  namespace: flux-system
+spec:
+  interval: 1m
+  ref:
+    branch: main
+  url: ssh://git@git.example/acme/billing.git
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: billing
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./deploy/gitops/testing
+  prune: true
+  targetNamespace: billing-testing
+  postBuild:
+    substitute:
+      hub: http://suite-hub.suite-hub-testing.svc:8080
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+  sourceRef:
+    kind: GitRepository
+    name: billing

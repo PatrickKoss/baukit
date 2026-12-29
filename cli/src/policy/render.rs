@@ -105,17 +105,31 @@ pub fn render_app(
     Ok(objects)
 }
 
-/// Every non-empty YAML document, with null fields dropped as the API server drops them.
+/// Every non-empty YAML document, with null fields dropped as the API server drops them. The values
+/// of a `HelmRelease` keep theirs, because a null there takes a default of the chart away.
 pub fn documents(text: &str) -> Result<Vec<Value>> {
     let mut objects = Vec::new();
     for document in serde_yaml_ng::Deserializer::from_str(text) {
         let value = Value::deserialize(document).context("parsing a rendered document")?;
-        let value = without_nulls(value);
+        let value = without_nulls_in_fields(value);
         if value.get("kind").is_some() {
             objects.push(value);
         }
     }
     Ok(objects)
+}
+
+fn without_nulls_in_fields(mut object: Value) -> Value {
+    let values = (object.get("kind").and_then(Value::as_str) == Some("HelmRelease"))
+        .then(|| object.pointer_mut("/spec/values").map(Value::take))
+        .flatten();
+    let mut object = without_nulls(object);
+    if let Some(values) = values.filter(|values| !values.is_null())
+        && let Some(spec) = object.get_mut("spec").and_then(Value::as_object_mut)
+    {
+        spec.insert("values".to_owned(), values);
+    }
+    object
 }
 
 fn without_nulls(value: Value) -> Value {
@@ -173,6 +187,22 @@ mod tests {
         assert_eq!(
             objects,
             [json!({"kind": "Service", "metadata": {"name": "a"}})]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_keeps_the_nulls_that_take_chart_defaults_away() -> Result<()> {
+        let objects = documents(
+            "kind: HelmRelease\nmetadata: {labels: null}\nspec:\n  chart: null\n  values: {limits: {cpu: null}}\n",
+        )?;
+        assert_eq!(
+            objects,
+            [json!({
+                "kind": "HelmRelease",
+                "metadata": {},
+                "spec": {"values": {"limits": {"cpu": null}}},
+            })]
         );
         Ok(())
     }
