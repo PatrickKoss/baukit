@@ -395,6 +395,65 @@ transaction, and puts the feed into `GET /me/export`. In the feed of someone els
 The [baukit-data-subject README](../../rust/crates/baukit-data-subject/README.md#activity) shows how to mount the
 route.
 
+## Entries in the audit archive
+
+A product can move old entries of the audit log and the activity feed to an S3 bucket. [Archive old audit
+entries](audit-archive.md) says how to set it up. The bucket changes where an entry lies. It does not change how long you may
+keep it, and the entry is as personal in S3 as it was in PostgreSQL.
+
+| Entries | In PostgreSQL | In total |
+|---|---|---|
+| security, privacy, administration | about 3 months | 400 days, or what `RetentionPolicy` says |
+| consent | about 3 months | while the consent is active and 3 years after it ends |
+| billing, with two stores | about 3 months | 10 years after the end of the calendar year |
+| billing, with one store | the whole time | 10 years after the end of the calendar year |
+| activity feed | about 3 months | 400 days |
+
+Three things add to the total:
+
+- An archived object holds the entries of up to 7 days and goes when its last entry has expired. So an entry can stay
+  up to 7 days longer.
+- In a chain, the time, the type and the pseudonym of an entry stay until everything before it in the chain has
+  expired. An active consent keeps these fields of the consents after it. Their payload goes on time.
+- In a bucket with versions, a deleted object stays until your lifecycle rule removes the old version. Add those days.
+
+### What an erasure does there
+
+`AuditLog::forget_subject` deletes the link between the account and its pseudonym. The archived audit entries stay until they
+expire and no longer lead to the account.
+
+`TransactionalActivityLog::forget_in` deletes the feed and with it the key that opens its archived entries. The sealed bytes stay
+in the bucket until their object expires, and the database can no longer open them. The erasure needs no call to the bucket.
+
+Backups of the database still hold that key, and the link to the pseudonym, until the backups expire. The deployment
+templates keep backups for 30 days (`retentionPolicy` in `backing/postgres-dedicated/postgres.yaml`). Whoever
+has such a backup, the root key and the bucket can read the archived feed until then. Name that time in the text for your
+users, for example: "We delete your account at once. Backups expire after 30 days." After a restore,
+repeat every erasure that was confirmed since the backup.
+
+### What the record of processing needs
+
+`baukit compliance render` builds the [record of processing](compliance.md) from `data-inventory.toml`. With an archive, change it
+in three places:
+
+1. Add the bucket as a recipient. `baukit check data-inventory` fails without the entry once the backend depends on
+   `baukit-archive-s3`. Use the role `own-infrastructure` for a bucket that you run yourself.
+
+   ```toml
+   [egress.audit-archive]
+   recipient = "Example Cloud"
+   role = "subprocessor"
+   purpose = "keep old audit and activity entries"
+   location = "EU"
+   data = ["pseudonymous"]
+   callers = ["worker"]
+   ```
+
+2. Say in `retention` of `baukit_audit_entries`, and of `baukit_activity_entries` when you archive the feed, that entries move to
+   the archive after about 3 months and when they leave it, with the additions above.
+3. Classify the tables of the archive. The template has the five of the audit log. When you archive the activity feed, add
+   `baukit_activity_feed_keys` and `baukit_activity_blocks` with the purpose `activity`. Both go with the feed.
+
 ## Reference
 
 - [baukit-erasure README](../../rust/crates/baukit-erasure/README.md)
