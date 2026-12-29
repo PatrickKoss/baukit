@@ -133,6 +133,12 @@ describe('a changed grant', () => {
     });
   });
 
+  it('keeps the daily limit that the form does not show', () => {
+    const limited = { ...GRANT, writeLimitPerDay: 20 };
+    const form = { ...grantForm(limited), label: 'Phone' };
+    expect(grantChange(limited, form, NOW)).toMatchObject({ writeLimitPerDay: 20 });
+  });
+
   it('is not changed by a scope that was unchecked and checked again', () => {
     const permissions = ['old:read', 'items:read'];
     expect(isGrantChanged(GRANT, { ...grantForm(GRANT), permissions })).toBe(false);

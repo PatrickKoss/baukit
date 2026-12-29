@@ -3,6 +3,7 @@ import {
   isNonEmptyString,
   isOneOf,
   isRecord,
+  isSafeInteger,
   isString,
   isStringArray,
 } from '@baukit/type-guards';
@@ -26,6 +27,8 @@ interface Credential {
   readonly id: string;
   /** Can hold a scope that the list of permissions no longer has. */
   readonly permissions: readonly string[];
+  /** Most writes on one day in UTC. Missing without a limit. */
+  readonly writeLimitPerDay?: number;
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly lastUsedAt?: string;
@@ -55,10 +58,12 @@ export interface NewApiToken {
   readonly expiresInDays: number;
 }
 
-/** Replaces all three values of a grant. `label: null` removes the label. */
+/** Replaces all four values of a grant. `label: null` removes the label. */
 export interface AgentGrantChange {
   readonly label: string | null;
   readonly permissions: readonly string[];
+  /** Without it the grant has no limit. */
+  readonly writeLimitPerDay?: number;
   readonly expiresAt: string;
 }
 
@@ -97,11 +102,14 @@ function isPermissionList(
   );
 }
 
+const isDailyLimit = (value: unknown): value is number => isSafeInteger(value) && value > 0;
+
 function isCredential(value: unknown): value is Credential & Record<string, unknown> {
   return (
     isRecord(value) &&
     isNonEmptyString(value['id']) &&
     isStringArray(value['permissions']) &&
+    isMissingOr(isDailyLimit, value['writeLimitPerDay']) &&
     isTime(value['createdAt']) &&
     isTime(value['expiresAt']) &&
     isMissingOr(isTime, value['lastUsedAt']) &&

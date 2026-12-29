@@ -114,6 +114,7 @@ describe('permissions client', () => {
     ['no expiry', { expiresAt: undefined }],
     ['an expiry that is no time', { expiresAt: 'soon' }],
     ['a revocation that is no time', { revokedAt: null }],
+    ['a daily limit of nothing', { writeLimitPerDay: 0 }],
     ['permissions that are no texts', { permissions: [1] }],
   ])('refuses a token and a grant with %s', async (_name, change) => {
     const tokens = clientFor(200, [{ ...TOKEN, ...change }]).client;
