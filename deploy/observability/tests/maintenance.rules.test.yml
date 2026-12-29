@@ -75,6 +75,60 @@ tests:
       - eval_time: 74h
         alertname: BaukitMaintenanceStale
         exp_alerts: []
+  - name: a daily restart does not hide maintenance that never runs
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b",job_kind="retention.purge",outcome="success"}'
+        values: '_x288 0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="c",job_kind="retention.purge",outcome="success"}'
+        values: '_x576 0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="d",job_kind="retention.purge",outcome="success"}'
+        values: '_x864 0x285 stale'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: BaukitMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily maintenance run has not succeeded for two days
+              description: 'fixture-worker in fixture has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+      - eval_time: 72h10m
+        alertname: BaukitMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily maintenance run has not succeeded for two days
+              description: 'fixture-worker in fixture has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+      - eval_time: 73h
+        alertname: BaukitMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily maintenance run has not succeeded for two days
+              description: 'fixture-worker in fixture has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
   - name: a worker without the maintenance job stays silent
     interval: 5m
     input_series:

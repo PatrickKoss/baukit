@@ -481,9 +481,9 @@ groups:
       - alert: BaukitMaintenanceStale
         expr: |
           (
-            count by (product, service, environment, namespace) (worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""})
+            count by (product, service, environment, namespace) (last_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[1h]))
             and
-            count by (product, service, environment, namespace) (worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""} offset 50h)
+            count by (product, service, environment, namespace) (last_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[1h] offset 50h))
           )
           unless
           count by (product, service, environment, namespace) (
@@ -492,7 +492,7 @@ groups:
             (
               max_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[50h]) > 0
               unless
-              worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""} offset 50h
+              last_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[1h] offset 50h)
             )
           )
         for: 1h
