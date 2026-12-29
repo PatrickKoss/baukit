@@ -35,8 +35,11 @@ test('the activity names a new API token and what it did', async ({ page, reques
   );
 });
 
-test('the activity of a new account shows nothing of another one', async ({ page }) => {
+test('the activity of a new account is empty', async ({ page }) => {
   await page.goto('/settings/activity');
-  await expect(entry(page, 'Signed in')).toHaveCount(1);
-  await expect(page.getByRole('region', { name: 'Entries' }).getByRole('listitem')).toHaveCount(1);
+  const entries = page.getByRole('region', { name: 'Entries' });
+  await expect(
+    entries.getByText('Nothing here yet. Changes appear here from now on.'),
+  ).toBeVisible();
+  await expect(entries.getByRole('listitem')).toHaveCount(0);
 });

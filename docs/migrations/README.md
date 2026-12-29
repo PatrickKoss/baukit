@@ -2010,6 +2010,8 @@ After the bump, run the steps that release branches often miss before you start 
     - If such a check failed in a log that others can read, revoke the sessions of the accounts it used.
     - Run these tests with throwaway accounts only. The Playwright trace of a failed test records requests and answers,
       tokens included. If your gate runs these tests, CI uploads that trace.
+    - With the activity page of this release, also copy `activity.spec.ts`. It creates an API token, writes an item with
+      it and expects both on the activity page. Use the texts of your own records in it.
 83. Mobile apps: local data has one file per storage, and the web build of a mobile app (`--mobile --pwa` without `--web`)
     uses IndexedDB and localStorage. Before, a signed-in person saw "Could not open your local data." there, because Expo
     SecureStore does nothing in a browser and Expo SQLite refuses file names of more than 64 bytes.
