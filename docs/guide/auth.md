@@ -50,8 +50,10 @@ let _app: Router = Router::new().route("/me", get(me)).with_state(auth);
 # }
 ```
 
-A handler that takes `Principal` never runs for an unauthenticated request. A generated backend
-loads its settings from `[auth]` in `config/local.toml` and from `<PREFIX>__AUTH__*` environment
+A handler that takes `Principal` never runs for an unauthenticated request. Axum clones the router
+state on every request, so put any large value in your application state behind an `Arc`.
+
+A generated backend loads its settings from `[auth]` in `config/local.toml` and from `<PREFIX>__AUTH__*` environment
 variables, where `<PREFIX>` is the product's upper-case environment prefix.
 
 ### Restrict the clients with `authorized_parties`

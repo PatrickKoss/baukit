@@ -57,7 +57,7 @@ No other login may write the tables of the archive. The template revokes these r
 ## Turn it on in an existing product
 
 1. Check that the migrations include `baukit_audit_archive`. Products with sign-in get it from the template. Otherwise copy
-   `0004_baukit_audit_archive.sql` of `baukit-audit`, and revoke `INSERT`, `UPDATE` and `DELETE` on its five tables from
+   `0004_baukit_audit_archive.sql` of `baukit-audit`, and revoke `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` on its five tables from
    `<app>_app` in the same migration.
 2. To archive the activity feed too, copy `0005_baukit_activity_archive.sql` after it. It needs the table of data keys
    from `baukit-credential-vault`, which products with sign-in have.

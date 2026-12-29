@@ -19,7 +19,7 @@ The gate warns that main was not checked, and runs, when the fetch fails, when t
 {% endif %}| images | images, which builds and starts the backend image when one of its inputs changed |
 {% if context.backend %}| kani | kani, only when a file under `backend/crates` has `cfg(kani)` |
 {% endif %}| web | web-install, web-build, web-lint, web-unit, {% if not context.backend and context.web %}model-traces, {% endif %}web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
-| mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, {% if not context.backend and not context.web %}model-traces, {% endif %}mobile-service-worker, {% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
+| mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, {% if not context.backend and not context.web %}model-traces, {% endif %}{% if not context.web %}mobile-service-worker, {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
 {% if context.web or context.mobile %}| lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 {% endif %}| stack | full-stack-e2e, only when `quality.full_stack_e2e = true` |
 

@@ -47,8 +47,10 @@ people of the event, and `connection_for(subject)` returns `None` for one who wa
 and has not come back. The [receiver guide](../../../docs/platform/platform-receiver.md)
 has an example.
 `KnownSubjects` around the entitlement handler drops `entitlements.changed` for people the
-product does not know. `deliver_erasure_receipt` reports an erasure to the hub, and
-`HubPreferences` reads the notification settings of an account. The same guide describes all three.
+product does not know. `deliver_erasure_receipt` reports an erasure to the hub,
+`HubPreferences` reads the notification settings of an account, and `Acknowledge` handles
+events that need no further work. The same guide describes them. Hub events, peer events, and
+peer revokes count in `webhook_requests_total`.
 
 After a change that is not an erasure, use
 `EntitlementCache::require_revision(subject, product_id, revision)`. It keeps an

@@ -259,6 +259,11 @@ FROM timescaledb_information.job_stats
 WHERE total_failures > 0;
 ```
 
+Background jobs 1 and 3 are TimescaleDB's own built-in policies (telemetry and job history retention), not product jobs.
+A login that calls `hypertable_size()` needs `USAGE` on the schema `_timescaledb_internal`, where TimescaleDB stores the
+chunks. The same right lets a login read chunks directly, past the row level security of the hypertable. If you revoke it
+from the app login for that reason, read the sizes with another login.
+
 A new TimescaleDB image does not update the extension in a database that exists already. After the rollout, compare both
 versions in every database that has it, `template1` included:
 

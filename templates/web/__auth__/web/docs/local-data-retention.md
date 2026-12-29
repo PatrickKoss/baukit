@@ -25,3 +25,5 @@ A mark that stayed `asked` deletes nothing, because the request may never have r
 `src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
 
 `src/suite-connection.ts` keeps the record of a started suite connection in the session storage of the tab, under the profile ID. Pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`. A sign-out keeps the record, and it reads as none after 10 minutes. The lifecycle's `erase` hook deletes it with the erased account.
+
+A page whose query holds a one-time code opens again after sign-in when the parameter is named in `SIGN_IN_SECRETS` and read with `useHeldParams`. The code stays in memory and is not written to web storage.

@@ -2148,7 +2148,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 3153 backend/crates/snapshot-app-api/src/access.rs
+=== 3207 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
@@ -2190,6 +2190,7 @@ pub const ROUTES: &[Route] = &[
     (Method::PUT, "/me/consents/{purpose}", SessionOnly),
     (Method::GET, "/me/erasures/{operationId}", SessionOnly),
     (Method::GET, "/permissions", SessionOnly),
+    (Method::GET, "/selectable/{type}", SessionOnly),
     (Method::GET, "/api-tokens", SessionOnly),
     (Method::POST, "/api-tokens", SessionOnly),
     (Method::DELETE, "/api-tokens/{id}", SessionOnly),
@@ -4704,6 +4705,25 @@ ALTER TABLE baukit_activity_entries
 ALTER TABLE baukit_activity_entries
     VALIDATE CONSTRAINT baukit_activity_entries_decision_check;
 
+=== 815 backend/migrations/0044_baukit_auth_chosen_objects.sql
+-- Reference schema for API tokens that are limited to chosen objects, which baukit-auth's
+-- PostgresApiTokenStore reads.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql. The table of connected OAuth clients has the column
+-- since 0007_baukit_auth_client_grants.sql.
+--
+-- resources holds the ids of the chosen objects by type, such as {"notebook": ["<uuid>"]}. {} is no
+-- limit, so a token from before this migration reaches what it reached. Write the column only as a whole:
+-- without its last type a token reaches every object again. The service refuses a token whose value has any
+-- other form.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS resources JSONB NOT NULL DEFAULT '{}'
+    CHECK (jsonb_typeof(resources) = 'object');
+
 === 349 backend/permissions.json
 {
   "permissions": [
@@ -6179,7 +6199,7 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
-=== 1958 backend/tests/support/permissions.rs
+=== 2014 backend/tests/support/permissions.rs
 use baukit_test::{
     Access::{self, Allowed, NotFound, Unauthenticated},
     Caller, PermissionTable,
@@ -6210,6 +6230,7 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("put", "/items/{id}", OWNER_ONLY)
         .route("delete", "/items/{id}", OWNER_ONLY)
         .route("get", "/permissions", SIGNED_IN)
+        .route("get", "/selectable/{type}", UNKNOWN_ID)
         .route("get", "/api-tokens", SIGNED_IN)
         .route("post", "/api-tokens", SIGNED_IN)
         .route("delete", "/api-tokens/{id}", UNKNOWN_ID)
