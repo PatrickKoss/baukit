@@ -173,8 +173,8 @@ Without the CLI of your old version, compare the new render with your own files 
       add texts for any custom pending-action `kind` in `question-labels.ts`.
     - The choice "Ask me first" shows for each permission that the backend marks as `.askable()`, and its route needs
       the rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `askFirst: {}`. Finish
-      the backend rollout before you publish the new web or mobile version, because an old pod drops `askFirst` without an
-      error.
+      the backend rollout before you publish the new web or mobile version, because an old pod drops `askFirst` without
+      an error.
 11. Web and mobile apps with `@baukit/data-contracts`: update custom `ProfileErasureMarkerStore` implementations and
     handle unanswered erasures.
     - Replace a custom marker store with `StoredProfileErasureMarkers`, or update it to implement
