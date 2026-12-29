@@ -25,7 +25,10 @@ TraceSchema ==
      Answer |-> None,
      Cancel |-> [args |-> {}, state |-> {"state"}],
      Reject |-> OfAction,
+     ClaimSend |-> [args |-> {"action"}, state |-> {"claimed"}],
      RunJob |-> [args |-> {"action", "sent"}, state |-> {}],
+     FinishJob |-> OfAction,
+     JobCrash |-> OfAction,
      ChangeAskFirst |-> [args |-> {}, state |-> {"asks"}],
      Revoke |-> None,
      Reconnect |-> [args |-> {}, state |-> {"grant"}],
@@ -83,7 +86,16 @@ IsCancel ==
 
 IsReject == IsEvent("Reject") /\ Reject(logline.args.action)
 
+IsClaimSend ==
+    /\ IsEvent("ClaimSend")
+    /\ ClaimSend(logline.args.action)
+    /\ Logged(logline.state, "claimed", job'[logline.args.action] = "claimed")
+
 IsRunJob == IsEvent("RunJob") /\ RunJob(logline.args.action, logline.args.sent)
+
+IsFinishJob == IsEvent("FinishJob") /\ FinishJob(logline.args.action)
+
+IsJobCrash == IsEvent("JobCrash") /\ JobCrash(logline.args.action)
 
 IsChangeAskFirst ==
     /\ IsEvent("ChangeAskFirst")
@@ -121,7 +133,10 @@ TraceNext ==
     \/ IsAnswer
     \/ IsCancel
     \/ IsReject
+    \/ IsClaimSend
     \/ IsRunJob
+    \/ IsFinishJob
+    \/ IsJobCrash
     \/ IsChangeAskFirst
     \/ IsRevoke
     \/ IsReconnect

@@ -6,4 +6,5 @@
 {"v":1,"model":"PendingAction","seq":6,"clock":6,"node":"d1","event":"Commit","args":{},"state":{"used":1}}
 {"v":1,"model":"PendingAction","seq":7,"clock":7,"node":"d1","event":"Answer","args":{},"state":{}}
 {"v":1,"model":"PendingAction","seq":8,"clock":8,"node":"owner","event":"Revoke","args":{},"state":{}}
-{"v":1,"model":"PendingAction","seq":9,"clock":9,"node":"worker","event":"RunJob","args":{"action":1,"sent":true},"state":{}}
+{"v":1,"model":"PendingAction","seq":9,"clock":9,"node":"worker","event":"ClaimSend","args":{"action":1},"state":{"claimed":true}}
+{"v":1,"model":"PendingAction","seq":10,"clock":10,"node":"worker","event":"RunJob","args":{"action":1,"sent":true},"state":{}}

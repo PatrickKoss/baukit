@@ -12,4 +12,6 @@
 {"v":1,"model":"PendingAction","seq":12,"clock":12,"node":"d1","event":"Recheck","args":{},"state":{"phase":"checked"}}
 {"v":1,"model":"PendingAction","seq":13,"clock":13,"node":"d1","event":"Commit","args":{},"state":{"used":2}}
 {"v":1,"model":"PendingAction","seq":14,"clock":14,"node":"d1","event":"Answer","args":{},"state":{}}
-{"v":1,"model":"PendingAction","seq":15,"clock":15,"node":"worker","event":"RunJob","args":{"action":1,"sent":true},"state":{}}
+{"v":1,"model":"PendingAction","seq":15,"clock":15,"node":"worker","event":"ClaimSend","args":{"action":1},"state":{"claimed":true}}
+{"v":1,"model":"PendingAction","seq":16,"clock":16,"node":"worker","event":"RunJob","args":{"action":1,"sent":true},"state":{}}
+{"v":1,"model":"PendingAction","seq":17,"clock":17,"node":"worker","event":"FinishJob","args":{"action":1},"state":{}}

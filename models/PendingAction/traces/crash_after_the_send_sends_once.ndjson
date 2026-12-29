@@ -1,0 +1,11 @@
+{"v":1,"model":"PendingAction","seq":1,"clock":1,"node":"agent","event":"Ask","args":{"grant":1,"kind":"send"},"state":{"action":1}}
+{"v":1,"model":"PendingAction","seq":2,"clock":2,"node":"d1","event":"Approve","args":{"action":1},"state":{}}
+{"v":1,"model":"PendingAction","seq":3,"clock":3,"node":"d1","event":"Claim","args":{},"state":{"phase":"claimed"}}
+{"v":1,"model":"PendingAction","seq":4,"clock":4,"node":"d1","event":"Write","args":{},"state":{"phase":"written"}}
+{"v":1,"model":"PendingAction","seq":5,"clock":5,"node":"d1","event":"Recheck","args":{},"state":{"phase":"checked"}}
+{"v":1,"model":"PendingAction","seq":6,"clock":6,"node":"d1","event":"Commit","args":{},"state":{"used":1}}
+{"v":1,"model":"PendingAction","seq":7,"clock":7,"node":"d1","event":"Answer","args":{},"state":{}}
+{"v":1,"model":"PendingAction","seq":8,"clock":8,"node":"worker","event":"ClaimSend","args":{"action":1},"state":{"claimed":true}}
+{"v":1,"model":"PendingAction","seq":9,"clock":9,"node":"worker","event":"RunJob","args":{"action":1,"sent":true},"state":{}}
+{"v":1,"model":"PendingAction","seq":10,"clock":10,"node":"worker","event":"JobCrash","args":{"action":1},"state":{}}
+{"v":1,"model":"PendingAction","seq":11,"clock":11,"node":"worker","event":"ClaimSend","args":{"action":1},"state":{"claimed":false}}

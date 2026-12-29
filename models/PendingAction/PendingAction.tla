@@ -7,7 +7,7 @@
 \* Guards: rust/crates/baukit-auth/src/pending_action/postgres/cleanup.rs
 \* Mutant: models/PendingAction/PendingAction.tla: `ClaimGuard = "state" => state[a] = "pending"` -> `TRUE`
 \* Mutant: models/PendingAction/PendingAction.tla: `IF ~Alive(d) \/ (reached` -> `IF (reached`
-\* Synced: b278ecf90ff1360c4599de7cf9b307789745b70b
+\* Synced: e5c8b3b70ff1360c4599de7cf9b307789745b70b
 (* An agent asks, the question is stored, and a device of the user approves it.
    The approval is one transaction that takes the subject lock of the account,
    the row of the action, the object and at last the row of the credential.
@@ -29,6 +29,7 @@ CONSTANTS
     ClockRead,   \* "claim": once the claim has its locks; "arrival": before the request waits for them
     VersionRead, \* "write": with the object locked; "claim": before that
     SendFrom,    \* "job" or "transaction"
+    SendClaim,   \* "committed": a job claims its send in a commit of its own, once per action; "none"
     JobCheck,    \* "approved": the grant must be alive; "counted": and the send counts as a write again; "none"
     RevokeScope, \* "grant" or "actions": the revoke also cancels the actions
     CancelOn,    \* "dead": a dead grant cancels the action; "refusal": a reached limit too; "blind": without the state condition
@@ -42,6 +43,7 @@ ASSUME /\ Kinds \subseteq {"write", "send"}
        /\ ClockRead \in {"claim", "arrival"}
        /\ VersionRead \in {"write", "claim"}
        /\ SendFrom \in {"job", "transaction"}
+       /\ SendClaim \in {"committed", "none"}
        /\ JobCheck \in {"approved", "counted", "none"}
        /\ RevokeScope \in {"grant", "actions"}
        /\ CancelOn \in {"dead", "refusal", "blind"}
@@ -67,7 +69,8 @@ VARIABLES
     aver,       \* per action: the version of the object in the payload
     expired,    \* per action: expires_at has passed
     payload,    \* per action: the payload is stored
-    job,        \* per action: "none", "queued" or "ended"
+    job,        \* per action: "none", "queued", "claimed", "sent": the mail is out and the job not completed, or "ended"
+    sendClaims, \* the actions whose send a job claimed
     ver,        \* the version of the object
     pc,         \* per device
     act,        \* per device: the action of its request, 0 for none
@@ -80,7 +83,8 @@ VARIABLES
 grantRow == <<cur, dead, askFirst>>
 actionRows == <<state, agrant, akind, aver, expired, payload>>
 request == <<pc, act, fresh>>
-vars == <<grantRow, used, revoker, actionRows, job, ver, request, direct, erasure, runs, wrong>>
+jobRows == <<job, sendClaims>>
+vars == <<grantRow, used, revoker, actionRows, jobRows, ver, request, direct, erasure, runs, wrong>>
 
 Init ==
     /\ cur = 1
@@ -95,6 +99,7 @@ Init ==
     /\ expired = [a \in Actions |-> FALSE]
     /\ payload = [a \in Actions |-> FALSE]
     /\ job = [a \in Actions |-> "none"]
+    /\ sendClaims = {}
     /\ ver = 1
     /\ pc = [d \in Devices |-> "idle"]
     /\ act = [d \in Devices |-> 0]
@@ -126,24 +131,30 @@ SameQuestion(g, k) ==
     {a \in Actions : state[a] = "pending" /\ agrant[a] = g /\ akind[a] = k /\ aver[a] = ver}
 Unused == {a \in Actions : state[a] = "none"}
 
+\* The same work on the same object as it was before. A new question takes its place.
+OlderQuestions(g, k) ==
+    {a \in Actions : state[a] = "pending" /\ agrant[a] = g /\ akind[a] = k /\ aver[a] # ver}
+
 \* A repeated question gets the action it already has, so only a new one is a step. It first closes an
 \* expired one. The request may have passed the door before a revoke, so any grant can still ask.
 Ask(g, k) ==
     LET same == SameQuestion(g, k)
+        closed == same \cup OlderQuestions(g, k)
         new == CHOOSE a \in Unused : \A b \in Unused : a <= b
     IN
     /\ g <= cur
     /\ askFirst
     /\ Passes("ask")
-    /\ \A a \in same : expired[a] /\ ActionFree(a)
+    /\ \A a \in same : expired[a]
+    /\ \A a \in closed : ActionFree(a)
     /\ Unused # {}
-    /\ state' = [a \in Actions |-> IF a = new THEN "pending" ELSE IF a \in same THEN "cancelled" ELSE state[a]]
-    /\ payload' = [a \in Actions |-> IF a = new THEN TRUE ELSE IF a \in same THEN FALSE ELSE payload[a]]
+    /\ state' = [a \in Actions |-> IF a = new THEN "pending" ELSE IF a \in closed THEN "cancelled" ELSE state[a]]
+    /\ payload' = [a \in Actions |-> IF a = new THEN TRUE ELSE IF a \in closed THEN FALSE ELSE payload[a]]
     /\ agrant' = [agrant EXCEPT ![new] = g]
     /\ akind' = [akind EXCEPT ![new] = k]
     /\ aver' = [aver EXCEPT ![new] = ver]
     /\ wrong' = wrong \cup Note("stored after erasure", erasure # "no")
-    /\ UNCHANGED <<grantRow, used, revoker, expired, job, ver, request, direct, erasure, runs>>
+    /\ UNCHANGED <<grantRow, used, revoker, expired, jobRows, ver, request, direct, erasure, runs>>
 
 \* A write of a grant that need not ask. It passes the door here and commits later.
 DirectCheck ==
@@ -151,7 +162,7 @@ DirectCheck ==
     /\ cur \notin dead
     /\ ~askFirst
     /\ direct' = cur
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, ver, request, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, request, erasure, runs, wrong>>
 
 \* It holds the row of the grant from its recheck to its commit, so one step is enough.
 DirectCommit ==
@@ -166,7 +177,7 @@ DirectCommit ==
     /\ direct' = 0
     /\ used' = IF erasure = "no" /\ passes /\ direct = cur THEN used + 1 ELSE used
     /\ wrong' = wrong \cup Note("unapproved", erasure = "no" /\ passes /\ asks)
-    /\ UNCHANGED <<grantRow, revoker, actionRows, job, ver, request, erasure, runs>>
+    /\ UNCHANGED <<grantRow, revoker, actionRows, jobRows, ver, request, erasure, runs>>
 
 (* A device of the user *)
 
@@ -189,7 +200,7 @@ Approve(d, a) ==
     /\ pc' = [pc EXCEPT ![d] = "arrived"]
     /\ act' = [act EXCEPT ![d] = a]
     /\ fresh' = [fresh EXCEPT ![d] = ClockRead = "arrival" /\ ~expired[a]]
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, ver, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, direct, erasure, runs, wrong>>
 
 \* "first" only: SELECT ... FOR SHARE on the grant, before the claim.
 CheckFirst(d) ==
@@ -200,7 +211,7 @@ CheckFirst(d) ==
     /\ IF Alive(d) /\ erasure # "done"
        THEN GoTo(d, "checking")
        ELSE GoTo(d, "cancelling")
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, ver, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, direct, erasure, runs, wrong>>
 
 Claimable(d, a) ==
     /\ state[a] \notin {"none", "erased"}
@@ -215,7 +226,7 @@ Claim(d) ==
     /\ ActionFree(a)
     /\ IF Claimable(d, a) THEN GoTo(d, "claimed") ELSE End(d)
     /\ wrong' = wrong \cup Note("expired", Claimable(d, a) /\ expired[a])
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, ver, direct, erasure, runs>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, direct, erasure, runs>>
 
 \* The product's write, not committed yet. An outdated object rolls back and answers 409.
 Write(d) ==
@@ -228,7 +239,7 @@ Write(d) ==
     /\ IF runsIt THEN GoTo(d, "written") ELSE End(d)
     /\ runs' = IF sendsNow THEN [runs EXCEPT ![a] = @ + 1] ELSE runs
     /\ wrong' = wrong \cup Note("outdated", runsIt /\ aver[a] # ver)
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, ver, direct, erasure>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, direct, erasure>>
 
 UsedBy(g) == IF g = cur THEN used ELSE 0
 
@@ -242,7 +253,7 @@ Recheck(d) ==
     /\ IF ~Alive(d) \/ (reached /\ CancelOn = "refusal") THEN GoTo(d, "cancelling")
        ELSE IF reached THEN End(d)
        ELSE GoTo(d, "checked")
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, ver, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, direct, erasure, runs, wrong>>
 
 Commit(d) ==
     LET a == act[d]
@@ -258,13 +269,13 @@ Commit(d) ==
     /\ wrong' = wrong \cup Note("revoked", agrant[a] \in dead)
                       \cup Note("erased", erasure # "no")
                       \cup Note("unapproved", state[a] = "rejected")
-    /\ UNCHANGED <<grantRow, revoker, agrant, akind, aver, expired, ver, direct, erasure>>
+    /\ UNCHANGED <<grantRow, revoker, agrant, akind, aver, expired, sendClaims, ver, direct, erasure>>
 
 Answer(d) ==
     /\ pc[d] = "committed"
     /\ End(d)
     /\ payload' = IF PayloadDrop = "answer" THEN [payload EXCEPT ![act[d]] = FALSE] ELSE payload
-    /\ UNCHANGED <<grantRow, used, revoker, state, agrant, akind, aver, expired, job, ver, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, state, agrant, akind, aver, expired, jobRows, ver, direct, erasure, runs, wrong>>
 
 \* The second statement after the rollback.
 Cancel(d) ==
@@ -278,40 +289,63 @@ Cancel(d) ==
     /\ state' = IF hits THEN [state EXCEPT ![a] = "cancelled"] ELSE state
     /\ payload' = IF hits THEN [payload EXCEPT ![a] = FALSE] ELSE payload
     /\ wrong' = wrong \cup Note("overwritten", hits /\ decided)
-    /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, aver, expired, job, ver, direct, erasure, runs>>
+    /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, aver, expired, jobRows, ver, direct, erasure, runs>>
 
 \* The server dies or the answer gets lost. An open transaction rolls back. A committed one stays.
 \* trace: not observed (the traced process always answers)
 Crash(d) ==
     /\ pc[d] # "idle"
     /\ End(d)
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, ver, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, direct, erasure, runs, wrong>>
 
 Reject(a) ==
+    /\ Passes("approve")
     /\ state[a] = "pending"
     /\ ActionFree(a)
     /\ state' = [state EXCEPT ![a] = "rejected"]
     /\ payload' = [payload EXCEPT ![a] = FALSE]
-    /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, aver, expired, job, ver, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, aver, expired, jobRows, ver, request, direct, erasure, runs, wrong>>
 
-(* The job of an approved send. SendOnce has the claim that lets it send at most once, so its crash
-   and its retry are the choice "nothing was sent" here. *)
+(* The job of an approved send. It claims the send, checks the grant, sends and completes. Its worker
+   can die between any two of these, and the queue then runs the job again. *)
+
+\* A retry finds the claim of the lost worker and ends the job, because the mail may be out.
+ClaimSend(a) ==
+    LET claims == SendClaim = "none" \/ (state[a] = "done" /\ a \notin sendClaims) IN
+    /\ job[a] = "queued"
+    /\ ActionFree(a)
+    /\ job' = [job EXCEPT ![a] = IF claims THEN "claimed" ELSE "ended"]
+    /\ sendClaims' = IF claims THEN sendClaims \cup {a} ELSE sendClaims
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, ver, request, direct, erasure, runs, wrong>>
+
+\* Without a send the job tells the user "not sent" and ends.
 RunJob(a, sent) ==
     LET alive == agrant[a] \notin dead /\ erasure # "done"
         reached == JobCheck = "counted" /\ UsedBy(agrant[a]) >= Limit
         passes == JobCheck = "none" \/ (alive /\ ~reached)
     IN
-    /\ job[a] = "queued"
+    /\ job[a] = "claimed"
     /\ revoker = "idle"
     /\ JobCheck = "counted" => \A d \in Devices : pc[d] # "checked"
     /\ sent => passes
-    /\ job' = [job EXCEPT ![a] = "ended"]
+    /\ job' = [job EXCEPT ![a] = IF sent THEN "sent" ELSE "ended"]
     /\ runs' = IF sent THEN [runs EXCEPT ![a] = @ + 1] ELSE runs
     /\ used' = IF JobCheck = "counted" /\ passes /\ agrant[a] = cur THEN used + 1 ELSE used
     /\ wrong' = wrong \cup Note("revoked", sent /\ agrant[a] \in dead)
                       \cup Note("erased", sent /\ erasure = "done")
                       \cup Note("lost to the limit", alive /\ reached)
-    /\ UNCHANGED <<grantRow, revoker, actionRows, ver, request, direct, erasure>>
+                      \cup Note("called not sent", ~sent /\ runs[a] > 0)
+    /\ UNCHANGED <<grantRow, revoker, actionRows, sendClaims, ver, request, direct, erasure>>
+
+FinishJob(a) ==
+    /\ job[a] = "sent"
+    /\ job' = [job EXCEPT ![a] = "ended"]
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, sendClaims, ver, request, direct, erasure, runs, wrong>>
+
+JobCrash(a) ==
+    /\ job[a] \in {"claimed", "sent"}
+    /\ job' = [job EXCEPT ![a] = "queued"]
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, sendClaims, ver, request, direct, erasure, runs, wrong>>
 
 (* The rest of the account *)
 
@@ -321,7 +355,7 @@ ChangeAskFirst ==
     /\ revoker = "idle"
     /\ ~GrantShared(cur)
     /\ askFirst' = ~askFirst
-    /\ UNCHANGED <<cur, dead, used, revoker, actionRows, job, ver, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<cur, dead, used, revoker, actionRows, jobRows, ver, request, direct, erasure, runs, wrong>>
 
 Revoke ==
     /\ cur \notin dead
@@ -330,7 +364,7 @@ Revoke ==
     /\ IF RevokeScope = "grant"
        THEN dead' = dead \cup {cur} /\ UNCHANGED revoker
        ELSE revoker = "idle" /\ revoker' = "holding" /\ UNCHANGED dead
-    /\ UNCHANGED <<cur, askFirst, used, actionRows, job, ver, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<cur, askFirst, used, actionRows, jobRows, ver, request, direct, erasure, runs, wrong>>
 
 \* "actions" only: the revoke has the row of the grant and now cancels its open actions.
 \* trace: not observed (the code revokes the grant only)
@@ -342,7 +376,7 @@ RevokeActions ==
     /\ dead' = dead \cup {cur}
     /\ state' = [a \in Actions |-> IF a \in open THEN "cancelled" ELSE state[a]]
     /\ payload' = [a \in Actions |-> IF a \in open THEN FALSE ELSE payload[a]]
-    /\ UNCHANGED <<cur, askFirst, used, agrant, akind, aver, expired, job, ver, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<cur, askFirst, used, agrant, akind, aver, expired, jobRows, ver, request, direct, erasure, runs, wrong>>
 
 Reconnect ==
     /\ cur \in dead
@@ -351,7 +385,7 @@ Reconnect ==
     /\ cur' = cur + 1
     /\ askFirst' = TRUE
     /\ used' = 0
-    /\ UNCHANGED <<dead, revoker, actionRows, job, ver, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<dead, revoker, actionRows, jobRows, ver, request, direct, erasure, runs, wrong>>
 
 \* The user or another client changes the object. It waits for a device that wrote it.
 Edit ==
@@ -359,13 +393,13 @@ Edit ==
     /\ erasure = "no"
     /\ ObjectFree
     /\ ver' = ver + 1
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, request, direct, erasure, runs, wrong>>
 
 EraseBegin ==
     /\ erasure = "no"
     /\ SubjectFree
     /\ erasure' = "running"
-    /\ UNCHANGED <<grantRow, used, revoker, actionRows, job, ver, request, direct, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, actionRows, jobRows, ver, request, direct, runs, wrong>>
 
 \* It deletes the rows of the actions and the grants, waits for whoever holds one, and commits.
 EraseCommit ==
@@ -378,7 +412,7 @@ EraseCommit ==
     /\ payload' = [a \in Actions |-> FALSE]
     /\ aver' = [a \in Actions |-> 0]
     /\ expired' = [a \in Actions |-> FALSE]
-    /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, job, ver, request, direct, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, jobRows, ver, request, direct, runs, wrong>>
 
 (* The clock *)
 
@@ -386,13 +420,13 @@ Expire(a) ==
     /\ state[a] = "pending"
     /\ ~expired[a]
     /\ expired' = [expired EXCEPT ![a] = TRUE]
-    /\ UNCHANGED <<grantRow, used, revoker, state, agrant, akind, aver, payload, job, ver, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, state, agrant, akind, aver, payload, jobRows, ver, request, direct, erasure, runs, wrong>>
 
 NextDay ==
     /\ used > 0
     /\ \A d \in Devices : pc[d] # "checked"
     /\ used' = 0
-    /\ UNCHANGED <<grantRow, revoker, actionRows, job, ver, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, revoker, actionRows, jobRows, ver, request, direct, erasure, runs, wrong>>
 
 \* The daily purge closes what expired without an answer.
 Purge(a) ==
@@ -402,7 +436,7 @@ Purge(a) ==
     /\ ActionFree(a)
     /\ state' = [state EXCEPT ![a] = "cancelled"]
     /\ payload' = [payload EXCEPT ![a] = FALSE]
-    /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, aver, expired, job, ver, request, direct, erasure, runs, wrong>>
+    /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, aver, expired, jobRows, ver, request, direct, erasure, runs, wrong>>
 
 \* trace: not observed (each of its actions has its own line)
 Step(d) ==
@@ -413,7 +447,8 @@ Next ==
     \/ DirectCheck
     \/ DirectCommit
     \/ \E d \in Devices : Step(d) \/ Crash(d) \/ \E a \in Actions : Approve(d, a)
-    \/ \E a \in Actions : Reject(a) \/ Expire(a) \/ Purge(a) \/ \E sent \in BOOLEAN : RunJob(a, sent)
+    \/ \E a \in Actions : Reject(a) \/ Expire(a) \/ Purge(a)
+    \/ \E a \in Actions : ClaimSend(a) \/ FinishJob(a) \/ JobCrash(a) \/ \E sent \in BOOLEAN : RunJob(a, sent)
     \/ ChangeAskFirst
     \/ Revoke
     \/ RevokeActions
@@ -449,14 +484,20 @@ NoActionAfterErasure == "stored after erasure" \notin wrong
 \* What the action was approved for is what it runs on.
 OutdatedRunsNothing == "outdated" \notin wrong
 
-\* Only a dead grant or the expiry cancels, so a reached limit leaves the action pending.
+Replaced(a) ==
+    \E b \in Actions : b > a /\ agrant[b] = agrant[a] /\ akind[b] = akind[a] /\ aver[b] > aver[a]
+
+\* Only a dead grant, the expiry or a newer question cancels, so a reached limit leaves the action pending.
 CancelledForCause ==
-    \A a \in Actions : state[a] = "cancelled" => agrant[a] \in dead \/ expired[a]
+    \A a \in Actions : state[a] = "cancelled" => agrant[a] \in dead \/ expired[a] \/ Replaced(a)
 
 DecisionStays == "overwritten" \notin wrong
 
 \* The limit counts an approved send once, at the approval.
 ApprovedSendIsNotLimited == "lost to the limit" \notin wrong
+
+\* The user reads "not sent" only for a mail that did not go out.
+NotSentIsTrue == "called not sent" \notin wrong
 
 DecidedHasNoPayload ==
     \A a \in Actions : state[a] \in {"done", "rejected", "cancelled"} => ~payload[a]
@@ -474,6 +515,9 @@ NeverRunsApprovedWrite == \A a \in Actions : ~(akind[a] = "write" /\ runs[a] = 1
 NeverSendsApprovedMail == \A a \in Actions : ~(akind[a] = "send" /\ runs[a] = 1)
 NeverRevokedDuringApproval == \A d \in Devices : ~(pc[d] = "written" /\ ~Alive(d))
 NeverCancelledByRevoke == \A a \in Actions : ~(state[a] = "cancelled" /\ ~expired[a])
+NeverReplacesQuestion == \A a \in Actions : ~(state[a] = "cancelled" /\ ~expired[a] /\ agrant[a] \notin dead)
+NeverLosesSendAfterClaim == \A a \in Actions : ~(job[a] = "ended" /\ a \in sendClaims /\ runs[a] = 0 /\ agrant[a] \notin dead)
+NeverRetriesSentJob == \A a \in Actions : ~(job[a] = "queued" /\ runs[a] = 1)
 NeverExpiresBeforeClaim == \A d \in Devices : ~(pc[d] = "arrived" /\ state[act[d]] = "pending" /\ expired[act[d]])
 NeverRetriesAfterCommit == \A d \in Devices : ~(pc[d] = "arrived" /\ state[act[d]] = "done")
 NeverRunsAfterReachedLimit == \A d \in Devices : ~(pc[d] = "written" /\ used = Limit /\ Alive(d) /\ agrant[act[d]] = cur)
