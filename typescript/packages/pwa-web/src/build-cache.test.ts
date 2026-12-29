@@ -6,6 +6,7 @@ interface Answer {
   readonly ok: boolean;
   readonly body: string;
   readonly headers: Headers;
+  readonly redirected?: boolean;
 }
 
 const ONE: BuildFiles = { id: 'one', files: ['/assets/app-1.js', '/assets/shared.js'] };
@@ -137,5 +138,14 @@ describe('createBuildCache', () => {
     await expect(run(buildCache(TWO).onInstall)).rejects.toThrow('/assets/app-2.js');
 
     expect(caches.get('notes-build-one')?.size).toBe(3);
+  });
+
+  it('names the redirect when the server redirects a page', async () => {
+    deploy(TWO);
+    server.set('/index.html', { ...page('page two'), redirected: true });
+
+    await expect(run(buildCache(TWO).onInstall)).rejects.toThrow(
+      'The answer for /index.html was redirected or may not be stored',
+    );
   });
 });

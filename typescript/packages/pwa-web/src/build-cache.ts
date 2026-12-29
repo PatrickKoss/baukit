@@ -26,7 +26,7 @@ export interface BuildCacheOptions<TResponse extends BuildCacheResponse> {
   /** How the names of all build caches of the app start. No other cache may start like this. */
   readonly namePrefix: string;
   readonly build: BuildFiles;
-  /** Paths without a content hash that the app needs offline, such as `/index.html`. */
+  /** Paths without a content hash that the app needs offline, such as `/index.html`. The server must not redirect them. */
   readonly pages: readonly string[];
   readonly ports: BuildCachePorts<TResponse>;
 }
@@ -61,8 +61,11 @@ export function createBuildCache<TResponse extends BuildCacheResponse>(
 
   const load = async (address: string): Promise<TResponse> => {
     const response = await ports.fetch(address, { cache: 'no-cache' });
-    if (!response.ok || !mayStore(response, 'named')) {
+    if (!response.ok) {
       throw new Error(`The server does not have ${address}`);
+    }
+    if (!mayStore(response, 'named')) {
+      throw new Error(`The answer for ${address} was redirected or may not be stored`);
     }
     return response;
   };

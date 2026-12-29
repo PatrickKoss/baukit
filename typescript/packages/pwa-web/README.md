@@ -322,6 +322,7 @@ In the options of the fetch listener, let `putCache` write to `build.name` and `
 - `onInstall` stores `build.files` and `pages` in the cache `namePrefix` + `build.id`. It copies a file that
   another cache has, so an update loads only the changed files. When a file is missing, or the server answers
   it with an HTML page, the install fails. The old worker then stays, and the browser tries again at its next check.
+  Every address in `pages` must answer directly: a redirect from `/index.html` to `/` makes every install fail.
 - `onActivate` deletes every other cache whose name starts with `namePrefix`, then claims the pages. Give
   caches that must outlive a build another name.
 
