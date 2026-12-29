@@ -29,6 +29,7 @@ jest.mock('./routes', () => {
   const routes = ['/', '/profile', '/settings', '/delete-profile'] as const;
   return {
     parseAppRoute: createRouteGuard(routes),
+    parseHeldPage: () => null,
     parseSignInReturn: createRouteGuard(routes, { keepQuery: { '/settings': ['tab', 'link'] } }),
   };
 });

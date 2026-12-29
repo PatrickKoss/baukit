@@ -5,9 +5,10 @@
   SignInOptions,
 } from '@baukit/auth-native';
 import { localTokenExpiry, tokenTiming } from '@baukit/auth-native/workos';
-import { OidcError, type ErasedProfile } from '@baukit/auth-web';
+import { OidcError, type BrowserLoginOptions, type ErasedProfile } from '@baukit/auth-web';
 
 import { otherErasures } from '../erased-profiles';
+import { heldPage } from '../held-page';
 import { SessionUnconfirmedError, SignInStoppedError, type SignInClient } from './port';
 
 type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reason: string };
@@ -15,11 +16,13 @@ type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reas
 /** The calls shared by the `@baukit/auth-web` browser clients (OIDC session, Clerk, WorkOS). */
 export interface BrowserProviderClient {
   /** The vendor SDKs take no options. */
-  login(options?: SignInOptions): Promise<void>;
+  login(options?: BrowserLoginOptions): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   opensRegistration?(): boolean;
   handleCallback(): Promise<boolean>;
+  /** The page with a one-time code that the backend kept. Left out by the vendor SDKs. */
+  takeReturnRoute?(): string | undefined;
   /** The account that signed in last and was not signed out, also while nobody can confirm it. */
   account?(): { readonly subject: string } | undefined;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
@@ -61,6 +64,7 @@ function publishedSession(provider: () => BrowserProviderClient) {
   };
 
   const endSession = (): void => {
+    heldPage.arrive(undefined);
     accountChanges += 1;
     publish(undefined);
   };
@@ -128,7 +132,7 @@ function sessionRestorer(
 
   const initialize = async () => {
     try {
-      await provider().handleCallback();
+      if (await provider().handleCallback()) heldPage.arrive(provider().takeReturnRoute?.());
     } catch (cause) {
       const isSignIn = !(cause instanceof OidcError && cause.code === 'refresh_failed');
       return restore(isSignIn ? stoppedSignIn(cause) : undefined);
@@ -188,7 +192,8 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     },
     accessToken,
     signIn: async (options) => {
-      await provider().login(options);
+      const returnRoute = heldPage.takeRequested();
+      await provider().login(returnRoute === undefined ? options : { ...options, returnRoute });
       const token = await accessToken();
       const session = current();
       if (token === undefined || session === undefined) {
