@@ -487,7 +487,9 @@ gets 403 `permission_denied`, compare the `azp` of its token with this list. Cle
 session tokens carry a `sid` claim and need no list.
 
 In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls every route of the
-table without the right it needs. It names each handler that sits outside the layer. The
+table without the right it needs. It names each handler that sits outside the layer. If the app
+limits the writes of each account, use `assert_access_table_with_callers`, which takes a new account
+for each request. The
 [permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
 the table, the layer order and the rules for each provider.
 
