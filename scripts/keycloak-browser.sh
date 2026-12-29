@@ -14,6 +14,8 @@ workspace=$repo_root/.generated-fixture/keycloak-browser
 product=$workspace/keycloak-theme-fixture
 log=$workspace/theme.log
 keep_info=$workspace/keycloak-26-8-4.env
+admin_username=theme-administrator
+admin_password=theme-development-password
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
 unset DISPLAY WAYLAND_DISPLAY
 
@@ -100,7 +102,7 @@ ln -s "$(realpath "$auth_node/node_modules/@playwright/test")" "$product/e2e/nod
 
 (
     cd "$product"
-    KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=admin \
+    KEYCLOAK_ADMIN_USERNAME="$admin_username" KEYCLOAK_ADMIN_PASSWORD="$admin_password" \
         KEYCLOAK_TEST_USERNAME=test KEYCLOAK_TEST_PASSWORD=development-password \
         KEYCLOAK_KEEP_26_8_4_INFO="$keep_info" \
         KEYCLOAK_BROWSER_RUNNER="$repo_root/scripts/loopback_relay.py" \
@@ -111,8 +113,8 @@ ln -s "$(realpath "$auth_node/node_modules/@playwright/test")" "$product/e2e/nod
 source "$keep_info"
 
 BAUKIT_KEYCLOAK_URL="$KEYCLOAK_26_8_4_URL" \
-BAUKIT_KEYCLOAK_ADMIN=admin \
-BAUKIT_KEYCLOAK_ADMIN_PASSWORD=admin \
+BAUKIT_KEYCLOAK_ADMIN="$admin_username" \
+BAUKIT_KEYCLOAK_ADMIN_PASSWORD="$admin_password" \
     python3 scripts/loopback_relay.py --port "${KEYCLOAK_26_8_4_URL##*:}" -- \
     node "$auth_node/scripts/keycloak-conformance.mjs"
 

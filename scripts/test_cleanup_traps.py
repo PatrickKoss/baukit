@@ -187,6 +187,24 @@ raise SystemExit(proc.returncode)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn('  "mail":\n    ports: !reset []\n', Path(f"{kept}.compose.yaml").read_text())
 
+    def test_both_keycloaks_start_with_the_administrator_of_the_caller(self) -> None:
+        self.program(self.programs / "docker", THEME_DOCKER_WITH_MAIL)
+        self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
+        kept = self.root / "kept"
+        environment = {
+            "MAIL_PORT": str(self.root / "port-8025"),
+            "KEYCLOAK_KEEP_26_8_4_INFO": str(kept),
+            "KEYCLOAK_BROWSER_RUNNER": "",
+        }
+        with mock.patch.dict(os.environ, environment):
+            run = self.run_script("sh", THEME_TEST)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        override = Path(f"{kept}.compose.yaml").read_text()
+        for setting in ("USERNAME", "PASSWORD"):
+            self.assertIn(
+                f'KC_BOOTSTRAP_ADMIN_{setting}: "${{KEYCLOAK_ADMIN_{setting}-}}"\n', override
+            )
+
     def test_the_keycloak_theme_test_kills_child_process_groups_on_sigterm(self) -> None:
         copy = shutil.copy(THEME_TEST, self.root / "scripts")
         pid_file = self.root / "grandchild.pid"
