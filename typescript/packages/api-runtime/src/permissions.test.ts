@@ -103,6 +103,7 @@ describe('a new token', () => {
     expect(newTokenForm(KNOWN)).toEqual({
       name: '',
       permissions: ['items:read'],
+      objects: {},
       writeLimitPerDay: '',
       spendLimitPerDay: '',
       expiresInDays: 90,
@@ -112,10 +113,18 @@ describe('a new token', () => {
   it('names the fields that the server would refuse', () => {
     const form = { ...newTokenForm(KNOWN), name: 'Backup', expiresInDays: 365 };
     expect(invalidTokenFields(KNOWN, form)).toEqual([]);
-    const wrong = { name: ' ', permissions: [], writeLimitPerDay: '0', spendLimitPerDay: 'x' };
+    const objects = { item: { onlyChosen: true, ids: [] } };
+    const wrong = {
+      name: ' ',
+      permissions: [],
+      objects,
+      writeLimitPerDay: '0',
+      spendLimitPerDay: 'x',
+    };
     expect(invalidTokenFields(KNOWN, { ...wrong, expiresInDays: 0 })).toEqual([
       'name',
       'permissions',
+      'resources',
       'writeLimitPerDay',
       'spendLimitPerDay',
       'expiresInDays',

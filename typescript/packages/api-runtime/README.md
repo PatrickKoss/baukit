@@ -496,6 +496,12 @@ try {
 - `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing. It holds a daily limit only when the person changed it. `null` removes one.
 - A form holds `writeLimitPerDay` and `spendLimitPerDay` as the typed texts, and an empty text is no limit. `newToken` and `grantChange` throw a `RangeError` for a text that `invalidTokenFields` or `invalidGrantFields` names, so a typing mistake never becomes "no limit".
 - As soon as a permission with the action `spend` is chosen, `needsSpendLimit` is true and the form needs a daily spending limit. `limitFields(known, credential)` names the limits to show: the one for spending only when the product has such a permission or the credential has the limit.
+- A permission with `within`, such as `item`, can be limited to chosen objects of that type. `objectTypes(known, form)` names the types to offer "all" or "only chosen" for. It is empty when no checked permission has `within`.
+- `form.objects` holds the choice of each type. Read it with `objectChoice(form, type)` and change it with `withObject(choice, id, chosen)`, which stops at `MAX_CHOSEN_OBJECTS`, 100. "Only chosen" without an object makes the form invalid with the field `resources`, and `newToken` and `grantChange` throw a `RangeError` for it. It never becomes "all".
+- `grantChange` holds `resources` only when the person changed the choice. `null` opens the grant to all objects.
+- `client.selectableObjects(type, { search, cursor })` reads one page of objects to choose from. `client.chosenObjects(type, ids)` reads the names of the chosen ones, and an object without a name in the answer no longer exists. Keep the names in memory only.
+- `blockedByChoice(known, form)` names the checked permissions that do not work with the choice. `chosenCounts(credential)` counts the chosen objects for a list.
+- The client refuses a list of tokens or grants in which `resources` is empty or malformed, so that a limited one never shows as one for all.
 - `nextLimitReset()` is the next midnight in UTC, when the daily counts start again. Show it in local time.
 - `daily_limit_reached` and `operation_id_reused` come from calls with a token or a grant. A session has no daily limit.
 - `credentialState` tells `active`, `expires_soon`, `expired` and `revoked` apart. `expires_soon` starts 7 days before the expiry.
