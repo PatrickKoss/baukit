@@ -68,6 +68,7 @@
   "registrationAllowed": {{ "true" if context.open_registration else "false" }},
   "loginWithEmailAllowed": true,
   "loginTheme": "{{ context.login_theme }}",
+  "emailTheme": "baukit-accessible",
   "passwordPolicy": "length(12) and notUsername and notEmail and maxLength(128)",
   "bruteForceProtected": true,
   "accessTokenLifespan": 300,

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 
+import { formalGermanTexts, unknownTextKeys } from './keycloak-theme-product.mjs';
+
+const OLDER_KEYCLOAK = '26.7.5';
+
 export function requiredEnvironment(name) {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is required`);
@@ -63,17 +67,30 @@ export async function updateRealm(changes) {
   });
 }
 
-/** Every text of a login theme with the texts of its parents, without the realm's own texts. */
-export async function loginThemeTexts(theme, locale) {
+/** Every text of a theme with the texts of its parents, without the realm's own texts. */
+async function themeTexts(type, theme, locale) {
   const query = new URLSearchParams({ theme, source: 'true' });
   const response = await fetch(
-    `${baseUrl}/resources/${encodeURIComponent(realmName)}/login/${locale}?${query}`,
+    `${baseUrl}/resources/${encodeURIComponent(realmName)}/${type}/${locale}?${query}`,
   );
-  if (!response.ok) throw new Error(`Keycloak has no ${locale} texts of the theme ${theme}`);
+  if (!response.ok) {
+    throw new Error(`Keycloak has no ${locale} texts of the ${type} theme ${theme}`);
+  }
   const texts = await response.json();
   return Object.fromEntries(
     texts.filter(({ source }) => source === 'THEME').map(({ key, value }) => [key, value]),
   );
+}
+
+/** Fails when `theme` keeps a formal German text of `keycloaksTheme` or sets a text it lacks. */
+export async function assertInformalGerman(type, theme, keycloaksTheme) {
+  const ours = await themeTexts(type, theme, 'de');
+  const keycloaks = await themeTexts(type, keycloaksTheme, 'de');
+  assert.notDeepEqual(formalGermanTexts(keycloaks), []);
+  assert.deepEqual(formalGermanTexts(ours), []);
+  if (process.env.KEYCLOAK_VERSION !== OLDER_KEYCLOAK) {
+    assert.deepEqual(unknownTextKeys(ours, keycloaks), []);
+  }
 }
 
 export async function unlockTestUser() {
