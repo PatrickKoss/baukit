@@ -26,6 +26,7 @@ interleaving of a small instance.
 | M-17 | [IdempotencyLifecycle](IdempotencyLifecycle/README.md) | `typescript/packages/api-runtime/src/idempotency.ts`, `rust/crates/baukit-http/src/idempotency` | none | `idempotency-trace.property.test.ts` in `api-runtime` |
 | M-18 | [Lease](Lease/README.md) | `rust/crates/baukit-test/src/protocol.rs`, and the lease tables of products | none | `lease_trace.rs` and `lease_conformance.rs` in `baukit-test` |
 | M-19 | [GrantRevoke](GrantRevoke/README.md) | `rust/crates/baukit-auth/src/client_grant/check.rs`, `recheck.rs` and `recheck/postgres.rs` | none | `grant_revoke_trace.rs` in `baukit-auth` |
+| M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs` and `recheck/postgres.rs` | none | none until the pending actions exist |
 
 ## Config convention
 
@@ -34,7 +35,7 @@ The `models` CI step depends on file names, so keep to them.
 - `models/<Name>/<Name>.cfg` models the fixed design. TLC must finish with "No error has been found".
 - `models/<Name>/<Name>*_current.cfg` models today's code. TLC must report a violated invariant or
   property. A model may have several, one per finding, so each counterexample stays short. For a protocol
-  that was modelled before its code, such as KeyRotation, it models a rejected design.
+  that was modelled before its code, such as KeyRotation or PendingAction, it models a rejected design.
 - `models/<Name>/<Name>_*_fixed.cfg` models the fixed design under other settings and must pass too. For
   example, `BffSessionFamily_outages_fixed.cfg` checks that a session survives two database outages, and
   `BffSessionFamily_dead_owner_fixed.cfg` checks that another request takes over from a process that died.

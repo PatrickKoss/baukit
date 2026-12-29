@@ -206,15 +206,20 @@ test('each form of the formal German address is found', () => {
   );
 });
 
-test('the German texts of the theme address the person with "du"', async () => {
-  const file = new URL(
-    '../../keycloak/themes/baukit-accessible/login/messages/messages_de.properties',
-    import.meta.url,
-  );
-  const lines = (await readFile(file, 'utf8')).split('\n').filter(Boolean);
-  assert.ok(lines.includes('loginAccountTitle=Bei deinem Konto anmelden'));
-  assert.deepEqual(formalGermanTexts({ ...lines }), []);
-});
+for (const [type, text] of [
+  ['login', 'loginAccountTitle=Bei deinem Konto anmelden'],
+  ['email', 'executeActionsSubject=Aktualisiere dein Konto'],
+]) {
+  test(`the German ${type} texts of the theme address the person with "du"`, async () => {
+    const file = new URL(
+      `../../keycloak/themes/baukit-accessible/${type}/messages/messages_de.properties`,
+      import.meta.url,
+    );
+    const lines = (await readFile(file, 'utf8')).split('\n').filter(Boolean);
+    assert.ok(lines.includes(text));
+    assert.deepEqual(formalGermanTexts({ ...lines }), []);
+  });
+}
 
 test('a text that Keycloak does not know is reported, the name of the language menu is not', () => {
   const ours = { languages: 'Sprachen', loginAccountTitle: 'a', loginAcountTitle: 'b' };

@@ -98,7 +98,11 @@ async fn linked_sides() -> Result<(Side, Side), Box<dyn Error>> {
         return_url: format!("http://127.0.0.1:{alpha_port}/suite/linked"),
         state_nonce: "nonce".to_owned(),
     };
-    let started = alpha.links.start(alpha.user.clone(), request, now).await?;
+    let started = alpha
+        .links
+        .start(alpha.user.clone(), request, now)
+        .in_system_scope()
+        .await?;
     let authorization = AuthorizationRequest {
         client: "alpha".to_owned(),
         state: query(&started.authorize_url, "state"),
@@ -109,11 +113,13 @@ async fn linked_sides() -> Result<(Side, Side), Box<dyn Error>> {
     let authorized = beta
         .links
         .authorize(beta.user.clone(), authorization, now)
+        .in_system_scope()
         .await?;
     let code = query(&authorized.redirect_url, "code");
     alpha
         .links
         .complete(alpha.user.clone(), started.request_id, code, now)
+        .in_system_scope()
         .await?;
     assert_eq!(alpha.shown().await?, [LinkStatus::Active]);
     assert_eq!(beta.shown().await?, [LinkStatus::Active]);
@@ -148,7 +154,11 @@ async fn a_disconnect_reaches_the_peer_after_a_cleanup_of_the_unused_link() -> T
     let now = Timestamp::now();
     alpha.age_links(now).await?;
     let link = alpha.links.list(alpha.user.id).await?[0].id;
-    alpha.links.disconnect(alpha.user.id, link, now).await?;
+    alpha
+        .links
+        .disconnect(alpha.user.id, link, now)
+        .in_system_scope()
+        .await?;
 
     alpha.context.store.cleanup(now).await?;
     alpha.send_queued_revokes(Timestamp::now()).await?;
@@ -222,6 +232,7 @@ async fn a_peer_that_missed_the_erasure_needs_attention_after_its_next_event() -
     assert_eq!(beta.shown().await?, [LinkStatus::NeedsAttention]);
     beta.links
         .disconnect(beta.user.id, link, Timestamp::now())
+        .in_system_scope()
         .await?;
     assert_eq!(beta.shown().await?, []);
     Ok(())

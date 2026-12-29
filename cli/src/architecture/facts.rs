@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::ProductFiles;
 use crate::{
-    compliance::inventory::model::Caller,
+    compliance::inventory::model::{Caller, Side},
     components::Components,
     manifest::{AuthProvider, Manifest},
 };
@@ -41,6 +41,8 @@ pub(super) struct Recipient {
     pub data: BTreeSet<String>,
     /// The data classes each process sends, from the entries that name it in `callers`.
     pub calls: BTreeMap<Caller, BTreeSet<String>>,
+    /// Whether only the web or mobile app reaches it, so no process of the containers does.
+    pub client_only: bool,
 }
 
 /// The peer apps the product links accounts with, from its `[egress.suite-peer]` entry.
@@ -114,7 +116,7 @@ pub(super) fn collect(files: &impl ProductFiles) -> Result<Facts> {
     }
     let components = manifest.capabilities.components;
     let inventory = match files.read(DATA_INVENTORY)? {
-        Some(text) => inventory(&text, components, &mut gaps)?,
+        Some(text) => inventory(&text, &manifest.app.name, components, &mut gaps)?,
         None => {
             gaps.push(format!(
                 "{DATA_INVENTORY} is missing, so the document shows no recipients or data classes."
@@ -216,6 +218,8 @@ struct Egress {
     data: Vec<String>,
     #[serde(default)]
     callers: BTreeSet<Caller>,
+    #[serde(default)]
+    side: Side,
 }
 
 #[derive(Deserialize)]
@@ -238,19 +242,41 @@ struct InventoryFacts {
     stored: BTreeSet<String>,
 }
 
-fn inventory(text: &str, components: Components, gaps: &mut Vec<String>) -> Result<InventoryFacts> {
+/// Reads the inventory. A call of the product to itself, such as the readiness probe, reaches no
+/// other party and stays out of the picture.
+fn inventory(
+    text: &str,
+    app: &str,
+    components: Components,
+    gaps: &mut Vec<String>,
+) -> Result<InventoryFacts> {
     let inventory: Inventory =
         toml::from_str(text).with_context(|| format!("could not parse {DATA_INVENTORY}"))?;
     let mut facts = InventoryFacts::default();
     for (name, egress) in inventory.egress {
-        let callers = drawn_callers(&name, &egress, components, gaps);
+        if egress.recipient == app {
+            continue;
+        }
+        let from_client = egress.side == Side::Client;
+        let callers = if from_client {
+            BTreeSet::new()
+        } else {
+            drawn_callers(&name, &egress, components, gaps)
+        };
         if name == SUITE_PEER {
             facts.suite_peer = Some(SuitePeer {
                 recipient: egress.recipient.clone(),
                 callers: callers.clone(),
             });
         }
-        let recipient = facts.recipients.entry(egress.recipient).or_default();
+        let recipient = facts
+            .recipients
+            .entry(egress.recipient)
+            .or_insert_with(|| Recipient {
+                client_only: true,
+                ..Recipient::default()
+            });
+        recipient.client_only &= from_client;
         recipient.roles.insert(egress.role);
         recipient.locations.insert(egress.location);
         recipient.purposes.insert(egress.purpose);

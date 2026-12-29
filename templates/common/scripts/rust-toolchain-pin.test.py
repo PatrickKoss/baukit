@@ -56,14 +56,25 @@ def fixture_error(folder: str) -> str | None:
         return "is a part of the product"
     if not (ROOT / path).is_dir():
         return "is no folder"
-    if not names_a_version(folder):
-        return "names no version, so remove it"
+    if not needs_an_entry(folder):
+        return "names no version and holds no broken package.json, so remove it"
     return None
 
 
-def names_a_version(folder: str) -> bool:
+def needs_an_entry(folder: str) -> bool:
     below = [path for path in every_file() if path.is_relative_to(ROOT / folder)]
+    if any(is_broken_manifest(path) for path in below):
+        return True
     return bool(node_file_pins(below) or image_pins(below) or engines_of(below))
+
+
+def is_broken_manifest(path: Path) -> bool:
+    if path.name != "package.json":
+        return False
+    try:
+        return not isinstance(json.loads(path.read_text()), dict)
+    except ValueError:
+        return True
 
 
 def product_files() -> list[Path]:

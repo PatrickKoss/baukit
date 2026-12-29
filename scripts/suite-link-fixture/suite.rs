@@ -14,6 +14,7 @@ use baukit_credential_vault::managed::{
     KeyChange, KeyChangeLog, KeyRotation, ManagedKeyError, ManagedKeys, PassTime,
     PostgresKeyRingStore, RingName, RootKey, RotationSchedule,
 };
+use baukit_erasure::{PostgresErasureStore, WriteFence, with_write_fence};
 use baukit_http::ApiError;
 use baukit_ratelimit::InMemoryRateLimitStore;
 use baukit_suite::{
@@ -79,21 +80,28 @@ impl SuiteReplaySource for NoHistory {
     }
 }
 
-/// Turns the verified `Principal` into the `SuiteUser` the suite routes read. Peer calls carry no
-/// bearer token and pass through.
-async fn suite_user(State(pool): State<PgPool>, mut request: Request, next: Next) -> Response {
-    if let Some(principal) = request.extensions().get::<Principal>() {
-        let user = user_id_for_subject(&pool, principal.subject()).await;
-        let Ok(Some(id)) = user else {
-            return ApiError::unauthenticated().into_response();
-        };
-        request.extensions_mut().insert(SuiteUser {
-            id,
-            suite_subject: None,
-            display_name: None,
-        });
-    }
-    next.run(request).await
+/// Turns the verified `Principal` into the `SuiteUser` the suite routes read, and opens the write
+/// fence of its account. Peer calls carry no bearer token and pass through.
+async fn suite_user(
+    State(erasures): State<PostgresErasureStore>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let Some(principal) = request.extensions().get::<Principal>() else {
+        return next.run(request).await;
+    };
+    let user = user_id_for_subject(erasures.pool(), principal.subject()).await;
+    let Ok(Some(id)) = user else {
+        return ApiError::unauthenticated().into_response();
+    };
+    let (subject, login) = (principal.subject(), principal.authenticated_at());
+    let fence = WriteFence::new(erasures.clone(), subject, login);
+    request.extensions_mut().insert(SuiteUser {
+        id,
+        suite_subject: None,
+        display_name: None,
+    });
+    with_write_fence(fence, next.run(request)).await
 }
 
 /// The suite routes. Merge them into the router that `protect_routes` authenticates and limits.
@@ -102,7 +110,8 @@ async fn suite_user(State(pool): State<PgPool>, mut request: Request, next: Next
 ///
 /// Returns an error when `SUITE_LINK_SETTINGS` is missing or invalid, or when the database has no
 /// data key tables.
-pub async fn router(pool: &PgPool) -> Result<Router, Box<dyn Error>> {
+pub async fn router(erasures: &PostgresErasureStore) -> Result<Router, Box<dyn Error>> {
+    let pool = erasures.pool();
     let settings: LinkSettings = serde_json::from_str(&std::env::var(SETTINGS_ENV)?)?;
     let keys = data_keys(pool, settings.root_key).await?;
     let config = &settings.suite;
@@ -115,5 +124,5 @@ pub async fn router(pool: &PgPool) -> Result<Router, Box<dyn Error>> {
         .build()?;
     Ok(suite
         .router(suite.api())
-        .layer(from_fn_with_state(pool.clone(), suite_user)))
+        .layer(from_fn_with_state(erasures.clone(), suite_user)))
 }

@@ -82,6 +82,8 @@ crates and packages your product uses.
    - Own `RecordStore` adapters: implement `putMany`, `deleteMany` and `list({ prefix })`, and accept pages of up to
      1,000 records. `encodeRecordCursor` and `decodeRecordCursor` handle the cursor. `describeRecordStoreContract` and
      `describeTransactionalStorageContract` check all of it.
+   - Own `TransactionalStorage` adapters and test doubles: the transaction context also has `refusedRows` and
+     `attempt`. `attempt` undoes the writes of its callback when that rejects, and the transaction goes on.
    - Optional: an app whose rows fit in memory can swap them in one transaction after `resync_required`, so the list is
      not empty meanwhile. See [first load and full
      resync](../../typescript/packages/data-contracts/README.md#first-load-and-full-resync). Set `fullResync.swap` in the
@@ -141,8 +143,9 @@ crates and packages your product uses.
     - Apps that sync: show your start page only for the states `unknown` and `syncing`. After a failed first pull the
       state stays `offline-cached` or `sync-error-cached` while the engine retries.
     - Sign-in through Keycloak: pass `locale` to the OIDC clients, for example `() => i18n.resolvedLanguage`, and set
-      `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in the realm. An own `BrowserFlowPort` sends
-      `request.uiLocales` as the parameter `ui_locales`.
+      `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in the realm. For a realm that already runs,
+      copy `scripts/reconcile_keycloak.py`, add the three names to `realmFields` in `keycloak/reconcile.json` and run
+      `make dev`. An own `BrowserFlowPort` sends `request.uiLocales` as the parameter `ui_locales`.
     - Replace Android switch colors that you picked by hand with `deriveSwitchColors` from `@baukit/ui-tokens`, and
       render the track it returns.
 17. Web apps and mobile web apps with their own service worker: store the files of the first visit too.
@@ -216,6 +219,13 @@ crates and packages your product uses.
       `<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array, to the client IDs of your own web and mobile apps in every
       environment. The client of an enabled browser session counts without an entry. When your app gets 403
       `permission_denied` on `/me`, compare the claim `azp` of its token with the list.
+    - When your code builds a `Principal` itself after it verified the request, for example with your own user ID as the
+      subject, carry over who sent it. `Principal::new` alone counts as an agent without scopes, so every `SessionOnly`
+      route answers 403 to your own people. Add `.with_session()` only when the request comes from one of your own apps:
+      `verified.is_session()` is true, or it carries your own session cookie. For the token of another client call
+      `.with_client(..)` and `.with_scopes(..)`, and for an API token use `Principal::from_api_token(..)`. Never call
+      `.with_session()` for every request, because an AI assistant would then have the full rights of the user. Test
+      both: your own session reads `/me`, and the token of another client gets 403.
     - With an MCP endpoint: use the permission constants of the API crate in the MCP crate.
     - Copy `backend/tests/composed/access.rs` and `backend/tests/support/sessions.rs`, and add your late routes.
     - Run `make openapi`. Commit `backend/openapi.json`, `backend/permissions.json` and the new `openapi.d.ts`.
@@ -489,8 +499,8 @@ crates and packages your product uses.
 59. Test fixtures with other Node versions, and traced tests with an app role:
     - Copy `scripts/rust-toolchain-pin.test.py`. If test fixtures of your app pin other Node or corepack versions, name
       their folders under `[quality]` in `baukit.toml`, for example
-      `pin_fixtures = ["backend/tests/fixtures/old-app"]`. The check fails for a folder that does not exist or names no
-      version.
+      `pin_fixtures = ["backend/tests/fixtures/old-app"]`. The check fails for a folder that does not exist, or that
+      names no version and holds no broken `package.json`.
     - In the `Cargo.toml` of the bin crate, add `"baukit-test/trace-validation"` to the feature `trace-validation`. A
       traced test with an app role then finds the table `baukit_trace_events`. Remove code in your tests that creates
       the table or grants `CREATE` for it.
@@ -704,6 +714,9 @@ crates and packages your product uses.
     - Run the gate and look for "ran again" at its end. Measure the build of a step named there as "Memory of a build" in
       `docs/gate-remote-hosts.md` describes, and set `workers` and `memory-gib`. The `mutants` build of a crate whose
       `rustc` needs 7 GiB passed with `workers = 2` and `memory-gib = 10`.
+    - A file that another gate step removes while the mutation run copies the repository is left out. Before, the run
+      stopped with `FileNotFoundError`. Put the temporary files of your own steps into `.gitignore`: a file that comes
+      or goes during a mutation run makes the run discard its results.
 81. Web apps: copy `web/e2e/tests/qa-back.spec.ts`. The test waits until a page has no running `fetch`, XHR or script
     request before it notes the headings.
     - If it fails with "the page waits for no request" or with a list of addresses that grew, the page has a request that

@@ -319,7 +319,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
         id: Uuid,
         owner: Uuid,
     ) -> Result<(SuiteTransaction, SuiteLink), SuiteServiceError> {
-        let mut tx = self.context.store.begin_transaction().await?;
+        let mut tx = self.context.store.begin_system_transaction().await?;
         self.context.store.lock_ingest_user(&mut tx, owner).await?;
         if let Some(applier) = &self.applier {
             lend(&mut tx).await?;
@@ -400,7 +400,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
             Err(e) => return Err(e),
         };
         let owner = authenticated.user_id;
-        let mut tx = self.context.store.begin_transaction().await?;
+        let mut tx = self.context.store.begin_system_transaction().await?;
         let link = self
             .context
             .store

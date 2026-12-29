@@ -148,8 +148,14 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
     /// [`baukit_erasure::begin_fenced_write`]: inside a request scope it answers
     /// [`SuiteStoreError::NotFound`] for an erased profile, and it waits for every other fenced
     /// write of that request. So call the suite services before or after a fenced write of your
-    /// own, not while one is open.
+    /// own, not while one is open. Outside a request scope it answers [`SuiteStoreError::Storage`].
     fn begin_transaction(
+        &self,
+    ) -> impl Future<Output = Result<sqlx::Transaction<'static, sqlx::Postgres>, SuiteStoreError>> + Send;
+    /// Opens the transaction for a call of a peer server or of the worker, which has no account
+    /// session. The PostgreSQL adapter opens it with [`baukit_erasure::with_system_writes`], so
+    /// inside a request scope it is [`Self::begin_transaction`]. Never call it for a session route.
+    fn begin_system_transaction(
         &self,
     ) -> impl Future<Output = Result<sqlx::Transaction<'static, sqlx::Postgres>, SuiteStoreError>> + Send;
     fn lock_ingest_user(

@@ -603,7 +603,7 @@ macro_rules! in_both_caches {
                 let pool = PgPool::connect(database.connection_url()).await?;
                 sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
                 World::new(
-                    PostgresEntitlementCache::new(pool.clone()),
+                    PostgresEntitlementCache::without_accounts(pool.clone()),
                     PostgresPlatformInbox::new(pool),
                 )?
                 .$name()

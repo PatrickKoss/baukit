@@ -3301,7 +3301,7 @@ pub fn permission_list() -> Result<Value, AccessTableError> {
     Ok(permissions_schema(permissions()?))
 }
 
-=== 3172 backend/crates/snapshot-app-bin/src/probe.rs
+=== 3131 backend/crates/snapshot-app-bin/src/probe.rs
 use std::{io, net::SocketAddr, time::Duration};
 
 use axum::http::Method;
@@ -3314,7 +3314,6 @@ use url::Url;
 pub const PROBE_READINESS_FLAG: &str = "--probe-readiness";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const PROBE_CLIENT: &str = "readiness-probe";
 
 /// Returns whether `GET /readyz` on `address` answers 2xx.
 ///
@@ -3333,7 +3332,7 @@ pub async fn probe_readiness(address: SocketAddr) -> io::Result<bool> {
         .with_connect_timeout(PROBE_TIMEOUT)
         .and_then(|options| options.with_request_timeout(PROBE_TIMEOUT))
         .map_err(io::Error::other)?;
-    let client = GuardedClient::new(PROBE_CLIENT, options).map_err(io::Error::other)?;
+    let client = GuardedClient::new("readiness-probe", options).map_err(io::Error::other)?;
     match client.execute(EgressRequest::new(Method::GET, url)).await {
         Ok(_) => Ok(true),
         Err(EgressError::Status { .. }) => Ok(false),
@@ -5696,7 +5695,7 @@ async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box
     Ok(())
 }
 
-=== 3376 backend/tests/local_realm.rs
+=== 3431 backend/tests/local_realm.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_auth::IdentityVerifier;
@@ -5740,10 +5739,11 @@ fn registered_redirect(client_id: &str) -> Result<String, Box<dyn Error>> {
 
 async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
     let mut realm = realm_export()?;
-    realm
+    let settings = realm
         .as_object_mut()
-        .ok_or("realm export is not an object")?
-        .remove("loginTheme");
+        .ok_or("realm export is not an object")?;
+    settings.remove("loginTheme");
+    settings.remove("emailTheme");
     let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
     let config: BaukitConfig<ProductConfig> =
         ConfigLoader::new("local-realm-test", Environment::Local)?
@@ -8116,7 +8116,7 @@ export default library({
   }
 }
 
-=== 3616 keycloak/realm.json
+=== 3653 keycloak/realm.json
 {
   "realm": "snapshot-app",
   "displayName": "snapshot-app local development",
@@ -8125,6 +8125,7 @@ export default library({
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
   "loginTheme": "baukit-accessible",
+  "emailTheme": "baukit-accessible",
   "passwordPolicy": "length(12) and notUsername and notEmail and maxLength(128)",
   "bruteForceProtected": true,
   "accessTokenLifespan": 300,
@@ -8228,7 +8229,7 @@ export default library({
   ]
 }
 
-=== 913 keycloak/reconcile.json
+=== 931 keycloak/reconcile.json
 {
   "environmentClass": "development",
   "serviceAccountRoles": {"snapshot-app-backend": ["manage-users"]},
@@ -8239,6 +8240,7 @@ export default library({
     "registrationAllowed",
     "loginWithEmailAllowed",
     "loginTheme",
+    "emailTheme",
     "passwordPolicy",
     "bruteForceProtected",
     "accessTokenLifespan",
@@ -8265,6 +8267,9 @@ export default library({
   ],
   "users": ["test"]
 }
+
+=== 16 keycloak/themes/baukit-accessible/email/theme.properties
+parent=keycloak
 
 === 20 keycloak/themes/baukit-accessible/login/messages/messages_en.properties
 languages=Languages

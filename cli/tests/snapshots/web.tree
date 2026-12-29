@@ -1,6 +1,6 @@
 4e58ea327dc9b973b2520ba6da352f3341544566135f75cc9cfceb785a3305c3  .agents/skills/baukit-accessibility/SKILL.md
 aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .agents/skills/baukit-add-endpoint/SKILL.md
-9f09f223d4604e58d75bf824c56a9cf1cdfad91cc23cdeee91b7545313b402ed  .agents/skills/baukit-add-integration/SKILL.md
+cccab511f31e6a12ea3bea64710c531411d12a2a3fb3263ed8b6c59addb16dce  .agents/skills/baukit-add-integration/SKILL.md
 03958d838ba9df3ff404118ed576df71b48ceb265f6d3f2ed823d73ee95b263e  .agents/skills/baukit-alert-triage/SKILL.md
 fb89cc56ab894d69c9e11d8d23201bbb3a62a2e80f25e5836501ca583b4953e6  .agents/skills/baukit-code-conformance/SKILL.md
 afeed82bab356f265ccefeb82448cd8cfaaa07d6dafc9e964f0baaba21b47bf6  .agents/skills/baukit-code-conformance/references/typescript.md
@@ -39,10 +39,10 @@ d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills
 de2ca1525b6ac94fe6b15bec2ac89db772d9d17941171525ae41307c8cb638fe  .agents/skills/baukit-upgrade/SKILL.md
 aaab8b5af3f0064d7dd267fb50b9709f351cd072b9f75f66ccb1737eb6489a5a  .agents/skills/qa/SKILL.md
 40f93793e369a5453c6d48e29f80098a8736481e226abbdc1704c0144b5eca4a  .agents/skills/qa/references/native-mobile.md
-7af6eb8fbb1bdb74293e16e7a828f85e38ffad2b2773242ad4ca4d59aab3f048  .baukit/template-files.toml
+6188440bf26fb64a88925ae6c488b43c9a32b5ae3ac038001e342c4af2eef766  .baukit/template-files.toml
 4e58ea327dc9b973b2520ba6da352f3341544566135f75cc9cfceb785a3305c3  .claude/skills/baukit-accessibility/SKILL.md
 aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .claude/skills/baukit-add-endpoint/SKILL.md
-9f09f223d4604e58d75bf824c56a9cf1cdfad91cc23cdeee91b7545313b402ed  .claude/skills/baukit-add-integration/SKILL.md
+cccab511f31e6a12ea3bea64710c531411d12a2a3fb3263ed8b6c59addb16dce  .claude/skills/baukit-add-integration/SKILL.md
 03958d838ba9df3ff404118ed576df71b48ceb265f6d3f2ed823d73ee95b263e  .claude/skills/baukit-alert-triage/SKILL.md
 fb89cc56ab894d69c9e11d8d23201bbb3a62a2e80f25e5836501ca583b4953e6  .claude/skills/baukit-code-conformance/SKILL.md
 afeed82bab356f265ccefeb82448cd8cfaaa07d6dafc9e964f0baaba21b47bf6  .claude/skills/baukit-code-conformance/references/typescript.md

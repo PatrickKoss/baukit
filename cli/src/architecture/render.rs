@@ -176,7 +176,12 @@ fn container_view(facts: &Facts, flows: &[Flow], out: &mut String) {
     if flows.iter().any(|flow| flow.from == OUTSIDE_CHART) {
         zone(&mut chart, "Outside the app chart", &[OUTSIDE_CHART]);
     }
-    let external: Vec<&str> = facts.recipients.keys().map(String::as_str).collect();
+    let external: Vec<&str> = facts
+        .recipients
+        .iter()
+        .filter(|(_, recipient)| !recipient.client_only)
+        .map(|(name, _)| name.as_str())
+        .collect();
     zone(&mut chart, "External services", &external);
     for flow in flows {
         chart.edge(

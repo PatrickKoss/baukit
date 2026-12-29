@@ -26,6 +26,9 @@ use uuid::Uuid;
 
 #[path = "support/ring.rs"]
 mod ring;
+#[path = "support/system_scope.rs"]
+mod system_scope;
+use system_scope::system_scope;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -119,7 +122,10 @@ fn serve(
         suite_subject: None,
         display_name: None,
     };
-    let app: Router = suite.router(suite.api()).layer(Extension(user));
+    let app: Router = suite
+        .router(suite.api())
+        .layer(Extension(user))
+        .layer(axum::middleware::from_fn(system_scope));
     // Its trace context headers replace the `tracestate` a handler sets.
     let app = baukit_http::layers(app, baukit_http::HttpOptions::default());
     let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();

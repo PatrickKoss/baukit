@@ -103,6 +103,7 @@ Store and return the items a user saves.
 |---|---|---|---|---|
 | Keycloak | own infrastructure | EU | No | `idp`, `keycloak-admin`, `oidc` |
 | Suite hub | own infrastructure | EU | No | `hub` |
+| flagd | own infrastructure | EU | No | `flagd` |
 
 ## Erasure and access
 

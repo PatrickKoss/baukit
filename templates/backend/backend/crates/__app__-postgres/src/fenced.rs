@@ -10,6 +10,7 @@ pub(crate) async fn begin_write(
         .await
         .map_err(|error| match error {
             baukit_erasure::ErasureError::ProfileErased => RepositoryError::ProfileErased,
+            baukit_erasure::ErasureError::NoWriteFence => RepositoryError::NoWriteFence,
             error => RepositoryError::unavailable(error),
         })
 {% else %}    baukit_ops::begin(pool)

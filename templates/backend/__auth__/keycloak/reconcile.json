@@ -8,6 +8,7 @@
     "registrationAllowed",
     "loginWithEmailAllowed",
     "loginTheme",
+    "emailTheme",
     "passwordPolicy",
     "bruteForceProtected",
     "accessTokenLifespan",

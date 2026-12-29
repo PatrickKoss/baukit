@@ -1,17 +1,20 @@
 //! The product data inventory (`data-inventory.toml`): every column of every migration table,
-//! classified, plus the outbound destinations that receive data and the reports an app sends that
-//! end in no table.
+//! classified, plus the outbound destinations that receive data, the webhooks that bring data in and
+//! the reports an app sends that end in no table.
 //!
 //! Erasure and export coverage lives in the inventory itself: each table with a personal column
 //! names the text in the backend source that deletes the subject's rows (or why it is exempt) and
 //! the OpenAPI route that returns them (or why it is exempt). The check resolves both against the
 //! product, so a renamed route or a removed `DELETE` fails it.
 
+mod client_side;
 pub mod client_telemetry;
 pub mod documents;
 pub mod keys;
 pub mod model;
+mod parties;
 pub mod product;
+pub mod recipients;
 pub mod reports;
 pub mod sql;
 pub mod store_checks;
@@ -24,7 +27,7 @@ use anyhow::{Context, Result, bail};
 pub use model::{INVENTORY_PATH, Inventory};
 pub use product::Product;
 
-use model::{Erasure, Export};
+use model::{Erasure, Export, Side};
 
 use crate::manifest::ReleaseManifest;
 
@@ -150,6 +153,9 @@ pub fn problems(root: &Path) -> Result<Vec<Problem>> {
     }
     problems.extend(coverage_problems(&inventory, &product));
     problems.extend(destination_problems(&inventory, &product));
+    let catalog = recipients::known_recipients()?;
+    problems.extend(parties::problems(&inventory, &product, &catalog));
+    problems.extend(client_side::problems(root, &inventory, &catalog)?);
     problems.extend(store_problems(root, &inventory)?);
     Ok(problems)
 }
@@ -246,8 +252,14 @@ fn appears_in_code(source: &str, text: &str) -> bool {
 
 fn destination_problems(inventory: &Inventory, product: &Product) -> Vec<Problem> {
     let mut problems = Vec::new();
+    let from_server = |name: &String| {
+        inventory
+            .egress
+            .get(name)
+            .is_some_and(|entry| entry.side == Side::Server)
+    };
     for (name, origin) in &product.destinations {
-        if !inventory.egress.contains_key(name) {
+        if !from_server(name) {
             problems.push(Problem::new(
                 INVENTORY_PATH,
                 format!("egress destination `{name}` from {origin} is not listed in [egress]"),
@@ -255,7 +267,7 @@ fn destination_problems(inventory: &Inventory, product: &Product) -> Vec<Problem
         }
     }
     for name in inventory.egress.keys() {
-        if !product.destinations.contains_key(name) {
+        if from_server(name) && !product.destinations.contains_key(name) {
             problems.push(Problem::new(
                 INVENTORY_PATH,
                 format!("[egress.{name}] is stale: neither the backend nor a baukit crate it uses opens it"),

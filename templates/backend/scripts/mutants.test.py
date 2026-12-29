@@ -287,6 +287,23 @@ class CopyTest(unittest.TestCase):
             self.assertFalse((tree / "first").exists())
             self.assertTrue(Path(directory, "first/web/node_modules").is_dir())
 
+    def test_a_listed_file_that_another_step_removes_is_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root, tree = Path(directory, "repo"), Path(directory, "tree")
+            root.mkdir()
+            (root / "kept.rs").write_text("")
+            (root / "temporary.ts").write_text("")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            with unittest.mock.patch.object(mutants, "ROOT", root):
+                mutants.copy_repository(tree)
+                listed = mutants.repository_files()
+                (root / "temporary.ts").unlink()
+                with unittest.mock.patch.object(mutants, "repository_files", return_value=listed):
+                    mutants.copy_repository(tree)
+                    files = mutants.Inputs.read("tools").files
+            self.assertEqual([path.name for path in tree.iterdir()], ["kept.rs"])
+            self.assertEqual(list(files), ["kept.rs"])
+
 
 class RoomTest(unittest.TestCase):
     """The folders of the products `new`, `middle` and `old`, which last ran in that order."""

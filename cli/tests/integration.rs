@@ -35,6 +35,7 @@ mod check_walk_outer_repo;
 mod clerk_scheme;
 mod client_trees;
 mod data_inventory;
+mod data_inventory_parties;
 mod data_inventory_reports;
 mod dev_ports;
 mod docs_reference;

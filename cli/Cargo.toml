@@ -115,3 +115,7 @@ path = "tests/keys_sops.rs"
 [[test]]
 name = "policy_check"
 path = "tests/policy_check.rs"
+
+[[test]]
+name = "platform_render"
+path = "tests/platform_render.rs"

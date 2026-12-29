@@ -836,7 +836,7 @@ mod postgres {
         let container = baukit_test::start_postgres().await?;
         let pool = sqlx::PgPool::connect(container.connection_url()).await?;
         sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-        let postgres = PostgresEntitlementCache::new(pool.clone());
+        let postgres = PostgresEntitlementCache::without_accounts(pool.clone());
         let strategy =
             proptest::collection::vec((0..6_u64, 1..400_i64, proptest::bool::ANY), 1..12);
         let mut runner = proptest::test_runner::TestRunner::deterministic();
@@ -878,7 +878,7 @@ mod postgres {
         let container = baukit_test::start_postgres().await?;
         let pool = sqlx::PgPool::connect(container.connection_url()).await?;
         sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-        let cache = PostgresEntitlementCache::new(pool.clone());
+        let cache = PostgresEntitlementCache::without_accounts(pool.clone());
         cache_conformance(&cache).await;
         let inbox = PostgresPlatformInbox::new(pool.clone());
         let fail = StoreHandler {
@@ -1100,7 +1100,7 @@ async fn postgres_cancelled_handler_rolls_back_cache_and_releases_event_id()
     let pool = sqlx::PgPool::connect(container.connection_url()).await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
     cancellation_conformance(Arc::new(PostgresPlatformInbox::new(pool.clone()))).await;
-    let cache = PostgresEntitlementCache::new(pool.clone());
+    let cache = PostgresEntitlementCache::without_accounts(pool.clone());
     assert_eq!(cache.get("suite|person-123", "hebkit", 0).await?, None);
     assert_eq!(
         PostgresPlatformInbox::new(pool.clone())
@@ -1630,7 +1630,7 @@ async fn postgres_prepares_without_a_connection_erases_transactionally_and_purge
         .connect(container.connection_url())
         .await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()));
+    let cache = Arc::new(PostgresEntitlementCache::without_accounts(pool.clone()));
     let inbox = Arc::new(PostgresPlatformInbox::new(pool.clone()));
     let source = Arc::new(BlockingSource {
         entered: tokio::sync::Notify::new(),

@@ -298,6 +298,23 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("rust-tests", readers)
         self.assertEqual(readers - covered, set())
 
+    def test_the_longest_steps_wait_only_for_steps_that_start_at_once(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        light = gate.light_settings(settings)
+        steps = {step.name: step for step in listed_steps()}
+
+        def before(name):
+            earlier = set(steps[name].after)
+            return earlier.union(*(before(other) for other in earlier))
+
+        for name in ("trace-e2e", "native-android", "fixture-1", "fixture-2", "fixture-3"):
+            with self.subTest(step=name):
+                waits_for = before(name)
+                self.assertIn("fixture-ts-packages", waits_for)
+                slow = {other for other in waits_for if not gate.is_light(steps[other], light)}
+                self.assertEqual(slow, set())
+
     def test_platform_e2e_runs_for_deploy_changes_but_not_for_rust_changes(self):
         gate = load_gate()
         settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
