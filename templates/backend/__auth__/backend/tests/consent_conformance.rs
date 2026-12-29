@@ -13,19 +13,17 @@ use tower::ServiceExt as _;
 
 use crate::support::{
     erasure,
-    ports::{self, InMemoryPorts, test_consent, test_credentials, test_pending_actions},
+    ports::{
+        self, TestAuditEvents, TestPorts, test_consent, test_credentials, test_pending_actions,
+    },
     sessions,
 };
 
-use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::EXPORT_CATEGORIES;
 use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_api::access::access_table;
 use {{ context.app_crate }}_api::router;
-use {{ context.app_crate }}_bin::InMemoryItemRepository;
-use {{ context.app_crate }}_bin::InMemoryUserRepository;
-use {{ context.app_crate }}_services::UserService;
 
 const BODY_LIMIT: usize = 1024 * 1024;
 
@@ -76,9 +74,9 @@ async fn app(issuer: &MockOidcServer) -> Result<App, Box<dyn Error>> {
     let fixture = erasure::erasure_fixture().await?;
     let verifier = sessions::verifier(issuer).await?;
     let app = router(
-        ApiState::<InMemoryPorts> {
-            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
-            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
+            users: ports::test_users(),
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
@@ -295,25 +293,6 @@ async fn export_returns_only_the_callers_data_in_the_documented_format()
     Ok(())
 }
 
-/// [`InMemoryPorts`] with the audit chain in the fixture's PostgreSQL.
-enum AuditedPorts {}
-
-impl ApiPorts for AuditedPorts {
-    type Items = InMemoryItemRepository;
-    type Clock = baukit_test::SimClock;
-    type SecretRng = baukit_test::SeededSecretRng;
-    type Users = InMemoryUserRepository;
-    type IdentityDeleter = <InMemoryPorts as ApiPorts>::IdentityDeleter;
-    type ProductErasure = <InMemoryPorts as ApiPorts>::ProductErasure;
-    type AuditEvents = baukit_audit::PostgresAuditEvents;
-    type Consent = <InMemoryPorts as ApiPorts>::Consent;
-    type ApiTokens = <InMemoryPorts as ApiPorts>::ApiTokens;
-    type ClientGrants = <InMemoryPorts as ApiPorts>::ClientGrants;
-    type PendingActions = <InMemoryPorts as ApiPorts>::PendingActions;
-    type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
-    type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
-}
-
 async fn audited_app(
     issuer: &MockOidcServer,
 ) -> Result<(Router, erasure::ErasureFixture, sqlx::PgPool), Box<dyn Error>> {
@@ -325,12 +304,16 @@ async fn audited_app(
     );
     let verifier = sessions::verifier(issuer).await?;
     let app = router(
-        ApiState::<AuditedPorts> {
-            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
-            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
+            users: ports::test_users(),
             auth: AuthState::new(verifier.into()),
             erasure: ErasureApi {
-                service: fixture.erasure.service.clone().with_audit_events(audit),
+                service: fixture
+                    .erasure
+                    .service
+                    .clone()
+                    .with_audit_events(TestAuditEvents::Postgres(audit)),
                 product: Arc::clone(&fixture.erasure.product),
             },
             consent: test_consent()?,

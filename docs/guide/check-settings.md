@@ -232,7 +232,16 @@ invoices = "The server creates every ID, and no route takes one from a client."
 
 ## `test-programs`
 
-It has no settings. A file under `src/` or `tests/` that nothing compiles needs a `mod` line, or you delete it. Test data written in
+| Key | Default | What it does |
+| --- | --- | --- |
+| `test-programs.port-sets.<path>` | none | The reason why the test program with this first file implements `ApiPorts` more than once. An entry without a reason, or one for a program with a single port set, is a finding. |
+
+```toml
+[test-programs.port-sets]
+"backend/tests/main.rs" = "The second set tests the router with a store type that no enum can hold."
+```
+
+A file under `src/` or `tests/` that nothing compiles needs a `mod` line, or you delete it. Test data written in
 Rust passes once it lies in a folder of its own that the test names, for example
 `compile_fail("tests/ui/*.rs")`. A file under `src/` that only the build script reads passes once a string in
 the script names it from `src/` on, for example `"src/schema.rs"`.

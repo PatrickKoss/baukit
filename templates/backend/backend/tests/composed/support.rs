@@ -14,28 +14,20 @@ use axum::{
 use serde_json::Value;
 use tower::ServiceExt as _;
 
-use crate::support::openapi_responses::conforming;
-use crate::support::ports::InMemoryPorts;
-{% if context.auth_enabled %}use crate::support::ports::{test_consent, test_credentials, test_pending_actions};
+{% if context.auth_enabled %}use crate::support::erasure::{FixtureErasureApi, erasure_api};
+{% endif %}use crate::support::openapi_responses::conforming;
+use crate::support::ports::{TestPorts, test_items};
+{% if context.auth_enabled %}use crate::support::ports::{test_consent, test_credentials, test_pending_actions, test_users};
 use crate::support::sessions::{self, AUDIENCE};
 {% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
-use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
 use {{ context.app_crate }}_bin::ComposedApi;
-use {{ context.app_crate }}_bin::InMemoryItemRepository;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
-{% endif %}use {{ context.app_crate }}_bin::ProductConfig;
+use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::compose_api;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::profile_erasure;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
-{% endif %}
+
 {% if context.auth_enabled %}const WEB_ORIGIN: &str = "http://localhost:5173";
 
-/// Erasure wiring the composed tests pass in, with a fake identity deleter.
-pub type TestErasureApi =
-    ErasureApi<Arc<baukit_test::FakeIdentityAccountDeleter>, PostgresProfileErasure>;
 {% endif %}pub const BODY_LIMIT: usize = 1024;
 const RESPONSE_LIMIT: usize = 1024 * 1024;
 const PERIOD: Duration = Duration::from_secs(60);
@@ -108,7 +100,7 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
 /// Composes the API against a mock issuer. `erasure` defaults to a store on an unreachable database.
 pub async fn compose(
     quota: &Quota,
-    erasure: Option<TestErasureApi>,
+    erasure: Option<FixtureErasureApi>,
 ) -> Result<Composed, Box<dyn Error>> {
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = Arc::new(sessions::verifier(&issuer).await?);
@@ -119,7 +111,7 @@ pub async fn compose(
 /// state verifies against a fresh OIDC verifier for the same issuer.
 pub async fn compose_with<V: IdentityVerifier>(
     quota: &Quota,
-    erasure: Option<TestErasureApi>,
+    erasure: Option<FixtureErasureApi>,
     issuer: baukit_test::MockOidcServer,
     verifier: Arc<V>,
 ) -> Result<Composed, Box<dyn Error>> {
@@ -135,9 +127,9 @@ pub async fn compose_with<V: IdentityVerifier>(
 {% endif %}    let pool = sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?;
     let erasure = match erasure {
         Some(erasure) => erasure,
-        None => unreachable_erasure(pool.clone())?,
+        None => erasure_api(pool.clone())?,
     };
-    let items = crate::support::ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
+    let items = test_items();
     let deps = ApiDependencies {
         session_keys: {{ context.app_crate }}_bin::browser_session_keys(
             pool.clone(),
@@ -146,9 +138,9 @@ pub async fn compose_with<V: IdentityVerifier>(
         )?,
         pool,
         item_service: items.clone(),
-        api_state: ApiState::<InMemoryPorts> {
+        api_state: ApiState::<TestPorts> {
             items,
-            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+            users: test_users(),
             auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&state_verifier){% else %}state_verifier{% endif %}),
             erasure,
             consent: test_consent()?,
@@ -165,36 +157,12 @@ pub async fn compose_with<V: IdentityVerifier>(
         issuer,
     })
 }
-
-fn unreachable_erasure(pool: sqlx::PgPool) -> Result<TestErasureApi, Box<dyn Error>> {
-    let store = baukit_erasure::PostgresErasureStore::new(
-        pool.clone(),
-        baukit_erasure::ErasureHashKeys::new(
-            pool.clone(),
-            baukit_erasure::test_support::test_root_key(),
-        )?,
-    );
-    Ok(ErasureApi {
-        service: baukit_erasure::ErasureService::new(
-            store,
-            baukit_erasure::IdentityRetention::Delete {
-                deleter: Arc::new(baukit_test::FakeIdentityAccountDeleter::default()),
-                provider_id: "keycloak".into(),
-                inline_timeout: Duration::from_secs(1),
-                max_attempts: 3,
-            },
-        )?,
-        product: Arc::new(profile_erasure(pool)?),
-    })
-}
 {% else %}
 pub fn compose(quota: &Quota) -> Result<Composed, Box<dyn Error>> {
     let config = config(quota);
-    let deps = ApiDependencies::<InMemoryPorts> {
+    let deps = ApiDependencies::<TestPorts> {
 {% if context.platform %}        pool: sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?,
-{% endif %}        item_service: crate::support::ports::sim_item_service(std::sync::Arc::new(
-            InMemoryItemRepository::new(),
-        )),
+{% endif %}        item_service: test_items(),
         rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),
     };
     Ok(Composed {

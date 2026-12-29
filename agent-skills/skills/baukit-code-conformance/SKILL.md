@@ -131,6 +131,10 @@ count drops, lower the max (see "Lowering the budget").
 - `ts-token-web-storage`: a token goes into `localStorage`, `sessionStorage` or IndexedDB. Keep it in
   memory or in the auth package's broker.
 - `ts-dangerous-html`: `dangerouslySetInnerHTML` or `innerHTML =` with a non-constant. Render text nodes.
+- `js-skip-waiting`, `ts-skip-waiting`: a service worker calls `skipWaiting()` outside a `message`
+  listener, so its activate handler deletes files that open tabs need. Store the build with
+  `createBuildCache` of `@baukit/pwa-web` and drop the call. In a `message` listener a person asked
+  for the update, so the call passes.
 
 **Ownership and dispatch.** No rule checks these, but reviewers do. Borrow in signatures (`&str`,
 `&[T]`, `&Path`) unless the function stores the value, and return `Cow<'_, str>` when only some paths

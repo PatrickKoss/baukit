@@ -358,6 +358,17 @@ export interface components {
         };
         /** @enum {string} */
         ActivityActorKindDto: "self" | "member" | "former_member" | "support" | "system";
+        /** @enum {string} */
+        ActivityAnswerDto: "approved" | "rejected";
+        /** @description The answer of the caller to an agent that had to ask first, given in the caller's own session. */
+        ActivityDecisionDto: {
+            answer: components["schemas"]["ActivityAnswerDto"];
+            /**
+             * Format: uuid
+             * @description The id of the action that waited for the answer.
+             */
+            pendingActionId: string;
+        };
         /** @description One thing that happened in the account. */
         ActivityEntryDto: {
             /** @description The code of the action, such as `note.deleted`. */
@@ -368,6 +379,8 @@ export interface components {
              * @description How many objects or repeats the entry counts.
              */
             count: number;
+            /** @description What the caller answered when the agent had to ask first. Missing when it did not ask. */
+            decision?: components["schemas"]["ActivityDecisionDto"];
             /** Format: uuid */
             id: string;
             /**
@@ -695,6 +708,8 @@ export interface components {
             id: string;
             /** @description The code of the action, such as `item.delete`. */
             kind: string;
+            /** @description The target changed or went after the question. An approval answers 409 `action_outdated`. */
+            outdated?: boolean;
             permissions: string[];
             refusedSend?: components["schemas"]["RefusedSendDto"] | null;
             state: components["schemas"]["PendingActionStateDto"];
@@ -3642,7 +3657,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the user may no longer do this, and the action still waits */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */

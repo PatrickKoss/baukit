@@ -1,5 +1,6 @@
 use std::{error::Error, sync::Arc, time::Duration};
 
+use baukit_audit::NoAuditEvents;
 use baukit_erasure::{
     ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
     test_support::{started_hash_keys, test_root_key},
@@ -7,13 +8,14 @@ use baukit_erasure::{
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
-use crate::support::database;
+use crate::support::{database, ports::TestAuditEvents};
 
 use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_bin::profile_erasure;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
-pub type FixtureErasureApi = ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure>;
+pub type FixtureErasureApi =
+    ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure, TestAuditEvents>;
 
 pub struct ErasureFixture {
     pub erasure: FixtureErasureApi,
@@ -43,7 +45,8 @@ pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
                 inline_timeout: Duration::from_secs(1),
                 max_attempts: 3,
             },
-        )?,
+        )?
+        .with_audit_events(TestAuditEvents::None(NoAuditEvents)),
         product: Arc::new(profile_erasure(pool)?),
     })
 }

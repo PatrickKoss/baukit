@@ -70,7 +70,7 @@ pub use browser_session::{
 pub use consent::ConsentConfig;
 pub use credentials::{
     ProductApiTokenStore, ProductClientGrantStore, ProductPendingActionStore, credential_api,
-    manage_url, product_credentials, product_pending_actions,
+    manage_url, product_credential_stores, product_credentials, product_pending_actions,
 };
 pub use data_keys::{
     BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,

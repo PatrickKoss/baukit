@@ -1,5 +1,4 @@
-use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, time::Duration};
 
 use axum::{
     Router,
@@ -18,26 +17,22 @@ use tower::ServiceExt as _;
 {% if context.auth_enabled %}use crate::support::{
     database,
     erasure::erasure_api,
-    ports::{self, InMemoryPorts},
+    ports::{self, TestPorts, postgres_items},
     sessions,
     telemetry::{prometheus_handle, service_info},
 };
 {% else %}use crate::support::{
     database,
+    ports::{TestPorts, postgres_items},
     telemetry::{prometheus_handle, service_info},
 };
 {% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::access::access_table;
 use {{ context.app_crate }}_api::router;
-use {{ context.app_crate }}_bin::InMemoryItemRepository;
-use {{ context.app_crate }}_bin::InMemoryUserRepository;
-{% else %}use {{ context.app_crate }}_api::{ApiPorts, ApiState, routes};
+{% else %}use {{ context.app_crate }}_api::{ApiState, routes};
 {% endif %}use {{ context.app_crate }}_bin::operations_router;
-use {{ context.app_crate }}_postgres::PostgresItemRepository;
-use {{ context.app_crate }}_services::ItemService;
-{% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
-{% endif %}
+
 const OWNER: &str = "outage-owner";
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The API answers within the pool queue timeout plus this slack while PostgreSQL is down.
@@ -46,16 +41,7 @@ const RECOVERY_BUDGET: Duration = Duration::from_secs(30);
 const LATE_START_DELAY: Duration = Duration::from_secs(5);
 const STARTUP_BUDGET: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(250);
-{% if not context.auth_enabled %}
-/// The Postgres item repository the outage test serves the API from.
-enum PostgresPorts {}
 
-impl ApiPorts for PostgresPorts {
-    type Items = PostgresItemRepository;
-    type Clock = SystemClock;
-    type SecretRng = OsSecretRng;
-}
-{% endif %}
 async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
     // Stops and restarts the server, so it cannot share one.
     Ok(database::options()?
@@ -76,11 +62,7 @@ fn database_config(postgres: &PostgresTestContainer) -> Result<DatabaseConfig, B
 }
 
 fn ops_router(pool: &PgPool) -> Result<Router, Box<dyn Error>> {
-    let service = ItemService::new(
-        Arc::new(PostgresItemRepository::new(pool.clone())),
-        SystemClock,
-        OsSecretRng,
-    );
+    let service = postgres_items(pool.clone());
     let (router, _readiness) = operations_router(
         service,
         service_info().telemetry_identity().clone(),
@@ -104,9 +86,9 @@ async fn signed_in_call(pool: &PgPool) -> Result<Response, Box<dyn Error>> {
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = sessions::verifier(&issuer).await?;
     let api = router(
-        ApiState::<InMemoryPorts> {
-            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
-            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
+            users: ports::test_users(),
             auth: AuthState::new(verifier.into()),
             erasure: erasure_api(pool.clone())?,
             consent: ports::test_consent()?,
@@ -147,11 +129,7 @@ async fn a_postgres_outage_fails_readiness_and_recovers_without_a_restart()
     let database = database_config(&postgres)?;
     let pool = baukit_ops::connect_with_backoff(&database, STARTUP_BUDGET).await?;
     let ops = ops_router(&pool)?;
-    let service = ItemService::new(
-        Arc::new(PostgresItemRepository::new(pool.clone())),
-        SystemClock,
-        OsSecretRng,
-    );
+    let service = postgres_items(pool.clone());
     assert_eq!(status(&ops, "/readyz").await?, StatusCode::OK);
 
     postgres.fault()?.stop().await?;
@@ -168,7 +146,7 @@ async fn a_postgres_outage_fails_readiness_and_recovers_without_a_restart()
         "the request must fail within the pool queue timeout"
     );
 {% if context.auth_enabled %}    let response = signed_in_call(&pool).await?;
-{% else %}    let api = routes(ApiState::<PostgresPorts> {
+{% else %}    let api = routes(ApiState::<TestPorts> {
         items: service.clone(),
     });
     let response = api

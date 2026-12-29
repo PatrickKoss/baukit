@@ -476,7 +476,12 @@ import {
 const client = createPermissionsClient(runtime.fetch);
 const known = await client.permissions({ signal });
 let form = newTokenForm(known); // read permissions that are on by default, 90 days, no daily limit
-form = { ...form, name: 'Backup', writeLimitPerDay: '20', permissions: withPermission(known, form.permissions, 'items:write', true) };
+form = {
+  ...form,
+  name: 'Backup',
+  writeLimitPerDay: '20',
+  permissions: withPermission(known, form.permissions, 'items:write', true),
+};
 const invalid = invalidTokenFields(known, form); // the fields to mark; create the token only when it is empty
 try {
   const { token } = await client.createApiToken(newToken(form));
@@ -494,6 +499,7 @@ try {
 - `nextLimitReset()` is the next midnight in UTC, when the daily counts start again. Show it in local time.
 - `daily_limit_reached` and `operation_id_reused` come from calls with a token or a grant. A session has no daily limit.
 - `credentialState` tells `active`, `expires_soon`, `expired` and `revoked` apart. `expires_soon` starts 7 days before the expiry.
+- Each change counts as a press and goes out although network failures hold the origin. Call it only when a person pressed a button. The three lists stay held unless you pass `passNetworkHold: true`.
 - After the failure `no_answer` the server may have done the change. Load the list again before another try.
 
 ## Activity of the account

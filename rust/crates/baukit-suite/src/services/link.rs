@@ -592,10 +592,13 @@ impl<P: SuitePorts> SuiteLinkService<P> {
                 .store
                 .revoke_in_transaction(tx, link.owner, old.id, now)
                 .await?;
-            self.context
-                .outbox
-                .enqueue_revoke_in_transaction(tx, old.id)
-                .await?;
+            let is_same_link_at_peer = old.remote_link_id == link.remote_id;
+            if !is_same_link_at_peer {
+                self.context
+                    .outbox
+                    .enqueue_revoke_in_transaction(tx, old.id)
+                    .await?;
+            }
         }
         let connection = Mutex::new(tx);
         self.context

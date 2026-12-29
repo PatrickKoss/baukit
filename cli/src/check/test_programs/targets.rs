@@ -49,6 +49,8 @@ const FIXED_ROOTS: [&str; 2] = ["src/lib.rs", "src/main.rs"];
 pub(super) struct Package {
     pub(super) manifest: PathBuf,
     pub(super) test_programs: usize,
+    /// The first file of every integration test program.
+    pub(super) test_roots: BTreeSet<PathBuf>,
     /// The first file of every target.
     pub(super) roots: BTreeSet<PathBuf>,
     /// The package's own `tests/`, and the `tests/` elsewhere that a `[[test]]` path points into.
@@ -90,8 +92,9 @@ impl Package {
                 .filter_map(|file| tests_directory(file)),
         );
         let test_programs = names.len();
-        let mut roots = declared_files;
-        roots.extend(discovered.into_iter().map(|(_, file)| file));
+        let mut test_roots = declared_files;
+        test_roots.extend(discovered.into_iter().map(|(_, file)| file));
+        let mut roots = test_roots.clone();
         roots.extend(other_roots(&table, package, directory)?);
         let build_scripts: Vec<PathBuf> = package
             .get("build")
@@ -104,6 +107,7 @@ impl Package {
         Ok(Some(Self {
             manifest: manifest.to_owned(),
             test_programs,
+            test_roots,
             roots,
             test_directories,
             sources: directory.join(SOURCES),

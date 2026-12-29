@@ -1,114 +1,270 @@
-{% if context.auth_enabled %}use std::{error::Error, sync::Arc};
+{% if context.auth_enabled %}use std::error::Error;
+{% endif %}use std::{sync::Arc, time::Instant};
 
-use baukit_audit::{ActivityError, MemoryActivityLog};
-use baukit_auth::{
-    client_grant::ManageUrl,
-    pending_action::{PendingAction, PendingActionError},
+{% if context.auth_enabled %}use baukit_audit::MemoryActivityLog;
+use baukit_auth::{access::Caller, client_grant::ManageUrl};
+{% endif %}use baukit_core::{
+    clock::SystemClock,
+    rng::{OsSecretRng, SecretRngError},
 };
-use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
+{% if context.auth_enabled %}use baukit_data_subject::consent::{ConsentError, ConsentService, InMemoryConsentStore};
 use baukit_test::{
-    FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore,
-    InMemoryPendingActionStore,
+    FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore, SeededSecretRng,
+    SimClock,
 };
+{% else %}use baukit_test::{SeededSecretRng, SimClock};
+{% endif %}use jiff::Timestamp;
+use uuid::Uuid;
 
-{% endif %}use baukit_test::{SeededSecretRng, SimClock};
+{% if context.auth_enabled %}pub use super::account_ports::{
+    TestActivityLabels, TestActivityLog, TestApiTokens, TestAuditEvents, TestClientGrants,
+    TestConsent, TestPendingActions, TestUsers, in_memory_actions,
+};
+{% endif %}use super::failing::FailingItemRepository;
 
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
-{% endif %}use {{ context.app_crate }}_api::ApiPorts;
+{% endif %}use {{ context.app_crate }}_api::ApiItemService;
+use {{ context.app_crate }}_api::ApiPorts;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
 use {{ context.app_crate }}_api::PendingActionApi;
 {% endif %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
 use {{ context.app_crate }}_bin::credential_api;
-{% endif %}use {{ context.app_crate }}_ports::ItemRepository;
+{% endif %}use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_domain::ItemPull;
+use {{ context.app_crate }}_domain::ItemPullPage;
+use {{ context.app_crate }}_ports::Clock;
+use {{ context.app_crate }}_ports::ItemRepository;
+use {{ context.app_crate }}_ports::RepositoryError;
+use {{ context.app_crate }}_ports::SecretRng;
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 {% endif %}use {{ context.app_crate }}_services::ItemService;
+{% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
+{% endif %}
+/// The adapters of every router in this test program. The compiler checks all routes again for each
+/// type that implements [`ApiPorts`], so a new fake is a variant of the port's enum and not a second
+/// port set.
+pub enum TestPorts {}
 
-/// In-memory repositories{% if context.auth_enabled %} and a fake identity deleter{% endif %} for API tests.
-pub enum InMemoryPorts {}
+impl ApiPorts for TestPorts {
+    type Items = TestItems;
+    type Clock = TestClock;
+    type SecretRng = TestSecretRng;
+{% if context.auth_enabled %}    type Users = TestUsers;
+    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
+    type ProductErasure = PostgresProfileErasure;
+    type AuditEvents = TestAuditEvents;
+    type Consent = TestConsent;
+    type ApiTokens = TestApiTokens;
+    type ClientGrants = TestClientGrants;
+    type PendingActions = TestPendingActions;
+    type Activity = TestActivityLog;
+    type ActivityLabels = TestActivityLabels;
+{% endif %}}
+
+pub enum TestItems {
+    InMemory(InMemoryItemRepository),
+    Postgres(PostgresItemRepository),
+    Failing(FailingItemRepository),
+}
+
+impl ItemRepository for TestItems {
+    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.list(owner_id).await,
+            Self::Postgres(items) => items.list(owner_id).await,
+            Self::Failing(items) => items.list(owner_id).await,
+        }
+    }
+
+    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.get(owner_id, id).await,
+            Self::Postgres(items) => items.get(owner_id, id).await,
+            Self::Failing(items) => items.get(owner_id, id).await,
+        }
+    }
+
+{% if context.auth_enabled %}    async fn revision(&self, owner_id: &str, id: Uuid) -> Result<Option<i64>, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.revision(owner_id, id).await,
+            Self::Postgres(items) => items.revision(owner_id, id).await,
+            Self::Failing(items) => items.revision(owner_id, id).await,
+        }
+    }
+
+    async fn create(&self, caller: &Caller, item: Item) -> Result<Item, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.create(caller, item).await,
+            Self::Postgres(items) => items.create(caller, item).await,
+            Self::Failing(items) => items.create(caller, item).await,
+        }
+    }
+
+    async fn update(&self, caller: &Caller, item: Item) -> Result<Option<Item>, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.update(caller, item).await,
+            Self::Postgres(items) => items.update(caller, item).await,
+            Self::Failing(items) => items.update(caller, item).await,
+        }
+    }
+
+    async fn delete(
+        &self,
+        caller: &Caller,
+        owner_id: &str,
+        id: Uuid,
+    ) -> Result<bool, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.delete(caller, owner_id, id).await,
+            Self::Postgres(items) => items.delete(caller, owner_id, id).await,
+            Self::Failing(items) => items.delete(caller, owner_id, id).await,
+        }
+    }
+{% else %}    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.create(item).await,
+            Self::Postgres(items) => items.create(item).await,
+            Self::Failing(items) => items.create(item).await,
+        }
+    }
+
+    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.update(item).await,
+            Self::Postgres(items) => items.update(item).await,
+            Self::Failing(items) => items.update(item).await,
+        }
+    }
+
+    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.delete(owner_id, id).await,
+            Self::Postgres(items) => items.delete(owner_id, id).await,
+            Self::Failing(items) => items.delete(owner_id, id).await,
+        }
+    }
+{% endif %}
+    async fn pull(&self, owner_id: &str, pull: ItemPull) -> Result<ItemPullPage, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.pull(owner_id, pull).await,
+            Self::Postgres(items) => items.pull(owner_id, pull).await,
+            Self::Failing(items) => items.pull(owner_id, pull).await,
+        }
+    }
+
+    async fn ready(&self) -> Result<(), RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.ready().await,
+            Self::Postgres(items) => items.ready().await,
+            Self::Failing(items) => items.ready().await,
+        }
+    }
+}
+
+pub enum TestClock {
+    Sim(SimClock),
+    System(SystemClock),
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> Timestamp {
+        match self {
+            Self::Sim(clock) => clock.now(),
+            Self::System(clock) => clock.now(),
+        }
+    }
+
+    fn instant(&self) -> Instant {
+        match self {
+            Self::Sim(clock) => clock.instant(),
+            Self::System(clock) => clock.instant(),
+        }
+    }
+}
+
+pub enum TestSecretRng {
+    Seeded(SeededSecretRng),
+    Os(OsSecretRng),
+}
+
+impl SecretRng for TestSecretRng {
+    fn fill_secret(&self, dest: &mut [u8]) -> Result<(), SecretRngError> {
+        match self {
+            Self::Seeded(rng) => rng.fill_secret(dest),
+            Self::Os(rng) => rng.fill_secret(dest),
+        }
+    }
+}
 
 /// Seed for the test clock and generators, so item ids repeat across runs.
 pub const TEST_SEED: u64 = 7;
 
 /// An item service on a simulated clock and a seeded generator.
-pub fn sim_item_service<R: ItemRepository>(
-    repository: std::sync::Arc<R>,
-) -> ItemService<R, SimClock, SeededSecretRng> {
+pub fn sim_item_service(items: TestItems) -> ApiItemService<TestPorts> {
     ItemService::new(
-        repository,
-        SimClock::from_seed(TEST_SEED),
-        SeededSecretRng::with_seed(TEST_SEED),
+        Arc::new(items),
+        TestClock::Sim(SimClock::from_seed(TEST_SEED)),
+        TestSecretRng::Seeded(SeededSecretRng::with_seed(TEST_SEED)),
     )
 }
 
-impl ApiPorts for InMemoryPorts {
-    type Items = InMemoryItemRepository;
-    type Clock = SimClock;
-    type SecretRng = SeededSecretRng;
-{% if context.auth_enabled %}    type Users = InMemoryUserRepository;
-    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = baukit_data_subject::consent::InMemoryConsentStore;
-    type ApiTokens = InMemoryApiTokenStore;
-    type ClientGrants = InMemoryClientGrantStore;
-    type PendingActions = TestPendingActions;
-    type Activity = MemoryActivityLog;
-    type ActivityLabels = NoLabels;
-{% endif %}}{% if context.auth_enabled %}
+/// An item service over an empty in-memory repository.
+pub fn test_items() -> ApiItemService<TestPorts> {
+    sim_item_service(TestItems::InMemory(InMemoryItemRepository::new()))
+}
+
+/// An item service over PostgreSQL, on the clock and the generator of the binary.
+pub fn postgres_items(pool: sqlx::PgPool) -> ApiItemService<TestPorts> {
+    ItemService::new(
+        Arc::new(TestItems::Postgres(PostgresItemRepository::new(pool))),
+        TestClock::System(SystemClock),
+        TestSecretRng::Os(OsSecretRng),
+    )
+}{% if context.auth_enabled %}
+
+/// Accounts over an empty in-memory repository.
+pub fn test_users() -> UserService<TestUsers> {
+    UserService::new(Arc::new(TestUsers::InMemory(InMemoryUserRepository::new())))
+}
 
 /// Consent over an in-memory store with the default policy.
-pub fn test_consent() -> Result<
-    baukit_data_subject::consent::ConsentService<
-        baukit_data_subject::consent::InMemoryConsentStore,
-    >,
-    baukit_data_subject::consent::ConsentError,
-> {
-    Ok(baukit_data_subject::consent::ConsentService::new(
-        baukit_data_subject::consent::InMemoryConsentStore::default(),
+pub fn test_consent() -> Result<ConsentService<TestConsent>, ConsentError> {
+    Ok(ConsentService::new(
+        TestConsent::InMemory(InMemoryConsentStore::default()),
         {{ context.app_crate }}_bin::ConsentConfig::default().policy()?,
     ))
 }
 
 /// API tokens and client grants over in-memory stores.
-pub fn test_credentials()
--> Result<CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore>, Box<dyn Error>> {
+pub fn test_credentials() -> Result<CredentialApi<TestApiTokens, TestClientGrants>, Box<dyn Error>>
+{
     credential_api(
-        InMemoryApiTokenStore::new(),
-        InMemoryClientGrantStore::new(),
+        TestApiTokens::InMemory(InMemoryApiTokenStore::new()),
+        TestClientGrants::InMemory(InMemoryClientGrantStore::new()),
     )
 }
 
-/// Pending actions in memory. An approval changes nothing but the action.
-pub type TestPendingActions =
-    InMemoryPendingActionStore<fn(&PendingAction) -> Result<(), PendingActionError>>;
-
 /// Pending actions over an in-memory store.
 pub fn test_pending_actions() -> Result<PendingActionApi<TestPendingActions>, Box<dyn Error>> {
+    pending_actions_over(TestPendingActions::InMemory(in_memory_actions()))
+}
+
+/// Pending actions over `store`, with a settings page of the test.
+pub fn pending_actions_over(
+    store: TestPendingActions,
+) -> Result<PendingActionApi<TestPendingActions>, Box<dyn Error>> {
     Ok(PendingActionApi {
-        store: Arc::new(InMemoryPendingActionStore::new(|_| Ok(()))),
+        store: Arc::new(store),
         manage_url: ManageUrl::new("https://app.example/settings/permissions")?,
     })
 }
 
-/// Names nothing, so every entry of a feed shows its ids only.
-#[derive(Clone, Copy, Debug)]
-pub struct NoLabels;
-
-impl ActivityLabels for NoLabels {
-    async fn labels(
-        &self,
-        _owner: uuid::Uuid,
-        _wanted: &WantedLabels,
-    ) -> Result<LabelSet, ActivityError> {
-        Ok(LabelSet::default())
-    }
-}
-
 /// An empty activity feed in memory.
-pub fn test_activity() -> ActivityApi<MemoryActivityLog, NoLabels> {
+pub fn test_activity() -> ActivityApi<TestActivityLog, TestActivityLabels> {
     ActivityApi {
-        log: MemoryActivityLog::new(),
-        labels: NoLabels,
+        log: TestActivityLog::InMemory(MemoryActivityLog::new()),
+        labels: TestActivityLabels::None,
     }
 }{% endif %}

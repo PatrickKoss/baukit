@@ -1,4 +1,5 @@
-{% if context.auth_enabled %}pub mod browser_sessions;
+{% if context.auth_enabled %}pub mod account_ports;
+pub mod browser_sessions;
 {% endif %}pub mod database;
 {% if context.auth_enabled %}pub mod erasure;
 {% endif %}pub mod failing;

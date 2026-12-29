@@ -1,16 +1,18 @@
-{% if context.auth_enabled %}use std::{error::Error, sync::Arc};
+{% if context.auth_enabled %}use std::error::Error;
 
 use baukit_auth::{
-    ApiTokenStoreError, Principal,
+    ApiTokenAuditAccount, ApiTokenStoreError, Principal,
     access::Caller,
     client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
     pending_action::PendingActionStoreError,
 };
-use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
+use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore};
 {% endif %}use uuid::Uuid;
 
-use {{ context.app_crate }}_api::ApiPorts;
-{% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+{% if context.auth_enabled %}use super::ports::{
+    TestApiTokens, TestClientGrants, TestPendingActions, in_memory_actions, pending_actions_over,
+};
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
 use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_domain::InternalUser;
@@ -20,27 +22,7 @@ use {{ context.app_crate }}_domain::ItemPullPage;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 {% endif %}
-/// Repositories that fail every call, for forcing a 5xx on each route.
-pub enum FailingPorts {}
-
-impl ApiPorts for FailingPorts {
-    type Items = FailingItemRepository;
-    type Clock = baukit_test::SimClock;
-    type SecretRng = baukit_test::SeededSecretRng;
-{% if context.auth_enabled %}    type Users = FailingUserRepository;
-    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = FailingConsentStore;
-    type ApiTokens = InMemoryApiTokenStore;
-    type ClientGrants = InMemoryClientGrantStore;
-    type PendingActions = super::ports::TestPendingActions;
-    type Activity = baukit_audit::MemoryActivityLog;
-    type ActivityLabels = super::ports::NoLabels;
-{% endif %}}
-
 fn outage() -> RepositoryError {
     RepositoryError::unavailable(std::io::Error::other("forced outage in the test wiring"))
 }
@@ -112,24 +94,30 @@ impl GrantOwner for FailingUserRepository {
     }
 }
 
+impl ApiTokenAuditAccount for FailingUserRepository {
+    async fn subject_of(&self, _owner_id: Uuid) -> Result<String, ApiTokenStoreError> {
+        Err(ApiTokenStoreError::internal("the store is down"))
+    }
+}
+
 /// API tokens and client grants over stores that fail every call.
 pub fn failing_credentials()
--> Result<CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore>, Box<dyn Error>> {
+-> Result<CredentialApi<TestApiTokens, TestClientGrants>, Box<dyn Error>> {
     let tokens = InMemoryApiTokenStore::new();
     tokens.fail_with(ApiTokenStoreError::internal("the store is down"));
     let grants = InMemoryClientGrantStore::new();
     grants.fail_with(ClientGrantStoreError::new("the store is down"));
-    credential_api(tokens, grants)
+    credential_api(
+        TestApiTokens::InMemory(tokens),
+        TestClientGrants::InMemory(grants),
+    )
 }
 
 /// Pending actions over a store that fails every call.
-pub fn failing_pending_actions()
--> Result<PendingActionApi<super::ports::TestPendingActions>, Box<dyn Error>> {
-    let actions = super::ports::test_pending_actions()?;
-    actions
-        .store
-        .fail_with(PendingActionStoreError::new("the store is down"));
-    Ok(actions)
+pub fn failing_pending_actions() -> Result<PendingActionApi<TestPendingActions>, Box<dyn Error>> {
+    let store = in_memory_actions();
+    store.fail_with(PendingActionStoreError::new("the store is down"));
+    pending_actions_over(TestPendingActions::InMemory(store))
 }
 
 /// A consent store that fails every call, so the consent routes answer 5xx.

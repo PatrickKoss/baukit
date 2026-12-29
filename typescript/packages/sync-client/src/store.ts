@@ -42,7 +42,9 @@ const NO_REFUSED_ROWS: SyncRefusedRowCounts = {
   byType: [],
 };
 
+/** What the engine reported last, for showing it. Nothing here reads the local database. */
 export interface SyncStatusSnapshot<TAttention = SyncAttentionItem> {
+  /** `idle` does not prove that every change was sent, see `pendingCount`. */
   status: SyncStatus;
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
@@ -50,10 +52,17 @@ export interface SyncStatusSnapshot<TAttention = SyncAttentionItem> {
   failure: SyncFailure | null;
   retrying: boolean;
   retryAt: string | null;
+  /** The rejections of the engine's last call. `setIdle` empties the list. */
   attention: readonly TAttention[];
+  /**
+   * Unsent changes as of the engine's last call. It can be 0 although a change waits, for example one
+   * made during a running sync, because `setIdle` sets it to 0. Before a sign-out or a deletion of local
+   * data, count the outbox in the storage, with the function that you pass as `countUnsentChanges` to
+   * `@baukit/data-contracts`.
+   */
   pendingCount: number;
   /**
-   * Rows of the server that this app version cannot store. The sync did not fail because of them,
+   * As of the last `setRefusedRows` or `hydrate`. Rows of the server that this app version cannot store. The sync did not fail because of them,
    * and they are no unsent changes.
    */
   refusedRows: SyncRefusedRowCounts;
@@ -78,6 +87,7 @@ export interface SyncStatusHydration<TAttention = SyncAttentionItem> {
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
   attention?: readonly TAttention[];
+  /** Count the outbox for it. Without a number the store reports 0 and `idle`. */
   pendingCount?: number;
   refusedRows?: SyncRefusedRowCounts;
 }
