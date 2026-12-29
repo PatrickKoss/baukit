@@ -25,7 +25,9 @@
 {% endif %}{% if context.platform and not context.auth_enabled %}- An erasure that the hub already closed no longer stays pending or holds back later reports.
 {% endif %}{% if context.web %}- The UI exploration workflow uploads only the trace file of a failed run and keeps it for 7 days.
 {% endif %}{% if context.backend and context.auth_oidc %}- `make keycloak-theme-browser-test` installs Chromium in products without a web app, and its containers start with the administrator in `KEYCLOAK_ADMIN_USERNAME` and `KEYCLOAK_ADMIN_PASSWORD`.
+{% endif %}{% if context.quality_strict %}- The gate keeps its stored passes when only a test of the gate changes, such as `scripts/gate.test.py`. Before, such a change reran every step.
 {% endif %}
+
 ## [0.53.0] - 2026-12-29
 
 {% if context.mobile and context.auth_enabled %}- A wrong clock on the device no longer makes the app renew its token in a loop. Pass `issuedAt` of the session to `scheduleTokenRenewal` in `mobile/src/auth.ts`{% if context.pwa %}, and copy `mobile/src/sign-in/browser-client.ts`{% endif %}.

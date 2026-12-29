@@ -2747,7 +2747,8 @@ def sharing_lines(planned: list[PlannedStep], sharing: HostSharing, settings: di
 
 def gate_machinery(arguments: argparse.Namespace) -> Machinery:
     files = [Path(part) for part in shlex.split(arguments.script) if Path(part).is_file()]
-    files.extend(Path(__file__).resolve().parent.glob("*.py"))
+    modules = Path(__file__).resolve().parent.glob("*.py")
+    files.extend(path for path in modules if not path.name.endswith(".test.py"))
     runner_module = sys.modules[run_process.__module__].__file__
     if runner_module:
         files.append(Path(runner_module))

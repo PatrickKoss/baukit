@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -693,13 +694,13 @@ class GateRunTests(unittest.TestCase):
             [ "$2" != unit ] || [ ! -f fail-unit ] || exit 3
         """)
 
-    def run_gate(self, *extra, environment=None):
+    def run_gate(self, *extra, environment=None, scripts=SCRIPTS):
         ran = self.repository.root / "ran"
         ran.unlink(missing_ok=True)
         result = subprocess.run(
             [
                 sys.executable,
-                str(SCRIPTS / "gate.py"),
+                str(scripts / "gate.py"),
                 "run",
                 "--script",
                 "sh steps.sh",
@@ -729,6 +730,19 @@ class GateRunTests(unittest.TestCase):
         )
         order = ran.read_text().split() if ran.exists() else []
         return result, order
+
+    def test_a_changed_gate_module_reruns_every_step_and_a_changed_test_of_it_none(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        for module in SCRIPTS.glob("*.py"):
+            shutil.copy(module, scripts)
+        self.run_gate(scripts=scripts)
+        with (scripts / "gate_sched.test.py").open("a") as test:
+            test.write("\nCHANGED = True\n")
+        self.assertEqual(self.run_gate(scripts=scripts)[1], [])
+        with (scripts / "gate_sched.py").open("a") as module:
+            module.write("\nCHANGED = True\n")
+        self.assertEqual(self.run_gate(scripts=scripts)[1], ["install", "build", "unit"])
 
     def test_a_second_run_skips_passed_steps_until_an_input_changes(self):
         first, order = self.run_gate()
