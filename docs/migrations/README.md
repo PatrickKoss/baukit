@@ -143,8 +143,9 @@ crates and packages your product uses.
     - Apps that sync: show your start page only for the states `unknown` and `syncing`. After a failed first pull the
       state stays `offline-cached` or `sync-error-cached` while the engine retries.
     - Sign-in through Keycloak: pass `locale` to the OIDC clients, for example `() => i18n.resolvedLanguage`, and set
-      `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in the realm. An own `BrowserFlowPort` sends
-      `request.uiLocales` as the parameter `ui_locales`.
+      `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in the realm. For a realm that already runs,
+      copy `scripts/reconcile_keycloak.py`, add the three names to `realmFields` in `keycloak/reconcile.json` and run
+      `make dev`. An own `BrowserFlowPort` sends `request.uiLocales` as the parameter `ui_locales`.
     - Replace Android switch colors that you picked by hand with `deriveSwitchColors` from `@baukit/ui-tokens`, and
       render the track it returns.
 17. Web apps and mobile web apps with their own service worker: store the files of the first visit too.
@@ -498,8 +499,8 @@ crates and packages your product uses.
 59. Test fixtures with other Node versions, and traced tests with an app role:
     - Copy `scripts/rust-toolchain-pin.test.py`. If test fixtures of your app pin other Node or corepack versions, name
       their folders under `[quality]` in `baukit.toml`, for example
-      `pin_fixtures = ["backend/tests/fixtures/old-app"]`. The check fails for a folder that does not exist or names no
-      version.
+      `pin_fixtures = ["backend/tests/fixtures/old-app"]`. The check fails for a folder that does not exist, or that
+      names no version and holds no broken `package.json`.
     - In the `Cargo.toml` of the bin crate, add `"baukit-test/trace-validation"` to the feature `trace-validation`. A
       traced test with an app role then finds the table `baukit_trace_events`. Remove code in your tests that creates
       the table or grants `CREATE` for it.

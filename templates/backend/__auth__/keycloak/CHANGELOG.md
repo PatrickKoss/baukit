@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `reconcile_keycloak.py` accepts `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in `realmFields`, so a realm that already runs gets the languages of `realm.json`. Copy the script.
+
 ## [0.52.0] - 2026-12-25
 
 - The message under an empty field on the sign-in page is red like Keycloak's own errors, also in a theme with its own `styles=`. `accessibility.js` now builds it with Keycloak's PatternFly classes. Copy the script.
