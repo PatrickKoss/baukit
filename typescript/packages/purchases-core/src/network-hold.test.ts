@@ -28,11 +28,15 @@ const BALANCE = {
 /** A `fetch` that rejects without a request while the origin is held, like `@baukit/api-runtime`. */
 function setup() {
   const sent: string[] = [];
-  const network = { held: false };
+  const identified: string[] = [];
+  const network = { held: false, tokenRead: Promise.resolve() };
   let storeReports = (): void => undefined;
   const port: PurchasesPort = {
     ...createNoopPurchasesPort(),
-    identify: () => Promise.resolve(),
+    identify: (subject) => {
+      identified.push(subject);
+      return Promise.resolve();
+    },
     reset: () => Promise.resolve(),
     onCustomerUpdate: (listener) => {
       storeReports = listener;
@@ -41,17 +45,20 @@ function setup() {
   };
   const backend = createAccountPlanBackend({
     baseUrl: '',
-    fetch: (path, { passNetworkHold }) => {
-      if (network.held && passNetworkHold !== true) return Promise.reject(new Error('held'));
+    fetch: async (path, { passNetworkHold }) => {
+      await network.tokenRead;
+      if (network.held && passNetworkHold !== true) {
+        throw Object.assign(new Error('held'), { kind: 'unavailable' });
+      }
       sent.push(path);
-      return Promise.resolve(Response.json(path === '/me/credits' ? BALANCE : ENTITLEMENT));
+      return Response.json(path === '/me/credits' ? BALANCE : ENTITLEMENT);
     },
   });
   const session = new PurchaseSession(port);
   const customerUpdate = (): void => {
     storeReports();
   };
-  return { sent, network, session, backend, customerUpdate };
+  return { sent, identified, network, session, backend, customerUpdate };
 }
 
 describe('PurchaseSession.refresh while network failures hold the origin', () => {
@@ -80,5 +87,24 @@ describe('PurchaseSession.refresh while network failures hold the origin', () =>
     await session.refresh({ passNetworkHold: true });
     expect(sent).toEqual(['/me/entitlement']);
     expect(session.flow.getState()).toMatchObject({ suiteSubject: 'suite|alice' });
+  });
+  it('sends one request for the presses during an automatic start', async () => {
+    const { sent, identified, network, session, backend } = setup();
+    network.held = true;
+    const reads = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()] as const;
+
+    network.tokenRead = reads[0].promise;
+    const unpressed = Promise.allSettled([session.start(backend), session.refresh()]);
+    reads[0].resolve(undefined);
+    expect((await unpressed).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    expect(sent).toEqual([]);
+
+    network.tokenRead = reads[1].promise;
+    const press = { passNetworkHold: true };
+    const calls = [session.start(backend), session.refresh(press), session.refresh(press)];
+    reads[1].resolve(undefined);
+    await Promise.all(calls);
+    expect(sent).toEqual(['/me/entitlement']);
+    expect(identified).toEqual(['suite|alice']);
   });
 });

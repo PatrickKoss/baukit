@@ -196,7 +196,8 @@ if (result === 'done') closeDialog();
 - `useSuiteLinked({ url, restoring, signedIn, auth, onConnectedApps })` completes the
   callback. On native, build `url` with `suiteLinkedUrl(runtime, params)`. When the page stays open
   and gets the callback of another connection, it completes that one.
-- Both page hooks have `retry`. Offer it in the `login` state too, for a user who presses Back
+- Both page hooks have `retry`. Its requests go out although network failures hold the origin, so call
+  it for a press only. Offer it in the `login` state too, for a user who presses Back
   at the identity provider.
 
 Only `signedIn: false` starts a sign-in. An `unauthenticated` failure does not. After

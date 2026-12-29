@@ -84,7 +84,7 @@ await purchases.end(backend); // on sign-out
 - `start` reads the entitlement and identifies the store with the suite subject in it. If another account starts or `end` runs meanwhile, the store never sees the old account.
 - The backend object identifies the account, so create it once per sign-in. `end` does nothing when another backend has started since.
 - A backend without a suite identity leaves the store signed out. `refresh` tries again.
-- `passNetworkHold: true` sends the request although network failures hold the origin in `@baukit/api-runtime`. Pass it for a press only, never on a timer or an app resume. `flow.refreshEntitlement` and `flow.refreshCreditBalance` take it too. A backend or a `fetch` wrapper of your own must hand its options on.
+- `passNetworkHold: true` sends the request although network failures hold the origin in `@baukit/api-runtime`. Pass it for a press only, never on a timer or an app resume. `flow.refreshEntitlement` and `flow.refreshCreditBalance` take it too. A press during a running `start` shares that start, which asks once more when the hold rejected its request. A backend or a `fetch` wrapper of your own must hand its options on and must not replace the error that `fetch` rejects with.
 - `purchases.flow` is the `PurchaseFlow` for `PurchasesProvider`. Don't call `identify` or `signOut` on it yourself.
 
 ## Gating features
