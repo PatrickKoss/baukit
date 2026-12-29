@@ -7,7 +7,7 @@
 \* Guards: rust/crates/baukit-auth/src/pending_action/postgres/cleanup.rs
 \* Mutant: models/PendingAction/PendingAction.tla: `ClaimGuard = "state" => state[a] = "pending"` -> `TRUE`
 \* Mutant: models/PendingAction/PendingAction.tla: `IF ~Alive(d) \/ (reached` -> `IF (reached`
-\* Synced: 0a48b10636c59562995bad68ce888171ee93ba5b
+\* Synced: b278ecf90ff1360c4599de7cf9b307789745b70b
 (* An agent asks, the question is stored, and a device of the user approves it.
    The approval is one transaction that takes the subject lock of the account,
    the row of the action, the object and at last the row of the credential.
