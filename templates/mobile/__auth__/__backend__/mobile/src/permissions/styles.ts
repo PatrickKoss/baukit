@@ -2,8 +2,8 @@ import { Platform, StyleSheet } from 'react-native';
 
 import { mutedTextStyle, titledScreenStyles } from '../screen-styles';
 import { useTheme, type AppTheme } from '../theme';
+import { TOUCH_TARGET } from '../touch-target';
 
-const TOUCH_TARGET = 44;
 const BOX_SIZE = 24;
 const DIALOG_WIDTH = 560;
 const FIXED_WIDTH_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' });
@@ -23,7 +23,6 @@ function createPageStyles(theme: AppTheme) {
       muted: mutedTextStyle(theme),
       error: { color: theme.color.error },
       done: { color: theme.color.accentText, fontWeight: '600' },
-      link: { color: theme.color.accentText, paddingVertical: theme.space.small + 4 },
       section: {
         gap: theme.space.medium,
         padding: theme.space.medium,
