@@ -1,7 +1,8 @@
 groups:
   - name: baukit-service-map
     rules:
-      # Silent until `baukit platform observe --destinations-rule` has written the declared list.
+      # Silent until the declared list is applied. `baukit platform architecture --write`
+      # writes it when platform-map.toml has the key `destinations_rule`.
       - alert: BaukitEgressDestinationUndeclared
         expr: |
           (

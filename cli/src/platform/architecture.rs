@@ -2,6 +2,7 @@
 //! GitOps repository, and checks that the committed files match a fresh render.
 
 mod changes;
+mod destinations;
 mod drawing;
 mod page;
 
@@ -19,6 +20,7 @@ use super::{
     render::{ChartAccess, RenderRequest, Rendered, Revisions, render},
 };
 use crate::{architecture::png::Painter, policy::Tools, tools::Fetch};
+pub use destinations::{destinations, destinations_rule};
 pub use page::{Page, Picture, page};
 
 /// The page, relative to the root of the GitOps repository.
@@ -60,18 +62,24 @@ pub struct PlatformMap {
     pub graph: Graph,
     pub page: Page,
     pub lock: Lock,
+    /// The path and the text of the rule with every declared destination, when the repository wants
+    /// one.
+    destinations: Option<(String, String)>,
     /// Why a repository or chart could not be fetched, when the map itself only says that it is
     /// missing.
     notes: Vec<String>,
 }
 
 impl PlatformMap {
-    fn files(&self) -> Result<[(&'static str, String); 3]> {
-        Ok([
+    fn files(&self) -> Result<Vec<(&str, String)>> {
+        let mut files = vec![
             (LOCK_FILE, self.lock.to_toml()?),
             (JSON_PATH, self.graph.to_json()?),
             (PAGE_PATH, self.page.text.clone()),
-        ])
+        ];
+        let rule = self.destinations.as_ref();
+        files.extend(rule.map(|(path, text)| (path.as_str(), text.clone())));
+        Ok(files)
     }
 }
 
@@ -120,7 +128,12 @@ pub fn draw(request: &MapRequest, tools: &impl Tools) -> Result<PlatformMap> {
         .collect();
     let scope = wanted.cluster.rsplit('/').next().unwrap_or_default();
     let (graph, config) = join(&wanted.root, &rendered, scope)?;
+    let destinations = match &config.destinations_rule {
+        Some(path) => Some((path.clone(), destinations_rule(&graph)?)),
+        None => None,
+    };
     Ok(PlatformMap {
+        destinations,
         page: page(&graph, &config),
         graph,
         lock: rendered.lock,
@@ -188,7 +201,8 @@ fn read(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Writes the page, the JSON file and the lock, or compares them with a fresh map.
+/// Writes the page, the JSON file, the lock and the rule with the declared destinations, or compares
+/// them with a fresh map.
 ///
 /// Returns the report lines and whether the check failed.
 ///
@@ -210,14 +224,19 @@ pub fn run(map: &PlatformMap, root: &Path, mode: Mode) -> Result<(Vec<String>, b
         return Ok((lines, failed));
     }
     for (path, text) in files {
-        let target = root.join(path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
-        }
-        fs::write(&target, text).with_context(|| format!("writing {}", target.display()))?;
-        lines.push(format!("wrote {path}"));
+        lines.push(write(root, path, &text)?);
     }
     Ok((lines, false))
+}
+
+/// Writes one file of the GitOps repository and returns the report line.
+pub(super) fn write(root: &Path, path: &str, text: &str) -> Result<String> {
+    let target = root.join(path);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    fs::write(&target, text).with_context(|| format!("writing {}", target.display()))?;
+    Ok(format!("wrote {path}"))
 }
 
 /// Draws every picture of the page as a PNG file into `out`.

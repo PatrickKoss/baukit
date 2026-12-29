@@ -931,7 +931,7 @@ baukit platform architecture --check [--charts fetch|cached] [--png DIR]
 ```
 
 Run it in the checkout of a Flux GitOps repository. It renders every object that Flux would apply and writes three
-files:
+files, and a fourth one [on request](#get-an-alert-for-an-unlisted-destination):
 
 | File | Holds |
 | --- | --- |
@@ -1002,6 +1002,20 @@ role = "request"
   `request`, `delivery` or `platform`, and the picture shows only requests. Without an entry the command fails and
   names the kind and its file.
 
+### Get an alert for an unlisted destination
+
+Name a file in `platform-map.toml`, in a folder that Flux applies:
+
+```toml
+destinations_rule = "platform/declared-destinations.yaml"
+```
+
+`--write` then also writes a `PrometheusRule` there with the `[egress.<name>]` entries of every app, and `--check`
+fails when the file is missing or older than the locked inventories. Add the file to the `kustomization.yaml` of its
+folder, if there is one. The alert `BaukitEgressDestinationUndeclared` of the chart `baukit-platform-observability`
+fires when an app calls a destination without an entry. Until Flux has applied the file, the alert never fires. All
+of this works without a kubeconfig.
+
 ### What the map can't show
 
 Without an `observed.json` in the root of the GitOps repository nobody has seen a call, so every arrow is dotted or
@@ -1019,7 +1033,7 @@ nor a line.
 ## `baukit platform observe`
 
 ```sh
-baukit platform observe --kubeconfig FILE [--root DIR] [--destinations-rule FILE]
+baukit platform observe --kubeconfig FILE [--root DIR]
 ```
 
 Asks the Prometheus of a cluster, through the Kubernetes API with `kubectl`, which calls were seen. It writes
@@ -1037,7 +1051,6 @@ wrote observed.json
 | --- | --- | --- |
 | `--kubeconfig FILE` | required | The cluster. The command never uses the current context. A cluster without any app namespace of the map is an error. |
 | `--root DIR` | `.` | The checkout of the GitOps repository. |
-| `--destinations-rule FILE` | off | Also writes a `PrometheusRule` with every declared destination to this path below the root. |
 
 Run `baukit platform architecture --write` before it, for the declared calls, and again after it, to draw what was
 seen. `observed.json` holds no counts, times, pod names or IP addresses, so it changes only when a call appears or
@@ -1060,12 +1073,6 @@ the workload and none of the hosts.
 
 Nothing looks for other connections. A database call, or a process without `baukit-egress` and without traces, isn't
 in the comparison.
-
-### Get an alert for an unlisted destination
-
-Commit the file of `--destinations-rule` where Flux applies it. The alert `BaukitEgressDestinationUndeclared` then
-fires when an app calls a destination that has no `[egress.<name>]` entry in its `data-inventory.toml`. Without the
-file it never fires. Write the file again whenever an inventory changes.
 
 ## The control catalog
 

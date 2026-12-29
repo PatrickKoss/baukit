@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::platform::graph::{
-    Direction, Edge, EdgeKind, EvidenceType, Graph, Level, NodeId, NodeKind,
+use crate::platform::{
+    architecture::destinations,
+    graph::{Direction, Edge, EdgeKind, Graph, Level, NodeId, NodeKind},
 };
 
 const NAMESPACE_MEMBER: &str = "ns/";
@@ -130,19 +131,6 @@ impl Declared {
             .iter()
             .filter(move |edge| edge.from == *from && edge.to == *to)
     }
-}
-
-/// The inventory entries that declare a call.
-pub fn destinations(edge: &Edge) -> impl Iterator<Item = &str> {
-    edge.evidence
-        .iter()
-        .filter(|evidence| evidence.kind == EvidenceType::DataInventory)
-        .filter_map(|evidence| destination(evidence.detail.as_deref()?))
-}
-
-/// The name in `[egress.<name>]`.
-pub fn destination(detail: &str) -> Option<&str> {
-    detail.strip_prefix("[egress.")?.strip_suffix(']')
 }
 
 /// Whether a pod makes or gets this call according to a manifest or a person. A permission is no call, and

@@ -1,8 +1,8 @@
 ---
-source: src/platform/observe/tests.rs
-expression: "fs::read_to_string(root.path().join(\"destinations.yaml\"))?"
+source: src/platform/architecture/tests.rs
+expression: destinations_rule(&map).unwrap()
 ---
-# Written by `baukit platform observe --destinations-rule`. Do not edit.
+# Written by `baukit platform architecture --write`. Do not edit.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -22,7 +22,7 @@ spec:
       record: baukit:egress_destination_declared:info
     - expr: vector(1)
       labels:
-        destination: self
+        destination: without-an-arrow
         namespace: orders-production
       record: baukit:egress_destination_declared:info
     - expr: vector(1)
@@ -32,6 +32,6 @@ spec:
       record: baukit:egress_destination_declared:info
     - expr: vector(1)
       labels:
-        destination: self
+        destination: without-an-arrow
         namespace: orders-testing
       record: baukit:egress_destination_declared:info

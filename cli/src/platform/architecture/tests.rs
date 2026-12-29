@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use super::{changes, drawing::Drawing, page::page};
+use super::{changes, destinations_rule, drawing::Drawing, page::page};
 use crate::platform::{
     edges::MapConfig,
     graph::{
-        Answer, Direction, Edge, EdgeKind, Evidence, EvidenceType, ExternalCall, Graph, NodeId,
-        Source,
+        Answer, Direction, Edge, EdgeKind, Evidence, EvidenceType, ExternalCall, Graph, Node,
+        NodeId, Source,
     },
 };
 
@@ -164,4 +164,33 @@ fn an_arrow_that_stays_is_named_only_when_none_moved() {
             "arrows with other details: 1; the diff of the JSON file shows them"
         ]
     );
+}
+
+#[test]
+fn the_rule_lists_every_declared_destination_of_every_namespace() {
+    let declared = include_str!("../../../tests/fixtures/platform-map/edges/declared.json");
+    let mut map = Graph::from_json(declared).unwrap();
+    let mut node = Node::new(id("app/orders"));
+    node.members.insert("ns/orders-production".to_owned());
+    node.evidence.insert(Evidence {
+        kind: EvidenceType::DataInventory,
+        object: None,
+        file: Some("orders/data-inventory.toml".to_owned()),
+        detail: Some("[egress.without-an-arrow]".to_owned()),
+    });
+    map.add_node(node).unwrap();
+    insta::assert_snapshot!(destinations_rule(&map).unwrap());
+}
+
+#[test]
+fn the_path_of_the_rule_stays_in_the_repository() {
+    let config = |path: &str| MapConfig::from_toml(&format!("destinations_rule = \"{path}\""));
+    let inside = config("platform/declared-destinations.yaml").unwrap();
+    assert_eq!(
+        inside.destinations_rule.as_deref(),
+        Some("platform/declared-destinations.yaml")
+    );
+    for outside in ["", "/etc/rule.yaml", "../rule.yaml"] {
+        assert!(config(outside).is_err(), "{outside}");
+    }
 }

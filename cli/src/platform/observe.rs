@@ -5,23 +5,18 @@ mod compare;
 mod declared;
 mod prometheus;
 mod seen;
-mod ticket;
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
 use super::{
-    architecture::{JSON_PATH, OBSERVED_PATH},
+    architecture::{JSON_PATH, OBSERVED_PATH, write},
     graph::Graph,
 };
 use crate::policy::Tools;
 use declared::Declared;
 use prometheus::{ClusterPrometheus, Traffic};
-pub use ticket::destinations_rule;
 
 #[derive(Debug, Clone)]
 pub struct ObserveRequest {
@@ -30,8 +25,6 @@ pub struct ObserveRequest {
     /// The kubeconfig of the cluster. There is no default, because the current context of a shell
     /// can point at another cluster.
     pub kubeconfig: PathBuf,
-    /// Where to write the rule with every declared destination, relative to the root.
-    pub destinations_rule: Option<PathBuf>,
 }
 
 /// Writes `observed.json` and returns the comparison with the declared calls as report lines.
@@ -61,23 +54,8 @@ pub fn observe(request: &ObserveRequest, tools: &impl Tools) -> Result<Vec<Strin
     })?;
     let observed = seen::graph(&declared, &traffic)?;
     let mut lines = compare::lines(&declared, &observed);
-    write(
-        &request.root,
-        Path::new(OBSERVED_PATH),
-        &observed.to_json()?,
-        &mut lines,
-    )?;
-    if let Some(rule) = &request.destinations_rule {
-        write(&request.root, rule, &destinations_rule(&map)?, &mut lines)?;
-    }
+    lines.push(write(&request.root, OBSERVED_PATH, &observed.to_json()?)?);
     Ok(lines)
-}
-
-fn write(root: &Path, path: &Path, text: &str, lines: &mut Vec<String>) -> Result<()> {
-    let target = root.join(path);
-    fs::write(&target, text).with_context(|| format!("writing {}", target.display()))?;
-    lines.push(format!("wrote {}", path.display()));
-    Ok(())
 }
 
 #[cfg(test)]

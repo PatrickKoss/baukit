@@ -1,6 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Component, Path},
+};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
 use super::kinds::KnownKind;
@@ -17,6 +20,10 @@ const BUILT_IN_KINDS: &str = include_str!("kinds.toml");
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MapConfig {
+    /// Where the `PrometheusRule` with every declared destination goes, relative to the root of the
+    /// GitOps repository. Without it nobody writes one.
+    #[serde(default)]
+    pub destinations_rule: Option<String>,
     /// Exceptions from the rule that a namespace is one node. The first match counts.
     #[serde(default, rename = "member")]
     pub members: Vec<Member>,
@@ -60,10 +67,17 @@ impl MapConfig {
     ///
     /// # Errors
     ///
-    /// Fails when `text` has another shape.
+    /// Fails when `text` has another shape or names a file outside the repository.
     pub fn from_toml(text: &str) -> Result<Self> {
         let mut own: Self =
             toml::from_str(text).with_context(|| format!("parsing {MAP_CONFIG_PATH}"))?;
+        if let Some(path) = &own.destinations_rule {
+            let mut parts = Path::new(path).components().peekable();
+            ensure!(
+                parts.peek().is_some() && parts.all(|part| matches!(part, Component::Normal(_))),
+                "`destinations_rule` in {MAP_CONFIG_PATH} names a file below the root, not `{path}`"
+            );
+        }
         let built_in = Self::built_in()?;
         own.members.extend(built_in.members);
         for (node, group) in built_in.groups {
