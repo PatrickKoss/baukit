@@ -81,7 +81,9 @@ class Runner:
             "BAUKIT_TRACE_DIR": str(self.traces),
             "CARGO_TARGET_DIR": str(target_dir),
             "CARGO_TERM_COLOR": "never",
-            "MISE_TRUSTED_CONFIG_PATHS": str(self.copy.path),
+            "MISE_TRUSTED_CONFIG_PATHS": os.pathsep.join(
+                [str(self.copy.path), *filter(None, [os.environ.get("MISE_TRUSTED_CONFIG_PATHS")])]
+            ),
             "TLA2TOOLS_JAR": os.environ.get(
                 "TLA2TOOLS_JAR", str(ROOT / ".tools" / "bin" / "tla2tools")
             ),
