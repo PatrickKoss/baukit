@@ -37,7 +37,7 @@ afterEach(() => {
 
 describe('the daily limits of a new token', () => {
   it('are left out of the request when they are empty', () => {
-    expect(newToken({ ...TOKEN, name: ' Backup ', writeLimitPerDay: ' ' })).toEqual({
+    expect(newToken(KNOWN, { ...TOKEN, name: ' Backup ', writeLimitPerDay: ' ' })).toEqual({
       name: 'Backup',
       permissions: ['items:read'],
       expiresInDays: 90,
@@ -47,7 +47,10 @@ describe('the daily limits of a new token', () => {
   it('are sent as numbers', () => {
     const form = { ...TOKEN, writeLimitPerDay: ' 20 ', spendLimitPerDay: '4294967295' };
     expect(invalidTokenFields(KNOWN, form)).toEqual([]);
-    expect(newToken(form)).toMatchObject({ writeLimitPerDay: 20, spendLimitPerDay: 4294967295 });
+    expect(newToken(KNOWN, form)).toMatchObject({
+      writeLimitPerDay: 20,
+      spendLimitPerDay: 4294967295,
+    });
   });
 
   it.each(['0', '-1', '1.5', '1,000', '1e3', '0x10', '4294967296', 'ten'])(
@@ -55,7 +58,7 @@ describe('the daily limits of a new token', () => {
     (text) => {
       const form = { ...TOKEN, writeLimitPerDay: text };
       expect(invalidTokenFields(KNOWN, form)).toEqual(['writeLimitPerDay']);
-      expect(() => newToken(form)).toThrow(RangeError);
+      expect(() => newToken(KNOWN, form)).toThrow(RangeError);
     },
   );
 });
@@ -88,8 +91,8 @@ describe('a permission that spends', () => {
 describe('the daily limits of a grant', () => {
   it('stay out of the request while nobody changes them', () => {
     const form = { ...grantForm(LIMITED), writeLimitPerDay: ' 020 ' };
-    expect(isGrantChanged(LIMITED, form)).toBe(false);
-    const change = grantChange(LIMITED, { ...form, label: 'Phone' });
+    expect(isGrantChanged(KNOWN, LIMITED, form)).toBe(false);
+    const change = grantChange(KNOWN, LIMITED, { ...form, label: 'Phone' });
     expect(change).not.toHaveProperty('writeLimitPerDay');
     expect(change).not.toHaveProperty('spendLimitPerDay');
   });
@@ -100,15 +103,20 @@ describe('the daily limits of a grant', () => {
     ['removed', LIMITED, { writeLimitPerDay: '' }, { writeLimitPerDay: null }],
   ])('are %s one by one', (_name, grant, texts, expected) => {
     const form = { ...grantForm(grant), ...texts };
-    expect(isGrantChanged(grant, form)).toBe(true);
+    expect(isGrantChanged(KNOWN, grant, form)).toBe(true);
     const { permissions, expiresAt } = grant;
-    expect(grantChange(grant, form)).toEqual({ label: null, permissions, expiresAt, ...expected });
+    expect(grantChange(KNOWN, grant, form)).toEqual({
+      label: null,
+      permissions,
+      expiresAt,
+      ...expected,
+    });
   });
 
   it('do not disappear because of a text that is no limit', () => {
     const form = { ...grantForm(LIMITED), writeLimitPerDay: 'x' };
-    expect(isGrantChanged(LIMITED, form)).toBe(true);
-    expect(() => grantChange(LIMITED, form)).toThrow(RangeError);
+    expect(isGrantChanged(KNOWN, LIMITED, form)).toBe(true);
+    expect(() => grantChange(KNOWN, LIMITED, form)).toThrow(RangeError);
   });
 });
 
