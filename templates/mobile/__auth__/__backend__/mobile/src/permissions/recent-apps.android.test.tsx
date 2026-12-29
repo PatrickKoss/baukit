@@ -121,3 +121,28 @@ it.each([
   expect(setStringAsync).toHaveBeenCalledWith(SECRET);
   expect(screen.getByText('The token is copied.')).toBeOnTheScreen();
 });
+
+it.each([
+  [
+    'can be selected',
+    SECRET,
+    windowThatTakesTheMark(),
+    'Copying did not work. Select the token and copy it.',
+  ],
+  [
+    'stays covered',
+    COVER,
+    null,
+    'Copying did not work. Try again. If it keeps failing, revoke this token and create a new one.',
+  ],
+])('says what helps when copying fails and the secret %s', async (_case, shown, picture, text) => {
+  jest.mocked(setStringAsync).mockResolvedValue(false);
+  mockPicture = picture;
+  await showToken();
+  await pass(0);
+  expect(screen.getByText(shown)).toBeOnTheScreen();
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Copy token' }));
+  await pass(0);
+  expect(screen.getByText(text)).toBeOnTheScreen();
+});
