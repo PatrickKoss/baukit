@@ -55,8 +55,11 @@ fn current() -> Option<FeedScope> {
 ///
 /// The scope belongs to the task. A future that the request spawns on another task writes no copies, so give
 /// it a scope of its own.
-pub async fn with_security_feed<F: Future>(scope: FeedScope, future: F) -> F::Output {
-    CURRENT_FEED.scope(scope, future).await
+pub fn with_security_feed<F: Future>(
+    scope: FeedScope,
+    future: F,
+) -> impl Future<Output = F::Output> {
+    CURRENT_FEED.scope(scope, future)
 }
 
 /// Records each action with `A` and copies the ones a user may see into the activity feed `L`, in the same
