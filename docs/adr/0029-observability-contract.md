@@ -2,7 +2,7 @@
 
 ## Status
 
-Amended 2026-12-11.
+Amended 2026-12-29.
 
 ## Context
 
@@ -54,6 +54,15 @@ restate them.
   `production` it keeps 25% of the traces that hold a `baukit.protocol` span
   event and 10% of the others, both by trace id hash, so the two sets nest.
   Head sampling stays at 1.0 by default so the collector sees whole traces.
+- The collector counts the calls between workloads before it samples, with the
+  `service_graph` connector, as `traces_service_graph_request_total`. The
+  connector is alpha, so its names can change in any collector release. It is
+  accepted because the image is pinned by version and digest and only the
+  observed arrows of the platform map read the metric. It has its own
+  configuration file, and removing one `--config` argument switches it off. The
+  names in `client` and `server` come from the Kubernetes API or from a host the
+  operator listed, never from what a pod claims. The labels, the limits and the
+  switch are in the [stack's README](../../deploy/platform/observability-stack/README.md#service-graph).
 - Protocol events are span events named `baukit.protocol` with target
   `baukit::protocol`. Their attributes are `protocol.model`, `protocol.node`,
   `protocol.event` and one `protocol.<key>` per field the emit site names.
@@ -119,6 +128,12 @@ restate them.
   forced-error request's trace reaches Tempo through the collector with its
   `baukit.protocol` event (`deploy/platform/e2e/otlp_trace.py`). Nothing
   checks the production rates.
+- Service graph. `deploy/platform/lint/check_service_graph.py` fails in
+  `platform-validate` when the collector's version differs from the one the
+  connector was read against, and `check_collector_replicas.py` when a second
+  replica could split a trace. `deploy/platform/e2e/service_graph.py` runs the
+  pinned image and fails unless a trace that sampling dropped still gives its
+  arrow. No gate step calls that script.
 
 ## Consequences
 
@@ -140,3 +155,5 @@ user identifiers and raw paths, so per-user questions go to logs or traces.
   span.
 - 2026-12-11: the platform's OTel Collector added tail sampling. Before,
   services exported straight to Tempo and only head sampling applied.
+- 2026-12-29: the collector counts calls between workloads before sampling.
+  Before, a call that sampling dropped left no record of who called whom.

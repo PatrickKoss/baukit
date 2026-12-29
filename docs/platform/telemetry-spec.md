@@ -385,6 +385,8 @@ that ends before the next scrape leaves only the log line.
   - The event envelope carries an optional `traceparent`. `baukit-suite` sets it to the delivery span
     when it sends an event, and the receiver's `suite ingest` span links to it. An envelope without
     the field parses as before.
+- The collector pairs these two kinds into `traces_service_graph_request_total` before it samples. See the
+  [observability stack](../../deploy/platform/observability-stack/README.md#service-graph).
 - HTTP server spans are named `{METHOD} {route template}`.
 - Explicit flush on shutdown, completed before the drain deadline.
 - Sampling: 100% while traffic is low. Introduce tail-based, error/latency-biased sampling in the collector (not in applications) only when volume forces it.

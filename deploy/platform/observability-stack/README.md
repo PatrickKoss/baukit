@@ -206,7 +206,7 @@ request IDs remain fields in the log body.
 
 The collector runs `memory_limiter`, `tail_sampling` and `batch`, then exports
 to Tempo on 4317. NetworkPolicy `allow-otel-collector` admits OTLP from tenant
-namespaces and the Prometheus scrape on 8888, and `allow-tempo` admits OTLP
+namespaces and the Prometheus scrape on 8888 and 8889, and `allow-tempo` admits OTLP
 only from the collector, so no service skips the sampler. The policies follow
 the sampling contract in `docs/adr/0029-observability-contract.md`: keep every
 trace with an error span or longer than 1s, keep every trace whose
@@ -223,6 +223,68 @@ The collector exports its own metrics on 8888 through a PodMonitor.
 (usually `memory_limiter` at 80% of the 512Mi limit), and
 `BaukitOtelCollectorDroppedSpans` when the Tempo exporter gives up on spans
 after its retries or because its queue is full.
+
+## Service graph
+
+The second configuration file, `service-graph.yaml`, counts the calls between workloads before tail
+sampling, so a call whose trace is dropped still counts. The `service_graph` connector pairs the
+`client` span of a call with the `server` span of its answer. Prometheus scrapes the result on 8889:
+
+```text
+traces_service_graph_request_total{client="shop/worker", server="billing/api", connection_type="", failed="false"}
+```
+
+| Label | Value |
+|---|---|
+| `client` | `<namespace>/<deployment>`, `<namespace>/other` for a pod without a Deployment, or `user` for a request whose caller sent no trace |
+| `server` | the same form for a callee that sends spans. Otherwise the `server.address` of the caller's `egress.request` span, or `unknown` |
+| `connection_type` | empty when both spans arrived, `virtual_node` when one did |
+| `failed` | `true` when one of the spans has an error |
+
+- **Names.** They come from the Kubernetes API through the pod's address. What a pod claims in
+  `service.name` or `k8s.*` is deleted first. `-primary` is cut off, so Flagger's primary and canary
+  are one node. A span from an address that belongs to no known pod, such as one from a pod on the
+  host network, gives no arrow.
+- **Hosts.** `baukit-egress` sets `server.address` to a host the operator listed or to `user-chosen`.
+  A span with another name than `egress.request` can hold a host that a user typed, so its callee is
+  `unknown`.
+- **Limits.** The connector keeps at most 10000 open calls for 15s and forgets a series after 15
+  minutes without a call. The PodMonitor `service-graph` drops the latency histograms, and a scrape
+  with more than 2000 series fails.
+
+**The connector is alpha.** Its metric, labels and settings may change in any collector release.
+What breaks then is the observed part of the platform map: calls between apps stop appearing as seen.
+Traces, sampling, alerts and the declared map don't read this metric. `lint/check_service_graph.py`
+runs in `validate.sh` and fails when the collector's version differs from the one the connector was
+read against. After an image bump, read the connector's changelog, run
+`python3 deploy/platform/e2e/service_graph.py`, which needs Docker, and then set `READ_AGAINST`.
+
+To switch it off, remove the second `--config` argument in the overlay of `observability-stack` and
+the PodMonitor in the overlay of `observability-monitors`. `config.yaml` works without the other file.
+
+```yaml
+# overlay of observability-stack
+patches:
+  - target:
+      kind: Deployment
+      name: otel-collector
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/args/1
+        value: --config=/etc/otelcol-contrib/service-graph.yaml
+      - op: remove
+        path: /spec/template/spec/containers/0/args/1
+---
+# overlay of observability-monitors
+patches:
+  - patch: |-
+      $patch: delete
+      apiVersion: monitoring.coreos.com/v1
+      kind: PodMonitor
+      metadata:
+        name: service-graph
+        namespace: observability
+```
 
 ## Object-storage switch
 
