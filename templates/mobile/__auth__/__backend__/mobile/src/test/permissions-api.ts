@@ -11,6 +11,7 @@ const HTTP_NO_CONTENT = 204;
 export interface FakeAnswer {
   readonly status: number;
   readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 type Answer = FakeAnswer | ((query: URLSearchParams) => FakeAnswer);
@@ -125,7 +126,9 @@ export class FakeApi {
     const answer = this.#answers.get(call);
     await this.#held.get(call);
     if (answer === undefined) throw new TypeError(`${call} has no answer.`);
-    const { status, body } = typeof answer === 'function' ? answer(query) : answer;
-    return body === undefined ? new Response(null, { status }) : Response.json(body, { status });
+    const { status, body, headers = {} } = typeof answer === 'function' ? answer(query) : answer;
+    return body === undefined
+      ? new Response(null, { status, headers })
+      : Response.json(body, { status, headers });
   }
 }

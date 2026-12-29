@@ -38,6 +38,8 @@ import {
 export interface SignInRequest {
   /** `register` opens the registration form. */
   readonly entry?: LoginEntry;
+  /** Asks a signed-in person for the password again, for an action that needs a recent sign-in. */
+  readonly freshLogin?: boolean;
   /** The page to open after the sign-in, instead of the current one. */
   readonly returnTo?: AppRoute;
   /** The page with a one-time code that the backend keeps. `useSignInReturn` sets it. */
@@ -288,12 +290,16 @@ function useSignInActions(
   const signOutFailed = state.status === 'failed' && !endedSinceSignOut;
   const actions: Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> = {
     signingOut: state.status === 'running',
-    signIn: async ({ entry = 'login', returnRoute } = {}) => {
+    signIn: async ({ entry = 'login', freshLogin, returnRoute } = {}) => {
       setAuthError(undefined);
       forgetSignInRefusal();
       reset();
       try {
-        await authClient.signIn({ entry, ...(returnRoute === undefined ? {} : { returnRoute }) });
+        await authClient.signIn({
+          entry,
+          ...(freshLogin === undefined ? {} : { freshLogin }),
+          ...(returnRoute === undefined ? {} : { returnRoute }),
+        });
       } catch (cause) {
         setAuthError(reported(cause, 'signInNotOpened'));
       }

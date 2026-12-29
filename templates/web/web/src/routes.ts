@@ -19,7 +19,8 @@ export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
  */
 const SIGN_IN_QUERY = {
   '/': ['page', 'item'],
-} as const satisfies RouteQuery<(typeof STATIC_ROUTES)[number]>;
+{% if context.backend %}  '/settings/activity': ['from', 'to'],
+{% endif %}} as const satisfies RouteQuery<(typeof STATIC_ROUTES)[number]>;
 
 /**
  * The query parameters that hold a one-time code, such as `{ '/': ['invite'] }`. The backend keeps the

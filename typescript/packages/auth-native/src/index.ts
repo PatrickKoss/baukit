@@ -147,7 +147,7 @@ export class NativeOidcClient {
   public async signIn(options: SignInOptions = {}): Promise<SignInResult> {
     await this.initialize();
     const metadata = await this.discover();
-    const forceLogin = await this.readForceLogin();
+    const forceLogin = options.freshLogin === true || (await this.readForceLogin());
     let result: AuthorizationResult;
     try {
       result = await this.environment.browser.authorize({

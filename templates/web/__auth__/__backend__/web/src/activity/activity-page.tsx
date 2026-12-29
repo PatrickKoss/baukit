@@ -10,15 +10,17 @@ import { useLanguage } from '../localization/language';
 import { AccountPage, type AccountPageSession } from '../permissions/account-page';
 import { useAccountLoad } from '../permissions/use-account-load';
 import { knownActions } from './action-labels';
+import { Archive } from './archive';
 import { loadActivityCredentials } from './client';
 import { activityCopy } from './copy';
 import { Feed, NoMatch } from './feed';
 import { Filters } from './filters';
+import { ACTIVITY_PAGE } from './options';
 import { useActivityTexts } from './texts';
 import { useSettledText } from './use-settled-text';
 import './activity.css';
 
-function AccountActivity(): ReactElement {
+function AccountActivity({ signIn }: Pick<AccountPageSession, 'signIn'>): ReactElement {
   const [timeZone] = useState(resolvedTimeZone);
   const texts = useActivityTexts(timeZone);
   const { copy, language } = texts;
@@ -70,6 +72,7 @@ function AccountActivity(): ReactElement {
           />
         ) : null}
       </section>
+      {ACTIVITY_PAGE.archive ? <Archive signIn={signIn} texts={texts} /> : null}
     </>
   );
 }
@@ -79,7 +82,7 @@ export function ActivityPage({ session }: { readonly session: AccountPageSession
   const copy = activityCopy[useLanguage()];
   return (
     <AccountPage copy={copy} session={session}>
-      <AccountActivity />
+      <AccountActivity signIn={session.signIn} />
     </AccountPage>
   );
 }

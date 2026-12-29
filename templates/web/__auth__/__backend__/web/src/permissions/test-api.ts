@@ -13,6 +13,7 @@ interface FakeAnswer {
   readonly body?: unknown;
   /** Instead of `body`, when the answer depends on the query. */
   readonly bodyFor?: (query: URLSearchParams) => unknown;
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 export interface FakeRequest {
@@ -129,7 +130,9 @@ export class FakeApi {
     const answer = this.#answers.get(call);
     await this.#held.get(call);
     if (answer === undefined) throw new TypeError(`${call} has no answer.`);
-    const { status, body = answer.bodyFor?.(searchParams) } = answer;
-    return body === undefined ? new Response(null, { status }) : Response.json(body, { status });
+    const { status, headers = {}, body = answer.bodyFor?.(searchParams) } = answer;
+    return body === undefined
+      ? new Response(null, { status, headers })
+      : Response.json(body, { status, headers });
   }
 }

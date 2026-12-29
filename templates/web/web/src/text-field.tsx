@@ -12,6 +12,7 @@ interface TextFieldProps {
   readonly error: string | undefined;
   readonly autoComplete?: 'off';
   readonly inputMode?: 'numeric';
+  readonly type?: 'date';
 }
 
 /** A labelled text input that links its help text and its error for screen readers. */
@@ -24,6 +25,7 @@ export function TextField({
   error,
   autoComplete,
   inputMode,
+  type,
 }: TextFieldProps): ReactElement {
   const id = useId();
   return (
@@ -34,6 +36,7 @@ export function TextField({
         id={id}
         inputMode={inputMode}
         ref={inputRef}
+        type={type}
         value={value}
         onChange={(event) => {
           onChange(event.currentTarget.value);

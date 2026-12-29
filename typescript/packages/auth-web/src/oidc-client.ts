@@ -131,6 +131,7 @@ export class OidcClient {
    */
   public login(options: LoginOptions = {}): Promise<void> {
     if (options.entry === 'register') return this.start(options, SIGNED_IN_QUESTION);
+    if (options.freshLogin === true) return this.start(options, { prompt: 'login' });
     const isAnsweredElsewhere =
       this.environment.sessionStorage.getItem(this.answeredElsewhereStorageKey) !== null;
     return this.start(options, this.freshLogin.demand(this.environment.now(), isAnsweredElsewhere));
@@ -173,7 +174,7 @@ export class OidcClient {
       options,
       repeatedDemand(
         options.entry,
-        this.freshLogin.isRequired(),
+        options.freshLogin === true || this.freshLogin.isRequired(),
         startedAt,
         this.environment.now(),
       ),

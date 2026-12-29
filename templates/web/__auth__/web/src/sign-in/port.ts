@@ -19,9 +19,11 @@ export interface SignInPort {
   readonly handleCallback: () => Promise<boolean>;
   /**
    * `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both, and
-   * they ignore `returnRoute`.
+   * they ignore `returnRoute` and `freshLogin`.
    */
-  readonly signIn: (options?: Pick<BrowserLoginOptions, 'entry' | 'returnRoute'>) => Promise<void>;
+  readonly signIn: (
+    options?: Pick<BrowserLoginOptions, 'entry' | 'freshLogin' | 'returnRoute'>,
+  ) => Promise<void>;
   /** Returns the `returnRoute` of a finished sign-in once. Open it only through `parseHeldPage`. */
   readonly takeReturnRoute?: () => string | undefined;
   /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */

@@ -77,6 +77,9 @@ error page, and they must sign out at Keycloak first. `@baukit/auth-web` avoids 
 The native client does not ask, because the browser sheet closes on every answer: it would open and close once before the
 form, and iOS could ask for permission each time. This limit comes from reading the code. Nobody tested it on a device.
 
+`signIn({ freshLogin: true })` sends `prompt=login`, so the provider asks a signed-in person for the password again. Use
+it when the API refuses an action with `recent_sign_in_required`. The session stays when the person cancels.
+
 Session and force-login keys use dot separators. The default prefix encodes the
 issuer and client ID with SecureStore-safe characters. A custom `storageKeyPrefix`
 must be non-empty and contain only ASCII letters, digits, `.`, `-` and `_`.

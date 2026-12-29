@@ -549,6 +549,40 @@ if (plan.status === 'ready') {
 - `activityParts` returns who did what for one sentence. An unknown action code stays as it is, so give it a text such as "Other action". Unknown kinds of actors become `other`, and unknown kinds of credentials `me_other_way`.
 - Don't store the entries on the device and don't send them to analytics. They are a profile of what a person does.
 
+### Archived activity
+
+With the audit archive the feed keeps 92 days. A backend that mounts the archive routes of `baukit-data-subject`
+lets a person ask for older entries. A worker prepares the result, which opens for 7 days.
+
+```ts
+import {
+  archiveRequestFailure,
+  createActivityArchiveClient,
+  initialArchivePeriod,
+  planArchivePeriod,
+  readArchiveResult,
+} from '@baukit/api-runtime/activity';
+
+const archive = createActivityArchiveClient(runtime.fetch);
+const form = initialArchivePeriod({}, timeZone); // two local days, both included
+const plan = planArchivePeriod(form, timeZone);
+if (plan.status === 'ready') {
+  try {
+    await archive.request(plan.period);
+  } catch (error) {
+    const failure = archiveRequestFailure(error); // { code: 'sign_in_again' }, { code: 'limit', retryAt }, ...
+  }
+}
+const requests = await archive.requests(); // of the last 30 days
+const { entries, next } = await readArchiveResult(archive, requests[0].id, undefined);
+```
+
+- Read a state with `archiveRequestState`. A state that this version does not know becomes `other`, so the list still shows.
+- `nextArchiveCheck(requests)` says after how many milliseconds to load the list again: 30 seconds while a request is queued, otherwise when the first result expires.
+- `sign_in_again` means that the last sign-in is older than 15 minutes. Start a new one with `freshLogin: true` in `login` of `@baukit/auth-web` or `signIn` of `@baukit/auth-native`.
+- `limit` has the time from which the account can ask again. Keep it on the page: the runtime holds the route for a shorter time and then answers `later`.
+- `readArchiveResult` passes over pages without entries. `isArchiveResultGone(error)` is true when the result expired while it was open, so remove its entries from the page.
+
 ## Base origin and path
 
 String inputs resolve against `baseUrl`. A path with one leading `/` stays under
