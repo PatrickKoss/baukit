@@ -11,6 +11,9 @@ export const PAGE_WITHOUT_APP = '/without-the-app';
 export const FREEZE_PATH = '/freeze';
 /** A service worker with the caching rules of the export. The generated app registers none. */
 export const WORKER_PATH = '/sw.js';
+/** Keeps the page with a one-time code during the sign-in. */
+export const HOLD_PATH = '/auth/session/return';
+export const REDEEM_PATH = '/tickets/redeem';
 /** The page that the worker stores while it installs. */
 export const START_PAGE = '/index.html';
 
@@ -81,6 +84,7 @@ export class AppServer {
   #origin;
   #server;
   #session;
+  #returnPage;
   #signIns = 0;
   #tokens = 0;
   #tokensExpireAt = 0;
@@ -176,13 +180,17 @@ export class AppServer {
 
   #sessionRoute({ pathname }, body) {
     if (pathname === '/auth/session/exchange') {
-      const { code } = JSON.parse(body);
+      const { code, returnKey } = JSON.parse(body);
       this.#signIns += 1;
       this.#session = {
         account: ACCOUNTS.find(({ name }) => name === code),
         sid: `session-${this.#signIns}`,
       };
-      return json(this.#issueToken());
+      return json({ ...this.#issueToken(), returnRoute: this.#takeReturnRoute(returnKey) });
+    }
+    if (pathname === HOLD_PATH) {
+      this.#returnPage = JSON.parse(body);
+      return { status: 204 };
     }
     if (pathname === '/auth/session/refresh') {
       if (this.outage) return failed(503, 'unavailable');
@@ -197,7 +205,7 @@ export class AppServer {
 
   #api({ method, headers }, { pathname }) {
     if (pathname === PAGE_WITHOUT_APP) return html('<!doctype html><title>No app</title>');
-    if (pathname === FREEZE_PATH) return { status: 204 };
+    if (pathname === FREEZE_PATH || pathname === REDEEM_PATH) return { status: 204 };
     if (pathname !== '/me' && pathname !== '/items') return undefined;
     const claims = headers.authorization?.split('.')[1] ?? '';
     const caller = ACCOUNTS.find(({ subject }) =>
@@ -212,6 +220,13 @@ export class AppServer {
     this.erase(caller);
     const completedAt = new Date().toISOString();
     return json({ status: 'completed', operationId: OPERATION_ID, completedAt });
+  }
+
+  #takeReturnRoute(returnKey) {
+    if (returnKey === undefined || this.#returnPage?.returnKey !== returnKey) return undefined;
+    const { route } = this.#returnPage;
+    this.#returnPage = undefined;
+    return route;
   }
 
   #issueToken() {

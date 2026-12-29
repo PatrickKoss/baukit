@@ -21,7 +21,7 @@ const DELETE: Access = Granted(&[ITEMS_DELETE]);
 ///
 /// `Public` also marks the routes that check their caller themselves:
 ///
-/// - `/auth/session/*` checks the session cookie and the origin.
+/// - `/auth/session/*` checks the origin, and `refresh` and `logout` also the session cookie.
 {% if context.mcp %}/// - `/mcp` checks an access token of its own audience, and answers 405 to GET and DELETE.
 {% endif %}{% if context.platform %}/// - `/platform/inbound` checks the signature of the hub.
 {% endif %}pub const ROUTES: &[Route] = &[
@@ -55,6 +55,7 @@ const DELETE: Access = Granted(&[ITEMS_DELETE]);
     (Method::POST, "/platform/inbound", Public),
 {% endif %}    (Method::GET, "/.well-known/security.txt", Public),
     (Method::POST, "/telemetry/v1/logs", Public),
+    (Method::POST, "/auth/session/return", Public),
     (Method::POST, "/auth/session/exchange", Public),
     (Method::POST, "/auth/session/refresh", Public),
     (Method::POST, "/auth/session/logout", Public),

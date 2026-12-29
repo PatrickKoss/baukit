@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-{% if context.pwa and not context.web %}import { useNavigationContainerRef, usePathname, useSegments } from 'expo-router';
+{% if context.pwa and not context.web %}import { Platform } from 'react-native';
+{% endif %}{% if context.pwa and not context.web %}import { useNavigationContainerRef, usePathname, useSegments } from 'expo-router';
 {% else %}import {
   useGlobalSearchParams,
   useNavigationContainerRef,
   usePathname,
   useSegments,
 } from 'expo-router';
-{% endif %}import { useOpenLink } from '@baukit/navigation/expo-router';
+{% endif %}import { dropHeldParams, holdParams } from '@baukit/navigation';
+import { useOpenLink } from '@baukit/navigation/expo-router';
 
-import { keepRoute } from './kept-route';
+{% if context.pwa and not context.web %}import { heldPage } from './held-page';
+{% endif %}import { keepRoute } from './kept-route';
 import {
   claimShownLink,
   consumeOpenedLink,
@@ -19,7 +22,7 @@ import {
   subscribeOpenedLink,
   type OpenedLink,
 } from './opened-link';
-import { parseAppRoute, type AppRoute } from './routes';
+import { parseAppRoute, parseHeldPage, type AppRoute } from './routes';
 {% if context.pwa and not context.web %}import { openedPage, pathOf, takeSignInReturn, useReturnTo } from './web-sign-in-return';
 {% endif %}
 const START_ROUTE = '/';
@@ -82,7 +85,24 @@ function startRoute(
   return link?.missed === true && current === START_ROUTE ? link.href : null;
 }
 
-/** The key of the route that the navigator of the root layout is on, or `null` until it is there. */
+/** Leaves the one-time code of a page out of its address. The screen reads it with `useHeldParams`. */
+function withoutSecret(route: OpenedLink['href'] | null): OpenedLink['href'] | null {
+  const page = parseHeldPage(route);
+  if (page === null) return route;
+  holdParams(page);
+  return parseAppRoute(page.opensAt);
+}
+
+{% if context.pwa and not context.web %}/** A web page that starts with a session keeps its address, because the page load did not sign in. */
+function routeToOpen(
+  chosen: AppRoute | null,
+  started: OpenedLink['href'] | null,
+): OpenedLink['href'] | null {
+  if (chosen === null && Platform.OS === 'web') return started;
+  return withoutSecret(chosen ?? started);
+}
+
+{% endif %}/** The key of the route that the navigator of the root layout is on, or `null` until it is there. */
 function openRouteKey(container: ReturnType<typeof useNavigationContainerRef>): string | null {
   const root = container.current?.getRootState();
   const navigator = root?.routes[root.index]?.state;
@@ -145,7 +165,11 @@ function useNavigationDropsLink(
 export function useLinkForOneAccount(account: string | undefined): void {
   const lastAccount = useRef<string>(undefined);
   useEffect(() => {
-    if (lastAccount.current !== undefined && lastAccount.current !== account) endOpenedLink();
+    if (lastAccount.current !== undefined && lastAccount.current !== account) {
+      endOpenedLink();
+      dropHeldParams();
+{% if context.pwa and not context.web %}      heldPage.drop();
+{% endif %}    }
     if (account !== undefined) claimShownLink();
     lastAccount.current = account;
   }, [account]);
@@ -186,8 +210,8 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
     const started = startRoute(phase.current, link, opened.current, pathname);
     const requested = isNewerLink(link, linkBeforeReturnTo.current) ? null : pending.current;
 {% if context.pwa and not context.web %}    const remembered = takeSignInReturn();
-    const route = requested ?? remembered ?? started;
-{% else %}    const route = requested ?? started;
+    const route = routeToOpen(requested ?? remembered, started);
+{% else %}    const route = withoutSecret(requested ?? started);
 {% endif %}    pending.current = null;
     if (route !== null || link?.missed === false) phase.current = 'over';
     if (phase.current === 'over') {

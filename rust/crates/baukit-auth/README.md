@@ -916,11 +916,12 @@ code and verifier to the backend, and keeps only the short-lived access token
 in memory. Setup in a generated backend is in the
 [auth guide](../../../docs/guide/auth.md).
 
-`router(state)` builds three routes under `BROWSER_SESSION_PATH_PREFIX`
+`router(state)` builds four routes under `BROWSER_SESSION_PATH_PREFIX`
 (`/auth/session`):
 
 | Route | Does |
 |---|---|
+| `POST /auth/session/return` | Keeps the page `route`, whose address holds a one-time code, for the tab with `returnKey` in an encrypted cookie for 30 minutes. It needs no session. An exchange with the same `returnKey` answers it as `returnRoute`. |
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
 | `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. A `401` leaves the cookie as it is, because a sign-in in another tab may have replaced it by the time the answer arrives. |
 | `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A replaced cookie that a refresh would treat as reuse revokes the family and answers `204`. |

@@ -174,3 +174,10 @@ path = "fuzz_targets/suite_return_url.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "return_page"
+path = "fuzz_targets/return_page.rs"
+test = false
+doc = false
+bench = false

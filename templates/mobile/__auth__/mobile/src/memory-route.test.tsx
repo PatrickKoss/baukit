@@ -80,7 +80,7 @@ jest.mock('@baukit/navigation/expo-router', () => ({
   useWebHistorySnapshot: jest.fn(),
 }));
 jest.mock('./routes', () => {
-  const { createRouteGuard } =
+  const { createHeldRouteGuard, createRouteGuard } =
     jest.requireActual<typeof import('@baukit/navigation')>('@baukit/navigation');
   const routes = [
     '/',
@@ -97,6 +97,7 @@ jest.mock('./routes', () => {
   return {
     parseAppRoute: createRouteGuard(routes),
     parseStoredRoute: createRouteGuard(routes, { storage }),
+    parseHeldPage: createHeldRouteGuard(routes, { storage }),
     parseSignInReturn: createRouteGuard(routes, {
       keepQuery: { '/items/[id]': ['tab'], '/invite/[token]': ['tab'] },
       storage,

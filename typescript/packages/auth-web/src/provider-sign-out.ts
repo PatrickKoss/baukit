@@ -72,7 +72,8 @@ export class ProviderSignOut {
     return isString(state) ? { state, login: readLoginOptions(value?.['login']) } : undefined;
   }
 
-  private announce(address: string, login: LoginOptions): string {
+  private announce(address: string, options: LoginOptions): string {
+    const login = readLoginOptions(options);
     const state = randomUrlSafe(this.environment.crypto, STATE_ENTROPY_BYTES);
     this.environment.sessionStorage.setItem(this.storageKey, JSON.stringify({ state, login }));
     const url = new URL(address);

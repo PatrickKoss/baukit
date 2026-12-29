@@ -3,7 +3,16 @@ import type { ReactNode } from 'react';
 
 export * from './back-or-replace.js';
 export {
+  dropHeldParams,
+  holdParams,
+  useHeldParams,
+  type HeldPage,
+  type HeldParams,
+} from './held-params.js';
+export { createHeldRouteGuard, type HeldRouteOptions } from './held-route.js';
+export {
   createRouteGuard,
+  type OpensAt,
   type RouteGuardOptions,
   type RouteOf,
   type RouteQuery,

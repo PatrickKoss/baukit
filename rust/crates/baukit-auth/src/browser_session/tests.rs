@@ -624,7 +624,7 @@ async fn csrf_matrix_rejects_every_incomplete_request() -> TestResult {
     )
     .await?;
     for (name, origin, marker) in csrf_cases() {
-        for path in ["exchange", "refresh", "logout"] {
+        for path in ["return", "exchange", "refresh", "logout"] {
             let mut builder = Request::post(format!("/auth/session/{path}"));
             if let Some(origin) = origin {
                 builder = builder.header(ORIGIN, origin);
@@ -1265,6 +1265,9 @@ mod login_audit;
 #[path = "memory_store_tests.rs"]
 mod memory_store;
 use memory_store::MemoryStore;
+
+#[path = "return_page_tests.rs"]
+mod return_page;
 
 #[path = "pending_rotation_tests.rs"]
 mod pending_rotation;

@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { createSignInReturn } from '@baukit/navigation';
+import { createSignInReturn, holdParams, type HeldPage } from '@baukit/navigation';
 
-import type { AuthSession } from './auth-session';
+import { authClient } from './auth';
+import type { AuthSession, SignInRequest } from './auth-session';
 import { PRODUCT_NAME } from './product';
-import { parseSignInReturn } from './routes';
+import { parseHeldPage, parseSignInReturn } from './routes';
 
 const START_PAGE = '/';
 
@@ -16,18 +17,54 @@ const signInReturn = createSignInReturn({
 const currentPage = (): string =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
-/** The page of a session that ended on purpose. The next account does not return to it. */
-function useLeftPage(session: AuthSession): () => string | undefined {
+interface LeftPage {
+  readonly page: string;
+  readonly hasExpired: boolean;
+}
+
+/** The page on which the session ended. */
+function useLeftPage(session: AuthSession): () => LeftPage | undefined {
   const { authenticated, sessionExpiredReason } = session;
   const wasAuthenticated = useRef(false);
-  const left = useRef<string>(undefined);
+  const left = useRef<LeftPage>(undefined);
   useEffect(() => {
     if (wasAuthenticated.current && !authenticated) {
-      left.current = sessionExpiredReason === 'refresh_rejected' ? undefined : currentPage();
+      left.current = {
+        page: currentPage(),
+        hasExpired: sessionExpiredReason === 'refresh_rejected',
+      };
     }
     wasAuthenticated.current = authenticated;
   }, [authenticated, sessionExpiredReason]);
   return () => left.current;
+}
+
+/**
+ * The page to return to, or `null`. Nobody returns to a page on which a session ended on purpose. A page
+ * with a one-time code also goes when the session expired there, because another person can sign in next.
+ */
+function returnTarget(page: string, left: LeftPage | undefined): string | null {
+  if (page !== left?.page) return page;
+  return left.hasExpired && parseHeldPage(page) === null ? page : null;
+}
+
+/** On the start page the client can still bring back the page of a sign-in that stopped. */
+function returnRoute(
+  target: string | null,
+  held: HeldPage | null,
+): Pick<SignInRequest, 'returnRoute'> {
+  if (held !== null) return { returnRoute: held.route };
+  return parseSignInReturn(target) === START_PAGE ? {} : { returnRoute: null };
+}
+
+/** The address to open after a sign-in. The one-time code of a page goes to memory, not into it. */
+function takeAddress(): string | null {
+  const held = parseHeldPage(authClient.takeReturnRoute?.());
+  const route = signInReturn.take();
+  if (parseSignInReturn(currentPage()) !== START_PAGE) return null;
+  if (held === null) return route;
+  holdParams(held);
+  return held.opensAt;
 }
 
 /**
@@ -41,17 +78,18 @@ export function useSignInReturn(session: AuthSession, refreshSearch: () => void)
   useEffect(() => {
     if (finishingSignIn || !(authenticated || cameFromProvider.current)) return;
     cameFromProvider.current = false;
-    const route = signInReturn.take();
-    if (route === null || parseSignInReturn(currentPage()) !== START_PAGE) return;
-    window.history.replaceState(null, '', route);
+    const address = takeAddress();
+    if (address === null) return;
+    window.history.replaceState(null, '', address);
     refreshSearch();
   }, [authenticated, finishingSignIn, refreshSearch]);
   return {
     ...session,
     signIn: (options = {}) => {
-      const page = currentPage();
-      signInReturn.remember(options.returnTo ?? (page === leftPage() ? null : page));
-      return session.signIn(options);
+      const target = options.returnTo ?? returnTarget(currentPage(), leftPage());
+      const held = parseHeldPage(target);
+      signInReturn.remember(held === null ? target : null);
+      return session.signIn({ ...options, ...returnRoute(target, held) });
     },
   };
 }

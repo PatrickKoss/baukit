@@ -7,11 +7,12 @@ import {
   useRouter,
   useSegments,
 } from 'expo-router';
-import { createSignInReturn } from '@baukit/navigation';
+import { createSignInReturn, holdParams } from '@baukit/navigation';
 
 import type { ProductAuth } from './auth';
+import { heldPage } from './held-page';
 import { PRODUCT_NAME } from './product';
-import { parseSignInReturn, type AppRoute } from './routes';
+import { parseAppRoute, parseHeldPage, parseSignInReturn, type AppRoute } from './routes';
 
 const START_ROUTE = '/';
 const SIGN_IN_GROUP = '(auth)';
@@ -33,15 +34,21 @@ const signInReturn = createSignInReturn({
 /**
  * Keeps the route of `returnTo` across the page load that ends a sign-in in the browser. Of its query
  * it keeps the parameters that `SIGN_IN_QUERY` in `routes.ts` names, and it drops the fragment. It
- * keeps no route that `ROUTE_STORAGE` there leaves in memory.
+ * keeps no route that `ROUTE_STORAGE` there leaves in memory. The backend keeps a page with a one-time
+ * code, and the browser stores nothing of it.
  */
 export function rememberSignInReturn(returnTo: unknown): void {
-  if (Platform.OS === 'web') signInReturn.remember(returnTo);
+  if (Platform.OS !== 'web') return;
+  signInReturn.remember(heldPage.request(returnTo) ? null : returnTo);
 }
 
-/** Returns the kept route once. */
+/** Returns the kept route once. A page with a one-time code opens at its address without the code. */
 export function takeSignInReturn(): AppRoute | null {
-  return Platform.OS === 'web' ? signInReturn.take() : null;
+  if (Platform.OS !== 'web') return null;
+  const page = heldPage.takeArrived();
+  if (page === null) return signInReturn.take();
+  holdParams(page);
+  return parseAppRoute(page.opensAt);
 }
 
 /** The page of a page load, with its query. On native it is only the path. */
@@ -81,7 +88,8 @@ export function pathOf(route: string): string {
 /**
  * Gives the sign-in screen of the web build a `returnTo` with the page that a link opened, or on which
  * the session expired. A sign-out drops the page, so that the next account does not open it, and so
- * does a newer `returnTo` or a screen that needs no session.
+ * does a newer `returnTo` or a screen that needs no session. A page with a one-time code gets no
+ * `returnTo`, because the address would show the code. It waits in `held-page.ts`.
  */
 export function useWebSignInReturn(
   signedIn: boolean,
@@ -94,11 +102,18 @@ export function useWebSignInReturn(
   const pathname = usePathname();
   const onSignInScreen = useSegments()[0] === SIGN_IN_GROUP;
   const expired = sessionExpiredReason === 'refresh_rejected';
-  const [opened] = useState(() => parseSignInReturn(openedPage(pathname)));
+  const [held] = useState(() =>
+    Platform.OS === 'web' ? parseHeldPage(openedPage(pathname)) : null,
+  );
+  const [opened] = useState(() => (held === null ? parseSignInReturn(openedPage(pathname)) : null));
   const route = useRef(opened);
   const wasSignedIn = useRef(false);
   useEffect(() => {
+    heldPage.waitForSignIn(held);
+  }, [held]);
+  useEffect(() => {
     if (signedIn) {
+      heldPage.waitForSignIn(null);
       route.current = openPage(pathname, container);
       wasSignedIn.current = true;
       return;
@@ -112,6 +127,7 @@ export function useWebSignInReturn(
     if (!onSignInScreen) {
       const isOpen = route.current !== null && pathOf(route.current) === pathname;
       if (pathname !== START_ROUTE && !isOpen) route.current = null;
+      if (pathname !== START_ROUTE) heldPage.leaveFor(pathname);
       return;
     }
     const waiting = route.current;
