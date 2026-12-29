@@ -1,0 +1,23 @@
+groups:
+  - name: baukit-service-graph-edges
+    interval: 5m
+    rules:
+      # When a workload last called another one, kept for 90 days, in the form of
+      # baukit:egress_edge_last_seen:timestamp_seconds. Only calls with a span from both ends: a pod
+      # can report any host as its callee, and each one would stay here for 90 days.
+      - record: baukit:service_graph_edge_last_seen:timestamp_seconds
+        expr: |
+          max by (client, server) (
+            (
+              time() * (0 * traces_service_graph_request_total{connection_type="",client!="user"} + 1)
+              and (increase(traces_service_graph_request_total{connection_type="",client!="user"}[10m]) > 0)
+            )
+            or
+            (
+              time() * (0 * traces_service_graph_request_total{connection_type="",client!="user"} + 1)
+              and (traces_service_graph_request_total{connection_type="",client!="user"} > 0)
+              unless traces_service_graph_request_total{connection_type="",client!="user"} offset 10m
+            )
+            or
+            last_over_time(baukit:service_graph_edge_last_seen:timestamp_seconds[7d])
+          ) > time() - 90 * 86400

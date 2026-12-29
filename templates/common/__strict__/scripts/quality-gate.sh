@@ -1369,28 +1369,28 @@ step_android_build() {
 }
 
 step_android_boot() {
-  BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android-env.sh boot
+  BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android.sh boot
   count uncounted "boots the emulator"
 }
 
 step_android_stop() {
-  bash mobile/scripts/qa/android-env.sh stop
+  bash mobile/scripts/qa/android.sh stop
   count uncounted "stops the emulator"
 }
 
 step_android_e2e() {
   status=0
-  bash mobile/scripts/qa/android-env.sh check || status=$?
+  bash mobile/scripts/qa/android.sh serial || status=$?
   if [ "$status" -eq 0 ]; then
     bash mobile/scripts/qa/services.sh start || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    BAUKIT_QA_SKIP_BUILD=1 bash mobile/scripts/qa/android-env.sh prepare || status=$?
+    BAUKIT_QA_SKIP_BUILD=1 bash mobile/scripts/qa/android.sh install || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    counted bash mobile/scripts/qa/run-maestro.sh android || status=$?
+    counted env BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/run-maestro.sh android || status=$?
   fi
-  bash mobile/scripts/qa/android-env.sh stop || status=$?
+  bash mobile/scripts/qa/android.sh stop || status=$?
   return "$status"
 }
 {% endif %}

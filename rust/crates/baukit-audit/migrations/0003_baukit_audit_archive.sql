@@ -23,12 +23,16 @@ CREATE INDEX IF NOT EXISTS baukit_audit_archive_chains_oldest
 
 -- A run writes its row before its first object. Until the deadline it may still send objects. The
 -- columns after the deadline are NULL until the row is stored, and in a segment of the activity log.
+-- stores holds the ids of the stores with its copies.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_segments (
     id uuid PRIMARY KEY,
     kind text NOT NULL CHECK (kind IN ('main', 'consent', 'billing', 'activity')),
     tenant_id text NULL REFERENCES baukit_audit_archive_chains (tenant_id),
     status text NOT NULL CHECK (status IN ('writing', 'stored', 'abandoned', 'expiring', 'emptied')),
-    copies bigint NOT NULL CHECK (copies BETWEEN 1 AND 2),
+    stores text[] NOT NULL CHECK (
+        cardinality(stores) BETWEEN 1 AND 2 AND array_position(stores, NULL) IS NULL
+        AND stores[1] IS DISTINCT FROM stores[2]
+    ),
     deadline timestamptz NOT NULL,
     first_seq bigint NULL,
     last_seq bigint NULL,
@@ -58,13 +62,15 @@ CREATE INDEX IF NOT EXISTS baukit_audit_archive_segments_status
     ON baukit_audit_archive_segments (status, deadline);
 
 -- The digest that every copy of an object was read back with. The row of a payload object goes when
--- the object is deleted. last_at is the time of its last entry, NULL for headers, blocks and consents.
+-- the object is deleted, and removing is true from before the first of its copies is. last_at is the time
+-- of its last entry, NULL for headers, blocks and consents.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_objects (
     segment uuid NOT NULL REFERENCES baukit_audit_archive_segments (id) ON DELETE CASCADE,
     part text NOT NULL,
     length bigint NOT NULL CHECK (length > 0),
     sha256 bytea NOT NULL CHECK (length(sha256) = 32),
     last_at timestamptz NULL,
+    removing boolean NOT NULL DEFAULT false,
     PRIMARY KEY (segment, part),
     CHECK (last_at IS NOT NULL OR part IN ('headers', 'blocks', 'consent'))
 );
@@ -144,6 +150,33 @@ CREATE OR REPLACE TRIGGER baukit_audit_archive_anchor_guard
     FOR EACH ROW WHEN (NEW.anchor_seq <> OLD.anchor_seq)
     EXECUTE FUNCTION baukit_audit_archive_anchor_guard();
 
+-- Ends archived consents in the transaction that writes the ending, whichever version of the application
+-- writes it, so the end is known before retention empties the payload that names the purpose. An erasure in
+-- the main chain ends the consents given up to its time too, because an older version writes none to the
+-- consent chain once the consents are archived. The rule is the one of consent_end in baukit-audit.
+CREATE OR REPLACE FUNCTION baukit_audit_archive_end_consents() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    UPDATE baukit_audit_archived_consents AS consent SET ended_at = NEW.occurred_at
+    WHERE consent.tenant_id IN (NEW.tenant_id, left(NEW.tenant_id, -8), NEW.tenant_id || '#consent')
+        AND consent.subject = NEW.subject
+        AND consent.event_type = 'consent_changed' AND consent.change <> 'withdrawn'
+        AND (consent.ended_at IS NULL OR consent.ended_at > NEW.occurred_at)
+        AND (NEW.event_type = 'subject_erased' OR consent.purpose = NEW.payload->>'purpose')
+        AND (consent.tenant_id = NEW.tenant_id
+            OR (consent.data_class = 'privacy' AND right(NEW.tenant_id, 8) = '#consent'
+                AND consent.tenant_id = left(NEW.tenant_id, -8))
+            OR (NEW.event_type = 'subject_erased' AND consent.tenant_id = NEW.tenant_id || '#consent'
+                AND consent.occurred_at <= NEW.occurred_at));
+    RETURN NULL;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER baukit_audit_archive_end_consents
+    AFTER INSERT ON baukit_audit_entries
+    FOR EACH ROW WHEN (NEW.event_type IN ('consent_changed', 'subject_erased'))
+    EXECUTE FUNCTION baukit_audit_archive_end_consents();
+
 -- The archive of a chain begins with its first segment and then only loses segments at the front.
 CREATE OR REPLACE FUNCTION baukit_audit_archive_chains_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -184,8 +217,8 @@ BEGIN
     IF TG_OP = 'DELETE' AND OLD.status = 'emptied' THEN
         RETURN OLD;
     END IF;
-    IF TG_OP = 'UPDATE' AND (NEW.id, NEW.kind, NEW.tenant_id, NEW.copies, NEW.deadline)
-            IS NOT DISTINCT FROM (OLD.id, OLD.kind, OLD.tenant_id, OLD.copies, OLD.deadline) THEN
+    IF TG_OP = 'UPDATE' AND (NEW.id, NEW.kind, NEW.tenant_id, NEW.stores, NEW.deadline)
+            IS NOT DISTINCT FROM (OLD.id, OLD.kind, OLD.tenant_id, OLD.stores, OLD.deadline) THEN
         IF OLD.status = 'writing' AND NEW.status IN ('stored', 'abandoned') THEN
             RETURN NEW;
         END IF;
@@ -235,7 +268,8 @@ DECLARE
 BEGIN
     FOREACH guard IN ARRAY ARRAY[
         'baukit_audit_archive_follow_head', 'baukit_audit_archive_anchor_guard',
-        'baukit_audit_archive_chains_guard', 'baukit_audit_archive_segments_guard'
+        'baukit_audit_archive_end_consents', 'baukit_audit_archive_chains_guard',
+        'baukit_audit_archive_segments_guard'
     ] LOOP
         EXECUTE format(
             'ALTER FUNCTION %I.%I() SET search_path = pg_catalog, %I, pg_temp', tables, guard, tables

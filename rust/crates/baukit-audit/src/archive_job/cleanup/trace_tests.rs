@@ -131,8 +131,8 @@ impl ChainWork<'_> {
 impl ActivityWork<'_> {
     async fn step(&mut self, rows: i64) -> Result<Did, Failure> {
         let Some(feeds) = &self.feeds else {
-            let read = match self.run.tables.oldest_due().await? {
-                Some(start) => self.run.tables.read(start, rows).await?,
+            let read = match self.run.tables.oldest_due(&[]).await? {
+                Some(start) => self.run.tables.read(start, rows, &[]).await?.feeds,
                 None => Feeds::new(),
             };
             if read.is_empty() {
@@ -310,7 +310,9 @@ impl<'a> World<'a> {
             if let Some(now) = now.filter(|now| now.status == "stored" && row.status == "stored") {
                 for part in row.parts.difference(&now.parts) {
                     let class = if part == "security" { "short" } else { "long" };
-                    lines.push(("DeletePayload", args.clone().with("class", class)));
+                    for event in ["MarkPayload", "DeletePayload"] {
+                        lines.push((event, args.clone().with("class", class)));
+                    }
                 }
             }
             if row.status == "stored" && status != "stored" {
@@ -556,13 +558,14 @@ impl<'a> World<'a> {
             tables: CleanupTables::new(self.fixture.base.pool.clone()),
             stores: &self.fixture.stores,
             policy,
+            clock: &SystemClock,
         };
         let before = self.rows().await?;
         match self.rng.index(4) {
             0 => drop(cleanup.tables.give_up_overdue().await?),
-            1 => drop(cleanup.delete_payloads().await?),
+            1 => assert_eq!(cleanup.delete_payloads().await?.refused, 0),
             2 => cleanup.end_segments().await?,
-            _ => drop(cleanup.delete_segments().await?),
+            _ => assert_eq!(cleanup.delete_segments().await?.refused, 0),
         }
         self.removed(&before).await
     }

@@ -11,10 +11,10 @@ use crate::{
     ConsentChange, DataClass, MemoryArchiveStore, RetentionPolicy,
     archive_job::{
         fixture::{
-            Fixture, LyingStore, OLD_DAYS, TestResult, chain_of, consent, erased, key, login,
-            main_of, purchase,
+            Fixture, LyingStore, OLD_DAYS, SlowClock, TestResult, chain_of, consent, erased, key,
+            login, main_of, one, purchase, two,
         },
-        limits::BATCH_ROWS,
+        limits::{ARCHIVE_TIME, BATCH_ROWS},
         service::AuditArchive,
     },
 };
@@ -44,7 +44,7 @@ async fn a_run_that_stops_after_any_step_loses_and_doubles_nothing() -> TestResu
         let all = fixture.mixed_chain(&tenant).await?;
         let key = main_of(&tenant)?;
         let store = MemoryArchiveStore::new();
-        let stores = ArchiveStores::One(store.clone());
+        let stores = one(&store);
 
         let run = ChainRun::begin(&fixture.tables, &stores, &SystemClock, &key)
             .await?
@@ -97,7 +97,7 @@ async fn a_run_does_not_delete_before_it_reads_every_object_back() -> TestResult
         truncates: true,
         ..LyingStore::default()
     };
-    let stores = ArchiveStores::One(store.clone());
+    let stores = one(&store);
 
     let failed = archive_batch(&fixture.tables, &stores, &SystemClock, &key, BATCH_ROWS).await;
     assert!(
@@ -116,7 +116,7 @@ async fn a_name_that_is_taken_does_not_count_as_stored() -> TestResult {
     let all = fixture.mixed_chain("tenant-a").await?;
     let key = main_of("tenant-a")?;
     let store = MemoryArchiveStore::new();
-    let stores = ArchiveStores::One(store.clone());
+    let stores = one(&store);
 
     let run = ChainRun::begin(&fixture.tables, &stores, &SystemClock, &key)
         .await?
@@ -143,7 +143,7 @@ async fn a_store_that_loses_answers_still_gets_the_entries() -> TestResult {
         loses_answers: true,
         ..LyingStore::default()
     };
-    let stores = ArchiveStores::One(store.clone());
+    let stores = one(&store);
 
     let done = archive_batch(&fixture.tables, &stores, &SystemClock, &key, BATCH_ROWS).await?;
     assert!(matches!(done, ChainOutcome::Stored(4)), "{done:?}");
@@ -159,7 +159,7 @@ async fn an_object_that_lands_late_does_not_disturb_the_next_run() -> TestResult
     let all = fixture.mixed_chain("tenant-a").await?;
     let key = main_of("tenant-a")?;
     let store = MemoryArchiveStore::new();
-    let stores = ArchiveStores::One(store.clone());
+    let stores = one(&store);
 
     store.delay_next_put();
     let failed = archive_batch(&fixture.tables, &stores, &SystemClock, &key, BATCH_ROWS).await;
@@ -180,7 +180,7 @@ async fn a_run_that_lost_its_row_deletes_nothing() -> TestResult {
     let all = fixture.mixed_chain("tenant-a").await?;
     let key = main_of("tenant-a")?;
     let store = MemoryArchiveStore::new();
-    let stores = ArchiveStores::One(store.clone());
+    let stores = one(&store);
 
     let slow = ChainRun::begin(&fixture.tables, &stores, &SystemClock, &key)
         .await?
@@ -211,7 +211,7 @@ async fn a_run_deletes_only_the_rows_that_its_segment_holds() -> TestResult {
     fixture.mixed_chain("tenant-a").await?;
     let key = main_of("tenant-a")?;
     let store = MemoryArchiveStore::new();
-    let stores = ArchiveStores::One(store.clone());
+    let stores = one(&store);
 
     let run = ChainRun::begin(&fixture.tables, &stores, &SystemClock, &key)
         .await?
@@ -245,7 +245,7 @@ async fn a_long_chain_leaves_in_segments_of_a_week() -> TestResult {
     let key = main_of("tenant-a")?;
     let all = fixture.rows(&key).await?;
     let store = MemoryArchiveStore::new();
-    let archive = fixture.archive(ArchiveStores::One(store.clone())).await?;
+    let archive = fixture.archive(one(&store)).await?;
 
     let done = archive.archive_chains().await?;
     assert_eq!((done.segments, done.entries), (3, 4));
@@ -262,32 +262,58 @@ async fn billing_entries_leave_only_with_two_copies() -> TestResult {
     let all = fixture.rows(&key).await?;
     let first = MemoryArchiveStore::new();
 
-    let one = fixture.archive(ArchiveStores::One(first.clone())).await?;
-    assert_eq!(one.archive_chains().await?.segments, 0);
+    let archive = fixture.archive(one(&first)).await?;
+    assert_eq!(archive.archive_chains().await?.segments, 0);
     assert_eq!(fixture.rows(&key).await?, all);
 
     let unreachable = MemoryArchiveStore::new();
     unreachable.set_reachable(false);
-    let two = fixture
-        .archive(ArchiveStores::Two {
-            first: first.clone(),
-            second: unreachable,
-        })
-        .await?;
-    assert!(two.archive_chains().await.is_err());
+    let archive = fixture.archive(two(&first, &unreachable)).await?;
+    assert!(archive.archive_chains().await.is_err());
     assert_eq!(fixture.rows(&key).await?, all);
 
     let second = MemoryArchiveStore::new();
-    let two = fixture
-        .archive(ArchiveStores::Two {
-            first: first.clone(),
-            second: second.clone(),
-        })
-        .await?;
-    assert_eq!(two.archive_chains().await?.segments, 1);
+    let archive = fixture.archive(two(&first, &second)).await?;
+    assert_eq!(archive.archive_chains().await?.segments, 1);
     assert_eq!(fixture.rows(&key).await?, []);
     assert_eq!(fixture.archived(&key, &first).await?, all);
     assert_eq!(fixture.archived(&key, &second).await?, all);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn one_call_archives_every_chain_that_is_due() -> TestResult {
+    const CHAINS: u64 = 210;
+    let fixture = Fixture::new().await?;
+    for tenant in 0..CHAINS {
+        fixture
+            .append(&format!("tenant-{tenant}"), &login(1), OLD_DAYS)
+            .await?;
+    }
+    let archive = fixture.archive(one(&MemoryArchiveStore::new())).await?;
+
+    let done = archive.archive_chains().await?;
+
+    assert_eq!((done.segments, done.unfinished), (CHAINS, false));
+    assert_eq!(archive.oldest_due_age().await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_call_without_time_left_says_that_it_is_unfinished() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.mixed_chain("tenant-a").await?;
+    let store = MemoryArchiveStore::new();
+    let archive = fixture.archive(one(&store)).await?;
+
+    let slow = archive.clone().with_clock(SlowClock::new(ARCHIVE_TIME));
+    let done = slow.archive_chains().await?;
+
+    assert_eq!((done.segments, done.unfinished), (0, true));
+    assert_eq!(archive.archive_chains().await?.segments, 1);
+    assert!(!archive.archive_chains().await?.unfinished);
     Ok(())
 }
 
@@ -299,12 +325,7 @@ async fn the_same_store_twice_is_not_two_copies() -> TestResult {
     let key = key("tenant-a", AuditChain::Billing)?;
     let all = fixture.rows(&key).await?;
     let store = MemoryArchiveStore::new();
-    let archive = fixture
-        .archive(ArchiveStores::Two {
-            first: store.clone(),
-            second: store,
-        })
-        .await?;
+    let archive = fixture.archive(two(&store, &store)).await?;
 
     let refused = archive.archive_chains().await;
     assert!(
@@ -331,7 +352,7 @@ async fn a_broken_chain_waits_and_does_not_stop_the_others() -> TestResult {
         .await?;
     let broken = fixture.rows(&main_of("tenant-a")?).await?;
     let store = MemoryArchiveStore::new();
-    let archive = fixture.archive(ArchiveStores::One(store.clone())).await?;
+    let archive = fixture.archive(one(&store)).await?;
 
     let done = archive.archive_chains().await?;
     assert_eq!((done.segments, done.held_back), (1, 1));
@@ -353,7 +374,7 @@ async fn a_broken_chain_waits_and_does_not_stop_the_others() -> TestResult {
 async fn an_archive_without_its_migration_or_with_short_retention_does_not_open() -> TestResult {
     let fixture = Fixture::new().await?;
     let short = RetentionPolicy::default().with_days(DataClass::Security, 99)?;
-    let stores = ArchiveStores::One(MemoryArchiveStore::new());
+    let stores = one(&MemoryArchiveStore::new());
     let refused = AuditArchive::open(fixture.pool.clone(), stores.clone(), &short).await;
     assert!(matches!(
         refused,
@@ -371,6 +392,7 @@ async fn an_archive_without_its_migration_or_with_short_retention_does_not_open(
 
     sqlx::raw_sql(
         "DROP TRIGGER baukit_audit_archive_follow_head ON baukit_audit_heads; \
+         DROP TRIGGER baukit_audit_archive_end_consents ON baukit_audit_entries; \
          DROP TABLE baukit_audit_archived_consents, baukit_audit_archive_objects, \
            baukit_audit_archive_segments, baukit_audit_archive_chains;",
     )
@@ -404,9 +426,7 @@ async fn an_erasure_ends_a_consent_that_is_already_in_the_archive() -> TestResul
         .append("tenant-a", &consent(ConsentChange::Granted, 1)?, OLD_DAYS)
         .await?;
     let key = key("tenant-a", AuditChain::Consent)?;
-    let archive = fixture
-        .archive(ArchiveStores::One(MemoryArchiveStore::new()))
-        .await?;
+    let archive = fixture.archive(one(&MemoryArchiveStore::new())).await?;
     assert_eq!(archive.archive_chains().await?.segments, 1);
     assert_eq!(fixture.rows(&key).await?, []);
     assert_eq!(fixture.consent_end(&key).await?, None);
@@ -435,9 +455,7 @@ async fn a_consent_and_its_end_in_one_segment_find_each_other() -> TestResult {
             .append("tenant-a", &consent(change, 1)?, days_ago)
             .await?;
     }
-    let archive = fixture
-        .archive(ArchiveStores::One(MemoryArchiveStore::new()))
-        .await?;
+    let archive = fixture.archive(one(&MemoryArchiveStore::new())).await?;
     assert_eq!(archive.archive_chains().await?.segments, 1);
 
     let ends: Vec<Option<SqlxTimestamp>> =
@@ -458,7 +476,7 @@ async fn a_consent_and_its_end_in_one_segment_find_each_other() -> TestResult {
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_consent_of_version_1_ends_whichever_chain_leaves_first() -> TestResult {
     let fixture = Fixture::new().await?;
-    let stores = ArchiveStores::One(MemoryArchiveStore::new());
+    let stores = one(&MemoryArchiveStore::new());
     let orders = [
         ("ending-first", [AuditChain::Consent, AuditChain::Main]),
         ("consent-first", [AuditChain::Main, AuditChain::Consent]),

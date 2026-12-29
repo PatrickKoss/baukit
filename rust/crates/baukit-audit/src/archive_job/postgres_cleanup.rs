@@ -11,11 +11,15 @@ use super::{
 use crate::{ACTIVITY_RETENTION, AuditError, DataClass};
 
 /// A segment whose objects the cleanup deletes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Removal {
     pub(super) segment: Uuid,
     pub(super) kind: SegmentKind,
+    /// The ids of the stores with its copies.
+    pub(super) stores: Vec<String>,
 }
+
+type RemovalRow = (Uuid, String, Vec<String>);
 
 /// The rows of the archive, for the cleanup. It touches a segment only when no `put` of its run can arrive any
 /// more, by the clock of the database.
@@ -47,44 +51,53 @@ impl CleanupTables {
         .rows_affected())
     }
 
-    /// How many segments wait for a store that is not configured any more.
-    pub(super) async fn out_of_reach(&self, copies: i64) -> Result<i64, AuditArchiveError> {
+    /// How many segments have a copy in a store that is not among `stores`.
+    pub(super) async fn out_of_reach(&self, stores: &[String]) -> Result<i64, AuditArchiveError> {
         Ok(sqlx::query_scalar(
-            "SELECT count(*) FROM baukit_audit_archive_segments WHERE copies > $1",
+            "SELECT count(*) FROM baukit_audit_archive_segments WHERE NOT stores <@ $1",
         )
-        .bind(copies)
+        .bind(stores)
         .fetch_one(&self.pool)
         .await?)
     }
 
-    /// Stored segments whose payloads of `class` have all expired. A consent counts from its end, so the
-    /// object of an active one is never among them.
-    pub(super) async fn expired_payloads(
+    /// Marks objects whose payloads of `class` have all expired, and returns their segments. A marked object
+    /// stays among them until its row is gone, behind the new ones. A consent counts from its end, so the object
+    /// of an active one is never among them.
+    pub(super) async fn mark_expired_payloads(
         &self,
         class: DataClass,
         cutoff: SqlxTimestamp,
-        copies: i64,
+        stores: &[String],
+        refused: &[Uuid],
     ) -> Result<Vec<Removal>, AuditArchiveError> {
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT segment.id, segment.kind FROM baukit_audit_archive_objects AS object \
-             JOIN baukit_audit_archive_segments AS segment ON segment.id = object.segment \
-             WHERE object.part = $1 \
-               AND CASE WHEN object.last_at IS NULL THEN $1 = 'consent' ELSE object.last_at < $2 END \
-               AND segment.status = 'stored' AND segment.copies <= $3 \
-               AND segment.deadline <= now() - make_interval(secs => $4) \
-               AND ($1 <> 'consent' OR NOT EXISTS ( \
-                 SELECT FROM baukit_audit_archived_consents AS consent \
-                 WHERE consent.tenant_id = segment.tenant_id \
-                   AND consent.seq BETWEEN segment.first_seq AND segment.last_seq \
-                   AND consent.event_type = 'consent_changed' \
-                   AND (consent.ended_at IS NULL OR consent.ended_at >= $2))) \
-             LIMIT $5",
+        let rows: Vec<RemovalRow> = sqlx::query_as(
+            "WITH expired AS ( \
+               SELECT segment.id, segment.kind, segment.stores \
+               FROM baukit_audit_archive_objects AS object \
+               JOIN baukit_audit_archive_segments AS segment ON segment.id = object.segment \
+               WHERE object.part = $1 AND segment.status = 'stored' AND segment.stores <@ $3 \
+                 AND segment.deadline <= now() - make_interval(secs => $4) \
+                 AND segment.id <> ALL($6) \
+                 AND (object.removing OR ( \
+                   CASE WHEN object.last_at IS NULL THEN $1 = 'consent' ELSE object.last_at < $2 END \
+                   AND ($1 <> 'consent' OR NOT EXISTS ( \
+                     SELECT FROM baukit_audit_archived_consents AS consent \
+                     WHERE consent.tenant_id = segment.tenant_id \
+                       AND consent.seq BETWEEN segment.first_seq AND segment.last_seq \
+                       AND consent.event_type = 'consent_changed' \
+                       AND (consent.ended_at IS NULL OR consent.ended_at >= $2))))) \
+               ORDER BY object.removing LIMIT $5) \
+             UPDATE baukit_audit_archive_objects AS object SET removing = true \
+             FROM expired WHERE object.segment = expired.id AND object.part = $1 \
+             RETURNING expired.id, expired.kind, expired.stores",
         )
         .bind(class.as_str())
         .bind(cutoff)
-        .bind(copies)
+        .bind(stores)
         .bind(GRACE.as_secs_f64())
         .bind(REMOVALS)
+        .bind(refused)
         .fetch_all(&self.pool)
         .await?;
         removals(rows)
@@ -141,20 +154,20 @@ impl CleanupTables {
     /// The segments that hold nothing but headers, and only the first one of each chain.
     pub(super) async fn finished_fronts(
         &self,
-        copies: i64,
+        stores: &[String],
     ) -> Result<Vec<Uuid>, AuditArchiveError> {
         Ok(sqlx::query_scalar(
             "SELECT segment.id \
              FROM baukit_audit_archive_segments AS segment \
              JOIN baukit_audit_archive_chains AS chain \
                ON chain.tenant_id = segment.tenant_id AND chain.first_seq = segment.first_seq \
-             WHERE segment.status = 'stored' AND segment.copies <= $1 \
+             WHERE segment.status = 'stored' AND segment.stores <@ $1 \
                AND segment.deadline <= now() - make_interval(secs => $2) \
                AND NOT EXISTS (SELECT FROM baukit_audit_archive_objects AS object \
                  WHERE object.segment = segment.id AND object.part <> 'headers') \
              LIMIT $3",
         )
-        .bind(copies)
+        .bind(stores)
         .bind(GRACE.as_secs_f64())
         .bind(REMOVALS)
         .fetch_all(&self.pool)
@@ -192,14 +205,14 @@ impl CleanupTables {
     }
 
     /// Ends the segments of the activity log whose last entry has expired.
-    pub(super) async fn end_activity(&self, copies: i64) -> Result<u64, AuditArchiveError> {
+    pub(super) async fn end_activity(&self, stores: &[String]) -> Result<u64, AuditArchiveError> {
         Ok(sqlx::query(
             "UPDATE baukit_audit_archive_segments SET status = 'expiring' \
-             WHERE kind = 'activity' AND status = 'stored' AND copies <= $1 \
+             WHERE kind = 'activity' AND status = 'stored' AND stores <@ $1 \
                AND last_at < now() - make_interval(secs => $2) \
                AND deadline <= now() - make_interval(secs => $3)",
         )
-        .bind(copies)
+        .bind(stores)
         .bind(ACTIVITY_RETENTION.as_secs_f64())
         .bind(GRACE.as_secs_f64())
         .execute(&self.pool)
@@ -207,17 +220,22 @@ impl CleanupTables {
         .rows_affected())
     }
 
-    /// Given up and expired segments that may still have objects.
-    pub(super) async fn to_empty(&self, copies: i64) -> Result<Vec<Removal>, AuditArchiveError> {
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, kind FROM baukit_audit_archive_segments \
-             WHERE status IN ('abandoned', 'expiring') AND copies <= $1 \
+    /// Given up and expired segments that may still have objects, without the `refused` ones.
+    pub(super) async fn to_empty(
+        &self,
+        stores: &[String],
+        refused: &[Uuid],
+    ) -> Result<Vec<Removal>, AuditArchiveError> {
+        let rows: Vec<RemovalRow> = sqlx::query_as(
+            "SELECT id, kind, stores FROM baukit_audit_archive_segments \
+             WHERE status IN ('abandoned', 'expiring') AND stores <@ $1 AND id <> ALL($4) \
                AND deadline <= now() - make_interval(secs => $2) \
              ORDER BY deadline LIMIT $3",
         )
-        .bind(copies)
+        .bind(stores)
         .bind(GRACE.as_secs_f64())
         .bind(REMOVALS)
+        .bind(refused)
         .fetch_all(&self.pool)
         .await?;
         removals(rows)
@@ -246,12 +264,16 @@ impl CleanupTables {
     }
 }
 
-fn removals(rows: Vec<(Uuid, String)>) -> Result<Vec<Removal>, AuditArchiveError> {
+fn removals(rows: Vec<RemovalRow>) -> Result<Vec<Removal>, AuditArchiveError> {
     rows.into_iter()
-        .map(|(segment, kind)| {
+        .map(|(segment, kind, stores)| {
             let kind = SegmentKind::parse(&kind)
                 .ok_or(AuditError::Corrupt("a segment of an unknown kind"))?;
-            Ok(Removal { segment, kind })
+            Ok(Removal {
+                segment,
+                kind,
+                stores,
+            })
         })
         .collect()
 }

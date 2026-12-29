@@ -94,7 +94,7 @@ async fn a_job_whose_link_id_does_not_parse_is_named_without_its_text() -> TestR
     let lease = DeliveryLease {
         job_id: id,
         worker_id: WORKER.to_owned(),
-        attempt: claimed.attempts,
+        claim: claimed.claims,
     };
     let store = PostgresSuiteLinkStore::new(pool);
     let capture = TraceCapture::install();

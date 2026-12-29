@@ -8,6 +8,7 @@
 mod cache;
 mod config;
 mod credits;
+mod erasure_receipt;
 #[cfg(feature = "postgres")]
 mod event_writes;
 mod events;
@@ -19,6 +20,7 @@ mod hub_token;
 mod inbound_schema;
 #[cfg(feature = "postgres")]
 mod inbox_trace;
+mod known_subjects;
 mod membership_trace;
 mod memory;
 mod organizations;
@@ -28,18 +30,21 @@ mod plan_http;
 mod plan_organization;
 #[cfg(feature = "postgres")]
 mod postgres;
+mod preferences;
 mod receiver;
 mod tickets;
 
 pub use cache::*;
 pub use config::PlatformConfig;
 pub use credits::*;
+pub use erasure_receipt::deliver_erasure_receipt;
 #[cfg(feature = "postgres")]
 pub use event_writes::{EventWriteGuard, SubjectAccounts, SubjectWrites};
 pub use events::*;
 pub use hub::*;
 #[cfg(feature = "postgres")]
 pub use inbox_trace::SuiteInboxTrace;
+pub use known_subjects::{Acknowledge, KnownSubjectLookup, KnownSubjects};
 pub use membership_trace::{MembershipHubTrace, MembershipTrace, MembershipTraceError};
 pub use memory::InMemoryPlatformInbox;
 pub use organizations::*;
@@ -51,6 +56,7 @@ pub use plan_organization::*;
 pub use postgres::{
     PLATFORM_MIGRATION_SQL, PostgresEntitlementCache, PostgresPlatformInbox, purges,
 };
+pub use preferences::{AccountPreferences, AccountQuietHours, HubPreferences};
 pub use receiver::*;
 pub use tickets::*;
 

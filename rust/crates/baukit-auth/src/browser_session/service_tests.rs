@@ -264,7 +264,7 @@ async fn lifetimes_warns_once_only_when_refresh_lifetime_is_strictly_shorter_tha
     let warnings = Arc::new(AtomicUsize::new(0));
     let subscriber = tracing_subscriber::registry().with(WarnCounter(Arc::clone(&warnings)));
 
-    tracing::subscriber::with_default(subscriber, || {
+    baukit_test::with_capture(subscriber, || {
         service.lifetimes(now, abs, Some(idle));
         service.lifetimes(now, abs, Some(idle + Duration::from_secs(60)));
         assert_eq!(warnings.load(Ordering::SeqCst), 0);

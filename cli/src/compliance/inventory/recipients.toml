@@ -204,7 +204,7 @@ hosts = ["api.cloudflare.com"]
 id = "tailscale"
 name = "Tailscale"
 group = "platform"
-hosts = ["pkgs.tailscale.com"]
+hosts = ["controlplane.tailscale.com", "pkgs.tailscale.com"]
 
 [[recipient]]
 id = "quay"

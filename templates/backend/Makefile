@@ -1,4 +1,4 @@
-.PHONY: setup preflight fmt lint test test-scripts check{% if context.quality_strict %} ci{% endif %}{% if context.web %} check-web{% endif %}{% if context.mobile %} check-mobile qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down{% endif %} lockfiles sim sim-long mutants mutants-diff{% if context.web or context.mobile %} ts-mutants{% endif %} models-inductive contract-breaking run{% if context.worker %} run-worker{% endif %} migrate openapi openapi-client db-up db-down{% if context.auth_enabled %} dev{% endif %}{% if context.auth_enabled %} keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test{% if context.web %} keycloak-theme-browser-test{% endif %}{% endif %}
+.PHONY: setup preflight fmt lint test test-scripts check{% if context.quality_strict %} ci{% endif %}{% if context.web %} check-web{% endif %}{% if context.mobile %} check-mobile qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android-engine qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down{% endif %} lockfiles sim sim-long mutants mutants-diff{% if context.web or context.mobile %} ts-mutants{% endif %} models-inductive contract-breaking run{% if context.worker %} run-worker{% endif %} migrate openapi openapi-client db-up db-down{% if context.auth_enabled %} dev{% endif %}{% if context.auth_enabled %} keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test{% if context.web %} keycloak-theme-browser-test{% endif %}{% endif %}
 
 BACKEND_MANIFEST := backend/Cargo.toml
 MIGRATE_DATABASE_URL ?= postgres://app:app@localhost:{{ context.postgres_host_port }}/{{ context.app_crate }}
@@ -65,8 +65,18 @@ qa-android-build: qa-android-setup
 qa-ios-build: qa-ios-setup
 	bash mobile/scripts/qa/build-ios.sh
 
-qa-android: qa-android-setup
-	bash mobile/scripts/qa/android-env.sh start
+ifeq ($(origin ANDROID_ENGINE),command line)
+export BAUKIT_QA_ANDROID_ENGINE := $(ANDROID_ENGINE)
+endif
+
+qa-android-engine:
+	@bash mobile/scripts/qa/android.sh version
+
+e2e-android e2e-android-live: qa-android-engine
+
+qa-android: qa-android-engine qa-android-setup
+	bash mobile/scripts/qa/android.sh start
+	@bash mobile/scripts/qa/android.sh version
 
 qa-ios: qa-ios-setup
 	bash mobile/scripts/qa/ios-env.sh start
@@ -102,13 +112,13 @@ e2e-ios:
 e2e-mobile: e2e-android
 
 qa-android-down:
-	bash mobile/scripts/qa/android-env.sh stop
+	bash mobile/scripts/qa/android.sh stop
 
 qa-ios-down:
 	bash mobile/scripts/qa/ios-env.sh stop
 
 qa-down:
-	@bash mobile/scripts/qa/android-env.sh stop
+	@bash mobile/scripts/qa/android.sh stop
 	@bash mobile/scripts/qa/ios-env.sh stop
 
 {% endif %}run: preflight

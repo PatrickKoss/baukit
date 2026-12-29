@@ -32,6 +32,7 @@ expo_android_init() {
   export ANDROID_AVD_HOME ANDROID_HOME ANDROID_SDK_ROOT
   export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/emulator:$ANDROID_SDK_ROOT/platform-tools:$PATH"
 
+  expo_android_choose_engine
   avd_name="${BAUKIT_ANDROID_AVD:-baukit-api-36}"
   METRO_PORT="${METRO_PORT:-8081}"
   if [[ ! "$METRO_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( METRO_PORT > 65535 )); then
@@ -45,6 +46,11 @@ expo_android_init() {
   : > "$artifacts/metro.log"
   : > "$artifacts/logcat.txt"
   : > "$artifacts/result.txt"
+  echo "$android_engine" > "$artifacts/android-engine.txt"
+  if [[ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]]; then
+    mkdir -p "$BAUKIT_GATE_TEST_REPORT_DIR"
+    cp "$artifacts/android-engine.txt" "$BAUKIT_GATE_TEST_REPORT_DIR/"
+  fi
 
   android_serial="${ANDROID_SERIAL:-}"
   if [[ -n "$android_serial" && ! "$android_serial" =~ ^emulator-[0-9]+$ ]]; then
@@ -58,6 +64,17 @@ expo_android_init() {
   trap 'expo_android_cleanup || true; trap - EXIT; exit 129' HUP
   trap 'expo_android_cleanup || true; trap - EXIT; exit 130' INT
   trap 'expo_android_cleanup || true; trap - EXIT; exit 143' TERM
+}
+
+expo_android_choose_engine() {
+  local settings="$EXPO_ANDROID_REPO/scripts/ci-gate.toml" name
+  name="$(bash "$EXPO_ANDROID_QA/android.sh" engine "$settings")" || exit
+  if [[ "$name" != google ]]; then
+    echo "The Expo device conformance cannot start the Android engine $name yet; use google" >&2
+    exit 2
+  fi
+  android_engine="$(bash "$EXPO_ANDROID_QA/android.sh" version "$settings")" || exit
+  echo "$android_engine" >&2
 }
 
 # A signal can arrive before the run keeps the pid of the job it just started. The emulator is the
@@ -88,6 +105,7 @@ expo_android_cleanup() {
     expo_adb emu kill >/dev/null 2>&1 || true
   fi
   if [[ -n "$emulator_pid" ]]; then expo_android_reap "$emulator_pid"; fi
+  echo "$android_engine" >&2
   python3 "$EMULATOR_HOST_LOCK_SCRIPT" release "$EMULATOR_HOST_LOCK" "$example_dir"
 }
 
@@ -321,7 +339,7 @@ expo_android_boot() {
   fi
 }
 
-expo_android_install() {
+expo_android_assemble() {
   local build_cache_init="$EXPO_ANDROID_QA/build-cache.init.gradle"
   local native_jobs_init="$EXPO_ANDROID_QA/native-jobs.init.gradle"
   local gradle_workers="${BAUKIT_QA_GRADLE_WORKERS:-2}"
@@ -362,6 +380,10 @@ expo_android_install() {
     "$EXPO_ANDROID_SCRIPTS/gradle-retry.sh" "$artifacts/assemble.log" \
     "${gradle_args[@]}"
   python3 "$EXPO_ANDROID_SCRIPTS/check-gradle-deprecations.py" --project "$example_dir" "$artifacts/assemble.log"
+}
+
+expo_android_install() {
+  expo_android_assemble
   expo_adb install -r "$example_dir/android/app/build/outputs/apk/debug/app-debug.apk"
   expo_adb reverse tcp:8081 "tcp:$METRO_PORT"
   expo_adb shell "run-as $app_id sh -c 'mkdir -p shared_prefs && printf %s \"<?xml version=\\\"1.0\\\" encoding=\\\"utf-8\\\" standalone=\\\"yes\\\" ?><map><string name=\\\"debug_http_host\\\">localhost:8081</string></map>\" > shared_prefs/${app_id}_preferences.xml'"

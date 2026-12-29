@@ -25,9 +25,10 @@ const TABLES: [&str; 4] = [
     "baukit_audit_archive_objects",
     "baukit_audit_archived_consents",
 ];
-const TRIGGERS: [&str; 4] = [
+const TRIGGERS: [&str; 5] = [
     "baukit_audit_archive_follow_head",
     "baukit_audit_archive_anchor_guard",
+    "baukit_audit_archive_end_consents",
     "baukit_audit_archive_chains_guard",
     "baukit_audit_archive_segments_guard",
 ];
@@ -42,7 +43,8 @@ WHERE tenant_id = $1 AND seq BETWEEN $2 AND $3 AND (event_type = 'subject_erased
   OR (event_type = 'consent_changed' AND payload IS NOT NULL))";
 
 /// Computes the end of every archived consent of the subjects `$6`, over the entry rows and the archived
-/// endings, by the rule of `consent_end!` in `crate::postgres`. One sort for each window keeps the work in
+/// endings, by the rule of `consent_end!` in `crate::postgres`. An erasure in the main chain also ends the
+/// consents of the consent chain that were given up to its time. One sort for each window keeps the work in
 /// proportion to the rows of these subjects, however many of them one subject has.
 pub(super) const END_CONSENTS: &str = "\
 WITH entry AS ( \
@@ -67,14 +69,17 @@ following AS ( \
       min(occurred_at) FILTER (WHERE event_type = 'consent_changed' AND tenant_id = $2) OVER ( \
         PARTITION BY subject, purpose) AS decided_in_consents_at, \
       min(occurred_at) FILTER (WHERE event_type = 'subject_erased' AND tenant_id = $2) OVER ( \
-        PARTITION BY subject) AS erased_in_consents_at \
+        PARTITION BY subject) AS erased_in_consents_at, \
+      min(occurred_at) FILTER (WHERE event_type = 'subject_erased' AND tenant_id = $1) OVER ( \
+        PARTITION BY subject ORDER BY occurred_at DESC \
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS erased_in_main_at \
     FROM entry), \
 consent AS ( \
     SELECT tenant_id, seq, ended_at AS known, \
       CASE WHEN change = 'withdrawn' THEN occurred_at \
         WHEN data_class = 'privacy' THEN LEAST(ended_at, decided_at, erased_at, \
           decided_in_consents_at, erased_in_consents_at) \
-        ELSE LEAST(ended_at, decided_at, erased_at) END AS ended_at \
+        ELSE LEAST(ended_at, decided_at, erased_at, erased_in_main_at) END AS ended_at \
     FROM following WHERE archived AND event_type = 'consent_changed') \
 UPDATE baukit_audit_archived_consents AS archived SET ended_at = consent.ended_at \
 FROM consent WHERE consent.ended_at IS DISTINCT FROM consent.known \
@@ -104,7 +109,7 @@ impl ArchiveTables {
             "SELECT NOT EXISTS (SELECT FROM unnest($1::text[]) AS name WHERE to_regclass(name) IS NULL) \
              AND NOT EXISTS (SELECT FROM unnest($2::text[]) AS name WHERE NOT EXISTS ( \
                SELECT FROM pg_trigger WHERE tgname = name AND tgenabled <> 'D' \
-                 AND tgrelid IN (to_regclass('baukit_audit_heads'), \
+                 AND tgrelid IN (to_regclass('baukit_audit_heads'), to_regclass('baukit_audit_entries'), \
                    to_regclass('baukit_audit_archive_chains'), \
                    to_regclass('baukit_audit_archive_segments'))))",
         )
@@ -129,7 +134,7 @@ impl ArchiveTables {
         kind: SegmentKind,
         chain: Option<&str>,
         segment: Uuid,
-        copies: i64,
+        stores: &[String],
     ) -> Result<bool, AuditArchiveError> {
         let mut transaction = self.pool.begin().await?;
         sqlx::query(
@@ -142,14 +147,14 @@ impl ArchiveTables {
         .execute(&mut *transaction)
         .await?;
         let inserted = sqlx::query(
-            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
+            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, stores, deadline) \
              VALUES ($1, $2, $3, 'writing', $4, now() + make_interval(secs => $5)) \
              ON CONFLICT DO NOTHING",
         )
         .bind(segment)
         .bind(kind.as_str())
         .bind(chain)
-        .bind(copies)
+        .bind(stores)
         .bind(RUN_TIME.as_secs_f64())
         .execute(&mut *transaction)
         .await?
@@ -533,3 +538,7 @@ pub(super) fn seq_range(segment: &ChainSegment) -> Result<(i64, i64), AuditError
 #[cfg(test)]
 #[path = "consent_end_tests.rs"]
 mod consent_end_tests;
+
+#[cfg(test)]
+#[path = "consent_ending_tests.rs"]
+mod consent_ending_tests;

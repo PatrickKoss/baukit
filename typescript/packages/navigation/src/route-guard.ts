@@ -9,7 +9,7 @@ export type RouteOf<Pattern extends string> =
     : never;
 
 // RFC 3986 characters. Leaves out backslashes, whitespace, control characters and raw brackets.
-const LOCAL_LINK = /^\/(?!\/)[\w\-.~!$&'()*+,;=:@%/?#]*$/u;
+export const LOCAL_LINK = /^\/(?!\/)[\w\-.~!$&'()*+,;=:@%/?#]*$/u;
 const UNSAFE_SEGMENT = /^\.{0,2}$|[/\\%]/u;
 const ENCODED_CONTROL = /%(?:[01][\da-f]|7f)/iu;
 
@@ -59,12 +59,22 @@ export type RouteQuery<Pattern extends string> = Readonly<
 /** The patterns with a placeholder, such as `/invite/[token]`. */
 type DynamicRoute<Pattern extends string> = Extract<Pattern, `${string}[${string}`>;
 
+/** A `memory` route that the app opens after the sign-in at `opensAt`, an address without the secret. */
+export interface OpensAt<Address extends string> {
+  readonly memory: true;
+  readonly opensAt: Address;
+}
+
 /**
  * Whether an app may store a route, for each pattern with a placeholder. `memory` is for a path that
- * holds a secret, such as the code of an invitation.
+ * holds a secret, such as the code of an invitation. With `opensAt` the page also opens after a
+ * sign-in in the browser, see `createHeldRouteGuard`.
  */
 export type RouteStorage<Pattern extends string> = Readonly<
-  Record<DynamicRoute<Pattern>, 'stored' | 'memory'> &
+  Record<
+    DynamicRoute<Pattern>,
+    'stored' | 'memory' | OpensAt<Exclude<Pattern, DynamicRoute<Pattern>>>
+  > &
     Partial<Record<Exclude<Pattern, DynamicRoute<Pattern>>, never>>
 >;
 
@@ -82,7 +92,7 @@ export type RouteGuardOptions<Pattern extends string> = [DynamicRoute<Pattern>] 
 /** ASCII characters that browsers leave in a query although RFC 3986 does not allow them there. */
 const RAW_QUERY_CHARACTER = /["<>[\\\]^`{|}]/gu;
 
-function keepParameters(query: string, names: readonly string[]): string {
+export function keepParameters(query: string, names: readonly string[]): string {
   const kept = query.split('&').filter((parameter) => {
     const [name] = new URLSearchParams(parameter).keys();
     return name !== undefined && names.includes(name);
@@ -90,6 +100,43 @@ function keepParameters(query: string, names: readonly string[]): string {
   return kept.length === 0
     ? ''
     : `?${kept.join('&').replace(RAW_QUERY_CHARACTER, encodeURIComponent)}`;
+}
+
+/** The storage decisions as the guards read them. A pattern without an entry is not stored. */
+export type StorageDecisions = Readonly<
+  Partial<Record<string, 'stored' | 'memory' | OpensAt<string>>>
+>;
+
+export interface RouteMatcher<Pattern extends string> {
+  /** The patterns that a path without a query matches, in the order of the list. */
+  readonly matching: (path: string) => readonly Pattern[];
+  readonly patternOf: (path: string) => Pattern | undefined;
+  /** False when a pattern that is not `stored` matches, also in another case or encoding. */
+  readonly mayStore: (path: string, storage: StorageDecisions) => boolean;
+}
+
+export function createRouteMatcher<Pattern extends string>(
+  patterns: readonly Pattern[],
+): RouteMatcher<Pattern> {
+  const routes = patterns.map((pattern) => ({ pattern, segments: pathSegments(pattern) }));
+  function matching(path: string, isSame: SameSegment): readonly Pattern[] {
+    const segments = pathSegments(path);
+    if (!LOCAL_LINK.test(path) || !segments.every(isSafeSegment)) return [];
+    return routes
+      .filter((route) => matchesPattern(route.segments, segments, isSame))
+      .map(({ pattern }) => pattern);
+  }
+  function patternOf(path: string): Pattern | undefined {
+    const found = matching(path, isSameText);
+    return found.find((pattern) => pattern === path) ?? found[0];
+  }
+  return {
+    matching: (path) => matching(path, isSameText),
+    patternOf,
+    mayStore: (path, storage) =>
+      patternOf(path) === path ||
+      matching(path, isSameWord).every((pattern) => storage[pattern] === 'stored'),
+  };
 }
 
 /**
@@ -107,31 +154,16 @@ export function createRouteGuard<const Pattern extends `/${string}`>(
   patterns: readonly Pattern[],
   options?: RouteGuardOptions<NoInfer<Pattern>>,
 ): (value: unknown) => RouteOf<Pattern> | null {
-  const routes = patterns.map((pattern) => ({ pattern, segments: pathSegments(pattern) }));
-  const storage: Readonly<Partial<Record<string, string>>> = options?.storage ?? {};
+  const { mayStore, patternOf } = createRouteMatcher(patterns);
+  const storage: StorageDecisions = options?.storage ?? {};
   const names: RouteQuery<Pattern> | undefined = options?.keepQuery;
-  function matching(path: string, isSame: SameSegment): readonly Pattern[] {
-    const segments = pathSegments(path);
-    if (!LOCAL_LINK.test(path) || !segments.every(isSafeSegment)) return [];
-    return routes
-      .filter((route) => matchesPattern(route.segments, segments, isSame))
-      .map(({ pattern }) => pattern);
-  }
-  function patternOf(path: string): Pattern | undefined {
-    const found = matching(path, isSameText);
-    return found.find((pattern) => pattern === path) ?? found[0];
-  }
   function isRoute(value: string): value is RouteOf<Pattern> {
     return LOCAL_LINK.test(value) && patternOf(value.split(/[?#]/u, 1)[0] ?? '') !== undefined;
-  }
-  function mayStore(path: string): boolean {
-    if (patternOf(path) === path) return true;
-    return matching(path, isSameWord).every((pattern) => storage[pattern] === 'stored');
   }
   function toStoredLink(value: string): string | null {
     const [link = ''] = value.split('#', 1);
     const [path = ''] = link.split('?', 1);
-    if (!mayStore(path)) return null;
+    if (!mayStore(path, storage)) return null;
     const pattern = patternOf(path);
     const kept = pattern === undefined ? undefined : names?.[pattern];
     return `${path}${keepParameters(link.slice(path.length + 1), kept ?? [])}`;

@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- An event is no longer lost when another delivery gives back the first probe of a disabled link at a later time. A delivery now waits when the next probe is due within `SUITE_PROBE_RESULT_WAIT` (5 minutes). Before, it ended with `suite_link_disabled`.
 - `PostgresPlatformInbox::purge_received_before` returns an error after 5 minutes without an answer from the database, for example while another session locks the table. Before, the maintenance job could wait without an end.
 - `SuiteStoreError` and the log lines of the suite show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
 - An erasure that fails at the owner lock returns the error of PostgreSQL. Before, it returned `sqlx::Error::Protocol`, and the log did not name the cause.

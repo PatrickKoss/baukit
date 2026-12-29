@@ -77,6 +77,9 @@ without a stored grant.
   `insufficient_scope`. A permission that only the token lacks keeps the 403 challenge.
 - `Principal::caller()` returns the caller with its grant. Before a tool commits a write, call
   `Caller::recheck` in the transaction. A `GrantRequired` converts into a `ToolError`.
+- A write above the daily limit of its credential fails that recheck with a `GrantLimitReached`. It
+  converts into a `ToolError` with the code `grant_limit_reached`, `limit`, `resetsAt` and
+  `manageUrl`.
 
 Products set server identity and instructions on `McpServices`:
 

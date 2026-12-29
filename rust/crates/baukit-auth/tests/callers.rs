@@ -173,3 +173,23 @@ fn a_principal_of_an_unknown_adapter_is_an_agent_without_rights() {
     assert_eq!(caller.via(), None);
     assert!(!caller.may(NOTES_READ));
 }
+
+#[tokio::test]
+async fn a_principal_with_another_subject_keeps_its_credential() -> TestResult {
+    let server = MockOidcServer::start().await?;
+    let verifier = OidcVerifier::from_jwks_uri(
+        OidcConfig::new(server.issuer(), "api")?
+            .with_allowed_clients(["web", "assistant"])?
+            .with_first_party_clients(["web"])?,
+        server.jwks_url(),
+    )?;
+    for (client, is_session) in [("web", true), ("assistant", false)] {
+        let token = server.mint(&claims(&server)?.claim("azp", client))?;
+        let verified = IdentityVerifier::verify(&verifier, &token).await?;
+        let renamed = verified.clone().with_subject("account-1");
+        assert_eq!(renamed.subject(), "account-1");
+        assert_eq!(Caller::from_principal(&renamed).is_session(), is_session);
+        assert_eq!(renamed.with_subject(verified.subject()), verified);
+    }
+    Ok(())
+}

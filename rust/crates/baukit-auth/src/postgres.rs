@@ -14,12 +14,14 @@ use uuid::Uuid;
 use crate::{
     ApiToken, ApiTokenAuditAccount, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenStore,
     ApiTokenStoreError, MAX_LISTED_API_TOKENS, OwnerIdIsSubject, PreparedApiToken, StoredApiToken,
-    api_token::permission_codes, store_audit::StoreAudit,
+    api_token::permission_codes,
+    credential_usage::{limit_from_sql, limit_to_sql},
+    store_audit::StoreAudit,
 };
 
 macro_rules! token_columns {
     () => {
-        "id, owner_id, name, token_prefix, grants, created_at, expires_at, last_used_at, revoked_at"
+        "id, owner_id, name, token_prefix, grants, write_limit_per_day, spend_limit_per_day, created_at, expires_at, last_used_at, revoked_at"
     };
 }
 
@@ -352,13 +354,13 @@ where
 
 /// The purges of every table this crate ships, for the maintenance run.
 ///
-/// It deletes `api_tokens` rows revoked or expired for 30 days and, with the `browser-session`
-/// feature, session families that ended a day ago or earlier. To keep tokens longer, drop their
+/// It deletes `api_tokens` rows revoked or expired for 30 days, `credential_usage` and `spend_holds` rows of days more
+/// than 30 days ago and, with the `browser-session` feature, session families that ended a day ago or earlier. To keep tokens longer, drop their
 /// purge with [`Purges::without`] and add one that calls [`purge_inactive_api_tokens`] with
 /// another cutoff.
 #[must_use]
 pub fn purges(pool: &PgPool) -> Purges {
-    let purges = api_token_purges(pool);
+    let purges = api_token_purges(pool).with_all(crate::credential_usage::purges(pool));
     #[cfg(feature = "browser-session")]
     let purges = purges.with_all(crate::browser_session::purges(pool));
     purges
@@ -435,8 +437,9 @@ where
     let record = prepared.record();
     let row = sqlx::query(concat!(
         "INSERT INTO api_tokens
-             (id, owner_id, name, token_hash, token_prefix, grants, created_at, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             (id, owner_id, name, token_hash, token_prefix, grants, created_at, expires_at,
+              write_limit_per_day, spend_limit_per_day)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING ",
         token_columns!()
     ))
@@ -448,6 +451,8 @@ where
     .bind(record.grants.iter().map(String::as_str).collect::<Vec<_>>())
     .bind(record.created_at.to_sqlx())
     .bind(record.expires_at.to_sqlx())
+    .bind(record.write_limit_per_day.map(limit_to_sql))
+    .bind(record.spend_limit_per_day.map(limit_to_sql))
     .fetch_one(executor)
     .await?;
     api_token(&row)
@@ -468,6 +473,8 @@ fn api_token(row: &PgRow) -> Result<ApiToken, sqlx::Error> {
         name: row.try_get("name")?,
         display_prefix: row.try_get("token_prefix")?,
         grants: grants.into_iter().collect::<BTreeSet<_>>(),
+        write_limit_per_day: limit_from_sql(row.try_get("write_limit_per_day")?)?,
+        spend_limit_per_day: limit_from_sql(row.try_get("spend_limit_per_day")?)?,
         created_at: row.try_get::<SqlTimestamp, _>("created_at")?.to_jiff(),
         expires_at: row
             .try_get::<Option<SqlTimestamp>, _>("expires_at")?

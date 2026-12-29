@@ -114,7 +114,7 @@ impl ToolError {
         self
     }
 
-    fn into_result(self) -> CallToolResult {
+    pub(crate) fn into_result(self) -> CallToolResult {
         let mut result = match self.content {
             ErrorContent::Default => {
                 return CallToolResult::structured_error(
@@ -438,10 +438,8 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
                 .catalog
                 .requests
                 .register(principal, &context.id, context.ct.clone())?;
-        let contents = service
-            .read(principal, &request.uri, context.ct.clone())
-            .await
-            .map_err(ErrorData::from)?;
+        let read = service.read(principal, &request.uri, context.ct.clone());
+        let contents = Box::pin(read).await.map_err(ErrorData::from)?;
         Ok(rmcp::model::ReadResourceResult::new(contents)
             .with_ttl_ms(0)
             .with_cache_scope(CacheScope::Private)
@@ -497,11 +495,8 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
         {
             return Err(ErrorData::invalid_params("Invalid prompt arguments", None));
         }
-        Ok(service
-            .get(principal, &request.name, Value::Object(arguments))
-            .await
-            .map_err(ErrorData::from)?
-            .into())
+        let prompt = service.get(principal, &request.name, Value::Object(arguments));
+        Ok(Box::pin(prompt).await.map_err(ErrorData::from)?.into())
     }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
@@ -594,16 +589,13 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ProductServer<T, R, P
                 .catalog
                 .requests
                 .register(principal, &context.id, context.ct.clone())?;
-        let result = self
-            .0
-            .service
-            .call(
-                principal,
-                &request.name,
-                Value::Object(request.arguments.unwrap_or_default()),
-                context.ct.clone(),
-            )
-            .await;
+        let call = self.0.service.call(
+            principal,
+            &request.name,
+            Value::Object(request.arguments.unwrap_or_default()),
+            context.ct.clone(),
+        );
+        let result = Box::pin(call).await;
         let outcome = if result.is_ok() {
             ToolOutcome::Success
         } else {

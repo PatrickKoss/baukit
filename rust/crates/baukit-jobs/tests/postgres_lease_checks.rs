@@ -42,7 +42,7 @@ async fn a_result_committed_under_the_locking_check_allows_no_claim_before_its_c
             .await?
     );
     completion.commit().await?;
-    assert_eq!(result_attempts(&pool, lease.job_id).await?, [1]);
+    assert_eq!(result_claims(&pool, lease.job_id).await?, [1]);
     pool.close().await;
     drop(fixture);
     Ok(())
@@ -69,7 +69,7 @@ async fn a_result_that_outlasts_its_lease_stays_although_its_later_completion_is
         .await?
         .expect("the job is free once the result has committed");
     let second = JobLease::of(&reclaimed, "worker-b");
-    assert_eq!(second.attempt, 2);
+    assert_eq!(second.claim, 2);
     let mut completion = pool.begin().await?;
     assert!(
         !store
@@ -78,7 +78,7 @@ async fn a_result_that_outlasts_its_lease_stays_although_its_later_completion_is
     );
     completion.rollback().await?;
     assert_eq!(
-        result_attempts(&pool, first.job_id).await?,
+        result_claims(&pool, first.job_id).await?,
         [1],
         "the second attempt finds the result of the first"
     );
@@ -123,7 +123,7 @@ async fn a_lease_renews_while_a_transaction_that_checked_it_without_lock_is_open
             .await?
     );
     transaction.commit().await?;
-    assert_eq!(result_attempts(&pool, lease.job_id).await?, [1]);
+    assert_eq!(result_claims(&pool, lease.job_id).await?, [1]);
     pool.close().await;
     drop(fixture);
     Ok(())
@@ -240,16 +240,16 @@ async fn write_result(
     transaction: &mut sqlx::PgConnection,
     lease: &JobLease,
 ) -> Result<(), Box<dyn Error>> {
-    sqlx::query("INSERT INTO results (job_id, attempt) VALUES ($1, $2)")
+    sqlx::query("INSERT INTO results (job_id, claim) VALUES ($1, $2)")
         .bind(lease.job_id)
-        .bind(i32::try_from(lease.attempt)?)
+        .bind(i64::try_from(lease.claim)?)
         .execute(transaction)
         .await?;
     Ok(())
 }
 
-async fn result_attempts(pool: &PgPool, job_id: Uuid) -> Result<Vec<i32>, sqlx::Error> {
-    sqlx::query_scalar("SELECT attempt FROM results WHERE job_id = $1 ORDER BY attempt")
+async fn result_claims(pool: &PgPool, job_id: Uuid) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT claim FROM results WHERE job_id = $1 ORDER BY claim")
         .bind(job_id)
         .fetch_all(pool)
         .await
@@ -270,7 +270,7 @@ async fn fixture()
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
-    sqlx::query("CREATE TABLE results (job_id UUID NOT NULL, attempt INTEGER NOT NULL)")
+    sqlx::query("CREATE TABLE results (job_id UUID NOT NULL, claim BIGINT NOT NULL)")
         .execute(&pool)
         .await?;
     let store = PostgresJobStore::new(pool.clone());

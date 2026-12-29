@@ -103,6 +103,7 @@ files = [
   "typescript/packages/navigation/src/**/*.test.ts",
   "typescript/packages/navigation/src/web.test.tsx",
   "typescript/packages/navigation/src/expo-page-of-one-record.test.tsx",
+  "typescript/packages/navigation/src/held-params.test.tsx",
 ]
 evidence = [
   "run test:workspace",
@@ -236,6 +237,16 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/protoco
 
 [[run]]
 step = "model-traces"
+files = ["rust/crates/baukit-suite/tests/support/delivery_trace.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/protocol::delivery_probe::{stem}" }]
+
+[[run]]
+step = "model-traces"
+files = ["rust/crates/baukit-data-subject/tests/server/operation_trace.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/server::{stem}" }]
+
+[[run]]
+step = "model-traces"
 files = ["rust/crates/baukit-auth/tests/grant_revoke_trace.rs"]
 evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/{stem}" }]
 
@@ -311,6 +322,17 @@ evidence = [
 
 [[run]]
 step = "fixture-1"
+files = ["scripts/web-code-page/held-page.spec.ts"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = "node scripts/web-code-page/add.mjs" },
+  { file = "scripts/web-code-page/add.mjs", text = "e2e/stack/{name}" },
+  { file = "scripts/generated-fixture-gate.sh", text = "python3 scripts/web-session-stack.py" },
+  { file = "scripts/web-session-stack.py", text = "e2e/playwright.stack.config.ts" },
+]
+
+[[run]]
+step = "fixture-1"
 files = ["templates/web/__auth__/web/e2e/stack/*.spec.ts"]
 evidence = [
   "./scripts/generated-fixture-gate.sh",
@@ -336,7 +358,15 @@ evidence = [
 ]
 
 [[run]]
-step = "trace-e2e"
+step = "fixture-1"
+files = ["scripts/mobile-pwa/*.test.mjs"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = "node --test scripts/mobile-pwa/{name}" },
+]
+
+[[run]]
+step = "trace-web"
 files = ["templates/web/__auth__/web/e2e/faults/*.spec.ts"]
 evidence = [
   "python3 scripts/trace_e2e_suite.py",
@@ -388,6 +418,10 @@ evidence = [
 [[not_run]]
 files = ["agent-skills/tasks/*/solution/**"]
 reason = "part of a reference solution; `scripts/skill_tasks.py verify` runs it in a rendered product when a task changes and before a release"
+
+[[not_run]]
+files = ["scripts/android-engine-entry-test.sh"]
+reason = "a person runs it with the engine to judge; `scripts/test_android_engine_entry.py` tests the script itself with fakes"
 
 [[run]]
 step = "suite-features"

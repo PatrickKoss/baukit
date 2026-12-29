@@ -21,11 +21,11 @@ await auth.restore(); // on load: one refresh when this browser signed in before
 const accessToken = await auth.getAccessToken(); // send as `Authorization: Bearer`
 ```
 
-| Call                            | Request                                                                  | What the client does                                                                                                                                                                                                                                                                             |
-| ------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                                                                                      |
-| `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                                                                                      |
-| `logout(options?)`              | `POST /auth/session/logout`                                              | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`, unless `endIdpSession` is `'always'`. |
+| Call                            | Request                                                                                                                    | What the client does                                                                                                                                                                                                                                                                             |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }`, and `returnKey` after a sign-in from a held page | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                                                                                      |
+| `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                                                                               | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                                                                                      |
+| `logout(options?)`              | `POST /auth/session/logout`                                                                                                | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`, unless `endIdpSession` is `'always'`. |
 
 After a default `logout()` that resolves `true` the page is leaving for the IdP, so do not call
 `login()` or navigate. To switch accounts, call `logout({ endIdpSession: false })` and then
@@ -144,6 +144,39 @@ there and `handleCallback()` starts the next sign-in. `opensRegistration()` is t
 form. The page then carries a random `state` that the client keeps in
 `sessionStorage[<storageKeyPrefix>:login-after-sign-out]`. Another `state` starts nothing.
 
+### A page with a one-time code
+
+An address such as `/invite/<code>` must not wait in `sessionStorage` while the person signs in. Pass it as
+`returnRoute`, and take it back after the sign-in:
+
+```ts
+const parseHeldPage = createHeldRouteGuard(ROUTES, { storage: ROUTE_STORAGE }); // @baukit/navigation
+
+await auth.login({ returnRoute: parseHeldPage(currentPage())?.route ?? null });
+
+// on the next page load
+if (await auth.handleCallback()) {
+  const page = parseHeldPage(auth.takeReturnRoute());
+  if (page !== null) {
+    holdParams(page);
+    history.replaceState(null, '', page.opensAt);
+  }
+}
+```
+
+`login()` makes a random key and sends it with the route to `POST /auth/session/return`. The backend answers with an
+encrypted HttpOnly cookie and stores nothing. The tab stores only the key, sends it with the exchange, and gets the
+route in the answer. `takeReturnRoute()` returns it once.
+
+- **`null`.** The person signs in from another page. The client forgets the key of an earlier sign-in.
+- **Left out.** The person signs in from the start page. A page whose sign-in stopped before, for example with Cancel at
+  the provider, still opens after this one.
+
+The sign-in waits 2 seconds at most for that request. When it fails, takes longer or meets a backend without the route,
+the sign-in goes on and the start page opens. With two tabs the page of the last press opens, and the other tab gets
+the start page. Check the route with `createHeldRouteGuard`, and redeem the code only after a press. `ClerkWebClient`
+and `WorkOsWebClient` have neither `returnRoute` nor `takeReturnRoute()`.
+
 ### What lives where
 
 - The access token, its expiry and subject live in the client object. Reload means one refresh.
@@ -158,6 +191,9 @@ form. The page then carries a random `state` that the client keeps in
   It is a flag without the code or the verifier.
 - `sessionStorage[<storageKeyPrefix>:transaction]` holds the PKCE `state` and `verifier`, the start time and
   the options of `login()` until the callback.
+- `sessionStorage[<storageKeyPrefix>:return-key]` holds the random key of a page that the backend keeps, see
+  [A page with a one-time code](#a-page-with-a-one-time-code). It never holds the page. The next session, sign-out or
+  sign-in from another page removes it.
 - `sessionStorage[<storageKeyPrefix>:sign-in-repeated]` and
   `sessionStorage[<storageKeyPrefix>:sign-in-answered-elsewhere]` are flags for the case in
   [A sign-in that another tab finishes](#a-sign-in-that-another-tab-finishes). The next sign-in or sign-out in the tab removes them.
@@ -284,7 +320,7 @@ token content.
 ### `OidcClient`
 
 `OidcClient` is the redirect half on its own: `discover()`, `login()`, `hasCallback()`, `opensRegistration()`,
-`completeCallback()` (returns `{ code, codeVerifier, redirectUri }` or `undefined`), `continueLogin()`, `requireFreshLogin()`,
+`completeCallback()` (returns `{ code, codeVerifier, redirectUri }` or `undefined`, with `returnKey` when `login()` got one), `continueLogin()`, `requireFreshLogin()`,
 `confirmFreshLogin()` and `clearTransaction()`. It never redeems a code and holds no token. The
 issuer is normalized and resolved only through `/.well-known/openid-configuration`. Pass a unique
 `storageKeyPrefix` when more than one client for the same issuer and client ID shares an origin.
@@ -323,6 +359,8 @@ JWT template can add a REST audience. The adapter uses Clerk's hosted sign-in,
 refresh and sign-out without exposing its SDK to product components. Errors of Clerk become an
 `OidcError`. Without an answer within 15 seconds, `handleCallback()` and `accessToken()` reject with a
 retryable `refresh_failed` and `login()` with a retryable `authorization_failed`. The account stays.
+The same holds when Clerk's SDK starts without an answer and reports an empty client. The next call asks
+Clerk again and goes on with the session it names, or signs out when it names none.
 When Clerk's own error body says that the session is over, `accessToken()` resolves `undefined` and
 emits `refresh_rejected`. A bare 401 is not enough, because a proxy can send one.
 

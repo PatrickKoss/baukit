@@ -895,6 +895,8 @@ run_check_job "prometheus scrape ports" env PYTHONDONTWRITEBYTECODE=1 python3 \
   "$platform_dir/lint/check_scrape_ports.py" --rendered "$rendered_dir"
 run_check_job "collector replicas" env PYTHONDONTWRITEBYTECODE=1 python3 \
   "$platform_dir/lint/check_collector_replicas.py" --rendered "$rendered_dir"
+run_check_job "service graph version" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_service_graph.py" --rendered "$rendered_dir"
 run_check_job "dropped series" env PYTHONDONTWRITEBYTECODE=1 python3 \
   "$platform_dir/lint/check_dropped_series.py" --rendered "$rendered_dir"
 run_check_job "tenant write access" env PYTHONDONTWRITEBYTECODE=1 python3 \

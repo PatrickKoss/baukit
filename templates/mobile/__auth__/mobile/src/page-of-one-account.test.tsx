@@ -77,6 +77,7 @@ jest.mock('@baukit/navigation/expo-router', () => ({
 }));
 jest.mock('./routes', () => ({
   parseAppRoute: mockGuard(),
+  parseHeldPage: () => null,
   parseSignInReturn: mockGuard(),
   parseStoredRoute: mockGuard(),
 }));

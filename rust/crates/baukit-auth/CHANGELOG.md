@@ -20,8 +20,10 @@ All notable changes to `baukit-auth` are documented here.
 - `Caller::via` returns `Via::OauthClient` for a caller that `ClientGrantService::caller` read.
 - `client_grant::GrantCheck` and the layer `check_client_grant` apply the stored grant of an OAuth client before `enforce_access`. A permission that the grant lacks answers 403 `grant_required` with the address of the settings page.
 - `Caller::recheck` and `client_grant::recheck_credential` read the grant or the API token again inside a write transaction, so a request or a job that waited cannot write after the revoke.
+- `Caller::recheck_own_token` and `client_grant::recheck_own_token` do the same for API tokens in the product's own table. The product reads the row and passes it as `OwnTokenRow`.
 - `ApiTokenVerifier` takes a service with `with_audit_account`, `with_audit_events` or `with_clock`. The principal gets the subject that the `ApiTokenAuditAccount` resolves, so a product whose owner ids are internal user ids no longer writes its own verifier.
 - `Caller::with_token_permissions` limits a caller to the permissions of its token.
+- `ClientGrantService::with_own_clients` names clients that the product ships, such as a browser extension with the device flow or a hub, and the permissions their grant starts with. Each call has its own list.
 
 ### Changed
 

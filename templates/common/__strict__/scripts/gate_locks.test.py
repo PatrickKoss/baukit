@@ -873,6 +873,23 @@ class CountedResourceTests(unittest.TestCase):
         with leases.hold([rule(capacity=1)]) as taken:
             return taken
 
+    def test_a_shared_slot_stays_until_its_last_step_ends(self):
+        rule = locks.CountedRule("docker-heavy", frozenset({"one", "two"}), 1, group="scenarios")
+        with tempfile.TemporaryDirectory() as directory:
+            leases = locks.SlotLeases(Path(directory))
+            first, second, third = (leases.hold([rule]) for _ in range(3))
+            (one,) = first.__enter__()
+            (two,) = second.__enter__()
+            self.assertEqual(one.slot, two.slot)
+            first.__exit__(None, None, None)
+            self.assertEqual(leases.free(rule), 0)
+            (three,) = third.__enter__()
+            self.assertEqual(three.slot, one.slot)
+            second.__exit__(None, None, None)
+            self.assertEqual(leases.free(rule), 0)
+            third.__exit__(None, None, None)
+            self.assertEqual(leases.free(rule), 1)
+
     def test_a_slot_the_caller_holds_is_not_leased_again(self):
         with tempfile.TemporaryDirectory() as directory:
             outer = locks.SlotLeases(Path(directory))
@@ -1035,6 +1052,46 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
         self.assertEqual(files, ["docker-heavy.slot-1.lock", "emulator-browser.slot-1.lock"])
         self.assertIn("leases: playwright takes one emulator-browser slot of 2", result.stdout)
         self.assertIn("waited 0 s for emulator-browser.slot-1.lock", result.stdout)
+
+    def test_the_steps_of_a_slot_group_share_one_slot(self):
+        """At capacity 1 the second step only starts beside the first one with the same slot."""
+        steps = [f"{name} {name} - selected -" for name in ("scenario-one", "scenario-two")]
+        result, trace, files = self.slot_files(
+            steps=steps,
+            settings_text=textwrap.dedent("""\
+                [quality.resources]
+                docker-heavy = ["scenario-one", "scenario-two"]
+
+                [quality.slot_groups]
+                scenarios = ["scenario-one", "scenario-two"]
+            """),
+            extra_env={
+                "BAUKIT_GATE_RESOURCE_CAPACITY": "docker-heavy=1",
+                "BAUKIT_GATE_SLOT_WAIT_SECONDS": "1",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((len(trace), files), (2, ["docker-heavy.slot-1.lock"]))
+        self.assertIn(
+            "leases: scenario-one takes one docker-heavy slot of 1, shared in scenarios",
+            result.stdout,
+        )
+
+    def test_a_slot_group_names_steps_and_each_step_once(self):
+        for groups, message in (
+            ('one = ["nope"]', "quality.slot_groups.one names unknown steps: nope"),
+            (
+                'one = ["rust-tests"]\ntwo = ["rust-tests"]',
+                "quality.slot_groups names rust-tests in one and in two",
+            ),
+        ):
+            with self.subTest(groups=groups):
+                result, trace, _ = self.slot_files(
+                    steps=["rust-tests backend - selected -"],
+                    settings_text=f"[quality.slot_groups]\n{groups}\n",
+                )
+                self.assertEqual((result.returncode, trace), (2, []))
+                self.assertIn(message, result.stderr)
 
     def test_a_held_slot_is_not_leased_again(self):
         result, _, files = self.slot_files(

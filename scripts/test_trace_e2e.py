@@ -145,14 +145,14 @@ class TraceE2eRevertTest(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "rust" / relative, target)
 
-    def test_joblease_revert_drops_every_attempt_predicate(self) -> None:
+    def test_joblease_revert_drops_every_claim_predicate(self) -> None:
         code, output = run("revert", "joblease-attempt", str(self.rust))
         self.assertEqual(code, 0, output)
         for relative in JOBS_FILES:
             original = (ROOT / "rust" / relative).read_text()
             reverted = (self.rust / relative).read_text()
-            self.assertIn("attempts = $", original)
-            self.assertNotIn("attempts = $", reverted)
+            self.assertIn("claims = $", original)
+            self.assertNotIn("claims = $", reverted)
         deadline = "timeout_at(expires_at, renewal)"
         self.assertIn(deadline, (ROOT / "rust" / RUNNER).read_text())
         self.assertNotIn(deadline, (self.rust / RUNNER).read_text())

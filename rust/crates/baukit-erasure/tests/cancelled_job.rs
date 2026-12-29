@@ -313,7 +313,7 @@ async fn postgres_job_the_runner_cancels_fails_the_erasure() -> Result<(), TestE
         .await?;
     let job = claimed.ok_or("no identity job to claim")?;
     Route::Id.cancel(&pool, &erasure, true).await?;
-    let lease = JobLease::new(job.id, WORKER, job.attempts);
+    let lease = JobLease::of(&job, WORKER);
     assert!(erasure.jobs.cancel(&lease, erasure.now).await?);
     assert_failed_and_repairable(erasure).await
 }

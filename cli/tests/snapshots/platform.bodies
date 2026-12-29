@@ -2518,7 +2518,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2721 backend/crates/snapshot-app-api/src/access.rs
+=== 2802 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
@@ -2542,7 +2542,7 @@ const DELETE: Access = Granted(&[ITEMS_DELETE]);
 ///
 /// `Public` also marks the routes that check their caller themselves:
 ///
-/// - `/auth/session/*` checks the session cookie and the origin.
+/// - `/auth/session/*` checks the origin, and `refresh` and `logout` also the session cookie.
 /// - `/platform/inbound` checks the signature of the hub.
 pub const ROUTES: &[Route] = &[
     (Method::GET, "/items", READ),
@@ -2575,6 +2575,7 @@ pub const ROUTES: &[Route] = &[
     (Method::POST, "/platform/inbound", Public),
     (Method::GET, "/.well-known/security.txt", Public),
     (Method::POST, "/telemetry/v1/logs", Public),
+    (Method::POST, "/auth/session/return", Public),
     (Method::POST, "/auth/session/exchange", Public),
     (Method::POST, "/auth/session/refresh", Public),
     (Method::POST, "/auth/session/logout", Public),
@@ -4952,7 +4953,104 @@ CREATE INDEX IF NOT EXISTS baukit_activity_entries_occurred_at
 REVOKE UPDATE ON baukit_activity_feeds, baukit_activity_entries FROM snapshot_app_app;
 GRANT UPDATE (item_count) ON baukit_activity_entries TO snapshot_app_app;
 
-=== 828 backend/migrations/0036_platform.sql
+=== 2795 backend/migrations/0036_baukit_auth_credential_limits.sql
+-- Reference schema for the daily limits of writes and spending of API tokens and connected OAuth
+-- clients, which baukit-auth's Caller::recheck and Caller::reserve_spend count and enforce.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql and 0007_baukit_auth_client_grants.sql. It leaves out a
+-- table that the product does not have. A product that adds the second table later applies this file
+-- once more after it.
+--
+-- NULL is no limit. credential_id is the id of a row in api_tokens or client_grants. day is a day in
+-- UTC. The daily purge deletes a count and a hold after 30 days. operation_id is the product's id of
+-- the operation that spends, and returned_at is set when its units went back to the day.
+--
+-- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
+-- so erasing an owner erases their counts and holds:
+--
+--     ALTER TABLE credential_usage
+--         ADD CONSTRAINT credential_usage_owner_fk
+--         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE NOT VALID;
+--     ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+--
+-- and the same for spend_holds.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
+
+ALTER TABLE IF EXISTS client_grants
+    ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
+
+CREATE TABLE IF NOT EXISTS credential_usage (
+    owner_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    writes BIGINT NOT NULL DEFAULT 0 CHECK (writes >= 0),
+    spent BIGINT NOT NULL DEFAULT 0 CHECK (spent >= 0),
+    PRIMARY KEY (owner_id, credential_id, day)
+);
+
+COMMENT ON TABLE credential_usage IS
+    'What each API token and OAuth client wrote and spent on a day, counted by baukit-auth::access::Caller';
+
+CREATE INDEX IF NOT EXISTS credential_usage_day_idx ON credential_usage (day);
+
+CREATE TABLE IF NOT EXISTS spend_holds (
+    owner_id UUID NOT NULL,
+    operation_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    units BIGINT NOT NULL CHECK (units BETWEEN 1 AND 4294967295),
+    returned_at TIMESTAMPTZ,
+    PRIMARY KEY (owner_id, operation_id)
+);
+
+COMMENT ON TABLE spend_holds IS
+    'The units that one operation counted in credential_usage.spent, so they are returned at most once';
+
+CREATE INDEX IF NOT EXISTS spend_holds_day_idx ON spend_holds (day);
+
+=== 627 backend/migrations/0037_credential_usage_owner.sql
+-- The daily counts of writes and spending, and the spend holds, end with the account they belong to.
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE credential_usage
+    ADD CONSTRAINT credential_usage_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+
+ALTER TABLE spend_holds
+    ADD CONSTRAINT spend_holds_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE spend_holds VALIDATE CONSTRAINT spend_holds_owner_fk;
+
+=== 615 backend/migrations/0039_baukit_jobs_claims.sql
+-- Count the claims of a job, so that every lease has its own number.
+--
+-- A claim adds one, and no other statement writes the column. `attempts` goes
+-- down when a release gives an attempt back and starts at zero after a requeue,
+-- so the store compares `claims` in every write that needs a lease. Copy this
+-- file after 0010_baukit_jobs_trace_seq.sql and apply it before the first worker
+-- of this version starts.
+--
+-- A constant default does not rewrite the table.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0;
+
+=== 828 backend/migrations/0040_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -7237,7 +7335,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0036_platform.sql"
+migration = "backend/migrations/0040_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -13417,7 +13515,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2724 web/package.json
+=== 2865 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -13429,13 +13527,13 @@ add_header Referrer-Policy "no-referrer" always;
     "tokens": "node scripts/generate-tokens.mjs",
     "build:sw": "node scripts/build-sw.mjs",
     "build:sw:check": "node scripts/build-sw.mjs --check",
-    "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node csp/check-build.ts dist",
-    "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
+    "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist",
+    "scripts:inventory": "pnpm run tokens && vite build && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/playwright-image.test.mjs scripts/serve-dist.test.mjs",
     "test:coverage": "vitest run --coverage",
-    "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
+    "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist",
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
     "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
@@ -13525,177 +13623,6 @@ Expires: 2027-01-14T00:00:00Z
 Preferred-Languages: en, de
 # This origin has no host in deploy/gitops yet. Add one `Canonical: https://<host>/.well-known/security.txt`
 # line for every host that serves this file.
-
-=== 3115 web/scripts/build-sw.mjs
-#!/usr/bin/env node
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
-
-const WORKER_FILE = 'baukit-pwa-worker.js';
-
-function pwaEnabled(manifest) {
-  let inCapabilities = false;
-  for (const line of manifest.split('\n')) {
-    const value = line.trim();
-    if (value.startsWith('[') && value.endsWith(']')) {
-      inCapabilities = value === '[capabilities]';
-      continue;
-    }
-    if (inCapabilities && /^pwa\s*=\s*true(?:\s+#.*)?$/.test(value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function readIfPresent(path) {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-}
-
-export async function buildWorker({
-  webDirectory,
-  outputDirectory = 'public',
-  check,
-  resolveWorker = () => import.meta.resolve('@baukit/pwa-web/worker'),
-}) {
-  const manifestPath = resolve(webDirectory, '..', 'baukit.toml');
-  const output = join(outputDirectory, WORKER_FILE);
-  const outputPath = join(webDirectory, output);
-  const manifest = await readFile(manifestPath, 'utf8');
-
-  if (!pwaEnabled(manifest)) {
-    const existing = await readIfPresent(outputPath);
-    if (existing !== null) {
-      throw new Error(`${output} exists while capabilities.pwa is false`);
-    }
-    return 'PWA capability is disabled; no worker artifact is expected.';
-  }
-
-  if (
-    outputDirectory !== 'public' &&
-    (await readIfPresent(join(webDirectory, outputDirectory, 'index.html'))) === null
-  ) {
-    throw new Error('Web export is missing. Run: corepack pnpm exec expo export --platform web');
-  }
-
-  const resolvedWorker = resolveWorker();
-  const workerPath = resolvedWorker.startsWith('file:')
-    ? fileURLToPath(resolvedWorker)
-    : resolvedWorker;
-  const expected = await readFile(workerPath);
-
-  if (check) {
-    const actual = await readIfPresent(outputPath);
-    if (actual === null || !actual.equals(expected)) {
-      throw new Error(`Worker artifact is stale. Run: corepack pnpm run build:sw`);
-    }
-    return `Worker artifact is current at ${output}.`;
-  }
-
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, expected);
-  return `Copied @baukit/pwa-web/worker to ${output}.`;
-}
-
-const invokedPath =
-  process.argv[1] === undefined ? null : pathToFileURL(resolve(process.argv[1])).href;
-if (invokedPath === import.meta.url) {
-  const webDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
-  try {
-    const { values } = parseArgs({
-      options: {
-        check: { type: 'boolean', default: false },
-        'output-dir': { type: 'string', default: 'public' },
-      },
-    });
-    console.log(
-      await buildWorker({
-        webDirectory,
-        outputDirectory: values['output-dir'],
-        check: values.check,
-      }),
-    );
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  }
-}
-
-=== 2667 web/scripts/build-sw.test.mjs
-import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-
-import { buildWorker } from './build-sw.mjs';
-
-async function fixture(t, enabled) {
-  const root = await mkdtemp(join(tmpdir(), 'baukit-worker-template-'));
-  t.after(() => rm(root, { recursive: true }));
-  await mkdir(join(root, 'web', 'scripts'), { recursive: true });
-  await writeFile(
-    join(root, 'baukit.toml'),
-    `[capabilities]\nweb = true\npwa = ${enabled}\n\n[dependencies.baukit]\nsource = "registry"\n`,
-  );
-  return { root, webDirectory: join(root, 'web') };
-}
-
-test('the generated check is a no-op while PWA support is not selected', async (t) => {
-  const { webDirectory } = await fixture(t, false);
-
-  assert.equal(
-    await buildWorker({ webDirectory, check: true }),
-    'PWA capability is disabled; no worker artifact is expected.',
-  );
-});
-
-test('the build copies the published worker and the check detects drift', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'public', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = { webDirectory, check: false, resolveWorker: () => source };
-
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
-
-test('an Expo worker build requires an export and checks the deployed artifact', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'dist', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = {
-    webDirectory,
-    outputDirectory: 'dist',
-    check: false,
-    resolveWorker: () => source,
-  };
-
-  await assert.rejects(buildWorker(options), /Web export is missing/);
-  await mkdir(join(webDirectory, 'dist'));
-  await writeFile(join(webDirectory, 'dist', 'index.html'), '<html></html>\n');
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
 
 === 2172 web/scripts/generate-tokens.mjs
 #!/usr/bin/env node
@@ -18321,15 +18248,16 @@ function ExitControl({ status, onExit }: ExitControlProps): ReactElement | null 
   );
 }
 
-=== 702 web/src/routes.test.ts
+=== 762 web/src/routes.test.ts
 import { expect, it } from 'vitest';
 
-import { parseSignInReturn } from './routes';
+import { parseHeldPage, parseSignInReturn } from './routes';
 
 it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
   'opens the page %s after the sign-in',
   (route) => {
     expect(parseSignInReturn(route)).toBe(route);
+    expect(parseHeldPage(route)).toBeNull();
   },
 );
 
@@ -18352,8 +18280,14 @@ it.each([
   expect(parseSignInReturn(value)).toBeNull();
 });
 
-=== 929 web/src/routes.ts
-import { createRouteGuard, type RouteOf, type RouteQuery } from '@baukit/navigation';
+=== 1636 web/src/routes.ts
+import {
+  createHeldRouteGuard,
+  createRouteGuard,
+  type HeldPage,
+  type RouteOf,
+  type RouteQuery,
+} from '@baukit/navigation';
 
 /** Every static page. Links outside this list do not compile, and `qa-smoke` opens each one. */
 export const STATIC_ROUTES = ['/', '/settings/activity', '/settings/permissions'] as const;
@@ -18365,12 +18299,27 @@ export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
  * The query parameters that a page keeps across the sign-in. All others are dropped. Never name one
  * that holds a secret, because `sessionStorage` keeps it until the sign-in ends.
  */
-const SIGN_IN_QUERY: RouteQuery<(typeof STATIC_ROUTES)[number]> = { '/': ['page', 'item'] };
+const SIGN_IN_QUERY = {
+  '/': ['page', 'item'],
+} as const satisfies RouteQuery<(typeof STATIC_ROUTES)[number]>;
+
+/**
+ * The query parameters that hold a one-time code, such as `{ '/': ['invite'] }`. The backend keeps the
+ * page during the sign-in. The page then opens without them and reads them with `useHeldParams('/')`.
+ * A name that is also in `SIGN_IN_QUERY` does not compile.
+ */
+const SIGN_IN_SECRETS = {} as const satisfies RouteQuery<(typeof STATIC_ROUTES)[number]>;
 
 /** The page to open after the sign-in, with only the parameters in `SIGN_IN_QUERY`. */
 export const parseSignInReturn: (value: unknown) => AppRoute | null = createRouteGuard(
   STATIC_ROUTES,
   { keepQuery: SIGN_IN_QUERY },
+);
+
+/** The page with a one-time code that a link opens, or `null` for every other link. */
+export const parseHeldPage: (value: unknown) => HeldPage | null = createHeldRouteGuard(
+  STATIC_ROUTES,
+  { storage: {}, keepQuery: SIGN_IN_QUERY, secretQuery: SIGN_IN_SECRETS },
 );
 
 === 3250 web/src/runtime-config.test.ts
@@ -19020,11 +18969,11 @@ it('opens the sign-in page of the next visit in the last used mode', async () =>
   await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
 });
 
-=== 1540 web/src/sign-in/port.ts
+=== 1770 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type {
+  BrowserLoginOptions,
   ClearSessionOptions,
-  LoginOptions,
   LogoutOptions,
   SessionExpiredEvent,
 } from '@baukit/auth-web';
@@ -19040,8 +18989,13 @@ export interface SignInPort {
   /** Whether `handleCallback` opens the registration form instead. Only while `hasCallback` is true. */
   readonly opensRegistration: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
-  /** `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both. */
-  readonly signIn: (options?: Pick<LoginOptions, 'entry'>) => Promise<void>;
+  /**
+   * `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both, and
+   * they ignore `returnRoute`.
+   */
+  readonly signIn: (options?: Pick<BrowserLoginOptions, 'entry' | 'returnRoute'>) => Promise<void>;
+  /** Returns the `returnRoute` of a finished sign-in once. Open it only through `parseHeldPage`. */
+  readonly takeReturnRoute?: () => string | undefined;
   /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */
   readonly signOut: (
     options?: Pick<LogoutOptions, 'endIdpSession' | 'onSignedOut' | 'thenLogin'>,
@@ -19054,10 +19008,11 @@ export interface SignInPort {
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 3327 web/src/sign-in/provider-client.ts
+=== 3545 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
+  type BrowserLoginOptions,
   type ClearSessionOptions,
   type ErasedProfile,
   type LoginOptions,
@@ -19073,7 +19028,9 @@ import type { SignInPort } from './port';
 export interface ProviderClient {
   hasSession(): boolean;
   /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take no options. */
-  login(options?: LoginOptions): Promise<void>;
+  login(options?: BrowserLoginOptions): Promise<void>;
+  /** Left out by the vendor SDKs, which hold no page. */
+  takeReturnRoute?(): string | undefined;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   opensRegistration?(): boolean;
@@ -19089,14 +19046,16 @@ export interface ProviderClient {
 
 const inBrowser = (): boolean => typeof window !== 'undefined';
 
-function inAppMode(options: Pick<LoginOptions, 'entry'> = {}): LoginOptions {
+function appMode(): Pick<LoginOptions, 'stateDecoration'> {
   const { mode } = appearance.get();
-  return { ...options, stateDecoration: appearanceStateDecoration({ mode }) };
+  return { stateDecoration: appearanceStateDecoration({ mode }) };
 }
 
 function withAppMode(options: LogoutOptions = {}): LogoutOptions {
   const { thenLogin } = options;
-  return thenLogin === undefined ? options : { ...options, thenLogin: inAppMode(thenLogin) };
+  return thenLogin === undefined
+    ? options
+    : { ...options, thenLogin: { ...thenLogin, ...appMode() } };
 }
 
 /** Builds the client on first use in a browser and maps it onto the port. */
@@ -19116,7 +19075,8 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     opensRegistration: () => inBrowser() && client().opensRegistration?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
-    signIn: (options) => client().login(inAppMode(options)),
+    signIn: (options) => client().login({ ...options, ...appMode() }),
+    takeReturnRoute: () => (inBrowser() ? client().takeReturnRoute?.() : undefined),
     signOut: (options) =>
       inBrowser() ? client().logout(withAppMode(options)) : Promise.resolve(false),
     accessToken,
@@ -19296,13 +19256,14 @@ export function useSignInRefusal(): SignInRefusal | undefined {
   };
 }
 
-=== 2178 web/src/sign-in-return.ts
+=== 3542 web/src/sign-in-return.ts
 import { useEffect, useRef } from 'react';
-import { createSignInReturn } from '@baukit/navigation';
+import { createSignInReturn, holdParams, type HeldPage } from '@baukit/navigation';
 
-import type { AuthSession } from './auth-session';
+import { authClient } from './auth';
+import type { AuthSession, SignInRequest } from './auth-session';
 import { PRODUCT_NAME } from './product';
-import { parseSignInReturn } from './routes';
+import { parseHeldPage, parseSignInReturn } from './routes';
 
 const START_PAGE = '/';
 
@@ -19315,18 +19276,54 @@ const signInReturn = createSignInReturn({
 const currentPage = (): string =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
-/** The page of a session that ended on purpose. The next account does not return to it. */
-function useLeftPage(session: AuthSession): () => string | undefined {
+interface LeftPage {
+  readonly page: string;
+  readonly hasExpired: boolean;
+}
+
+/** The page on which the session ended. */
+function useLeftPage(session: AuthSession): () => LeftPage | undefined {
   const { authenticated, sessionExpiredReason } = session;
   const wasAuthenticated = useRef(false);
-  const left = useRef<string>(undefined);
+  const left = useRef<LeftPage>(undefined);
   useEffect(() => {
     if (wasAuthenticated.current && !authenticated) {
-      left.current = sessionExpiredReason === 'refresh_rejected' ? undefined : currentPage();
+      left.current = {
+        page: currentPage(),
+        hasExpired: sessionExpiredReason === 'refresh_rejected',
+      };
     }
     wasAuthenticated.current = authenticated;
   }, [authenticated, sessionExpiredReason]);
   return () => left.current;
+}
+
+/**
+ * The page to return to, or `null`. Nobody returns to a page on which a session ended on purpose. A page
+ * with a one-time code also goes when the session expired there, because another person can sign in next.
+ */
+function returnTarget(page: string, left: LeftPage | undefined): string | null {
+  if (page !== left?.page) return page;
+  return left.hasExpired && parseHeldPage(page) === null ? page : null;
+}
+
+/** On the start page the client can still bring back the page of a sign-in that stopped. */
+function returnRoute(
+  target: string | null,
+  held: HeldPage | null,
+): Pick<SignInRequest, 'returnRoute'> {
+  if (held !== null) return { returnRoute: held.route };
+  return parseSignInReturn(target) === START_PAGE ? {} : { returnRoute: null };
+}
+
+/** The address to open after a sign-in. The one-time code of a page goes to memory, not into it. */
+function takeAddress(): string | null {
+  const held = parseHeldPage(authClient.takeReturnRoute?.());
+  const route = signInReturn.take();
+  if (parseSignInReturn(currentPage()) !== START_PAGE) return null;
+  if (held === null) return route;
+  holdParams(held);
+  return held.opensAt;
 }
 
 /**
@@ -19340,17 +19337,18 @@ export function useSignInReturn(session: AuthSession, refreshSearch: () => void)
   useEffect(() => {
     if (finishingSignIn || !(authenticated || cameFromProvider.current)) return;
     cameFromProvider.current = false;
-    const route = signInReturn.take();
-    if (route === null || parseSignInReturn(currentPage()) !== START_PAGE) return;
-    window.history.replaceState(null, '', route);
+    const address = takeAddress();
+    if (address === null) return;
+    window.history.replaceState(null, '', address);
     refreshSearch();
   }, [authenticated, finishingSignIn, refreshSearch]);
   return {
     ...session,
     signIn: (options = {}) => {
-      const page = currentPage();
-      signInReturn.remember(options.returnTo ?? (page === leftPage() ? null : page));
-      return session.signIn(options);
+      const target = options.returnTo ?? returnTarget(currentPage(), leftPage());
+      const held = parseHeldPage(target);
+      signInReturn.remember(held === null ? target : null);
+      return session.signIn({ ...options, ...returnRoute(target, held) });
     },
   };
 }

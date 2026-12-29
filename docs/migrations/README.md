@@ -31,8 +31,16 @@ crates and packages your product uses.
    and answers to the client" in [platform-receiver.md](../platform/platform-receiver.md).
 5. Products that issue API tokens: pass the permissions and an expiry to `NewApiToken::new`. Permissions have the form
    `<resource>:<action>` with the action `read`, `write`, `delete`, `send`, `spend` or `fetch`, and the expiry is at
-   most 365 days away. Offer 90 days as the default in your form. Delete the tokens of earlier versions and let people
-   create new ones. An old token without an expiry still signs in, and a permission in the old form matches no rule.
+   most 365 days away. Offer 90 days as the default in your form. A permission in the old form matches no rule, so
+   rename the stored permissions of existing tokens in a data migration. Or delete the tokens and let people create new
+   ones, but never a token that a machine got once and can't ask for again, such as that of an installed agent. An old
+   token without an expiry still signs in.
+   One name is the permission of a token, of a route and of a tool, and the scope at the identity provider. So rename a
+   scope with another form, for example `shop:library.write`, there too, as in step 11.
+   If another product or a hub connects to yours, neither side can rename first. Your API refuses the old names, and a
+   hub that asks for names the identity provider does not know gets no token. Add the new scopes at the identity
+   provider next to the old ones. Release your product together with its entry in the hub, let people connect again, and
+   only then delete the old scopes.
 6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
    client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
    counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list. A generated backend sets the list
@@ -41,9 +49,11 @@ crates and packages your product uses.
    status bar.
    - Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx`, `notice-inset.test.tsx` and `auth-feedback.ts` from the
      render, and merge `mobile/src/auth.ts`.
-   - In `mobile/app/_layout.tsx` wrap `<Stack>` in `<BelowNotice shown={profileError !== undefined}>`. In
-     `mobile/app/(tabs)/_layout.tsx` add `showsNotice`, wrap `<Tabs>` in `<BelowNotice shown={showsNotice}>` and set
-     `paddingTop` of the scene to `showsNotice ? 0 : insets.top`.
+   - In `mobile/app/_layout.tsx` take `ProfileFailure` out from above `<Stack>` and give the stack the
+     `layoutWithNotice` of the render as its `screenLayout`. A page then shows the notice below its header, because the
+     native header always adds the height of the status bar itself. In `mobile/app/(tabs)/_layout.tsx` add
+     `showsNotice`, wrap `<Tabs>` in `<BelowNotice shown={showsNotice}>` and set `paddingTop` of the scene to
+     `showsNotice ? 0 : insets.top`.
    - Add `signInFailed`, `signInUnreachable` and `sessionNotRenewed` to both languages in
      `mobile/src/settings/copy.ts`. Replace each `{auth.error}` with
      `{auth.error === undefined ? null : t(auth.error.text)}` and each `{auth.announcement}` the same way with
@@ -96,7 +106,8 @@ crates and packages your product uses.
     tool](../guide/mcp.md#permissions-of-a-tool) has the table of actions and hints.
     - Declare each permission once as a constant, for example `Permission::new("notes:write")`. Rename every scope that
       is not `<resource>:<action>` with the action `read`, `write`, `delete`, `send`, `spend` or `fetch`, in the
-      identity provider too.
+      identity provider too. A token keeps its old scope names, so people have to connect each client again.
+      Step 5 has the order for a product that a hub connects to.
     - Replace `required_scopes: vec![..]` with `permissions: &[..]` and remove `read_only`. Use the constants, because
       `&[Permission::new(..)]` inside a function does not compile.
     - Add `.on_by_default()` to reads that are harmless for every user, not to health, finance or journal data. Mark at
@@ -115,7 +126,8 @@ crates and packages your product uses.
       `ON DELETE CASCADE`. The header of the file has the SQL.
     - Name the claim that holds the client ID in `PrincipalClaimMapping`. A token without an issuer or a client ID is
       refused.
-    - Pass the `read` permissions that a new client gets. Leave health, finance and journal data out.
+    - Pass the `read` permissions that a new client gets. Leave health, finance and journal data out. For clients of
+      your own see step 22.
     - Allow the routes that list, change, revoke and reconnect only for a session, and test that a second user is denied.
     - Add the grants to the data export and to the data inventory. Never delete a grant that has no `replaced_at`.
 14. Products that want an activity feed for the owner of an account can enable the feature `activity` of
@@ -201,12 +213,28 @@ crates and packages your product uses.
       configuration, so a wrong one stops the start.
     - Call `Caller::recheck` in every write transaction, after your own statements and before an audit entry. Store
       `Caller::via` with a job and call `recheck_credential` in the transaction in which the job writes. API tokens need
-      this too, because a user can revoke them.
-    - An account erasure takes its locks in the order of the writes, or an erasure and a write can end in a deadlock.
+      this too, because a user can revoke them. `recheck` reads them from `api_tokens`. If you keep tokens in your own
+      table, read the row yourself and call `Caller::recheck_own_token`, or `recheck_own_token` in a job.
+    - An account erasure takes its locks in the order of your writes, or an erasure and a write can end in a deadlock.
       First lock the row that your writes lock first, such as the sync counter of the owner. Then delete your own rows,
-      then the grants and API tokens, then the owner row, and write audit entries last. Don't lock the owner row at the
-      start when the grants have a foreign key to it: a reconnect holds its grant and then waits for that row.
+      then the grants and API tokens, then the owner row, and write audit entries last.
+    - If your writes lock the owner row first, so does the erasure. An insert into a table with a foreign key to the
+      owner row locks it too. Every change of a grant must then run in `with_security_feed`, with a grant store that
+      records through `FeedAuditEvents` (step 31). It takes the subject lock of the erasure before its first row.
+      Without that, a reconnect that holds its grant and waits for the owner row can deadlock with the erasure.
     - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
+    - Products that ship their own client next to the web and mobile app, such as a browser extension or a command-line
+      tool with the device flow: name its client ID and its permissions with `ClientGrantService::with_own_clients`.
+      Otherwise it can only read until the person allows more on the settings page. Don't add it to
+      `auth.first_party_clients`, because that gives it every right of the person. The grant ends after 90 days, so show
+      the person `manageUrl` from the answer `grant_required`.
+    - A hub of your own that signs in to your products as an OAuth client needs the same entry in each product, with the
+      permissions that the hub may ask for. Without it the grant starts with the default reads, and a write that the
+      person allowed in the hub answers `grant_required`. The 90 days apply to the hub too. Release the hub that shows
+      `manageUrl` for `grant_required` before the first product with client grants. Call `with_own_clients` once per
+      list, so a browser extension with a public client ID does not start with the permissions of the hub.
+    - Never list the client ID of the hub in `auth.first_party_clients`. The grant decides what the hub may do for the
+      person. It replaces no consent of your app, so a route that checks a consent keeps that check for the hub.
 23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
     OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
     - Copy `access.rs` from a fresh render into your API crate and write one line per route: `Granted(&[..])` with a
@@ -218,7 +246,8 @@ crates and packages your product uses.
     - With `OidcVerifier`: merge `config.rs`, `lib.rs` and `identity.rs`. Set `auth.first_party_clients`, or
       `<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array, to the client IDs of your own web and mobile apps in every
       environment. The client of an enabled browser session counts without an entry. When your app gets 403
-      `permission_denied` on `/me`, compare the claim `azp` of its token with the list.
+      `permission_denied` on `/me`, compare the claim `azp` of its token with the list. A backend with one verifier per
+     issuer needs a list for each issuer.
     - When your code builds a `Principal` itself after it verified the request, for example with your own user ID as the
       subject, carry over who sent it. `Principal::new` alone counts as an agent without scopes, so every `SessionOnly`
       route answers 403 to your own people. Add `.with_session()` only when the request comes from one of your own apps:
@@ -267,6 +296,9 @@ crates and packages your product uses.
 29. Products with `baukit-audit`: consents and sales have chains of their own next to the main chain of a tenant. Entries
     about consents stay 3 years after the consent ends, entries about sales 10 years after the end of their calendar
     year, and everything else 400 days, also privacy entries, which stayed 3 years before. No migration is needed.
+    - While 0.52.0 still runs next to the new version, or after you go back to it, its chain check reports false errors
+      and breaks. It can't read entries of the new classes and does not know the new field of `ApiTokenCreated`. It
+      deletes nothing because of that, and the check of 0.53.0 accepts the chains again.
     - `tenant_id` holds the tenant, the tenant with `#consent`, or the tenant with `#billing`. Let SQL of your own read
       all three. A join of `baukit_audit_entries` with `baukit_audit_subjects` on `tenant_id` finds only the main chain.
     - `TenantId` allows 1 to 120 bytes and refuses names that end with `#consent` or `#billing`.
@@ -456,6 +488,13 @@ crates and packages your product uses.
     - Add `stopApp: false` to each of your own flows that launches with `clearState: true`. `maestro-lint.sh` reports a
       flow without it.
 56. Backends with sign-in: people can create API tokens and manage connected OAuth clients.
+    - If you have your own token table or already an `api_tokens`, keep it and don't copy `0032`.
+      `0034_credential_owners.sql` refers to `user_identities` and `api_tokens`, so write your own foreign keys to your
+      owner table. The same holds for an app that has `api_tokens` but no `user_identities`: leave the migration out
+      and add both keys with your owner table and its ID column. If no OAuth client of others connects to your product,
+      you need neither `0033` nor `auth.manage_url`.
+    - `0034_credential_owners.sql` fails when a row of `api_tokens` has no expiry. If you keep such tokens for machines,
+      leave the constraint `api_tokens_expires_at_set` out.
     - Copy the migrations `0032_baukit_auth_api_tokens.sql`, `0033_baukit_auth_client_grants.sql` and
       `0034_credential_owners.sql` under your next free numbers. Tokens and grants belong to `user_identities`, so they
       go with that row. The platform migration of a new product has a later number now. Keep your own file and its path

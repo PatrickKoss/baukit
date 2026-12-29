@@ -7,22 +7,20 @@ use crate::{
     ArchiveKey, DataClass, MemoryArchiveStore, RetentionPolicy,
     archive_job::{
         chain_run::{ChainOutcome, archive_batch},
-        fixture::{Fixture, OLD_DAYS, TestResult, login, main_of},
+        fixture::{Fixture, OLD_DAYS, TestResult, login, main_of, one, two},
     },
 };
 
 const INTACT: VerifiedArchives = VerifiedArchives {
     intact: 1,
     broken: 0,
+    out_of_reach: 0,
 };
 const BROKEN: VerifiedArchives = VerifiedArchives {
     intact: 0,
     broken: 1,
+    out_of_reach: 0,
 };
-
-fn one(store: &MemoryArchiveStore) -> ArchiveStores<MemoryArchiveStore> {
-    ArchiveStores::One(store.clone())
-}
 
 /// A chain with two archived segments and one entry row.
 async fn archived(store: &MemoryArchiveStore) -> Result<Fixture, Box<dyn std::error::Error>> {
@@ -122,12 +120,7 @@ async fn the_second_copy_is_checked_too() -> TestResult {
     let fixture = Fixture::new().await?;
     let (first, second) = (MemoryArchiveStore::new(), MemoryArchiveStore::new());
     fixture.mixed_chain("tenant-a").await?;
-    let archive = fixture
-        .archive(ArchiveStores::Two {
-            first,
-            second: second.clone(),
-        })
-        .await?;
+    let archive = fixture.archive(two(&first, &second)).await?;
     archive.archive_chains().await?;
     assert_eq!(archive.verify_chains().await?, INTACT);
 

@@ -1,0 +1,27 @@
+[processing]
+controller = "Acme"
+contact = "privacy@acme.example"
+data_subjects = "customers"
+
+[egress.mail]
+recipient = "Example Mail"
+role = "subprocessor"
+purpose = "send receipts"
+location = "EU"
+data = ["email", "operational"]
+callers = ["api"]
+hosts = ["api.mail.example"]
+
+[egress.hub]
+recipient = "the hub that links the apps"
+role = "own-infrastructure"
+purpose = "list the linked apps"
+location = "EU"
+apps = ["suite-hub"]
+
+[ingress.mail-events]
+sender = "Example Mail"
+route = "POST /webhooks/mail"
+purpose = "learn about bounces"
+location = "EU"
+data = ["email"]

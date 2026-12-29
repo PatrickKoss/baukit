@@ -26,6 +26,7 @@ TraceSchema ==
      Commit |-> Full({"worker", "stored"}),
      Crash |-> Full({"worker"}),
      GiveUp |-> Bulk({"segment"}),
+     MarkPayload |-> Bulk({"segment", "class"}),
      DeletePayload |-> Bulk({"segment", "class"}),
      EndSegment |-> Bulk({"segment"}),
      DeleteObjects |-> Bulk({"segment"}),
@@ -126,6 +127,11 @@ IsGiveUp ==
     /\ GiveUp(logline.args.segment)
     /\ BulkMatches(logline)
 
+IsMarkPayload ==
+    /\ IsEvent("MarkPayload")
+    /\ MarkPayload(logline.args.segment, logline.args.class)
+    /\ BulkMatches(logline)
+
 IsDeletePayload ==
     /\ IsEvent("DeletePayload")
     /\ DeletePayload(logline.args.segment, logline.args.class)
@@ -158,7 +164,7 @@ SilentLand(s, part) ==
     /\ More
     /\ Land(s, part)
     /\ "objects" \in DOMAIN logline.state => Count(objects') <= logline.state.objects
-SilentSettle(s) == NextIs({"DeletePayload", "DeleteObjects"}) /\ Settle(s)
+SilentSettle(s) == NextIs({"MarkPayload", "DeleteObjects"}) /\ Settle(s)
 
 TraceNext ==
     \/ \E w \in Workers : Silent(SilentStoreKeys(w))
@@ -176,6 +182,7 @@ TraceNext ==
     \/ IsCommit
     \/ IsCrash
     \/ IsGiveUp
+    \/ IsMarkPayload
     \/ IsDeletePayload
     \/ IsEndSegment
     \/ IsDeleteObjects

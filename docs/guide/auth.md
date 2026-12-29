@@ -100,7 +100,13 @@ access token in memory.
 
 The routes live under `/auth/session`:
 
-- `POST /auth/session/exchange` redeems the code.
+- `POST /auth/session/return` keeps the page with a one-time code that the person signs in from. It puts the route into
+  an encrypted `HttpOnly` cookie for 30 minutes and stores nothing. The browser client calls it before it leaves for
+  the provider and waits at most 2 seconds.
+  [Navigation](navigation.md#a-page-with-a-one-time-code-that-opens-after-the-sign-in) shows how a page uses it. Clerk
+  and WorkOS don't.
+- `POST /auth/session/exchange` redeems the code. It returns the kept route as `returnRoute` to the tab that has the
+  key of the cookie, and deletes the cookie.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
   A request that arrived before the newer cookie was used, and was held up in the backend, gets `503` instead.
@@ -109,7 +115,7 @@ The routes live under `/auth/session`:
   refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
   sign in again. A `401` leaves the cookie alone, because a sign-in in another tab may have replaced it.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
-  when it has one, and deletes the cookie. Every cookie of the session ends it, also one that a newer
+  when it has one, and deletes the cookie and a kept page. Every cookie of the session ends it, also one that a newer
   cookie replaced. If that old cookie could not refresh any more, the answer is `204` without the URL. The browser
   client signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
   says so. After an account deletion the browser client calls this route too, in the background, so
@@ -497,14 +503,26 @@ Three places use the grant:
 2. `baukit_mcp::ClientGrantPolicy` around the authentication policy of `/mcp`.
 3. `Caller::recheck` in each write transaction, after its own statements and before it records an audit
    entry. Without it, a request that waited can still write after the revoke. It also covers a revoked
-   API token.
+   API token. With a token table of your own, use `Caller::recheck_own_token`.
+
+The same recheck counts the writes of a client and of an API token against `write_limit_per_day`. A
+write above it gets 429 `grant_limit_reached` with `limit`, `resetsAt` and `manageUrl`, and the count
+starts again at midnight UTC. Without a limit the user sets, there is none. **A write method that does
+not call the recheck is neither counted nor limited.** The
+[baukit-auth README](../../rust/crates/baukit-auth/README.md#daily-write-limit) has the details.
+
+A method that spends credits calls `Caller::reserve_spend` instead of the recheck. It also counts the
+units against `spend_limit_per_day`, before the hub reserves them. The
+[order of the steps](../platform/platform-receiver.md#a-daily-spending-limit) covers a refusal and a crash.
 
 A client without the needed grant gets `grant_required` with the address of the settings page, and does
 not sign in again.
 
 A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
-`GET /permissions` lists what a grant can name. Every write method takes the `Caller` first and
+`GET /permissions` lists what a grant can name. `writeLimitPerDay` and `spendLimitPerDay` in
+`PATCH /agent-grants/{id}` and in `POST /api-tokens` set the limits. A `PATCH` without one keeps that
+limit, and `null` removes it. Every write method takes the `Caller` first and
 calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
 PostgreSQL.
 

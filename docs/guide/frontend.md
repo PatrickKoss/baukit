@@ -145,6 +145,8 @@ The generated web app ships without a service worker. To add one, follow the ste
 
 On a slow first visit Chromium can leave a page without a worker until the next navigation, and its files are then missing offline. `reportLoadedFiles()` in the page and `createLoadedFilesListener({...})` as the worker's `message` listener close that gap. A product generated with `--pwa` already calls the first one. The [package README](../../typescript/packages/pwa-web/README.md#files-of-the-first-visit) shows the worker part.
 
+A tab that was open before a deployment still asks for the lazy chunks of its own build. `createBuildCache({...})` stores all scripts and stylesheets of a build at `install` and deletes them at `activate`, when no tab uses them any more. The build writes their list into the first line of `dist/sw.js` with `build-sw.mjs --list-files`. Do not call `skipWaiting`, because the new worker then deletes files that open tabs need. The [package README](../../typescript/packages/pwa-web/README.md#updates-and-open-tabs) shows the worker.
+
 ### Test it with Playwright
 
 - A test server that listens on `127.0.0.1` with a random port needs `http://127.0.0.1:PORT` as its address, not `http://localhost:PORT`. The browser asks `::1` first for `localhost`, and another program can hold the same port there. The page then loads from that program or fails with `net::ERR_INVALID_HTTP_RESPONSE`. `listen(0, 'localhost')` has the same fault, because it binds only one of the two addresses. Service workers also run on `http://127.0.0.1`. When a test needs two sites, let the second server listen on `::1` and open `http://[::1]:PORT`.

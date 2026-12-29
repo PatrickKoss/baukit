@@ -29,13 +29,21 @@
 //! # }
 //! ```
 
-use std::{collections::BTreeSet, error::Error, fmt, future::Future, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt,
+    future::Future,
+    num::NonZeroU32,
+    sync::Arc,
+};
 
 use baukit_core::{
     clock::{Clock, SystemClock},
     limits::check_no_nul,
 };
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
 use self::adapter_error::AdapterError;
@@ -58,7 +66,9 @@ pub use check::{
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{PostgresClientGrantStore, erase_owner_client_grants};
 #[cfg(feature = "sqlx-postgres")]
-pub use recheck::{RecheckError, recheck_credential};
+pub use recheck::{
+    OwnTokenRow, RecheckError, recheck_credential, recheck_own_token, reserve_spend,
+};
 
 /// Reference PostgreSQL schema of [`PostgresClientGrantStore`].
 ///
@@ -98,6 +108,10 @@ pub struct ClientGrant {
     pub label: Option<String>,
     /// Permissions the user allows. The scopes of the token still limit them.
     pub permissions: BTreeSet<String>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC, or `None` for no limit.
+    pub spend_limit_per_day: Option<NonZeroU32>,
     /// When the client connected or reconnected.
     pub created_at: Timestamp,
     /// When the grant stops working.
@@ -148,13 +162,51 @@ pub struct ReplacementGrant {
     pub expires_at: Timestamp,
 }
 
-/// What a user sets on an active grant. It replaces all three values.
+/// What a change does with a daily limit.
+///
+/// In a request it is the field's value: missing keeps the limit, with `#[serde(default)]` on the
+/// field, `null` removes it and a number sets it. A client that does not know the field then takes no
+/// limit away.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LimitChange<L = NonZeroU32> {
+    /// Leaves the limit as it is stored.
+    #[default]
+    Keep,
+    /// No limit.
+    Remove,
+    /// The new limit.
+    Set(L),
+}
+
+impl<L> LimitChange<L> {
+    /// The limit after the change of a credential whose limit is `stored`.
+    #[must_use]
+    pub fn applied_to(self, stored: Option<L>) -> Option<L> {
+        match self {
+            Self::Keep => stored,
+            Self::Remove => None,
+            Self::Set(limit) => Some(limit),
+        }
+    }
+}
+
+impl<'de, L: Deserialize<'de>> Deserialize<'de> for LimitChange<L> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Option::deserialize(deserializer)?.map_or(Self::Remove, Self::Set))
+    }
+}
+
+/// What a user sets on an active grant. It replaces the label, the permissions and the expiry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClientGrantChange {
     /// Name of the connection, 1 to 100 characters after trimming, or `None` for no name.
     pub label: Option<String>,
     /// At most 64 permissions, each `<resource>:<action>`. An empty set allows nothing.
     pub permissions: BTreeSet<String>,
+    /// Most writes on one day in UTC. [`LimitChange::Keep`] leaves the stored limit.
+    pub write_limit_per_day: LimitChange,
+    /// Most units to spend on one day in UTC. [`LimitChange::Keep`] leaves the stored limit.
+    pub spend_limit_per_day: LimitChange,
     /// Expiry, in the future and at most [`MAX_CLIENT_GRANT_LIFETIME`] away.
     pub expires_at: Timestamp,
 }
@@ -227,7 +279,7 @@ pub trait ClientGrantStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, ClientGrantStoreError>> + Send;
 
     /// Replaces a current grant that is revoked or expired at `replacement.created_at`, and keeps
-    /// its client and label. Returns `None` when there is none.
+    /// its client, label and write limit. Returns `None` when there is none.
     fn reconnect(
         &self,
         owner_id: Uuid,
@@ -250,6 +302,9 @@ pub enum DefaultPermissionError {
     /// The permission is malformed or its action is not `read`.
     #[error("`{0}` cannot be a default permission of a new client, only `<resource>:read` can")]
     NotRead(Permission),
+    /// The permission of one of the product's own clients is not `<resource>:<action>`.
+    #[error("`{0}` is no permission of the form <resource>:<action>")]
+    Malformed(Permission),
     /// There are more than 64 permissions.
     #[error("a new client cannot get more than 64 default permissions")]
     TooMany,
@@ -288,6 +343,7 @@ pub enum ClientGrantError {
 pub struct ClientGrantService<S, C = SystemClock> {
     store: Arc<S>,
     defaults: BTreeSet<String>,
+    own_clients: BTreeMap<String, BTreeSet<String>>,
     clock: C,
 }
 
@@ -296,6 +352,7 @@ impl<S, C: Clone> Clone for ClientGrantService<S, C> {
         Self {
             store: Arc::clone(&self.store),
             defaults: self.defaults.clone(),
+            own_clients: self.own_clients.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -306,6 +363,7 @@ impl<S, C> fmt::Debug for ClientGrantService<S, C> {
         formatter
             .debug_struct("ClientGrantService")
             .field("defaults", &self.defaults)
+            .field("own_clients", &self.own_clients)
             .finish_non_exhaustive()
     }
 }
@@ -327,28 +385,67 @@ impl<S: ClientGrantStore> ClientGrantService<S> {
         {
             return Err(DefaultPermissionError::NotRead(*refused));
         }
-        let defaults: BTreeSet<_> = defaults
-            .iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect();
-        if defaults.len() > MAX_CLIENT_GRANT_PERMISSIONS {
-            return Err(DefaultPermissionError::TooMany);
-        }
         Ok(Self {
             store,
-            defaults,
+            defaults: start_permissions(defaults)?,
+            own_clients: BTreeMap::new(),
             clock: SystemClock,
         })
     }
 }
 
 impl<S, C> ClientGrantService<S, C> {
+    /// Names OAuth clients of the product itself that act for a user without being the user's
+    /// session, such as a browser extension, a command-line tool or a hub that signs in to the
+    /// products it connects.
+    ///
+    /// A new grant of such a client starts with `permissions` that its token also carries, not with
+    /// the defaults, so it can write after the sign-in without a visit to the settings page. The user
+    /// still sees the grant and can limit or revoke it, and it ends after
+    /// [`CLIENT_GRANT_LIFETIME`]. Name only clients that the product ships.
+    ///
+    /// Call it once per list of permissions. Each call adds its clients, and for a client named
+    /// twice the later list counts. Anyone can use the id of a public client, such as that of a
+    /// browser extension, so give it a list of its own without what no such client needs.
+    ///
+    /// Web and mobile apps are the user's session and need no grant:
+    /// [`OidcConfig::with_first_party_clients`](crate::OidcConfig::with_first_party_clients).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultPermissionError`] for a permission that is not `<resource>:<action>` and for
+    /// more than 64 permissions.
+    pub fn with_own_clients<I, T>(
+        mut self,
+        clients: I,
+        permissions: &[Permission],
+    ) -> Result<Self, DefaultPermissionError>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        if let Some(refused) = permissions
+            .iter()
+            .find(|permission| permission.action().is_none())
+        {
+            return Err(DefaultPermissionError::Malformed(*refused));
+        }
+        let permissions = start_permissions(permissions)?;
+        self.own_clients.extend(
+            clients
+                .into_iter()
+                .map(|client| (client.into(), permissions.clone())),
+        );
+        Ok(self)
+    }
+
     /// Reads the current time from `clock`.
     #[must_use]
     pub fn with_clock<D: Clock>(self, clock: D) -> ClientGrantService<S, D> {
         ClientGrantService {
             store: self.store,
             defaults: self.defaults,
+            own_clients: self.own_clients,
             clock,
         }
     }
@@ -359,7 +456,8 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
     ///
     /// A session and an API token give the same caller as [`Caller::from_principal`] and read no
     /// grant. Any other principal is an OAuth client. Its grant is read from the store on every call
-    /// and created on the first one with the default permissions that the token also carries.
+    /// and created on the first one with the default permissions that the token also carries, or with
+    /// those of [`with_own_clients`](Self::with_own_clients).
     ///
     /// # Errors
     ///
@@ -397,16 +495,20 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         Ok(NewClientGrant {
             id: Uuid::now_v7(),
             owner_id,
-            issuer,
-            client_id,
             permissions: self
-                .defaults
+                .start_of(&client_id)
                 .intersection(principal.scopes())
                 .cloned()
                 .collect(),
+            issuer,
+            client_id,
             created_at: now,
             expires_at: now + CLIENT_GRANT_LIFETIME,
         })
+    }
+
+    fn start_of(&self, client_id: &str) -> &BTreeSet<String> {
+        self.own_clients.get(client_id).unwrap_or(&self.defaults)
     }
 
     /// Lists at most [`MAX_LISTED_CLIENT_GRANTS`] clients connected to the account, active ones first,
@@ -428,7 +530,7 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
             .await?)
     }
 
-    /// Sets label, permissions and expiry of an active grant of the account.
+    /// Sets label, permissions, write limit and expiry of an active grant of the account.
     ///
     /// Call it only for the user's own session. The product checks that it knows the permissions.
     ///
@@ -471,8 +573,9 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
 
     /// Lets a client with a revoked or expired grant in again, with a new grant.
     ///
-    /// The new grant has another id, the default permissions and the old label. Call it only for the
-    /// user's own session.
+    /// The new grant has another id, the old label, the old write limit and the default permissions, or
+    /// those of [`with_own_clients`](Self::with_own_clients). It starts without counted writes. Call it
+    /// only for the user's own session.
     ///
     /// # Errors
     ///
@@ -484,9 +587,10 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         grant_id: Uuid,
     ) -> Result<ClientGrant, ClientGrantError> {
         let now = self.clock.now();
+        let permissions = self.replacement_permissions(owner_id, grant_id).await?;
         let replacement = ReplacementGrant {
             id: Uuid::now_v7(),
-            permissions: self.defaults.clone(),
+            permissions,
             created_at: now,
             expires_at: now + CLIENT_GRANT_LIFETIME,
         };
@@ -495,6 +599,34 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
             .await?
             .ok_or(ClientGrantError::NotFound)
     }
+
+    async fn replacement_permissions(
+        &self,
+        owner_id: Uuid,
+        grant_id: Uuid,
+    ) -> Result<BTreeSet<String>, ClientGrantError> {
+        if self.own_clients.is_empty() {
+            return Ok(self.defaults.clone());
+        }
+        let listed = self.list_for_owner(owner_id).await?;
+        let grant = listed.iter().find(|grant| grant.id == grant_id);
+        Ok(grant
+            .map_or(&self.defaults, |grant| self.start_of(&grant.client_id))
+            .clone())
+    }
+}
+
+fn start_permissions(
+    permissions: &[Permission],
+) -> Result<BTreeSet<String>, DefaultPermissionError> {
+    let permissions: BTreeSet<_> = permissions
+        .iter()
+        .map(|permission| permission.as_str().to_owned())
+        .collect();
+    if permissions.len() > MAX_CLIENT_GRANT_PERMISSIONS {
+        return Err(DefaultPermissionError::TooMany);
+    }
+    Ok(permissions)
 }
 
 fn client_of(principal: &Principal) -> Result<(String, String), ClientGrantError> {

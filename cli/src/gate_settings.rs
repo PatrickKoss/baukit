@@ -476,6 +476,7 @@ pub fn validate(
     failures: &mut Vec<String>,
 ) {
     validate_android(quality, capabilities, failures);
+    android_engine::validate(quality, capabilities, failures);
     ci::validate(&quality.ci, failures);
     let budget = &quality.gate_budget_minutes;
     if budget.full == 0 || budget.affected == 0 {
@@ -550,6 +551,7 @@ pub fn validate(
 
 mod admission;
 mod allow_empty;
+pub mod android_engine;
 mod cache;
 mod ci;
 mod deploy_values;

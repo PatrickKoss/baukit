@@ -351,6 +351,16 @@ export interface components {
             permissions: string[];
             /** Format: date-time */
             revokedAt?: string | null;
+            /**
+             * Format: int32
+             * @description Most units to spend on one day in UTC. Without it there is no limit.
+             */
+            spendLimitPerDay?: number | null;
+            /**
+             * Format: int32
+             * @description Most writes on one day in UTC. Without it there is no limit.
+             */
+            writeLimitPerDay?: number | null;
         };
         ApiTokenDto: {
             /** @description Neither revoked nor expired. */
@@ -369,8 +379,18 @@ export interface components {
             permissions: string[];
             /** Format: date-time */
             revokedAt?: string | null;
+            /**
+             * Format: int32
+             * @description Most units to spend on one day in UTC. Without it there is no limit.
+             */
+            spendLimitPerDay?: number | null;
+            /**
+             * Format: int32
+             * @description Most writes on one day in UTC. Without it there is no limit.
+             */
+            writeLimitPerDay?: number | null;
         };
-        /** @description Replaces the three fields. Without `label` the client has no name. */
+        /** @description Replaces the label, the permissions and the expiry. Without `label` the client has no name. */
         ChangeAgentGrantRequest: {
             /**
              * Format: date-time
@@ -379,6 +399,16 @@ export interface components {
             expiresAt: string;
             label?: string | null;
             permissions: string[];
+            /**
+             * Format: int32
+             * @description Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.
+             */
+            spendLimitPerDay?: number | null;
+            /**
+             * Format: int32
+             * @description Most writes on one day in UTC. Without it the limit stays, and `null` removes it.
+             */
+            writeLimitPerDay?: number | null;
         };
         /**
          * @description A decision as the API returns it.
@@ -425,6 +455,16 @@ export interface components {
             expiresInDays: number;
             name: string;
             permissions: string[];
+            /**
+             * Format: int32
+             * @description Most units to spend on one day in UTC. Without it there is no limit.
+             */
+            spendLimitPerDay?: number | null;
+            /**
+             * Format: int32
+             * @description Most writes on one day in UTC. Without it there is no limit.
+             */
+            writeLimitPerDay?: number | null;
         };
         /** @description The answer to a creation. `token` is in no other answer. */
         CreatedApiTokenDto: {
@@ -438,8 +478,18 @@ export interface components {
             id: string;
             name: string;
             permissions: string[];
+            /**
+             * Format: int32
+             * @description Most units to spend on one day in UTC. Without it there is no limit.
+             */
+            spendLimitPerDay?: number | null;
             /** @description The secret. The server keeps only its hash, so show it once. */
             token: string;
+            /**
+             * Format: int32
+             * @description Most writes on one day in UTC. Without it there is no limit.
+             */
+            writeLimitPerDay?: number | null;
         };
         CurrentUserDto: {
             /** Format: uuid */
@@ -595,7 +645,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -720,7 +770,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -873,7 +923,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -1000,7 +1050,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -1114,7 +1164,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -1265,7 +1315,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -1390,7 +1440,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -1504,7 +1554,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -1655,7 +1705,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -1783,7 +1833,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -1937,7 +1987,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -2063,7 +2113,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -2177,7 +2227,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -2307,7 +2357,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -2437,7 +2487,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -2554,7 +2604,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -2668,7 +2718,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -2836,7 +2886,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -2963,7 +3013,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -3077,7 +3127,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -3191,7 +3241,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
@@ -3326,7 +3376,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The rate limit was exceeded; wait for Retry-After. */
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */

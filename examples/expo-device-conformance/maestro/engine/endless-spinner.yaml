@@ -1,0 +1,7 @@
+appId: dev.baukit.deviceconformance
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: waiting for the test server
+    timeout: 60000

@@ -15,7 +15,7 @@ const ARCHIVE_EXTENSION: &str = "tgz";
 const OCI_SCHEME: &str = "oci://";
 
 /// Whether a chart that is missing from the cache is downloaded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ChartAccess {
     /// Nothing reaches the network. A missing chart is a gap.
     Cached,

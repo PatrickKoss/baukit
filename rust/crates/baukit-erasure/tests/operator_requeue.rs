@@ -116,6 +116,12 @@ impl Operator for PostgresErasureStore {
     }
 }
 
+pub(crate) struct Handled {
+    pub(crate) lease: JobLease,
+    attempt: u32,
+    pub(crate) handled: Result<(), JobError>,
+}
+
 /// One subject's erasure with its identity job and worker.
 pub(crate) struct Erasure<S: Operator> {
     pub(crate) store: S,
@@ -170,28 +176,36 @@ where
     }
 
     /// Claims the job and runs the handler. The job runner has not recorded a failure yet.
-    pub(crate) async fn handle(&mut self) -> Result<(JobLease, Result<(), JobError>), TestError> {
+    pub(crate) async fn handle(&mut self) -> Result<Handled, TestError> {
         let types = [IDENTITY_DELETE_JOB_TYPE];
         let claimed = self.jobs.claim(WORKER, &types, self.now, LEASE).await?;
         let job = claimed.ok_or("no identity job to claim")?;
         self.job_id = job.id;
-        let lease = JobLease::new(job.id, WORKER, job.attempts);
+        let lease = JobLease::of(&job, WORKER);
         let cancellation = JobCancellation::detached(lease.clone());
         let handled = self.handler.handle(&job, cancellation).await;
-        Ok((lease, handled))
+        Ok(Handled {
+            lease,
+            attempt: job.attempts,
+            handled,
+        })
     }
 
     /// One worker attempt, recorded the way the job runner does. Returns the attempt number and
     /// whether it succeeded.
     pub(crate) async fn attempt(&mut self) -> Result<(u32, bool), TestError> {
-        let (lease, handled) = self.handle().await?;
+        let Handled {
+            lease,
+            attempt,
+            handled,
+        } = self.handle().await?;
         let Err(error) = handled else {
-            return Ok((lease.attempt, true));
+            return Ok((attempt, true));
         };
         self.jobs
             .record_failure(&lease, error.is_retryable(), self.now, "failed", self.now)
             .await?;
-        Ok((lease.attempt, false))
+        Ok((attempt, false))
     }
 
     async fn exhaust_attempts(&mut self) -> Result<(), TestError> {
@@ -415,7 +429,7 @@ where
 {
     let mut erasure = Erasure::pending(store).await?;
     erasure.provider.answers(REJECTED);
-    let (_lease, handled) = erasure.handle().await?;
+    let handled = erasure.handle().await?.handled;
     assert!(handled.is_err_and(|error| !error.is_retryable()));
     erasure.now += LEASE;
     erasure.provider.answers(DELETED);

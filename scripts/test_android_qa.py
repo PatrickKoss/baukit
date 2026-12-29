@@ -169,6 +169,8 @@ class AndroidQaTests(unittest.TestCase):
         self.scripts = self.mobile / "scripts/qa"
         self.scripts.mkdir(parents=True)
         for name in (
+            "android.sh",
+            "android-engine-google.sh",
             "android-env.sh",
             "android-broker.sh",
             "services.sh",

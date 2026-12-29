@@ -8,8 +8,8 @@ use crate::{
     archive_job::{
         activity_fixture::{ActivityFixture, OTHER, OWNER},
         fixture::{
-            Fixture, OLD_DAYS, TestResult, chain_of, consent, erased, exported, key, login,
-            main_of, purchase,
+            Fixture, OLD_DAYS, RefusingStore, SlowClock, TestResult, chain_of, consent, erased,
+            exported, key, login, main_of, named, one, purchase, two,
         },
     },
 };
@@ -27,8 +27,15 @@ fn short(classes: &[DataClass]) -> Result<RetentionPolicy, crate::AuditError> {
         })
 }
 
-fn one(store: &MemoryArchiveStore) -> ArchiveStores<MemoryArchiveStore> {
-    ArchiveStores::One(store.clone())
+fn numbers(removed: RemovedFromArchive) -> (u64, u64, u64, u64) {
+    let RemovedFromArchive {
+        payloads,
+        segments,
+        out_of_reach,
+        refused,
+        ..
+    } = removed;
+    (payloads, segments, out_of_reach, refused)
 }
 
 fn parts(store: &MemoryArchiveStore) -> Vec<String> {
@@ -304,11 +311,8 @@ async fn the_row_of_a_segment_stays_until_its_objects_are_gone() -> TestResult {
     let policy = RetentionPolicy::default();
 
     store.set_reachable(false);
-    let failed = fixture.clean(one(&store), &policy).await;
-    assert!(
-        matches!(failed, Err(AuditArchiveError::Archive(_))),
-        "{failed:?}"
-    );
+    let removed = fixture.clean(one(&store), &policy).await?;
+    assert_eq!(numbers(removed), (0, 0, 0, 1));
     assert_eq!(fixture.statuses().await?, ["expiring"]);
 
     store.set_reachable(true);
@@ -324,8 +328,8 @@ async fn a_run_that_crashed_is_given_up_when_no_entry_waits() -> TestResult {
     let store = MemoryArchiveStore::new();
     fixture.append("tenant-a", &login(1), 1).await?;
     sqlx::query(
-        "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
-         VALUES (gen_random_uuid(), 'main', 'tenant-a', 'writing', 1, now() - interval '25 hours')",
+        "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, stores, deadline) \
+         VALUES (gen_random_uuid(), 'main', 'tenant-a', 'writing', '{first}', now() - interval '25 hours')",
     )
     .execute(&fixture.pool)
     .await?;
@@ -344,23 +348,171 @@ async fn a_run_that_crashed_is_given_up_when_no_entry_waits() -> TestResult {
 async fn both_copies_go_and_a_segment_waits_for_a_missing_store() -> TestResult {
     let fixture = Fixture::new().await?;
     let (first, second) = (MemoryArchiveStore::new(), MemoryArchiveStore::new());
-    let two = ArchiveStores::Two {
-        first: first.clone(),
-        second: second.clone(),
-    };
+    let both = two(&first, &second);
     fixture.append("tenant-a", &purchase()?, 4_500).await?;
-    fixture.archive(two.clone()).await?.archive_chains().await?;
+    let archive = fixture.archive(both.clone()).await?;
+    archive.archive_chains().await?;
     fixture.pass_grace().await?;
     assert_eq!(parts(&second), ["billing", "headers"]);
     let policy = RetentionPolicy::default();
 
     let removed = fixture.clean(one(&first), &policy).await?;
-    assert_eq!((removed.segments, removed.out_of_reach), (0, 1));
+    assert_eq!(numbers(removed), (0, 0, 1, 0));
     assert_eq!(parts(&first), ["billing", "headers"]);
 
-    let removed = fixture.clean(two, &policy).await?;
-    assert_eq!((removed.payloads, removed.segments), (1, 1));
+    let removed = fixture.clean(both, &policy).await?;
+    assert_eq!(numbers(removed), (1, 1, 0, 0));
     assert_eq!((first.keys(), second.keys()), (Vec::new(), Vec::new()));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn another_store_in_the_same_place_touches_nothing() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let (old, new) = (MemoryArchiveStore::new(), MemoryArchiveStore::new());
+    fixture.mixed_chain("tenant-a").await?;
+    fixture.archive(one(&old)).await?.archive_chains().await?;
+    fixture.pass_grace().await?;
+    let policy = short(&[DataClass::Security, DataClass::Privacy])?;
+    let (objects, statuses) = (old.keys(), fixture.statuses().await?);
+
+    let other = ArchiveStores::One(named("other", new));
+    let removed = fixture.clean(other.clone(), &policy).await?;
+
+    assert_eq!(numbers(removed), (0, 0, 1, 0));
+    assert_eq!((old.keys(), fixture.statuses().await?), (objects, statuses));
+    let verified = fixture.archive(other).await?.verify_chains().await?;
+    let (intact, broken) = (verified.intact, verified.broken);
+    assert_eq!((intact, broken, verified.out_of_reach), (0, 0, 1));
+
+    let removed = fixture.clean(one(&old), &policy).await?;
+    assert_eq!(numbers(removed), (2, 1, 0, 0));
+    assert_eq!(old.keys(), []);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn two_stores_that_change_places_keep_their_segments() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let (first, second) = (MemoryArchiveStore::new(), MemoryArchiveStore::new());
+    fixture.mixed_chain("tenant-a").await?;
+    fixture.archive(one(&first)).await?.archive_chains().await?;
+    fixture.pass_grace().await?;
+    let swapped = ArchiveStores::Two {
+        first: named("second", second),
+        second: named("first", first.clone()),
+    };
+
+    let verified = fixture
+        .archive(swapped.clone())
+        .await?
+        .verify_chains()
+        .await?;
+    let (intact, broken) = (verified.intact, verified.broken);
+    assert_eq!((intact, broken, verified.out_of_reach), (1, 0, 0));
+
+    let policy = short(&[DataClass::Security, DataClass::Privacy])?;
+    let removed = fixture.clean(swapped, &policy).await?;
+    assert_eq!(numbers(removed), (2, 1, 0, 0));
+    assert_eq!(first.keys(), []);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_refused_delete_keeps_its_own_row_only_and_breaks_no_chain() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let (first, second) = (RefusingStore::default(), RefusingStore::default());
+    let stores = two(&first, &second);
+    for tenant in ["tenant-a", "tenant-b"] {
+        fixture.append(tenant, &login(1), OLD_DAYS).await?;
+        fixture.append(tenant, &exported(1), OLD_DAYS).await?;
+    }
+    let archive = fixture.archive(stores.clone()).await?;
+    assert_eq!(archive.archive_chains().await?.segments, 2);
+    fixture.pass_grace().await?;
+    let refused: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM baukit_audit_archive_segments WHERE tenant_id = 'tenant-a'",
+    )
+    .fetch_one(&fixture.pool)
+    .await?;
+    second.refuse([refused.to_string()]);
+    let security = short(&[DataClass::Security])?;
+
+    let removed = fixture.clean(stores.clone(), &security).await?;
+
+    assert_eq!(numbers(removed), (1, 0, 0, 1));
+    assert!(!removed.unfinished);
+    let held = |store: &RefusingStore| {
+        let keys = store.inner.keys();
+        keys.iter()
+            .filter(|key| key.as_str().ends_with("security"))
+            .count()
+    };
+    assert_eq!((held(&first), held(&second)), (0, 1));
+    let verified = archive.verify_chains().await?;
+    assert_eq!((verified.intact, verified.broken), (2, 0));
+
+    second.refuse([]);
+    let removed = fixture.clean(stores, &security).await?;
+    assert_eq!(numbers(removed), (1, 0, 0, 0));
+    assert_eq!(held(&second), 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_crash_between_an_object_and_its_row_breaks_no_chain() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let store = MemoryArchiveStore::new();
+    fixture.mixed_chain("tenant-a").await?;
+    let archive = fixture.archive(one(&store)).await?;
+    archive.archive_chains().await?;
+    fixture.pass_grace().await?;
+    let policy = short(&[DataClass::Security])?;
+    let stores = one(&store);
+    let tables = CleanupTables::new(fixture.pool.clone());
+
+    let cutoff = policy.cutoff(DataClass::Security, fixture.now).to_sqlx();
+    let marked = tables
+        .mark_expired_payloads(DataClass::Security, cutoff, &stores.ids(), &[])
+        .await?;
+    let removal = marked.first().ok_or("nothing expired")?;
+    let part = SegmentPart::Payloads(DataClass::Security);
+    stores
+        .delete(removal.kind, removal.segment, part, &removal.stores)
+        .await?;
+
+    let verified = archive.verify_chains().await?;
+    assert_eq!((verified.intact, verified.broken), (1, 0));
+
+    let removed = fixture.clean(stores, &policy).await?;
+    assert_eq!(numbers(removed), (1, 0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_cleanup_without_time_left_says_that_it_is_unfinished() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let store = MemoryArchiveStore::new();
+    fixture.mixed_chain("tenant-a").await?;
+    fixture.archive(one(&store)).await?.archive_chains().await?;
+    fixture.pass_grace().await?;
+    let policy = short(&[DataClass::Security, DataClass::Privacy])?;
+    let archive = crate::AuditArchive::open(fixture.pool.clone(), one(&store), &policy).await?;
+
+    let slow = archive.with_clock(SlowClock::new(REMOVAL_TIME));
+    let removed = slow.remove_expired().await?;
+
+    assert_eq!((removed.payloads, removed.unfinished), (0, true));
+    let removed = fixture.clean(one(&store), &policy).await?;
+    assert_eq!(
+        (removed.payloads, removed.segments, removed.unfinished),
+        (2, 1, false)
+    );
     Ok(())
 }
 

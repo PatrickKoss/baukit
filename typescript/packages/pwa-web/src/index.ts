@@ -1,4 +1,13 @@
 export {
+  createBuildCache,
+  type BuildCache,
+  type BuildCacheEvent,
+  type BuildCacheOptions,
+  type BuildCachePorts,
+  type BuildCacheResponse,
+  type BuildFiles,
+} from './build-cache.js';
+export {
   cleanupCaches,
   type CacheCleanupOptions,
   type CacheCleanupPorts,

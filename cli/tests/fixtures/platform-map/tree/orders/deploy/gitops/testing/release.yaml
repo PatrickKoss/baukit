@@ -24,3 +24,4 @@ spec:
     env:
       ORDERS__HUB__URL: http://suite-hub.suite-hub-testing.svc:8080
       ORDERS__MAIL__URL: https://api.mail.example/v1
+      ORDERS__REDIRECT__URL: https://billing.example/return

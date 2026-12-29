@@ -3,8 +3,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use super::*;
 use crate::access::MAX_PERMISSION_LENGTH;
-use crate::{AuthState, establish_principal};
-use crate::{IdentityVerifier, Principal, VerificationError};
+use crate::{AuthState, IdentityVerifier, Principal, VerificationError, establish_principal};
 
 #[derive(Default)]
 pub(super) struct MemoryStore {
@@ -29,6 +28,8 @@ impl ApiTokenStore for MemoryStore {
             name: record.name,
             display_prefix: record.display_prefix,
             grants: record.grants,
+            write_limit_per_day: record.write_limit_per_day,
+            spend_limit_per_day: record.spend_limit_per_day,
             created_at: record.created_at,
             expires_at: Some(record.expires_at),
             last_used_at: None,
@@ -474,15 +475,12 @@ async fn missing_malformed_or_excess_permissions_are_rejected_before_storage() {
     }
     assert!(store.tokens.lock().expect("token lock").is_empty());
 
+    let largest = NewApiToken {
+        grants: permissions(MAX_API_TOKEN_GRANTS),
+        ..request("Boundary")
+    };
     service
-        .issue_at(
-            Uuid::now_v7(),
-            NewApiToken {
-                grants: permissions(MAX_API_TOKEN_GRANTS),
-                ..request("Boundary")
-            },
-            instant(),
-        )
+        .issue_at(Uuid::now_v7(), largest, instant())
         .await
         .expect("the maximum grant count is accepted");
 }
@@ -753,6 +751,8 @@ async fn a_store_returning_a_mismatched_hash_does_not_authenticate() {
                     name: "Mismatched".to_owned(),
                     display_prefix: "bk_012345".to_owned(),
                     grants: BTreeSet::new(),
+                    write_limit_per_day: None,
+                    spend_limit_per_day: None,
                     created_at: instant(),
                     expires_at: None,
                     last_used_at: None,
@@ -880,8 +880,6 @@ fn preparation_validates_without_writing_and_uses_the_service_format() {
 
 #[tokio::test]
 async fn store_failures_during_lookup_or_touch_never_fall_through() {
-    use tracing::instrument::WithSubscriber as _;
-
     #[derive(Clone)]
     struct Captured(Arc<Mutex<Vec<u8>>>);
 
@@ -920,17 +918,16 @@ async fn store_failures_during_lookup_or_touch_never_fall_through() {
             .with_target(false)
             .with_writer(move || writer.clone())
             .finish();
-        let flood = async {
-            for _ in 0..20 {
-                let error = verifier
-                    .verify(&issued.secret)
-                    .await
-                    .expect_err("store unavailable");
-                assert!(matches!(error, VerificationError::Unavailable));
-                assert!(!format!("{error:?}: {error}").contains(&issued.secret));
-            }
-        };
-        flood.with_subscriber(subscriber).await;
+        let capturing = baukit_test::capture_default(subscriber);
+        for _ in 0..20 {
+            let error = verifier
+                .verify(&issued.secret)
+                .await
+                .expect_err("store unavailable");
+            assert!(matches!(error, VerificationError::Unavailable));
+            assert!(!format!("{error:?}: {error}").contains(&issued.secret));
+        }
+        drop(capturing);
         assert!(fallback.seen.lock().expect("seen lock").is_empty());
         let logs = String::from_utf8(output.lock().expect("capture lock").clone()).expect("logs");
         let lines = logs

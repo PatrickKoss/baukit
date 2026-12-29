@@ -510,9 +510,9 @@ fn only_a_due_probe_lets_a_disabled_link_through_preflight() {
     assert!(link.probe_due(now));
     assert_eq!(delivery_preflight(Some(&link), now), None);
     assert!(!link.can_enqueue());
-    let early = at("2026-10-06T08:59:59Z");
+    let just_too_early = at("2026-10-06T08:54:59Z");
     assert_eq!(
-        delivery_preflight(Some(&link), early),
+        delivery_preflight(Some(&link), just_too_early),
         Some(DeliveryAction::Disabled)
     );
     let revoked = SuiteLink {
@@ -520,6 +520,75 @@ fn only_a_due_probe_lets_a_disabled_link_through_preflight() {
         ..link
     };
     assert!(!revoked.probe_due(now));
+}
+
+#[test]
+fn a_delivery_waits_for_a_probe_that_is_due_soon() {
+    let due = at("2026-10-06T09:00:00Z");
+    let link = SuiteLink {
+        delivery_health: DeliveryHealth::Disabled,
+        consecutive_failures: SUITE_CIRCUIT_FAILURES,
+        next_probe_at: Some(due),
+        ..test_link()
+    };
+    for (now, after) in [
+        ("2026-10-06T08:59:59.999Z", Duration::from_millis(1)),
+        ("2026-10-06T08:55:00Z", SUITE_PROBE_RESULT_WAIT),
+    ] {
+        let now = at(now);
+        assert_eq!(
+            delivery_preflight(Some(&link), now),
+            Some(DeliveryAction::Deferred { after })
+        );
+        let resumed_at = now + jiff::SignedDuration::try_from(after).expect("valid fixture");
+        assert_eq!(delivery_preflight(Some(&link), resumed_at), None);
+    }
+}
+
+#[test]
+fn a_delivery_that_started_before_a_deferred_probe_waits() {
+    let due = at("2026-10-06T09:00:00Z");
+    let older = at("2026-10-06T09:00:10Z");
+    let newer = at("2026-10-06T09:00:10.001Z");
+    let disabled = SuiteLink {
+        delivery_health: DeliveryHealth::Disabled,
+        consecutive_failures: SUITE_CIRCUIT_FAILURES,
+        next_probe_at: Some(due),
+        ..test_link()
+    };
+    let deferred = DeliveryAction::Deferred {
+        after: Duration::from_secs(30),
+    };
+    let claimed = claim_probe(DeliveryState::from(&disabled), newer);
+    let released = after_delivery(claimed, deferred, newer);
+    let link = SuiteLink {
+        next_probe_at: released.next_probe_at,
+        failed_probes: released.failed_probes,
+        ..disabled
+    };
+    assert_eq!(
+        delivery_preflight(Some(&link), older),
+        Some(DeliveryAction::Deferred {
+            after: Duration::from_millis(1)
+        })
+    );
+}
+
+#[test]
+fn a_disabled_link_without_a_probe_soon_refuses_deliveries() {
+    let now = at("2026-10-06T09:00:00Z");
+    for next_probe_at in [None, Some(at("2026-10-06T09:05:00.001Z"))] {
+        let link = SuiteLink {
+            delivery_health: DeliveryHealth::Disabled,
+            consecutive_failures: SUITE_CIRCUIT_FAILURES,
+            next_probe_at,
+            ..test_link()
+        };
+        assert_eq!(
+            delivery_preflight(Some(&link), now),
+            Some(DeliveryAction::Disabled)
+        );
+    }
 }
 
 #[test]

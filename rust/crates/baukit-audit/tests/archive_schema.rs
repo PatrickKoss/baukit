@@ -92,8 +92,8 @@ impl Fixture {
     async fn writing_segment(&self) -> Result<Uuid, sqlx::Error> {
         let segment = Uuid::new_v4();
         self.run(
-            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
-             VALUES ($1, 'main', 'tenant-a', 'writing', 1, now())",
+            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, stores, deadline) \
+             VALUES ($1, 'main', 'tenant-a', 'writing', '{first}', now())",
             segment,
         )
         .await?;
@@ -155,7 +155,7 @@ async fn the_migration_adds_the_chains_that_exist_already() -> Result<(), Box<dy
     let fixture = Fixture::new().await?;
     sqlx::raw_sql(
         "DROP FUNCTION baukit_audit_archive_follow_head, baukit_audit_archive_anchor_guard, \
-           baukit_audit_archive_started CASCADE; \
+           baukit_audit_archive_end_consents, baukit_audit_archive_started CASCADE; \
          DROP TABLE baukit_audit_archived_consents, baukit_audit_archive_objects, \
            baukit_audit_archive_segments, baukit_audit_archive_chains;",
     )

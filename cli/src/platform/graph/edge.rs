@@ -20,6 +20,21 @@ pub enum EdgeKind {
     Network,
 }
 
+impl EdgeKind {
+    /// The name in the JSON file.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Data => "data",
+            Self::Telemetry => "telemetry",
+            Self::Event => "event",
+            Self::CustomResource => "custom-resource",
+            Self::Network => "network",
+        }
+    }
+}
+
 /// How strong the evidence for an edge is, weakest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -53,7 +68,11 @@ pub enum EvidenceType {
     BrowserOrigin,
     DataInventory,
     Metric,
+    /// A trace in which both ends sent a span from their own address.
     Trace,
+    /// A trace in which only the caller names the callee. A pod can report a host that it never
+    /// called, so this proves the caller and not the callee.
+    CallerReport,
     Flow,
 }
 
@@ -69,7 +88,7 @@ impl EvidenceType {
             | Self::Manifest
             | Self::BrowserOrigin => Level::Configured,
             Self::DataInventory => Level::Stated,
-            Self::Metric | Self::Trace | Self::Flow => Level::Observed,
+            Self::Metric | Self::Trace | Self::CallerReport | Self::Flow => Level::Observed,
         }
     }
 }

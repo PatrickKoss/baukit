@@ -124,11 +124,13 @@ async fn a_purge_without_an_answer_fails_and_gives_its_place_back() -> TestResul
         .connect(postgres.connection_url())
         .await?;
     let mut locked = holder.begin().await?;
-    sqlx::raw_sql("LOCK TABLE api_tokens, baukit_auth_browser_sessions")
-        .execute(&mut *locked)
-        .await?;
+    sqlx::raw_sql(
+        "LOCK TABLE api_tokens, baukit_auth_browser_sessions, credential_usage, spend_holds",
+    )
+    .execute(&mut *locked)
+    .await?;
     let purges = crate::purges(&pool);
-    assert_eq!(purges.as_slice().len(), 2);
+    assert_eq!(purges.as_slice().len(), 4);
     for purge in purges.as_slice() {
         drop(pool.acquire().await?);
         while pool.num_idle() == 0 {

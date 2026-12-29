@@ -421,7 +421,7 @@ image_checks() {
 
 web_checks() {
     export VITEST_MAX_WORKERS=$client_workers E2E_WORKERS=$client_workers
-    install_fixture_node_modules "$fixture/web"
+    if [[ "$format_client" != web ]]; then install_fixture_node_modules "$fixture/web"; fi
     corepack pnpm --dir "$fixture/web" exec knip --production --no-progress
     corepack pnpm --dir "$fixture/web" build
     corepack pnpm --dir "$fixture/web" lint
@@ -474,7 +474,7 @@ vendor_web_sign_in_checks() {
 }
 
 mobile_checks() {
-    install_fixture_node_modules "$fixture/mobile"
+    if [[ "$format_client" != mobile ]]; then install_fixture_node_modules "$fixture/mobile"; fi
     corepack pnpm --dir "$fixture/mobile" exec knip --production --no-progress
     # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
     EXPO_OFFLINE=1 corepack pnpm --dir "$fixture/mobile" exec expo install --check
@@ -510,10 +510,11 @@ mobile_checks() {
     fi
     if [[ "$flavor" == mobile-pwa-auth ]]; then
         mv "$generated_routes" "$routes"
-        rm -r "$fixture/mobile/app/(tabs)/invite"
+        rm -r "$fixture/mobile/app/(tabs)/invite" "$fixture/mobile/app/(tabs)/ticket"
         ensure_playwright_browsers
         local issuer
         issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")
+        node --test scripts/mobile-pwa/tap-geometry.test.mjs
         scripts/with-loopback-network.sh node scripts/mobile-pwa-local-data.mjs "$fixture/mobile/dist" "$issuer"
     fi
     if [[ "$flavor" == mobile-pwa-clerk || "$flavor" == mobile-pwa-workos ]]; then
@@ -662,6 +663,15 @@ for flavor in "${flavors[@]}"; do
     for step in workflow-lint secret-scan osv python-lint shell-lint; do
         (cd "$fixture" && MISE_CEILING_PATHS="$mise_ceiling" mise exec -- sh scripts/repo-lint.sh "$step")
     done
+    # The branches can write tracked files, mobile-pwa-auth adds a page and takes it back, so the
+    # format check runs again after them.
+    format_client=""
+    if "$mobile"; then format_client=mobile; fi
+    if "$web"; then format_client=web; fi
+    if [[ -n "$format_client" ]]; then
+        install_fixture_node_modules "$fixture/$format_client"
+        check_fixture_format "$fixture" "$format_client"
+    fi
     split_fixture_workers
     if "$backend" && [[ "$backend_tests_mode" != skip ]]; then
         ensure_pinned_nextest
@@ -677,17 +687,17 @@ for flavor in "${flavors[@]}"; do
         start_fixture_branch image image_checks "$fixture_parent/$flavor"
     fi
     wait_fixture_branches
-    if "$web" || "$mobile"; then
-        client=mobile
-        if "$web"; then client=web; fi
+    if [[ -n "$format_client" ]]; then
+        check_fixture_format "$fixture" "$format_client"
         git -C "$fixture" init --quiet
         git -C "$fixture" add --all
-        corepack pnpm --dir "$fixture/$client" exec baukit-format
-        corepack pnpm --dir "$fixture/$client" exec baukit-lint-audit
+        corepack pnpm --dir "$fixture/$format_client" exec baukit-lint-audit
         rm -rf "$fixture/.git"
     fi
     if [[ "$flavor" == auth ]]; then
         shared_stack_info="$fixture_parent/$flavor/shared-stack.json"
+        node scripts/web-code-page/add.mjs "$fixture/web"
+        corepack pnpm --dir "$fixture/web" build
         python3 scripts/web-session-stack.py "$fixture" --keep-stack-info "$shared_stack_info"
         python3 scripts/mcp-remote-smoke.py "$fixture" --reuse-stack "$shared_stack_info"
         teardown_shared_stack

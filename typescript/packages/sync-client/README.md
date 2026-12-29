@@ -427,8 +427,8 @@ a tombstone, a page pulled before an accepted push, a newer server row after a l
 refused edits of a pulled row, and two devices that edit a row with the same time. When `fullResync` is present, seven more cases cover monotonic purge horizons, cursor
 zero, parent and child cleanup, pull-only rows, pending edits, rejection records, reset rollback,
 reset deferral, the repeated-stale stop condition, a rebuild with more than one page of rows
-below the horizon, and a resync with an unresolved refused edit. With `fullResync.swap`, three cases cover a
-resync in one transaction. `wire.decodePush` must call
+below the horizon, and a resync with an unresolved refused edit. With `fullResync.swap`, five cases cover a
+resync or a first load in one transaction. `wire.decodePush` must call
 `validatePushOutcomeCoverage` before returning acknowledged rows. It returns decoded
 `rejectedRows` when a rejection contains an authoritative server row.
 
@@ -509,8 +509,8 @@ loop.
 Set `swap` when the product downloads all rows first and exchanges them in one transaction, see
 [first load and full resync](../data-contracts/README.md#first-load-and-full-resync). It gets the rows of
 all pages and the last cursor. The cases make edits after the download, so the callback must read the outbox
-inside the transaction. They check that unsent changes and rows with a rejection record stay, that rows
-the server no longer has are gone, and that only the server's refused rows are kept. With `failBeforeCommit` the
+inside the transaction. They check that unsent changes stay, that a row with a rejection record gives way only to a
+newer row of the server, that rows the server no longer has are gone, also in a first load after a push, and that only the server's refused rows are kept. With `failBeforeCommit` the
 callback throws after its last write, and rows, refused rows, outbox and cursor must be as before.
 
 The fake-server callbacks stay test-only. `purgeTombstones` removes the requested fixture rows and

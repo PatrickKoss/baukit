@@ -1,6 +1,7 @@
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
+  type BrowserLoginOptions,
   type ClearSessionOptions,
   type ErasedProfile,
   type LoginOptions,
@@ -16,7 +17,9 @@ import type { SignInPort } from './port';
 export interface ProviderClient {
   hasSession(): boolean;
   /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take no options. */
-  login(options?: LoginOptions): Promise<void>;
+  login(options?: BrowserLoginOptions): Promise<void>;
+  /** Left out by the vendor SDKs, which hold no page. */
+  takeReturnRoute?(): string | undefined;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   opensRegistration?(): boolean;
@@ -32,14 +35,16 @@ export interface ProviderClient {
 
 const inBrowser = (): boolean => typeof window !== 'undefined';
 
-function inAppMode(options: Pick<LoginOptions, 'entry'> = {}): LoginOptions {
+function appMode(): Pick<LoginOptions, 'stateDecoration'> {
   const { mode } = appearance.get();
-  return { ...options, stateDecoration: appearanceStateDecoration({ mode }) };
+  return { stateDecoration: appearanceStateDecoration({ mode }) };
 }
 
 function withAppMode(options: LogoutOptions = {}): LogoutOptions {
   const { thenLogin } = options;
-  return thenLogin === undefined ? options : { ...options, thenLogin: inAppMode(thenLogin) };
+  return thenLogin === undefined
+    ? options
+    : { ...options, thenLogin: { ...thenLogin, ...appMode() } };
 }
 
 /** Builds the client on first use in a browser and maps it onto the port. */
@@ -59,7 +64,8 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     opensRegistration: () => inBrowser() && client().opensRegistration?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
-    signIn: (options) => client().login(inAppMode(options)),
+    signIn: (options) => client().login({ ...options, ...appMode() }),
+    takeReturnRoute: () => (inBrowser() ? client().takeReturnRoute?.() : undefined),
     signOut: (options) =>
       inBrowser() ? client().logout(withAppMode(options)) : Promise.resolve(false),
     accessToken,

@@ -9,9 +9,7 @@ use baukit_jobs::{
 use baukit_telemetry::metrics;
 use jiff::Timestamp;
 
-use super::{
-    ActivityArchive, ArchivedChains, AuditArchive, AuditArchiveError, verify::VerifiedArchives,
-};
+use super::{ActivityArchive, AuditArchive, AuditArchiveError, VerifiedArchives};
 use crate::ArchiveStore;
 
 /// The job type of the daily archive run.
@@ -26,6 +24,12 @@ pub const ARCHIVE_BROKEN_CHAINS_METRIC: &str = "audit_archive_broken_chains";
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_ATTEMPTS: u32 = 5;
 const FAILED: &str = "audit_archive_failed";
+const UNFINISHED: &str = "audit_archive_unfinished";
+/// A slot with more work than one attempt can do goes on after this time.
+const CONTINUE_AFTER: Duration = Duration::from_secs(1);
+/// How often a slot goes on. The rest waits for the next slot. A worker counts an attempt for each deferral
+/// above its own limit, which is 100 by default.
+const MAX_CONTINUATIONS: u32 = 48;
 
 pub(crate) fn describe_archive_metrics() {
     metrics::describe_counter!(ARCHIVE_RUNS_METRIC, "Audit archive runs by result");
@@ -43,10 +47,11 @@ pub(crate) fn describe_archive_metrics() {
 /// A recurring job that verifies the archive, moves the entries that are due and deletes what expired.
 ///
 /// A step that fails does not keep the later ones from their work. The job then fails, and its retry finds
-/// what is left.
+/// what is left. A run whose time was over defers the job, which goes on a second later, up to 48 times in a
+/// slot. Only the first run of a slot verifies.
 pub struct AuditArchiveJob<O, S, K = PostgresKeyRingStore, C = SystemClock> {
-    chains: AuditArchive<O>,
-    feeds: Option<ActivityArchive<O, K>>,
+    chains: AuditArchive<O, C>,
+    feeds: Option<ActivityArchive<O, K, C>>,
     store: S,
     recurring: RecurringJob,
     clock: C,
@@ -74,7 +79,7 @@ where
     O: ArchiveStore + 'static,
     S: JobStore,
     K: KeyRingStore + 'static,
-    C: Clock,
+    C: Clock + Clone,
 {
     /// Archives the activity log too.
     #[must_use]
@@ -84,19 +89,19 @@ where
     ) -> AuditArchiveJob<O, S, L, C> {
         AuditArchiveJob {
             chains: self.chains,
-            feeds: Some(feeds),
+            feeds: Some(feeds.with_clock(self.clock.clone())),
             store: self.store,
             recurring: self.recurring,
             clock: self.clock,
         }
     }
 
-    /// Reads the next slot from `clock`.
+    /// Reads the next slot from `clock`, and times the runs with it.
     #[must_use]
-    pub fn with_clock<D: Clock>(self, clock: D) -> AuditArchiveJob<O, S, K, D> {
+    pub fn with_clock<D: Clock + Clone>(self, clock: D) -> AuditArchiveJob<O, S, K, D> {
         AuditArchiveJob {
-            chains: self.chains,
-            feeds: self.feeds,
+            chains: self.chains.with_clock(clock.clone()),
+            feeds: self.feeds.map(|feeds| feeds.with_clock(clock.clone())),
             store: self.store,
             recurring: self.recurring,
             clock,
@@ -122,25 +127,37 @@ where
             .map_err(|error| JobError::retryable("enqueue_failed").log_cause(&error))
     }
 
-    async fn run(&self, cancellation: &JobCancellation) -> Result<(), JobError> {
+    /// Fails with a deferral when work is left and the slot may go on.
+    async fn run(&self, deferrals: u32, cancellation: &JobCancellation) -> Result<(), JobError> {
         let mut steps = Steps::default();
-        let verified = steps.keep(self.chains.verify_chains().await);
-        publish_broken(verified);
-        proceed(cancellation)?;
-        let archived = steps.keep(self.chains.archive_chains().await);
-        if let Some(feeds) = &self.feeds {
-            proceed(cancellation)?;
-            steps.keep(feeds.archive_feeds().await);
+        if deferrals == 0
+            && let Some(verified) = steps.keep(self.chains.verify_chains().await)
+        {
+            publish_broken(verified);
+            steps.left_out(verified.out_of_reach);
         }
         proceed(cancellation)?;
-        steps.keep(self.chains.remove_expired().await);
+        if let Some(chains) = steps.keep(self.chains.archive_chains().await) {
+            steps.left_out(chains.held_back);
+            steps.unfinished |= chains.unfinished;
+        }
+        if let Some(feeds) = &self.feeds {
+            proceed(cancellation)?;
+            if let Some(feeds) = steps.keep(feeds.archive_feeds().await) {
+                steps.left_out(feeds.held_back);
+                steps.unfinished |= feeds.unfinished;
+            }
+        }
+        proceed(cancellation)?;
+        if let Some(removed) = steps.keep(self.chains.remove_expired().await) {
+            steps.left_out(removed.out_of_reach.saturating_add(removed.refused));
+            steps.unfinished |= removed.unfinished;
+        }
         let age = self.oldest_due_age().await;
         if let Some(age) = steps.keep(age) {
             metrics::gauge!(ARCHIVE_OLDEST_DUE_METRIC).set(age);
         }
-        let result = steps.result(archived);
-        metrics::counter!(ARCHIVE_RUNS_METRIC, "result" => result.as_str()).increment(1);
-        steps.failed.map_or(Ok(()), Err)
+        steps.end(deferrals < MAX_CONTINUATIONS)
     }
 
     async fn oldest_due_age(&self) -> Result<f64, AuditArchiveError> {
@@ -160,18 +177,19 @@ fn proceed(cancellation: &JobCancellation) -> Result<(), JobError> {
     Ok(())
 }
 
-/// An unread chain leaves the gauge as it is, so it never hides a break.
-fn publish_broken(verified: Option<VerifiedArchives>) {
-    if let Some(verified) = verified {
-        let broken = u32::try_from(verified.broken).unwrap_or(u32::MAX);
-        metrics::gauge!(ARCHIVE_BROKEN_CHAINS_METRIC).set(f64::from(broken));
-    }
+/// The caller has it only when every chain was read, so an unread chain never hides a break.
+fn publish_broken(verified: VerifiedArchives) {
+    let broken = u32::try_from(verified.broken).unwrap_or(u32::MAX);
+    metrics::gauge!(ARCHIVE_BROKEN_CHAINS_METRIC).set(f64::from(broken));
 }
 
-/// The first failure of a run.
+/// What the steps of a run left for a later one.
 #[derive(Default)]
 struct Steps {
+    /// The first failure.
     failed: Option<JobError>,
+    incomplete: bool,
+    unfinished: bool,
 }
 
 impl Steps {
@@ -186,13 +204,27 @@ impl Steps {
         }
     }
 
-    fn result(&self, archived: Option<ArchivedChains>) -> RunResult {
-        if self.failed.is_some() {
-            RunResult::Failed
-        } else if archived.is_some_and(|archived| archived.held_back > 0) {
-            RunResult::Incomplete
-        } else {
-            RunResult::Completed
+    const fn left_out(&mut self, number: u64) {
+        self.incomplete |= number > 0;
+    }
+
+    /// Counts the run, unless all it left is work for the next one.
+    fn end(self, may_continue: bool) -> Result<(), JobError> {
+        let continues = self.unfinished && may_continue;
+        let result = match (&self.failed, self.incomplete) {
+            (Some(_), _) => Some(RunResult::Failed),
+            (None, true) => Some(RunResult::Incomplete),
+            (None, false) if continues => None,
+            (None, false) if self.unfinished => Some(RunResult::Incomplete),
+            (None, false) => Some(RunResult::Completed),
+        };
+        if let Some(result) = result {
+            metrics::counter!(ARCHIVE_RUNS_METRIC, "result" => result.as_str()).increment(1);
+        }
+        match self.failed {
+            Some(failed) => Err(failed),
+            None if continues => Err(JobError::deferred(UNFINISHED, CONTINUE_AFTER)),
+            None => Ok(()),
         }
     }
 }
@@ -219,7 +251,7 @@ where
     O: ArchiveStore + 'static,
     S: JobStore,
     K: KeyRingStore + 'static,
-    C: Clock,
+    C: Clock + Clone,
 {
     fn job_types(&self) -> &'static [&'static str] {
         &[ARCHIVE_JOB_TYPE]
@@ -233,7 +265,7 @@ where
         self.recurring
             .slot_of(job)
             .map_err(|error| JobError::permanent("invalid_archive_payload").log_cause(&error))?;
-        self.run(&cancellation).await?;
+        self.run(job.deferrals, &cancellation).await?;
         let next = self
             .recurring
             .next_job(job, self.clock.now())

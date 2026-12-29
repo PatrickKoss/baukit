@@ -14,6 +14,8 @@ pub enum AuditArchiveError {
     RetentionTooShort(i32),
     #[error("both archive stores are the same, so there is no second copy")]
     SameStore,
+    #[error("a segment has its copies in a store that is not configured")]
+    UnknownStore,
     #[error("the run did not finish before its deadline")]
     Overdue,
     #[error(transparent)]
@@ -43,7 +45,11 @@ impl AuditArchiveError {
             | Self::SameStore
             | Self::Overdue => true,
             Self::Archive(error) => !matches!(error, ArchiveError::InvalidInput(_)),
-            Self::Segment(_) | Self::Audit(_) | Self::Activity(_) | Self::Keys(_) => false,
+            Self::UnknownStore
+            | Self::Segment(_)
+            | Self::Audit(_)
+            | Self::Activity(_)
+            | Self::Keys(_) => false,
         }
     }
 }

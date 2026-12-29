@@ -343,6 +343,11 @@ impl BrowserSessionConfig {
         }
     }
 
+    /// Name of the cookie that holds a page with a one-time code during the sign-in.
+    pub(crate) fn return_cookie_name(&self) -> String {
+        format!("{}-return", self.cookie_name())
+    }
+
     pub(crate) fn egress_options(&self) -> Result<EgressOptions, BrowserSessionConfigError> {
         let policy = match &self.egress_policy {
             Some(policy) => policy.clone(),

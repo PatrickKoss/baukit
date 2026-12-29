@@ -1,13 +1,15 @@
+use baukit_core::{clock::Clock, error_text::error_without_values};
 use baukit_telemetry::tracing;
 use baukit_trace::protocol_event;
 use jiff_sqlx::ToSqlx as _;
 
 use super::{
     ArchiveStores, AuditArchiveError, SegmentKind, SegmentPart,
-    limits::{ACTIVITY, CHAIN, REMOVAL_ROUNDS},
+    budget::Budget,
+    limits::{ACTIVITY, CHAIN, REMOVAL_TIME},
     postgres_cleanup::{CleanupTables, Removal},
 };
-use crate::{ArchiveStore, DataClass, RetentionPolicy, retention::count};
+use crate::{ArchiveStore, DataClass, RetentionPolicy};
 
 /// What one call of [`AuditArchive::remove_expired`](crate::AuditArchive::remove_expired) did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,21 +18,35 @@ pub struct RemovedFromArchive {
     pub payloads: u64,
     /// Segments whose objects and row are gone. Those of crashed runs count too.
     pub segments: u64,
-    /// Segments with a copy in a store that is not configured any more. They stay.
+    /// Segments with a copy in a store that is not configured. They stay as they are.
     pub out_of_reach: u64,
+    /// Payload objects and segments that stay because a store refused to delete a copy. The next call tries
+    /// again.
+    pub refused: u64,
+    /// The time of the call was over before every expired object had its turn.
+    pub unfinished: bool,
 }
 
 /// Every step finds its work in the tables, so a cleanup that stopped goes on where it was.
-pub(super) struct Cleanup<'a, S> {
+pub(super) struct Cleanup<'a, S, C> {
     pub(super) tables: CleanupTables,
     pub(super) stores: &'a ArchiveStores<S>,
     pub(super) policy: RetentionPolicy,
+    pub(super) clock: &'a C,
 }
 
-impl<S: ArchiveStore> Cleanup<'_, S> {
+/// What a step deleted, and what stays for now.
+#[derive(Debug, Default)]
+pub(super) struct Deleted {
+    done: u64,
+    refused: u64,
+    unfinished: bool,
+}
+
+impl<S: ArchiveStore, C: Clock> Cleanup<'_, S, C> {
     pub(super) async fn run(&self) -> Result<RemovedFromArchive, AuditArchiveError> {
         self.tables.give_up_overdue().await?;
-        let out_of_reach = self.tables.out_of_reach(self.stores.copies()).await?;
+        let out_of_reach = self.tables.out_of_reach(&self.stores.ids()).await?;
         if out_of_reach > 0 {
             tracing::warn!(
                 message =
@@ -40,30 +56,51 @@ impl<S: ArchiveStore> Cleanup<'_, S> {
         }
         let payloads = self.delete_payloads().await?;
         self.end_segments().await?;
+        let segments = self.delete_segments().await?;
+        let refused = payloads.refused.saturating_add(segments.refused);
+        if refused > 0 {
+            tracing::error!(
+                message = "an archive store did not delete expired objects",
+                refused
+            );
+        }
         Ok(RemovedFromArchive {
-            payloads,
-            segments: self.delete_segments().await?,
+            payloads: payloads.done,
+            segments: self.tables.forget_emptied().await?,
             out_of_reach: out_of_reach.unsigned_abs(),
+            refused,
+            unfinished: payloads.unfinished || segments.unfinished,
         })
     }
 
-    async fn delete_payloads(&self) -> Result<u64, AuditArchiveError> {
+    /// Marks each object before a store loses the first copy, so the verification does not miss it.
+    pub(super) async fn delete_payloads(&self) -> Result<Deleted, AuditArchiveError> {
+        let budget = Budget::new(self.clock, REMOVAL_TIME);
         let now = self.tables.now().await?;
-        let mut deleted: u64 = 0;
+        let mut deleted = Deleted::default();
         for class in DataClass::ALL {
             let cutoff = self.policy.cutoff(class, now).to_sqlx();
-            for _ in 0..REMOVAL_ROUNDS {
+            let mut refused = Vec::new();
+            loop {
                 let expired = self
                     .tables
-                    .expired_payloads(class, cutoff, self.stores.copies())
+                    .mark_expired_payloads(class, cutoff, &self.stores.ids(), &refused)
                     .await?;
                 if expired.is_empty() {
                     break;
                 }
                 for removal in &expired {
-                    self.delete_payload(*removal, class).await?;
+                    if budget.is_over() {
+                        deleted.unfinished = true;
+                        return Ok(deleted);
+                    }
+                    if self.delete_payload(removal, class).await? {
+                        deleted.done = deleted.done.saturating_add(1);
+                    } else {
+                        deleted.refused = deleted.refused.saturating_add(1);
+                        refused.push(removal.segment);
+                    }
                 }
-                deleted = deleted.saturating_add(count(expired.len()));
             }
         }
         let consents = self.policy.cutoff(DataClass::Consent, now).to_sqlx();
@@ -73,52 +110,94 @@ impl<S: ArchiveStore> Cleanup<'_, S> {
 
     async fn delete_payload(
         &self,
-        removal: Removal,
+        removal: &Removal,
         class: DataClass,
-    ) -> Result<(), AuditArchiveError> {
+    ) -> Result<bool, AuditArchiveError> {
         let part = SegmentPart::Payloads(class);
-        self.stores
-            .delete(removal.kind, removal.segment, part)
-            .await?;
+        protocol_event!("AuditArchive", stream(removal.kind), "MarkPayload");
+        if !self.delete(removal, part).await? {
+            return Ok(false);
+        }
         self.tables.forget_object(removal.segment, part).await?;
         protocol_event!("AuditArchive", stream(removal.kind), "DeletePayload");
-        Ok(())
+        Ok(true)
     }
 
-    async fn end_segments(&self) -> Result<(), AuditArchiveError> {
-        self.tables.end_activity(self.stores.copies()).await?;
-        for _ in 0..REMOVAL_ROUNDS {
-            let fronts = self.tables.finished_fronts(self.stores.copies()).await?;
-            if fronts.is_empty() {
-                break;
+    /// Whether every copy of the object is gone.
+    async fn delete(
+        &self,
+        removal: &Removal,
+        part: SegmentPart,
+    ) -> Result<bool, AuditArchiveError> {
+        let Removal {
+            segment,
+            kind,
+            stores,
+        } = removal;
+        match self.stores.delete(*kind, *segment, part, stores).await {
+            Ok(()) => Ok(true),
+            Err(AuditArchiveError::Archive(error)) => {
+                tracing::warn!(
+                    message = "an archive store refused a delete",
+                    error = error_without_values(&error)
+                );
+                Ok(false)
             }
-            for front in fronts {
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(super) async fn end_segments(&self) -> Result<(), AuditArchiveError> {
+        let ids = self.stores.ids();
+        self.tables.end_activity(&ids).await?;
+        loop {
+            let mut ended = false;
+            for front in self.tables.finished_fronts(&ids).await? {
                 if self.tables.end_front(front).await? {
+                    ended = true;
                     protocol_event!("AuditArchive", CHAIN, "EndSegment");
                 }
             }
+            if !ended {
+                return Ok(());
+            }
         }
-        Ok(())
     }
 
-    /// Deletes the objects, then the row, or nobody would know the names of the objects.
-    async fn delete_segments(&self) -> Result<u64, AuditArchiveError> {
-        for _ in 0..REMOVAL_ROUNDS {
-            let segments = self.tables.to_empty(self.stores.copies()).await?;
+    /// Deletes the objects. The caller then deletes the rows, or nobody would know the names of the objects.
+    pub(super) async fn delete_segments(&self) -> Result<Deleted, AuditArchiveError> {
+        let budget = Budget::new(self.clock, REMOVAL_TIME);
+        let mut deleted = Deleted::default();
+        let mut refused = Vec::new();
+        loop {
+            let segments = self.tables.to_empty(&self.stores.ids(), &refused).await?;
             if segments.is_empty() {
-                break;
+                return Ok(deleted);
             }
-            for removal in segments {
-                for part in removal.kind.parts() {
-                    self.stores
-                        .delete(removal.kind, removal.segment, part)
-                        .await?;
+            for removal in &segments {
+                if budget.is_over() {
+                    deleted.unfinished = true;
+                    return Ok(deleted);
                 }
-                self.tables.mark_emptied(removal.segment).await?;
-                protocol_event!("AuditArchive", stream(removal.kind), "DeleteObjects");
+                if self.delete_objects(removal).await? {
+                    deleted.done = deleted.done.saturating_add(1);
+                } else {
+                    deleted.refused = deleted.refused.saturating_add(1);
+                    refused.push(removal.segment);
+                }
             }
         }
-        self.tables.forget_emptied().await
+    }
+
+    async fn delete_objects(&self, removal: &Removal) -> Result<bool, AuditArchiveError> {
+        for part in removal.kind.parts() {
+            if !self.delete(removal, part).await? {
+                return Ok(false);
+            }
+        }
+        self.tables.mark_emptied(removal.segment).await?;
+        protocol_event!("AuditArchive", stream(removal.kind), "DeleteObjects");
+        Ok(true)
     }
 }
 

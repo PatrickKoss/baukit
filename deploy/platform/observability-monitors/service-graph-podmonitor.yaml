@@ -1,0 +1,19 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: service-graph
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector
+  # A scrape with more samples fails as a whole, so no pod can fill Prometheus with arrows.
+  sampleLimit: 2000
+  podMetricsEndpoints:
+    - port: service-graph
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: traces_service_graph_request_total
+          action: keep

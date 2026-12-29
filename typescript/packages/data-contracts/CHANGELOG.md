@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- The README sample for a full resync in one transaction takes a newer server row also when the device has a rejection record for that row. It says to load a store that has rows but no cursor with the swap. If your app copied the sample, make the same change.
 - A report that a profile is erased while its partition is open now survives the end of the app. The registry entry keeps the refused token's account digest, time and ID, and the next start or close deletes the partition. A newer token that confirms the profile takes the report back. Before, the report was only in memory, and the data stayed on the device until `purgeSignedOutPartitions`.
 - A refused token without a profile ID deletes the partition also when the running app confirmed the profile with that token and another tab confirmed it with another token of the same second. Before, the data stayed.
 - `handleProfileErased` and `handleAccountErased` record the erasure in the registry at the call. Before, the record waited until the running `selectSubject` or `clear` was done. When the app ended before that, the data stayed on the device, also after later starts. A newer token that confirms the profile still takes the report of `handleAccountErased` back.

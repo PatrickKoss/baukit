@@ -2364,7 +2364,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2876 backend/crates/snapshot-app-api/src/access.rs
+=== 2957 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
@@ -2388,7 +2388,7 @@ const DELETE: Access = Granted(&[ITEMS_DELETE]);
 ///
 /// `Public` also marks the routes that check their caller themselves:
 ///
-/// - `/auth/session/*` checks the session cookie and the origin.
+/// - `/auth/session/*` checks the origin, and `refresh` and `logout` also the session cookie.
 /// - `/mcp` checks an access token of its own audience, and answers 405 to GET and DELETE.
 pub const ROUTES: &[Route] = &[
     (Method::GET, "/items", READ),
@@ -2415,6 +2415,7 @@ pub const ROUTES: &[Route] = &[
     (Method::POST, "/agent-grants/{id}/reconnect", SessionOnly),
     (Method::GET, "/.well-known/security.txt", Public),
     (Method::POST, "/telemetry/v1/logs", Public),
+    (Method::POST, "/auth/session/return", Public),
     (Method::POST, "/auth/session/exchange", Public),
     (Method::POST, "/auth/session/refresh", Public),
     (Method::POST, "/auth/session/logout", Public),
@@ -3573,13 +3574,15 @@ impl ActivityAction for ItemActivity {
     }
 }
 
-=== 3470 backend/crates/snapshot-app-ports/src/lib.rs
+=== 3652 backend/crates/snapshot-app-ports/src/lib.rs
 pub mod activity;
 pub mod permissions;
 
 use std::future::Future;
 
-use baukit_auth::{access::Caller, client_grant::GrantRequired};
+use baukit_auth::{
+    access::Caller, client_grant::GrantRequired, credential_usage::GrantLimitReached,
+};
 
 use snapshot_app_domain::InternalUser;
 use snapshot_app_domain::Item;
@@ -3656,6 +3659,9 @@ pub enum RepositoryError {
     InactiveToken,
     #[error("the caller lacks the permission")]
     PermissionDenied,
+    /// The API token or OAuth client used up its writes of this day.
+    #[error(transparent)]
+    GrantLimitReached(GrantLimitReached),
     #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.
@@ -4958,6 +4964,103 @@ CREATE INDEX IF NOT EXISTS baukit_activity_entries_occurred_at
 -- The merge of repeated edits raises item_count. Nothing else changes an entry.
 REVOKE UPDATE ON baukit_activity_feeds, baukit_activity_entries FROM snapshot_app_app;
 GRANT UPDATE (item_count) ON baukit_activity_entries TO snapshot_app_app;
+
+=== 2795 backend/migrations/0036_baukit_auth_credential_limits.sql
+-- Reference schema for the daily limits of writes and spending of API tokens and connected OAuth
+-- clients, which baukit-auth's Caller::recheck and Caller::reserve_spend count and enforce.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql and 0007_baukit_auth_client_grants.sql. It leaves out a
+-- table that the product does not have. A product that adds the second table later applies this file
+-- once more after it.
+--
+-- NULL is no limit. credential_id is the id of a row in api_tokens or client_grants. day is a day in
+-- UTC. The daily purge deletes a count and a hold after 30 days. operation_id is the product's id of
+-- the operation that spends, and returned_at is set when its units went back to the day.
+--
+-- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
+-- so erasing an owner erases their counts and holds:
+--
+--     ALTER TABLE credential_usage
+--         ADD CONSTRAINT credential_usage_owner_fk
+--         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE NOT VALID;
+--     ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+--
+-- and the same for spend_holds.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
+
+ALTER TABLE IF EXISTS client_grants
+    ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
+
+CREATE TABLE IF NOT EXISTS credential_usage (
+    owner_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    writes BIGINT NOT NULL DEFAULT 0 CHECK (writes >= 0),
+    spent BIGINT NOT NULL DEFAULT 0 CHECK (spent >= 0),
+    PRIMARY KEY (owner_id, credential_id, day)
+);
+
+COMMENT ON TABLE credential_usage IS
+    'What each API token and OAuth client wrote and spent on a day, counted by baukit-auth::access::Caller';
+
+CREATE INDEX IF NOT EXISTS credential_usage_day_idx ON credential_usage (day);
+
+CREATE TABLE IF NOT EXISTS spend_holds (
+    owner_id UUID NOT NULL,
+    operation_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    units BIGINT NOT NULL CHECK (units BETWEEN 1 AND 4294967295),
+    returned_at TIMESTAMPTZ,
+    PRIMARY KEY (owner_id, operation_id)
+);
+
+COMMENT ON TABLE spend_holds IS
+    'The units that one operation counted in credential_usage.spent, so they are returned at most once';
+
+CREATE INDEX IF NOT EXISTS spend_holds_day_idx ON spend_holds (day);
+
+=== 627 backend/migrations/0037_credential_usage_owner.sql
+-- The daily counts of writes and spending, and the spend holds, end with the account they belong to.
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE credential_usage
+    ADD CONSTRAINT credential_usage_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+
+ALTER TABLE spend_holds
+    ADD CONSTRAINT spend_holds_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE spend_holds VALIDATE CONSTRAINT spend_holds_owner_fk;
+
+=== 615 backend/migrations/0039_baukit_jobs_claims.sql
+-- Count the claims of a job, so that every lease has its own number.
+--
+-- A claim adds one, and no other statement writes the column. `attempts` goes
+-- down when a release gives an attempt back and starts at zero after a requeue,
+-- so the store compares `claims` in every write that needs a lease. Copy this
+-- file after 0010_baukit_jobs_trace_seq.sql and apply it before the first worker
+-- of this version starts.
+--
+-- A constant default does not rewrite the table.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0;
 
 === 326 backend/permissions.json
 {
@@ -8649,16 +8752,18 @@ appId: ${APP_ID}
       true: ${typeof QA_SESSION_BOOTSTRAP === 'undefined' || QA_SESSION_BOOTSTRAP !== '1'}
     file: sign-in-ui.yaml
 
-=== 108 mobile/.maestro/smoke.yaml
+=== 202 mobile/.maestro/smoke.yaml
 appId: ${APP_ID}
+tags:
+  - google-only # The sign-in page opens in the browser, and apksim runs no second app.
 ---
 - launchApp:
     clearState: true
     stopApp: false
 - runFlow: shared/sign-in-ui.yaml
 
-=== 1985 mobile/Makefile
-.PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
+=== 2257 mobile/Makefile
+.PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android-engine qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
 
@@ -8675,8 +8780,18 @@ qa-android-build: qa-android-setup
 qa-ios-build: qa-ios-setup
 	bash scripts/qa/build-ios.sh
 
-qa-android: qa-android-setup
-	bash scripts/qa/android-env.sh start
+ifeq ($(origin ANDROID_ENGINE),command line)
+export BAUKIT_QA_ANDROID_ENGINE := $(ANDROID_ENGINE)
+endif
+
+qa-android-engine:
+	@bash scripts/qa/android.sh version
+
+e2e-android e2e-android-live: qa-android-engine
+
+qa-android: qa-android-engine qa-android-setup
+	bash scripts/qa/android.sh start
+	@bash scripts/qa/android.sh version
 
 qa-ios: qa-ios-setup
 	bash scripts/qa/ios-env.sh start
@@ -8713,13 +8828,13 @@ e2e-ios:
 e2e-mobile: e2e-android
 
 qa-android-down:
-	bash scripts/qa/android-env.sh stop
+	bash scripts/qa/android.sh stop
 
 qa-ios-down:
 	bash scripts/qa/ios-env.sh stop
 
 qa-down:
-	@bash scripts/qa/android-env.sh stop
+	@bash scripts/qa/android.sh stop
 	@bash scripts/qa/ios-env.sh stop
 
 === 233 mobile/app/(auth)/_layout.tsx
@@ -8867,16 +8982,16 @@ export default function TabLayout(): ReactElement {
   );
 }
 
-=== 1893 mobile/app/(tabs)/profile.tsx
+=== 1764 mobile/app/(tabs)/profile.tsx
 import type { ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
-import { Link } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
 import { useSignOut } from '../../src/profile-menu';
 import { titledScreenStyles } from '../../src/screen-styles';
+import { TextLink } from '../../src/text-link';
 import { useTheme, type AppTheme } from '../../src/theme';
 
 export default function ProfileScreen(): ReactElement {
@@ -8896,9 +9011,7 @@ export default function ProfileScreen(): ReactElement {
           {t(auth.error.text)}
         </Text>
       )}
-      <Link href="/delete-profile" accessibilityRole="link" style={styles.link}>
-        {t('deleteProfile')}
-      </Link>
+      <TextLink danger href="/delete-profile" label={t('deleteProfile')} />
       {signOutFailed ? (
         <Text accessibilityRole="alert" style={styles.error}>
           {t('signOutFailed')}
@@ -8917,10 +9030,7 @@ export default function ProfileScreen(): ReactElement {
 function createStyles(theme: AppTheme) {
   return {
     ...titledScreenStyles(theme),
-    ...StyleSheet.create({
-      error: { color: theme.color.error },
-      link: { color: theme.color.error, paddingVertical: theme.space.small + 4 },
-    }),
+    ...StyleSheet.create({ error: { color: theme.color.error } }),
   };
 }
 
@@ -9057,7 +9167,7 @@ export default function NotFoundScreen(): ReactElement {
   );
 }
 
-=== 3743 mobile/app/_layout.tsx
+=== 4079 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
@@ -9079,6 +9189,10 @@ import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
 
 const groupOptions = { headerShown: false };
+
+type NoticePage = Parameters<typeof pageOfOneAccount>[0] & {
+  readonly options: { readonly headerShown?: boolean | undefined };
+};
 
 installNativeErrorHandlers(telemetry);
 
@@ -9150,23 +9264,30 @@ function AppNavigator({
     headerStyle: { backgroundColor: theme.color.surface },
     headerTintColor: theme.color.text,
   };
+  const layoutWithNotice = (page: NoticePage) => {
+    const failed = profileError !== undefined;
+    const hasHeader = page.options.headerShown !== false;
+    return (
+      <>
+        {failed ? (
+          <ProfileFailure error={profileError} onRetry={onRetryProfile} belowHeader={hasHeader} />
+        ) : null}
+        <BelowNotice shown={failed && !hasHeader}>{pageOfOneAccount(page)}</BelowNotice>
+      </>
+    );
+  };
   return (
     <AuthenticatedLocalDataProvider {...persistence}>
-      {profileError === undefined ? null : (
-        <ProfileFailure error={profileError} onRetry={onRetryProfile} />
-      )}
-      <BelowNotice shown={profileError !== undefined}>
-        <Stack screenOptions={screenOptions} screenLayout={pageOfOneAccount}>
-          <Stack.Protected guard={!signedIn}>
-            <Stack.Screen name="(auth)" options={groupOptions} />
-          </Stack.Protected>
-          <Stack.Protected guard={signedIn}>
-            <Stack.Screen name="(tabs)" options={groupOptions} />
-            <Stack.Screen name="settings/activity" />
-            <Stack.Screen name="settings/permissions" />
-          </Stack.Protected>
-        </Stack>
-      </BelowNotice>
+      <Stack screenOptions={screenOptions} screenLayout={layoutWithNotice}>
+        <Stack.Protected guard={!signedIn}>
+          <Stack.Screen name="(auth)" options={groupOptions} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn}>
+          <Stack.Screen name="(tabs)" options={groupOptions} />
+          <Stack.Screen name="settings/activity" />
+          <Stack.Screen name="settings/permissions" />
+        </Stack.Protected>
+      </Stack>
     </AuthenticatedLocalDataProvider>
   );
 }
@@ -10118,177 +10239,6 @@ test('the check fails until the flow matches the table', async () => {
   }
 });
 
-=== 3115 mobile/scripts/build-sw.mjs
-#!/usr/bin/env node
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
-
-const WORKER_FILE = 'baukit-pwa-worker.js';
-
-function pwaEnabled(manifest) {
-  let inCapabilities = false;
-  for (const line of manifest.split('\n')) {
-    const value = line.trim();
-    if (value.startsWith('[') && value.endsWith(']')) {
-      inCapabilities = value === '[capabilities]';
-      continue;
-    }
-    if (inCapabilities && /^pwa\s*=\s*true(?:\s+#.*)?$/.test(value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function readIfPresent(path) {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-}
-
-export async function buildWorker({
-  webDirectory,
-  outputDirectory = 'public',
-  check,
-  resolveWorker = () => import.meta.resolve('@baukit/pwa-web/worker'),
-}) {
-  const manifestPath = resolve(webDirectory, '..', 'baukit.toml');
-  const output = join(outputDirectory, WORKER_FILE);
-  const outputPath = join(webDirectory, output);
-  const manifest = await readFile(manifestPath, 'utf8');
-
-  if (!pwaEnabled(manifest)) {
-    const existing = await readIfPresent(outputPath);
-    if (existing !== null) {
-      throw new Error(`${output} exists while capabilities.pwa is false`);
-    }
-    return 'PWA capability is disabled; no worker artifact is expected.';
-  }
-
-  if (
-    outputDirectory !== 'public' &&
-    (await readIfPresent(join(webDirectory, outputDirectory, 'index.html'))) === null
-  ) {
-    throw new Error('Web export is missing. Run: corepack pnpm exec expo export --platform web');
-  }
-
-  const resolvedWorker = resolveWorker();
-  const workerPath = resolvedWorker.startsWith('file:')
-    ? fileURLToPath(resolvedWorker)
-    : resolvedWorker;
-  const expected = await readFile(workerPath);
-
-  if (check) {
-    const actual = await readIfPresent(outputPath);
-    if (actual === null || !actual.equals(expected)) {
-      throw new Error(`Worker artifact is stale. Run: corepack pnpm run build:sw`);
-    }
-    return `Worker artifact is current at ${output}.`;
-  }
-
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, expected);
-  return `Copied @baukit/pwa-web/worker to ${output}.`;
-}
-
-const invokedPath =
-  process.argv[1] === undefined ? null : pathToFileURL(resolve(process.argv[1])).href;
-if (invokedPath === import.meta.url) {
-  const webDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
-  try {
-    const { values } = parseArgs({
-      options: {
-        check: { type: 'boolean', default: false },
-        'output-dir': { type: 'string', default: 'public' },
-      },
-    });
-    console.log(
-      await buildWorker({
-        webDirectory,
-        outputDirectory: values['output-dir'],
-        check: values.check,
-      }),
-    );
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  }
-}
-
-=== 2667 mobile/scripts/build-sw.test.mjs
-import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-
-import { buildWorker } from './build-sw.mjs';
-
-async function fixture(t, enabled) {
-  const root = await mkdtemp(join(tmpdir(), 'baukit-worker-template-'));
-  t.after(() => rm(root, { recursive: true }));
-  await mkdir(join(root, 'web', 'scripts'), { recursive: true });
-  await writeFile(
-    join(root, 'baukit.toml'),
-    `[capabilities]\nweb = true\npwa = ${enabled}\n\n[dependencies.baukit]\nsource = "registry"\n`,
-  );
-  return { root, webDirectory: join(root, 'web') };
-}
-
-test('the generated check is a no-op while PWA support is not selected', async (t) => {
-  const { webDirectory } = await fixture(t, false);
-
-  assert.equal(
-    await buildWorker({ webDirectory, check: true }),
-    'PWA capability is disabled; no worker artifact is expected.',
-  );
-});
-
-test('the build copies the published worker and the check detects drift', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'public', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = { webDirectory, check: false, resolveWorker: () => source };
-
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
-
-test('an Expo worker build requires an export and checks the deployed artifact', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'dist', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = {
-    webDirectory,
-    outputDirectory: 'dist',
-    check: false,
-    resolveWorker: () => source,
-  };
-
-  await assert.rejects(buildWorker(options), /Web export is missing/);
-  await mkdir(join(webDirectory, 'dist'));
-  await writeFile(join(webDirectory, 'dist', 'index.html'), '<html></html>\n');
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
-
 === 2281 mobile/scripts/check-data-protection.mjs
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -10729,14 +10679,169 @@ export async function writeOrCheckFlow({ file, flow, check, stale }) {
   process.exitCode = 1;
 }
 
-=== 2747 mobile/scripts/qa/android-app-log.py
+=== 958 mobile/scripts/qa/android-apksim-flow.sh
+#!/usr/bin/env bash
+# Runs in the apksim container, because `docker exec` passes no signal on. `run` starts Maestro on
+# the installed app, `stop` ends such a run with every process that it started.
+set -euo pipefail
+
+app=/qa/app/app.apk
+group_file=/tmp/maestro-group
+apksim_stop_seconds=5
+stop_seconds=$((apksim_stop_seconds + 2))
+
+stop_run() {
+  local group deadline=$((SECONDS + stop_seconds))
+  [[ -f "$group_file" ]] || return 0
+  group="$(<"$group_file")"
+  kill -TERM -- "-$group" 2>/dev/null || true
+  while kill -0 -- "-$group" 2>/dev/null && ((SECONDS < deadline)); do sleep 0.1; done
+  kill -KILL -- "-$group" 2>/dev/null || true
+  rm -f "$group_file"
+}
+
+run() {
+  local status=0
+  stop_run
+  echo "$$" >"$group_file"
+  apksim maestro "$app" "$@" || status=$?
+  rm -f "$group_file"
+  return "$status"
+}
+
+case "${1:-}" in
+  run) run "${@:2}" ;;
+  stop) stop_run ;;
+  *) echo "usage: $0 run FLOW [MAESTRO_TEST_ARGUMENT...]|stop" >&2; exit 2 ;;
+esac
+
+=== 1376 mobile/scripts/qa/android-apksim-image.sh
+#!/usr/bin/env bash
+# The image of the Android engine apksim: the pinned apksim with adb, grpcio and Maestro. Its tag
+# is a hash of the pins, so a checkout with other pins never runs an old image.
+set -euo pipefail
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dockerfile="$scripts/apksim.Dockerfile"
+
+base_image() { sed -n 's/^FROM //p' "$dockerfile"; }
+
+maestro_pin() { bash "$scripts/install-maestro.sh" "$1"; }
+
+image_name() {
+  local maestro key
+  maestro="$(maestro_pin version) $(maestro_pin sha256)"
+  key="$({ cat "$dockerfile"; echo "$maestro"; } | sha256sum | cut -c1-12)"
+  echo "baukit-apksim:$key"
+}
+
+build_image() {
+  local name version sha256
+  name="$(image_name)"
+  version="$(maestro_pin version)"
+  sha256="$(maestro_pin sha256)"
+  docker buildx build --load --tag "$name" --build-arg "MAESTRO_VERSION=$version" \
+    --build-arg "MAESTRO_SHA256=$sha256" - <"$dockerfile"
+  echo "$name"
+}
+
+case "${1:-}" in
+  version) base_image | sed 's/^[^:]*://; s/@.*//' ;;
+  base) base_image ;;
+  name) image_name ;;
+  build) build_image ;;
+  require)
+    name="$(image_name)"
+    docker image inspect "$name" >/dev/null 2>&1 || {
+      echo "qa: docker has no image $name; build it with 'bash $scripts/android-apksim-image.sh build'" >&2
+      exit 1
+    }
+    echo "$name"
+    ;;
+  *) echo "usage: $0 version|base|name|build|require" >&2; exit 2 ;;
+esac
+
+=== 2471 mobile/scripts/qa/android-apksim-relay.py
+"""Joins a container without a network to the test services on the loopback address of its host.
+
+Usage: android-apksim-relay.py device|host FOLDER SECONDS PORT...
+
+FOLDER is shared by two containers. `device` runs in the one without a network. It listens on each
+PORT of its loopback address and passes every connection to the Unix socket of that port in FOLDER.
+`host` runs in the one that shares the network of the host. It listens on those sockets and passes
+every connection to the same PORT of the host's loopback address. So the device reaches the named
+ports and nothing else. Each side writes `<side>.ready` into FOLDER once it listens, and ends after
+SECONDS.
+"""
+
+import asyncio
+import signal
+import sys
+from pathlib import Path
+
+LOOPBACK = "127.0.0.1"
+CHUNK = 65536
+
+
+async def copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        while data := await reader.read(CHUNK):
+            writer.write(data)
+            await writer.drain()
+        writer.write_eof()
+    except OSError:
+        writer.transport.abort()
+
+
+async def join(client, server) -> None:
+    await asyncio.gather(copy(client[0], server[1]), copy(server[0], client[1]))
+    for _, writer in (client, server):
+        writer.close()
+
+
+async def listen(side: str, folder: Path, port: int) -> asyncio.Server:
+    path = folder / f"{port}.sock"
+
+    async def connected(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            if side == "device":
+                server = await asyncio.open_unix_connection(path)
+            else:
+                server = await asyncio.open_connection(LOOPBACK, port)
+        except OSError:
+            writer.transport.abort()
+            return
+        await join((reader, writer), server)
+
+    if side == "device":
+        return await asyncio.start_server(connected, LOOPBACK, port)
+    return await asyncio.start_unix_server(connected, path)
+
+
+async def main(side: str, folder: Path, ports: list[int]) -> None:
+    servers = [await listen(side, folder, port) for port in ports]
+    (folder / f"{side}.ready").touch()
+    await asyncio.gather(*(server.serve_forever() for server in servers))
+    await asyncio.Event().wait()
+
+
+if __name__ == "__main__":
+    side, folder, seconds, *ports = sys.argv[1:]
+    if side not in ("device", "host"):
+        sys.exit(__doc__)
+    signal.alarm(int(seconds))
+    asyncio.run(main(side, Path(folder), sorted({int(port) for port in ports})))
+
+=== 3487 mobile/scripts/qa/android-app-log.py
 """Fail when a saved logcat holds a crash or a JavaScript error of the app under test.
 
 Usage: android-app-log.py LOGCAT APP_ID [PID...]
+       android-app-log.py --apksim LOG APP_ID
 
 LOGCAT is the output of `logcat -v threadtime`. PID names the app's processes that were running
 before the log started. ActivityManager logs every later one. A log that is missing, empty or
-shows no process of the app fails, because it proves nothing.
+shows no process of the app fails, because it proves nothing. LOG is what apksim prints while it
+runs the app. It holds no other process, so its lines name none.
 """
 
 import re
@@ -10749,6 +10854,8 @@ CRASH = "FATAL EXCEPTION"
 LINE = re.compile(
     r"^\d\d-\d\d [\d:.]+ +(?P<pid>\d+) +\d+ (?P<level>[VDIWEF]) (?P<tag>.*?) *: (?P<message>.*)$"
 )
+APKSIM = "--apksim"
+APKSIM_LINE = re.compile(r"^(?P<level>[VDIWEF])/(?P<tag>.*?) *: (?P<message>.*)$")
 STARTED = re.compile(r"^Start proc (?P<pid>\d+):(?P<process>[^/ ]+)")
 
 
@@ -10794,13 +10901,26 @@ def app_errors(path: Path, app_id: str, running: set[str]) -> list[str]:
     return errors
 
 
+def apksim_errors(path: Path, app_id: str) -> list[str]:
+    lines = [line for line in map(APKSIM_LINE.match, read_lines(path)) if line is not None]
+    if not lines:
+        raise LogError(f"the device log {path} shows no process of {app_id}")
+    return [line.string for line in lines if is_app_error(line)]
+
+
 def main(arguments: list[str]) -> int:
+    on_apksim = arguments[:1] == [APKSIM]
+    arguments = arguments[on_apksim:]
     if len(arguments) < MIN_ARGUMENTS:
         print(f"usage: {sys.argv[0]} LOGCAT APP_ID [PID...]", file=sys.stderr)
         return USAGE_ERROR
     log, app_id, *running = arguments
     try:
-        errors = app_errors(Path(log), app_id, set(running))
+        errors = (
+            apksim_errors(Path(log), app_id)
+            if on_apksim
+            else app_errors(Path(log), app_id, set(running))
+        )
     except LogError as error:
         print(f"qa: {error}", file=sys.stderr)
         return 1
@@ -10835,6 +10955,124 @@ command[index]=-ports
 command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
+
+=== 4034 mobile/scripts/qa/android-engine-google.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+state_dir="${BAUKIT_QA_STATE_DIR:-$(cd "$scripts/../.." && pwd)/.qa}"
+sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+if [[ -z "$sdk_root" && -f "$state_dir/android-home" ]]; then
+  sdk_root="$(<"$state_dir/android-home")"
+fi
+adb="$sdk_root/platform-tools/adb"
+
+emulator_version() {
+  local properties="$sdk_root/emulator/source.properties" revision=""
+  if [[ -n "${BAUKIT_QA_DEVICE_BROKER:-}" && ! -f "$state_dir/android-local" ]]; then
+    echo "on leased devices"
+    return
+  fi
+  [[ ! -f "$properties" ]] || revision="$(sed -n 's/^Pkg\.Revision *= *//p' "$properties")"
+  echo "${revision:-(no emulator package found)}"
+}
+
+require_sdk() { [[ -n "$sdk_root" ]] || { echo "qa: Android SDK location is missing" >&2; exit 1; }; }
+
+run_adb() { python3 "$scripts/android-adb.py" "$@"; }
+
+print_device_log() {
+  local device="$1"
+  [[ "$device" =~ ^(emulator-[0-9]+|[A-Za-z0-9.-]+:[0-9]+)$ ]] || {
+    echo "usage: $0 logs emulator-<port>|<host>:<port>" >&2
+    exit 2
+  }
+  require_sdk
+  export ADB_LOCAL_TRANSPORT_MAX_PORT=5699
+  exec python3 "$scripts/android-adb.py" "$adb" -s "$device" logcat -d -v threadtime
+}
+
+check_devices() {
+  local device
+  local -a devices
+  command -v maestro >/dev/null || {
+    echo "qa: Maestro is required; install it from https://docs.maestro.dev/getting-started/installing-maestro" >&2
+    exit 1
+  }
+  [[ -f "$state_dir/android-serial" ]] || { echo "qa: no live android QA environment; start it first" >&2; exit 1; }
+  mapfile -t devices < <(grep -v '^$' "$state_dir/android-serial")
+  [[ -n "${devices[*]:-}" ]] || { echo "qa: $state_dir/android-serial names no device" >&2; exit 1; }
+  require_sdk
+  for device in "${devices[@]}"; do
+    run_adb --check-health "$adb" "$device" "$state_dir/android-health.log" >&2
+  done
+  printf '%s\n' "${devices[@]}"
+}
+
+print_chrome_version() {
+  run_adb "$adb" -s "$1" shell dumpsys package com.android.chrome 2>&1 |
+    awk -v device="$1" '/versionName=/ {print "chrome " $0; found=1; exit} END {if (!found) print "chrome versionName not found on " device}'
+}
+
+has_direct_ports() {
+  local serial
+  for serial in "$@"; do
+    [[ "$serial" =~ ^emulator-[0-9]+$ ]] || return 1
+  done
+}
+
+await_devices() {
+  local grace_seconds="$1"
+  local -a extra=()
+  shift
+  if has_direct_ports "$@"; then extra=(--own-only); fi
+  run_adb --await-devices "${extra[@]}" "$adb" "$grace_seconds" "$@"
+}
+
+free_port() {
+  python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+}
+
+run_flow() {
+  local device="$1" console_port
+  local -a target
+  shift
+  if [[ "$device" =~ ^emulator-([0-9]+)$ ]]; then
+    console_port="${BASH_REMATCH[1]}"
+    target=(--host localhost --port "$((console_port + 1))" --driver-host-port "$((7001 + (console_port - 5554) / 2))")
+  else
+    target=(--device "$device" --driver-host-port "$(free_port)")
+  fi
+  exec maestro "${target[@]}" "$@"
+}
+
+case "${1:-}" in
+  start | boot | stop) exec bash "$scripts/android-env.sh" "$1" ;;
+  install) exec bash "$scripts/android-env.sh" prepare ;;
+  serial)
+    bash "$scripts/android-env.sh" check
+    grep -v '^$' "$state_dir/android-serial"
+    ;;
+  logs) print_device_log "${2:-}" ;;
+  version) emulator_version ;;
+  devices) check_devices ;;
+  capacity) python3 "$scripts/android-adb.py" --spare-capacity ;;
+  keyboard) run_adb --warm-keyboard "$adb" "$2" ;;
+  attached) run_adb --attached "$adb" "$2" ;;
+  connect) exec bash "$scripts/android-env.sh" reverse "$2" ;;
+  await) await_devices "${@:2}" ;;
+  unready) run_adb --report-unready "$adb" "${@:2}" ;;
+  open-log)
+    print_chrome_version "$2" || true
+    run_adb "$adb" -s "$2" logcat -c || true
+    ;;
+  follow-log) exec "$adb" -s "$2" logcat -v threadtime ;;
+  processes) run_adb "$adb" -s "$2" shell pidof "$3" ;;
+  check-log) python3 "$scripts/android-app-log.py" "${@:3}" ;;
+  maestro) run_flow "${@:2}" ;;
+  *) echo "usage: $0 ACTION; android.sh lists the actions" >&2; exit 2 ;;
+esac
 
 === 2913 mobile/scripts/qa/android-session.py
 """Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
@@ -10929,6 +11167,151 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+=== 3339 mobile/scripts/qa/android.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+default_engine=google
+known_engines=(google apksim)
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+action="${1:-}"
+
+usage() {
+  cat >&2 <<USAGE
+usage: $0 start|boot|install|serial|stop
+       $0 capacity                              google only: fails and prints why when the host has no room for an emulator
+       $0 logs DEVICE
+       $0 engine|version [SETTINGS_FILE]
+For run-maestro.sh, one engine at a time:
+       $0 devices                               checks the running devices and prints them
+       $0 keyboard|attached|connect DEVICE
+       $0 await SECONDS DEVICE...               ends with 3 when a device of someone else is in the way
+       $0 unready DEVICE...
+       $0 open-log|follow-log DEVICE
+       $0 processes DEVICE APP_ID
+       $0 check-log DEVICE LOG APP_ID [PID...]
+       $0 maestro DEVICE test [ARGUMENT...] FLOW
+USAGE
+  exit 2
+}
+
+engine_script() { printf '%s/android-engine-%s.sh\n' "$scripts" "$1"; }
+
+setting_or_default() {
+  python3 - "$1" "$default_engine" <<'SETTING'
+import sys, tomllib
+from pathlib import Path
+path = Path(sys.argv[1])
+quality = tomllib.loads(path.read_text()).get("quality", {}) if path.is_file() else {}
+print(quality.get("android_engine", sys.argv[2]))
+SETTING
+}
+
+choose_engine() {
+  local settings="${1:-$scripts/../../../baukit.toml}" name
+  if [[ -n "${ANDROID_ENGINE:-}" && "$ANDROID_ENGINE" != "${BAUKIT_QA_ANDROID_ENGINE:-}" ]]; then
+    echo "qa: ANDROID_ENGINE works on the make command line only; in the environment, set BAUKIT_QA_ANDROID_ENGINE" >&2
+    exit 2
+  fi
+  engine="${BAUKIT_QA_ANDROID_ENGINE:-}"
+  [[ -n "$engine" ]] || engine="$(setting_or_default "$settings")"
+  for name in "${known_engines[@]}"; do
+    [[ "$engine" == "$name" ]] || continue
+    [[ -f "$(engine_script "$engine")" ]] || {
+      echo "qa: the Android engine $engine is not built yet; use $default_engine" >&2
+      exit 2
+    }
+    return 0
+  done
+  echo "qa: unknown Android engine '$engine'; use one of: ${known_engines[*]}" >&2
+  exit 2
+}
+
+print_version() {
+  local version
+  version="$(bash "$(engine_script "$engine")" version)"
+  echo "qa: Android engine $engine $version"
+}
+
+stop_every_engine() {
+  local name script status=0
+  for name in "${known_engines[@]}"; do
+    script="$(engine_script "$name")"
+    [[ "$name" != "$default_engine" && -f "$script" ]] || continue
+    bash "$script" stop || status=$?
+  done
+  script="$(engine_script "$default_engine")"
+  ((status != 0)) || exec bash "$script" stop
+  bash "$script" stop || true
+  exit "$status"
+}
+
+run_engine() {
+  local least="$1"
+  shift
+  (($# >= least)) || usage
+  choose_engine
+  exec bash "$(engine_script "$engine")" "$@"
+}
+
+case "$action:$#" in
+  stop:1) stop_every_engine ;;
+  engine:[12])
+    choose_engine "${2:-}"
+    echo "$engine"
+    ;;
+  version:[12])
+    choose_engine "${2:-}"
+    print_version
+    ;;
+  start:1 | boot:1)
+    choose_engine
+    print_version
+    exec bash "$(engine_script "$engine")" "$action"
+    ;;
+  install:1 | serial:1 | devices:1 | capacity:1) run_engine 1 "$@" ;;
+  logs:2 | keyboard:2 | attached:2 | connect:2 | open-log:2 | follow-log:2) run_engine 2 "$@" ;;
+  processes:3) run_engine 3 "$@" ;;
+  unready:*) run_engine 2 "$@" ;;
+  await:*) run_engine 3 "$@" ;;
+  check-log:* | maestro:*) run_engine 4 "$@" ;;
+  *) usage ;;
+esac
+
+=== 2167 mobile/scripts/qa/apksim.Dockerfile
+FROM ghcr.io/aglose/apksim:0.109.0@sha256:ad9f0f5b9ed614f973fedb362cb98e87bb9efb13c47a89011eb89847084b6997
+ARG MAESTRO_VERSION
+ARG MAESTRO_SHA256
+RUN set -eu; \
+    [ "$(uname -m)" = x86_64 ] || { echo "the files below are for x86_64" >&2; exit 1; }; \
+    mkdir -p /tmp/tools /opt/maestro /usr/local/lib/python3.12/dist-packages; \
+    cd /tmp/tools; \
+    fetch() { wget --quiet --tries=3 --output-document="$1" "$3"; echo "$2  $1" | sha256sum --check --strict -; }; \
+    fetch grpcio.zip 9c0c24336610a4a02607336b73ddd12d8751cbff6fb1d6e3ba937ef30a3bffb5 \
+      https://files.pythonhosted.org/packages/58/8e/c1f39eac3738ac4af0a1de015f29cbd2f2de6deeceea26773e3fe3c05060/grpcio-1.86.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl; \
+    fetch typing-extensions.zip 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
+      https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl; \
+    fetch platform-tools.zip 214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1 \
+      https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip; \
+    fetch maestro.zip "$MAESTRO_SHA256" \
+      "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"; \
+    for wheel in grpcio typing-extensions; do \
+      python3 -m zipfile --extract "$wheel.zip" /usr/local/lib/python3.12/dist-packages; \
+    done; \
+    python3 -m zipfile --extract platform-tools.zip /opt; \
+    python3 -m zipfile --extract maestro.zip /opt; \
+    chmod -R a+rX /opt/maestro /opt/platform-tools /usr/local/lib/python3.12/dist-packages; \
+    chmod 0755 /opt/platform-tools/adb /opt/maestro/bin/maestro; \
+    /opt/platform-tools/adb version; \
+    python3 -c 'import grpc.aio; print("grpcio", grpc.__version__)'; \
+    test -f /opt/maestro/lib/maestro-client.jar; \
+    cd /; \
+    rm -rf /tmp/tools
+ENV PATH="/opt/maestro/bin:/opt/platform-tools:${PATH}" \
+    MAESTRO_CLI_NO_ANALYTICS=1 \
+    MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true \
+    MAESTRO_OPTS="-Xmx768m -XX:ActiveProcessorCount=2 -Duser.home=/tmp"
 
 === 2840 mobile/scripts/qa/build-cache.init.gradle
 // Keep the local build cache in a caller-provided directory, or fall back to a shared
@@ -11079,9 +11462,9 @@ services:
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_KEYCLOAK_PORT:-18081}:8080'
 
-=== 1428 mobile/scripts/qa/install-maestro.sh
+=== 1483 mobile/scripts/qa/install-maestro.sh
 #!/usr/bin/env bash
-# Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
+# Installs the pinned Maestro for this user. `version` and `sha256` print the pin.
 set -euo pipefail
 
 maestro_version=2.14.0
@@ -11093,9 +11476,13 @@ case "${1:-install}" in
     echo "$maestro_version"
     exit 0
     ;;
+  sha256)
+    echo "$maestro_sha256"
+    exit 0
+    ;;
   install) ;;
   *)
-    echo "usage: $0 [install|version]" >&2
+    echo "usage: $0 [install|version|sha256]" >&2
     exit 2
     ;;
 esac
@@ -11889,13 +12276,12 @@ describe('announcements through @baukit/a11y-core', () => {
   );
 });
 
-=== 2000 mobile/src/action-button.tsx
+=== 2021 mobile/src/action-button.tsx
 import type { ReactElement, RefObject } from 'react';
 import { Pressable, StyleSheet, Text, type View } from 'react-native';
 
 import { useTheme, type AppTheme } from './theme';
-
-const TOUCH_TARGET = 44;
+import { TOUCH_TARGET } from './touch-target';
 
 export interface ActionButtonProps {
   readonly buttonRef?: RefObject<View | null>;
@@ -15385,12 +15771,12 @@ import { apiFetch } from '../api';
 
 export const permissionsClient = createPermissionsClient(apiFetch);
 
-=== 953 mobile/src/permissions/connections-settings.tsx
+=== 848 mobile/src/permissions/connections-settings.tsx
 import type { ReactElement } from 'react';
 import { Text } from 'react-native';
-import { Link } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { TextLink } from '../text-link';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
 
@@ -15402,13 +15788,9 @@ export function ConnectionsSettings(): ReactElement {
   return (
     <>
       <Text style={styles.text}>{t('settings.text')}</Text>
-      <Link accessibilityRole="link" href="/settings/permissions" style={styles.link}>
-        {t('settings.link')}
-      </Link>
+      <TextLink href="/settings/permissions" label={t('settings.link')} />
       <Text style={styles.text}>{activity('settings.text')}</Text>
-      <Link accessibilityRole="link" href="/settings/activity" style={styles.link}>
-        {activity('settings.link')}
-      </Link>
+      <TextLink href="/settings/activity" label={activity('settings.link')} />
     </>
   );
 }
@@ -15721,13 +16103,13 @@ export function PermissionsPage(): ReactElement {
   );
 }
 
-=== 3411 mobile/src/permissions/styles.ts
+=== 3347 mobile/src/permissions/styles.ts
 import { Platform, StyleSheet } from 'react-native';
 
 import { mutedTextStyle, titledScreenStyles } from '../screen-styles';
 import { useTheme, type AppTheme } from '../theme';
+import { TOUCH_TARGET } from '../touch-target';
 
-const TOUCH_TARGET = 44;
 const BOX_SIZE = 24;
 const DIALOG_WIDTH = 560;
 const FIXED_WIDTH_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' });
@@ -15747,7 +16129,6 @@ function createPageStyles(theme: AppTheme) {
       muted: mutedTextStyle(theme),
       error: { color: theme.color.error },
       done: { color: theme.color.accentText, fontWeight: '600' },
-      link: { color: theme.color.accentText, paddingVertical: theme.space.small + 4 },
       section: {
         gap: theme.space.medium,
         padding: theme.space.medium,
@@ -16421,7 +16802,7 @@ export const SIGN_IN = { openRegistration: false };
 /** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
 export const OIDC_REDIRECT_PATH = 'oauth';
 
-=== 1803 mobile/src/profile-failure.tsx
+=== 2041 mobile/src/profile-failure.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16437,17 +16818,23 @@ function failureMessage(error: Error): 'accountChanged' | 'accountMismatch' | 'p
   return isPersistenceIdentityMismatchError(error) ? 'accountMismatch' : 'profileFailed';
 }
 
-/** Says that the profile of the signed-in account did not load, and loads it again. */
+/**
+ * Says that the profile of the signed-in account did not load, and loads it again. The native header of a stack always
+ * adds the top inset itself, so the notice belongs below the header of a page, and at the top edge without one.
+ */
 export function ProfileFailure({
   error,
   onRetry,
+  belowHeader,
 }: {
   readonly error: Error;
   readonly onRetry: () => void;
+  readonly belowHeader: boolean;
 }): ReactElement {
   const { t } = useTranslation('status');
   const { theme } = useTheme();
-  const styles = createStyles(theme, useSafeAreaInsets().top);
+  const { top } = useSafeAreaInsets();
+  const styles = createStyles(theme, belowHeader ? 0 : top);
   const message = failureMessage(error);
   return (
     <View accessibilityRole="alert" style={styles.banner} testID="profile-failure">
@@ -16730,8 +17117,8 @@ export async function openAppPreferenceStore(): Promise<AppPreferenceStore> {
   return { records, close: () => database.closeAsync() };
 }
 
-=== 461 mobile/src/routes.test.ts
-import { parseAppRoute } from './routes';
+=== 684 mobile/src/routes.test.ts
+import { parseAppRoute, parseHeldPage } from './routes';
 
 it.each(['/', '/workspace/items', '/settings', '/workspace/privacy?from=reminder'])(
   'opens the screen %s',
@@ -16752,9 +17139,22 @@ it.each([
   expect(parseAppRoute(value)).toBeNull();
 });
 
-=== 1443 mobile/src/routes.ts
+it.each(['/', '/settings?tab=a', '/delete-profile?code=one-time'])(
+  'carries nothing of %s through a sign-in without a declared secret',
+  (route) => {
+    expect(parseHeldPage(route)).toBeNull();
+  },
+);
+
+=== 2647 mobile/src/routes.ts
 import type { ExternalPathString, Href, RelativePathString } from 'expo-router';
-import { createRouteGuard, type RouteStorage } from '@baukit/navigation';
+import {
+  createHeldRouteGuard,
+  createRouteGuard,
+  type HeldPage,
+  type RouteQuery,
+  type RouteStorage,
+} from '@baukit/navigation';
 
 /** A link to a screen in `app/`. `pnpm run routes` generates the list behind `Href`. */
 export type AppRoute = Exclude<Extract<Href, string>, ExternalPathString | RelativePathString>;
@@ -16780,6 +17180,8 @@ export const parseAppRoute: (value: unknown) => AppRoute | null = createRouteGua
  * Whether the app may store a route with a placeholder while it waits for the sign-in, such as
  * `{ '/items/[id]': 'stored', '/invite/[token]': 'memory' }`. Use `memory` when the path holds a
  * secret. After a restart, or the page load of a sign-in, the start screen then opens instead.
+ * `'/invite/[token]': { memory: true, opensAt: '/invite' }` brings the page back after that page load.
+ * Both screens then read the secret with `useHeldParams('/invite/[token]')`.
  */
 const ROUTE_STORAGE: RouteStorage<(typeof LINKABLE_ROUTES)[number]> = {};
 
@@ -16787,6 +17189,26 @@ const ROUTE_STORAGE: RouteStorage<(typeof LINKABLE_ROUTES)[number]> = {};
 export const parseStoredRoute: (value: unknown) => AppRoute | null = createRouteGuard(
   LINKABLE_ROUTES,
   { storage: ROUTE_STORAGE },
+);
+
+/**
+ * The query parameters that a page keeps across a sign-in in the web build, such as
+ * `{ '/items/[id]': ['tab'] }`. All others are dropped. Name none that is a secret, because
+ * `sessionStorage` holds them until the sign-in ends.
+ */
+const SIGN_IN_QUERY = {} as const satisfies RouteQuery<(typeof LINKABLE_ROUTES)[number]>;
+
+/**
+ * The query parameters that hold a one-time code, such as `{ '/join': ['code'] }`. The page opens
+ * after the sign-in without them and reads them with `useHeldParams('/join')`. A name that is also in
+ * `SIGN_IN_QUERY` does not compile.
+ */
+const SIGN_IN_SECRETS = {} as const satisfies RouteQuery<(typeof LINKABLE_ROUTES)[number]>;
+
+/** The page with a one-time code that a link opens, or `null` for every other link. */
+export const parseHeldPage: (value: unknown) => HeldPage | null = createHeldRouteGuard(
+  LINKABLE_ROUTES,
+  { storage: ROUTE_STORAGE, keepQuery: SIGN_IN_QUERY, secretQuery: SIGN_IN_SECRETS },
 );
 
 === 4013 mobile/src/screen-marker.test.tsx
@@ -18619,6 +19041,66 @@ export async function untranslated(
   );
 }
 
+=== 684 mobile/src/text-link.test.tsx
+import { render, screen } from '@testing-library/react-native';
+
+import { defaultAppearance } from './settings/appearance';
+import { TextLink } from './text-link';
+import { AppThemeProvider } from './theme';
+import { TOUCH_TARGET } from './touch-target';
+
+it.each([false, true])('is a link as high as a button (danger: %s)', async (danger) => {
+  await render(
+    <AppThemeProvider appearance={defaultAppearance} persistAppearance={jest.fn()}>
+      <TextLink danger={danger} href="/settings" label="Settings" />
+    </AppThemeProvider>,
+  );
+  expect(screen.getByRole('link', { name: 'Settings' })).toHaveStyle({
+    justifyContent: 'center',
+    minHeight: TOUCH_TARGET,
+  });
+});
+
+=== 1114 mobile/src/text-link.tsx
+import type { ReactElement } from 'react';
+import { Pressable, StyleSheet, Text } from 'react-native';
+import { Link, type Href } from 'expo-router';
+
+import { useTheme, type AppTheme } from './theme';
+import { TOUCH_TARGET } from './touch-target';
+
+export interface TextLinkProps {
+  /** For a page where something is deleted. */
+  readonly danger?: boolean;
+  readonly href: Href;
+  readonly label: string;
+}
+
+/** A link on a line of its own. */
+export function TextLink({ danger = false, href, label }: TextLinkProps): ReactElement {
+  const { theme } = useTheme();
+  const styles = createStyles(theme);
+  return (
+    <Link asChild href={href}>
+      <Pressable accessibilityRole="link" style={styles.link}>
+        <Text style={danger ? styles.danger : styles.text}>{label}</Text>
+      </Pressable>
+    </Link>
+  );
+}
+
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
+    link: {
+      justifyContent: 'center',
+      minHeight: TOUCH_TARGET,
+      paddingVertical: theme.space.small,
+    },
+    text: { color: theme.color.accentText },
+    danger: { color: theme.color.error },
+  });
+}
+
 === 4063 mobile/src/theme-provider.test.tsx
 import { act, render, screen } from '@testing-library/react-native';
 import { NavigationBar } from 'expo-navigation-bar';
@@ -18895,6 +19377,10 @@ export const tokens = {
 } as const;
 
 export type Tokens = typeof tokens;
+
+=== 89 mobile/src/touch-target.ts
+/** The smallest height and width of a control in dp. */
+export const TOUCH_TARGET = 44;
 
 === 575 mobile/stryker.config.json
 {
@@ -23508,7 +23994,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2862 web/package.json
+=== 3003 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -23520,14 +24006,14 @@ add_header Referrer-Policy "no-referrer" always;
     "tokens": "node scripts/generate-tokens.mjs",
     "build:sw": "node scripts/build-sw.mjs",
     "build:sw:check": "node scripts/build-sw.mjs --check",
-    "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node csp/check-build.ts dist",
-    "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
+    "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist",
+    "scripts:inventory": "pnpm run tokens && vite build && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/playwright-image.test.mjs scripts/serve-dist.test.mjs scripts/check-production-bundle.test.mjs",
     "check:bundle": "node scripts/check-production-bundle.mjs",
     "test:coverage": "vitest run --coverage",
-    "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
+    "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist",
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
     "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
@@ -23618,177 +24104,6 @@ Expires: 2027-01-14T00:00:00Z
 Preferred-Languages: en, de
 # This origin has no host in deploy/gitops yet. Add one `Canonical: https://<host>/.well-known/security.txt`
 # line for every host that serves this file.
-
-=== 3115 web/scripts/build-sw.mjs
-#!/usr/bin/env node
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
-
-const WORKER_FILE = 'baukit-pwa-worker.js';
-
-function pwaEnabled(manifest) {
-  let inCapabilities = false;
-  for (const line of manifest.split('\n')) {
-    const value = line.trim();
-    if (value.startsWith('[') && value.endsWith(']')) {
-      inCapabilities = value === '[capabilities]';
-      continue;
-    }
-    if (inCapabilities && /^pwa\s*=\s*true(?:\s+#.*)?$/.test(value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function readIfPresent(path) {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-}
-
-export async function buildWorker({
-  webDirectory,
-  outputDirectory = 'public',
-  check,
-  resolveWorker = () => import.meta.resolve('@baukit/pwa-web/worker'),
-}) {
-  const manifestPath = resolve(webDirectory, '..', 'baukit.toml');
-  const output = join(outputDirectory, WORKER_FILE);
-  const outputPath = join(webDirectory, output);
-  const manifest = await readFile(manifestPath, 'utf8');
-
-  if (!pwaEnabled(manifest)) {
-    const existing = await readIfPresent(outputPath);
-    if (existing !== null) {
-      throw new Error(`${output} exists while capabilities.pwa is false`);
-    }
-    return 'PWA capability is disabled; no worker artifact is expected.';
-  }
-
-  if (
-    outputDirectory !== 'public' &&
-    (await readIfPresent(join(webDirectory, outputDirectory, 'index.html'))) === null
-  ) {
-    throw new Error('Web export is missing. Run: corepack pnpm exec expo export --platform web');
-  }
-
-  const resolvedWorker = resolveWorker();
-  const workerPath = resolvedWorker.startsWith('file:')
-    ? fileURLToPath(resolvedWorker)
-    : resolvedWorker;
-  const expected = await readFile(workerPath);
-
-  if (check) {
-    const actual = await readIfPresent(outputPath);
-    if (actual === null || !actual.equals(expected)) {
-      throw new Error(`Worker artifact is stale. Run: corepack pnpm run build:sw`);
-    }
-    return `Worker artifact is current at ${output}.`;
-  }
-
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, expected);
-  return `Copied @baukit/pwa-web/worker to ${output}.`;
-}
-
-const invokedPath =
-  process.argv[1] === undefined ? null : pathToFileURL(resolve(process.argv[1])).href;
-if (invokedPath === import.meta.url) {
-  const webDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
-  try {
-    const { values } = parseArgs({
-      options: {
-        check: { type: 'boolean', default: false },
-        'output-dir': { type: 'string', default: 'public' },
-      },
-    });
-    console.log(
-      await buildWorker({
-        webDirectory,
-        outputDirectory: values['output-dir'],
-        check: values.check,
-      }),
-    );
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  }
-}
-
-=== 2667 web/scripts/build-sw.test.mjs
-import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-
-import { buildWorker } from './build-sw.mjs';
-
-async function fixture(t, enabled) {
-  const root = await mkdtemp(join(tmpdir(), 'baukit-worker-template-'));
-  t.after(() => rm(root, { recursive: true }));
-  await mkdir(join(root, 'web', 'scripts'), { recursive: true });
-  await writeFile(
-    join(root, 'baukit.toml'),
-    `[capabilities]\nweb = true\npwa = ${enabled}\n\n[dependencies.baukit]\nsource = "registry"\n`,
-  );
-  return { root, webDirectory: join(root, 'web') };
-}
-
-test('the generated check is a no-op while PWA support is not selected', async (t) => {
-  const { webDirectory } = await fixture(t, false);
-
-  assert.equal(
-    await buildWorker({ webDirectory, check: true }),
-    'PWA capability is disabled; no worker artifact is expected.',
-  );
-});
-
-test('the build copies the published worker and the check detects drift', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'public', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = { webDirectory, check: false, resolveWorker: () => source };
-
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
-
-test('an Expo worker build requires an export and checks the deployed artifact', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'dist', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = {
-    webDirectory,
-    outputDirectory: 'dist',
-    check: false,
-    resolveWorker: () => source,
-  };
-
-  await assert.rejects(buildWorker(options), /Web export is missing/);
-  await mkdir(join(webDirectory, 'dist'));
-  await writeFile(join(webDirectory, 'dist', 'index.html'), '<html></html>\n');
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
 
 === 2172 web/scripts/generate-tokens.mjs
 #!/usr/bin/env node
@@ -28394,15 +28709,16 @@ function ExitControl({ status, onExit }: ExitControlProps): ReactElement | null 
   );
 }
 
-=== 702 web/src/routes.test.ts
+=== 762 web/src/routes.test.ts
 import { expect, it } from 'vitest';
 
-import { parseSignInReturn } from './routes';
+import { parseHeldPage, parseSignInReturn } from './routes';
 
 it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
   'opens the page %s after the sign-in',
   (route) => {
     expect(parseSignInReturn(route)).toBe(route);
+    expect(parseHeldPage(route)).toBeNull();
   },
 );
 
@@ -28425,8 +28741,14 @@ it.each([
   expect(parseSignInReturn(value)).toBeNull();
 });
 
-=== 929 web/src/routes.ts
-import { createRouteGuard, type RouteOf, type RouteQuery } from '@baukit/navigation';
+=== 1636 web/src/routes.ts
+import {
+  createHeldRouteGuard,
+  createRouteGuard,
+  type HeldPage,
+  type RouteOf,
+  type RouteQuery,
+} from '@baukit/navigation';
 
 /** Every static page. Links outside this list do not compile, and `qa-smoke` opens each one. */
 export const STATIC_ROUTES = ['/', '/settings/activity', '/settings/permissions'] as const;
@@ -28438,12 +28760,27 @@ export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
  * The query parameters that a page keeps across the sign-in. All others are dropped. Never name one
  * that holds a secret, because `sessionStorage` keeps it until the sign-in ends.
  */
-const SIGN_IN_QUERY: RouteQuery<(typeof STATIC_ROUTES)[number]> = { '/': ['page', 'item'] };
+const SIGN_IN_QUERY = {
+  '/': ['page', 'item'],
+} as const satisfies RouteQuery<(typeof STATIC_ROUTES)[number]>;
+
+/**
+ * The query parameters that hold a one-time code, such as `{ '/': ['invite'] }`. The backend keeps the
+ * page during the sign-in. The page then opens without them and reads them with `useHeldParams('/')`.
+ * A name that is also in `SIGN_IN_QUERY` does not compile.
+ */
+const SIGN_IN_SECRETS = {} as const satisfies RouteQuery<(typeof STATIC_ROUTES)[number]>;
 
 /** The page to open after the sign-in, with only the parameters in `SIGN_IN_QUERY`. */
 export const parseSignInReturn: (value: unknown) => AppRoute | null = createRouteGuard(
   STATIC_ROUTES,
   { keepQuery: SIGN_IN_QUERY },
+);
+
+/** The page with a one-time code that a link opens, or `null` for every other link. */
+export const parseHeldPage: (value: unknown) => HeldPage | null = createHeldRouteGuard(
+  STATIC_ROUTES,
+  { storage: {}, keepQuery: SIGN_IN_QUERY, secretQuery: SIGN_IN_SECRETS },
 );
 
 === 3590 web/src/runtime-config.test.ts
@@ -29142,11 +29479,11 @@ export function createLocalSignIn(environment?: BrowserSessionEnvironment): Sign
   });
 }
 
-=== 1540 web/src/sign-in/port.ts
+=== 1770 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type {
+  BrowserLoginOptions,
   ClearSessionOptions,
-  LoginOptions,
   LogoutOptions,
   SessionExpiredEvent,
 } from '@baukit/auth-web';
@@ -29162,8 +29499,13 @@ export interface SignInPort {
   /** Whether `handleCallback` opens the registration form instead. Only while `hasCallback` is true. */
   readonly opensRegistration: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
-  /** `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both. */
-  readonly signIn: (options?: Pick<LoginOptions, 'entry'>) => Promise<void>;
+  /**
+   * `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both, and
+   * they ignore `returnRoute`.
+   */
+  readonly signIn: (options?: Pick<BrowserLoginOptions, 'entry' | 'returnRoute'>) => Promise<void>;
+  /** Returns the `returnRoute` of a finished sign-in once. Open it only through `parseHeldPage`. */
+  readonly takeReturnRoute?: () => string | undefined;
   /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */
   readonly signOut: (
     options?: Pick<LogoutOptions, 'endIdpSession' | 'onSignedOut' | 'thenLogin'>,
@@ -29283,10 +29625,11 @@ export function createProductionSignIn(): SignInPort {
   );
 }
 
-=== 3327 web/src/sign-in/provider-client.ts
+=== 3545 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
+  type BrowserLoginOptions,
   type ClearSessionOptions,
   type ErasedProfile,
   type LoginOptions,
@@ -29302,7 +29645,9 @@ import type { SignInPort } from './port';
 export interface ProviderClient {
   hasSession(): boolean;
   /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take no options. */
-  login(options?: LoginOptions): Promise<void>;
+  login(options?: BrowserLoginOptions): Promise<void>;
+  /** Left out by the vendor SDKs, which hold no page. */
+  takeReturnRoute?(): string | undefined;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   opensRegistration?(): boolean;
@@ -29318,14 +29663,16 @@ export interface ProviderClient {
 
 const inBrowser = (): boolean => typeof window !== 'undefined';
 
-function inAppMode(options: Pick<LoginOptions, 'entry'> = {}): LoginOptions {
+function appMode(): Pick<LoginOptions, 'stateDecoration'> {
   const { mode } = appearance.get();
-  return { ...options, stateDecoration: appearanceStateDecoration({ mode }) };
+  return { stateDecoration: appearanceStateDecoration({ mode }) };
 }
 
 function withAppMode(options: LogoutOptions = {}): LogoutOptions {
   const { thenLogin } = options;
-  return thenLogin === undefined ? options : { ...options, thenLogin: inAppMode(thenLogin) };
+  return thenLogin === undefined
+    ? options
+    : { ...options, thenLogin: { ...thenLogin, ...appMode() } };
 }
 
 /** Builds the client on first use in a browser and maps it onto the port. */
@@ -29345,7 +29692,8 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     opensRegistration: () => inBrowser() && client().opensRegistration?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
-    signIn: (options) => client().login(inAppMode(options)),
+    signIn: (options) => client().login({ ...options, ...appMode() }),
+    takeReturnRoute: () => (inBrowser() ? client().takeReturnRoute?.() : undefined),
     signOut: (options) =>
       inBrowser() ? client().logout(withAppMode(options)) : Promise.resolve(false),
     accessToken,
@@ -29525,13 +29873,14 @@ export function useSignInRefusal(): SignInRefusal | undefined {
   };
 }
 
-=== 2178 web/src/sign-in-return.ts
+=== 3542 web/src/sign-in-return.ts
 import { useEffect, useRef } from 'react';
-import { createSignInReturn } from '@baukit/navigation';
+import { createSignInReturn, holdParams, type HeldPage } from '@baukit/navigation';
 
-import type { AuthSession } from './auth-session';
+import { authClient } from './auth';
+import type { AuthSession, SignInRequest } from './auth-session';
 import { PRODUCT_NAME } from './product';
-import { parseSignInReturn } from './routes';
+import { parseHeldPage, parseSignInReturn } from './routes';
 
 const START_PAGE = '/';
 
@@ -29544,18 +29893,54 @@ const signInReturn = createSignInReturn({
 const currentPage = (): string =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
-/** The page of a session that ended on purpose. The next account does not return to it. */
-function useLeftPage(session: AuthSession): () => string | undefined {
+interface LeftPage {
+  readonly page: string;
+  readonly hasExpired: boolean;
+}
+
+/** The page on which the session ended. */
+function useLeftPage(session: AuthSession): () => LeftPage | undefined {
   const { authenticated, sessionExpiredReason } = session;
   const wasAuthenticated = useRef(false);
-  const left = useRef<string>(undefined);
+  const left = useRef<LeftPage>(undefined);
   useEffect(() => {
     if (wasAuthenticated.current && !authenticated) {
-      left.current = sessionExpiredReason === 'refresh_rejected' ? undefined : currentPage();
+      left.current = {
+        page: currentPage(),
+        hasExpired: sessionExpiredReason === 'refresh_rejected',
+      };
     }
     wasAuthenticated.current = authenticated;
   }, [authenticated, sessionExpiredReason]);
   return () => left.current;
+}
+
+/**
+ * The page to return to, or `null`. Nobody returns to a page on which a session ended on purpose. A page
+ * with a one-time code also goes when the session expired there, because another person can sign in next.
+ */
+function returnTarget(page: string, left: LeftPage | undefined): string | null {
+  if (page !== left?.page) return page;
+  return left.hasExpired && parseHeldPage(page) === null ? page : null;
+}
+
+/** On the start page the client can still bring back the page of a sign-in that stopped. */
+function returnRoute(
+  target: string | null,
+  held: HeldPage | null,
+): Pick<SignInRequest, 'returnRoute'> {
+  if (held !== null) return { returnRoute: held.route };
+  return parseSignInReturn(target) === START_PAGE ? {} : { returnRoute: null };
+}
+
+/** The address to open after a sign-in. The one-time code of a page goes to memory, not into it. */
+function takeAddress(): string | null {
+  const held = parseHeldPage(authClient.takeReturnRoute?.());
+  const route = signInReturn.take();
+  if (parseSignInReturn(currentPage()) !== START_PAGE) return null;
+  if (held === null) return route;
+  holdParams(held);
+  return held.opensAt;
 }
 
 /**
@@ -29569,17 +29954,18 @@ export function useSignInReturn(session: AuthSession, refreshSearch: () => void)
   useEffect(() => {
     if (finishingSignIn || !(authenticated || cameFromProvider.current)) return;
     cameFromProvider.current = false;
-    const route = signInReturn.take();
-    if (route === null || parseSignInReturn(currentPage()) !== START_PAGE) return;
-    window.history.replaceState(null, '', route);
+    const address = takeAddress();
+    if (address === null) return;
+    window.history.replaceState(null, '', address);
     refreshSearch();
   }, [authenticated, finishingSignIn, refreshSearch]);
   return {
     ...session,
     signIn: (options = {}) => {
-      const page = currentPage();
-      signInReturn.remember(options.returnTo ?? (page === leftPage() ? null : page));
-      return session.signIn(options);
+      const target = options.returnTo ?? returnTarget(currentPage(), leftPage());
+      const held = parseHeldPage(target);
+      signInReturn.remember(held === null ? target : null);
+      return session.signIn({ ...options, ...returnRoute(target, held) });
     },
   };
 }

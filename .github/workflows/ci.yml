@@ -114,7 +114,7 @@ jobs:
           native_android = "native-android" in steps
           expo_device = "expo-device" in steps
           platform_e2e = "platform-e2e" in steps
-          trace_e2e = "trace-e2e" in steps
+          trace_e2e = bool(steps & {"trace-suite-link", "trace-web", "trace-platform"})
           platform_images = "platform-images" in steps
           platform_validate = full_gate or bool(
               steps & {"kyverno-policies", "policy-smt", "platform-images", "platform-e2e", "runbook-queries"}
@@ -1405,7 +1405,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [web, platform, suite-link]
+        lane: [suite-link, web, platform]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1473,9 +1473,8 @@ jobs:
       - env:
           BAUKIT_CLI_BUILT: "1"
           BAUKIT_TYPESCRIPT_BUILT: "1"
-          BAUKIT_TRACE_E2E_LANE: ${{ matrix.lane }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
-        run: scripts/ci-gate.sh --step trace-e2e
+        run: scripts/ci-gate.sh --step trace-${{ matrix.lane }}
       - name: Upload logs and traces
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

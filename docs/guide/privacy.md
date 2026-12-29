@@ -189,9 +189,11 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | `push_devices`, `push_pending_receipts`, `push_delivery_claims` | a registration or a send that ends after the erasure leaves a row with a device token or a claim |
 | `api_tokens` | a token created by a late request stays in the table |
 | `client_grants` | the grants of connected OAuth clients stay unless `ProductErasure` calls `erase_owner_client_grants`, and the first request of a client that ends after the erasure writes a row again |
+| `credential_usage` | the daily counts of writes and spending stay unless `ProductErasure` calls `erase_owner_credential_usage` |
+| `spend_holds` | the units and IDs of paid operations stay unless `ProductErasure` calls `erase_owner_spend_holds` |
 | `baukit_idempotency_receipts` | the answer of a write that ends after the erasure stays until its retention ends |
 
-A generated backend has the key for `api_tokens` and `client_grants`, on `user_identities (user_id)`. With
+A generated backend has the key for `api_tokens`, `client_grants`, `credential_usage` and `spend_holds`, on `user_identities (user_id)`. With
 the key, the late insert fails because the owner is gone. For API tokens you can also call
 `insert_api_token` on the connection of a `begin_fenced_write` transaction. Claim an idempotency key the
 same way. Its receipts have a text owner, so a key to a table with another type needs a generated column. The

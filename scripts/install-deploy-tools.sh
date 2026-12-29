@@ -162,6 +162,15 @@ PY
   staging_dir=""
 }
 
+# Replaces the tool in one move, so a step that runs it at that moment never reads half a file.
+install_tool() {
+  staging_dir=$(mktemp -d "$tools_dir/.staging.XXXXXX")
+  install -m 0755 "$1" "$staging_dir/tool"
+  mv -f -- "$staging_dir/tool" "$bin_dir/$2"
+  rm -rf -- "$staging_dir"
+  staging_dir=""
+}
+
 install_download() {
   local name=$1 url=$2 expected=$3 member=$4
   local download=$work_dir/$name.download actual
@@ -176,12 +185,12 @@ install_download() {
     exit 1
   fi
   if [[ "$member" == "-" ]]; then
-    install -m 0755 "$download" "$bin_dir/$name"
+    install_tool "$download" "$name"
     return
   fi
   mkdir -p "$work_dir/$name.extract"
   tar -xzf "$download" -C "$work_dir/$name.extract" "$member"
-  install -m 0755 "$work_dir/$name.extract/$member" "$bin_dir/$name"
+  install_tool "$work_dir/$name.extract/$member" "$name"
 }
 
 while IFS=$'\t' read -r name version source digest member; do

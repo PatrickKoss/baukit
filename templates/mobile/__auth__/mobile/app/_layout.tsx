@@ -22,6 +22,10 @@ import { useTheme } from '../src/theme';
 {% endif %}
 const groupOptions = { headerShown: false };
 
+type NoticePage = Parameters<typeof pageOfOneAccount>[0] & {
+  readonly options: { readonly headerShown?: boolean | undefined };
+};
+
 installNativeErrorHandlers(telemetry);
 {% if context.pwa and not context.web %}reportLoadedFiles();
 {% endif %}
@@ -94,23 +98,30 @@ function AppNavigator({
     headerStyle: { backgroundColor: theme.color.surface },
     headerTintColor: theme.color.text,
   };
+  const layoutWithNotice = (page: NoticePage) => {
+    const failed = profileError !== undefined;
+    const hasHeader = page.options.headerShown !== false;
+    return (
+      <>
+        {failed ? (
+          <ProfileFailure error={profileError} onRetry={onRetryProfile} belowHeader={hasHeader} />
+        ) : null}
+        <BelowNotice shown={failed && !hasHeader}>{pageOfOneAccount(page)}</BelowNotice>
+      </>
+    );
+  };
   return (
     <AuthenticatedLocalDataProvider {...persistence}>
-      {profileError === undefined ? null : (
-        <ProfileFailure error={profileError} onRetry={onRetryProfile} />
-      )}
-      <BelowNotice shown={profileError !== undefined}>
-        <Stack screenOptions={screenOptions} screenLayout={pageOfOneAccount}>
-          <Stack.Protected guard={!signedIn}>
-            <Stack.Screen name="(auth)" options={groupOptions} />
-          </Stack.Protected>
-          <Stack.Protected guard={signedIn}>
-            <Stack.Screen name="(tabs)" options={groupOptions} />
-{% if context.backend %}            <Stack.Screen name="settings/activity" />
-            <Stack.Screen name="settings/permissions" />
-{% endif %}          </Stack.Protected>
-        </Stack>
-      </BelowNotice>
+      <Stack screenOptions={screenOptions} screenLayout={layoutWithNotice}>
+        <Stack.Protected guard={!signedIn}>
+          <Stack.Screen name="(auth)" options={groupOptions} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn}>
+          <Stack.Screen name="(tabs)" options={groupOptions} />
+{% if context.backend %}          <Stack.Screen name="settings/activity" />
+          <Stack.Screen name="settings/permissions" />
+{% endif %}        </Stack.Protected>
+      </Stack>
     </AuthenticatedLocalDataProvider>
   );
 }

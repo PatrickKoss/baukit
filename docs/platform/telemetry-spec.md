@@ -139,9 +139,9 @@ outcomes `allowed` or `limited`.
 | `egress_circuit_transitions_total` | counter | `destination`, `to` (`closed`, `half_open`, `open`) |
 | `egress_destination_info` | gauge | `destination`, `server_address` (a configured host or wildcard, `user-chosen`, `other`), always `1` |
 
-`destination` is the name passed to `GuardedClient::new` (`oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `mcp-introspection`, or a product provider name), never a host. `status` is the numeric response status, or `none` when no response arrived. `GuardedClient` construction registers `egress_requests_total{destination}` at `0` and an empty `egress_request_duration_seconds{destination}`, so both families are in a scrape before the first request; that zero series has no `status` or `outcome`. Each call to `execute` or `execute_stream` adds one `egress_requests_total` sample, including calls refused by an open circuit or a full in-flight cap. Each `GuardedConnector::connect_tunnel` adds one too, always with `status="none"`, and no duration. Each call through a `GuardedGrpcChannel` adds one when it ends: `status` is the HTTP status, `outcome` follows the gRPC status, and `canceled` marks a call the caller dropped before the first message. `egress_request_duration_seconds` measures the time to the response headers of requests that were sent and uses the HTTP buckets from 2.1. `egress_circuit_state` is the worst state across the `(scheme, host, port)` breakers of one destination. A breaker reports open until the next call moves it to half-open, so a destination nobody calls keeps reporting open.
+`destination` is the name passed to `GuardedClient::new` or `UnguardedCalls::new` (`oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `mcp-introspection`, or a product provider name), never a host. `status` is the numeric response status, or `none` when no response arrived. `GuardedClient` construction registers `egress_requests_total{destination}` at `0` and an empty `egress_request_duration_seconds{destination}`, so both families are in a scrape before the first request; that zero series has no `status` or `outcome`. Each call to `execute` or `execute_stream` adds one `egress_requests_total` sample, including calls refused by an open circuit or a full in-flight cap. Each `GuardedConnector::connect_tunnel` adds one too, always with `status="none"`, and no duration. Each call through `UnguardedCalls::count`, for a library that opens its own connection such as an SMTP client, adds one with `status="none"` and no duration, and `canceled` marks a call the caller dropped. Each call through a `GuardedGrpcChannel` adds one when it ends: `status` is the HTTP status, `outcome` follows the gRPC status, and `canceled` marks a call the caller dropped before the first message. `egress_request_duration_seconds` measures the time to the response headers of requests that were sent and uses the HTTP buckets from 2.1. `egress_circuit_state` is the worst state across the `(scheme, host, port)` breakers of one destination. A breaker reports open until the next call moves it to half-open, so a destination nobody calls keeps reporting open.
 
-`egress_destination_info` is set when a client is built. `server_address` is the host of an operator's `AllowedEndpoint` an entry of the client's `with_host_allowlist`, with a wildcard entry as written, or a host given to `with_named_host`. An IPv6 address has no brackets. A client without any of them, or with a tenant's endpoint, reports one series with `user-chosen`. A client lists at most 20 hosts and then `other`. The `egress.request` span follows the same rule: `server.address` is the configured host or wildcard, otherwise `user-chosen`, and `server.port` is present only next to a configured host. No other egress metric carries a host.
+`egress_destination_info` is set when a client is built. `server_address` is the host of an operator's `AllowedEndpoint` an entry of the client's `with_host_allowlist`, with a wildcard entry as written, or a host given to `with_named_host` or `UnguardedCalls::new`. An IPv6 address has no brackets. A client without any of them, or with a tenant's endpoint, reports one series with `user-chosen`. A client lists at most 20 hosts and then `other`. The `egress.request` span follows the same rule: `server.address` is the configured host or wildcard, otherwise `user-chosen`, and `server.port` is present only next to a configured host. No other egress metric carries a host.
 
 ### 2.10 Push (owned by `baukit-push`)
 
@@ -367,6 +367,22 @@ Neither the metric nor the line has the text of the panic, because it can hold u
 counter appears with its first panic; `baukit:panics:increase15m` counts that first sample too. A process
 that ends before the next scrape leaves only the log line.
 
+### 2.26 Incoming webhooks (owned by `baukit-http`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `webhook_requests_total` | counter | `sender`, `status` (`none` without an answer), `outcome` (`success`, `unavailable`, `timeout`, `rate_limited`, `revoked`, `permanent`, `canceled`) |
+
+A route counts when it carries the layer of `count_webhooks` or `count_webhooks_by`. `sender` is a name from code
+or operator config, the same as the route's `[ingress.<name>]` entry in `data-inventory.toml`, and never a value
+of the request. `count_webhooks` registers its sender at `0`, without `status` and `outcome`.
+`baukit-suite` counts `/platform/inbound` under the configured hub source, and `/suite/inbound/{linkId}` and
+`/suite/links/{remoteLinkId}/revoke` under the registered peer. A peer that is not registered is `unknown`.
+
+`outcome` follows the response status with the words of `egress_requests_total`. A bad signature answered with
+`401` is `revoked`, an unusable event answered with `422` is `permanent`. `canceled` marks a call that ended
+before the route answered. Anyone can call these routes, so only `success` shows that the sender itself called.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.
@@ -392,6 +408,8 @@ that ends before the next scrape leaves only the log line.
   - The event envelope carries an optional `traceparent`. `baukit-suite` sets it to the delivery span
     when it sends an event, and the receiver's `suite ingest` span links to it. An envelope without
     the field parses as before.
+- The collector pairs these two kinds into `traces_service_graph_request_total` before it samples. See the
+  [observability stack](../../deploy/platform/observability-stack/README.md#service-graph).
 - HTTP server spans are named `{METHOD} {route template}`.
 - Explicit flush on shutdown, completed before the drain deadline.
 - Sampling: 100% while traffic is low. Introduce tail-based, error/latency-biased sampling in the collector (not in applications) only when volume forces it.
