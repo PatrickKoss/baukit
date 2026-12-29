@@ -115,8 +115,8 @@ crates and packages your product uses.
     - Add translations for `daily_limit_reached`, `operation_id_reused`, `writeLimitPerDay`, `spendLimitPerDay` and
       `resources`. Always display `lostChoices`. Add selectable object texts in `src/permissions/object-copy.ts`, and
       add texts for any custom pending-action `kind` in `question-labels.ts`.
-    - The choice "Ask me first" shows for each permission that the backend marks as `.askable()`, and its route needs the
-      rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `askFirst: {}`. Finish the
+    - The choice "Ask me first" shows for each permission that the backend marks as `.askable()`, and its route needs
+      the rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `askFirst: {}`. Finish the
       backend rollout before you publish the new web or mobile version, because an old pod drops `askFirst` without an
       error.
 11. Web and mobile apps with `@baukit/data-contracts`: update custom `ProfileErasureMarkerStore` implementations and
