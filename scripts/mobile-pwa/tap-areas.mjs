@@ -43,6 +43,17 @@ const PERMISSIONS = [
   { scope: 'items:read', action: 'read', onByDefault: true },
   { scope: 'items:write', action: 'write', onByDefault: false },
 ];
+const QUESTION = {
+  id: 'action-1',
+  kind: 'item.delete',
+  permissions: ['items:delete'],
+  via: 'oauth_client',
+  viaId: GRANT.id,
+  state: 'pending',
+  createdAt: '2026-12-20T10:00:00Z',
+  expiresAt: '2100-01-01T10:00:00Z',
+  target: { id: 'item-1', name: 'Old notes' },
+};
 const ACTIVITY = {
   id: 'entry-1',
   action: 'item.created',
@@ -57,6 +68,7 @@ function accountAnswers() {
     ['/permissions', json({ version: 1, permissions: PERMISSIONS })],
     ['/api-tokens', json([TOKEN])],
     ['/agent-grants', json([GRANT, REVOKED_GRANT])],
+    ['/pending-actions', json([QUESTION])],
     [
       '/me/activity',
       json({ items: [{ ...ACTIVITY, occurredAt: new Date().toISOString() }], nextCursor: null }),
@@ -67,6 +79,7 @@ function accountAnswers() {
 const heading = (name) => (page) => page.getByRole('heading', { name, exact: true }).waitFor();
 
 async function openConnections(page) {
+  await page.getByTestId(`question-${QUESTION.id}`).waitFor();
   await page.getByTestId(`credential-${TOKEN.id}`).waitFor();
   await page.getByTestId(`credential-${REVOKED_GRANT.id}`).waitFor();
 }

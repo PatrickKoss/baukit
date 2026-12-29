@@ -1,3 +1,4 @@
+import { isTime } from './answer.js';
 import type { ApiToken, Permission } from './permissions-api.js';
 
 /** The most that the server stores as a daily limit. */
@@ -92,6 +93,11 @@ export function changedLimits(
       ([field, limit]) => limit !== (credential[field] ?? null),
     ),
   );
+}
+
+/** When the limit of a `grant_limit_reached` answer ends, from its details, in epoch milliseconds. */
+export function limitResetAt({ resetsAt }: Readonly<Record<string, unknown>>): number {
+  return isTime(resetsAt) ? Date.parse(resetsAt) : nextLimitReset();
 }
 
 /** When the daily counts start again after `now`: the next midnight in UTC, in epoch milliseconds. */

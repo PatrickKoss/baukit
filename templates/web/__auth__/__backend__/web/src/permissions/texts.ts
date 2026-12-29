@@ -1,3 +1,4 @@
+import type { PendingActionFailure } from '@baukit/api-runtime/pending-actions';
 import {
   credentialState,
   limitFields,
@@ -15,7 +16,8 @@ import { permissionsCopy, type PermissionsCopy } from './copy';
 import { permissionLabel } from './permission-labels';
 
 /** A failed change. `token_may_exist`: a token was perhaps made, and nobody saw its secret. */
-export type SectionFailure = PermissionFailure | { readonly code: 'token_may_exist' };
+export type SectionFailure =
+  PermissionFailure | PendingActionFailure | { readonly code: 'token_may_exist' };
 
 export interface Texts {
   readonly copy: PermissionsCopy;
@@ -29,6 +31,14 @@ export function useTexts(): Texts {
 
 export function formatDay(time: string): string {
   return new Intl.DateTimeFormat(currentLocale(), { dateStyle: 'medium' }).format(new Date(time));
+}
+
+/** Day and time of day in the time zone of the device. */
+export function formatTime(time: string): string {
+  return new Intl.DateTimeFormat(currentLocale(), {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(time));
 }
 
 const formatNumber = (value: number): string =>

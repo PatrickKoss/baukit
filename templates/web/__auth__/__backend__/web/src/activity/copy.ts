@@ -54,6 +54,7 @@ const english = {
   target: '"{name}"',
   times: '{count} times',
   denied: 'refused',
+  answer: { approved: 'approved by you', rejected: 'rejected by you' },
   when: 'At {time} {doer}.',
   doer: {
     me: 'by you',
@@ -144,6 +145,7 @@ const german: ActivityCopy = {
   target: '"{name}"',
   times: '{count} Mal',
   denied: 'abgelehnt',
+  answer: { approved: 'von dir erlaubt', rejected: 'von dir abgelehnt' },
   when: 'Um {time} Uhr {doer}.',
   doer: {
     me: 'von dir',

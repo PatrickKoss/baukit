@@ -40,12 +40,13 @@ export function entryText(
   entry: ActivityEntry,
 ): { readonly what: string; readonly when: string } {
   const { copy, language, timeZone } = texts;
-  const { action, count, denied, doer, occurredAt, target } = activityParts(entry);
+  const { action, answer, count, denied, doer, occurredAt, target } = activityParts(entry);
   const what = [
     ACTION_LABELS[action]?.[language] ?? copy.otherAction,
     ...(target === undefined ? [] : [fillText(copy.target, { name: target })]),
     ...(count === 1 ? [] : [fillText(copy.times, { count: String(count) })]),
-    ...(denied ? [copy.denied] : []),
+    ...(denied && answer === undefined ? [copy.denied] : []),
+    ...(answer === undefined ? [] : [copy.answer[answer]]),
   ];
   const time = new Intl.DateTimeFormat(currentLocale(), {
     hour: 'numeric',

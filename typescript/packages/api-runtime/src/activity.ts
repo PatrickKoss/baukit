@@ -14,6 +14,7 @@ export {
   createActivityClient,
   type ActivityActor,
   type ActivityClient,
+  type ActivityDecision,
   type ActivityDoneBy,
   type ActivityEntry,
   type ActivityPage,
@@ -170,6 +171,8 @@ export interface ActivityParts {
   readonly target: string | undefined;
   readonly count: number;
   readonly denied: boolean;
+  /** What the person answered to a token or agent that had to ask first. */
+  readonly answer: 'approved' | 'rejected' | undefined;
   readonly occurredAt: string;
 }
 
@@ -209,6 +212,11 @@ function doer({ actor, via }: ActivityEntry): ActivityDoer {
   }
 }
 
+function answerOf({ decision }: ActivityEntry): ActivityParts['answer'] {
+  const answer = decision?.answer;
+  return answer === 'approved' || answer === 'rejected' ? answer : undefined;
+}
+
 export function activityParts(entry: ActivityEntry): ActivityParts {
   return {
     doer: doer(entry),
@@ -216,6 +224,7 @@ export function activityParts(entry: ActivityEntry): ActivityParts {
     target: nameOf(entry.target?.label),
     count: entry.count,
     denied: entry.outcome === 'denied',
+    answer: answerOf(entry),
     occurredAt: entry.occurredAt,
   };
 }

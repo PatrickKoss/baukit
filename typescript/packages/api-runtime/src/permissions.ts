@@ -1,6 +1,5 @@
 import { isOneOf, isSafeInteger, isStringArray } from '@baukit/type-guards';
 
-import { isTime } from './answer.js';
 import {
   areObjectsChanged,
   changedResources,
@@ -15,9 +14,9 @@ import {
   changedLimits,
   invalidLimitFields,
   isLimitChanged,
+  limitResetAt,
   limitTexts,
   newLimits,
-  nextLimitReset,
   type LimitField,
   type LimitTexts,
 } from './credential-limits.js';
@@ -357,11 +356,8 @@ function apiFailure({ code, details }: ApiError): PermissionFailure | undefined 
       const limit = details['limit'];
       return { code: 'token_limit_reached', limit: isSafeInteger(limit) ? limit : undefined };
     }
-    case 'grant_limit_reached': {
-      const resetsAt = details['resetsAt'];
-      const resetAt = isTime(resetsAt) ? Date.parse(resetsAt) : nextLimitReset();
-      return { code: 'daily_limit_reached', resetAt };
-    }
+    case 'grant_limit_reached':
+      return { code: 'daily_limit_reached', resetAt: limitResetAt(details) };
     case 'operation_id_reused':
       return { code };
     case 'api_token_not_found':

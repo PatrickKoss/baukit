@@ -1,3 +1,4 @@
+import type { PendingActionFailure } from '@baukit/api-runtime/pending-actions';
 import {
   credentialState,
   limitFields,
@@ -12,9 +13,11 @@ import { useTranslation } from 'react-i18next';
 
 import { supportedLocales } from '../localization/i18n';
 import { permissionLabel } from './permission-labels';
+import { QUESTION_LABELS } from './question-labels';
 
 /** A failed change. `token_may_exist`: a token was perhaps made, and nobody saw its secret. */
-export type SectionFailure = PermissionFailure | { readonly code: 'token_may_exist' };
+export type SectionFailure =
+  PermissionFailure | PendingActionFailure | { readonly code: 'token_may_exist' };
 
 type Values = Readonly<Record<string, string | number>>;
 
@@ -25,6 +28,10 @@ export interface Texts {
   /** Hermes has no `Intl.ListFormat`, so the permissions stand between commas. */
   readonly list: (scopes: readonly string[]) => string;
   readonly day: (time: string) => string;
+  /** Day and time of day in the time zone of the device. */
+  readonly time: (time: string) => string;
+  /** What a pending action of this kind does, if this version knows it. */
+  readonly question: (kind: string) => string | undefined;
   /** The local time at which the daily counts start again. */
   readonly resetTime: (resetAt?: number) => string;
   /** The values that a daily limit may have, for a text. */
@@ -48,6 +55,14 @@ export function useTexts(): Texts {
     new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', year: 'numeric' }).format(
       new Date(time),
     );
+  const time: Texts['time'] = (at) =>
+    new Intl.DateTimeFormat(language, {
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(at));
+  const question: Texts['question'] = (kind) => QUESTION_LABELS[kind]?.[language];
   const number = (value: number): string => new Intl.NumberFormat(language).format(value);
   const resetTime: Texts['resetTime'] = (resetAt = nextLimitReset()) =>
     new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit' }).format(resetAt);
@@ -56,6 +71,8 @@ export function useTexts(): Texts {
     label,
     list,
     day,
+    time,
+    question,
     resetTime,
     limitRange: { min: number(1), max: number(MAX_DAILY_LIMIT) },
     limits: (known, credential) => {

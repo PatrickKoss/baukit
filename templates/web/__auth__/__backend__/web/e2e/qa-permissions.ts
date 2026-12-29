@@ -7,6 +7,7 @@ const daysFromNow = (days: number): string => new Date(Date.now() + days * DAY_M
 const PERMISSION_LIST_URL = '*://*/permissions';
 export const AGENT_GRANTS_URL = '*://*/agent-grants';
 export const API_TOKENS_URL = '*://*/api-tokens';
+export const PENDING_ACTIONS_URL = '*://*/pending-actions';
 
 export const ACTIVE_AGENT = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a01',
@@ -39,6 +40,18 @@ export const ACTIVE_TOKEN = {
   active: true,
 } as const;
 
+export const OPEN_QUESTION = {
+  id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1c01',
+  kind: 'item.delete',
+  permissions: ['items:delete'],
+  via: 'oauth_client',
+  viaId: ACTIVE_AGENT.id,
+  state: 'pending',
+  createdAt: daysFromNow(0),
+  expiresAt: daysFromNow(1),
+  target: { id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1d01', name: 'Old notes' },
+} as const;
+
 const PERMISSION_LIST = {
   version: 1,
   permissions: [
@@ -53,6 +66,17 @@ function permissionStubs(agents: readonly unknown[]): readonly QaApiStub[] {
     { url: PERMISSION_LIST_URL, status: 200, body: PERMISSION_LIST },
     { url: AGENT_GRANTS_URL, status: 200, body: agents },
     { url: API_TOKENS_URL, status: 200, body: [ACTIVE_TOKEN] },
+    { url: PENDING_ACTIONS_URL, status: 200, body: [OPEN_QUESTION] },
+    {
+      url: `${PENDING_ACTIONS_URL}/*/approve`,
+      status: 200,
+      body: { ...OPEN_QUESTION, state: 'done' },
+    },
+    {
+      url: `${PENDING_ACTIONS_URL}/*/reject`,
+      status: 200,
+      body: { ...OPEN_QUESTION, state: 'rejected' },
+    },
     { url: `${AGENT_GRANTS_URL}/*`, status: 200, body: ACTIVE_AGENT },
     { url: `${AGENT_GRANTS_URL}/*/reconnect`, status: 200, body: ACTIVE_AGENT },
     { url: `${API_TOKENS_URL}/*`, status: 200, body: {} },
@@ -83,6 +107,15 @@ export const PERMISSION_ROUTE: QaRoute = {
 };
 
 export const PERMISSION_OVERLAYS: readonly QaOverlay[] = [
+  {
+    name: 'approve-question',
+    path: '/settings/permissions',
+    trigger: 'Approve: Delete an item, "Old notes"',
+    dialog: 'Approve this?',
+    initialFocus: 'Cancel',
+    dismiss: 'Cancel',
+    authenticated: true,
+  },
   {
     name: 'change-assistant',
     path: '/settings/permissions',

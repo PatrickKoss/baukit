@@ -98,7 +98,7 @@ A variant takes its settings from the shell only. It ignores `.env` files, as if
 
 {% if context.backend %}## Permissions page
 
-`app/settings/permissions.tsx` opens `/settings/permissions`. It shows the connected assistants and the API tokens of the account, what each may do, and how to change or revoke it. The settings link to it. The rules are in `@baukit/api-runtime/permissions`, the texts in `src/permissions/copy.ts`. When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files.
+`app/settings/permissions.tsx` opens `/settings/permissions`. It shows the connected assistants and the API tokens of the account, what each may do, and how to change or revoke it. The settings link to it. The rules are in `@baukit/api-runtime/permissions`, the texts in `src/permissions/copy.ts`. When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files. The section "Questions for you" at the top of the page shows what an assistant or API token asked first, with the buttons to approve and to reject it. Give each new `kind` of pending action a text in `src/permissions/question-labels.ts`. The page offers only the rejection of a kind without a text.
 
 When the API sends `within` with a permission, such as `item`, the forms of assistants and API tokens also offer to limit it to chosen objects of that type. Without `within` they offer nothing. Give each such type its texts in `src/permissions/object-copy.ts`, in each language. A type without own texts gets the ones of `other`. The names of the objects are what the person wrote, so keep them in component state only.
 

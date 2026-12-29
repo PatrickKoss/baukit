@@ -57,7 +57,8 @@ export function useActivityTexts(timeZone: string): ActivityTexts {
         ACTION_LABELS[parts.action]?.[language] ?? t('otherAction'),
         ...(parts.target === undefined ? [] : [t('target', { name: parts.target })]),
         ...(parts.count === 1 ? [] : [t('times', { count: parts.count })]),
-        ...(parts.denied ? [t('denied')] : []),
+        ...(parts.denied && parts.answer === undefined ? [t('denied')] : []),
+        ...(parts.answer === undefined ? [] : [t(`answer.${parts.answer}`)]),
       ];
       const time = clock.format(new Date(parts.occurredAt));
       return { what: `${what.join(', ')}.`, when: t('when', { time, doer: doer(parts.doer) }) };

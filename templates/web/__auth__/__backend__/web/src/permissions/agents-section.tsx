@@ -7,7 +7,7 @@ import { permissionsClient } from './client';
 import { CredentialRow, CredentialSection, RowButton } from './credential-list';
 import { ConfirmDialog, type DialogState } from './dialog-parts';
 import { useTexts } from './texts';
-import { useAccountLoad } from './use-account-load';
+import type { AccountLoad } from './use-account-load';
 import { useSection, type Section } from './use-section';
 
 interface AgentDialogRequest {
@@ -78,11 +78,12 @@ function OpenDialog({
 
 export function AgentsSection({
   known,
+  load,
 }: {
   readonly known: readonly Permission[] | undefined;
+  readonly load: AccountLoad<readonly AgentGrant[]>;
 }): ReactElement {
   const { copy } = useTexts();
-  const load = useAccountLoad(permissionsClient.agentGrants);
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useSection<AgentDialogRequest>(load.reload, heading);
   const { dialog, close, failure, open, run, saving } = section;

@@ -219,7 +219,17 @@ describe('parts of a sentence', () => {
       target: 'Shopping',
       count: 3,
       denied: true,
+      answer: undefined,
       occurredAt: '2026-12-25T10:00:00Z',
     });
+  });
+
+  it.each([
+    ['approved', 'approved'],
+    ['rejected', 'rejected'],
+    ['postponed', undefined],
+  ])('names the answer %s of the person as %s', (answer, expected) => {
+    const decision = { answer, pendingActionId: 'action-1' };
+    expect(activityParts(entry('2026-12-25T10:00:00Z', { decision })).answer).toBe(expected);
   });
 });

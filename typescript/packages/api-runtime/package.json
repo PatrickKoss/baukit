@@ -62,6 +62,11 @@
       "import": "./dist/backoff.js",
       "default": "./dist/backoff.js"
     },
+    "./pending-actions": {
+      "types": "./dist/pending-actions.d.ts",
+      "import": "./dist/pending-actions.js",
+      "default": "./dist/pending-actions.js"
+    },
     "./permissions": {
       "types": "./dist/permissions.d.ts",
       "import": "./dist/permissions.js",

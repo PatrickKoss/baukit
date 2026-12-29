@@ -1,18 +1,28 @@
 import { useCallback, useRef, useState, type ReactElement } from 'react';
 import type { View } from 'react-native';
 import { focusAccessibilityElement } from '@baukit/a11y-core';
-import type { ApiToken, CreatedApiToken, Permission } from '@baukit/api-runtime/permissions';
+import {
+  permissionFailure,
+  type ApiToken,
+  type CreatedApiToken,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
 
 import { ActionButton } from '../action-button';
 import { permissionsClient } from './client';
 import { CreatedToken } from './created-token';
 import { CredentialRow, CredentialSection, RowButton } from './credential-list';
 import { ConfirmDialog, type DialogState } from './page-dialog';
-import { useTexts } from './texts';
+import { useTexts, type SectionFailure } from './texts';
 import { TokenDialog } from './token-dialog';
-import { useAccountLoad } from './use-account-load';
+import type { AccountLoad } from './use-account-load';
 import { usePageLeft } from './use-page-left';
 import { useSection, type Section } from './use-section';
+
+function createFailure(error: unknown): SectionFailure {
+  const failure = permissionFailure(error);
+  return failure.code === 'no_answer' ? { code: 'token_may_exist' } : failure;
+}
 
 type TokenDialogRequest =
   { readonly kind: 'create' } | { readonly kind: 'revoke'; readonly token: ApiToken };
@@ -63,7 +73,7 @@ function OpenDialog({
             onCreated(created);
             return undefined;
           },
-          true,
+          createFailure,
         );
       }}
     />
@@ -88,11 +98,12 @@ function useCreatedToken() {
 
 export function TokensSection({
   known,
+  load,
 }: {
   readonly known: readonly Permission[] | undefined;
+  readonly load: AccountLoad<readonly ApiToken[]>;
 }): ReactElement {
   const { t } = useTexts();
-  const load = useAccountLoad(permissionsClient.apiTokens);
   const section = useSection<TokenDialogRequest>(load.reload);
   const { created, show, forget, forgetRevoked } = useCreatedToken();
   const createButton = useRef<View>(null);
