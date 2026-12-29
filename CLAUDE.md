@@ -85,7 +85,7 @@ main since DATE and prints how many ran the full gate and why.
 
 On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked
-files `--affected` would send to it, the same gate scripts and settings, the same
+files `--affected` would send to it, the same gate scripts (their `*.test.py` don't count) and settings, the same
 `BAUKIT_*` run settings and the same host tool versions (`[quality.cache.probes]` in
 `scripts/ci-gate.toml`: rustc and cargo for the stable and MSRV toolchains,
 node, corepack, Docker, the Android SDK). A pass in an affected run

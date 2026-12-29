@@ -1,7 +1,7 @@
 """Remember passed gate steps by their inputs, so a re-run can skip them.
 
 A step's key hashes its name, a format version, the gate machinery (settings file,
-step script, this directory's Python modules), the `BAUKIT_*` variables outside
+step script, this directory's Python modules without their tests), the `BAUKIT_*` variables outside
 `CONTEXT_EXCLUDED` and `SCOPE_VARIABLES`, the output of the host tool probes the step
 uses, the name and version of the rustc wrapper for a step that probes rustc or cargo,
 and the sorted (path, blob id) pairs of its inputs. The inputs are every tracked file
