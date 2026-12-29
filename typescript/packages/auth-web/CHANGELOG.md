@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- `login({ returnRoute })` stores a page with a one-time code in an encrypted backend cookie during sign-in, and `takeReturnRoute()` returns it afterwards, waiting at most 2 seconds. A backend without the route opens the start page as before.
+- `freshLogin` on login options asks the identity provider for a new sign-in even when a session is open.
+
+### Fixed
+
+- A return page kept during sign-in no longer opens when another tab signed out or signed in with a different account before the app took it. Renewing the token of the same account keeps it.
+
 ## 0.53.0
 
 ### Added

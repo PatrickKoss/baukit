@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `SuiteErrorCode` includes `unavailable`.
+
+### Added
+
+- `SuiteConnectedAppsStore.load`, `ConnectedApps.load`, `SuiteClient.peers`, `SuiteClient.list`, `SuiteClient.preview`, `authorize`, `complete`, `SuiteAuthorizeMachine.load`, `SuiteLinkedMachine.restore` and `SuiteSession.handleRedirect` accept `{ passNetworkHold: true }`.
+- `SuiteTransport.request` receives an optional fourth `options` argument (`SuiteRequestOptions`) when provided.
+- `SuiteClient.forPress()` creates a client whose requests pass the network hold. `retry` on `useSuiteAuthorize` and `useSuiteLinked`, plus `approve`, `deny`, `connect` and `run`, pass the network hold.
+
+### Fixed
+
+- German suite messages use `EP` instead of `XP`.
+
 ## 0.53.0
 
 ### Added

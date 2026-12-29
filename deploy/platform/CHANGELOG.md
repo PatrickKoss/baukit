@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- The OpenTelemetry collector counts calls between workloads before tail sampling as `traces_service_graph_request_total{client, server, connection_type, failed}` on port 8889, with a `service-graph` PodMonitor and matching network policies. `validate.sh` checks that the collector version was reviewed for the `service_graph` connector.
+- Recording rules remember egress calls, accepted webhooks and calls between workloads for 90 days.
+- Alert `BaukitEgressDestinationUndeclared` (inert without a generated `destinations_rule` file).
+- Audit archive alerts and runbooks: `BaukitAuditArchiveBroken`, `BaukitAuditArchiveOverdue`, `BaukitAuditArchiveStale`, `BaukitAuditArchiveExpiredHeld` and `BaukitAuditArchiveRefused`.
+- The service overview dashboard shows incoming webhooks by sender and outcome, and adds audit archive panels.
+
+### Changed
+
+- `validate.sh` fails when a tail-sampling collector could run more than once (more than one replica, a strategy other than `Recreate`, a workload other than a `Deployment`, or an autoscaler).
+
+### Fixed
+
+- `BaukitAuditChainBroken`, `BaukitAuditArchiveBroken` and `BaukitAuditArchiveOverdue` read the count from the newest verification across all workers instead of firing on stale counts or stopping after a worker restart.
+- `BaukitMaintenanceStale` fires without interruption when a worker restarts every day.
+
 ## [0.53.0] - 2026-12-29
 
 ### Fixed

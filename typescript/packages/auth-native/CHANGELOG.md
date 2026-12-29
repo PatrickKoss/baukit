@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `freshLogin` on login options asks the identity provider for a new sign-in even when a session is open.
+
 ## 0.53.0
 
 ### Fixed

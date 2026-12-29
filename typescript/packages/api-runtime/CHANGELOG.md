@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- With `sessionSubject`, an API answer that arrives after another account signed in rejects with `account_changed`, whether it succeeded or failed, including a later body read through the response or its clone. A failed answer is attached as `cause`.
+- `invalidTokenFields`, `invalidGrantFields`, `newToken`, `grantChange` and `isGrantChanged` take the list of known permissions as their first argument.
+- `newTokenForm` returns a `TokenForm`, and `TokenForm` and `GrantForm` have the field `objects`.
+- `PermissionFailure` adds `daily_limit_reached` and `operation_id_reused`, and `PermissionField` adds `writeLimitPerDay`, `spendLimitPerDay` and `resources`.
+
+### Added
+
+- Daily write and spend limits on credentials and forms: `writeLimitPerDay`, `spendLimitPerDay`, `newToken`, `limitFields`, `needsSpendLimit`, `nextLimitReset`, `limitResetAt`, `MAX_DAILY_LIMIT` and types `TokenForm`, `LimitTexts` and `LimitField`.
+- Chosen objects for tokens and assistants: `within` on permissions, `resources` on tokens and grants, `selectableObjects` and `chosenObjects` on the client, and `hasUnknownLimit` so forms preserve limits and permissions from a newer server.
+- Export `./pending-actions` for pending action requests.
+- Activity entries carry `decision` and `answer`, and `./activity` adds client functions and guards for archived activity requests.
+- `ApiUnavailableError.reason` (`'retry-after'` or `'network'`, type `UnavailableReason`) and `retryAt` on `ApiError` and `HttpError`, returned by `permissionFailure` and `activityFailure` for a 503 with `Retry-After`.
+
+### Fixed
+
+- The permissions client sends changes to API tokens and agent grants while network failures hold the origin. Lists stay held unless the caller passes `passNetworkHold`.
+
 ## 0.53.0
 
 ### Added

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `PostgresConsentStore::record` fails outside `with_write_fence` and `with_system_writes`, so consent routes mounted outside the write fence answer 500.
+
+### Added
+
+- `activity_archive_routes`, `ActivityArchiveService` and `ActivityArchiveOpenApi` let an account request archived activity, check the request state and read the result for 7 days.
+- `lock_consents` holds back the consent writes of an account until your transaction ends. `try_lock_consents` returns `false` instead of waiting.
+
 ## [0.53.0] - 2026-12-29
 
 ### Added

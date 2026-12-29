@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+{% if context.mobile %}- `mobile/scripts/qa/android.sh` runs Android QA on `google` (default) or `apksim` (Docker container without KVM or the Android SDK, built with `android-apksim-image.sh build`). With `apksim`, `make e2e-android` also runs `google-only` Maestro flows on a Google emulator, and `test_android.py` requires a reason comment on every `google-only` tag.
+{% endif %}{% if context.mobile and context.quality_strict %}- With `apksim`, `android-boot` and `android-e2e` take the emulator lock and slot only when a flow carries `google-only`.
+{% endif %}{% if context.web or context.pwa %}- `build-sw.mjs --list-files dist` writes the build's files into the first line of `dist/sw.js` for `createBuildCache`.
+{% endif %}{% if context.backend and context.auth_enabled %}- `POST /auth/session/return` is listed as a public route; token and agent grant routes support `writeLimitPerDay`, `spendLimitPerDay`, `ask_first` and `resources`; new routes `/pending-actions` and `GET /selectable/{type}` and port `ApiPorts::SelectableObjects` are wired.
+{% endif %}{% if context.backend %}- `RepositoryError::NoWriteFence` answers 500 for an item write outside `account_layers`, and tests that write without a request use `sessions::system_writes`.
+{% endif %}{% if context.backend %}- The generated backend tests build every router on one port set (`TestPorts` in `backend/tests/support/ports.rs`), replacing `InMemoryPorts`, `FailingPorts` and per-file port sets. `<app>_bin::product_credential_stores` returns the stores behind `product_credentials`.
+{% endif %}{% if context.web %}- A stub in `e2e/qa.config.ts` can name its HTTP `method`, and `loadingText` names the text that the app shows while it loads. A request with another method goes to the next stub that matches. The default text is `Loading`.
+{% endif %}{% if context.quality_strict %}- The quality gate counts two cores per browser worker, and `--plan` shows the worker count.
+{% endif %}{% if context.worker %}- The item job stores the permissions its start needed, and the worker rechecks those exact permissions.
+{% endif %}{% if context.backend and context.auth_enabled %}- Tests expect 401 `unauthenticated` for an OAuth client of an erased account.
+{% endif %}{% if context.backend and context.quality_strict %}- The fuzz step uses a dated nightly toolchain (`nightly-2026-12-28`) across `.github/workflows/ci.yml`, `nightly.yml` and `scripts/quality-gate.sh` (installed with `--profile minimal` when missing). `scripts/rust-toolchain-pin.test.py` rejects an unpinned nightly or differing dates, and `scripts/gate_results.py` drops the default `rustc-nightly` probe.
+{% endif %}{% if context.mobile %}- Text links on their own line have a tap area of at least 44 dp with centred text (`TextLink` and `TOUCH_TARGET`).
+{% endif %}{% if context.backend %}- `every_route_traces_logs_and_reports_a_forced_failure` now fails each route at its own port instead of failing early at the erasure fence or user lookup; routes without a port are listed in `without_forced_failure`.
+{% endif %}{% if context.platform and not context.auth_enabled %}- An erasure that the hub already closed no longer stays pending or holds back later reports.
+{% endif %}{% if context.web %}- The UI exploration workflow uploads only the trace file of a failed run and keeps it for 7 days.
+{% endif %}{% if context.backend and context.auth_oidc %}- `make keycloak-theme-browser-test` installs Chromium in products without a web app, and its containers start with the administrator in `KEYCLOAK_ADMIN_USERNAME` and `KEYCLOAK_ADMIN_PASSWORD`.
+{% endif %}
 ## [0.53.0] - 2026-12-29
 
 {% if context.mobile and context.auth_enabled %}- A wrong clock on the device no longer makes the app renew its token in a loop. Pass `issuedAt` of the session to `scheduleTokenRenewal` in `mobile/src/auth.ts`{% if context.pwa %}, and copy `mobile/src/sign-in/browser-client.ts`{% endif %}.

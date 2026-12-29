@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `begin_fenced_write` and `try_begin_fenced_write` fail with `ErasureError::NoWriteFence` outside `with_write_fence`. Jobs, seeds and tests open a scope with `with_system_writes`.
+
 ## [0.53.0] - 2026-12-29
 
 ### Added

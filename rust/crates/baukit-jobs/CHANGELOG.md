@@ -4,6 +4,14 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+### Breaking
+
+- Job leases carry a claim number that only grows (`JobLease.claim` replaces `JobLease.attempt`, `Job.claims` is new, and `attempts` counts only retries). Work left over from a deferred, released or requeued attempt can no longer write the job after its next claim. Migration `0011_baukit_jobs_claims.sql` adds the column.
+
+### Changed
+
+- The runner cancels the attempt's `JobCancellation` when the handler returns an error or defers, so work the handler spawned learns that it must stop.
+
 ## [0.53.0] - 2026-12-29
 
 ### Added

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- The conformance suite records the swap of a full resync in its trace so the `ClientSync` model checks it.
+- Documentation notes that `pendingCount` can be 0 while a change waits, and to count the outbox before a sign-out.
+
 ## 0.53.0
 
 ### Added

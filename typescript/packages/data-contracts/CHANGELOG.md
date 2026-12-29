@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Breaking
+
+- `ProfileErasureMarkerStore` replaces `mark(subject)` and `isMarked` with `mark(subject, stage)` and `stageOf(subject)`, where stage is `'asked'` or `'confirmed'` (an old mark reads as `'asked'`). Local data is deleted only after the server confirms the erasure.
+- `SessionPersistence` requires `hasUnansweredErasure` and `deleteUnansweredErasures`.
+
+### Added
+
+- `StoredProfileErasureMarkers`, `InMemoryProfileErasureMarkers`, `profileConfirmed`, `hasUnansweredErasure`, `deleteUnansweredErasures`, `unansweredErasures` and `confirmProfileExists`.
+
+### Fixed
+
+- `StoredProfileErasureMarkers` writes the marks of one account one after another, so a concurrent `'asked'` mark no longer replaces `'confirmed'`.
+
 ## 0.53.0
 
 ### Added

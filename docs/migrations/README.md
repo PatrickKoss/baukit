@@ -3,6 +3,259 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.53.0 to 0.54.0
+
+1. Backends with sign-in, jobs or activity feeds: apply the new SQL migrations before deploying the new binaries, in
+   this order. Copy the crate migrations you use into your product's `backend/migrations/` under your next free
+   numbers, and add the owner foreign-key migrations from `templates/backend/__auth__/backend/migrations/`.
+   - Daily write and spend limits: `baukit-auth` `0008_baukit_auth_credential_limits.sql` (template
+     `0036_baukit_auth_credential_limits.sql`), followed by template `0037_credential_usage_owner.sql`.
+   - Job lease claim counter: `baukit-jobs` `0011_baukit_jobs_claims.sql` (template `0039_baukit_jobs_claims.sql`).
+     Existing rows start at `0`. A rolling update is safe while each process uses a unique `worker_id` (the default).
+     If you set a fixed `worker_id`, stop old workers before starting new ones.
+   - Pending actions and activity decisions: `baukit-auth` `0009_baukit_auth_pending_actions.sql` (template
+     `0040_baukit_auth_pending_actions.sql`), followed by template `0041_pending_actions_owner.sql`, then `baukit-audit`
+     `0003_baukit_activity_decisions.sql` (template `0042_baukit_activity_decisions.sql`).
+   - Chosen objects: `baukit-auth` `0010_baukit_auth_chosen_objects.sql` (template
+     `0044_baukit_auth_chosen_objects.sql`).
+   - Platform products: keep your existing platform migration file and its path in `baukit.toml`. Only newly generated
+     platform products use `0045_platform.sql`.
+2. Backends using `baukit-erasure`, `baukit-suite` or `baukit-data-subject`: wrap every write outside a request in a
+   write fence. `begin_fenced_write`, `try_begin_fenced_write` and `PostgresConsentStore::record` now fail with
+   `ErasureError::NoWriteFence` outside `with_write_fence` and `with_system_writes`.
+   - Search for `begin_write`, `begin_fenced_write`, repository writes and consent writes in jobs, seeds and tests.
+     Wrap them in `with_system_writes` (or `sessions::system_writes` in generated backend tests). Each spawned task
+     needs its own scope. Never wrap a session route; mount it inside `account_layers`.
+   - Replace `PostgresEntitlementCache::new(pool).with_erasure_fence(erasures)` with
+     `PostgresEntitlementCache::new(pool, erasures)`. In a product without sign-in, replace
+     `PostgresEntitlementCache::new(pool)` with `PostgresEntitlementCache::without_accounts(pool)`.
+   - If you mount `PostgresSuite::router`, open `with_write_fence` in the middleware that inserts `SuiteUser`.
+   - In your own `SuiteLinkStore` implementation, add `begin_system_transaction`.
+   - Run your test suite: a missing write fence now returns HTTP 500 on the first write.
+3. Backends using `baukit-jobs` or `baukit-suite`: update job and delivery lease fields to use the claim counter.
+   - Rename `JobLease.attempt` to `claim`, `LeaseRow.attempts` to `claims`, and `DeliveryLease.attempt` to `claim`.
+   - `JobLease::new(job_id, worker_id, claim)` now takes a `u64`. Prefer `JobLease::of(&job, worker_id)`.
+   - Code that constructs a `Job` struct literal must set `claims`.
+   - In your own `JobStore` implementation, increment `claims` on every claim, keep it on release and requeue, and
+     compare it in every write under a lease.
+   - Add `claims` to the `job_outbox` entry in `data-inventory.toml` as operational data.
+   - The runner now cancels the attempt's `JobCancellation` when a handler returns an error or defers. Do not tie
+     spawned work that must outlive a failed or deferred attempt to that token.
+4. Backends with API tokens or OAuth client grants: add daily write and spend limits, pending actions and chosen
+   objects to your code and data inventory.
+   - Add `write_limit_per_day`, `spend_limit_per_day`, `ask_first` and `resources` to struct literals for `ApiToken`,
+     `ClientGrant`, `NewApiToken` and `ClientGrantChange`.
+   - Handle the new `RecheckError` variants: `LimitReached` (HTTP 429; a worker rechecking who started a job treats it
+     as allowed), `OperationReused` (HTTP 409 `operation_id_reused`), `SelectionUnsupported` (HTTP 403
+     `selection_unsupported`) and `OutsideSelection` (HTTP 404).
+   - A method that spends credits must call `Caller::reserve_spend` instead of a plain recheck.
+   - In `ProductErasure`, erase in this order: product rows, grants and tokens, `erase_owner_credential_usage`,
+     `erase_owner_spend_holds`, `erase_owner_pending_actions`, then the owner row. Extend the seed in
+     `subject_erasure.rs` and include `pending_actions` in data exports.
+   - Add `[tables.credential_usage]` (including `spent`), `[tables.spend_holds]`, `[tables.pending_actions]` and the
+     `write_limit_per_day` and `spend_limit_per_day` columns to `data-inventory.toml`.
+   - Mark permissions that may ask first with `.askable()` and pass them to `with_ask_first` on both credential
+     services. Existing credentials keep an empty `ask_first`. Do not expose the ask-first setting in the UI until all
+     old pods are gone, and backfill `ask_first` for grants that gained a `delete`, `send` or `spend` permission during
+     the rollout.
+   - Implement `ActionRunner::record_rejection_in`. Pass `Caller` to `approve`, `reject` and `list_for_owner`. Handle
+     `ActionRun::Refused` (`ActionRun` is no longer `Copy`, `Clone` or `Eq`). For send jobs, use `claim_approved_send`,
+     `recheck_approved_send`, `record_refused_send` and `repeat_approved_send`, passing `&[]` as `touched` when no
+     object is known.
+   - For chosen objects, name the container with `Permission::within`, apply `selects()` on routes, filter in SQL with
+     `AND ($2::uuid[] IS NULL OR <container_col> = ANY($2))` (never in Rust after `LIMIT`), and check both containers
+     on a move.
+   - Set `decision` on `NewActivity` and `ActivityEntry` literals, and `ask_first` on `AuditAction` literals.
+   - Note that `PATCH /agent-grants/{id}` without a limit field now keeps the existing limit, and `null` removes it.
+5. Backends with an MCP endpoint (`baukit-mcp`): set `asks_first` and `selects` on every `ScopedTool`. Tools without
+   `selects: true` are hidden from and closed to credentials limited to chosen objects.
+6. Backends with background jobs started by API tokens or OAuth clients: store the permissions that admitted the
+   request on the job.
+   - Add `#[serde(default, skip_serializing_if = "Option::is_none")] needed: Option<NeededPermissions>` to `Requester`
+     (which is no longer `Copy`). Fill it from `Caller::needed()` and refuse to start a job when it is `None` for a
+     token or client.
+   - In the worker, replace `recheck_credential` with `recheck_started_job`, passing every permission any route needs
+     for that job kind as `declared` and `&[]` for `touched` when no object is known.
+   - In tests that start a job with a hand-built token or client `Caller`, add `.with_needed(&[..])`.
+7. Backends implementing `SuiteApi` or receiving webhooks: implement `SuiteApi::registered_peer` on your own `SuiteApi`
+   types, and instrument incoming webhooks and unguarded outbound calls.
+   - Add `.route_layer(baukit_http::count_webhooks("<name>"))` to each webhook route, matching its `[ingress.<name>]`
+     entry. Return `401` for a bad signature and `422` for an unusable event. Suite routes count automatically.
+   - Wrap outbound calls that bypass `baukit-egress` (such as SMTP or vendor SDKs) in
+     `UnguardedCalls::new("<name>", Some(host))` and declare `[egress.<name>]`.
+8. All products: run `baukit check data-inventory` and fix every finding. The check now fails on non-literal egress
+   names, `flagd`, vendor SDKs, allowed browser origins and vendor webhooks without an entry.
+   - Pass a string literal as the destination name in `GuardedClient::new("name", options)`. In `probe.rs`, replace
+     `PROBE_CLIENT` with `"readiness-probe"`.
+   - Add `[egress.flagd]` (role `own-infrastructure`, `config = "flags.ofrep_url"`) if the backend uses `baukit-flags`,
+     and `[egress.readiness-probe]` with the product's name as `recipient` and `callers = ["outside-chart"]`.
+   - Add a `[egress.<name>]` entry with `side = "client"`, `recipient_id` and no `callers` for each vendor SDK the web
+     or mobile app reaches directly (RevenueCat, PostHog, `expo-notifications`, Clerk with
+     `config = "CLERK_PUBLISHABLE_KEY"`).
+   - Add a client entry with `hosts = [...]` or `config = "SLOT_NAME"` (without `EXPO_PUBLIC_`) for every other host or
+     policy slot in `csp/origins.ts`.
+   - Declare each webhook as `[ingress.<name>]` with `sender`, `route = "POST /path"`, `purpose`, `location` and `data`.
+   - Run `baukit compliance render` and `make architecture`, then commit the updated files.
+9. Backends with Rust integration tests: consolidate test port sets into one `TestPorts` type per test program.
+   `baukit check test-programs` now fails when a test program implements `ApiPorts` more than once.
+   - Copy `backend/tests/support/ports.rs`, `failing.rs` and, with sign-in, `account_ports.rs`, `erasure.rs` and
+     `world.rs` from the template. With sign-in, also copy `product_credential_stores` in the bin crate.
+   - Replace each swapped test port with an enum that has one variant per fake and implements the port by matching.
+   - Replace other test port sets with `TestPorts` and delete them. If a test program cannot use one set, list it under
+     `[test-programs.port-sets]` in `baukit-check.toml` with a reason.
+10. Web and mobile apps with `@baukit/api-runtime` permissions pages: update your permissions forms and handlers.
+    - Copy `src/permissions/` in web and mobile, and `src/text-field.tsx` in web.
+    - If you maintain your own permissions forms, pass the known permissions list as the first argument to
+      `invalidTokenFields`, `invalidGrantFields`, `newToken`, `grantChange` and `isGrantChanged`. Send `newToken(known,
+      form)` instead of the raw form.
+    - Add translations for `daily_limit_reached`, `operation_id_reused`, `writeLimitPerDay`, `spendLimitPerDay` and
+      `resources`. Always display `lostChoices`. Add selectable object texts in `src/permissions/object-copy.ts`, and
+      add texts for any custom pending-action `kind` in `question-labels.ts`.
+11. Web and mobile apps with `@baukit/data-contracts`: update custom `ProfileErasureMarkerStore` implementations and
+    handle unanswered erasures.
+    - Replace a custom marker store with `StoredProfileErasureMarkers`, or update it to implement
+      `mark(subject, stage)` and `stageOf(subject)` instead of `mark(subject)` and `isMarked(subject)`.
+    - Call `confirmProfileExists` where a profile request succeeds.
+    - Show the unanswered-erasure notice on the signed-out page as the templates do.
+    - If you implement `SessionPersistence` in test doubles or wrappers, add `hasUnansweredErasure` and
+      `deleteUnansweredErasures`.
+12. Web and mobile apps with `@baukit/api-runtime` and `sessionSubject`: update late-answer handling. With
+    `sessionSubject` set, any API response (or body read) arriving after another account signed in now rejects with
+    `account_changed`.
+    - Treat `account_changed` after a write as "may have been saved", not "nothing was saved".
+    - Give the erasure client a runtime without `sessionSubject`, as the templates do.
+    - Remove manual late-answer checks around API calls, but keep them for streams read from `response.body`.
+13. Web and mobile apps with `@baukit/purchases-core` or `@baukit/suite-client`: pass `{ passNetworkHold: true }` on
+    user-triggered retries and update bound callbacks.
+    - Change `onClick={load}` to `onClick={() => void load({ passNetworkHold: true })}` and `useAsyncData(store.load)`
+      to `useAsyncData(useCallback(() => store.load(), [store]))`. The old forms no longer compile.
+    - Call `refresh({ passNetworkHold: true })`, `load({ passNetworkHold: true })`, `retry`, `approve`, `deny`,
+      `connect` and `run` only on a user press, never on a timer or app resume. Inside `run`, use the client passed to
+      the callback.
+    - Forward `PlanReadOptions` or `SuiteRequestOptions` in custom `EntitlementBackend`, `fetch` wrappers,
+      `SuiteTransport` and `SuiteLinkedMachine` `refresh` callbacks. Do not replace the error `fetch` rejects with in a
+      custom `EntitlementBackend`.
+    - Update suite transport tests that assert exact arguments to expect `{ passNetworkHold: true }` as the fourth
+      argument for press actions.
+14. Web and Expo web apps with a service worker: remove `skipWaiting()` from `install` and switch to `createBuildCache`.
+    `baukit check patterns` (`js-skip-waiting`, `ts-skip-waiting`) now fails on `skipWaiting()` outside a `message`
+    listener.
+    - Copy `scripts/build-sw.mjs` and its test. In web `package.json`, run `node scripts/build-sw.mjs --list-files dist`
+      after `vite build` in `build`, `scripts:inventory` and `build:e2e`. In Expo, `build:sw` with `--output-dir dist`
+      handles it.
+    - In `sw.js`, register `onInstall` and `onActivate` from `createBuildCache` (`@baukit/pwa-web`), write to
+      `build.name` in `putCache` and call `caches.match` in `matchCache`. Remove manual `skipWaiting()` on install and
+      manual cache cleanup.
+    - Ensure every path in `pages` responds without a redirect, and register the worker only in production builds.
+    - If a worker must take over immediately, add `// ast-grep-ignore: js-skip-waiting -- <reason>` above the call.
+15. Platform overlays running the tail-sampling OpenTelemetry collector: check your collector deployment and arguments.
+    `deploy/platform/validate.sh` now fails if the tail-sampling collector has more than one replica, a strategy other
+    than `Recreate`, a non-Deployment workload or an autoscaler.
+    - Set `replicas: 1`, `strategy: Recreate` and remove any autoscaler on the tail-sampling collector.
+    - The collector now listens on port `8889` for `service_graph` metrics and adds a second argument
+      `--config=/etc/otelcol-contrib/service-graph.yaml`. Update any overlay that patches `args` by index. If your
+      overlay pins a different collector version, `check_service_graph.py` fails; remove the argument and the
+      `service-graph` `PodMonitor` as shown in the `observability-stack` README to disable it.
+16. Backends with browser sessions and web or mobile apps with one-time code links: add the sign-in return route.
+    - In `access.rs`, add `(Method::POST, "/auth/session/return", Public)` to `ROUTES`. In `compose.rs`, add
+      `"/auth/session/return"` to `BROWSER_SESSION_ROUTES` (length 4). In `tests/composed/support.rs`, add
+      `("POST", "/auth/session/return")` to `LATE_ROUTES` (length 10).
+    - For each page with a one-time code: in web, name the query parameter in `SIGN_IN_SECRETS`; in Expo, add `opensAt`
+      to its `memory` route and add that address as a screen. Read the code with `useHeldParams` and redeem it only
+      after a button press.
+17. Backends with OAuth clients: expect HTTP 401 `unauthenticated` (with challenge `invalid_token`) instead of 403
+    `permission_denied` when `check_client_grant` runs for an erased or missing account. A `GrantOwner` returning
+    `None` for another reason now returns 401 too; ensure clients that re-authenticate on 401 cap their retries.
+18. Backends with sign-in: update the forced-failure conformance test so each route fails at its own port. Copy
+    `tests/conformance.rs` and `tests/support/failing.rs` from the template, and list routes without a port in
+    `without_forced_failure`.
+19. Backends with Keycloak: update the German e-mail theme to use informal German ("du") matching the sign-in pages.
+    - Copy `keycloak/themes/baukit-accessible/email/`, `scripts/reconcile_keycloak.py`,
+      `scripts/keycloak-theme-realm.mjs`, `scripts/keycloak-theme.browser.mjs` and their tests.
+    - Add `"emailTheme": "baukit-accessible"` to `keycloak/realm.json` (or `"keycloak"` for formal German) and
+      `"emailTheme"` to `realmFields` in `keycloak/reconcile.json`.
+    - Remove `emailTheme` from the realm in `backend/tests/local_realm.rs` and run `make dev`.
+    - Copy `scripts/keycloak-theme-chromium.mjs`, `scripts/keycloak-theme-product.mjs`,
+      `scripts/test-keycloak-theme-patches.sh` and the `keycloak-theme-browser-test` target of the `Makefile`. The
+      test then signs in as the administrator you pass in `KEYCLOAK_ADMIN_USERNAME` and `KEYCLOAK_ADMIN_PASSWORD`.
+    - PWA products without a web app: add `@playwright/test` to `mobile/`, `e2e/` or the root to run the theme
+      browser test.
+20. Mobile apps: increase tap areas on standalone text links to at least 44 dp. Copy `mobile/src/text-link.tsx`,
+    `mobile/src/text-link.test.tsx` and `mobile/src/touch-target.ts`. Replace each standalone `<Link>` with
+    `<TextLink href label />` (using `danger` for deletion links) and remove its `link` style. Keep `<Link>` inside
+    sentences. Import `TOUCH_TARGET` instead of a local constant.
+21. Apps using `@baukit/sync-client`: before signing out or deleting local data, check for unsent changes with
+    `countUnsentChanges`, not `pendingCount` (which can be `0` while changes are still waiting).
+22. Products with saved trace queries for `baukit-egress` or `baukit-http`: update span kind filters from `internal` to
+    `client` for `egress.request` and `server` for `http.request`.
+23. Products with observability alerts: update alert rules and runbooks for `BaukitAuditChainBroken` and
+    `BaukitMaintenanceStale`. Update any custom dashboards or rules on `audit_chain_broken_tenants` to select the count
+    paired with the newest `audit_chain_last_verified_timestamp_seconds`.
+24. Products using `scripts/gate.py`: copy `scripts/gate.py`, `scripts/gate.test.py` and `docs/quality-gate.md`. The
+    gate now counts two cores per browser worker. If `playwright` or `webkit-repeats` is set under
+    `[quality.max_cores]`, double the value or remove the entry.
+25. Mobile products with Android QA scripts: copy `mobile/scripts/qa/android.sh`, `android-engine-google.sh`,
+    `run-maestro.sh`, `run-maestro-split.sh`, `local.sh.example` and `test_android.py`, plus the Android targets in the
+    root and mobile Makefiles (and `scripts/quality-gate.sh` and `scripts/gate_results.py` in strict products).
+    - Update custom scripts that start or stop the emulator to call `android.sh`, and update `local.sh` hooks that read
+      `$adb` or `$sdk_root` (no longer set by `run-maestro.sh`).
+    - Add a reason comment to every `google-only` tag (`- google-only # why`); `test_android.py` now fails without one.
+    - Tests that copy a list of QA scripts must include the new files.
+26. Optional: Backends with `baukit-suite` hub integration: adopt the new hub helpers (`KnownSubjects`,
+    `deliver_erasure_receipt`, `HubPreferences`, `Acknowledge`). Copy `HubErasureCompletions` in
+    `backend/crates/<app>-api/src/platform.rs`, `backend/tests/platform_integration.rs` and `docs/platform.md`, and
+    alert on the log line "the hub refused the erasure receipt".
+27. Optional: Mobile apps: replace custom label-and-switch rows with `SwitchRow` from `@baukit/a11y-core/native` and
+    `deriveSwitchColors` from `@baukit/ui-tokens`. Pass `label`, `hint`, `onChange` and `pending`, and query rows in
+    tests by role `switch` and their label.
+28. Optional: Backends with `baukit-auth`: replace hand-rebuilt `Principal` values with `verified.with_subject(..)`.
+29. Optional: Products enabling the audit archive (`baukit-audit` + `baukit-archive-s3`): follow
+    `docs/guide/audit-archive.md`.
+    - Copy `baukit-audit` migrations `0004_baukit_audit_archive.sql` (template `0043_baukit_audit_archive.sql`),
+      `0005_baukit_activity_archive.sql` (if archiving activity feeds, after `baukit-credential-vault` migrations) and
+      `0006_baukit_activity_requests.sql` (for user activity archive requests).
+    - Revoke `INSERT, UPDATE, DELETE` on `baukit_audit_archive_chains`, `baukit_audit_archive_segments`,
+      `baukit_audit_archive_objects`, `baukit_audit_archived_consents` and `baukit_audit_archive_owners` from the app
+      login, and give the archive job its own login with the grants in `baukit-audit/README.md`.
+    - Add `[egress.audit-archive]` to `data-inventory.toml` (plus `baukit_activity_feed_keys` and
+      `baukit_activity_blocks` if using `0005`), and add an exception with a date for `RUSTSEC-2026-0543` in
+      `backend/deny.toml` and `osv-scanner.toml`.
+    - Configure `ArchiveStores` with a `StoreId`, ensure the bucket refuses overwrites, keep `job_timeout` at 10 minutes
+      or more, and install the `BaukitAuditArchiveBroken`, `BaukitAuditArchiveOverdue`, `BaukitAuditArchiveStale`,
+      `BaukitAuditArchiveExpiredHeld` and `BaukitAuditArchiveRefused` alerts and runbooks.
+    - To show archived activity in web and mobile, set `archive: true` in `src/activity/options.ts` and copy the
+      `src/activity`, `routes.ts`, `text-field.tsx` (web) and `freshLogin` auth changes from the templates.
+30. Optional: Flux GitOps repositories: run `baukit platform architecture --write` and `baukit platform observe` to
+    generate the platform map.
+    - Add `platform-map.toml` in the repository root with `[[member]]`, `[groups]`, `not_a_call`,
+      `[kinds."<group>/<Kind>"]` (for unknown CRDs) and `destinations_rule = "<path>"` (to generate the `PrometheusRule`
+      for `BaukitEgressDestinationUndeclared`).
+    - Upgrade both observability charts and grant the kubeconfig `get` on `services/proxy` in namespace `observability`.
+31. Optional: Mobile products on Linux x86_64 with Docker: run non-browser Maestro flows on `apksim` by building the
+    image with `bash mobile/scripts/qa/android-apksim-image.sh build` and setting `android_engine = "apksim"` under
+    `[quality]` in `baukit.toml` (or `BAUKIT_QA_ANDROID_ENGINE`). Flows tagged `google-only` still run on Google's
+    emulator.
+32. Backends and TypeScript apps using `baukit-suite` or `@baukit/suite-client`: handle `SuiteStoreError::Refused` and
+    `SuiteErrorCode::Unavailable` (`unavailable` in TypeScript). Exhaustive matches fail to compile until updated.
+    - Add an arm for `SuiteStoreError::Refused` and `SuiteErrorCode::Unavailable` in Rust, and `unavailable` in
+      TypeScript maps on `SuiteErrorCode`.
+    - If a port returned `LinkRevoked` or `LinkInactive` because a consent is missing, return
+      `SuiteStoreError::Refused`. After a refused inbound event, the person has to enable the link again.
+33. Backends with fuzzing workflows or `scripts/quality-gate.sh`: pin the fuzzing nightly toolchain by date.
+    `scripts/rust-toolchain-pin.test.py` now fails on an unpinned `nightly` or differing dates, and `baukit check`
+    fails if `baukit.toml` names `rustc-nightly` without defining it under `[quality.cache.probes]`.
+    - Replace `toolchain: nightly` with `toolchain: nightly-2026-12-28` in `.github/workflows/ci.yml` and
+      `.github/workflows/nightly.yml`.
+    - Copy `scripts/quality-gate.sh`, `scripts/gate_results.py` and `scripts/rust-toolchain-pin.test.py` from the
+      template.
+    - Remove `rustc-nightly` from `[quality.cache.steps]` or probe lists in `baukit.toml` unless you define it under
+      `[quality.cache.probes]`.
+34. Optional: Backends using `baukit-data-subject` or `baukit-sync`: adopt the new consent lock helper and update any
+    function-value references to revision helpers.
+    - Replace a copied consent lock query with `consent::lock_consents` (or `consent::try_lock_consents`).
+    - If you pass `next_revision` or `current_revision_for_update` as a function value with the old `&mut Transaction`
+      signature, wrap it in a closure. Direct calls stay the same.
+
 ## Upgrading 0.52.0 to 0.53.0
 
 1. Web and mobile apps with sign-in: replace the last sentence of your copy of `docs/local-data-retention.md` with the

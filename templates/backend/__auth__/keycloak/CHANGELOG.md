@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Keycloak's German e-mails use informal "du", matching the sign-in pages. The realm sets `emailTheme` to `baukit-accessible`, and the formal-German check covers the e-mail texts.
+
 ## [0.53.0] - 2026-12-29
 
 - `reconcile_keycloak.py` accepts `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in `realmFields`, so a realm that already runs gets the languages of `realm.json`. Copy the script.
