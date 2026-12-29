@@ -72,6 +72,9 @@ data = ["purchase"]
 callers = ["worker"]
 ```
 
+A call of the product to itself, such as the readiness probe of a compose healthcheck, names the product
+as `recipient`. The architecture document leaves it out.
+
 When two processes send different data to one recipient, write one entry per destination, each with
 its own `data` and `callers`.
 
@@ -181,6 +184,10 @@ fails when:
 - a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
   list, or `[egress]` lists one nothing opens;
+- the backend makes a `GuardedClient`, `GuardedConnector` or `GuardedGrpcChannel` with a name that is not
+  a string literal, such as a parameter or a constant. The finding has the file and line. Let the helper
+  return the `EgressOptions`, and write `GuardedClient::new("ledger", options)` at each place that needs a
+  client. Code under `#[cfg(test)]` may use any name;
 - a `[reports.<name>]` entry lacks a value, names a purpose `[purposes]` does not define, or has no
   GDPR legal basis;
 - an app uses the baukit telemetry client and `[reports]` is empty. The rule looks for a TypeScript
@@ -209,8 +216,8 @@ around the error.
 
 Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (baukit-auth),
 `keycloak-admin` (baukit-erasure, used for every identity provider), `mcp-introspection`
-(baukit-mcp), `expo` (baukit-push) and `suite-peer` (baukit-suite with `delivery`). The check
-adds them when the backend depends on the crate with the needed feature.
+(baukit-mcp), `flagd` (baukit-flags), `expo` (baukit-push) and `suite-peer` (baukit-suite with
+`delivery`). The check adds them when the backend depends on the crate with the needed feature.
 
 ## Prototype data and TISAX
 

@@ -114,7 +114,7 @@ pub(super) fn collect(files: &impl ProductFiles) -> Result<Facts> {
     }
     let components = manifest.capabilities.components;
     let inventory = match files.read(DATA_INVENTORY)? {
-        Some(text) => inventory(&text, components, &mut gaps)?,
+        Some(text) => inventory(&text, &manifest.app.name, components, &mut gaps)?,
         None => {
             gaps.push(format!(
                 "{DATA_INVENTORY} is missing, so the document shows no recipients or data classes."
@@ -238,11 +238,21 @@ struct InventoryFacts {
     stored: BTreeSet<String>,
 }
 
-fn inventory(text: &str, components: Components, gaps: &mut Vec<String>) -> Result<InventoryFacts> {
+/// Reads the inventory. A call of the product to itself, such as the readiness probe, reaches no
+/// other party and stays out of the picture.
+fn inventory(
+    text: &str,
+    app: &str,
+    components: Components,
+    gaps: &mut Vec<String>,
+) -> Result<InventoryFacts> {
     let inventory: Inventory =
         toml::from_str(text).with_context(|| format!("could not parse {DATA_INVENTORY}"))?;
     let mut facts = InventoryFacts::default();
     for (name, egress) in inventory.egress {
+        if egress.recipient == app {
+            continue;
+        }
         let callers = drawn_callers(&name, &egress, components, gaps);
         if name == SUITE_PEER {
             facts.suite_peer = Some(SuitePeer {

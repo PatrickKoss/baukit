@@ -424,7 +424,22 @@ purpose = "introspect MCP access tokens"
 location = "{{ idp_location }}"
 data = ["user-id", "credential"]
 callers = ["api"]
-{% endif %}{% endif %}{% if context.mobile %}
+{% endif %}{% endif %}{% if context.backend %}
+[egress.flagd]
+recipient = "flagd"
+role = "own-infrastructure"
+purpose = "evaluate feature flags when `flags.ofrep_url` is set"
+location = "EU"
+data = [{% if context.auth_enabled %}"user-id"{% endif %}]
+callers = ["api"]
+
+[egress.readiness-probe]
+recipient = "{{ context.app_name }}"
+role = "own-infrastructure"
+purpose = "ask the API on its own host whether it is ready, for the compose healthcheck"
+location = "EU"
+callers = ["outside-chart"]
+{% endif %}{% if context.mobile %}
 [store]
 account_deletion_url = {% if not context.auth_enabled %}{ testing = "", production = "" }{% elif context.web %}{ testing = "https://testing.example.com/?page=delete-profile (replace testing.example.com with the web app origin of testing)", production = "https://example.com/?page=delete-profile (replace example.com with the web app origin of production)" }{% elif context.pwa %}{ testing = "https://testing.example.com/delete-profile (replace testing.example.com with the PWA origin of testing)", production = "https://example.com/delete-profile (replace example.com with the PWA origin of production)" }{% else %}{ testing = "", production = "https://example.com/account/delete (replace with a page that deletes an account without the app)" }{% endif %}
 tracking = false
