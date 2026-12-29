@@ -4,12 +4,11 @@ use std::sync::atomic::Ordering;
 
 use baukit_core::clock::SystemClock;
 use bytes::Bytes;
-use jiff::SignedDuration;
 use jiff_sqlx::Timestamp as SqlxTimestamp;
 
 use super::*;
 use crate::{
-    AuditLog as _, ConsentChange, DataClass, MemoryArchiveStore, RetentionPolicy,
+    ConsentChange, DataClass, MemoryArchiveStore, RetentionPolicy,
     archive_job::{
         fixture::{
             Fixture, LyingStore, OLD_DAYS, TestResult, chain_of, consent, erased, key, login,
@@ -488,48 +487,6 @@ async fn a_consent_of_version_1_ends_whichever_chain_leaves_first() -> TestResul
         }
         let end = fixture.days_ago(OLD_DAYS - 5);
         assert_eq!(fixture.consent_end(&main).await?, Some(end), "{tenant}");
-    }
-    Ok(())
-}
-
-/// Prints how long appends of a tenant wait while a run records its segment and deletes the entries.
-#[tokio::test]
-#[ignore = "requires Docker; mandatory in the full local gate"]
-async fn measure_how_long_a_batch_holds_the_chain() -> TestResult {
-    let fixture = Fixture::new().await?;
-    let stores = ArchiveStores::One(MemoryArchiveStore::new());
-    let start = fixture.days_ago(OLD_DAYS);
-    for rows in [1_000_i64, 5_000, 20_000, 50_000] {
-        for consents in [false, true] {
-            let key = main_of(&format!("tenant-{rows}-{consents}"))?;
-            let mut events = Vec::new();
-            for step in 0..rows {
-                let event = if consents {
-                    consent(
-                        ConsentChange::Granted,
-                        u128::from(step.unsigned_abs() % 1_000),
-                    )?
-                } else {
-                    login(1)
-                };
-                events.push((event, 1, start + SignedDuration::from_secs(step)));
-            }
-            fixture.insert(&key, &chain_of(&key, events)?).await?;
-            sqlx::query("VACUUM ANALYZE baukit_audit_entries")
-                .execute(&fixture.pool)
-                .await?;
-            let run = ChainRun::begin(&fixture.tables, &stores, &SystemClock, &key)
-                .await?
-                .ok_or("busy")?;
-            let segment = run.read(rows).await?.ok_or("nothing to archive")?;
-            let objects = segment.encode()?;
-            run.write(&objects).await?;
-            let started = Instant::now();
-            let done = run.commit(&segment, &objects).await?;
-            let locked = started.elapsed();
-            assert_eq!(done, ChainOutcome::Stored(rows.unsigned_abs()));
-            println!("{rows} entries, consents {consents}: the last transaction took {locked:?}");
-        }
     }
     Ok(())
 }

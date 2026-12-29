@@ -1,4 +1,4 @@
-use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
+use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_audit::{
     AuditChain, AuditEvent, AuditLog, AuditMaintenanceJob, BROKEN_TENANTS_METRIC, LoginMethod,
@@ -31,7 +31,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(10);
 
 async fn fixture() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = crate::migrations::migrations()?;
     let container = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(container.connection_url()).await?;
     for migration in JOB_MIGRATIONS {
@@ -211,9 +211,10 @@ async fn purge_all(purges: &Purges, now: Timestamp) -> Result<u64, PurgeError> {
 async fn a_second_login_purges_entries_that_the_writer_cannot_delete() -> Result<(), Box<dyn Error>>
 {
     let writer = PostgresAppRole::new("audit_writer", "writer")?.with_migration_grants_only();
+    let migrations = crate::migrations::migrations()?;
     let container = PostgresTestOptions::new()
         .with_own_container()
-        .with_migrations(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations"))
+        .with_migrations(migrations.path())
         .with_app_role(writer)
         .start()
         .await?;

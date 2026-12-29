@@ -1,7 +1,7 @@
 //! Holds `MemoryAuditLog` equal to `PostgresAuditLog` on generated command streams.
 //!
 //! The entry table refuses `TRUNCATE`, so every replay writes under fresh tenant ids.
-use std::{collections::HashMap, error::Error, num::NonZeroU32, path::PathBuf};
+use std::{collections::HashMap, error::Error, num::NonZeroU32};
 
 use baukit_audit::{
     Actor, AuditChain, AuditError, AuditEvent, AuditLog, BillingChange, BillingReference, Code,
@@ -358,7 +358,7 @@ impl<L: AuditLog> Driver<L> {
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn memory_log_matches_postgres_on_generated_streams() -> Result<(), TestError> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = crate::migrations::migrations()?;
     let container = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(container.connection_url()).await?;
     let (mut left_runs, mut right_runs) = (0_u32, 0_u32);

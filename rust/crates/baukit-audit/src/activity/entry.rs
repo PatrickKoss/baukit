@@ -36,14 +36,14 @@ pub enum FeedOwner {
 }
 
 impl FeedOwner {
-    pub(super) const fn kind(self) -> &'static str {
+    pub(crate) const fn kind(self) -> &'static str {
         match self {
             Self::Account(_) => "account",
             Self::Organization(_) => "organization",
         }
     }
 
-    pub(super) const fn id(self) -> Uuid {
+    pub(crate) const fn id(self) -> Uuid {
         match self {
             Self::Account(id) | Self::Organization(id) => id,
         }

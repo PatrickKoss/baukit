@@ -1,5 +1,5 @@
 //! Docker-gated tests of the triggers that guard the tables of the archive.
-use std::{error::Error, num::NonZeroU32, path::PathBuf};
+use std::{error::Error, num::NonZeroU32};
 
 use baukit_audit::{
     AuditChain, AuditEvent, AuditLog as _, ChainHead, LoginMethod, Outcome,
@@ -28,7 +28,7 @@ struct Fixture {
 impl Fixture {
     /// A chain with three entries, a day apart, that began 1000 days ago.
     async fn new() -> Result<Self, Box<dyn Error>> {
-        let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let migrations = crate::migrations::migrations()?;
         let container = baukit_test::start_postgres_with_migrations(migrations).await?;
         let pool = PgPool::connect(container.connection_url()).await?;
         let log = PostgresAuditLog::new(pool.clone());

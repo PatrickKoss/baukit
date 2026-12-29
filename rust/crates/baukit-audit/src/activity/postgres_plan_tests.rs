@@ -1,6 +1,6 @@
 //! The plan of the page query, also after PostgreSQL may switch to a generic plan.
 
-use std::{error::Error, path::PathBuf};
+use std::error::Error;
 
 use baukit_core::pagination::PageParams;
 use jiff::Timestamp;
@@ -144,7 +144,7 @@ fn arguments(owner: FeedOwner, query: &PageQuery<'_>) -> Result<String, Box<dyn 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_page_walks_the_primary_key_also_with_a_generic_plan() -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = crate::test_migrations::migrations()?;
     let container = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(container.connection_url()).await?;
     fill(&pool).await?;

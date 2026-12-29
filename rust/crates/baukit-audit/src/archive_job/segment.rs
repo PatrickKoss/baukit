@@ -23,6 +23,26 @@ impl SegmentKind {
             Self::Activity => "activity",
         }
     }
+
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        AuditChain::ALL
+            .into_iter()
+            .map(Self::Chain)
+            .chain([Self::Activity])
+            .find(|kind| kind.as_str() == value)
+    }
+
+    /// Every object that a segment of this kind can have.
+    pub(super) fn parts(self) -> Vec<SegmentPart> {
+        match self {
+            Self::Chain(_) => DataClass::ALL
+                .into_iter()
+                .map(SegmentPart::Payloads)
+                .chain([SegmentPart::Headers])
+                .collect(),
+            Self::Activity => vec![SegmentPart::Blocks],
+        }
+    }
 }
 
 /// One object of a segment.
@@ -63,14 +83,21 @@ impl SegmentObject {
         part: SegmentPart,
         body: Vec<u8>,
     ) -> Result<Self, SegmentError> {
-        let key = ArchiveKey::new(&format!("{}/{segment}/{}", kind.as_str(), part.as_str()))?;
         Ok(Self {
             part,
-            key,
+            key: object_key(kind, segment, part)?,
             digest: ArchiveDigest::of(&body),
             body: Bytes::from(body),
         })
     }
+}
+
+pub(super) fn object_key(
+    kind: SegmentKind,
+    segment: Uuid,
+    part: SegmentPart,
+) -> Result<ArchiveKey, ArchiveError> {
+    ArchiveKey::new(&format!("{}/{segment}/{}", kind.as_str(), part.as_str()))
 }
 
 /// Why entries do not form a segment, or why bytes from the archive are not one.

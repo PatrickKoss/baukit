@@ -1,16 +1,19 @@
 //! Every statement of the archive on the `baukit_audit_*` tables.
 
+use std::collections::BTreeSet;
+
 use jiff_sqlx::{Timestamp as SqlxTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Row as _};
 use uuid::Uuid;
 
 use super::{
-    AuditArchiveError, ChainSegment, SegmentObject,
+    AuditArchiveError, ChainSegment, SegmentKind, SegmentObject, SegmentPart,
     chain_run::ChainKey,
     limits::{DUE_DAYS, HOLD_BACK_DAYS, HOT_DAYS, MAX_BATCH_BYTES, RUN_TIME, SPAN_DAYS},
 };
 use crate::{
     AuditChain, AuditError, StoredEntry, TenantId,
+    chain::{CONSENT_CHANGED, SUBJECT_ERASED},
     postgres::{entry_from_row, head_from_row, to_i64},
     retention::count,
 };
@@ -29,37 +32,59 @@ const TRIGGERS: [&str; 4] = [
     "baukit_audit_archive_segments_guard",
 ];
 
-/// Computes the end of every archived consent of the subjects in the batch, over the entry rows and the
-/// archived endings, by the rule of `consent_end!` in `crate::postgres`.
-const END_CONSENTS: &str = "\
-WITH ending AS ( \
-    SELECT tenant_id, seq, subject, event_type, payload->>'purpose' AS purpose, occurred_at \
+/// Copies the consents and erasures of a batch.
+pub(super) const RECORD_CONSENTS: &str = "\
+INSERT INTO baukit_audit_archived_consents \
+  (tenant_id, seq, subject, event_type, data_class, purpose, change, occurred_at) \
+SELECT tenant_id, seq, subject, event_type, data_class, payload->>'purpose', \
+  payload->>'change', occurred_at FROM baukit_audit_entries \
+WHERE tenant_id = $1 AND seq BETWEEN $2 AND $3 AND (event_type = 'subject_erased' \
+  OR (event_type = 'consent_changed' AND payload IS NOT NULL))";
+
+/// Computes the end of every archived consent of the subjects `$6`, over the entry rows and the archived
+/// endings, by the rule of `consent_end!` in `crate::postgres`. One sort for each window keeps the work in
+/// proportion to the rows of these subjects, however many of them one subject has.
+pub(super) const END_CONSENTS: &str = "\
+WITH entry AS ( \
+    SELECT tenant_id, seq, subject, event_type, payload->>'purpose' AS purpose, occurred_at, \
+      NULL AS change, NULL AS data_class, NULL::timestamptz AS ended_at, false AS archived \
     FROM baukit_audit_entries \
-    WHERE tenant_id IN ($1, $2) AND event_type IN ('consent_changed', 'subject_erased') \
-      AND subject IN (SELECT subject FROM baukit_audit_archived_consents \
-                      WHERE tenant_id = $3 AND seq BETWEEN $4 AND $5) \
+    WHERE tenant_id IN ($1, $2) AND subject = ANY($6) \
+      AND event_type IN ('consent_changed', 'subject_erased') \
+      AND NOT (tenant_id = $3 AND seq BETWEEN $4 AND $5) \
     UNION ALL \
-    SELECT tenant_id, seq, subject, event_type, purpose, occurred_at \
+    SELECT tenant_id, seq, subject, event_type, purpose, occurred_at, change, data_class, ended_at, true \
     FROM baukit_audit_archived_consents \
-    WHERE tenant_id IN ($1, $2) \
-      AND subject IN (SELECT subject FROM baukit_audit_archived_consents \
-                      WHERE tenant_id = $3 AND seq BETWEEN $4 AND $5)) \
-UPDATE baukit_audit_archived_consents AS entry \
-SET ended_at = CASE entry.change WHEN 'withdrawn' THEN entry.occurred_at ELSE LEAST(entry.ended_at, ( \
-    SELECT min(later.occurred_at) FROM ending AS later \
-    WHERE later.subject = entry.subject \
-      AND ((later.tenant_id = entry.tenant_id AND later.seq > entry.seq) \
-        OR (entry.data_class = 'privacy' AND later.tenant_id = $2)) \
-      AND (later.event_type = 'subject_erased' OR later.purpose = entry.purpose))) END \
-WHERE entry.tenant_id IN ($1, $2) AND entry.event_type = 'consent_changed' \
-  AND entry.subject IN (SELECT subject FROM baukit_audit_archived_consents \
-                        WHERE tenant_id = $3 AND seq BETWEEN $4 AND $5)";
+    WHERE tenant_id IN ($1, $2) AND subject = ANY($6)), \
+following AS ( \
+    SELECT *, \
+      min(occurred_at) FILTER (WHERE event_type = 'consent_changed') OVER ( \
+        PARTITION BY tenant_id, subject, purpose ORDER BY seq DESC \
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS decided_at, \
+      min(occurred_at) FILTER (WHERE event_type = 'subject_erased') OVER ( \
+        PARTITION BY tenant_id, subject ORDER BY seq DESC \
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS erased_at, \
+      min(occurred_at) FILTER (WHERE event_type = 'consent_changed' AND tenant_id = $2) OVER ( \
+        PARTITION BY subject, purpose) AS decided_in_consents_at, \
+      min(occurred_at) FILTER (WHERE event_type = 'subject_erased' AND tenant_id = $2) OVER ( \
+        PARTITION BY subject) AS erased_in_consents_at \
+    FROM entry), \
+consent AS ( \
+    SELECT tenant_id, seq, ended_at AS known, \
+      CASE WHEN change = 'withdrawn' THEN occurred_at \
+        WHEN data_class = 'privacy' THEN LEAST(ended_at, decided_at, erased_at, \
+          decided_in_consents_at, erased_in_consents_at) \
+        ELSE LEAST(ended_at, decided_at, erased_at) END AS ended_at \
+    FROM following WHERE archived AND event_type = 'consent_changed') \
+UPDATE baukit_audit_archived_consents AS archived SET ended_at = consent.ended_at \
+FROM consent WHERE consent.ended_at IS DISTINCT FROM consent.known \
+  AND archived.tenant_id = consent.tenant_id AND archived.seq = consent.seq";
 
 /// What the last transaction of a run did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Committed {
-    /// The segment is recorded and its entries left PostgreSQL.
-    Stored,
+    /// The segment is recorded and so many entries left PostgreSQL.
+    Stored(u64),
     /// Retention changed the rows after the run read them. Nothing happened.
     Changed,
     /// The row no longer belongs to the run, or its time is over. Nothing happened.
@@ -93,19 +118,27 @@ impl ArchiveTables {
         Ok(Self { pool })
     }
 
-    /// Commits the row of a new run. Returns `false` while another run may still write.
+    pub(super) const fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    /// Commits the row of a new run on a chain, or on the activity log without `chain`. Returns `false`
+    /// while another run may still write.
     pub(super) async fn begin(
         &self,
-        key: &ChainKey,
+        kind: SegmentKind,
+        chain: Option<&str>,
         segment: Uuid,
         copies: i64,
     ) -> Result<bool, AuditArchiveError> {
         let mut transaction = self.pool.begin().await?;
         sqlx::query(
             "UPDATE baukit_audit_archive_segments SET status = 'abandoned' \
-             WHERE tenant_id = $1 AND status = 'writing' AND deadline <= now()",
+             WHERE kind = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND status = 'writing' \
+               AND deadline <= now()",
         )
-        .bind(key.text())
+        .bind(kind.as_str())
+        .bind(chain)
         .execute(&mut *transaction)
         .await?;
         let inserted = sqlx::query(
@@ -114,8 +147,8 @@ impl ArchiveTables {
              ON CONFLICT DO NOTHING",
         )
         .bind(segment)
-        .bind(key.chain.as_str())
-        .bind(key.text())
+        .bind(kind.as_str())
+        .bind(chain)
         .bind(copies)
         .bind(RUN_TIME.as_secs_f64())
         .execute(&mut *transaction)
@@ -201,7 +234,7 @@ impl ArchiveTables {
             return Ok(Committed::Changed);
         }
         transaction.commit().await?;
-        Ok(Committed::Stored)
+        Ok(Committed::Stored(count(segment.entries().len())))
     }
 
     /// Gives up the row unless the segment is stored. The cleanup deletes its objects.
@@ -269,7 +302,10 @@ impl ArchiveTables {
 }
 
 /// Whether this run still owns its row, and its time is not over.
-async fn lock_row(connection: &mut PgConnection, segment: Uuid) -> Result<bool, AuditArchiveError> {
+pub(super) async fn lock_row(
+    connection: &mut PgConnection,
+    segment: Uuid,
+) -> Result<bool, AuditArchiveError> {
     let writing: Option<bool> = sqlx::query_scalar(
         "SELECT status = 'writing' AND deadline > clock_timestamp() \
          FROM baukit_audit_archive_segments WHERE id = $1 FOR UPDATE",
@@ -334,18 +370,10 @@ async fn record(
     .bind(time(times().max()))
     .execute(&mut *connection)
     .await?;
-    for object in objects {
-        sqlx::query(
-            "INSERT INTO baukit_audit_archive_objects (segment, part, length, sha256) \
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(segment.id())
-        .bind(object.part.as_str())
-        .bind(to_i64(object.digest.length)?)
-        .bind(object.digest.sha256.as_slice())
-        .execute(&mut *connection)
-        .await?;
-    }
+    record_objects(connection, segment.id(), objects, |part| {
+        time(last_at(segment, part))
+    })
+    .await?;
     sqlx::query(
         "UPDATE baukit_audit_archive_chains SET first_seq = $2, first_prev_hash = $3 \
          WHERE tenant_id = $1 AND first_seq IS NULL",
@@ -358,36 +386,82 @@ async fn record(
     Ok(())
 }
 
+/// Records each object with the time of its last entry.
+pub(super) async fn record_objects(
+    connection: &mut PgConnection,
+    segment: Uuid,
+    objects: &[SegmentObject],
+    last_at: impl Fn(SegmentPart) -> Option<SqlxTimestamp>,
+) -> Result<(), AuditArchiveError> {
+    for object in objects {
+        sqlx::query(
+            "INSERT INTO baukit_audit_archive_objects (segment, part, length, sha256, last_at) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(segment)
+        .bind(object.part.as_str())
+        .bind(to_i64(object.digest.length)?)
+        .bind(object.digest.sha256.as_slice())
+        .bind(last_at(object.part))
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
+}
+
+/// When the last entry of a payload object was written. A consent has no such time, because a later entry
+/// ends it.
+fn last_at(segment: &ChainSegment, part: SegmentPart) -> Option<jiff::Timestamp> {
+    let SegmentPart::Payloads(class) = part else {
+        return None;
+    };
+    segment
+        .entries()
+        .iter()
+        .filter(|entry| entry.payload.is_some() && entry.payload_class() == class)
+        .filter(|entry| entry.event_type != CONSENT_CHANGED)
+        .map(|entry| entry.occurred_at)
+        .max()
+}
+
+/// The subjects whose consents the batch can hold or end.
+pub(super) fn consent_subjects(segment: &ChainSegment) -> Vec<Uuid> {
+    let subjects: BTreeSet<Uuid> = segment
+        .entries()
+        .iter()
+        .filter(|entry| {
+            entry.event_type == SUBJECT_ERASED
+                || (entry.event_type == CONSENT_CHANGED && entry.payload.is_some())
+        })
+        .filter_map(|entry| Some(entry.subject?.as_uuid()))
+        .collect();
+    subjects.into_iter().collect()
+}
+
 async fn record_consents(
     connection: &mut PgConnection,
     key: &ChainKey,
     segment: &ChainSegment,
 ) -> Result<(), AuditArchiveError> {
-    let chain = key.text();
-    let (first, last) = seq_range(segment)?;
-    let inserted = sqlx::query(
-        "INSERT INTO baukit_audit_archived_consents \
-           (tenant_id, seq, subject, event_type, data_class, purpose, change, occurred_at) \
-         SELECT tenant_id, seq, subject, event_type, data_class, payload->>'purpose', \
-           payload->>'change', occurred_at FROM baukit_audit_entries \
-         WHERE tenant_id = $1 AND seq BETWEEN $2 AND $3 AND (event_type = 'subject_erased' \
-           OR (event_type = 'consent_changed' AND payload IS NOT NULL))",
-    )
-    .bind(&chain)
-    .bind(first)
-    .bind(last)
-    .execute(&mut *connection)
-    .await?
-    .rows_affected();
-    if inserted == 0 {
+    let subjects = consent_subjects(segment);
+    if subjects.is_empty() {
         return Ok(());
     }
+    let chain = key.text();
+    let (first, last) = seq_range(segment)?;
+    sqlx::query(RECORD_CONSENTS)
+        .bind(&chain)
+        .bind(first)
+        .bind(last)
+        .execute(&mut *connection)
+        .await?;
     sqlx::query(END_CONSENTS)
         .bind(AuditChain::Main.key(&key.tenant))
         .bind(AuditChain::Consent.key(&key.tenant))
         .bind(&chain)
         .bind(first)
         .bind(last)
+        .bind(subjects)
         .execute(connection)
         .await?;
     Ok(())
@@ -435,7 +509,11 @@ async fn delete_entries(
     Ok(deleted == held)
 }
 
-fn seq_range(segment: &ChainSegment) -> Result<(i64, i64), AuditError> {
+pub(super) fn seq_range(segment: &ChainSegment) -> Result<(i64, i64), AuditError> {
     let bounds = segment.bounds();
     Ok((to_i64(bounds.anchor_seq)?, to_i64(bounds.seq)?))
 }
+
+#[cfg(test)]
+#[path = "consent_end_tests.rs"]
+mod consent_end_tests;

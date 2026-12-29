@@ -9,8 +9,10 @@ use sqlx::PgPool;
 use super::{
     ArchiveStores, AuditArchiveError,
     chain_run::{ChainOutcome, archive_batch},
+    cleanup::{Cleanup, RemovedFromArchive},
     limits::{BATCH_ROWS, DUE_DAYS, MAX_SEGMENTS},
     postgres::ArchiveTables,
+    postgres_cleanup::CleanupTables,
 };
 use crate::{ArchiveStore, AuditChain, RetentionPolicy};
 
@@ -19,6 +21,7 @@ use crate::{ArchiveStore, AuditChain, RetentionPolicy};
 pub struct AuditArchive<S, C = SystemClock> {
     tables: ArchiveTables,
     stores: ArchiveStores<S>,
+    policy: RetentionPolicy,
     clock: C,
 }
 
@@ -51,6 +54,7 @@ impl<S: ArchiveStore> AuditArchive<S> {
         Ok(Self {
             tables: ArchiveTables::open(pool).await?,
             stores,
+            policy: *policy,
             clock: SystemClock,
         })
     }
@@ -63,6 +67,7 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
         AuditArchive {
             tables: self.tables,
             stores: self.stores,
+            policy: self.policy,
             clock,
         }
     }
@@ -102,6 +107,23 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
             }
         }
         Ok(done)
+    }
+
+    /// Deletes what expired from the archives of both logs, and what crashed runs left there. A payload goes
+    /// with its class, a segment of a chain when all its payloads are gone and it is the first one, and a
+    /// segment of the activity log 400 days after its last entry.
+    ///
+    /// # Errors
+    ///
+    /// [`AuditArchiveError`] when a store or the database fails. The next call goes on from there.
+    pub async fn remove_expired(&self) -> Result<RemovedFromArchive, AuditArchiveError> {
+        Cleanup {
+            tables: CleanupTables::new(self.tables.pool().clone()),
+            stores: &self.stores,
+            policy: self.policy,
+        }
+        .run()
+        .await
     }
 
     const fn chains(&self) -> &'static [AuditChain] {

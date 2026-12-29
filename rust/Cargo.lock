@@ -328,6 +328,7 @@ name = "baukit-audit"
 version = "0.52.0"
 dependencies = [
  "baukit-audit",
+ "baukit-config",
  "baukit-core",
  "baukit-credential-vault",
  "baukit-jobs",
@@ -343,6 +344,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tempfile",
  "testcontainers",
  "thiserror",
  "tokio",

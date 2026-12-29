@@ -1,7 +1,8 @@
+use baukit_credential_vault::managed::ManagedKeyError;
 use thiserror::Error;
 
 use super::SegmentError;
-use crate::{ArchiveError, AuditError};
+use crate::{ActivityError, ArchiveError, AuditError};
 
 /// Why the archive did not start, or why a run ended early. Every entry it did not archive is still in
 /// PostgreSQL.
@@ -21,6 +22,10 @@ pub enum AuditArchiveError {
     Segment(#[from] SegmentError),
     #[error(transparent)]
     Audit(#[from] AuditError),
+    #[error(transparent)]
+    Activity(#[from] ActivityError),
+    #[error("the keys of the activity feeds are not available")]
+    Keys(#[from] ManagedKeyError),
 }
 
 impl From<sqlx::Error> for AuditArchiveError {
@@ -38,7 +43,7 @@ impl AuditArchiveError {
             | Self::SameStore
             | Self::Overdue => true,
             Self::Archive(error) => !matches!(error, ArchiveError::InvalidInput(_)),
-            Self::Segment(_) | Self::Audit(_) => false,
+            Self::Segment(_) | Self::Audit(_) | Self::Activity(_) | Self::Keys(_) => false,
         }
     }
 }

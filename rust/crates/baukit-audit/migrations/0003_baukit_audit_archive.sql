@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS baukit_audit_archive_segments (
 CREATE UNIQUE INDEX IF NOT EXISTS baukit_audit_archive_segments_one_writer
     ON baukit_audit_archive_segments (tenant_id) WHERE status = 'writing' AND tenant_id IS NOT NULL;
 
+-- At most one run works on the activity log.
+CREATE UNIQUE INDEX IF NOT EXISTS baukit_audit_archive_segments_one_activity_writer
+    ON baukit_audit_archive_segments (kind) WHERE status = 'writing' AND kind = 'activity';
+
 CREATE INDEX IF NOT EXISTS baukit_audit_archive_segments_chain
     ON baukit_audit_archive_segments (tenant_id, first_seq);
 
@@ -54,14 +58,19 @@ CREATE INDEX IF NOT EXISTS baukit_audit_archive_segments_status
     ON baukit_audit_archive_segments (status, deadline);
 
 -- The digest that every copy of an object was read back with. The row of a payload object goes when
--- the object is deleted.
+-- the object is deleted. last_at is the time of its last entry, NULL for headers, blocks and consents.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_objects (
     segment uuid NOT NULL REFERENCES baukit_audit_archive_segments (id) ON DELETE CASCADE,
     part text NOT NULL,
     length bigint NOT NULL CHECK (length > 0),
     sha256 bytea NOT NULL CHECK (length(sha256) = 32),
-    PRIMARY KEY (segment, part)
+    last_at timestamptz NULL,
+    PRIMARY KEY (segment, part),
+    CHECK (last_at IS NOT NULL OR part IN ('headers', 'blocks', 'consent'))
 );
+
+CREATE INDEX IF NOT EXISTS baukit_audit_archive_objects_part
+    ON baukit_audit_archive_objects (part, last_at);
 
 -- The archived consents and the archived erasures, which end consents. ended_at is the end of a
 -- consent. An ending can outlive its segment, because a consent it ends may still be an entry row.

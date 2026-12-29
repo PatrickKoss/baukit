@@ -1,0 +1,377 @@
+//! Docker-gated tests of the archive run for the activity log. Each one is named after what a run must not do.
+
+use jiff_sqlx::ToSqlx as _;
+
+use super::*;
+use crate::{
+    ActivityActor, ActivityEntry, ActivityLog as _, FeedOwner, MemoryArchiveStore, RecordedActor,
+    archive_job::{
+        ArchivedFeeds,
+        activity_fixture::{ActivityFixture, OTHER, OWNER, ring_of},
+        activity_service::ActivityArchive,
+        fixture::{Fixture, OLD_DAYS, TestResult},
+        limits::BATCH_ROWS,
+        open_activity_block,
+    },
+};
+
+#[derive(Clone, Copy, Debug)]
+enum CrashAfter {
+    Begin,
+    Keys,
+    Write,
+}
+
+fn targets(entries: &[ActivityEntry]) -> Vec<u128> {
+    entries
+        .iter()
+        .filter_map(|entry| Some(entry.target_id?.as_u128()))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_run_that_stops_after_any_step_loses_and_doubles_nothing() -> TestResult {
+    for crash in [CrashAfter::Begin, CrashAfter::Keys, CrashAfter::Write] {
+        let fixture = ActivityFixture::new().await?;
+        for (target, days) in [(1, OLD_DAYS), (2, OLD_DAYS - 1), (3, 1)] {
+            fixture.record(OWNER, target, days).await?;
+            fixture.record(OTHER, target, days).await?;
+        }
+        let before = fixture.feed(OWNER).await?;
+        assert_eq!(targets(&before), [3, 2, 1]);
+        let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
+
+        let run = fixture.begin().await?;
+        assert_eq!(fixture.store.keys(), []);
+        if !matches!(crash, CrashAfter::Begin) {
+            let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+            let sealed = run.seal(&feeds).await?.ok_or("no feed")?;
+            if matches!(crash, CrashAfter::Write) {
+                run.write(&sealed).await?;
+            }
+        }
+        assert_eq!(fixture.feed(OWNER).await?, before, "{crash:?}");
+        assert_eq!(fixture.hot().await?, 6, "{crash:?}");
+
+        let archive = fixture.archive().await?;
+        let busy = archive.archive_feeds().await?;
+        assert_eq!(busy.segments, 0, "{crash:?}");
+
+        fixture.base.pass_deadlines().await?;
+        let done = archive.archive_feeds().await?;
+        assert_eq!((done.segments, done.entries), (1, 4), "{crash:?}");
+        assert_eq!(fixture.hot().await?, 2, "{crash:?}");
+        assert_eq!(fixture.feed(OWNER).await?, before, "{crash:?}");
+
+        assert_eq!(archive.archive_feeds().await?, ArchivedFeeds::default());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_repeat_between_the_read_and_the_delete_is_not_lost() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
+    let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+    let run = fixture.begin().await?;
+    let sealed = run.seal(&feeds).await?.ok_or("no feed")?;
+    run.write(&sealed).await?;
+
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    let outcome = run.commit(&sealed, &feeds).await?;
+
+    assert_eq!(outcome, FeedsOutcome::Changed);
+    assert_eq!(fixture.number_of("baukit_activity_blocks").await?, 0);
+    fixture.base.pass_deadlines().await?;
+    fixture.archive().await?.archive_feeds().await?;
+    let feed = fixture.feed(OWNER).await?;
+    assert_eq!(
+        feed.iter()
+            .map(|entry| entry.count.get())
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_entry_that_came_after_the_read_is_not_deleted_with_its_days() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
+    let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+    let run = fixture.begin().await?;
+    let sealed = run.seal(&feeds).await?.ok_or("no feed")?;
+    run.write(&sealed).await?;
+
+    fixture.record(OWNER, 2, OLD_DAYS).await?;
+    assert_eq!(run.commit(&sealed, &feeds).await?, FeedsOutcome::Stored(1));
+
+    assert_eq!(fixture.hot().await?, 1);
+    let mut kept = targets(&fixture.feed(OWNER).await?);
+    kept.sort_unstable();
+    assert_eq!(kept, [1, 2]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_account_that_is_erased_during_the_run_leaves_nothing_readable() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    fixture.record(OTHER, 1, OLD_DAYS).await?;
+    let erased = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
+    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
+    let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+    let run = fixture.begin().await?;
+    let sealed = run.seal(&feeds).await?.ok_or("no feed")?;
+    run.write(&sealed).await?;
+
+    fixture.log.forget(OWNER).await?;
+    assert_eq!(run.commit(&sealed, &feeds).await?, FeedsOutcome::Stored(1));
+
+    assert_eq!(fixture.number_of("baukit_activity_blocks").await?, 1);
+    assert!(fixture.keys.load(&[erased]).await?.is_empty());
+    assert_eq!(fixture.feed(OWNER).await?, []);
+    assert_eq!(targets(&fixture.feed(OTHER).await?), [1]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_run_makes_no_new_key_for_an_erased_feed() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
+    let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+    fixture.log.forget(OWNER).await?;
+
+    let run = fixture.begin().await?;
+    assert!(run.seal(&feeds).await?.is_none());
+    assert_eq!(fixture.number_of("baukit_activity_feed_keys").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_block_of_an_erased_account_does_not_open_with_a_new_key() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    fixture.archive().await?.archive_feeds().await?;
+    let old = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
+    let (segment, block) = fixture
+        .tables
+        .blocks_of(old)
+        .await?
+        .pop()
+        .ok_or("no block")?;
+    let bytes = fixture
+        .stores
+        .read_block(segment, block.range.clone())
+        .await?;
+
+    fixture.log.forget(OWNER).await?;
+    fixture.record(OWNER, 2, OLD_DAYS).await?;
+    let new = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
+    let keys = fixture.keys.load_or_create(&[old, new]).await?;
+
+    assert_eq!(keys.keys().copied().collect::<Vec<_>>(), [new]);
+    let key = keys.get(&new).ok_or("no key")?;
+    assert!(open_activity_block(segment, old, key, &bytes).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_second_run_keeps_the_key_of_the_feed() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    let archive = fixture.archive().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    assert_eq!(archive.archive_feeds().await?.entries, 1);
+    let feed = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
+    let first = fixture.keys.load(&[feed]).await?;
+
+    fixture.record(OWNER, 2, OLD_DAYS).await?;
+    assert_eq!(archive.archive_feeds().await?.entries, 1);
+
+    let second = fixture.keys.load(&[feed]).await?;
+    assert_eq!(first[&feed].as_bytes(), second[&feed].as_bytes());
+    assert_eq!(fixture.feed(OWNER).await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_rotation_of_the_ring_keeps_every_block_readable() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    fixture.archive().await?.archive_feeds().await?;
+
+    fixture.rotate().await?;
+
+    let versions: Vec<i32> =
+        sqlx::query_scalar("SELECT DISTINCT key_version FROM baukit_activity_feed_keys")
+            .fetch_all(&fixture.base.pool)
+            .await?;
+    assert_eq!(versions, [2]);
+    assert_eq!(targets(&fixture.feed(OWNER).await?), [1]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_reader_that_saw_the_rows_before_the_move_gets_each_entry_once() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    fixture.record(OWNER, 2, 1).await?;
+    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
+    let feed = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
+
+    let rows = fixture.tables.rows_of(feed).await?;
+    fixture.begin().await?.finish(start, BATCH_ROWS).await?;
+    let blocks = fixture.tables.blocks_of(feed).await?;
+
+    assert_eq!((rows.len(), blocks.len()), (2, 1));
+    assert_eq!(targets(&fixture.feed(OWNER).await?), [2, 1]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_archived_entry_names_a_member_only_until_the_member_is_erased() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    let organization = FeedOwner::Organization(uuid::Uuid::from_u128(9));
+    let member = ActivityActor::Member(OWNER.id());
+    fixture.act(organization, member, 1, OLD_DAYS).await?;
+    fixture.archive().await?.archive_feeds().await?;
+
+    let feed = fixture.feed(organization).await?;
+    assert_eq!(feed[0].actor, RecordedActor::Member(OWNER.id()));
+
+    fixture.log.forget(OWNER).await?;
+    let feed = fixture.feed(organization).await?;
+    assert_eq!(feed[0].actor, RecordedActor::FormerMember);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn expired_and_young_entries_are_not_archived() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    for (target, days) in [(1, 401), (2, 98), (3, 100), (4, 300)] {
+        fixture.record(OWNER, target, days).await?;
+    }
+
+    let done = fixture.archive().await?.archive_feeds().await?;
+
+    assert_eq!((done.segments, done.entries), (2, 2));
+    assert_eq!(fixture.hot().await?, 2);
+    assert_eq!(targets(&fixture.feed(OWNER).await?), [2, 3, 4]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_full_batch_goes_on_with_the_rest_of_its_days() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    for target in 1..=5 {
+        fixture.record(OWNER, target, OLD_DAYS).await?;
+    }
+    let start = fixture.base.days_ago(OLD_DAYS).to_sqlx();
+    for expected in [
+        FeedsOutcome::Stored(2),
+        FeedsOutcome::Stored(2),
+        FeedsOutcome::Stored(1),
+        FeedsOutcome::Nothing,
+    ] {
+        let run = fixture.begin().await?;
+        assert_eq!(run.finish(start, 2).await?, expected);
+    }
+    assert_eq!(fixture.feed(OWNER).await?.len(), 5);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn two_stores_that_are_one_keep_every_entry() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    let same = ArchiveStores::Two {
+        first: fixture.store.clone(),
+        second: fixture.store.clone(),
+    };
+
+    let failed = fixture.archive_with(same).await?.archive_feeds().await;
+
+    assert!(
+        matches!(failed, Err(AuditArchiveError::SameStore)),
+        "{failed:?}"
+    );
+    assert_eq!(fixture.hot().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_lost_first_store_leaves_the_second_copy_readable() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+    let (first, second) = (MemoryArchiveStore::new(), MemoryArchiveStore::new());
+    let archive = fixture
+        .archive_with(ArchiveStores::Two {
+            first: first.clone(),
+            second,
+        })
+        .await?;
+    archive.archive_feeds().await?;
+
+    first.set_reachable(false);
+
+    assert_eq!(targets(&archive.entries(OWNER).await?), [1]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_feed_works_without_the_tables_of_its_archive_and_only_the_archive_names_them()
+-> TestResult {
+    let base = Fixture::new().await?;
+    let log = crate::PostgresActivityLog::new(base.pool.clone());
+    let activity = crate::NewActivity {
+        owner: OWNER,
+        actor: ActivityActor::Owner,
+        via: crate::Via::Session,
+        action: crate::archive_job::activity_fixture::Edited,
+        target: None,
+        count: std::num::NonZeroU32::MIN,
+        outcome: crate::Outcome::Succeeded,
+    };
+    log.record(activity, base.days_ago(401)).await?;
+    assert_eq!(
+        log.delete_expired(base.now, std::num::NonZeroU32::MIN)
+            .await?,
+        1
+    );
+    assert!(log.forget(OWNER).await?);
+    base.mixed_chain("tenant-a").await?;
+    let chains = base
+        .archive(ArchiveStores::One(MemoryArchiveStore::new()))
+        .await?;
+    assert_eq!(chains.archive_chains().await?.segments, 1);
+
+    let stores = ArchiveStores::One(MemoryArchiveStore::new());
+    let opened = ActivityArchive::open(base.pool.clone(), stores, ring_of(&base)?).await;
+
+    let error = opened.err().ok_or("opened without its tables")?;
+    assert!(
+        error
+            .to_string()
+            .contains("0004_baukit_activity_archive.sql"),
+        "{error}"
+    );
+    Ok(())
+}

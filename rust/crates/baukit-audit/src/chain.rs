@@ -6,8 +6,10 @@ use crate::{
     canonical::{EntryHeader, Hash, chain_hash, payload_digest},
 };
 
-#[cfg(feature = "archive-job")]
-const CONSENT_CHANGED: &str = "consent_changed";
+#[cfg(any(feature = "archive-job", feature = "test-support"))]
+pub(crate) const CONSENT_CHANGED: &str = "consent_changed";
+#[cfg(any(feature = "archive-job", feature = "test-support"))]
+pub(crate) const SUBJECT_ERASED: &str = "subject_erased";
 
 /// One persisted entry. `payload` is the stored event JSON, `None` once retention redacted it; its
 /// digest stays in the chain.

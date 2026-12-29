@@ -1,9 +1,11 @@
-use std::time::Instant;
+use std::{ops::Range, time::Instant};
 
 use baukit_core::clock::Clock;
 use baukit_telemetry::tracing;
+use bytes::Bytes;
+use uuid::Uuid;
 
-use super::{AuditArchiveError, SegmentObject};
+use super::{AuditArchiveError, SegmentKind, SegmentObject, SegmentPart, segment::object_key};
 use crate::{ArchiveError, ArchiveStore};
 
 /// Where the archive writes its objects.
@@ -41,6 +43,40 @@ impl<S: ArchiveStore> ArchiveStores<S> {
                 write_all(second, objects, clock, deadline).await
             }
         }
+    }
+
+    /// Deletes every copy of an object. An object that is already gone is no error.
+    pub(super) async fn delete(
+        &self,
+        kind: SegmentKind,
+        segment: Uuid,
+        part: SegmentPart,
+    ) -> Result<(), ArchiveError> {
+        let key = object_key(kind, segment, part)?;
+        match self {
+            Self::One(store) => store.delete(&key).await,
+            Self::Two { first, second } => {
+                first.delete(&key).await?;
+                second.delete(&key).await
+            }
+        }
+    }
+
+    /// Reads a part of the blocks of `segment`, from the second store when the first one fails.
+    pub(super) async fn read_block(
+        &self,
+        segment: Uuid,
+        range: Range<u64>,
+    ) -> Result<Bytes, ArchiveError> {
+        let key = object_key(SegmentKind::Activity, segment, SegmentPart::Blocks)?;
+        let read = match self {
+            Self::One(store) => store.read_range(&key, range).await,
+            Self::Two { first, second } => match first.read_range(&key, range.clone()).await {
+                Ok(part) => Ok(part),
+                Err(_) => second.read_range(&key, range).await,
+            },
+        };
+        Ok(read?.into_bytes())
     }
 }
 

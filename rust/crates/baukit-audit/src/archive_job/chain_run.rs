@@ -5,11 +5,11 @@ use baukit_telemetry::tracing;
 use uuid::Uuid;
 
 use super::{
-    ArchiveStores, AuditArchiveError, ChainSegment, SegmentObject,
+    ArchiveStores, AuditArchiveError, ChainSegment, SegmentKind, SegmentObject,
     limits::RUN_TIME,
     postgres::{ArchiveTables, Committed},
 };
-use crate::{ArchiveStore, AuditChain, TenantId, retention::count};
+use crate::{ArchiveStore, AuditChain, TenantId};
 
 /// One chain of one tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,7 +90,14 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
                 .checked_add(RUN_TIME)
                 .ok_or(AuditArchiveError::Overdue)?,
         };
-        let begun = tables.begin(key, run.id, stores.copies()).await?;
+        let begun = tables
+            .begin(
+                SegmentKind::Chain(key.chain),
+                Some(&key.text()),
+                run.id,
+                stores.copies(),
+            )
+            .await?;
         Ok(begun.then_some(run))
     }
 
@@ -122,7 +129,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
             return Err(AuditArchiveError::Overdue);
         }
         match self.tables.commit(self.key, segment, objects).await? {
-            Committed::Stored => Ok(ChainOutcome::Stored(count(segment.entries().len()))),
+            Committed::Stored(entries) => Ok(ChainOutcome::Stored(entries)),
             Committed::Changed => Ok(ChainOutcome::Changed),
             Committed::Lost => Err(AuditArchiveError::Overdue),
         }

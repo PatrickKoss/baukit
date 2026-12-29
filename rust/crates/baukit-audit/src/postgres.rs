@@ -30,14 +30,25 @@ macro_rules! consent_end {
     };
 }
 
+/// Selects the archived end of a consent entry of version 1. The later entries of its own chain are rows as
+/// long as it is one, so only an ending of the consent chain can be in the archive.
+macro_rules! archived_consent_end {
+    () => {
+        "(SELECT min(later.occurred_at) FROM baukit_audit_archived_consents AS later \
+           WHERE entry.data_class = 'privacy' AND later.tenant_id = $7 \
+             AND later.subject = entry.subject \
+             AND (later.event_type = 'subject_erased' OR later.purpose = entry.payload->>'purpose'))"
+    };
+}
+
 /// Whether `entry` may go, given the cutoffs in `$2` to `$6`. `crate::expiry::may_go` makes the same decision.
 ///
 /// The class column holds `privacy` for a consent entry of version 1, so the event type decides there. A
 /// consent ends with the next decision of the account about the same purpose, or with its erasure. An active
 /// one has no end, which makes the comparison `NULL`. An entry of version 1 lies in the main chain, and its end
-/// can lie in the consent chain, whose key is `$7`.
+/// can lie in the consent chain, whose key is `$7`. `$archived_end` selects one that is in the archive.
 macro_rules! expired {
-    () => {
+    ($archived_end:expr) => {
         concat!(
             "(CASE \
                WHEN entry.event_type = 'consent_changed' THEN entry.payload IS NULL OR $5 > ( \
@@ -45,6 +56,8 @@ macro_rules! expired {
             consent_end!("later.tenant_id = entry.tenant_id AND later.seq > entry.seq"),
             ", ",
             consent_end!("entry.data_class = 'privacy' AND later.tenant_id = $7"),
+            ", ",
+            $archived_end,
             ") END) \
                WHEN entry.data_class = 'security' THEN entry.occurred_at < $2 \
                WHEN entry.data_class = 'privacy' THEN entry.occurred_at < $3 \
@@ -365,6 +378,35 @@ impl AuditLog for PostgresAuditLog {
     }
 }
 
+macro_rules! redact {
+    ($archived_end:expr) => {
+        concat!(
+            "WITH batch AS MATERIALIZED ( \
+               SELECT entry.seq FROM baukit_audit_entries AS entry \
+               WHERE entry.tenant_id = $1 AND entry.seq > $8 AND entry.payload IS NOT NULL AND ",
+            expired!($archived_end),
+            " ORDER BY entry.seq LIMIT $9 FOR UPDATE OF entry) \
+             UPDATE baukit_audit_entries SET payload = NULL \
+             WHERE tenant_id = $1 AND payload IS NOT NULL AND seq IN (SELECT seq FROM batch) \
+             RETURNING seq",
+        )
+    };
+}
+
+macro_rules! first_kept {
+    ($archived_end:expr) => {
+        concat!(
+            "SELECT seq, prev_hash FROM ( \
+           SELECT entry.*, row_number() OVER (ORDER BY entry.seq) AS place \
+           FROM baukit_audit_entries AS entry WHERE entry.tenant_id = $1 AND entry.seq >= $8 \
+           ORDER BY entry.seq LIMIT $9) AS entry \
+         WHERE entry.place = $9 OR NOT ",
+            expired!($archived_end),
+            " ORDER BY entry.seq LIMIT 1",
+        )
+    };
+}
+
 /// Holds no lock on the head, so appends go on while it looks for expired payloads. Returns the redacted `seq`
 /// numbers in ascending order.
 async fn redact(
@@ -373,20 +415,17 @@ async fn redact(
     after_seq: u64,
     limit: NonZeroU32,
 ) -> Result<Vec<u64>, AuditError> {
+    let mut connection = pool.acquire().await?;
+    let sql = if has_archive(&mut connection, &expiry.consent_chain).await? {
+        redact!(archived_consent_end!())
+    } else {
+        redact!("NULL::timestamptz")
+    };
     let rows = expiry
-        .bind(concat!(
-            "WITH batch AS MATERIALIZED ( \
-               SELECT entry.seq FROM baukit_audit_entries AS entry \
-               WHERE entry.tenant_id = $1 AND entry.seq > $8 AND entry.payload IS NOT NULL AND ",
-            expired!(),
-            " ORDER BY entry.seq LIMIT $9 FOR UPDATE OF entry) \
-             UPDATE baukit_audit_entries SET payload = NULL \
-             WHERE tenant_id = $1 AND payload IS NOT NULL AND seq IN (SELECT seq FROM batch) \
-             RETURNING seq",
-        ))
+        .bind(sql)
         .bind(to_i64(after_seq)?)
         .bind(i64::from(limit.get()))
-        .fetch_all(pool)
+        .fetch_all(&mut *connection)
         .await?;
     let mut redacted = rows
         .iter()
@@ -396,7 +435,8 @@ async fn redact(
     Ok(redacted)
 }
 
-/// Returns the number of deleted rows.
+/// Returns the number of deleted rows. The rows of a chain with an archive leave only through a segment, or the
+/// chain would have a hole.
 async fn delete_expired_start(
     connection: &mut PgConnection,
     expiry: &Expiry,
@@ -412,18 +452,18 @@ async fn delete_expired_start(
     else {
         return Ok(0);
     };
+    if has_archive(connection, &expiry.chain).await? {
+        return Ok(0);
+    }
     let head = head_from_row(&head)?;
     let limit = i64::from(limit.get());
+    let sql = if has_archive(connection, &expiry.consent_chain).await? {
+        first_kept!(archived_consent_end!())
+    } else {
+        first_kept!("NULL::timestamptz")
+    };
     let first_kept = expiry
-        .bind(concat!(
-            "SELECT seq, prev_hash FROM ( \
-           SELECT entry.*, row_number() OVER (ORDER BY entry.seq) AS place \
-           FROM baukit_audit_entries AS entry WHERE entry.tenant_id = $1 AND entry.seq >= $8 \
-           ORDER BY entry.seq LIMIT $9) AS entry \
-         WHERE entry.place = $9 OR NOT ",
-            expired!(),
-            " ORDER BY entry.seq LIMIT 1",
-        ))
+        .bind(sql)
         .bind(to_i64(head.anchor_seq)?)
         .bind(limit.saturating_add(1))
         .fetch_optional(&mut *connection)

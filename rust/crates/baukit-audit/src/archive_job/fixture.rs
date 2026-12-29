@@ -3,7 +3,6 @@
 use std::{
     error::Error,
     ops::Range,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -18,8 +17,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    ArchiveStores, AuditArchive, AuditArchiveError, ChainSegment, chain_run::ChainKey,
-    postgres::ArchiveTables,
+    ArchiveStores, AuditArchive, AuditArchiveError, ChainSegment, RemovedFromArchive,
+    chain_run::ChainKey, postgres::ArchiveTables,
 };
 use crate::{
     Actor, ArchiveDigest, ArchiveError, ArchiveKey, ArchivePart, ArchiveStore, AuditChain,
@@ -43,7 +42,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) async fn new() -> Result<Self, Box<dyn Error>> {
-        let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let migrations = crate::test_migrations::migrations()?;
         let container = baukit_test::start_postgres_with_migrations(migrations).await?;
         let pool = PgPool::connect(container.connection_url()).await?;
         Ok(Self {
@@ -172,6 +171,27 @@ impl Fixture {
             "UPDATE baukit_audit_archive_segments SET deadline = now() - interval '1 second'",
         )
         .await
+    }
+
+    /// Moves the deadline of every run so far back that none of its objects can still arrive.
+    pub(super) async fn pass_grace(&self) -> TestResult {
+        self.unguarded(
+            "baukit_audit_archive_segments",
+            "UPDATE baukit_audit_archive_segments SET deadline = now() - interval '25 hours'",
+        )
+        .await
+    }
+
+    /// Runs one cleanup with `policy`.
+    pub(super) async fn clean<S: ArchiveStore>(
+        &self,
+        stores: ArchiveStores<S>,
+        policy: &RetentionPolicy,
+    ) -> Result<RemovedFromArchive, AuditArchiveError> {
+        AuditArchive::open(self.pool.clone(), stores, policy)
+            .await?
+            .remove_expired()
+            .await
     }
 
     pub(super) async fn unguarded(&self, table: &str, sql: &str) -> TestResult {

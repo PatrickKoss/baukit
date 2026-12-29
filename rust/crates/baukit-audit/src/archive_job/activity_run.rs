@@ -1,0 +1,147 @@
+use std::time::Instant;
+
+use baukit_core::clock::Clock;
+use baukit_credential_vault::managed::KeyRingStore;
+use baukit_telemetry::tracing;
+use jiff_sqlx::Timestamp as SqlxTimestamp;
+use uuid::Uuid;
+
+use super::{
+    ActivitySegment, ArchiveStores, AuditArchiveError,
+    limits::RUN_TIME,
+    postgres::Committed,
+    postgres_activity::{ActivityTables, Feeds, SealedFeeds},
+    postgres_feed_keys::FeedKeys,
+};
+use crate::ArchiveStore;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FeedsOutcome {
+    /// So many entries left PostgreSQL.
+    Stored(u64),
+    /// Another run works on the activity log or crashed less than its deadline ago.
+    Busy,
+    /// No entry is left in these days.
+    Nothing,
+    /// An erasure, the purge or a repeated action changed the rows after the run read them.
+    Changed,
+}
+
+/// A run with a committed row. Each step may be the last one before a crash.
+pub(super) struct ActivityRun<'a, S, K, C> {
+    pub(super) tables: &'a ActivityTables,
+    pub(super) stores: &'a ArchiveStores<S>,
+    pub(super) keys: &'a FeedKeys<K>,
+    pub(super) clock: &'a C,
+    id: Uuid,
+    deadline: Instant,
+}
+
+impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S, K, C> {
+    /// Commits the row of a new run, or returns `None` while another run may still write.
+    pub(super) async fn begin(
+        tables: &'a ActivityTables,
+        stores: &'a ArchiveStores<S>,
+        keys: &'a FeedKeys<K>,
+        clock: &'a C,
+    ) -> Result<Option<Self>, AuditArchiveError> {
+        let run = Self {
+            tables,
+            stores,
+            keys,
+            clock,
+            id: Uuid::new_v4(),
+            deadline: clock
+                .instant()
+                .checked_add(RUN_TIME)
+                .ok_or(AuditArchiveError::Overdue)?,
+        };
+        let begun = tables.begin(run.id, stores.copies()).await?;
+        Ok(begun.then_some(run))
+    }
+
+    /// Archives up to `rows` entries of the days that begin at `start`.
+    pub(super) async fn finish(
+        self,
+        start: SqlxTimestamp,
+        rows: i64,
+    ) -> Result<FeedsOutcome, AuditArchiveError> {
+        let result = self.move_batch(start, rows).await;
+        if matches!(result, Ok(FeedsOutcome::Stored(_))) {
+            return result;
+        }
+        let given_up = self.give_up().await;
+        if given_up.is_err() {
+            tracing::warn!(message = "an archive run keeps its row until its deadline");
+        }
+        let outcome = result?;
+        given_up?;
+        Ok(outcome)
+    }
+
+    pub(super) async fn give_up(&self) -> Result<(), AuditArchiveError> {
+        self.tables.give_up(self.id).await
+    }
+
+    async fn move_batch(
+        &self,
+        start: SqlxTimestamp,
+        rows: i64,
+    ) -> Result<FeedsOutcome, AuditArchiveError> {
+        let feeds = self.tables.read(start, rows).await?;
+        if feeds.is_empty() {
+            return Ok(FeedsOutcome::Nothing);
+        }
+        let Some(sealed) = self.seal(&feeds).await? else {
+            return Ok(FeedsOutcome::Changed);
+        };
+        self.write(&sealed).await?;
+        self.commit(&sealed, &feeds).await
+    }
+
+    /// Seals each feed with its stored key. `None` when every feed was erased.
+    pub(super) async fn seal(
+        &self,
+        feeds: &Feeds,
+    ) -> Result<Option<SealedFeeds>, AuditArchiveError> {
+        let ids: Vec<Uuid> = feeds.keys().copied().collect();
+        let keys = self.keys.load_or_create(&ids).await?;
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        let mut segment = ActivitySegment::new(self.id);
+        for (feed, key) in &keys {
+            if let Some(entries) = feeds.get(feed) {
+                segment.add_feed(*feed, key, entries)?;
+            }
+        }
+        let (object, blocks) = segment.finish()?;
+        Ok(Some(SealedFeeds { object, blocks }))
+    }
+
+    /// Returns when every copy of the object was read back.
+    pub(super) async fn write(&self, sealed: &SealedFeeds) -> Result<(), AuditArchiveError> {
+        let objects = std::slice::from_ref(&sealed.object);
+        self.stores.write(objects, self.clock, self.deadline).await
+    }
+
+    /// Records the segment and deletes exactly its entries, in one transaction.
+    pub(super) async fn commit(
+        &self,
+        sealed: &SealedFeeds,
+        feeds: &Feeds,
+    ) -> Result<FeedsOutcome, AuditArchiveError> {
+        if self.clock.instant() >= self.deadline {
+            return Err(AuditArchiveError::Overdue);
+        }
+        match self.tables.commit(self.id, sealed, feeds).await? {
+            Committed::Stored(entries) => Ok(FeedsOutcome::Stored(entries)),
+            Committed::Changed => Ok(FeedsOutcome::Changed),
+            Committed::Lost => Err(AuditArchiveError::Overdue),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "activity_run_tests.rs"]
+mod tests;

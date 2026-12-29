@@ -494,11 +494,52 @@ A segment of a chain has one object with the entries without their payloads, and
 data class.
 
 Billing entries leave PostgreSQL only with `ArchiveStores::Two`. Then every object of every chain goes to both stores
-and is read back from both, so main and consent entries have two copies too. The second store must not have an object that only the first one got, or the run stops with
-`AuditArchiveError::SameStore`. A product may lock the second bucket on its side.
+and is read back from both, so main and consent entries have two copies too. Before
+the first write to the second store the run checks that it has no object of this name. If it has one, both stores are the
+same bucket and the run stops with `AuditArchiveError::SameStore`. A product may lock the second bucket on its side.
+Remove the second store from the settings only after its segments expired. The cleanup keeps a segment whose second copy
+it can't reach, and reports it as `out_of_reach`.
 
-The purge does not know the archive yet. On an archived chain the database refuses to let it delete an entry that no
-segment holds.
+### The purge and expiry
+
+Once a chain has a segment, the purge deletes none of its entries. It still clears expired payloads. The entries leave through
+the archive, and `remove_expired` deletes them there:
+
+- The payload object of a data class goes when its last entry has expired. A consent counts from its end, also when the
+  entry that ended it is still in PostgreSQL or in the other chain. So a payload can stay up to 7 days longer than its
+  period, the span of a segment.
+- A segment goes when only its headers are left, and only the first one of its chain, so the rest still links up.
+- What a crashed run left goes 24 hours after its deadline. No write of that run can still arrive then. Every delete of an
+  object waits for this time.
+
+An ending whose payload was redacted before the archive took it ends no archived consent.
+
+If you turn the archive off, the purge still deletes no entries of an archived chain. Keep the job running
+until the last segment has expired.
+
+A login that records an erasure or runs the purge needs `SELECT` on `baukit_audit_archived_consents` once an archive is
+configured. The login of the archive job writes the four archive tables. No other login should.
+
+### The archive of the activity log
+
+`ActivityArchive` does the same for the [activity feed](#the-activity-feed). It needs
+`migrations/0004_baukit_activity_archive.sql`, which comes after the migrations of `baukit-credential-vault`. A product that
+archives only the chains leaves it out, and `ActivityArchive::open` then fails with the name of the file.
+
+```rust
+let feeds = ActivityArchive::open(pool, ArchiveStores::One(store), keys).await?;
+let done = feeds.archive_feeds().await?;
+let everything = feeds.entries(FeedOwner::Account(account)).await?;
+```
+
+One segment holds a sealed block for each feed. Each feed has its own key, and the key ring of `keys` seals that key in
+PostgreSQL. `forget_in` deletes the feed and with it the key, so an erasure needs no call to the store. The sealed bytes stay
+until the segment expires. Pass `ActivityFeedKeyRows` to the rotation of the ring, or the ring can't delete an old key.
+
+`entries` returns the whole feed from both places at once, without pages. It is for the answer to an access request.
+`ActivityLog::list` reads only PostgreSQL. A segment goes when its last entry is 400 days old.
+
+### After a restore
 
 After you restore PostgreSQL from a backup, the objects of segments stored after the backup have no row. Nothing deletes
 them. Compare the names in the bucket with `baukit_audit_archive_segments` after a restore.
