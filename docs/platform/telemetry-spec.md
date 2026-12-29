@@ -375,6 +375,8 @@ that ends before the next scrape leaves only the log line.
   `baukit_telemetry::current_request_id` reads.
 - `baukit-egress` injects `traceparent` and `tracestate` for its `egress.request` client span on every
   outbound request, replacing any the caller set.
+- The `http.request` span has kind `server` and the `egress.request` span kind `client`. All other spans,
+  jobs included, have kind `internal`.
 - Work that runs later keeps the trace through a span link, not a parent, so a retry hours later
   starts its own trace instead of stretching the request's:
   - `NewJob::new` captures `traceparent`, `tracestate` and `request_id` into
