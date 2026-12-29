@@ -23,11 +23,13 @@ use uuid::Uuid;
 
 use crate::support::{browser_sessions, database, erasure, sessions};
 
+use {{ context.app_crate }}_bin::product_pending_actions;
 use {{ context.app_crate }}_bin::{audit_events, consent_store};
-use {{ context.app_crate }}_bin::{product_credentials, product_pending_actions, profile_erasure};
+use {{ context.app_crate }}_bin::{product_credentials, profile_erasure};
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_ports::ItemRepository as _;
-use {{ context.app_crate }}_ports::{pending_actions::DeleteItem, permissions::ITEMS_DELETE};
+use {{ context.app_crate }}_ports::pending_actions::DeleteItem;
+use {{ context.app_crate }}_ports::permissions::ITEMS_DELETE;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 use {{ context.app_crate }}_postgres::sync_owner_id;
