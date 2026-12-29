@@ -99,7 +99,9 @@ test.describe('permissions page', () => {
     ] as const) {
       await page.getByRole('button', { name: button }).click();
       const form = page.getByRole('dialog', { name: dialog });
-      await form.getByLabel('Delete items').check();
+      await form.getByRole('checkbox', { name: 'Delete items', exact: true }).check();
+      const asks = form.getByRole('checkbox', { name: 'Ask me first: Delete items' });
+      await expect(asks).toBeChecked({ checked: button !== 'New token' });
       await expect(form.getByText(/hard to undo/u)).toBeVisible();
       await expectNoAxeViolations(page, testInfo, dialog);
       await form.getByRole('button', { name: 'Cancel' }).click();

@@ -41,6 +41,8 @@ export interface Texts {
     known: readonly Permission[] | undefined,
     credential: ApiToken | AgentGrant,
   ) => readonly string[];
+  /** Which permissions wait for the user before each use. Empty when none does. */
+  readonly asksFirst: (credential: ApiToken | AgentGrant) => readonly string[];
   readonly state: (credential: ApiToken | AgentGrant) => string;
   readonly failure: (failure: SectionFailure) => string;
 }
@@ -87,6 +89,8 @@ export function useTexts(): Texts {
         ? [...lines, t('limits.reset', { time: resetTime() })]
         : lines;
     },
+    asksFirst: ({ askFirst = [] }) =>
+      askFirst.length === 0 ? [] : [t('askFirst.set', { permissions: list(askFirst) })],
     state: (credential) => {
       const state = credentialState(credential);
       const end = state === 'revoked' ? credential.revokedAt : undefined;

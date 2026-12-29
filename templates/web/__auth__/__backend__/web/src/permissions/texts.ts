@@ -78,6 +78,16 @@ export function permissionList({ language }: Texts, scopes: readonly string[]): 
   );
 }
 
+/** Which permissions wait for the user before each use. Empty when none does. */
+export function askFirstLines(
+  texts: Texts,
+  { askFirst = [] }: ApiToken | AgentGrant,
+): readonly string[] {
+  if (askFirst.length === 0) return [];
+  const permissions = permissionList(texts, askFirst);
+  return [fillText(texts.copy.askFirst.set, { permissions })];
+}
+
 export function stateText({ copy }: Texts, credential: ApiToken | AgentGrant): string {
   const state = credentialState(credential);
   const time = state === 'revoked' ? credential.revokedAt : credential.expiresAt;

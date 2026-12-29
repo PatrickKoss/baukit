@@ -104,6 +104,7 @@ describe('a new token', () => {
       name: '',
       permissions: ['items:read'],
       objects: {},
+      askFirst: {},
       writeLimitPerDay: '',
       spendLimitPerDay: '',
       expiresInDays: 90,
@@ -117,6 +118,7 @@ describe('a new token', () => {
       name: ' ',
       permissions: [],
       objects: {},
+      askFirst: {},
       writeLimitPerDay: '0',
       spendLimitPerDay: 'x',
     };

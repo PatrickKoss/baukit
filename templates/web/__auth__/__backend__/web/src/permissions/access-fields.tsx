@@ -6,12 +6,16 @@ import {
   type Permission,
 } from '@baukit/api-runtime/permissions';
 
+import { AskFirstFields } from './ask-first-fields';
 import { PermissionFields } from './form-fields';
 import { LimitFields } from './limit-fields';
 import { ObjectFields } from './object-fields';
 import type { FormErrors } from './use-form-errors';
 
-type Access = Pick<GrantForm, 'permissions' | 'objects' | 'writeLimitPerDay' | 'spendLimitPerDay'>;
+type Access = Pick<
+  GrantForm,
+  'permissions' | 'objects' | 'askFirst' | 'writeLimitPerDay' | 'spendLimitPerDay'
+>;
 
 /** What a token or grant may do, with which objects and how often. */
 export function AccessFields({
@@ -54,6 +58,14 @@ export function AccessFields({
           onChange({ objects });
         }}
         searchRef={searchInput}
+      />
+      <AskFirstFields
+        {...(credential === undefined ? {} : { credential })}
+        form={form}
+        known={known}
+        onChange={(askFirst) => {
+          onChange({ askFirst });
+        }}
       />
       <LimitFields
         {...(credential === undefined ? {} : { credential })}

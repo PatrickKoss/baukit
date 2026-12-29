@@ -14,6 +14,7 @@ export const ACTIVE_AGENT = {
   clientId: 'https://assistant.example/client.json',
   label: 'Owner assistant',
   permissions: ['items:read', 'reports:read'],
+  askFirst: [],
   createdAt: daysFromNow(-20),
   expiresAt: daysFromNow(70),
   lastUsedAt: daysFromNow(-1),
@@ -55,7 +56,7 @@ export const OPEN_QUESTION = {
 const PERMISSION_LIST = {
   version: 1,
   permissions: [
-    { scope: 'items:delete', action: 'delete', onByDefault: false },
+    { scope: 'items:delete', action: 'delete', onByDefault: false, askable: true },
     { scope: 'items:read', action: 'read', onByDefault: true },
     { scope: 'items:write', action: 'write', onByDefault: false },
   ],
