@@ -75,6 +75,17 @@ async function openActivity(page) {
   await page.getByTestId(`activity-${ACTIVITY.id}`).waitFor();
 }
 
+/** React Native presses a control in a browser with Enter only, unless the app adds Space. */
+async function pressKeys(page, role, name) {
+  const control = page.getByRole(role, { name });
+  let checked = await control.isChecked();
+  for (const key of ['Space', 'Enter']) {
+    await control.press(key);
+    checked = !checked;
+    await page.getByRole(role, { name, checked }).waitFor({ timeout: STEP_TIMEOUT_MS });
+  }
+}
+
 /** The page of add-switch-page.mjs. A click on the label and one on the switch each toggle once. */
 async function openSwitches(page) {
   const row = page.getByRole('switch', { name: 'Summary' });
@@ -86,6 +97,7 @@ async function openSwitches(page) {
   const { width, height } = await row.boundingBox();
   await row.click({ position: { x: width - 10, y: height / 2 } });
   await state(false);
+  await pressKeys(page, 'switch', 'Summary');
 }
 
 const PAGES = [
@@ -121,6 +133,7 @@ const PAGES = [
         .getByRole('button', { name: `Change: ${GRANT.label}` })
         .click();
       await page.locator(DIALOG).waitFor();
+      await pressKeys(page, 'checkbox', 'Create and change items');
     },
   },
   { name: 'activity', path: '/settings/activity', open: openActivity },
