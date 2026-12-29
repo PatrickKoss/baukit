@@ -1474,7 +1474,8 @@ jobs:
           BAUKIT_CLI_BUILT: "1"
           BAUKIT_TYPESCRIPT_BUILT: "1"
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
-        run: scripts/ci-gate.sh --step trace-${{ matrix.lane }}
+          LANE: ${{ matrix.lane }}
+        run: scripts/ci-gate.sh --step "trace-$LANE"
       - name: Upload logs and traces
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

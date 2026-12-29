@@ -101,9 +101,9 @@ def job_steps(body):
     lanes = re.search(r"^        lane: \[(.+)\]$", body, re.MULTILINE)
     names = lanes[1].split(", ") if lanes else []
     return [
-        step.replace("${{ matrix.lane }}", name)
+        step.strip('"').replace("$LANE", name)
         for step in steps
-        for name in (names if "matrix.lane" in step else [""])
+        for name in (names if "$LANE" in step else [""])
     ]
 
 
