@@ -75,6 +75,60 @@ tests:
       - eval_time: 74h
         alertname: BaukitMaintenanceStale
         exp_alerts: []
+  - name: a daily restart does not hide maintenance that never runs
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b",job_kind="retention.purge",outcome="success"}'
+        values: '_x288 0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="c",job_kind="retention.purge",outcome="success"}'
+        values: '_x576 0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="d",job_kind="retention.purge",outcome="success"}'
+        values: '_x864 0x285 stale'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitMaintenanceStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: BaukitMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily maintenance run has not succeeded for two days
+              description: 'fixture-worker in fixture has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+      - eval_time: 72h10m
+        alertname: BaukitMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily maintenance run has not succeeded for two days
+              description: 'fixture-worker in fixture has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+      - eval_time: 73h
+        alertname: BaukitMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily maintenance run has not succeeded for two days
+              description: 'fixture-worker in fixture has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
+              runbook_url: RUNBOOK_BASE_URL/maintenance-stale
   - name: a worker without the maintenance job stays silent
     interval: 5m
     input_series:
@@ -541,4 +595,315 @@ tests:
         exp_alerts: []
       - eval_time: 60h
         alertname: BaukitMaintenanceCronJobFailed
+        exp_alerts: []
+  - name: an archive job that is registered and never ran fires, and not in its first two days
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x900'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+  - name: an archive whose runs stopped or only fail fires after two days and stops with the next success
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x10 1x700 2x100'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="failure"}'
+        values: '0x10 0x280 5x600'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 53h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+      - eval_time: 60h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+  - name: a daily restart does not hide an archive that never runs
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b",job_kind="audit.archive",outcome="success"}'
+        values: '_x288 0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="c",job_kind="audit.archive",outcome="success"}'
+        values: '_x576 0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="d",job_kind="audit.archive",outcome="success"}'
+        values: '_x864 0x285 stale'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+      - eval_time: 72h10m
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+      - eval_time: 73h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+  - name: an archive that runs daily stays silent, also when its pods are replaced daily
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x5 1x279 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b",job_kind="audit.archive",outcome="success"}'
+        values: '_x288 0x5 1x279 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="c",job_kind="audit.archive",outcome="success"}'
+        values: '_x576 0x5 1x279 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="d",job_kind="audit.archive",outcome="success"}'
+        values: '_x864 0x5 1x279 stale'
+    alert_rule_test:
+      - eval_time: 52h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 72h10m
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+  - name: a worker without an archive stays silent for the archive
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '0x900'
+    alert_rule_test:
+      - eval_time: 74h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+  - name: a worker that turned the archive off stays silent
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x300 stale'
+    alert_rule_test:
+      - eval_time: 51h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+  - name: a broken chain stops firing once another worker finds every chain whole
+    interval: 5m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 2x600'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 3600x600'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 0x300'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 90000x300'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 30h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+  - name: a broken chain keeps firing after the worker that saw it is replaced
+    interval: 5m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 2x60 stale'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 3600x60 stale'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 0x300'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 90000x300'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 10h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 24h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 30h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+  - name: a break that a worker without a verification time saw fires through the upgrade until a new worker finds every chain whole
+    interval: 5m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 2x60 stale'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 0x300'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 90000x300'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 10h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 24h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 30h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+  - name: a worker without a verification time still fires beside one that has it
+    interval: 5m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 0x900'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 3600x900'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 2x60 stale'
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 31h
+        alertname: BaukitAuditChainBroken
         exp_alerts: []

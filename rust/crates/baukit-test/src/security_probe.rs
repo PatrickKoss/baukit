@@ -46,7 +46,7 @@ impl SecurityTarget {
     }
 }
 
-/// Path values, request bodies and headers the probes use for each operation.
+/// Path values, queries, request bodies and headers the probes use for each operation.
 ///
 /// Path values map an OpenAPI path parameter name, such as `itemId`, to the
 /// value substituted into every path that names it, unless
@@ -58,6 +58,7 @@ impl SecurityTarget {
 pub struct OperationFixtures {
     path_values: BTreeMap<String, String>,
     route_path_values: BTreeMap<String, BTreeMap<String, String>>,
+    queries: BTreeMap<(String, String), String>,
     bodies: BTreeMap<(String, String), Value>,
     headers: Vec<(String, String)>,
 }
@@ -92,6 +93,20 @@ impl OperationFixtures {
         self
     }
 
+    /// Adds `query`, such as `from=2026-01-01T00:00:00Z`, to the URL of the operation `method path`. It is sent
+    /// as it stands, so encode its values.
+    #[must_use]
+    pub fn query(
+        mut self,
+        method: &str,
+        path: impl Into<String>,
+        query: impl Into<String>,
+    ) -> Self {
+        self.queries
+            .insert((method.to_lowercase(), path.into()), query.into());
+        self
+    }
+
     /// Sends `body` as JSON to the operation `method path`.
     #[must_use]
     pub fn body(mut self, method: &str, path: impl Into<String>, body: Value) -> Self {
@@ -116,6 +131,26 @@ impl OperationFixtures {
                 .unwrap_or_default(),
         );
         values
+    }
+
+    /// The path and query of `operation` with the fixture values in place.
+    pub(crate) fn uri(&self, operation: &Operation) -> Result<String, String> {
+        self.uri_with(operation, &self.path_values(&operation.path))
+    }
+
+    pub(crate) fn uri_with(
+        &self,
+        operation: &Operation,
+        path_values: &BTreeMap<String, String>,
+    ) -> Result<String, String> {
+        let path = substitute(&operation.path, path_values)?;
+        let query = self
+            .queries
+            .get(&(operation.method.clone(), operation.path.clone()));
+        Ok(match query {
+            Some(query) => format!("{path}?{query}"),
+            None => path,
+        })
     }
 
     pub(crate) fn headers(&self) -> &[(String, String)] {
@@ -185,7 +220,7 @@ pub(crate) fn path_parameters(path: &str) -> Vec<&str> {
         .collect()
 }
 
-pub(crate) fn substitute(path: &str, values: &BTreeMap<String, String>) -> Result<String, String> {
+fn substitute(path: &str, values: &BTreeMap<String, String>) -> Result<String, String> {
     let mut uri = path.to_owned();
     for name in path_parameters(path) {
         let value = values

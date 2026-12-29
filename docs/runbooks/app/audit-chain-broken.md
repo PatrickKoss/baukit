@@ -3,8 +3,8 @@
 ## Meaning
 
 The daily maintenance run walked the three audit chains of every tenant and at least one did not link up:
-`audit_chain_broken_tenants`, the number of tenants with a broken chain, is above zero. An entry was edited, removed
-or reordered after it was written, or a head no longer matches the last entry. The database triggers stop the
+`audit_chain_broken_tenants`, the number of tenants with a broken chain, is above zero in the
+newest pass of the last 50 hours. An entry was edited, removed or reordered after it was written, or a head no longer matches the last entry. The database triggers stop the
 application role from doing this, so a break means someone with owner rights, a restore, or a manual fix changed
 `baukit_audit_entries` or `baukit_audit_heads`.
 
@@ -19,7 +19,14 @@ incident until you know the cause.
 The alert's own signal first:
 
 ```promql triage id=broken-tenants expect="> 0"
-max(audit_chain_broken_tenants{service="<service>", environment="<environment>"})
+max(last_over_time(audit_chain_broken_tenants{service="<service>", environment="<environment>"}[50h]))
+```
+
+Each worker keeps the result of its own last pass, so two workers can disagree. The pass with the newest time
+counts:
+
+```promql
+sort_desc(last_over_time(audit_chain_last_verified_timestamp_seconds{service="<service>", environment="<environment>"}[50h]))
 ```
 
 Do not run retention or fix rows before you have a copy. Take a snapshot of the two tables first:
@@ -66,8 +73,11 @@ WHERE tgrelid IN ('baukit_audit_entries'::regclass, 'baukit_audit_heads'::regcla
   not rewrite hashes to make it verify again; that would destroy the evidence the chain exists for.
 - An unexplained change: escalate to the security owner and follow the incident runbook.
 
-The alert stops once the next verification pass finds no broken chain. Record every firing and its
-cause in the incident log.
+The alert stops once a later verification pass reads every chain and finds none broken, in any worker. A restart
+of the worker does not stop it. It also stops when no pass sets a result for 50 hours and the worker that saw the
+break is gone, so check the time of the newest pass before you call it resolved. Workers on a baukit version before
+0.54.0 send no time. While such a worker runs, its own count fires the alert. Record every
+firing and its cause in the incident log.
 
 ## Escalation
 

@@ -46,6 +46,7 @@ use snapshot_app_bin::operations_router;
 use snapshot_app_bin::platform::product_erasure;
 use snapshot_app_bin::product_activity;
 use snapshot_app_bin::product_credentials;
+use snapshot_app_bin::product_pending_actions;
 use snapshot_app_bin::register_identity_provider_readiness;
 use snapshot_app_bin::spawn_secret_reload;
 use snapshot_app_bin::sync_trace;
@@ -180,7 +181,7 @@ impl Backend {
         let items = PostgresItemRepository::new(pool.clone())
             .with_job_trace(job_trace("api")?)
             .with_sync_trace(sync_trace.clone());
-        let item_service = ItemService::new(Arc::new(items), SystemClock, OsSecretRng);
+        let item_service = ItemService::new(Arc::new(items.clone()), SystemClock, OsSecretRng);
         let users = PostgresUserRepository::new(pool.clone(), erasure_service.store().clone());
         let credentials = product_credentials(&pool, &users)?;
         let verifier = auth_verifier(&config.product.auth, config.startup.budget).await?;
@@ -198,6 +199,7 @@ impl Backend {
                 config.product.consent.policy()?,
             ),
             credentials,
+            pending_actions: product_pending_actions(items, manage_url(config)?),
             activity: product_activity(&pool),
         };
         Ok(Self {
@@ -382,6 +384,7 @@ impl ApiPorts for ProductPorts {
     type Consent = crate::ProductConsentStore;
     type ApiTokens = crate::ProductApiTokenStore;
     type ClientGrants = crate::ProductClientGrantStore;
+    type PendingActions = crate::ProductPendingActionStore;
     type Activity = baukit_audit::PostgresActivityLog;
     type ActivityLabels = crate::ProductActivityLabels;
 }
@@ -1139,8 +1142,8 @@ pub use browser_session::{
 };
 pub use consent::ConsentConfig;
 pub use credentials::{
-    ProductApiTokenStore, ProductClientGrantStore, credential_api, manage_url,
-    product_credential_stores, product_credentials,
+    ProductApiTokenStore, ProductClientGrantStore, ProductPendingActionStore, credential_api,
+    manage_url, product_credential_stores, product_credentials, product_pending_actions,
 };
 pub use data_keys::{
     BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,

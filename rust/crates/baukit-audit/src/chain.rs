@@ -6,6 +6,11 @@ use crate::{
     canonical::{EntryHeader, Hash, chain_hash, payload_digest},
 };
 
+#[cfg(any(feature = "archive-job", feature = "test-support"))]
+pub(crate) const CONSENT_CHANGED: &str = "consent_changed";
+#[cfg(any(feature = "archive-job", feature = "test-support"))]
+pub(crate) const SUBJECT_ERASED: &str = "subject_erased";
+
 /// One persisted entry. `payload` is the stored event JSON, `None` once retention redacted it; its
 /// digest stays in the chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +36,16 @@ impl StoredEntry {
         self.payload
             .clone()
             .and_then(|payload| serde_json::from_value(payload).ok())
+    }
+
+    /// The class whose period the payload follows. A consent entry of version 1 stores another one.
+    #[cfg(feature = "archive-job")]
+    pub(crate) fn payload_class(&self) -> DataClass {
+        if self.event_type == CONSENT_CHANGED {
+            DataClass::Consent
+        } else {
+            self.data_class
+        }
     }
 
     #[must_use]

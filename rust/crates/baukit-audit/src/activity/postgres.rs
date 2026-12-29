@@ -306,48 +306,84 @@ pub(super) fn page_statement(
 }
 
 fn entry_from_row(row: &PgRow) -> Result<ActivityEntry, ActivityError> {
-    let occurred_at: SqlxTimestamp = row.try_get("occurred_at")?;
-    let count: i64 = row.try_get("item_count")?;
-    Ok(ActivityEntry {
-        id: row.try_get("id")?,
-        occurred_at: occurred_at.to_jiff(),
-        action: stored_code(row.try_get("action")?)?,
-        outcome: match row.try_get("outcome")? {
-            "succeeded" => Outcome::Succeeded,
-            "denied" => Outcome::Denied,
-            _ => return Err(ActivityError::Corrupt("unknown outcome")),
-        },
-        actor: match (row.try_get("actor_kind")?, row.try_get("member")?) {
-            ("self", _) => RecordedActor::Owner,
-            ("member", Some(account)) => RecordedActor::Member(account),
-            ("member", None) => RecordedActor::FormerMember,
-            ("support", _) => RecordedActor::Support,
-            ("system", _) => RecordedActor::System,
-            _ => return Err(ActivityError::Corrupt("unknown actor")),
-        },
-        via: match (row.try_get("via")?, row.try_get("via_id")?) {
-            ("session", None) => Via::Session,
-            ("api_token", Some(token)) => Via::ApiToken(token),
-            ("oauth_client", Some(grant)) => Via::OauthClient(grant),
-            ("system", None) => Via::System,
-            _ => return Err(ActivityError::Corrupt("unknown credential")),
-        },
-        target_kind: row
-            .try_get::<Option<&str>, _>("target_kind")?
-            .map(stored_code)
-            .transpose()?,
-        target_id: row.try_get("target_id")?,
-        count: u64::try_from(count)
-            .ok()
-            .and_then(NonZeroU64::new)
-            .ok_or(ActivityError::Corrupt("count is not positive"))?,
-        decision: match (row.try_get("decision")?, row.try_get("pending_action_id")?) {
-            (None, None) => None,
-            (Some("approved"), Some(id)) => Some(ActivityDecision::Approved(id)),
-            (Some("rejected"), Some(id)) => Some(ActivityDecision::Rejected(id)),
-            _ => return Err(ActivityError::Corrupt("unknown decision")),
-        },
-    })
+    let actor = match (row.try_get("actor_kind")?, row.try_get("member")?) {
+        ("self", _) => RecordedActor::Owner,
+        ("member", Some(account)) => RecordedActor::Member(account),
+        ("member", None) => RecordedActor::FormerMember,
+        ("support", _) => RecordedActor::Support,
+        ("system", _) => RecordedActor::System,
+        _ => return Err(UNKNOWN_ACTOR),
+    };
+    Ok(EntryColumns::read(row)?.into_entry(actor))
+}
+
+pub(crate) const UNKNOWN_ACTOR: ActivityError = ActivityError::Corrupt("unknown actor");
+
+/// An entry without its actor.
+pub(crate) struct EntryColumns {
+    pub(crate) id: Uuid,
+    pub(crate) occurred_at: Timestamp,
+    pub(crate) action: Code,
+    pub(crate) outcome: Outcome,
+    pub(crate) via: Via,
+    pub(crate) target_kind: Option<Code>,
+    pub(crate) target_id: Option<Uuid>,
+    pub(crate) count: NonZeroU64,
+    pub(crate) decision: Option<ActivityDecision>,
+}
+
+impl EntryColumns {
+    pub(crate) fn read(row: &PgRow) -> Result<Self, ActivityError> {
+        let occurred_at: SqlxTimestamp = row.try_get("occurred_at")?;
+        let count: i64 = row.try_get("item_count")?;
+        Ok(Self {
+            id: row.try_get("id")?,
+            occurred_at: occurred_at.to_jiff(),
+            action: stored_code(row.try_get("action")?)?,
+            outcome: match row.try_get("outcome")? {
+                "succeeded" => Outcome::Succeeded,
+                "denied" => Outcome::Denied,
+                _ => return Err(ActivityError::Corrupt("unknown outcome")),
+            },
+            via: match (row.try_get("via")?, row.try_get("via_id")?) {
+                ("session", None) => Via::Session,
+                ("api_token", Some(token)) => Via::ApiToken(token),
+                ("oauth_client", Some(grant)) => Via::OauthClient(grant),
+                ("system", None) => Via::System,
+                _ => return Err(ActivityError::Corrupt("unknown credential")),
+            },
+            target_kind: row
+                .try_get::<Option<&str>, _>("target_kind")?
+                .map(stored_code)
+                .transpose()?,
+            target_id: row.try_get("target_id")?,
+            count: u64::try_from(count)
+                .ok()
+                .and_then(NonZeroU64::new)
+                .ok_or(ActivityError::Corrupt("count is not positive"))?,
+            decision: match (row.try_get("decision")?, row.try_get("pending_action_id")?) {
+                (None, None) => None,
+                (Some("approved"), Some(id)) => Some(ActivityDecision::Approved(id)),
+                (Some("rejected"), Some(id)) => Some(ActivityDecision::Rejected(id)),
+                _ => return Err(ActivityError::Corrupt("unknown decision")),
+            },
+        })
+    }
+
+    pub(crate) fn into_entry(self, actor: RecordedActor) -> ActivityEntry {
+        ActivityEntry {
+            id: self.id,
+            occurred_at: self.occurred_at,
+            action: self.action,
+            outcome: self.outcome,
+            actor,
+            via: self.via,
+            target_kind: self.target_kind,
+            target_id: self.target_id,
+            count: self.count,
+            decision: self.decision,
+        }
+    }
 }
 
 fn stored_code(value: &str) -> Result<Code, ActivityError> {

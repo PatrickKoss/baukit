@@ -83,6 +83,7 @@ mod metrics;
 mod model;
 mod port;
 mod record;
+mod record_key;
 mod version;
 
 pub use cipher::{CredentialCipher, KEY_LENGTH, NONCE_LENGTH};
@@ -96,6 +97,7 @@ pub use metrics::CREDENTIAL_VAULT_OPERATIONS_TOTAL;
 pub use model::{CredentialSecrets, EncryptedCredentials, EncryptedField};
 pub use port::CredentialVault;
 pub use record::SealedCredentials;
+pub use record_key::RecordKey;
 pub use version::{CredentialVersion, Replacement, StoredCredentials, VersionedCredentialVault};
 
 #[cfg(test)]

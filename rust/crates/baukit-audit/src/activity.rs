@@ -26,4 +26,6 @@ pub use port::TransactionalActivityLog;
 pub use port::{ACTIVITY_RETENTION, ActivityLog, activity_purges};
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresActivityLog;
+#[cfg(feature = "archive-job")]
+pub(crate) use postgres::{EntryColumns, UNKNOWN_ACTOR};
 pub use security::{AffectedAccount, SecurityActivity};

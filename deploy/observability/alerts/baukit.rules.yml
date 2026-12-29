@@ -294,7 +294,27 @@ groups:
       - alert: BaukitAuditChainBroken
         expr: |
           max by (product, service, environment, namespace) (
-            audit_chain_broken_tenants{service!=""}
+            (
+              last_over_time(audit_chain_broken_tenants{service!=""}[50h])
+              and
+              (
+                last_over_time(audit_chain_last_verified_timestamp_seconds{service!=""}[50h])
+                == on (product, service, environment, namespace) group_left ()
+                max by (product, service, environment, namespace) (last_over_time(audit_chain_last_verified_timestamp_seconds{service!=""}[50h]))
+              )
+            )
+            or
+            (
+              audit_chain_broken_tenants{service!=""}
+              unless
+              audit_chain_last_verified_timestamp_seconds{service!=""}
+            )
+            or
+            (
+              last_over_time(audit_chain_broken_tenants{service!=""}[50h])
+              unless on (product, service, environment, namespace)
+              last_over_time(audit_chain_last_verified_timestamp_seconds{service!=""}[50h])
+            )
           ) > 0
         labels:
           severity: critical
@@ -302,6 +322,77 @@ groups:
           summary: An audit chain is broken
           description: '{{ $value }} tenant audit chains in {{ $labels.service }} failed verification. Audit entries changed after they were written.'
           runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+
+      - alert: BaukitAuditArchiveBroken
+        expr: |
+          max by (product, service, environment, namespace) (
+            last_over_time(audit_archive_broken_chains{service!=""}[50h])
+            and
+            (
+              last_over_time(audit_archive_last_verified_timestamp_seconds{service!=""}[50h])
+              == on (product, service, environment, namespace) group_left ()
+              max by (product, service, environment, namespace) (last_over_time(audit_archive_last_verified_timestamp_seconds{service!=""}[50h]))
+            )
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Archived audit entries are missing or changed
+          description: '{{ $value }} audit chains or activity segments in the archive of {{ $labels.service }} failed verification. The archive holds the only copy of the entries that left the database.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-broken
+
+      - alert: BaukitAuditArchiveOverdue
+        expr: |
+          max by (product, service, environment, namespace) (
+            last_over_time(audit_archive_oldest_due_age_seconds{service!=""}[26h])
+            and
+            (
+              last_over_time(audit_archive_oldest_due_updated_timestamp_seconds{service!=""}[26h])
+              == on (product, service, environment, namespace) group_left ()
+              max by (product, service, environment, namespace) (last_over_time(audit_archive_oldest_due_updated_timestamp_seconds{service!=""}[26h]))
+            )
+          ) > 106 * 86400
+        for: 2d
+        labels:
+          severity: warning
+        annotations:
+          summary: Old audit entries do not reach the archive
+          description: 'The oldest entry in the database of {{ $labels.service }} that should be in the audit archive is {{ $value | humanizeDuration }} old. A run every day takes entries at 99 days.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-overdue
+
+      - alert: BaukitAuditArchiveExpiredHeld
+        expr: |
+          max by (product, service, environment, namespace) (
+            last_over_time(audit_archive_oldest_held_age_seconds{service!=""}[26h])
+            and
+            (
+              last_over_time(audit_archive_oldest_held_updated_timestamp_seconds{service!=""}[26h])
+              == on (product, service, environment, namespace) group_left ()
+              max by (product, service, environment, namespace) (last_over_time(audit_archive_oldest_held_updated_timestamp_seconds{service!=""}[26h]))
+            )
+          ) > 4 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: The audit archive keeps expired personal data
+          description: 'An object in the audit archive of {{ $labels.service }} should have been deleted {{ $value | humanizeDuration }} ago. A run every day deletes what expired.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-expired-held
+
+      - alert: BaukitAuditArchiveRefused
+        expr: |
+          max by (product, service, environment, namespace) (last_over_time(audit_archive_refused_timestamp_seconds{service!=""}[50h]))
+          >
+          (
+            max by (product, service, environment, namespace) (last_over_time(audit_archive_claimed_timestamp_seconds{service!=""}[50h]))
+            or
+            max by (product, service, environment, namespace) (last_over_time(audit_archive_refused_timestamp_seconds{service!=""}[50h])) * 0
+          )
+        labels:
+          severity: critical
+        annotations:
+          summary: The audit archive does not trust its store
+          description: 'The archive job of {{ $labels.service }} found a store that does not belong to its database. It archives and deletes nothing until a person looked at it.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-refused
 
   - name: baukit-assertion-alerts
     rules:
@@ -456,9 +547,9 @@ groups:
       - alert: BaukitMaintenanceStale
         expr: |
           (
-            count by (product, service, environment, namespace) (worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""})
+            count by (product, service, environment, namespace) (last_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[1h]))
             and
-            count by (product, service, environment, namespace) (worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""} offset 50h)
+            count by (product, service, environment, namespace) (last_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[1h] offset 50h))
           )
           unless
           count by (product, service, environment, namespace) (
@@ -467,7 +558,7 @@ groups:
             (
               max_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[50h]) > 0
               unless
-              worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""} offset 50h
+              last_over_time(worker_job_runs_total{job_kind="retention.purge", outcome="success", service!=""}[1h] offset 50h)
             )
           )
         for: 1h
@@ -477,6 +568,31 @@ groups:
           summary: The daily maintenance run has not succeeded for two days
           description: '{{ $labels.service }} in {{ $labels.namespace }} has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
           runbook_url: RUNBOOK_BASE_URL/maintenance-stale
+
+      - alert: BaukitAuditArchiveStale
+        expr: |
+          (
+            count by (product, service, environment, namespace) (last_over_time(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[1h]))
+            and
+            count by (product, service, environment, namespace) (last_over_time(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[1h] offset 50h))
+          )
+          unless
+          count by (product, service, environment, namespace) (
+            increase(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[50h]) > 0
+            or
+            (
+              max_over_time(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[50h]) > 0
+              unless
+              last_over_time(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[1h] offset 50h)
+            )
+          )
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The daily audit archive run has not succeeded for two days
+          description: '{{ $labels.service }} in {{ $labels.namespace }} has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
 
       - alert: BaukitMaintenancePurgeFailed
         expr: |

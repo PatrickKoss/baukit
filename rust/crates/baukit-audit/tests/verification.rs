@@ -14,8 +14,8 @@ use std::{
 use baukit_audit::{
     Actor, AuditChain, AuditError, AuditEvent, AuditLog, AuditMaintenanceJob,
     BROKEN_TENANTS_METRIC, BillingChange, BillingReference, ChainBreak, ChainHead,
-    ChainVerification, ChainVerifier, Code, ConsentChange, DataClass, LoginMethod,
-    MAINTENANCE_JOB_TYPE, MemoryAuditLog, Outcome, RetentionBatch, RetentionCursor,
+    ChainVerification, ChainVerifier, Code, ConsentChange, DataClass, LAST_VERIFIED_METRIC,
+    LoginMethod, MAINTENANCE_JOB_TYPE, MemoryAuditLog, Outcome, RetentionBatch, RetentionCursor,
     RetentionPolicy, StoredEntry, SubjectRef, TenantId, TenantVerification, purges,
 };
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, PurgeError, Purges};
@@ -468,17 +468,20 @@ async fn an_entry_behind_the_head_is_a_break() -> Result<(), TestError> {
     Ok(())
 }
 
-fn broken_tenants(recorder: &DebuggingRecorder) -> Option<f64> {
-    recorder
-        .snapshotter()
-        .snapshot()
-        .into_vec()
-        .into_iter()
-        .find(|(key, ..)| key.key().name() == BROKEN_TENANTS_METRIC)
-        .and_then(|(.., value)| match value {
-            DebugValue::Gauge(gauge) => Some(gauge.into_inner()),
-            DebugValue::Counter(_) | DebugValue::Histogram(_) => None,
-        })
+const LATER_THAN_2001: f64 = 1_000_000_000.0;
+
+/// The broken tenants and the verification time set since the last call, which a snapshot resets to zero.
+fn drain_gauges(recorder: &DebuggingRecorder) -> [Option<f64>; 2] {
+    let samples = recorder.snapshotter().snapshot().into_vec();
+    [BROKEN_TENANTS_METRIC, LAST_VERIFIED_METRIC].map(|name| {
+        samples
+            .iter()
+            .find(|(key, ..)| key.key().name() == name)
+            .and_then(|(.., value)| match value {
+                DebugValue::Gauge(gauge) => Some(gauge.into_inner()),
+                DebugValue::Counter(_) | DebugValue::Histogram(_) => None,
+            })
+    })
 }
 
 #[tokio::test]
@@ -487,19 +490,27 @@ async fn an_unreadable_chain_fails_the_pass_and_keeps_the_alert() -> Result<(), 
     let _guard = metrics::set_default_local_recorder(&recorder);
     let log = log_of(3).await?;
     append_to(&log, OTHER_TENANT, 1, 3).await?;
+    let unreadable = ChainVerification::new(BusyLog::new(&log, unedited).unreadable(TENANT));
 
-    let unreadable = BusyLog::new(&log, unedited).unreadable(TENANT);
-    let pass = ChainVerification::new(unreadable).verify_all().await;
+    let pass = unreadable.verify_all().await;
     assert!(matches!(pass, Err(AuditError::Corrupt("unreadable row"))));
-    assert_eq!(broken_tenants(&recorder), None, "nobody knows");
+    assert_eq!(drain_gauges(&recorder), [None, None], "nobody knows");
 
     let also_broken = BusyLog::new(&log, tampered::<2>).unreadable(TENANT);
     let pass = ChainVerification::new(also_broken).verify_all().await;
     assert!(pass.is_err());
-    assert_eq!(broken_tenants(&recorder), Some(1.0), "the other tenant");
+    assert!(unreadable.verify_all().await.is_err());
+    let [broken, verified] = drain_gauges(&recorder);
+    assert_eq!(broken, Some(1.0), "the other tenant");
+    assert!(verified > Some(LATER_THAN_2001), "{verified:?}");
+
+    assert!(unreadable.verify_all().await.is_err());
+    assert_eq!(drain_gauges(&recorder), [Some(0.0); 2], "no gauge was set");
 
     ChainVerification::new(log).verify_all().await?;
-    assert_eq!(broken_tenants(&recorder), Some(0.0));
+    let [broken, verified] = drain_gauges(&recorder);
+    assert_eq!(broken, Some(0.0));
+    assert!(verified > Some(LATER_THAN_2001), "{verified:?}");
     Ok(())
 }
 

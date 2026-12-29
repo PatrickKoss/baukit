@@ -189,7 +189,30 @@ pub fn add(cluster: &Cluster<'_>, graph: &mut Graph) -> Result<()> {
             ));
         }
     }
+    add_unmatched_namespaces(cluster, graph);
     Ok(())
+}
+
+/// A policy for a namespace that no manifest creates permits nothing on the map.
+fn add_unmatched_namespaces(cluster: &Cluster<'_>, graph: &mut Graph) {
+    for policy in &cluster.policies {
+        let matches_none = [Side::Egress, Side::Ingress]
+            .into_iter()
+            .filter(|side| side.applies(policy))
+            .flat_map(|side| {
+                side.rules(policy)
+                    .iter()
+                    .flat_map(move |rule| side.peers(rule))
+            })
+            .filter_map(|peer| peer.pointer("/namespaceSelector"))
+            .any(|selector| !cluster.places.has_match(selector));
+        if matches_none {
+            graph.add_gap(format!(
+                "{} has a namespaceSelector that matches no rendered namespace",
+                reference(policy)
+            ));
+        }
+    }
 }
 
 fn add_pair(

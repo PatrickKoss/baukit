@@ -1,4 +1,7 @@
-{% raw %}export const englishPermissions = {
+{% raw %}import { englishObjects, germanObjects } from './object-copy';
+
+export const englishPermissions = {
+  objects: englishObjects,
   title: 'Assistants and API tokens',
   intro: 'See who can reach your data besides you, what they may do, and take the access away.',
   loadingAccount: 'Loading your account…',
@@ -144,6 +147,7 @@
 };
 
 export const germanPermissions: typeof englishPermissions = {
+  objects: germanObjects,
   title: 'Assistenten und API-Token',
   intro:
     'Sieh nach, wer außer dir an deine Daten kommt und was erlaubt ist, und nimm den Zugriff zurück.',

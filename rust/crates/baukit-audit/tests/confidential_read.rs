@@ -1,6 +1,6 @@
 //! The `confidential_read` event: its documented encoding, and the repository pattern that writes
 //! one entry per read of a record holding a `confidential-prototype` column.
-use std::{error::Error, path::PathBuf};
+use std::error::Error;
 
 use baukit_audit::{
     Actor, AuditAction, AuditError, AuditEvent, AuditEvents, Code, Confidential, ConfidentialRead,
@@ -143,7 +143,7 @@ async fn entries(pool: &PgPool) -> Result<Vec<(String, serde_json::Value)>, Box<
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_read_of_a_prototype_record_writes_exactly_one_entry() -> TestResult {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = crate::migrations::migrations()?;
     let container = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(container.connection_url()).await?;
     sqlx::query("CREATE TABLE prototypes (id uuid PRIMARY KEY, owner_id text NOT NULL, drawing text NOT NULL)")
@@ -186,7 +186,7 @@ async fn a_read_of_a_prototype_record_writes_exactly_one_entry() -> TestResult {
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn an_export_names_the_account_only_when_it_asked_itself() -> TestResult {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = crate::migrations::migrations()?;
     let container = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(container.connection_url()).await?;
     let audit = PostgresAuditEvents::new(pool.clone(), TenantId::new("tenant-a")?);
