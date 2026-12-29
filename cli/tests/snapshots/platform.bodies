@@ -5034,7 +5034,23 @@ ALTER TABLE spend_holds
     FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
 ALTER TABLE spend_holds VALIDATE CONSTRAINT spend_holds_owner_fk;
 
-=== 828 backend/migrations/0038_platform.sql
+=== 615 backend/migrations/0039_baukit_jobs_claims.sql
+-- Count the claims of a job, so that every lease has its own number.
+--
+-- A claim adds one, and no other statement writes the column. `attempts` goes
+-- down when a release gives an attempt back and starts at zero after a requeue,
+-- so the store compares `claims` in every write that needs a lease. Copy this
+-- file after 0010_baukit_jobs_trace_seq.sql and apply it before the first worker
+-- of this version starts.
+--
+-- A constant default does not rewrite the table.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0;
+
+=== 828 backend/migrations/0040_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -7319,7 +7335,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0038_platform.sql"
+migration = "backend/migrations/0040_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
