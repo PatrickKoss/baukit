@@ -108,6 +108,8 @@ E2E_WEB_PORT=5183 corepack pnpm exec playwright test --config e2e/playwright.sta
 `e2e/stack/session.spec.ts` covers the browser session against the real backend: a reload restores the session from the HttpOnly cookie, two tabs reloading together send one refresh, a reload with the API unreachable keeps the account, signing out in one tab signs out the other, Web Storage and IndexedDB never hold a token, a foreign origin gets no token by fetch, form post or forged `Origin`, and `/auth/session/*` answers with `Cache-Control: no-store` and `nosniff`. Baukit's fixture gate runs these specs in a disposable Compose project with no host ports.
 {% if context.backend %}
 `e2e/stack/activity.spec.ts` creates an API token on the permission page, creates an item with it and expects both on the activity page, with the name of the token.
+
+`e2e/stack/chosen-objects.spec.ts` limits an API token {% if context.auth_oidc %}and a connected assistant {% endif %}to one item on the permission page. It then expects the API to answer for that item, 404 for another item and 403 `selection_unsupported` for a new item and for the sync.{% if context.auth_oidc %} The assistant is a public client that the spec adds to the realm with `createKeycloakTestClient`.{% endif %}
 {% endif %}
 ### Write a page test that starts signed in
 
