@@ -50,11 +50,12 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit keys status FILE` | Shows the age of the root keys and whether the previous one may go. |
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
+| `baukit platform architecture` | Maps which app calls which app, platform part and vendor, from the manifests of a GitOps repository. See [`baukit platform architecture`](#baukit-platform-architecture). |
 
 `new`, `doctor`, `generate`, `release`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict,
 `models trace` and `models verify` on a rejected trace, and `models coverage` on a gap; all four exit 2 when
-they cannot run; the
+they cannot run. `platform architecture` exits 1 when `--check` finds a stale file and 2 when it cannot run. The
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
 
 ## `baukit new`
@@ -920,6 +921,97 @@ hosting = "Hetzner Falkenstein" # optional
 `baukit check architecture`. `make architecture` runs the command through `make/baukit.mk`, which
 the template owns.
 
+## `baukit platform architecture`
+
+```sh
+baukit platform architecture --write [--update] [--charts fetch|cached] [--png DIR]
+baukit platform architecture --check [--charts fetch|cached] [--png DIR]
+```
+
+Run it in the checkout of a Flux GitOps repository. It renders every object that Flux would apply and writes three
+files:
+
+| File | Holds |
+| --- | --- |
+| `docs/platform-architecture.md` | Pictures of the calls between apps, of external services, of requests through objects and of each app with its neighbours, tables for shared services and network paths, and the gaps. |
+| `docs/platform-architecture.json` | Every node and arrow with the object, file and variable that proves it. |
+| `platform-map.lock` | The commit of every app that the map was drawn from. |
+
+The files name your apps and vendors, so commit them only to a private repository. They hold no value of a
+Secret.
+
+The command needs `git`, `tar`, `flux`, `helm` and `kustomize` in `PATH`, and no cluster.
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--write` | | Writes the files. Apps that the lock lacks are added to it, the others keep their commit. |
+| `--update` | off | With `--write`, moves every app to the newest commit that its checkout has fetched. Run `git fetch` in the checkouts first. |
+| `--check` | | Writes nothing. Renders the locked commits and exits 1 when a file is stale. |
+| `--root DIR` | `.` | The checkout of the GitOps repository. |
+| `--cluster PATH` | the only folder in `clusters/` | The folder of the cluster, such as `clusters/example`. |
+| `--checkouts DIR` | the parent of the root | Holds a checkout of every app, each in a folder with the name of its repository. |
+| `--chart-cache DIR` | `.helm-cache` | Where downloaded charts are, relative to the root. Keep it out of Git. |
+| `--charts` | `fetch` with `--write`, `cached` with `--check` | Whether a missing chart may come from the network. |
+| `--png DIR` | off | Also draws every picture as a PNG file. Installs the pinned merman-cli and font below `.tools` of the root or `BAUKIT_TOOLS_DIR`. A picture of 4096 pixels or more fails the export. |
+
+`--check` names what changed:
+
+```text
+docs/platform-architecture.json is stale
+new arrow: app/orders -> app/billing (http)
+docs/platform-architecture.md is stale
+run `baukit platform architecture --write` and commit the files
+```
+
+### Check the map in CI
+
+`--check` reads the locked commit of every app, so CI needs a clone of each app with that commit in its history. A
+shallow clone lacks it. Clone each app of `platform-map.lock` next to the GitOps repository:
+
+```sh
+git clone --no-checkout --single-branch --branch main https://git.example/acme/orders.git ../orders
+```
+
+CI also needs the charts. Cache `.helm-cache`, or pass `--charts fetch`.
+
+### Correct the map
+
+`platform-map.toml` in the root of the GitOps repository adds what no manifest says:
+
+```toml
+not_a_call = ["ORDERS__PUBLIC__URL"]
+
+[[member]]
+namespace = "orders-jobs"
+node = "app/orders"
+
+[groups]
+"platform/search" = "data"
+
+[kinds."widgets.example/Widget"]
+readers = ["widgets/widget-operator"]
+role = "request"
+```
+
+- `not_a_call` lists variables whose address the app never calls.
+- `[[member]]` gives a namespace, or with `workload` one workload in it, another node.
+- `[groups]` sets the group of a node in the JSON file.
+- `[kinds]` names the accounts, as `<namespace>/<account>`, that act on a kind baukit doesn't know. `role` is
+  `request`, `delivery` or `platform`, and the picture shows only requests. Without an entry the command fails and
+  names the kind and its file.
+
+### What the map can't show
+
+Without an `observed.json` in the root of the GitOps repository nobody has seen a call, so every arrow is dotted or
+dashed. `observed.json` has the format of the JSON file above with `"source": "observed"`. A call that its
+metrics or traces show gets a solid arrow. A network flow that no file explains gets a dashed grey one.
+
+`## Gaps` in the page starts with what no render can know, such as an address that exists only in a Secret or a CI
+job that writes to Git. After it comes each gap of this platform with its file, such as a chart that isn't cached.
+An app that holds a public address only to name it gets one line with the variables and no arrow. An object of the
+GitOps repository that belongs to the whole cluster, such as a `ClusterIssuer`, has no owner. It gets neither an arrow
+nor a line.
+
 ## The control catalog
 
 `compliance/controls.toml` lists baukit controls `BK-nn`. A product file adds its own controls with another prefix; see [Compliance](compliance.md). Each has a title, a statement, the
@@ -958,4 +1050,5 @@ committed file against it.
 - [Scaffold a product](scaffolding.md)
 - [ADR 0010: scaffolding lifecycle](../adr/0010-scaffolding-lifecycle.md)
 - [ADR 0013: code rules enforced by baukit check](../adr/0013-code-rules-enforced-by-baukit-check.md)
+- [ADR 0045: the map of a platform](../adr/0045-platform-map-from-manifests.md)
 - `cli/src/main.rs`, `cli/src/check/mod.rs`, `cli/src/doctor.rs`

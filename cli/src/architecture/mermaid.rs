@@ -1,5 +1,5 @@
 /// A Mermaid node id: lowercase ASCII letters, digits and `_`, starting with a letter.
-pub(super) fn id(prefix: &str, name: &str) -> String {
+pub(crate) fn id(prefix: &str, name: &str) -> String {
     let mut id = String::from(prefix);
     for character in name.chars() {
         if character.is_ascii_alphanumeric() {
@@ -13,7 +13,7 @@ pub(super) fn id(prefix: &str, name: &str) -> String {
 
 /// A quoted label. Lines join with `<br/>`; characters Mermaid would read as syntax become
 /// entity codes.
-pub(super) fn label(lines: &[&str]) -> String {
+pub(crate) fn label(lines: &[&str]) -> String {
     let escaped: Vec<String> = lines.iter().map(|line| escape(line)).collect();
     format!("\"{}\"", escaped.join("<br/>"))
 }
@@ -34,28 +34,78 @@ fn escape(text: &str) -> String {
     out
 }
 
+/// How an arrow of [`Flowchart::arrow`] looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Line {
+    Solid,
+    Dotted,
+    Dashed,
+    DashedGrey,
+}
+
+impl Line {
+    fn arrow(self) -> &'static str {
+        match self {
+            Self::Dotted => "-.->",
+            Self::Solid | Self::Dashed | Self::DashedGrey => "-->",
+        }
+    }
+
+    fn style(self) -> Option<&'static str> {
+        match self {
+            Self::Solid | Self::Dotted => None,
+            Self::Dashed => Some("stroke-dasharray:9 5"),
+            Self::DashedGrey => Some("stroke:#9aa0a6,stroke-dasharray:9 5"),
+        }
+    }
+}
+
 /// A `flowchart LR` built line by line.
 #[derive(Default)]
-pub(super) struct Flowchart {
+pub(crate) struct Flowchart {
     lines: Vec<String>,
     depth: usize,
+    arrows: usize,
 }
 
 impl Flowchart {
-    pub(super) fn node(&mut self, id: &str, lines: &[&str]) {
+    pub(crate) fn node(&mut self, id: &str, lines: &[&str]) {
         self.push(&format!("{id}[{}]", label(lines)));
     }
 
-    pub(super) fn edge(&mut self, from: &str, to: &str, lines: &[&str]) {
+    pub(crate) fn node_of_class(&mut self, id: &str, lines: &[&str], class: &str) {
+        self.push(&format!("{id}[{}]:::{class}", label(lines)));
+    }
+
+    pub(crate) fn class(&mut self, name: &str, style: &str) {
+        self.push(&format!("classDef {name} {style}"));
+    }
+
+    pub(crate) fn edge(&mut self, from: &str, to: &str, lines: &[&str]) {
+        self.arrows += 1;
         self.push(&format!("{from} -->|{}| {to}", label(lines)));
     }
 
-    pub(super) fn open(&mut self, id: &str, title: &str) {
+    /// An arrow in a style of its own, without a label when `lines` is empty.
+    pub(crate) fn arrow(&mut self, from: &str, to: &str, lines: &[&str], line: Line) {
+        let text = if lines.is_empty() {
+            String::new()
+        } else {
+            format!("|{}|", label(lines))
+        };
+        self.push(&format!("{from} {}{text} {to}", line.arrow()));
+        if let Some(style) = line.style() {
+            self.push(&format!("linkStyle {} {style}", self.arrows));
+        }
+        self.arrows += 1;
+    }
+
+    pub(crate) fn open(&mut self, id: &str, title: &str) {
         self.push(&format!("subgraph {id}[{}]", label(&[title])));
         self.depth += 1;
     }
 
-    pub(super) fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.depth = self.depth.saturating_sub(1);
         self.push("end");
     }
@@ -65,7 +115,7 @@ impl Flowchart {
             .push(format!("{}{line}", "  ".repeat(self.depth + 1)));
     }
 
-    pub(super) fn finish(&self) -> String {
+    pub(crate) fn finish(&self) -> String {
         let mut out = String::from("```mermaid\nflowchart LR\n");
         for line in &self.lines {
             out.push_str(line);
