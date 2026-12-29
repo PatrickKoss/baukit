@@ -6,9 +6,16 @@ import {
   isSafeInteger,
   isString,
   isStringArray,
+  nullable,
 } from '@baukit/type-guards';
 
 import { isMissingOr, isTime, parsedAnswer } from './answer.js';
+import {
+  createSelectableObjectsClient,
+  isChosenResources,
+  type ChosenResources,
+  type SelectableObjectsClient,
+} from './chosen-objects-api.js';
 import { isApiError, type ApiRequestInit, type FetchImplementation } from './index.js';
 
 /** What a permission allows. `send`, `spend` and `fetch` reach outside the account. */
@@ -21,6 +28,8 @@ export interface Permission {
   readonly scope: string;
   readonly action: PermissionAction;
   readonly onByDefault: boolean;
+  /** The type of object that can limit this permission, such as `item`. Missing when nothing can. */
+  readonly within?: string;
 }
 
 interface Credential {
@@ -31,6 +40,8 @@ interface Credential {
   readonly writeLimitPerDay?: number;
   /** Most units to spend on one day in UTC. Missing without a limit. */
   readonly spendLimitPerDay?: number;
+  /** The only objects it reaches. Missing or `null` when it reaches all. */
+  readonly resources?: ChosenResources | null;
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly lastUsedAt?: string;
@@ -61,6 +72,8 @@ export interface NewApiToken {
   readonly writeLimitPerDay?: number;
   /** Most units to spend on one day in UTC. Without it there is no limit. */
   readonly spendLimitPerDay?: number;
+  /** The only objects it reaches. Without it, all. */
+  readonly resources?: ChosenResources;
   readonly expiresInDays: number;
 }
 
@@ -72,6 +85,8 @@ export interface AgentGrantChange {
   readonly writeLimitPerDay?: number | null;
   /** Without it the limit stays, and `null` removes it. */
   readonly spendLimitPerDay?: number | null;
+  /** Without it the choice of objects stays, and `null` opens the grant to all. */
+  readonly resources?: ChosenResources | null;
   readonly expiresAt: string;
 }
 
@@ -79,7 +94,7 @@ export interface AgentGrantChange {
  * The lists take `passNetworkHold`. Each change counts as a press: it goes out although network failures
  * hold the origin, so call it only for a person who pressed a button.
  */
-export interface PermissionsClient {
+export interface PermissionsClient extends SelectableObjectsClient {
   readonly permissions: (init?: ApiRequestInit) => Promise<readonly Permission[]>;
   readonly apiTokens: (init?: ApiRequestInit) => Promise<readonly ApiToken[]>;
   /**
@@ -107,7 +122,8 @@ function isPermission(value: unknown): value is Permission {
     isRecord(value) &&
     isNonEmptyString(value['scope']) &&
     isAction(value['action']) &&
-    isBoolean(value['onByDefault'])
+    isBoolean(value['onByDefault']) &&
+    isMissingOr(isNonEmptyString, value['within'])
   );
 }
 
@@ -121,6 +137,7 @@ function isPermissionList(
   );
 }
 
+const isResources = nullable(isChosenResources);
 const isDailyLimit = (value: unknown): value is number => isSafeInteger(value) && value > 0;
 
 function isCredential(value: unknown): value is Credential & Record<string, unknown> {
@@ -130,6 +147,7 @@ function isCredential(value: unknown): value is Credential & Record<string, unkn
     isStringArray(value['permissions']) &&
     isMissingOr(isDailyLimit, value['writeLimitPerDay']) &&
     isMissingOr(isDailyLimit, value['spendLimitPerDay']) &&
+    isMissingOr(isResources, value['resources']) &&
     isTime(value['createdAt']) &&
     isTime(value['expiresAt']) &&
     isMissingOr(isTime, value['lastUsedAt']) &&
@@ -210,6 +228,7 @@ export function createPermissionsClient(fetch: FetchImplementation): Permissions
   const token = (id: string): string => `/api-tokens/${encodeURIComponent(id)}`;
   const grant = (id: string): string => `/agent-grants/${encodeURIComponent(id)}`;
   return {
+    ...createSelectableObjectsClient(fetch),
     permissions: async (init) =>
       (await parsed(fetch('/permissions', init), isPermissionList)).permissions,
     apiTokens: (init) => parsed(fetch('/api-tokens', init), isListOf(isApiToken)),

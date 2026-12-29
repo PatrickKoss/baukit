@@ -10,9 +10,9 @@ import {
 
 import { AccessibleDialog } from '../accessible-dialog';
 import { TextField } from '../text-field';
+import { AccessFields } from './access-fields';
 import { DialogEnd, type DialogState } from './dialog-parts';
-import { ExpiryField, PermissionFields } from './form-fields';
-import { LimitFields } from './limit-fields';
+import { ExpiryField } from './form-fields';
 import { useTexts } from './texts';
 import { useFormErrors } from './use-form-errors';
 
@@ -28,7 +28,7 @@ export function TokenDialog({
   const [form, setForm] = useState(() => newTokenForm(known));
   const name = useRef<HTMLInputElement>(null);
   const firstPermission = useRef<HTMLInputElement>(null);
-  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, {
+  const errors = useFormErrors(state.failure, {
     name,
     permissions: firstPermission,
   });
@@ -37,8 +37,8 @@ export function TokenDialog({
   };
   const submit = (): void => {
     const fields = invalidTokenFields(known, form);
-    mark(fields);
-    if (fields.length === 0) onSubmit(newToken(form));
+    errors.mark(fields);
+    if (fields.length === 0) onSubmit(newToken(known, form));
   };
   return (
     <AccessibleDialog
@@ -56,7 +56,7 @@ export function TokenDialog({
       >
         <TextField
           autoComplete="off"
-          error={errorOf('name', copy.fieldError.name)}
+          error={errors.errorOf('name', copy.fieldError.name)}
           help={copy.form.nameHelp}
           inputRef={name}
           label={copy.form.name}
@@ -65,26 +65,17 @@ export function TokenDialog({
           }}
           value={form.name}
         />
-        <PermissionFields
-          error={errorOf('permissions', copy.fieldError.permissions)}
-          firstRef={firstPermission}
-          held={[]}
-          known={known}
-          onChange={(permissions) => {
-            change({ permissions });
-          }}
-          selected={form.permissions}
-        />
-        <LimitFields
-          errorOf={errorOf}
+        <AccessFields
+          errors={errors}
+          firstPermission={firstPermission}
           form={form}
-          inputRefs={limitInputs}
           known={known}
           onChange={change}
+          permissionsError={copy.fieldError.permissions}
         />
         <ExpiryField
           days={form.expiresInDays}
-          error={errorOf('expiresInDays', copy.fieldError.expiry)}
+          error={errors.errorOf('expiresInDays', copy.fieldError.expiry)}
           onChange={(days) => {
             if (days !== undefined) change({ expiresInDays: days });
           }}
