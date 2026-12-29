@@ -2,10 +2,18 @@
 \* M-20: old audit and activity entries move from PostgreSQL into an object store, and expire there.
 \* Guards: rust/crates/baukit-audit/src/postgres.rs
 \* Guards: rust/crates/baukit-audit/src/activity/postgres.rs
+\* Guards: rust/crates/baukit-audit/src/archive_job/activity_run.rs
+\* Guards: rust/crates/baukit-audit/src/archive_job/chain_run.rs
+\* Guards: rust/crates/baukit-audit/src/archive_job/cleanup.rs
+\* Guards: rust/crates/baukit-audit/src/archive_job/postgres.rs
+\* Guards: rust/crates/baukit-audit/src/archive_job/postgres_activity.rs
+\* Guards: rust/crates/baukit-audit/src/archive_job/postgres_cleanup.rs
+\* Guards: rust/crates/baukit-audit/src/archive_job/postgres_feed_keys.rs
+\* Guards: rust/crates/baukit-audit/src/archive_job/stores.rs
 \* Mutant: models/AuditArchive/AuditArchive.tla: `job[w] = s => pc[w] = "commit"` -> `job[w] = s => TRUE`
 \* Mutant: models/AuditArchive/AuditArchive.tla: `IF Verified(job[w]) THEN` -> `IF TRUE THEN`
 \* Mutant: models/AuditArchive/AuditArchive.tla: `/\ rows[s] \subseteq expired` -> `/\ rows[s] # {}`
-\* Synced: a8489b73da7ab5709b255708b6211d868829fc90
+\* Synced: 4e691edd1430536b3f13e4945bda0b4274141797
 (* One stream of entries, workers that move them in segments, and a cleanup
    that removes what expired or was given up. The chain stream keeps the order
    and the anchor of the hash chain. The activity stream has a key per user,
@@ -128,6 +136,7 @@ Erase(u) ==
     /\ UNCHANGED <<written, anchor, expired, segment, store, workers, faults, reader>>
 
 \* The purge that exists today deletes expired rows that were never archived.
+\* trace: not observed (the job refuses a retention period that ends before the archive takes the entry)
 PurgeHot(e) ==
     /\ e \in hot \cap expired
     /\ ~Chain \/ (Design = "hot_retention" /\ e = anchor)
@@ -310,6 +319,7 @@ DeleteRow(s) ==
 
 See(entries) == seen' = seen \cup entries
 
+\* trace: not observed (a reader changes nothing)
 ReadFirst ==
     /\ Reader # "off"
     /\ reading = "idle"
@@ -318,6 +328,7 @@ ReadFirst ==
     /\ See(IF Reader = "hot_first" THEN hot ELSE Archived)
     /\ UNCHANGED <<log, users, segment, store, workers, faults>>
 
+\* trace: not observed (a reader changes nothing)
 ReadSecond ==
     /\ reading = "half"
     /\ reading' = "done"

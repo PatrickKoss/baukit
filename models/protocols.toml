@@ -66,3 +66,9 @@ name = "client-grant-recheck"
 table = "client_grants"
 model = "GrantRevoke"
 test = "rust/crates/baukit-auth/tests/grant_revoke_trace.rs#grant_revoke_trace_matches_the_model"
+
+[[protocol]]
+name = "audit-archive"
+table = "baukit_audit_archive_segments"
+model = "AuditArchive"
+test = "rust/crates/baukit-audit/src/archive_job/cleanup/trace_tests.rs#audit_archive_chain_trace_matches_the_model"

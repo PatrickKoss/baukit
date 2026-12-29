@@ -1,0 +1,13 @@
+{"v":1,"model":"AuditArchive","seq":1,"clock":1,"node":"activity","event":"Write","args":{"entry":1},"state":{"hot":"1","keyed":"","stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":2,"clock":2,"node":"activity","event":"Write","args":{"entry":2},"state":{"hot":"1 2","keyed":"","stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":3,"clock":3,"node":"activity","event":"Begin","args":{"worker":"w1","segment":1},"state":{"hot":"1 2","keyed":"","stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":4,"clock":4,"node":"activity","event":"ReadBatch","args":{"worker":"w1","rows":"1 2"},"state":{"hot":"1 2","keyed":"","stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":5,"clock":5,"node":"activity","event":"StoreKeys","args":{"worker":"w1"},"state":{"hot":"1 2","keyed":"u1 u2","stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":6,"clock":6,"node":"activity","event":"Erase","args":{"user":"u1"},"state":{"hot":"2","keyed":"u2","stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":7,"clock":7,"node":"activity","event":"ReadBack","args":{"worker":"w1"},"state":{"hot":"2","keyed":"u2","stored":"","objects":1}}
+{"v":1,"model":"AuditArchive","seq":8,"clock":8,"node":"activity","event":"Commit","args":{"worker":"w1","stored":true},"state":{"hot":"","keyed":"u2","stored":"1","objects":1}}
+{"v":1,"model":"AuditArchive","seq":9,"clock":9,"node":"activity","event":"Expire","args":{"entry":1},"state":{"hot":"","keyed":"u2","stored":"1","objects":1}}
+{"v":1,"model":"AuditArchive","seq":10,"clock":10,"node":"activity","event":"Expire","args":{"entry":2},"state":{"hot":"","keyed":"u2","stored":"1","objects":1}}
+{"v":1,"model":"AuditArchive","seq":11,"clock":11,"node":"activity","event":"EndSegment","args":{"segment":1,"last":true},"state":{"hot":"","keyed":"u2","stored":"","objects":1}}
+{"v":1,"model":"AuditArchive","seq":12,"clock":12,"node":"activity","event":"DeleteObjects","args":{"segment":1,"last":false},"state":{}}
+{"v":1,"model":"AuditArchive","seq":13,"clock":13,"node":"activity","event":"DeleteRow","args":{"segment":1,"last":true},"state":{"hot":"","keyed":"u2","stored":"","objects":0}}

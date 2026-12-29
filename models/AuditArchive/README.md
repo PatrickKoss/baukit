@@ -5,7 +5,7 @@ as one segment of a few objects, reads the objects back, and deletes the rows. A
 whose entries expired and the objects of runs that crashed. The job can crash at any point, a second one
 can take over while the first still runs, and a put whose answer got lost can land later.
 
-The model came before the code of the job. This page lists the rules that the code must keep for the model
+The code is `rust/crates/baukit-audit/src/archive_job`. This page lists the rules that it must keep for the model
 to apply. The job deletes audit rows, so each rule names the design that fails without it.
 
 ## What maps to what
@@ -20,7 +20,7 @@ to apply. The job deletes audit rows, so each rule names the design that fails w
 | `flying`, `Put`, `Land`, `Settle` | a put that was sent, its arrival, and the moment after which it can no longer arrive |
 | `Begin`, `StoreKeys`, `Commit` | three transactions of a run. `ReadBatch` is a read between the first two |
 | `ReadBack` | `ArchiveStore::read_verified` for each object of the segment |
-| `Crash` | process death. The put it sent stays in `flying` |
+| `Crash` | process death, or a run that ends with an error or passes its deadline. The put it sent stays in `flying` |
 | `Expire`, `PurgeHot`, `Erase` | the end of a retention period, the purge that exists today, and the deletion of an account |
 | `EndSegment`, `DeletePayload`, `DeleteObjects`, `DeleteRow`, `GiveUp` | the cleanup |
 | `ReadFirst`, `ReadSecond` | a reader of both places: the chain verifier, or the answer to a user's request |
@@ -79,6 +79,38 @@ last run before a quiet period keeps its objects. Rules 1, 7 and 8 close them.
 The chain hash covers the tenant, chain, sequence number, time, data class, event type, event version, subject
 and payload digest. The headers object has to hold all of them, or the verifier cannot compute the hash
 after the payload expired.
+
+## Trace validation
+
+`AuditArchiveTrace.tla` checks the trace of one stream. `node` is the stream, `chain` or `activity`. The test
+`archive_job/cleanup/trace_tests.rs` drives the steps of two runs and the cleanup in random order against PostgreSQL.
+Lists such as `rows` and `hot` are numbers in order, with a space between them.
+
+| Event | When the test logs it | `args` |
+|---|---|---|
+| `Write`, `Expire`, `Erase` | an entry committed, its period ended, an account was erased | `entry` or `user` |
+| `Begin` | the row of the run committed | `worker`, `segment` |
+| `ReadBatch`, `ReadNothing` | the run read its entries, or found none | `worker`, `rows` |
+| `StoreKeys` | the feed keys committed, activity only | `worker` |
+| `ReadBack` | every object was written and read back | `worker` |
+| `Commit` | the last transaction ended. `stored` is false when the row was no longer its own | `worker`, `stored` |
+| `Crash` | the run stopped, or ended with an error | `worker` |
+| `GiveUp`, `DeletePayload`, `EndSegment`, `DeleteObjects`, `DeleteRow` | a step of the cleanup, one line for each segment | `segment`, `class`, `last` |
+
+A line carries the state after the step, read from PostgreSQL and the store: `hot`, `stored`, `objects`, and `anchor` or
+`keyed`. A step of the cleanup changes many segments at once, so only its line with `last` has a state.
+
+`Put`, `Land` and `Settle` are silent, and `StoreKeys` in a chain. `Silent` steps can explain at any time that a put can no
+longer arrive, so the trace check does not prove that the cleanup waits for the grace period. `cleanup_tests.rs` does.
+`PurgeHot`, `ReadFirst` and `ReadSecond` are not observed.
+
+Golden traces in `traces/`:
+
+- `chain_takeover_and_late_put`: the second run takes over, and an object of the first one arrives after its crash.
+- `activity_erased_during_a_run`: an account is erased between its key and the commit.
+- The `_rejected_at_` traces commit without a read back, delete an entry that the segment does not hold, delete a payload
+  before it expired, and bring the key of an erased account back.
+- `misspelled_state_key_invalid_at_2`: the schema refuses it.
 
 ## Properties
 
