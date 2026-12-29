@@ -303,6 +303,31 @@ groups:
           description: '{{ $value }} tenant audit chains in {{ $labels.service }} failed verification. Audit entries changed after they were written.'
           runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
 
+      - alert: BaukitAuditArchiveBroken
+        expr: |
+          max by (product, service, environment, namespace) (
+            audit_archive_broken_chains{service!=""}
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Archived audit entries are missing or changed
+          description: 'The archive of {{ $value }} audit chains in {{ $labels.service }} failed verification. The archive holds the only copy of the entries that left the database.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-broken
+
+      - alert: BaukitAuditArchiveOverdue
+        expr: |
+          max by (product, service, environment, namespace) (
+            last_over_time(audit_archive_oldest_due_age_seconds{service!=""}[26h])
+          ) > 106 * 86400
+        for: 2d
+        labels:
+          severity: warning
+        annotations:
+          summary: Old audit entries do not reach the archive
+          description: 'The oldest entry in the database of {{ $labels.service }} that should be in the audit archive is {{ $value | humanizeDuration }} old. A run every day takes entries at 99 days.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-overdue
+
   - name: baukit-assertion-alerts
     rules:
       - alert: BaukitAssertionFailed
