@@ -32,6 +32,7 @@ impl EgressConnector {
 
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         let (parts, body) = request.into_parts();
+        let checks_error_body = matches!(parts.method, http::Method::PUT | http::Method::DELETE);
         let url = Url::parse(&parts.uri.to_string())
             .map_err(|error| HttpError::new(HttpErrorKind::InvalidRequest, error))?;
         let body = body.collect().await?.to_bytes();
@@ -43,10 +44,16 @@ impl EgressConnector {
             .execute(request)
             .await
             .map_err(|error| HttpError::new(HttpErrorKind::Unknown, S3Fault::from(error)))?;
+        let status = answer.status();
+        let headers = answer.headers().clone();
+        let body = answer.into_body();
+        if checks_error_body && let Some(fault) = S3Fault::from_error_body(status, &body) {
+            return Err(HttpError::new(HttpErrorKind::Unknown, fault));
+        }
         let mut response = http::Response::new(());
-        *response.status_mut() = answer.status();
-        response.headers_mut().clone_from(answer.headers());
-        Ok(response.map(|()| answer.into_body().into()))
+        *response.status_mut() = status;
+        *response.headers_mut() = headers;
+        Ok(response.map(|()| body.into()))
     }
 }
 

@@ -117,6 +117,27 @@ async fn a_put_never_replaces_an_object() {
 }
 
 #[tokio::test]
+async fn a_200_error_body_on_put_or_delete_is_not_success() {
+    let body = s3_error("200 OK", "InternalError");
+    for failed in [put(body.clone()).await, delete(body).await] {
+        assert!(
+            matches!(failed, Err(ArchiveError::Unavailable(_))),
+            "{failed:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn clock_skew_is_told_apart_from_a_refused_key() {
+    let skewed = s3_error("403 Forbidden", "RequestTimeTooSkewed");
+    let error = read(skewed).await;
+    assert!(
+        matches!(error, ArchiveError::Unavailable(_)),
+        "expected Unavailable for RequestTimeTooSkewed, got {error:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_short_or_wrong_read_is_an_error() {
     let cut = PART.trim_end_matches("cd").to_owned();
     let error = read(cut).await;

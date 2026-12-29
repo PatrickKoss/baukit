@@ -8,6 +8,7 @@ use thiserror::Error;
 const MAX_CODE_LEN: usize = 64;
 const NO_SUCH_KEY: &str = "NoSuchKey";
 const REQUEST_TIMEOUT: &str = "RequestTimeout";
+const REQUEST_TIME_TOO_SKEWED: &str = "RequestTimeTooSkewed";
 
 /// Why a request to the bucket failed: the cause inside an [`ArchiveError`].
 ///
@@ -58,12 +59,27 @@ impl S3Fault {
         Self::Malformed
     }
 
+    pub(crate) fn from_error_body(status: StatusCode, body: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(body).ok()?;
+        if !text.contains("<Error>") {
+            return None;
+        }
+        let code = error_code(body)?;
+        Some(Self::Answer {
+            status,
+            code: Some(code),
+        })
+    }
+
     pub(crate) fn into_archive_error(self) -> ArchiveError {
         match &self {
             Self::Answer { status, code } => match (*status, code.as_deref()) {
                 (StatusCode::NOT_FOUND, Some(NO_SUCH_KEY)) => ArchiveError::NotFound,
                 (StatusCode::PRECONDITION_FAILED, _) => ArchiveError::AlreadyExists,
                 (StatusCode::RANGE_NOT_SATISFIABLE, _) => ArchiveError::OutOfRange,
+                (StatusCode::FORBIDDEN, Some(REQUEST_TIME_TOO_SKEWED)) => {
+                    ArchiveError::Unavailable(Box::new(self))
+                }
                 (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _) => {
                     ArchiveError::Denied(Box::new(self))
                 }
@@ -84,7 +100,9 @@ impl S3Fault {
 /// a retry: <https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html>.
 fn is_temporary(status: StatusCode, code: Option<&str>) -> bool {
     let answered_for_good = status == StatusCode::NOT_IMPLEMENTED;
-    (status.is_server_error() && !answered_for_good)
+    let error_in_success = status.is_success();
+    error_in_success
+        || (status.is_server_error() && !answered_for_good)
         || matches!(
             status,
             StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::TOO_MANY_REQUESTS
