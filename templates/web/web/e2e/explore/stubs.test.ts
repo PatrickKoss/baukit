@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { qaConfig } from '../qa.config.ts';
-import { EXPLORE_STUBS, findStub, isApiCall, stubsInMatchOrder } from './stubs.ts';
+import { qaConfig, type QaApiStub } from '../qa.config.ts';
+import {
+  EXPLORE_STUBS,
+  findStub,
+  isApiCall,
+  stubMatchesMethod,
+  stubsInMatchOrder,
+} from './stubs.ts';
 
 const ORIGIN = 'http://localhost:4173';
 
@@ -21,6 +27,43 @@ describe('findStub', () => {
     const stub = { url, status: 200, body: {} };
 
     expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
+  });
+
+  it('matches a stub with a method only for that method', () => {
+    const postStub: QaApiStub = { url: '**/items', method: 'POST', status: 201, body: { id: '1' } };
+
+    expect(findStub(`${ORIGIN}/items`, [postStub], 'POST')).toBe(postStub);
+    expect(findStub(`${ORIGIN}/items`, [postStub], 'GET')).toBeUndefined();
+    expect(findStub(`${ORIGIN}/items`, [postStub])).toBeUndefined();
+  });
+
+  it('matches a stub without a method for every method', () => {
+    const anyStub: QaApiStub = { url: '**/items', status: 200, body: [] };
+
+    expect(findStub(`${ORIGIN}/items`, [anyStub], 'GET')).toBe(anyStub);
+    expect(findStub(`${ORIGIN}/items`, [anyStub], 'POST')).toBe(anyStub);
+    expect(findStub(`${ORIGIN}/items`, [anyStub], 'DELETE')).toBe(anyStub);
+  });
+
+  it('falls through to a later stub when the method does not match', () => {
+    const postStub: QaApiStub = { url: '**/items', method: 'POST', status: 201, body: 'created' };
+    const getStub: QaApiStub = { url: '**/items', method: 'GET', status: 200, body: 'listed' };
+    const fallbackStub: QaApiStub = { url: '**/items', status: 200, body: 'any' };
+
+    expect(findStub(`${ORIGIN}/items`, [postStub, getStub], 'GET')).toBe(getStub);
+    expect(findStub(`${ORIGIN}/items`, [postStub, fallbackStub], 'DELETE')).toBe(fallbackStub);
+    expect(findStub(`${ORIGIN}/items`, [postStub, getStub], 'DELETE')).toBeUndefined();
+  });
+});
+
+describe('stubMatchesMethod', () => {
+  it('accepts any method when stub.method is unset and matches case-insensitively when set', () => {
+    expect(stubMatchesMethod({}, 'GET')).toBe(true);
+    expect(stubMatchesMethod({}, undefined)).toBe(true);
+    expect(stubMatchesMethod({ method: 'PATCH' }, 'PATCH')).toBe(true);
+    expect(stubMatchesMethod({ method: 'PATCH' }, 'patch')).toBe(true);
+    expect(stubMatchesMethod({ method: 'PATCH' }, 'POST')).toBe(false);
+    expect(stubMatchesMethod({ method: 'PATCH' }, undefined)).toBe(false);
   });
 });
 
@@ -59,8 +102,13 @@ describe('stubsInMatchOrder', () => {
 
 describe('EXPLORE_STUBS', () => {
   it('answers every stubbed path of the browser specs', () => {
-    const paths = qaConfig.apiStubs.map(({ url }) => url.replace('**', ORIGIN).replace('*', 'x'));
+    const calls = qaConfig.apiStubs.map(({ method, url }) => ({
+      method,
+      path: url.replace('**', ORIGIN).replace('*', 'x'),
+    }));
 
-    expect(paths.filter((path) => findStub(path, EXPLORE_STUBS) === undefined)).toEqual([]);
+    expect(
+      calls.filter(({ method, path }) => findStub(path, EXPLORE_STUBS, method) === undefined),
+    ).toEqual([]);
   });
 });
