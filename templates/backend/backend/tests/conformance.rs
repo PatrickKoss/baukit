@@ -584,6 +584,53 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
         )
 }
 
+{% endif %}{% if context.auth_enabled %}/// Serves the routes on ports that fail every call. The erasure store of `erasure` works, because each account
+/// route asks it first and would answer 503 before its handler runs. The two routes of an account erasure don't
+/// ask it first, so they get a store that fails.
+fn failing_router(
+    auth: &AuthState<baukit_auth::ProviderVerifier>,
+    erasure: erasure::FixtureErasureApi,
+) -> Result<axum::Router, Box<dyn Error>> {
+    let accounts = router_on_failing_ports(auth, erasure)?;
+    let erasures = router_on_failing_ports(auth, erasure::erasure_api(unreachable_pool()?)?)?;
+    Ok(axum::Router::new().fallback(move |request: Request<Body>| {
+        let router = if is_account_erasure(&request) {
+            erasures.clone()
+        } else {
+            accounts.clone()
+        };
+        router.oneshot(request)
+    }))
+}
+
+fn is_account_erasure(request: &Request<Body>) -> bool {
+    let path = request.uri().path();
+    path.starts_with("/me/erasures/") || (path == "/me" && request.method() == Method::DELETE)
+}
+
+fn router_on_failing_ports(
+    auth: &AuthState<baukit_auth::ProviderVerifier>,
+    erasure: erasure::FixtureErasureApi,
+) -> Result<axum::Router, Box<dyn Error>> {
+    Ok(router(
+        ApiState::<TestPorts> {
+            items: ports::sim_item_service(TestItems::Failing(FailingItemRepository)),
+            users: UserService::new(Arc::new(TestUsers::Failing(failing::FailingUserRepository))),
+            auth: auth.clone(),
+            erasure,
+            consent: ConsentService::new(
+                TestConsent::Failing(failing::FailingConsentStore),
+                ConsentConfig::default().policy()?,
+            ),
+            credentials: failing::failing_credentials()?,
+            activity: crate::support::ports::test_activity(),
+        },
+        access_table()?,
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?)
+}
+
 {% endif %}/// Every route is probed twice: once on working ports for its span and access line, and once on
 /// ports that fail every call, which forces the 5xx and its ERROR line without a test-only route.
 #[tokio::test]
@@ -611,24 +658,15 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
 {% endif %}        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
-    let failing = router(
+{% if context.auth_enabled %}    let failing = failing_router(&auth, fixture.erasure.clone())?;
+{% else %}    let failing = router(
         ApiState::<TestPorts> {
             items: ports::sim_item_service(TestItems::Failing(FailingItemRepository)),
-{% if context.auth_enabled %}            users: UserService::new(Arc::new(TestUsers::Failing(failing::FailingUserRepository))),
-            auth,
-            erasure: erasure::erasure_api(unreachable_pool()?)?,
-            consent: ConsentService::new(
-                TestConsent::Failing(failing::FailingConsentStore),
-                ConsentConfig::default().policy()?,
-            ),
-            credentials: failing::failing_credentials()?,
-            activity: crate::support::ports::test_activity(),
-{% endif %}        },
-{% if context.auth_enabled %}        access_table()?,
-{% endif %}        &HttpConfig::default(),
+        },
+        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
-    let fixtures = {% if context.auth_enabled %}with_credential_bodies(OperationFixtures::new()){% else %}OperationFixtures::new(){% endif %}
+{% endif %}    let fixtures = {% if context.auth_enabled %}with_credential_bodies(OperationFixtures::new()){% else %}OperationFixtures::new(){% endif %}
         .path_value("id", ZERO_ID)
         .body("post", "/items", serde_json::json!({"name": "observed"}))
         .body("put", "/items/{id}", serde_json::json!({"name": "renamed"})){% if context.auth_enabled %}
