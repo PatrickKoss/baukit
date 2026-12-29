@@ -466,6 +466,8 @@ const { consent: state, notice, loading } = consent.getSnapshot();
 import {
   createPermissionsClient,
   groupPermissions,
+  invalidTokenFields,
+  newToken,
   newTokenForm,
   permissionFailure,
   withPermission,
@@ -473,10 +475,16 @@ import {
 
 const client = createPermissionsClient(runtime.fetch);
 const known = await client.permissions({ signal });
-let form = newTokenForm(known); // read permissions that are on by default, 90 days
-form = { ...form, permissions: withPermission(known, form.permissions, 'items:write', true) };
+let form = newTokenForm(known); // read permissions that are on by default, 90 days, no daily limit
+form = {
+  ...form,
+  name: 'Backup',
+  writeLimitPerDay: '20',
+  permissions: withPermission(known, form.permissions, 'items:write', true),
+};
+const invalid = invalidTokenFields(known, form); // the fields to mark; create the token only when it is empty
 try {
-  const { token } = await client.createApiToken({ ...form, name: 'Backup' });
+  const { token } = await client.createApiToken(newToken(form));
 } catch (error) {
   const failure = permissionFailure(error); // { code: 'token_limit_reached', limit: 20 }, ...
 }
@@ -485,8 +493,13 @@ try {
 - `token` is the secret, and only this answer holds it. Keep it in the state of the page that shows it. Never put it into storage, a query cache, a URL, a log or an analytics event.
 - `groupPermissions(known, held)` puts a scope that the server no longer lists into the group `unknown`. Show it, so that a person can remove it.
 - `addedRisks(known, before, selected)` names the added scopes that delete, send, spend or fetch.
-- `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing. It leaves `writeLimitPerDay` and `spendLimitPerDay` out, and the server then keeps the limits. `null` removes one.
+- `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing. It holds a daily limit only when the person changed it. `null` removes one.
+- A form holds `writeLimitPerDay` and `spendLimitPerDay` as the typed texts, and an empty text is no limit. `newToken` and `grantChange` throw a `RangeError` for a text that `invalidTokenFields` or `invalidGrantFields` names, so a typing mistake never becomes "no limit".
+- As soon as a permission with the action `spend` is chosen, `needsSpendLimit` is true and the form needs a daily spending limit. `limitFields(known, credential)` names the limits to show: the one for spending only when the product has such a permission or the credential has the limit.
+- `nextLimitReset()` is the next midnight in UTC, when the daily counts start again. Show it in local time.
+- `daily_limit_reached` and `operation_id_reused` come from calls with a token or a grant. A session has no daily limit.
 - `credentialState` tells `active`, `expires_soon`, `expired` and `revoked` apart. `expires_soon` starts 7 days before the expiry.
+- Each change counts as a press and goes out although network failures hold the origin. Call it only when a person pressed a button. The three lists stay held unless you pass `passNetworkHold: true`.
 - After the failure `no_answer` the server may have done the change. Load the list again before another try.
 
 ## Activity of the account

@@ -483,11 +483,13 @@ With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clien
 list every token counts as an agent's. In a generated backend that is `auth.first_party_clients`, or
 `<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array. It defaults to the web and mobile clients of
 the generated realm, and the client of an enabled browser session always counts. When your own app
-gets 403 `permission_denied`, compare the `azp` of its token with this list. Clerk and WorkOS
-session tokens carry a `sid` claim and need no list.
+gets 403 `permission_denied` on `/me` or 403 `grant_required` on other routes, compare the `azp` of
+its token with this list. Clerk and WorkOS session tokens carry a `sid` claim and need no list.
 
 In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls every route of the
-table without the right it needs. It names each handler that sits outside the layer. The
+table without the right it needs. It names each handler that sits outside the layer. If the app
+limits the writes of each account, use `assert_access_table_with_callers`, which takes a new account
+for each request. The
 [permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
 the table, the layer order and the rules for each provider.
 
@@ -522,7 +524,8 @@ A generated backend has the table, the three places and the routes: `GET /agent-
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
 `GET /permissions` lists what a grant can name. `writeLimitPerDay` and `spendLimitPerDay` in
 `PATCH /agent-grants/{id}` and in `POST /api-tokens` set the limits. A `PATCH` without one keeps that
-limit, and `null` removes it. Every write method takes the `Caller` first and
+limit, and `null` removes it. The settings pages for web and phone show and change both limits. They ask for a
+spending limit as soon as somebody allows a permission with the action `spend`. Every write method takes the `Caller` first and
 calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
 PostgreSQL.
 

@@ -5,10 +5,10 @@ const daysFromNow = (days: number): string => new Date(Date.now() + days * DAY_M
 
 /** `*://*` matches only the API, because the page has the address `/settings/permissions`. */
 const PERMISSION_LIST_URL = '*://*/permissions';
-const AGENT_GRANTS_URL = '*://*/agent-grants';
+export const AGENT_GRANTS_URL = '*://*/agent-grants';
 export const API_TOKENS_URL = '*://*/api-tokens';
 
-const ACTIVE_AGENT = {
+export const ACTIVE_AGENT = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a01',
   clientId: 'https://assistant.example/client.json',
   label: 'Owner assistant',

@@ -57,6 +57,10 @@ export interface AgentGrant extends Credential {
 export interface NewApiToken {
   readonly name: string;
   readonly permissions: readonly string[];
+  /** Most writes on one day in UTC. Without it there is no limit. */
+  readonly writeLimitPerDay?: number;
+  /** Most units to spend on one day in UTC. Without it there is no limit. */
+  readonly spendLimitPerDay?: number;
   readonly expiresInDays: number;
 }
 
@@ -71,9 +75,17 @@ export interface AgentGrantChange {
   readonly expiresAt: string;
 }
 
+/**
+ * The lists take `passNetworkHold`. Each change counts as a press: it goes out although network failures
+ * hold the origin, so call it only for a person who pressed a button.
+ */
 export interface PermissionsClient {
   readonly permissions: (init?: ApiRequestInit) => Promise<readonly Permission[]>;
   readonly apiTokens: (init?: ApiRequestInit) => Promise<readonly ApiToken[]>;
+  /**
+   * Has no idempotency key. After the failure `no_answer` the token may exist, and a second call creates
+   * another one, so load the list first.
+   */
   readonly createApiToken: (token: NewApiToken) => Promise<CreatedApiToken>;
   /** Also resolves when the token was revoked before. */
   readonly revokeApiToken: (id: string) => Promise<void>;
@@ -81,7 +93,10 @@ export interface PermissionsClient {
   readonly changeAgentGrant: (id: string, change: AgentGrantChange) => Promise<AgentGrant>;
   /** Also resolves when the grant was revoked before. */
   readonly revokeAgentGrant: (id: string) => Promise<void>;
-  /** Connects a revoked or expired agent again, with the default permissions and a new ID. */
+  /**
+   * Connects a revoked or expired agent again, with the default permissions and a new ID. A second call
+   * with the old ID fails with `agent_grant_not_found`.
+   */
   readonly reconnectAgentGrant: (id: string) => Promise<AgentGrant>;
 }
 
@@ -167,9 +182,13 @@ async function parsedChange<T>(
   }
 }
 
+function press(method: string): ApiRequestInit {
+  return { method, passNetworkHold: true };
+}
+
 function json(method: string, body: unknown): ApiRequestInit {
   return {
-    method,
+    ...press(method),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   };
@@ -196,13 +215,12 @@ export function createPermissionsClient(fetch: FetchImplementation): Permissions
     apiTokens: (init) => parsed(fetch('/api-tokens', init), isListOf(isApiToken)),
     createApiToken: (body) =>
       parsedChange(fetch('/api-tokens', json('POST', body)), isCreatedApiToken),
-    revokeApiToken: (id) => revoke(fetch(token(id), { method: 'DELETE' }), 'api_token_not_found'),
+    revokeApiToken: (id) => revoke(fetch(token(id), press('DELETE')), 'api_token_not_found'),
     agentGrants: (init) => parsed(fetch('/agent-grants', init), isListOf(isAgentGrant)),
     changeAgentGrant: (id, change) =>
       parsedChange(fetch(grant(id), json('PATCH', change)), isAgentGrant),
-    revokeAgentGrant: (id) =>
-      revoke(fetch(grant(id), { method: 'DELETE' }), 'agent_grant_not_found'),
+    revokeAgentGrant: (id) => revoke(fetch(grant(id), press('DELETE')), 'agent_grant_not_found'),
     reconnectAgentGrant: (id) =>
-      parsedChange(fetch(`${grant(id)}/reconnect`, { method: 'POST' }), isAgentGrant),
+      parsedChange(fetch(`${grant(id)}/reconnect`, press('POST')), isAgentGrant),
   };
 }

@@ -1,0 +1,49 @@
+id: js-skip-waiting
+language: JavaScript
+severity: error
+message: The worker takes over while tabs of the old build are open. Store the build with `createBuildCache` of `@baukit/pwa-web` and let the new worker wait.
+note: The activate handler of the new worker deletes the caches that open tabs still load their files from. A call in a `message` listener passes, because there a person asked for the update.
+ignores:
+  - "**/*.test.js"
+  - "**/*.test.mjs"
+  - "**/*.test.cjs"
+  - "**/*.spec.js"
+  - "**/*.spec.mjs"
+  - "**/*.spec.cjs"
+  - "**/__tests__/**"
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/e2e/**"
+  - "**/test-utils/**"
+  - "**/test-support/**"
+  - "**/testing/**"
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        any:
+          - kind: identifier
+            regex: '^skipWaiting$'
+          - kind: member_expression
+            has:
+              field: property
+              regex: '^skipWaiting$'
+    - not:
+        inside:
+          stopBy: end
+          any:
+            - kind: call_expression
+              all:
+                - has:
+                    field: function
+                    regex: '(^|\.)addEventListener$'
+                - has:
+                    field: arguments
+                    has:
+                      nthChild: 1
+                      regex: '^["'']message["'']$'
+            - kind: assignment_expression
+              has:
+                field: left
+                regex: '(^|\.)onmessage$'

@@ -4349,24 +4349,14 @@ async fn connect(url: &str) -> Result<PgPool, PostgresTestError> {
         .map_err(PostgresTestError::Connect)
 }
 
-=== 1671 backend/tests/support/failing.rs
+=== 1374 backend/tests/support/failing.rs
 use uuid::Uuid;
 
-use snapshot_app_api::ApiPorts;
 use snapshot_app_domain::Item;
 use snapshot_app_domain::ItemPull;
 use snapshot_app_domain::ItemPullPage;
 use snapshot_app_ports::ItemRepository;
 use snapshot_app_ports::RepositoryError;
-
-/// Repositories that fail every call, for forcing a 5xx on each route.
-pub enum FailingPorts {}
-
-impl ApiPorts for FailingPorts {
-    type Items = FailingItemRepository;
-    type Clock = baukit_test::SimClock;
-    type SecretRng = baukit_test::SeededSecretRng;
-}
 
 fn outage() -> RepositoryError {
     RepositoryError::unavailable(std::io::Error::other("forced outage in the test wiring"))
@@ -4601,37 +4591,6 @@ async fn assert_pulls_are_owner_scoped(
     assert!(!second.more);
     assert_eq!(second.next, SyncCursor::after_revision(0));
     Ok(())
-}
-
-=== 855 backend/tests/support/ports.rs
-use baukit_test::{SeededSecretRng, SimClock};
-
-use snapshot_app_api::ApiPorts;
-use snapshot_app_bin::InMemoryItemRepository;
-use snapshot_app_ports::ItemRepository;
-use snapshot_app_services::ItemService;
-
-/// In-memory repositories for API tests.
-pub enum InMemoryPorts {}
-
-/// Seed for the test clock and generators, so item ids repeat across runs.
-pub const TEST_SEED: u64 = 7;
-
-/// An item service on a simulated clock and a seeded generator.
-pub fn sim_item_service<R: ItemRepository>(
-    repository: std::sync::Arc<R>,
-) -> ItemService<R, SimClock, SeededSecretRng> {
-    ItemService::new(
-        repository,
-        SimClock::from_seed(TEST_SEED),
-        SeededSecretRng::with_seed(TEST_SEED),
-    )
-}
-
-impl ApiPorts for InMemoryPorts {
-    type Items = InMemoryItemRepository;
-    type Clock = SimClock;
-    type SecretRng = SeededSecretRng;
 }
 
 === 1160 backend/tests/support/telemetry.rs
@@ -18134,7 +18093,7 @@ export function untranslated(names: readonly string[] = []): string[] {
   );
 }
 
-=== 1274 web/src/text-field.tsx
+=== 1351 web/src/text-field.tsx
 import { useId, type ReactElement, type RefObject } from 'react';
 
 import { validationAccessibilityProps } from './validation';
@@ -18148,6 +18107,7 @@ interface TextFieldProps {
   readonly onChange: (value: string) => void;
   readonly error: string | undefined;
   readonly autoComplete?: 'off';
+  readonly inputMode?: 'numeric';
 }
 
 /** A labelled text input that links its help text and its error for screen readers. */
@@ -18159,6 +18119,7 @@ export function TextField({
   onChange,
   error,
   autoComplete,
+  inputMode,
 }: TextFieldProps): ReactElement {
   const id = useId();
   return (
@@ -18167,6 +18128,7 @@ export function TextField({
       <input
         autoComplete={autoComplete}
         id={id}
+        inputMode={inputMode}
         ref={inputRef}
         value={value}
         onChange={(event) => {

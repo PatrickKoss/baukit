@@ -1,0 +1,35 @@
+import { useRef, useState, type RefObject } from 'react';
+import type { LimitField, PermissionField } from '@baukit/api-runtime/permissions';
+
+import type { SectionFailure } from './texts';
+
+type InputRef = RefObject<HTMLInputElement | null>;
+
+/** The errors of a form: the fields that it refused itself and the ones that the API refused. */
+export function useFormErrors(
+  failure: SectionFailure | undefined,
+  inputs: Readonly<Partial<Record<PermissionField, InputRef>>>,
+): {
+  readonly limitInputs: Readonly<Record<LimitField, InputRef>>;
+  readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Marks `invalid` and focuses the first of these fields that has an input. */
+  readonly mark: (invalid: readonly PermissionField[]) => void;
+} {
+  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
+  const limitInputs = {
+    writeLimitPerDay: useRef<HTMLInputElement>(null),
+    spendLimitPerDay: useRef<HTMLInputElement>(null),
+  };
+  const refused = failure?.code === 'invalid_fields' ? failure.fields : [];
+  return {
+    limitInputs,
+    errorOf: (field, text) =>
+      invalid.includes(field) || refused.includes(field) ? text : undefined,
+    mark: (fields) => {
+      setInvalid(fields);
+      const all: typeof inputs = { ...inputs, ...limitInputs };
+      const first = fields.find((field) => all[field] !== undefined);
+      if (first !== undefined) all[first]?.current?.focus();
+    },
+  };
+}

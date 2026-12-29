@@ -1,4 +1,4 @@
-import type { SuiteClient, SuiteLink, SuitePeer } from './api.js';
+import type { SuiteClient, SuiteLink, SuitePeer, SuiteRequestOptions } from './api.js';
 import { suiteFailure, type SuiteFailure } from './failure.js';
 import type { SuiteNavigationStore } from './navigation.js';
 import type { SuiteConnectOptions, SuiteSession } from './session.js';
@@ -78,8 +78,8 @@ function snapshotOf({
   return { ...state, error: null };
 }
 
-async function fetchLists(client: SuiteClient): Promise<SuiteLists> {
-  const [peers, links] = await Promise.allSettled([client.peers(), client.list()]);
+async function fetchLists(client: SuiteClient, options?: SuiteRequestOptions): Promise<SuiteLists> {
+  const [peers, links] = await Promise.allSettled([client.peers(options), client.list(options)]);
   if (peers.status === 'rejected') throw peers.reason;
   if (links.status === 'fulfilled') return { peers: peers.value, links: links.value };
   if (peers.value.length === 0) return { peers: [], links: [] };
@@ -120,13 +120,14 @@ export class SuiteConnectedAppsStore {
     this.#publish({ loading: false, busyPeer: null, busyAction: null });
   }
 
-  public readonly load = async (): Promise<void> => {
+  /** Pass `passNetworkHold: true` when a person pressed a button for it. */
+  public readonly load = async (options?: SuiteRequestOptions): Promise<void> => {
     if (!this.#active) return;
     this.#newestLoad += 1;
     const load = this.#newestLoad;
     this.#publish({ loading: true });
     try {
-      const { peers, links } = await fetchLists(this.client);
+      const { peers, links } = await fetchLists(this.client, options);
       if (load !== this.#newestLoad) return;
       this.#publish({
         peers,
@@ -141,7 +142,11 @@ export class SuiteConnectedAppsStore {
     }
   };
 
-  /** Connects or reconnects an app. Does nothing while another operation runs. */
+  /**
+   * Connects or reconnects an app. Does nothing while another operation runs. It counts as a press: its
+   * requests go out although network failures hold the origin, so never call it on a timer or an app
+   * resume. The load after it does not count as one.
+   */
   public readonly connect = (
     peerApp: string,
     options: SuiteConnectOptions = {},
@@ -154,14 +159,18 @@ export class SuiteConnectedAppsStore {
       return { kind: 'connected', announce };
     });
 
-  /** Runs one change of a link. Does nothing while another operation runs. */
+  /**
+   * Runs one change of a link. Does nothing while another operation runs. It counts as a press: every
+   * request of the client that `operation` gets goes out although network failures hold the origin. A
+   * request of another client stays held. The load after it does not count as a press.
+   */
   public readonly run = (
     peerApp: string,
     action: SuiteLinkAction,
     operation: (client: SuiteClient) => Promise<unknown>,
   ): Promise<SuiteOperationResult> =>
     this.#perform(peerApp, action, async () => {
-      await operation(this.client);
+      await operation(this.client.forPress());
       return { kind: action, announce: true };
     });
 

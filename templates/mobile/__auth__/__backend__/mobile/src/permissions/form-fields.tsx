@@ -1,5 +1,5 @@
 import type { ReactElement, RefObject } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import {
   addedRisks,
   groupPermissions,
@@ -19,6 +19,7 @@ export function TextField({
   value,
   onChange,
   error,
+  inputMode,
   inputRef,
 }: {
   readonly label: string;
@@ -26,6 +27,7 @@ export function TextField({
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly error: string | undefined;
+  readonly inputMode?: 'numeric';
   readonly inputRef: RefObject<TextInput | null>;
 }): ReactElement {
   const styles = usePermissionStyles();
@@ -40,6 +42,7 @@ export function TextField({
         accessibilityLabel={label}
         autoComplete="off"
         autoCorrect={false}
+        inputMode={inputMode}
         onChangeText={onChange}
         ref={inputRef}
         style={[styles.input, error === undefined ? undefined : styles.invalid]}
@@ -86,6 +89,24 @@ export function ExpiryField({
   );
 }
 
+interface KeyPress {
+  readonly key: string;
+  readonly repeat: boolean;
+  readonly preventDefault: () => void;
+}
+
+/** In a browser React Native presses a checkbox with Enter only, and Space scrolls the page. */
+function webSpaceKey(press: () => void): object {
+  if (Platform.OS !== 'web') return {};
+  return {
+    onKeyDown: (event: KeyPress) => {
+      if (event.key !== ' ') return;
+      event.preventDefault();
+      if (!event.repeat) press();
+    },
+  };
+}
+
 function CheckRow({
   label,
   checked,
@@ -96,13 +117,15 @@ function CheckRow({
   readonly onChange: (checked: boolean) => void;
 }): ReactElement {
   const styles = usePermissionStyles();
+  const toggle = (): void => {
+    onChange(!checked);
+  };
   return (
     <Pressable
+      {...webSpaceKey(toggle)}
       accessibilityRole="checkbox"
       aria-checked={checked}
-      onPress={() => {
-        onChange(!checked);
-      }}
+      onPress={toggle}
       style={styles.checkRow}
     >
       <View style={[styles.box, checked ? styles.boxChecked : undefined]}>
