@@ -12,6 +12,8 @@
 
 - `BrowserSessionClient` no longer ends the session of the next person when a tab of a version before 0.51.4 reports an older end late. Such a tab does not say which sign-in it means, so this tab asks the backend and ends the session only on a 401. While the backend cannot be reached, the session goes on, and the next refresh asks again. A sign-out by the person in the old tab still ends the session at once.
 
+- `ClerkWebClient` no longer signs the person out when the page loads while Clerk cannot be reached and the browser holds no session cookie of Clerk. The SDK then reports that nobody is signed in. `handleCallback()` and `accessToken()` now reject with a retryable `refresh_failed`, `logout()` with `logout_failed`, and `account()` keeps its answer. The next call asks Clerk again and goes on with the session, without a reload of the page.
+
 ## 0.52.0
 
 ### Fixed

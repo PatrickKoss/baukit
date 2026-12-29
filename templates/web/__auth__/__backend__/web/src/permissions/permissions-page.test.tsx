@@ -213,9 +213,11 @@ it('removes a permission the app no longer offers and sends the other values unc
   expect(api.sent('PATCH /agent-grants/grant-1').map(({ body }) => body)).toEqual([
     { label: AGENT.label, permissions: ['items:read'], expiresAt: AGENT.expiresAt },
   ]);
-  expect(document.activeElement).toBe(
-    screen.getByRole('heading', { name: 'Connected assistants' }),
-  );
+  await waitFor(() => {
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { name: 'Connected assistants' }),
+    );
+  });
   await waitFor(() => {
     expect(api.sent('GET /agent-grants')).toHaveLength(2);
   });
@@ -261,7 +263,9 @@ it.each([
   const said = await screen.findByText(result);
   expect(said.getAttribute('role')).toBe('status');
   expect(api.sent(call)).toHaveLength(1);
-  expect(document.activeElement?.tagName).toBe('H2');
+  await waitFor(() => {
+    expect(document.activeElement?.tagName).toBe('H2');
+  });
 });
 
 it('says that reconnecting brings the default permissions', async () => {
