@@ -1,8 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import type { ServerResponse } from 'node:http';
 
 import { type Browser, type BrowserContext, chromium, type Page, webkit } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { type Answer, launch, SCRIPT, send, type Site, startSite } from './test-support/site.js';
 
 /** Longer than the worker needs to install and claim, so the answer of the page comes after both. */
 const LATE_ANSWER_MS = 1_000;
@@ -62,26 +64,13 @@ const WORKER = `
   }));
 `;
 
-const SCRIPT = 'text/javascript';
 const JSON_TYPE = 'application/json';
-
-interface Answer {
-  readonly type: string;
-  readonly body: string;
-  readonly cacheControl?: string;
-}
 
 let artifact: string;
 let answers: Map<string, Answer>;
-let server: Server;
-let app: string;
+let site: Site;
 let heldForTheWorker: (() => void)[];
 let isSecondPageRequested: boolean;
-
-function send(response: ServerResponse, answer: Answer): void {
-  const { type, body, cacheControl = 'no-cache' } = answer;
-  response.writeHead(200, { 'Content-Type': type, 'Cache-Control': cacheControl }).end(body);
-}
 
 /** Holds the shell for the worker until the second page is asked for, and answers that page late. */
 function answer(address: string, response: ServerResponse): void {
@@ -101,30 +90,6 @@ function answer(address: string, response: ServerResponse): void {
     return;
   }
   send(response, answers.get(address) ?? shell);
-}
-
-async function startServer(): Promise<void> {
-  heldForTheWorker = [];
-  isSecondPageRequested = false;
-  server = createServer(({ url = '/' }, response) => {
-    answer(url, response);
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('the test server has no port');
-  }
-  app = `http://127.0.0.1:${String(address.port)}`;
-}
-
-async function stopServer(): Promise<void> {
-  if (!server.listening) return;
-  server.closeAllConnections();
-  await new Promise<void>((resolve) => {
-    server.close(() => {
-      resolve();
-    });
-  });
 }
 
 function storedPaths(page: Page): Promise<string[]> {
@@ -165,33 +130,33 @@ describe.each([
   let second: Page;
 
   beforeAll(async () => {
-    browser = await engine.launch(
-      name === 'chromium' ? { args: ['--disable-dev-shm-usage', '--disable-gpu'] } : {},
-    );
+    browser = await launch(engine);
   });
 
   afterAll(() => browser.close());
 
   beforeEach(async () => {
-    await startServer();
+    heldForTheWorker = [];
+    isSecondPageRequested = false;
+    site = await startSite(answer);
     context = await browser.newContext();
     context.setDefaultTimeout(STEP_TIMEOUT_MS);
     const first = await context.newPage();
-    await first.goto(app);
+    await first.goto(site.address);
     await expect.poll(() => heldForTheWorker.length, { timeout: STEP_TIMEOUT_MS }).toBe(1);
     second = await context.newPage();
-    await second.goto(`${app}${SECOND_PAGE}`);
+    await second.goto(`${site.address}${SECOND_PAGE}`);
     await second.waitForFunction(() => document.title === 'second');
   });
 
   afterEach(async () => {
     await context.close();
-    await stopServer();
+    await site.stop();
   });
 
   it('opens again without a network', async () => {
     await untilStored(second, FILES_OF_THE_SECOND_PAGE);
-    await stopServer();
+    await site.stop();
 
     await second.reload();
 

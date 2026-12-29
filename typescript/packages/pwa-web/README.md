@@ -5,9 +5,9 @@ The decision is a pure function over the request's method, URL, mode, and destin
 for the worker read no `self`, `caches`, `clients`, or `location`, so every branch is unit-testable in
 plain Node. Only `reportLoadedFiles` runs in the page and uses its globals.
 
-Products own the cache names, precache list, install and activate handlers, and offline fallback
-copy. This package owns the classification and the strategy execution around whatever cache the
-product supplies.
+Products own the cache rules, the cache names and the offline fallback copy. This package owns the
+classification, the strategy execution around whatever cache the product supplies, and the
+[files of a build](#updates-and-open-tabs) while a tab can still ask for them.
 
 ## Classifying a request
 
@@ -230,8 +230,9 @@ Imports from `@baukit/pwa-web` and CommonJS `require('@baukit/pwa-web')` remain 
 
 Products decide which exact cache names belong to an old version or identity. `cleanupCaches`
 provides the list-and-delete operation and returns counts without returning or logging cache names.
-This activate handler removes old application cache versions while preserving the current version
-and caches owned by other code:
+`createBuildCache` already does this for the caches of a build. A worker that names its caches by hand
+uses this activate handler, which removes old application cache versions while preserving the current
+version and caches owned by other code. It must not call `skipWaiting` either:
 
 ```js
 const CURRENT_APP_CACHE = 'notes-app-v4';
@@ -286,6 +287,57 @@ shouldDelete: (name) => name.startsWith('app-') && !CURRENT_CACHES.includes(name
 ```
 
 A cache that keeps its name keeps its old entries.
+
+## Updates and open tabs
+
+A tab that was open before a deployment asks for its lazy chunks later, by names that the server no
+longer has. `createBuildCache` stores all files of a build when the worker installs, so every tab gets
+the chunks of its own build:
+
+```js
+// public/sw.js
+importScripts('/baukit-pwa-worker.js');
+
+const build = globalThis.BaukitPwa.createBuildCache({
+  namePrefix: 'notes-build-',
+  build: globalThis.BaukitPwaBuild,
+  pages: ['/index.html'],
+  ports: {
+    fetch: (address, init) => fetch(address, init),
+    matchCache: (address) => caches.match(address),
+    storeFile: async (name, address, response) => (await caches.open(name)).put(address, response),
+    listCacheNames: () => caches.keys(),
+    deleteCache: (name) => caches.delete(name),
+    claimPages: () => self.clients.claim(),
+  },
+});
+
+self.addEventListener('install', build.onInstall);
+self.addEventListener('activate', build.onActivate);
+```
+
+In the options of the fetch listener, let `putCache` write to `build.name` and `matchCache` call
+`caches.match`, which looks into the caches of all builds.
+
+- `onInstall` stores `build.files` and `pages` in the cache `namePrefix` + `build.id`. It copies a file that
+  another cache has, so an update loads only the changed files. When a file is missing, or the server answers
+  it with an HTML page, the install fails. The old worker then stays, and the browser tries again at its next check.
+- `onActivate` deletes every other cache whose name starts with `namePrefix`, then claims the pages. Give
+  caches that must outlive a build another name.
+
+Do not call `skipWaiting`. A new worker waits until no page uses the one before it, and until then the old caches
+stay, also those of several builds. With `skipWaiting` the new worker deletes them under the open tabs. The
+app updates without it: a navigation asks the network first, so the next page load gets the new build.
+Only changes to the worker itself and to the offline page wait until the tabs are closed.
+
+`BaukitPwaBuild` is `{ id, files }`. `files` holds the paths of all scripts and stylesheets with a hash in their
+name, and `id` changes with them and with the start page. In a generated product `scripts/build-sw.mjs`
+writes it into the first line of the built `sw.js`. Then every build changes that file, which is how the browser
+notices an update. The development server has no such line, so register the worker only in production builds.
+A file in `pages` that changes while the start page and the scripts stay the same waits for the next build.
+
+The first visit loads all scripts of the app in the background. Leave a large script out of `files` when few
+people need it, and it stays a file that an old tab can lose.
 
 ## Files of the first visit
 
@@ -350,7 +402,7 @@ still checks that attribute when the page gets the stored file.
 
 ## What this package does not do
 
-It does not register the service worker, precache an app shell, choose cache names, define routes,
+It does not register the service worker, list the files of a build, choose cache names, define routes,
 create a web manifest or icons, prompt for updates, choose an offline route, or derive identity
 partition keys. Those depend on the product's build output, privacy model, and copy. Baukit's CLI
 still requires the web capability for PWA use. Publishing this artifact does not add PWA generation
