@@ -266,8 +266,8 @@ around the error.
 
 Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (baukit-auth),
 `keycloak-admin` (baukit-erasure, used for every identity provider), `mcp-introspection`
-(baukit-mcp), `flagd` (baukit-flags), `expo` (baukit-push) and `suite-peer` (baukit-suite with
-`delivery`). The check adds them when the backend depends on the crate with the needed feature.
+(baukit-mcp), `flagd` (baukit-flags), `audit-archive` (baukit-archive-s3), `expo` (baukit-push)
+and `suite-peer` (baukit-suite with `delivery`). The check adds them when the backend depends on the crate with the needed feature.
 
 ## Prototype data and TISAX
 

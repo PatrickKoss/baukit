@@ -25,7 +25,8 @@ const HTTP_METHODS: [&str; 7] = ["get", "put", "post", "delete", "patch", "head"
 
 /// Egress destinations that baukit crates open on the product's behalf: crate, the feature that
 /// compiles the client in (`None` when the crate always does), and the destination name.
-pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 7] = [
+pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 8] = [
+    ("baukit-archive-s3", None, "audit-archive"),
     ("baukit-auth", None, "oidc"),
     ("baukit-auth", Some("browser-session"), "idp"),
     ("baukit-erasure", None, "keycloak-admin"),

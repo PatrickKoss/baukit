@@ -29,8 +29,8 @@ let response = client
 The first argument is the destination name. It becomes the `destination` label
 on the egress metrics, so use one short, lowercase, static name per provider and
 never a host, tenant, user or URL. Do not reuse the names baukit crates already
-use: `oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin` and
-`mcp-introspection`.
+use: `oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `flagd`,
+`audit-archive` and `mcp-introspection`.
 
 The crate is opt-in. The generated backend does not depend on it, and its
 options are not part of `baukit_config::BaukitConfig`. Your product builds
