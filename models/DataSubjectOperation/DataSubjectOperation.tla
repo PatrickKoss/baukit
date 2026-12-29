@@ -79,6 +79,7 @@ Holds(w) ==
     /\ token[w] = <<job.kind, checks, job.attempt>>
 
 \* The transaction checks the lease, waits for the other attempt and reads the operation.
+\* trace: not observed (the read runs inside the transaction of the handler, which logs only its commit)
 Begin(w) ==
     /\ pc[w] = "claimed"
     /\ Holds(w)
