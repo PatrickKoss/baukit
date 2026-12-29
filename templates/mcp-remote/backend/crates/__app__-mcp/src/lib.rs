@@ -5,7 +5,7 @@ pub use account_tools::AccountTools;
 
 use std::{future::Future, sync::Arc};
 
-use baukit_auth::client_grant::GrantOwner;
+use baukit_auth::{access::Selection, client_grant::GrantOwner};
 use baukit_mcp::{
     JwtOnlyPolicy, McpServices, Principal, ScopedTool, ToolError, ToolLabel, ToolLabels,
     ToolService,
@@ -48,6 +48,7 @@ pub trait ItemReadService: Send + Sync + 'static {
     fn list<'a>(
         &'a self,
         subject: &'a str,
+        selection: Selection<'a>,
     ) -> impl Future<Output = Result<Vec<Item>, ServiceError>> + Send + 'a;
 }
 
@@ -55,8 +56,9 @@ impl<R: ItemRepository, C: Clock, S: SecretRng + 'static> ItemReadService for It
     fn list<'a>(
         &'a self,
         subject: &'a str,
+        selection: Selection<'a>,
     ) -> impl Future<Output = Result<Vec<Item>, ServiceError>> + Send + 'a {
-        ItemService::list(self, subject)
+        ItemService::list(self, subject, selection)
     }
 }
 
@@ -74,7 +76,11 @@ impl<S: ItemReadService> ItemTools<S> {
 pub struct NoItems;
 
 impl ItemReadService for NoItems {
-    async fn list(&self, _subject: &str) -> Result<Vec<Item>, ServiceError> {
+    async fn list(
+        &self,
+        _subject: &str,
+        _selection: Selection<'_>,
+    ) -> Result<Vec<Item>, ServiceError> {
         Ok(Vec::new())
     }
 }
@@ -108,7 +114,7 @@ pub fn tool_definitions() -> Vec<ScopedTool> {
         ),
         permissions: &[ITEMS_READ],
         asks_first: false,
-        selects: false,
+        selects: true,
         annotations: Default::default(),
     }]
 }
@@ -138,8 +144,11 @@ impl<S: ItemReadService> ToolService for ItemTools<S> {
         if cancellation.is_cancelled() {
             return Err(ToolError::new("cancelled", "Request cancelled"));
         }
+        let read = self
+            .service
+            .list(principal.subject(), principal.selection(ITEMS_READ));
         let items = cancellation
-            .run_until_cancelled(self.service.list(principal.subject()))
+            .run_until_cancelled(read)
             .await
             .ok_or_else(|| ToolError::new("cancelled", "Request cancelled"))?
             .map_err(|_| ToolError::new("service_unavailable", "Items are unavailable"))?;
@@ -157,7 +166,11 @@ mod tests {
     struct Items(Mutex<Vec<String>>);
 
     impl ItemReadService for Items {
-        async fn list(&self, subject: &str) -> Result<Vec<Item>, ServiceError> {
+        async fn list(
+            &self,
+            subject: &str,
+            _selection: Selection<'_>,
+        ) -> Result<Vec<Item>, ServiceError> {
             self.0.lock().expect("subjects").push(subject.to_owned());
             Ok(Vec::new())
         }
@@ -220,6 +233,7 @@ mod tests {
         fn list(
             &self,
             _subject: &str,
+            _selection: Selection<'_>,
         ) -> impl Future<Output = Result<Vec<Item>, ServiceError>> + Send + '_ {
             let dropped = self.dropped.clone().drop_guard();
             async move {
@@ -256,7 +270,11 @@ mod tests {
     struct Catalog;
 
     impl ItemReadService for Catalog {
-        async fn list(&self, _subject: &str) -> Result<Vec<Item>, ServiceError> {
+        async fn list(
+            &self,
+            _subject: &str,
+            _selection: Selection<'_>,
+        ) -> Result<Vec<Item>, ServiceError> {
             Ok((0..=MAX_ITEMS)
                 .map(|index| {
                     serde_json::from_value(json!({
@@ -273,7 +291,11 @@ mod tests {
     struct Unavailable;
 
     impl ItemReadService for Unavailable {
-        async fn list(&self, _subject: &str) -> Result<Vec<Item>, ServiceError> {
+        async fn list(
+            &self,
+            _subject: &str,
+            _selection: Selection<'_>,
+        ) -> Result<Vec<Item>, ServiceError> {
             Err(ServiceError::NotFound)
         }
     }

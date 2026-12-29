@@ -2,7 +2,7 @@
 
 use baukit_auth::{
     ApiTokenAuditAccount, ApiTokenStoreError, Principal,
-    access::Caller,
+    access::{Caller, Selection},
     client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
     pending_action::PendingActionStoreError,
 };
@@ -33,15 +33,31 @@ fn outage() -> RepositoryError {
 pub struct FailingItemRepository;
 
 impl ItemRepository for FailingItemRepository {
-    async fn list(&self, _owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
-        Err(outage())
+{% if context.auth_enabled %}    async fn list(
+        &self,
+        _owner_id: &str,
+        _selection: Selection<'_>,
+    ) -> Result<Vec<Item>, RepositoryError> {
+{% else %}    async fn list(&self, _owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+{% endif %}        Err(outage())
     }
 
-    async fn get(&self, _owner_id: &str, _id: Uuid) -> Result<Option<Item>, RepositoryError> {
-        Err(outage())
+{% if context.auth_enabled %}    async fn get(
+        &self,
+        _owner_id: &str,
+        _id: Uuid,
+        _selection: Selection<'_>,
+    ) -> Result<Option<Item>, RepositoryError> {
+{% else %}    async fn get(&self, _owner_id: &str, _id: Uuid) -> Result<Option<Item>, RepositoryError> {
+{% endif %}        Err(outage())
     }
 
-{% if context.auth_enabled %}    async fn revision(&self, _owner_id: &str, _id: Uuid) -> Result<Option<i64>, RepositoryError> {
+{% if context.auth_enabled %}    async fn revision(
+        &self,
+        _owner_id: &str,
+        _id: Uuid,
+        _selection: Selection<'_>,
+    ) -> Result<Option<i64>, RepositoryError> {
         Err(outage())
     }
 
@@ -107,10 +123,12 @@ pub fn failing_credentials() -> Result<TestCredentials, Box<dyn Error>> {
     tokens.fail_with(ApiTokenStoreError::internal("the store is down"));
     let grants = InMemoryClientGrantStore::new();
     grants.fail_with(ClientGrantStoreError::new("the store is down"));
+    let objects = InMemorySelectableObjects::new();
+    objects.fail_with("the store is down");
     credential_api(
         TestApiTokens::InMemory(tokens),
         TestClientGrants::InMemory(grants),
-        TestSelectableObjects::InMemory(InMemorySelectableObjects::new()),
+        TestSelectableObjects::InMemory(objects),
     )
 }
 

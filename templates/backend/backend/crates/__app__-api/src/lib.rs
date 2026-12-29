@@ -546,13 +546,14 @@ async fn current_user<P: ApiPorts>(
 {% if context.auth_enabled %}async fn list_items<P: ApiPorts>(
     State(state): State<ApiState<P>>,
     principal: Principal,
+    Extension(caller): Extension<Caller>,
 ) -> Result<Json<Vec<ItemDto>>, ApiError> {
 {% else %}async fn list_items<P: ApiPorts>(
     State(state): State<ApiState<P>>,
 ) -> Result<Json<Vec<ItemDto>>, ApiError> {
 {% endif %}    let items = state
         .items
-        .list({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %})
+        .list({% if context.auth_enabled %}principal.subject(), caller.selection(access::ITEMS_READ){% else %}LOCAL_OWNER{% endif %})
         .await
         .map_err(map_service_error)?
         .into_iter()
@@ -577,10 +578,15 @@ async fn get_item<P: ApiPorts>(
     State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
+    Extension(caller): Extension<Caller>,
 {% endif %}) -> Result<Json<ItemDto>, ApiError> {
     state
         .items
-        .get({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %}, id)
+        .get({% if context.auth_enabled %}
+            principal.subject(),
+            id,
+            caller.selection(access::ITEMS_READ),
+        {% else %}LOCAL_OWNER, id{% endif %})
         .await
         .map(ItemDto::from)
         .map(Json)

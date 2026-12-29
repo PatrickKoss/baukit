@@ -73,12 +73,14 @@ token asks only when its `askFirst` names the permission. To let another action 
 route the rule `AsksFirst`, store the question as `ask_to_delete` does, and run its write in
 `ProductActionRunner`. Name what it does in `ItemActivity::asked_by`, or a rejection leaves no entry in the feed.
 
-A permission that `GET /permissions` lists with `within`, such as a notebook, can be limited to chosen objects.
-`POST /api-tokens` and `PATCH /agent-grants/{id}` take them as `"resources": {"notebook": ["<id>"]}`, with 1 to 100 ids
-per type. In the `PATCH`, `null` means all objects, and without the field the choice stays. `GET /selectable/{type}`
-lists the objects for the form. No permission has `within` yet. To add one, mark it with `Permission::within`, name
-its objects in the `SelectableObjects` adapter, mark the routes that filter with `Access::selects`, and end their
-writes with `Caller::recheck_objects`. Every other route answers 403 `selection_unsupported` to a limited credential.
+The user can limit an API token or an AI assistant to chosen items. `GET /permissions` lists the item permissions with
+`"within": "item"`, and `POST /api-tokens` and `PATCH /agent-grants/{id}` take the choice as `"resources": {"item": ["<id>"]}`,
+with 1 to 100 ids per type. In the `PATCH`, `null` means all items, and without the field the choice stays.
+`GET /selectable/item` lists the items for the form. A limited credential gets 404 for every other item and 403
+`selection_unsupported` from each route without `Access::selects`, such as `POST /items` and `GET /sync/items`.
+To let another type limit a permission, mark the permission with `Permission::within`, name the objects in
+`SelectableItems`, mark each route that filters by `Caller::selection` with `Access::selects`, and end each write with
+`Caller::recheck_objects`.
 
 The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
 `BAUKIT_WEB_OIDC_SCOPES` configure authorization requests. Mobile uses the matching

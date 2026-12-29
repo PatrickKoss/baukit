@@ -6,7 +6,7 @@ use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
 
 use baukit_auth::{
     NewApiToken, Principal,
-    access::{Caller, Permission},
+    access::{Caller, Permission, Selection},
     client_grant::ManageUrl,
     credential_usage::Spend,
     pending_action::{NewPendingAction, PendingActionStore as _},
@@ -131,7 +131,7 @@ async fn ask_to_delete(
     script: &Caller,
     item_id: Uuid,
 ) -> Result<(), Box<dyn Error>> {
-    let revision = items.revision(SUBJECT, item_id).await?;
+    let revision = items.revision(SUBJECT, item_id, Selection::EVERY).await?;
     let wanted = DeleteItem {
         item_id,
         revision: revision.ok_or("the item has a revision")?,

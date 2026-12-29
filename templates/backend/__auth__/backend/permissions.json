@@ -4,17 +4,20 @@
       "action": "delete",
       "askable": true,
       "onByDefault": false,
-      "scope": "items:delete"
+      "scope": "items:delete",
+      "within": "item"
     },
     {
       "action": "read",
       "onByDefault": true,
-      "scope": "items:read"
+      "scope": "items:read",
+      "within": "item"
     },
     {
       "action": "write",
       "onByDefault": false,
-      "scope": "items:write"
+      "scope": "items:write",
+      "within": "item"
     }
   ],
   "version": 1

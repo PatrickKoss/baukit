@@ -2964,7 +2964,8 @@
         "tags": [
           "items"
         ],
-        "x-access": "granted"
+        "x-access": "granted",
+        "x-selects": true
       },
       "post": {
         "operationId": "create_item",
@@ -3454,7 +3455,8 @@
           "items"
         ],
         "x-access": "granted",
-        "x-asks-first": true
+        "x-asks-first": true,
+        "x-selects": true
       },
       "get": {
         "operationId": "get_item",
@@ -3675,7 +3677,8 @@
         "tags": [
           "items"
         ],
-        "x-access": "granted"
+        "x-access": "granted",
+        "x-selects": true
       },
       "put": {
         "operationId": "update_item",
@@ -3942,7 +3945,8 @@
         "tags": [
           "items"
         ],
-        "x-access": "granted"
+        "x-access": "granted",
+        "x-selects": true
       }
     },
     "/me": {
