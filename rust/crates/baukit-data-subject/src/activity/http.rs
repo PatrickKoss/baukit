@@ -30,9 +30,9 @@ use super::{
     service::{NamedPage, ReadError},
 };
 
-const STORE_RETRY_AFTER: Duration = Duration::from_secs(5);
+pub(super) const STORE_RETRY_AFTER: Duration = Duration::from_secs(5);
 const VIA_SESSION: &str = "session";
-const NO_STORE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
+pub(super) const NO_STORE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -108,7 +108,7 @@ impl ActivityQuery {
 /// One page of the feed, newest first.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-struct ActivityPageDto {
+pub(super) struct ActivityPageDto {
     items: Vec<ActivityEntryDto>,
     /// The `cursor` of the next page, null on the last one.
     #[schema(required)]
@@ -388,6 +388,13 @@ where
     Router::new().route("/me/activity", get(list_activity::<L, N, O>))
 }
 
+pub(super) fn is_own_session(principal: &Principal, caller: Option<Extension<Caller>>) -> bool {
+    caller.map_or_else(
+        || Caller::from_principal(principal).is_session(),
+        |Extension(caller)| caller.is_session(),
+    )
+}
+
 fn refusal(error: ReadError) -> Response {
     match error {
         ReadError::UnknownAccount => AuthRejection::PermissionDenied.into_response(),
@@ -426,11 +433,7 @@ where
     N: ActivityLabels,
     O: GrantOwner,
 {
-    let session = caller.map_or_else(
-        || Caller::from_principal(&principal).is_session(),
-        |Extension(caller)| caller.is_session(),
-    );
-    if !session {
+    if !is_own_session(&principal, caller) {
         return AuthRejection::PermissionDenied.into_response();
     }
     let checked = query.and_then(|ApiQuery(query)| query.checked());

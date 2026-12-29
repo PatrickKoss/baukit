@@ -82,6 +82,7 @@ impl OpenedKeys {
 }
 
 /// Makes and opens the keys of feeds.
+#[derive(Clone)]
 pub(super) struct FeedKeys<K> {
     pool: PgPool,
     ring: ManagedKeys<K>,

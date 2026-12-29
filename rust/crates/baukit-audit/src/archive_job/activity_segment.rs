@@ -142,8 +142,18 @@ fn seal(
     for entry in entries {
         push_line(&mut plain, entry)?;
     }
+    seal_lines(feed, segment, key, plain)
+}
+
+/// Seals `plain` so that it opens only for this feed and this scope.
+pub(super) fn seal_lines(
+    feed: Uuid,
+    scope: Uuid,
+    key: &RecordKey,
+    plain: Vec<u8>,
+) -> Result<Vec<u8>, SegmentError> {
     let secrets = CredentialSecrets::new().with(BLOCK_FIELD, plain)?;
-    let mut sealed = key.cipher()?.seal_record_for(feed, segment, &secrets)?;
+    let mut sealed = key.cipher()?.seal_record_for(feed, scope, &secrets)?;
     let field = sealed
         .fields
         .remove(BLOCK_FIELD)
@@ -154,6 +164,40 @@ fn seal(
         &field.ciphertext,
     ]
     .concat())
+}
+
+/// Opens what [`seal_lines`] made for the same feed and scope.
+pub(super) fn open_lines(
+    feed: Uuid,
+    scope: Uuid,
+    key: &RecordKey,
+    block: &[u8],
+) -> Result<CredentialSecrets, SegmentError> {
+    const TOO_SHORT: SegmentError = SegmentError::Malformed("a block is too short");
+    let (record_id, sealed) = block
+        .split_first_chunk::<RECORD_ID_LENGTH>()
+        .ok_or(TOO_SHORT)?;
+    let (nonce, ciphertext) = sealed
+        .split_first_chunk::<NONCE_LENGTH>()
+        .ok_or(TOO_SHORT)?;
+    let field = EncryptedField {
+        ciphertext: ciphertext.to_vec(),
+        nonce: nonce.to_vec(),
+    };
+    Ok(key.cipher()?.open_record_for(
+        feed,
+        &SealedCredentials {
+            scope_id: scope,
+            record_id: Uuid::from_bytes(*record_id),
+            fields: [(BLOCK_FIELD.to_owned(), field)].into(),
+            key_version: RecordKey::VERSION,
+        },
+    )?)
+}
+
+/// The lines in what [`open_lines`] opened.
+pub(super) fn lines_of(opened: &CredentialSecrets) -> &[u8] {
+    opened.get(BLOCK_FIELD).unwrap_or_default()
 }
 
 /// Opens the block that [`ActivityBlock::range`] cuts out of the object of `segment`.
@@ -168,28 +212,8 @@ pub fn open_activity_block(
     key: &RecordKey,
     block: &[u8],
 ) -> Result<Vec<ArchivedActivity>, SegmentError> {
-    const TOO_SHORT: SegmentError = SegmentError::Malformed("a block is too short");
-    let (record_id, sealed) = block
-        .split_first_chunk::<RECORD_ID_LENGTH>()
-        .ok_or(TOO_SHORT)?;
-    let (nonce, ciphertext) = sealed
-        .split_first_chunk::<NONCE_LENGTH>()
-        .ok_or(TOO_SHORT)?;
-    let field = EncryptedField {
-        ciphertext: ciphertext.to_vec(),
-        nonce: nonce.to_vec(),
-    };
-    let opened = key.cipher()?.open_record_for(
-        feed,
-        &SealedCredentials {
-            scope_id: segment,
-            record_id: Uuid::from_bytes(*record_id),
-            fields: [(BLOCK_FIELD.to_owned(), field)].into(),
-            key_version: RecordKey::VERSION,
-        },
-    )?;
-    let plain = opened.get(BLOCK_FIELD).unwrap_or_default();
-    let (start, lines) = read_first::<BlockStart>(plain, BLOCK_FORMAT)?;
+    let opened = open_lines(feed, segment, key, block)?;
+    let (start, lines) = read_first::<BlockStart>(lines_of(&opened), BLOCK_FORMAT)?;
     let entries = lines.map(read_line).collect::<Result<Vec<_>, _>>()?;
     if crate::retention::count(entries.len()) != start.entries {
         return Err(SegmentError::Malformed("a block holds another count"));

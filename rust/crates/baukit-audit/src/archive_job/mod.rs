@@ -26,7 +26,11 @@ mod postgres_activity_verify;
 mod postgres_cleanup;
 mod postgres_feed_keys;
 mod postgres_ownership;
+mod postgres_request_work;
+mod postgres_requests;
 mod postgres_verify;
+mod request_job;
+mod request_part;
 mod segment;
 mod service;
 mod store_id;
@@ -36,7 +40,7 @@ mod verify;
 pub use activity_segment::{
     ActivityBlock, ActivitySegment, ArchivedActivity, ArchivedActor, open_activity_block,
 };
-pub use activity_service::{ActivityArchive, ArchivedFeeds};
+pub use activity_service::{ActivityArchive, ActivityStretch, ArchivedFeeds};
 pub use chain_segment::ChainSegment;
 pub use cleanup::RemovedFromArchive;
 pub use error::AuditArchiveError;
@@ -48,6 +52,9 @@ pub use job::{
     ARCHIVE_RUNS_METRIC, AuditArchiveJob,
 };
 pub use postgres_feed_keys::ActivityFeedKeyRows;
+pub use postgres_request_work::activity_request_purges;
+pub use postgres_requests::PostgresActivityRequests;
+pub use request_job::{ACTIVITY_REQUEST_JOB_TYPE, ActivityRequestJob, ActivityRequestNotice};
 pub use segment::{SegmentError, SegmentKind, SegmentObject, SegmentPart};
 pub use service::{ArchivedChains, AuditArchive};
 pub use store_id::StoreId;
