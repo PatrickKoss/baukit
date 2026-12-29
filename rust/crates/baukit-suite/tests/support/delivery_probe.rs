@@ -338,3 +338,36 @@ async fn an_older_attempt_waits_after_a_deferred_probe_and_reaches_the_peer() ->
     assert_eq!(healed.delivery_health, DeliveryHealth::Healthy);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_late_result_of_an_older_call_does_not_start_another_probe() -> TestResult {
+    let (_db, context, owner) = authorizer_fixture().await?;
+    let service = SuiteLinkService::new(Arc::clone(&context));
+    let (link, _) = exchange_link(&service, owner, None, None).await?;
+    let due = disable(&context, owner, link.id).await?;
+    assert!(context.store.claim_probe(owner, link.id, due).await?);
+    let older = due - SignedDuration::from_mins(1);
+    for failed_at in [due, older] {
+        context
+            .store
+            .record_delivery(
+                owner,
+                link.id,
+                DeliveryAction::Retry { after: None },
+                failed_at,
+            )
+            .await?;
+    }
+
+    let after_the_wait = due + SignedDuration::from_mins(6);
+    let action = SuiteDeliveryService::new(Arc::clone(&context))
+        .deliver(delivery(link.id, after_the_wait), after_the_wait)
+        .await?;
+
+    assert_eq!(action, DeliveryAction::Disabled);
+    let stored = service.get(owner, link.id).await?;
+    assert_eq!(stored.last_failure_at, Some(due));
+    assert_eq!(stored.failed_probes, 1);
+    Ok(())
+}
