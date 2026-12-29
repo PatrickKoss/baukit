@@ -485,8 +485,7 @@ for (const testCase of createSyncConformanceTests(traced)) {
 }
 ```
 
-The model has no step for a swap, so the trace of a case ends at a swap that commits. The wrapper reads the
-outbox and the rows through the adapter after each step. `outbox.pendingId` must return
+The wrapper reads the outbox and the rows through the adapter after each step, also after a swap. `outbox.pendingId` must return
 the `changeId` of the enqueued change.
 
 ### Tombstone-horizon conformance
