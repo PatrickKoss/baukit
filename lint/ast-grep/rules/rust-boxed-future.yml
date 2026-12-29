@@ -11,7 +11,9 @@ note: |
   public port stays generic (trait JobHandler with impl Future), and a blanket
   impl<T: JobHandler> DynJobHandler for T does the boxing. A boxed future is also allowed as the
   associated type Future of a trait impl (tower Service and similar), where the trait fixes the
-  name and the type cannot be impl Future.
+  name and the type cannot be impl Future. The same holds for the return type of call in an impl of
+  object_store::client::HttpService, which object_store declares with async_trait. Write the trait
+  with its full path there.
 ignores:
   - "**/baukit-test/**"
   - "**/*-test-support/**"
@@ -92,6 +94,19 @@ rule:
               has:
                 field: trait
                 regex: '.'
+      - inside:
+          kind: function_item
+          field: return_type
+          has:
+            field: name
+            regex: '^call$'
+          inside:
+            kind: declaration_list
+            inside:
+              kind: impl_item
+              has:
+                field: trait
+                regex: '^object_store::client::HttpService$'
       - inside:
           stopBy: end
           kind: mod_item

@@ -173,7 +173,7 @@ and never allows reusing the version number afterwards. Run the dry run first.
 
 ## Publish the Rust crates
 
-The twenty-two library crates publish to crates.io, MIT licensed. The
+The library crates publish to crates.io, MIT licensed. The
 `baukit` CLI keeps `publish = false` and stays a Git-tag install.
 `scripts/check-version-coherence.py` fails the train if a library crate regains
 that flag or the workspace loses its licence.
@@ -184,9 +184,9 @@ Crates must go up in dependency order, because each one's internal
 ```text
 baukit-core, baukit-events, baukit-openapi, baukit-sync, baukit-trace, baukit-config,
 baukit-runtime, baukit-telemetry, baukit-credential-vault, baukit-resilience,
-baukit-http, baukit-egress, baukit-jobs, baukit-audit, baukit-ops, baukit-auth, baukit-erasure,
-baukit-data-subject, baukit-integrations,
-baukit-push, baukit-ratelimit, baukit-suite, baukit-mcp, baukit-test
+baukit-http, baukit-egress, baukit-flags, baukit-jobs, baukit-audit, baukit-archive-s3, baukit-ops,
+baukit-auth, baukit-erasure, baukit-data-subject, baukit-integrations, baukit-push, baukit-ratelimit,
+baukit-suite, baukit-mcp, baukit-test, baukit-sim
 ```
 
 Several crates dev-depend on siblings for test fixtures, and those edges form a

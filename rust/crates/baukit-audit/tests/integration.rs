@@ -2,6 +2,7 @@
 
 mod activity;
 mod adapter_vs_fake;
+mod archive;
 mod chains;
 mod confidential_read;
 mod consent_event;

@@ -67,6 +67,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-erasure`](../../rust/crates/baukit-erasure/README.md) | Transactional profile erasure, keyed receipts and fences, and durable identity account deletion. | [Privacy](privacy.md) |
 | [`baukit-data-subject`](../../rust/crates/baukit-data-subject/README.md) | Data-subject wire types, identifier normalization and Ed25519 DSSE receipts. | [Privacy](privacy.md) |
 | [`baukit-audit`](../../rust/crates/baukit-audit/README.md) | Tamper-evident audit log: hash chains per tenant, append-only triggers, retention per data class and a daily verify job. | [Privacy](privacy.md#audit-log) |
+| [`baukit-archive-s3`](../../rust/crates/baukit-archive-s3/README.md) | The archive port of baukit-audit on S3 object storage, sent through baukit-egress. | [baukit-archive-s3](../../rust/crates/baukit-archive-s3/README.md) |
 | [`baukit-egress`](../../rust/crates/baukit-egress/README.md) | Outbound HTTP client that pins DNS answers to allowed addresses. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-resilience`](../../rust/crates/baukit-resilience/README.md) | Circuit breaker, jittered backoff, deadlines and a stale-on-error cache. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-ratelimit`](../../rust/crates/baukit-ratelimit/README.md) | Redis token buckets keyed by identity or client IP. | [Outbound HTTP and limits](outbound-and-limits.md) |

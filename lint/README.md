@@ -24,7 +24,7 @@ injection. baukit ships the same rules to every product.
 | `rust-egress-error-catch-all` | error | a `match` with an `EgressError::` arm whose `_` or `Err(_)` arm returns another error, in a function that never names `CircuitOpen`. It skips arms that pass the error on or answer `None`, `true`, `false` or a `ReadinessError`, and tests. It misses `let ... else` on `EgressError` and a `match` on a product's own error |
 | `rust-async-trait` | error | `#[async_trait]` outside tests; declare `fn op(&self) -> impl Future<Output = T> + Send` |
 | `rust-dyn-port` | error | `Arc<dyn T>`, `Box<dyn T>`, `&dyn T` in fields, parameters, return types and type aliases; not `*Error`, `Any`, `Fn*`, `Future`, direct elements of a `Vec`, slice or map, or method signatures in `impl Trait for Type` |
-| `rust-boxed-future` | error | `Pin<Box<dyn Future>>` or `BoxFuture` outside a trait named `Dyn*`, its impls, and an impl's `type Future` |
+| `rust-boxed-future` | error | `Pin<Box<dyn Future>>` or `BoxFuture` outside a trait named `Dyn*`, its impls, an impl's `type Future`, and the return type of `call` in an impl of `object_store::client::HttpService` |
 | `rust-rc-refcell` | error | `Rc<RefCell<_>>` outside tests |
 | `rust-box-leak` | error | `Box::leak` outside tests |
 | `rust-clone-call` | error | `Clone::clone(x)` outside tests |

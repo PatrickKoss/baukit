@@ -104,6 +104,11 @@ version_group = "baukit-release-train"
 publish = false
 
 [[package]]
+name = "baukit-archive-s3"
+version_group = "baukit-release-train"
+publish = false
+
+[[package]]
 name = "baukit-jobs"
 version_group = "baukit-release-train"
 publish = false
