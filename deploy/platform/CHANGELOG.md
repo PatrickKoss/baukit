@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Fixed
 
 - The local platform no longer picks a port that another program holds on `::1`. Browsers ask that address first for

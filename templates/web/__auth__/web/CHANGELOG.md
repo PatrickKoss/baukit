@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## [0.53.0] - 2026-12-29
 {% if context.auth_clerk %}
 ### Fixed
 
@@ -330,8 +332,6 @@
 - Wait for automatic polling before asserting calls in profile deletion tests.
 
 ## [0.7.0] - tag v0.7.0
-
-Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.7.0
 2026-10-04

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - `GET /me/activity` in `activity::activity_routes`, behind the new default feature `activity`: a signed-in user reads the activity feed of the own account, filtered by period, action, credential and object, or with `via=session` by what the user did without a token or an agent. Only a session may read it. `ActivityLabels` names tokens, agents and objects when the feed is read, and `PostgresCredentialLabels` does it for `api_tokens` and `client_grants`. `ActivityOpenApi` documents the route.

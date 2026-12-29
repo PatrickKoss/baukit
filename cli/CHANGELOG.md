@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 - `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages. Plural keys need exactly the forms of their language, `_many` in Spanish for example, and a catalog file that only a translation has is a finding. A form may have the placeholders of the same form or of `_other` in the reference. Where `_one` also stands for numbers above 1, as in Russian, it needs those of `_other`. A pattern may name `{locale}` more than once.
 - `baukit doctor` knows `[quality.admission.quiet_steps]`, the load limit of a single gate step, and fails on an unknown step, a light step and a value that is not above 0 and below `max_load_per_core`.
 - `baukit check template-files` expects `docs/gate-shared-host.md` in a product with the strict profile.

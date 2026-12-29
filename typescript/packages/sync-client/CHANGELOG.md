@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.53.0
+
 ### Added
 
 - The conformance suite has two more cases for adapters with `fullResync.swap`, one for a newer server row after a refused edit and one for a first load after a push. An adapter that copied the old README sample fails the first.
@@ -17,6 +19,16 @@
 
 - A retry after a failed first pull no longer sets `initialPullStatus` back to `pulling`. `deriveInitialSyncState` stays at `offline-cached` or `sync-error-cached` until a run succeeds. Before, a start page shown for `syncing` covered the app again on every retry. `resumeAfterAuth` sets `initialPullStatus` to `uninitialized` while no run has succeeded, so the first pull after a new sign-in shows the start page as before.
 - The scheduler waits at most 60 s for `SyncRateLimitError.retryAt`, the limit of its backoff. Before, a wrong date in `Retry-After` or a device clock that was set back stopped a triggered sync for that long. A longer `Retry-After` is now asked again after 60 s, within the 5 retries. `defaultSyncRetryDelayMs` has the same limit. If you copied `delayMs` from the README, add `Math.min`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.53.0
+  - @baukit/localization-core@0.53.0
 
 ## 0.52.0
 

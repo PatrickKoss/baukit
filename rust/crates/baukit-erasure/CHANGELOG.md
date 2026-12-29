@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - The feature `activity` adds `FeedAuditEvents` and `with_security_feed`. They copy sign-ins, tokens, client grants and reads by support into the activity feed of the account, in the transaction of the audit entry. A copy after an erasure is not written, so the feed does not come back.

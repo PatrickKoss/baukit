@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - The module `access` has permissions, the `Caller`, the `AccessTable` of all routes and the `enforce_access` layer. A route without a rule answers 403, and an API operation without one stops the start.
