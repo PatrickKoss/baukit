@@ -96,6 +96,10 @@ pub struct Requester {
 pub enum RepositoryError {
 {% if context.auth_enabled %}    #[error("profile erased")]
     ProfileErased,
+    /// The write runs neither in the scope of an account nor in `with_system_writes`. This is a
+    /// mistake in the wiring, so a retry cannot help.
+    #[error("write outside the write fence")]
+    NoWriteFence,
     /// The user has to change the grant of this OAuth client first.
     #[error(transparent)]
     GrantRequired(GrantRequired),

@@ -3,8 +3,9 @@
 use crate::postgres_database;
 
 use baukit_erasure::{
-    PostgresErasureStore, WriteFence, begin_fenced_write, test_support::started_hash_keys,
-    try_begin_fenced_write, with_write_fence,
+    ErasureError, ErasureHashKeys, PostgresErasureStore, WriteFence, begin_fenced_write,
+    test_support::{started_hash_keys, test_root_key},
+    try_begin_fenced_write, try_begin_fenced_write_or, with_system_writes, with_write_fence,
 };
 use baukit_telemetry::testing::TraceCapture;
 use jiff::{SignedDuration, Timestamp};
@@ -47,6 +48,77 @@ async fn second_write_waits(pool: &PgPool) -> TestResult {
         }
         waiting = someone_waits_for_a_lock(pool) => waiting,
     }
+}
+
+/// A pool on which every statement fails with [`sqlx::Error::PoolClosed`].
+async fn closed_pool() -> Result<PgPool, sqlx::Error> {
+    let pool = PgPool::connect_lazy("postgres://localhost/unused")?;
+    pool.close().await;
+    Ok(pool)
+}
+
+fn unopened_store(pool: &PgPool) -> Result<PostgresErasureStore, Box<dyn Error>> {
+    let keys = ErasureHashKeys::new(pool.clone(), test_root_key())?;
+    Ok(PostgresErasureStore::new(pool.clone(), keys))
+}
+
+fn asked_the_pool<T>(write: &Result<T, ErasureError>) -> bool {
+    matches!(write, Err(ErasureError::Database(sqlx::Error::PoolClosed)))
+}
+
+#[tokio::test]
+async fn a_write_outside_every_scope_fails_before_a_statement() -> TestResult {
+    let pool = closed_pool().await?;
+    assert!(matches!(
+        begin_fenced_write(&pool).await,
+        Err(ErasureError::NoWriteFence)
+    ));
+    assert!(matches!(
+        try_begin_fenced_write(&pool).await,
+        Err(ErasureError::NoWriteFence)
+    ));
+    let fallback = alice(&unopened_store(&pool)?);
+    assert!(asked_the_pool(&try_begin_fenced_write_or(&fallback).await));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_on_another_task_has_no_fence() -> TestResult {
+    let pool = closed_pool().await?;
+    let fence = alice(&unopened_store(&pool)?);
+    let spawned = with_write_fence(fence.clone(), async {
+        let pool = pool.clone();
+        tokio::spawn(async move { begin_fenced_write(&pool).await }).await
+    });
+    assert!(matches!(spawned.await?, Err(ErasureError::NoWriteFence)));
+    let scoped = with_write_fence(fence.clone(), async {
+        let pool = pool.clone();
+        tokio::spawn(with_write_fence(fence, async move {
+            begin_fenced_write(&pool).await
+        }))
+        .await
+    });
+    assert!(asked_the_pool(&scoped.await?));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_fence_wins_over_system_writes_in_both_orders() -> TestResult {
+    let fenced = closed_pool().await?;
+    let system = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(100))
+        .connect_lazy("postgres://127.0.0.1:1/unused")?;
+    let fence = alice(&unopened_store(&fenced)?);
+    let inner_system = with_write_fence(
+        fence.clone(),
+        with_system_writes(begin_fenced_write(&system)),
+    );
+    assert!(asked_the_pool(&inner_system.await));
+    let inner_fence = with_system_writes(with_write_fence(fence, begin_fenced_write(&system)));
+    assert!(asked_the_pool(&inner_fence.await));
+    let only_system = with_system_writes(begin_fenced_write(&fenced));
+    assert!(asked_the_pool(&only_system.await));
+    Ok(())
 }
 
 #[tokio::test]
@@ -138,8 +210,8 @@ async fn a_try_never_waits_for_the_subject_lock() -> TestResult {
         Ok::<_, Box<dyn Error>>(())
     })
     .await?;
-    let outside = try_begin_fenced_write(&pool).await?.ok_or("no scope")?;
-    outside.commit().await?;
+    let system = with_system_writes(try_begin_fenced_write(&pool)).await?;
+    system.ok_or("no lock to wait for")?.commit().await?;
     Ok(())
 }
 

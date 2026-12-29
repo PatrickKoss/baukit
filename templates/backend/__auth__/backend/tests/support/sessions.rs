@@ -1,6 +1,7 @@
 use std::{error::Error, time::Duration};
 
 use baukit_auth::{OidcConfig, OidcVerifier, Principal, PrincipalClaimMapping, access::Caller};
+use baukit_erasure::with_system_writes;
 use baukit_test::{MockOidcServer, MockOidcSession};
 
 pub const AUDIENCE: &str = "{{ context.app_name }}-backend";
@@ -44,4 +45,10 @@ pub fn session(issuer: &MockOidcServer, subject: &str) -> Result<MockOidcSession
 /// A person in the product's own app, for a repository or service call without a request.
 pub fn caller() -> Caller {
     Caller::from_principal(&Principal::new("session-caller").with_session())
+}
+
+/// Runs repository or service calls that write without a request, such as the rows a test starts
+/// from. A route opens the scope itself, so never wrap a request in this.
+pub async fn system_writes<F: Future>(work: F) -> F::Output {
+    with_system_writes(work).await
 }

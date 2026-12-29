@@ -3301,7 +3301,7 @@ pub fn permission_list() -> Result<Value, AccessTableError> {
     Ok(permissions_schema(permissions()?))
 }
 
-=== 3172 backend/crates/snapshot-app-bin/src/probe.rs
+=== 3131 backend/crates/snapshot-app-bin/src/probe.rs
 use std::{io, net::SocketAddr, time::Duration};
 
 use axum::http::Method;
@@ -3314,7 +3314,6 @@ use url::Url;
 pub const PROBE_READINESS_FLAG: &str = "--probe-readiness";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const PROBE_CLIENT: &str = "readiness-probe";
 
 /// Returns whether `GET /readyz` on `address` answers 2xx.
 ///
@@ -3333,7 +3332,7 @@ pub async fn probe_readiness(address: SocketAddr) -> io::Result<bool> {
         .with_connect_timeout(PROBE_TIMEOUT)
         .and_then(|options| options.with_request_timeout(PROBE_TIMEOUT))
         .map_err(io::Error::other)?;
-    let client = GuardedClient::new(PROBE_CLIENT, options).map_err(io::Error::other)?;
+    let client = GuardedClient::new("readiness-probe", options).map_err(io::Error::other)?;
     match client.execute(EgressRequest::new(Method::GET, url)).await {
         Ok(_) => Ok(true),
         Err(EgressError::Status { .. }) => Ok(false),
@@ -3515,7 +3514,7 @@ impl ActivityAction for ItemActivity {
     }
 }
 
-=== 3254 backend/crates/snapshot-app-ports/src/lib.rs
+=== 3470 backend/crates/snapshot-app-ports/src/lib.rs
 pub mod activity;
 pub mod permissions;
 
@@ -3587,6 +3586,10 @@ pub trait UserRepository: Send + Sync + 'static {
 pub enum RepositoryError {
     #[error("profile erased")]
     ProfileErased,
+    /// The write runs neither in the scope of an account nor in `with_system_writes`. This is a
+    /// mistake in the wiring, so a retry cannot help.
+    #[error("write outside the write fence")]
+    NoWriteFence,
     /// The user has to change the grant of this OAuth client first.
     #[error(transparent)]
     GrantRequired(GrantRequired),
@@ -3741,7 +3744,7 @@ impl ActivityLabels for ItemLabels {
     }
 }
 
-=== 544 backend/crates/snapshot-app-postgres/src/fenced.rs
+=== 633 backend/crates/snapshot-app-postgres/src/fenced.rs
 use sqlx::{PgPool, Postgres, Transaction};
 
 use snapshot_app_ports::RepositoryError;
@@ -3754,6 +3757,7 @@ pub(crate) async fn begin_write(
         .await
         .map_err(|error| match error {
             baukit_erasure::ErasureError::ProfileErased => RepositoryError::ProfileErased,
+            baukit_erasure::ErasureError::NoWriteFence => RepositoryError::NoWriteFence,
             error => RepositoryError::unavailable(error),
         })
 }
@@ -5696,7 +5700,7 @@ async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box
     Ok(())
 }
 
-=== 3376 backend/tests/local_realm.rs
+=== 3431 backend/tests/local_realm.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_auth::IdentityVerifier;
@@ -5740,10 +5744,11 @@ fn registered_redirect(client_id: &str) -> Result<String, Box<dyn Error>> {
 
 async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
     let mut realm = realm_export()?;
-    realm
+    let settings = realm
         .as_object_mut()
-        .ok_or("realm export is not an object")?
-        .remove("loginTheme");
+        .ok_or("realm export is not an object")?;
+    settings.remove("loginTheme");
+    settings.remove("emailTheme");
     let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
     let config: BaukitConfig<ProductConfig> =
         ConfigLoader::new("local-realm-test", Environment::Local)?
@@ -5791,7 +5796,7 @@ async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
     Ok(())
 }
 
-=== 598 backend/tests/main.rs
+=== 615 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod activity;
@@ -5820,6 +5825,7 @@ mod signed_in_processes;
 mod simulation;
 mod subject_erasure;
 mod support;
+mod write_fence;
 
 === 546 backend/tests/openapi_drift.rs
 use snapshot_app_api::openapi_document;
@@ -6644,10 +6650,11 @@ pub fn test_activity() -> ActivityApi<MemoryActivityLog, NoLabels> {
     }
 }
 
-=== 1879 backend/tests/support/sessions.rs
+=== 2192 backend/tests/support/sessions.rs
 use std::{error::Error, time::Duration};
 
 use baukit_auth::{OidcConfig, OidcVerifier, Principal, PrincipalClaimMapping, access::Caller};
+use baukit_erasure::with_system_writes;
 use baukit_test::{MockOidcServer, MockOidcSession};
 
 pub const AUDIENCE: &str = "snapshot-app-backend";
@@ -6693,6 +6700,12 @@ pub fn caller() -> Caller {
     Caller::from_principal(&Principal::new("session-caller").with_session())
 }
 
+/// Runs repository or service calls that write without a request, such as the rows a test starts
+/// from. A route opens the scope itself, so never wrap a request in this.
+pub async fn system_writes<F: Future>(work: F) -> F::Output {
+    with_system_writes(work).await
+}
+
 === 1160 backend/tests/support/telemetry.rs
 use std::{error::Error, sync::LazyLock};
 
@@ -6724,6 +6737,51 @@ pub fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
 /// Tracing caches callsite interest process-wide while each capture is thread-local, so tests
 /// that capture install the global telemetry first and run one at a time.
 pub static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+=== 1398 backend/tests/write_fence.rs
+//! An item write needs the scope that `account_layers` opens around each request.
+
+use std::sync::Arc;
+
+use axum::http::{Method, StatusCode};
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
+use serde_json::json;
+
+use crate::support::{
+    sessions,
+    world::{OWNER, TestResult, World},
+};
+
+use snapshot_app_ports::RepositoryError;
+use snapshot_app_postgres::PostgresItemRepository;
+use snapshot_app_services::{ItemService, ServiceError};
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_item_write_outside_the_account_scope_stores_nothing() -> TestResult {
+    let world = World::start().await?;
+    let repository = Arc::new(PostgresItemRepository::new(world.pool.clone()));
+    let items = ItemService::new(repository, SystemClock, OsSecretRng);
+
+    let refused = items
+        .create(&sessions::caller(), OWNER, "unscoped".to_owned())
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(ServiceError::Repository(RepositoryError::NoWriteFence))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(world.count("items").await?, 0);
+
+    let body = json!({ "name": "scoped" });
+    let session = world.session(OWNER)?;
+    let created = world.send(&session, Method::POST, "/items", body).await?;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(world.count("items").await?, 1);
+    Ok(())
+}
 
 === 2348 baukit-check.toml
 # Settings for `baukit check`. Limits may only go down. Every key and its default:
@@ -8116,7 +8174,7 @@ export default library({
   }
 }
 
-=== 3616 keycloak/realm.json
+=== 3653 keycloak/realm.json
 {
   "realm": "snapshot-app",
   "displayName": "snapshot-app local development",
@@ -8125,6 +8183,7 @@ export default library({
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
   "loginTheme": "baukit-accessible",
+  "emailTheme": "baukit-accessible",
   "passwordPolicy": "length(12) and notUsername and notEmail and maxLength(128)",
   "bruteForceProtected": true,
   "accessTokenLifespan": 300,
@@ -8228,7 +8287,7 @@ export default library({
   ]
 }
 
-=== 913 keycloak/reconcile.json
+=== 931 keycloak/reconcile.json
 {
   "environmentClass": "development",
   "serviceAccountRoles": {"snapshot-app-backend": ["manage-users"]},
@@ -8239,6 +8298,7 @@ export default library({
     "registrationAllowed",
     "loginWithEmailAllowed",
     "loginTheme",
+    "emailTheme",
     "passwordPolicy",
     "bruteForceProtected",
     "accessTokenLifespan",
@@ -8265,6 +8325,9 @@ export default library({
   ],
   "users": ["test"]
 }
+
+=== 16 keycloak/themes/baukit-accessible/email/theme.properties
+parent=keycloak
 
 === 20 keycloak/themes/baukit-accessible/login/messages/messages_en.properties
 languages=Languages

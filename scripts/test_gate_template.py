@@ -144,6 +144,13 @@ class EmulatorSettingTests(unittest.TestCase):
         self.assertEqual(unread, set())
 
 
+class BrowserWorkerCoreTests(unittest.TestCase):
+    def test_the_gate_counts_the_cores_the_playwright_container_gets_per_worker(self):
+        script = (REPOSITORY / "templates/web/web/scripts/playwright-image.sh").read_text("utf-8")
+        cpus = re.findall(r"^cpus_per_worker=(\d+)$", script, re.MULTILINE)
+        self.assertEqual(cpus, [str(load_module("gate").CORES_PER_BROWSER_WORKER)])
+
+
 class BaukitCountedResourceTests(unittest.TestCase):
     def test_heavy_steps_lease_their_counted_resource(self):
         gate = load_module("gate")

@@ -38,6 +38,7 @@ mod manifest;
 pub mod models;
 pub mod observe;
 mod openapi_client;
+pub mod platform;
 pub mod policy;
 mod ports;
 mod release_age;

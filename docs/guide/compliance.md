@@ -72,8 +72,51 @@ data = ["purchase"]
 callers = ["worker"]
 ```
 
+A call of the product to itself, such as the readiness probe of a compose healthcheck, names the product
+as `recipient`. The architecture document and the record of processing leave it out.
+
 When two processes send different data to one recipient, write one entry per destination, each with
 its own `data` and `callers`.
+
+These fields of an `[egress.<name>]` entry are optional:
+
+| Field | Meaning |
+|---|---|
+| `recipient_id` | The id of the recipient in baukit's catalog, `cli/src/compliance/inventory/recipients.toml`. The catalog knows the recipient's hosts and npm packages. Leave the field out for a recipient the catalog lacks. |
+| `config` | The key that holds the address: a backend config key such as `flags.ofrep_url`, or the name of a policy slot of the app, such as `SOCKET_URL`, without `EXPO_PUBLIC_`. |
+| `side` | `server`, the default, for a connection that the backend opens. `client` for one that the web or mobile app opens. A client entry has no `callers`. |
+| `apps` | The peer products behind the destination, by the `[app] name` in their `baukit.toml`. Only for the role `own-infrastructure`. |
+| `hosts` | The host names of a recipient the catalog lacks. `*.` covers every subdomain. |
+
+The catalog lists companies and public services, among them identity, billing, health, chat and analytics vendors.
+To add one, append a `[[recipient]]` with `id`, `name`, `group` and the public `hosts` to `recipients.toml`,
+plus `packages` when an npm package of the vendor sends data from the app. Your own products and private hosts
+stay out of it.
+
+A vendor that both the backend and the app reach needs two entries, one per side:
+
+```toml
+[egress.fonts]
+recipient = "Example Fonts"
+role = "third-party"
+purpose = "load the fonts of the web app"
+location = "EU"
+side = "client"
+hosts = ["cdn.fonts.example"]
+```
+
+`[ingress.<name>]` declares a webhook, a route that an outside party calls to deliver data. `route` is the
+method and path as the product serves it. `recipient_id` is optional and works as above:
+
+```toml
+[ingress.revenuecat]
+sender = "RevenueCat"
+recipient_id = "revenuecat"
+route = "POST /v1/billing/webhooks/revenuecat"
+purpose = "learn about renewals and refunds"
+location = "US"
+data = ["purchase"]
+```
 
 `[reports.<name>]` declares data an app sends that ends in no table, such as error reports in the
 server logs. [Declare error reports](#declare-error-reports) explains its values.
@@ -181,6 +224,20 @@ fails when:
 - a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
   list, or `[egress]` lists one nothing opens;
+- `web/package.json` or `mobile/package.json` lists the npm package of a catalog recipient under
+  `dependencies`, and no client entry has that `recipient_id`;
+- `web/csp/origins.ts` or `mobile/src/csp/origins.ts` allows a host that no client entry covers, through
+  its `recipient_id` or its `hosts`, or names a policy slot that is no client entry's `config`. The slots of
+  the template (`API_URL`, `OIDC_ISSUER`, `LOCAL_OIDC_ISSUER`, `MEDIA_ORIGIN`, `POSTHOG_HOST` and
+  `SUITE_HUB_API_URL`) need no entry. A host that is put together at run time, such as
+  `https://${region}.vendor.example`, fails;
+- an `[ingress]` route is neither in the OpenAPI schema nor a string in the backend source;
+- the OpenAPI schema has a `POST` route under `webhooks` or `inbound` that ends in the id of a catalog
+  recipient, and no `[ingress]` entry names it. The check does not see other undeclared webhooks;
+- the backend makes a `GuardedClient`, `GuardedConnector` or `GuardedGrpcChannel` with a name that is not
+  a string literal, such as a parameter or a constant. The finding has the file and line. Let the helper
+  return the `EgressOptions`, and write `GuardedClient::new("ledger", options)` at each place that needs a
+  client. Code under `#[cfg(test)]` may use any name;
 - a `[reports.<name>]` entry lacks a value, names a purpose `[purposes]` does not define, or has no
   GDPR legal basis;
 - an app uses the baukit telemetry client and `[reports]` is empty. The rule looks for a TypeScript
@@ -209,8 +266,8 @@ around the error.
 
 Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (baukit-auth),
 `keycloak-admin` (baukit-erasure, used for every identity provider), `mcp-introspection`
-(baukit-mcp), `expo` (baukit-push) and `suite-peer` (baukit-suite with `delivery`). The check
-adds them when the backend depends on the crate with the needed feature.
+(baukit-mcp), `flagd` (baukit-flags), `expo` (baukit-push) and `suite-peer` (baukit-suite with
+`delivery`). The check adds them when the backend depends on the crate with the needed feature.
 
 ## Prototype data and TISAX
 

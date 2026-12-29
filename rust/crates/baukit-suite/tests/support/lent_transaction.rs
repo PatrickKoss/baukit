@@ -190,7 +190,10 @@ async fn no_link_or_replay_is_stored_when_the_replay_source_ended_its_transactio
             now.to_zoned_datetime(jiff::tz::TimeZone::UTC).date() - SignedDuration::from_hours(24);
         history.ending.arm(end);
         let capture = TraceCapture::install();
-        let refused = delivery.replay(owner, link.id, since, now).await;
+        let refused = delivery
+            .replay(owner, link.id, since, now)
+            .in_system_scope()
+            .await;
         assert_eq!(blamed(&capture), ["SuiteReplaySource::replay_since"]);
         assert_eq!(
             count(&db.pool, "job_outbox").await?,
@@ -198,7 +201,13 @@ async fn no_link_or_replay_is_stored_when_the_replay_source_ended_its_transactio
             "answered {refused:?}"
         );
         assert!(refused.is_err(), "{refused:?}");
-        assert_eq!(delivery.replay(owner, link.id, since, now).await?, 1);
+        assert_eq!(
+            delivery
+                .replay(owner, link.id, since, now)
+                .in_system_scope()
+                .await?,
+            1
+        );
         assert_eq!(count(&db.pool, "job_outbox").await?, 2);
     }
     Ok(())

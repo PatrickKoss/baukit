@@ -152,7 +152,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
 | `affected_replaces` | list of globs from `[quality.affected]` | `[]`; `baukit new` writes `mobile/.maestro/**` with mobile | Globs that replace the wider ones instead of adding to them. |
 | `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
-| `pin_fixtures` | list of folders | `[]` | Test fixtures `scripts/rust-toolchain-pin.test.py` does not compare with the versions of the product, such as `backend/tests/fixtures/old-app`. A folder that does not exist or names no Node or corepack version fails the check. Applies to both profiles. |
+| `pin_fixtures` | list of folders | `[]` | Test fixtures `scripts/rust-toolchain-pin.test.py` does not compare with the versions of the product, such as `backend/tests/fixtures/old-app`. The check fails for a folder that does not exist, or that names no Node or corepack version and holds no broken `package.json`. Applies to both profiles. |
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
@@ -160,7 +160,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `emulator_steps` | list of step names | `[]` | Read by `scripts/gate.py` only. Steps that boot emulators, on top of `android-boot` and `android-e2e`. Other steps do not get the emulator settings, such as `BAUKIT_QA_ANDROID_EMULATORS`. |
 | `emulator_cores` | integer above 0 | 2 per emulator | Read by `scripts/gate.py` only. Cores an emulator step waits for. `BAUKIT_GATE_EMULATOR_CORES` overrides it. |
 | `min_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Cores a step waits for before it starts. |
-| `max_cores` | table of step name to integer | gate default for device and browser steps | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. `--plan` marks each default. |
+| `max_cores` | table of step name to integer | gate default for device and browser steps | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. `--plan` marks each default. A browser worker takes two cores, so `playwright = 6` starts 3. |
 
 `baukit new` writes `android_emulator_port` from a hash of the product name into one of the 16
 blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its block.
@@ -487,7 +487,8 @@ when a host file outside the repository lists a host.
 ### `[gate.worker-caps]`
 
 Caps one worker variable the strict gate exports. The gate uses the smaller of its share and the
-cap. `E2E_WORKERS` is capped at 4 without an entry, and an entry replaces that cap. The keys are `BAUKIT_GATE_WORKERS`, `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`,
+cap. `E2E_WORKERS` is capped at 4 without an entry, and an entry replaces that cap. The gate starts one
+browser worker for every two cores of the step. The keys are `BAUKIT_GATE_WORKERS`, `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`,
 `RUST_TEST_THREADS`, `VITEST_MAX_WORKERS`, `E2E_WORKERS`, `BAUKIT_QA_GRADLE_WORKERS` and
 `BAUKIT_QA_NATIVE_JOBS`. Values are integers of at least 1. Reading the manifest fails on an
 unknown key.

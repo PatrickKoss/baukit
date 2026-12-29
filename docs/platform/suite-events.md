@@ -152,7 +152,9 @@ Mount the router under the product API base, usually `/api/v1`. Its paths are:
 The router mounts each path with the same parameter names as `SuiteOpenApi`, so
 a route test can match a matched path against the OpenAPI document unchanged.
 
-Principal middleware inserts `SuiteUser { id, suite_subject, display_name }`.
+Principal middleware inserts `SuiteUser { id, suite_subject, display_name }` and runs the rest of
+the request in `baukit_erasure::with_write_fence`. Without the fence the first write of a Principal
+route answers 500. Do not wrap these routes in `with_system_writes`.
 Exempt callback, exchange, inbound and revoke routes from bearer enforcement.
 The principal extractor still protects the other routes. Peer responses contain
 metadata and links, without product mapping metrics.

@@ -40,6 +40,7 @@ pub fn record_of_processing(inventory: &Inventory) -> String {
         purpose_section(&mut out, inventory, key, activity);
     }
     recipients_section(&mut out, inventory);
+    webhooks_section(&mut out, inventory);
     rights_section(&mut out, inventory);
     out
 }
@@ -95,6 +96,29 @@ fn reports_table(out: &mut String, reports: &[(&str, &Report)]) {
             if report.linked { "Yes" } else { "No" },
             report.legal_basis,
             report.retention
+        );
+    }
+}
+
+fn webhooks_section(out: &mut String, inventory: &Inventory) {
+    if inventory.ingress.is_empty() {
+        return;
+    }
+    out.push_str("\n## Data from outside parties\n\n| Sender | Route | Purpose | Location | Personal data |\n|---|---|---|---|---|\n");
+    for webhook in inventory.ingress.values() {
+        let data: Vec<&str> = webhook.data.iter().map(|data| data.label()).collect();
+        let _ = writeln!(
+            out,
+            "| {} | `{}` | {} | {} | {} |",
+            webhook.sender,
+            webhook.route,
+            webhook.purpose,
+            webhook.location,
+            if data.is_empty() {
+                "none".to_owned()
+            } else {
+                data.join(", ")
+            }
         );
     }
 }

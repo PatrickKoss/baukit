@@ -135,21 +135,17 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
             "https://agent.example/client.json",
         );
     credentials.grants.caller(user.id, &agent).await?;
-    PostgresItemRepository::new(pool.clone())
-        .create(
-            &sessions::caller(),
-            Item::new(Uuid::now_v7(), SUBJECT, "item")?,
-        )
-        .await?;
+    let items = PostgresItemRepository::new(pool.clone());
+    let item = Item::new(Uuid::now_v7(), SUBJECT, "item")?;
+    sessions::system_writes(items.create(&sessions::caller(), item)).await?;
     let consent = ConsentChange {
         purpose: Purpose::new("analytics")?,
         decision: ConsentDecision::Granted,
         policy_version: PolicyVersion::new("2026-12")?,
         source: ConsentSource::User,
     };
-    consent_store(pool.clone())?
-        .record(SUBJECT, &[consent], Timestamp::now())
-        .await?;
+    let consents = consent_store(pool.clone())?;
+    sessions::system_writes(consents.record(SUBJECT, &[consent], Timestamp::now())).await?;
     browser_sessions::insert_data_key(pool).await?;
     browser_sessions::insert_session(pool, SUBJECT, expires_at).await?;
 {% if context.platform %}    let entitlement = EntitlementSnapshot {

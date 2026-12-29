@@ -275,8 +275,9 @@ class Inputs:
     def read(cls, tools: str | None = None) -> Inputs:
         tools = tools or tool_versions()
         files = {
-            name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            name: hashlib.sha256(content).hexdigest()
             for name in repository_files()
+            if (content := content_if_present(ROOT / name)) is not None
         }
         return cls(tools, files, hashlib.sha256(json.dumps([tools, files]).encode()).hexdigest())
 
@@ -497,17 +498,29 @@ def repository_files() -> list[str]:
     return sorted({name for name in listed if name and (ROOT / name).is_file()})
 
 
+def content_if_present(path: Path) -> bytes | None:
+    """The bytes of a listed file, or None when another gate step has removed it since."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def copy_repository(tree: Path) -> None:
     """Make `tree` hold the tracked and unignored files, writing only what changed."""
     wanted = set(repository_files())
     drop_stale_entries(ROOT, tree, wanted)
     for name in wanted:
         source, target = ROOT / name, tree / name
-        content = source.read_bytes()
+        content = content_if_present(source)
+        if content is None:
+            target.unlink(missing_ok=True)
+            continue
         if not target.is_file() or target.read_bytes() != content:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
-        shutil.copymode(source, target)
+        with contextlib.suppress(FileNotFoundError):
+            shutil.copymode(source, target)
     link_node_modules(ROOT, tree, wanted)
 
 

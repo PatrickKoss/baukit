@@ -168,7 +168,9 @@ async fn emptied(pool: &PgPool) -> Result<Subject<PostgresEntitlementCache>, sql
     sqlx::query("TRUNCATE platform_entitlement_cache")
         .execute(pool)
         .await?;
-    Ok(Subject(PostgresEntitlementCache::new(pool.clone())))
+    Ok(Subject(PostgresEntitlementCache::without_accounts(
+        pool.clone(),
+    )))
 }
 
 #[tokio::test]

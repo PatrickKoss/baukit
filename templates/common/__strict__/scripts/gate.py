@@ -161,12 +161,8 @@ DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
 DEFAULT_WORKER_MEMORY_MB = 1024
 DEFAULT_ANDROID_EMULATORS = 2
 CORES_PER_EMULATOR = 2
-DEFAULT_MAX_CORES = {
-    "android-boot": 4,
-    "android-e2e": 8,
-    "playwright": 8,
-    "webkit-repeats": 8,
-}
+CORES_PER_BROWSER_WORKER = 2
+DEFAULT_MAX_CORES = {"android-boot": 4, "android-e2e": 8}
 BROWSER_STEPS = frozenset({"playwright", "webkit-repeats"})
 # Cores the gate granted an emulator step; android-env.sh trusts them over host load at boot.
 EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
@@ -1015,24 +1011,23 @@ class CoreCaps:
 def core_caps(settings: dict, names: Iterable[str], environment: dict[str, str]) -> CoreCaps:
     """The product's own caps, and the defaults of the named steps it does not cap.
 
-    A default steps aside for whatever else asks for more cores: the step's minimum, the cores its
-    emulators need, and a browser worker count the product raised.
+    A default steps aside for whatever else asks for more cores: the step's minimum and the cores
+    its emulators need. A browser step gets the cores its most browser workers use.
     """
     configured = max_cores(settings)
     minimums = min_cores(settings)
-    browser_workers = worker_caps(settings).get("E2E_WORKERS", 1)
+    browsers = CORES_PER_BROWSER_WORKER * most_browser_workers(settings)
     emulators = max(
         emulator_cores(settings, environment),
         CORES_PER_EMULATOR * emulator_count(settings, environment),
     )
     defaults = {
         name: max(
-            DEFAULT_MAX_CORES[name],
             minimums.get(name, 1),
-            browser_workers if name in BROWSER_STEPS else emulators,
+            browsers if name in BROWSER_STEPS else max(DEFAULT_MAX_CORES[name], emulators),
         )
         for name in names
-        if name in DEFAULT_MAX_CORES and name not in configured
+        if name in BROWSER_STEPS | DEFAULT_MAX_CORES.keys() and name not in configured
     }
     return CoreCaps(configured | defaults, frozenset(defaults))
 
@@ -1520,7 +1515,11 @@ class Runner:
         minimum = self.budget.minimums.get(step.name)
         if minimum is not None:
             return self.minimum_cores(step, share, minimum, extra), True
-        return self.budget.acquire(share, debt=extra, priority=priority), True
+        least = 1
+        if step.name in BROWSER_STEPS:
+            least = self.budget.capped(step.name, CORES_PER_BROWSER_WORKER)
+        cores = self.budget.acquire(max(share, least), least, debt=extra, priority=priority)
+        return cores, True
 
     def workers(self, step: Step, cores: int) -> int:
         """The cores left for the step's own workers once its external work is charged."""
@@ -2285,6 +2284,10 @@ def worker_caps(settings: dict) -> dict[str, int]:
     return dict(caps) if isinstance(caps, dict) else {}
 
 
+def most_browser_workers(settings: dict) -> int:
+    return (DEFAULT_WORKER_CAPS | worker_caps(settings))["E2E_WORKERS"]
+
+
 def worker_caps_error(settings: dict) -> str | None:
     gate = settings.get("gate", {})
     if not isinstance(gate, dict) or not isinstance(gate.get("worker-caps", {}), dict):
@@ -2314,10 +2317,17 @@ def worker_environment(
     caps: dict[str, int] | None = None,
     nextest: int = DEFAULT_NEXTEST_THREADS,
 ) -> None:
-    """Give every tool the step's worker cores, and nextest its own thread count."""
+    """Give every tool the step's worker cores, and nextest its own thread count.
+
+    A browser worker uses more than one core, so the step starts fewer of them than it has cores.
+    """
     caps = DEFAULT_WORKER_CAPS | (caps or {})
+    counts = {
+        NEXTEST_THREADS_VARIABLE: nextest,
+        "E2E_WORKERS": workers // CORES_PER_BROWSER_WORKER,
+    }
     for name in WORKER_VARIABLES:
-        wanted = nextest if name == NEXTEST_THREADS_VARIABLE else workers
+        wanted = counts.get(name, workers)
         environment[name] = str(max(1, min(wanted, caps.get(name, wanted))))
 
 
@@ -2417,7 +2427,24 @@ def worker_budget(
             for name, cores in sorted(budget.maximums.items())
         )
         extras.append(f"workers: most cores a step gets, step costs on top: {maximums}")
+    extras.extend(browser_lines(planned, budget, settings))
     return budget
+
+
+def browser_lines(planned: list[PlannedStep], budget: CoreBudget, settings: dict) -> list[str]:
+    """How many browser workers each browser step starts at most, and the cores they take."""
+    most = most_browser_workers(settings)
+    counts = []
+    for name in sorted(BROWSER_STEPS & {item.step.name for item in planned}):
+        cores = budget.capped(name, budget.cores)
+        workers = max(1, min(most, cores // CORES_PER_BROWSER_WORKER))
+        counts.append(f"{name} {workers}")
+    if not counts:
+        return []
+    return [
+        f"workers: a browser worker takes {CORES_PER_BROWSER_WORKER} cores, "
+        f"most browser workers a step starts: {', '.join(counts)}"
+    ]
 
 
 def unknown_names_error(settings: dict, light: frozenset[str], steps: list[Step]) -> str | None:

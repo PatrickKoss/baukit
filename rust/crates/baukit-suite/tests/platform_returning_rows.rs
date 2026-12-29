@@ -125,7 +125,7 @@ macro_rules! in_both_caches {
                 let database = baukit_test::start_postgres().await?;
                 let pool = PgPool::connect(database.connection_url()).await?;
                 sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-                World(PostgresEntitlementCache::new(pool)).$name().await
+                World(PostgresEntitlementCache::without_accounts(pool)).$name().await
             })+
         }
     };
@@ -145,7 +145,7 @@ async fn a_transaction_that_writes_the_row_twice_overtakes_a_pull() -> TestResul
     let database = baukit_test::start_postgres().await?;
     let pool = PgPool::connect(database.connection_url()).await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-    let world = World(PostgresEntitlementCache::new(pool.clone()));
+    let world = World(PostgresEntitlementCache::without_accounts(pool.clone()));
     let first = free(1, FREE_END);
     world
         .the_held_answer_gives_no_plan(first.clone(), async || {
@@ -173,7 +173,7 @@ async fn a_restored_row_makes_the_next_read_ask_the_hub() -> TestResult {
     let database = baukit_test::start_postgres().await?;
     let pool = PgPool::connect(database.connection_url()).await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-    let world = World(PostgresEntitlementCache::new(pool.clone()));
+    let world = World(PostgresEntitlementCache::without_accounts(pool.clone()));
     world.late(&free(1, FREE_END)).await?;
     let seen = world.0.stored(SUBJECT, PRODUCT).await?;
     sqlx::raw_sql(

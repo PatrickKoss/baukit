@@ -1,0 +1,308 @@
+{
+  "schema_version": 1,
+  "source": "merged",
+  "scope": "example",
+  "nodes": [
+    {
+      "id": "app/billing",
+      "name": "Billing",
+      "group": "products",
+      "members": [
+        "ns/billing-testing"
+      ]
+    },
+    {
+      "id": "app/orders",
+      "name": "Orders",
+      "group": "products",
+      "members": [
+        "ns/orders-testing"
+      ]
+    },
+    {
+      "id": "app/suite-hub",
+      "name": "Suite hub",
+      "group": "products",
+      "members": [
+        "ns/suite-hub-testing"
+      ]
+    },
+    {
+      "id": "external/example-ca",
+      "name": "Example CA",
+      "hosts": [
+        "acme.ca.example"
+      ]
+    },
+    {
+      "id": "external/example-mail",
+      "name": "Example Mail",
+      "group": "messaging",
+      "hosts": [
+        "api.mail.example"
+      ],
+      "roles": [
+        "subprocessor"
+      ],
+      "locations": [
+        "EU"
+      ]
+    },
+    {
+      "id": "external/unknown:rates"
+    },
+    {
+      "id": "external/unresolved-identity-provider"
+    },
+    {
+      "id": "platform/cert-manager",
+      "group": "edge",
+      "members": [
+        "ns/cert-manager"
+      ]
+    },
+    {
+      "id": "platform/edge-proxy",
+      "group": "edge",
+      "members": [
+        "ns/edge-proxy"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "app/billing",
+      "to": "app/suite-hub",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "configured",
+      "from_components": [
+        "api"
+      ],
+      "via": [
+        "platform/edge-proxy"
+      ],
+      "evidence": [
+        {
+          "type": "address",
+          "object": "Deployment/billing-testing/billing-api",
+          "detail": "BILLING__SUITE__HUB_URL"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "external/unknown:rates",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "external": {
+        "direction": "outbound",
+        "service": "rates",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "rates"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "external/unresolved-identity-provider",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "external": {
+        "direction": "outbound",
+        "service": "oidc",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "oidc"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "app/billing",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "from_components": [
+        "api"
+      ],
+      "to_components": [
+        "api"
+      ],
+      "via": [
+        "platform/edge-proxy"
+      ],
+      "evidence": [
+        {
+          "type": "address",
+          "object": "Deployment/orders-testing/orders-api",
+          "detail": "ORDERS__PEERS__BILLING_URL"
+        },
+        {
+          "type": "trace",
+          "object": "Service/billing-testing/billing-api"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "app/suite-hub",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "configured",
+      "from_components": [
+        "api",
+        "worker"
+      ],
+      "via": [
+        "platform/edge-proxy"
+      ],
+      "evidence": [
+        {
+          "type": "address",
+          "object": "Deployment/orders-testing/orders-api",
+          "detail": "ORDERS__SUITE__HUB_URL"
+        },
+        {
+          "type": "address",
+          "object": "Deployment/orders-testing/orders-worker",
+          "detail": "ORDERS__SUITE__HUB_URL"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "external/example-mail",
+      "kind": "http",
+      "protocol": "https",
+      "port": 443,
+      "level": "observed",
+      "from_components": [
+        "worker"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "mail",
+        "hosts": [
+          "api.mail.example"
+        ],
+        "personal_data": "yes",
+        "data": [
+          "contact"
+        ],
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "data-inventory",
+          "file": "apps/orders/data-inventory.toml",
+          "detail": "[egress.mail]"
+        },
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "mail"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "platform/cert-manager",
+      "kind": "custom-resource",
+      "protocol": "k8s-api",
+      "port": 6443,
+      "level": "configured",
+      "via": [
+        "cert-manager.io/Certificate"
+      ],
+      "evidence": [
+        {
+          "type": "manifest",
+          "object": "Certificate/orders-testing/orders"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "platform/edge-proxy",
+      "kind": "custom-resource",
+      "protocol": "k8s-api",
+      "port": 6443,
+      "level": "configured",
+      "via": [
+        "gateway.networking.k8s.io/HTTPRoute"
+      ],
+      "evidence": [
+        {
+          "type": "route",
+          "object": "HTTPRoute/orders-testing/orders"
+        }
+      ]
+    },
+    {
+      "from": "platform/cert-manager",
+      "to": "external/example-ca",
+      "kind": "http",
+      "protocol": "https",
+      "port": 443,
+      "level": "configured",
+      "on_behalf_of": [
+        "app/orders"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "ACME",
+        "hosts": [
+          "acme.ca.example"
+        ],
+        "personal_data": "no",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "manifest",
+          "object": "ClusterIssuer/public"
+        }
+      ]
+    },
+    {
+      "from": "platform/edge-proxy",
+      "to": "app/orders",
+      "kind": "network",
+      "protocol": "tcp",
+      "port": 8080,
+      "level": "allowed",
+      "to_components": [
+        "api"
+      ],
+      "evidence": [
+        {
+          "type": "network-policy",
+          "object": "NetworkPolicy/orders-testing/allow-edge-proxy"
+        }
+      ]
+    }
+  ],
+  "gaps": [
+    "nothing checks for unknown connections",
+    "orders: the address of the peer reporting is in a Secret"
+  ]
+}

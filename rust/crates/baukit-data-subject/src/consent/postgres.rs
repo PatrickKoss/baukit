@@ -29,7 +29,9 @@ const CONSENT_LOCK_SEED: i64 = 0x0063_6f6e_7365_6e74;
 /// [`baukit_erasure::with_write_fence`] it answers [`ConsentError::Store`] with
 /// [`baukit_erasure::ErasureError::ProfileErased`] for an erased profile, and it waits for every
 /// other fenced write of that request. So record before or after a fenced write of your own, not
-/// while one is open.
+/// while one is open. Outside a scope it answers [`ConsentError::Store`] with
+/// [`baukit_erasure::ErasureError::NoWriteFence`], so open one with
+/// [`baukit_erasure::with_system_writes`] in a job, a seed or a test.
 #[derive(Clone, Debug)]
 pub struct PostgresConsentStore<A = NoAuditEvents> {
     pool: PgPool,

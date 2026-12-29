@@ -152,7 +152,7 @@ async fn postgres_entitlement_cache_retained_returns_expired_snapshots()
         .await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
 
-    let cache = PostgresEntitlementCache::new(pool);
+    let cache = PostgresEntitlementCache::without_accounts(pool);
     let snapshot = EntitlementSnapshot {
         subject: "suite|alice".to_owned(),
         product_id: "hebkit".to_owned(),

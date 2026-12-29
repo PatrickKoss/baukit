@@ -169,7 +169,7 @@ The loop runs under `baukit_runtime::supervised_loop` and sets
 after each successful run. Alert when it falls behind.
 {% endif %}{% if context.auth_enabled %}
 `platform::compose` passes the erasure store to
-`PostgresEntitlementCache::with_erasure_fence`. The cache then creates no row for a
+`PostgresEntitlementCache::new`. The cache then creates no row for a
 subject that was ever erased when `entitlements.changed` arrives. The event counts as
 handled, so the hub does not send it again. After a new onboarding, the first call of
 `Entitlements::current` creates the row, and later events update it. A read inside a request with

@@ -2759,7 +2759,7 @@ pub fn purges(pool: &PgPool) -> Purges {
     baukit_sync::purge::tombstone_purges(pool, SYNCED_TABLES, TOMBSTONE_RETENTION)
 }
 
-=== 3172 backend/crates/snapshot-app-bin/src/probe.rs
+=== 3131 backend/crates/snapshot-app-bin/src/probe.rs
 use std::{io, net::SocketAddr, time::Duration};
 
 use axum::http::Method;
@@ -2772,7 +2772,6 @@ use url::Url;
 pub const PROBE_READINESS_FLAG: &str = "--probe-readiness";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const PROBE_CLIENT: &str = "readiness-probe";
 
 /// Returns whether `GET /readyz` on `address` answers 2xx.
 ///
@@ -2791,7 +2790,7 @@ pub async fn probe_readiness(address: SocketAddr) -> io::Result<bool> {
         .with_connect_timeout(PROBE_TIMEOUT)
         .and_then(|options| options.with_request_timeout(PROBE_TIMEOUT))
         .map_err(io::Error::other)?;
-    let client = GuardedClient::new(PROBE_CLIENT, options).map_err(io::Error::other)?;
+    let client = GuardedClient::new("readiness-probe", options).map_err(io::Error::other)?;
     match client.execute(EgressRequest::new(Method::GET, url)).await {
         Ok(_) => Ok(true),
         Err(EgressError::Status { .. }) => Ok(false),
@@ -4704,85 +4703,6 @@ rpo = "15m"
 # enforced_by = [{ file = "deploy/backup.yaml" }]
 # mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
 
-=== 3585 data-inventory.toml
-# Data inventory: every column the migrations create, classified. `baukit check data-inventory`
-# fails on an unclassified or stale column, a personal table without erasure and export
-# coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
-# file into the record of processing, the subprocessor list and the app store privacy answers.
-
-[processing]
-controller = "snapshot-app operator (replace with the legal entity)"
-contact = "privacy@example.com (replace with the privacy contact)"
-data_subjects = "people using snapshot-app"
-
-[purposes.service]
-description = "Store and return the items a user saves."
-store = "app-functionality"
-
-[purposes.diagnostics]
-description = "Find and fix errors in the app."
-store = "diagnostics"
-
-# `linked` is true because the access log keeps the client address and time for as long as the report.
-# Write false only when no log or table you keep can lead from a report to the person who sent it.
-[reports.client-errors]
-purpose = "diagnostics"
-description = "The app reports the type of an error, the component, the route template, the app version and the ids of the failed request to the product's own server."
-data = ["crash", "diagnostics"]
-linked = true
-optional = false
-retention = "14 days in the server logs"
-legal_basis = "Art. 6(1)(f) GDPR"
-
-[tables.items]
-purpose = "service"
-retention = "until the user deletes the item"
-legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { delete = "UPDATE items SET name = NULL, deleted_at = now(), updated_at = GREATEST(now(), items.updated_at + interval '1 millisecond'), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL" }
-export = { route = "GET /items" }
-
-[tables.items.columns]
-id = { category = "identifier", personal = false }
-owner_id = { category = "operational", personal = false }
-name = { category = "user-content", personal = true }
-created_at = { category = "operational", personal = false }
-updated_at = { category = "operational", personal = false }
-deleted_at = { category = "operational", personal = false }
-revision = { category = "operational", personal = false }
-
-[tables.sync_revisions]
-purpose = "service"
-retention = "for the life of the deployment; the row holds a counter and no user content"
-legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { exempt = "holds only the owner key and a counter" }
-export = { exempt = "sync bookkeeping; the pull route returns the revisions with each change" }
-
-[tables.sync_revisions.columns]
-owner_id = { category = "operational", personal = false }
-last_revision = { category = "operational", personal = false }
-
-[tables.sync_purge_horizons]
-purpose = "service"
-retention = "deleted with the owner's sync_revisions row"
-legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { exempt = "holds only the owner key and a revision" }
-export = { exempt = "sync bookkeeping; the pull route reports it as horizonRevision" }
-
-[tables.sync_purge_horizons.columns]
-owner_id = { category = "operational", personal = false }
-horizon_revision = { category = "operational", personal = false }
-updated_at = { category = "operational", personal = false }
-
-[store]
-account_deletion_url = { testing = "", production = "" }
-tracking = false
-accessed_apis = [
-  { category = "NSPrivacyAccessedAPICategoryUserDefaults", reasons = ["CA92.1"] },
-  { category = "NSPrivacyAccessedAPICategoryFileTimestamp", reasons = ["0A2A.1", "3B52.1", "C617.1"] },
-  { category = "NSPrivacyAccessedAPICategoryDiskSpace", reasons = ["85F4.1", "E174.1"] },
-  { category = "NSPrivacyAccessedAPICategorySystemBootTime", reasons = ["35F9.1"] },
-]
-
 === 107 deploy/cosign-signing-config.json
 {"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json", "rekorTlogConfig":{}, "tsaConfig":{}}
 
@@ -5496,7 +5416,7 @@ Earlier decisions this one replaced, with dates.
 |---|---|---|
 | 0001 | [Enforce hexagonal backend boundaries with Cargo crates](0001-backend-boundaries.md) | Accepted |
 
-=== 2533 docs/architecture.md
+=== 3046 docs/architecture.md
 <!-- Generated by `baukit architecture`. Do not edit: change the inputs below and run `make architecture`. `baukit check architecture` fails when this file is stale. -->
 
 # Architecture of snapshot-app
@@ -5516,6 +5436,10 @@ flowchart LR
   operator["operator: TODO"]
   users -->|"HTTPS"| p_snapshot_app
   operator -->|"operates"| p_snapshot_app
+  r_revenuecat["RevenueCat<br/>subprocessor, US"]
+  p_snapshot_app -->|"sell and restore store purchases when the RevenueCat keys are set"| r_revenuecat
+  r_flagd["flagd<br/>own-infrastructure, EU"]
+  p_snapshot_app -->|"evaluate feature flags when `flags.ofrep_url` is set"| r_flagd
 ```
 
 ## Container view
@@ -5533,10 +5457,14 @@ flowchart LR
   subgraph z_data["Data"]
     c_postgresql["PostgreSQL"]
   end
+  subgraph z_external_services["External services"]
+    c_flagd["flagd"]
+  end
   c_web_app -->|"HTTPS<br/>anonymous"| c_api
   c_mobile_app -->|"HTTPS<br/>anonymous"| c_api
   c_api -->|"PostgreSQL TCP 5432<br/>app role"| c_postgresql
   c_migration_job -->|"PostgreSQL TCP 5432<br/>owner role"| c_postgresql
+  c_api -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_flagd
 ```
 
 ## Data flows
@@ -5547,6 +5475,7 @@ flowchart LR
 | Mobile app → API (HTTPS) | user-content | anonymous | BK-08 |
 | API → PostgreSQL (PostgreSQL TCP 5432) | user-content | app role | BK-09 |
 | Migration job → PostgreSQL (PostgreSQL TCP 5432) | none | owner role | BK-11 |
+| API → flagd (HTTPS via baukit-egress) | none | outbound allowlist | BK-10 |
 
 ## Hosts
 

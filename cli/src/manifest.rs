@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
+pub(crate) const MANIFEST_PATH: &str = "baukit.toml";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -636,7 +637,7 @@ impl OpenApiPaths {
 /// Fails when the file cannot be read, is not valid TOML for [`Manifest`], or its
 /// backend image section does not validate.
 pub fn read_manifest(root: &Path) -> Result<Manifest> {
-    let path = root.join("baukit.toml");
+    let path = root.join(MANIFEST_PATH);
     let source = fs::read_to_string(&path).with_context(|| {
         format!(
             "could not read {}; run this command at a generated product root",

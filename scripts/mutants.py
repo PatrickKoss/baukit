@@ -598,11 +598,14 @@ def sync_copy(copy: Path) -> None:
     drop_stale_entries(ROOT, copy, wanted)
     for name in wanted:
         source, target = ROOT / name, copy / name
-        if same_file(source, target):
-            continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.unlink(missing_ok=True)
-        shutil.copy(source, target, follow_symlinks=False)
+        try:
+            if same_file(source, target):
+                continue
+            target.unlink(missing_ok=True)
+            shutil.copy(source, target, follow_symlinks=False)
+        except FileNotFoundError:
+            target.unlink(missing_ok=True)
     link_node_modules(ROOT, copy, wanted)
 
 
@@ -711,8 +714,8 @@ def pull_test_images(package: str | None, deadline: float | None) -> None:
 
 
 def policy_tools() -> dict[str, str]:
-    """Install the deploy tools policy_check and keys_sops run (the copy has no .tools)."""
-    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops"]
+    """Install the deploy tools the CLI tests run (the copy has no .tools)."""
+    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops,flux"]
     run_process(["bash", *install], cwd=ROOT, check=True)
     return {"BAUKIT_TOOLS_DIR": os.environ.get("BAUKIT_TOOLS_DIR", str(ROOT / ".tools"))}
 

@@ -509,7 +509,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             return Err(SuiteServiceError::PayloadInvalid);
         }
         self.context.secrets.load().await?;
-        let mut tx = self.context.store.begin_transaction().await?;
+        let mut tx = self.context.store.begin_system_transaction().await?;
         let code = self
             .context
             .store

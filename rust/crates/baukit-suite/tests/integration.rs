@@ -4,6 +4,10 @@
 #[path = "support/ring.rs"]
 mod ring;
 
+#[cfg(feature = "http")]
+#[path = "support/system_scope.rs"]
+mod system_scope;
+
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod automatic_approval;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]

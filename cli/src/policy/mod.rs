@@ -21,7 +21,10 @@ pub use report::{Finding, Outcome};
 pub use tools::{ProcessTools, TimeLimitedTools, ToolOutput, Tools};
 pub(crate) use {
     overlay::{OVERLAYS, RenderedOverlay},
-    render::RELEASE_DIGEST,
+    render::{RELEASE_DIGEST, documents},
+    resources::unwrap_list,
+    scope::{in_namespace, kind_of, name_of, namespace_of},
+    secrets::redact,
     values::VALUES,
 };
 

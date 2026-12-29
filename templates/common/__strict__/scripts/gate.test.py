@@ -422,8 +422,8 @@ class WorkerTests(unittest.TestCase):
 
     def test_worker_caps_clamp_their_variables(self):
         environment = {}
-        gate.worker_environment(environment, 9, {"E2E_WORKERS": 4, "CARGO_BUILD_JOBS": 12})
-        self.assertEqual(environment["E2E_WORKERS"], "4")
+        gate.worker_environment(environment, 9, {"E2E_WORKERS": 3, "CARGO_BUILD_JOBS": 12})
+        self.assertEqual(environment["E2E_WORKERS"], "3")
         self.assertEqual(environment["CARGO_BUILD_JOBS"], "9")
         self.assertEqual(environment["VITEST_MAX_WORKERS"], "9")
         gate.worker_environment(environment, 0, {"E2E_WORKERS": 4})
@@ -441,13 +441,19 @@ class WorkerTests(unittest.TestCase):
         default = gate.DEFAULT_WORKER_CAPS["E2E_WORKERS"]
         self.assertEqual(default, 4)
         environment = {}
-        gate.worker_environment(environment, default + 4)
+        gate.worker_environment(environment, 2 * default + 4)
         self.assertEqual(environment["E2E_WORKERS"], str(default))
-        self.assertEqual(environment["VITEST_MAX_WORKERS"], str(default + 4))
-        gate.worker_environment(environment, default - 1)
-        self.assertEqual(environment["E2E_WORKERS"], str(default - 1))
-        gate.worker_environment(environment, default + 4, {"E2E_WORKERS": default + 2})
+        self.assertEqual(environment["VITEST_MAX_WORKERS"], str(2 * default + 4))
+        gate.worker_environment(environment, 2 * default + 4, {"E2E_WORKERS": default + 2})
         self.assertEqual(environment["E2E_WORKERS"], str(default + 2))
+
+    def test_a_browser_worker_takes_two_cores_of_the_step(self):
+        for cores, workers in ((1, "1"), (2, "1"), (3, "1"), (4, "2"), (7, "3"), (8, "4")):
+            with self.subTest(cores=cores):
+                environment = {}
+                gate.worker_environment(environment, cores)
+                self.assertEqual(environment["E2E_WORKERS"], workers)
+                self.assertEqual(environment["VITEST_MAX_WORKERS"], str(cores))
 
     def test_worker_caps_reject_unknown_names_and_non_positive_values(self):
         def error(caps):
@@ -1094,6 +1100,33 @@ class MaxCoresTests(unittest.TestCase):
         self.assertEqual(runner.workers(self.step(runner, "playwright"), cores), 5)
         self.assertEqual(runner.budget.available(), 24 - 7)
 
+    def test_a_browser_step_takes_the_cores_its_workers_use(self):
+        for maximums, cores in (({}, 24), ({"playwright": 6}, 8), ({}, 2)):
+            with self.subTest(maximums=maximums, cores=cores):
+                runner = self.runner(maximums, cores=cores, history="")
+                step = self.step(runner, "playwright")
+                granted, _ = runner.cores_for(step)
+                environment = {}
+                gate.worker_environment(environment, runner.workers(step, granted))
+                used = 2 * int(environment["E2E_WORKERS"])
+                self.assertLessEqual(used, granted - 2)
+                self.assertEqual(runner.budget.available(), cores - granted)
+
+    def test_a_browser_step_waits_for_the_cores_of_one_worker(self):
+        runner = self.runner({}, cores=8, history="")
+        runner.budget.acquire(7)
+        started = []
+        browser = threading.Thread(
+            target=lambda: started.append(runner.cores_for(self.step(runner, "playwright"))[0]),
+            daemon=True,
+        )
+        browser.start()
+        browser.join(0.3)
+        self.assertEqual(started, [])
+        runner.budget.release(1)
+        browser.join(5)
+        self.assertEqual(started, [2 + 2])
+
     def test_the_even_share_and_the_emulator_reserve_are_capped_too(self):
         runner = self.runner({"rust-tests": 1, "android-e2e": 3}, history="")
         self.assertEqual(runner.step_share(self.step(runner, "rust-tests")), 1)
@@ -1169,9 +1202,12 @@ class DefaultCoreCapTests(unittest.TestCase):
             with self.subTest(quality=quality, environment=environment):
                 self.assertEqual(self.caps(quality, environment)[0]["android-e2e"], 10)
 
-    def test_a_product_with_more_browser_workers_keeps_them(self):
-        cores, _ = self.caps(gate={"worker-caps": {"E2E_WORKERS": 12}})
-        self.assertEqual((cores["playwright"], cores["android-e2e"]), (12, 8))
+    def test_the_default_of_a_browser_step_holds_its_most_browser_workers(self):
+        self.assertEqual(self.caps()[0]["playwright"], 8)
+        for workers in (2, 12):
+            with self.subTest(workers=workers):
+                cores, _ = self.caps(gate={"worker-caps": {"E2E_WORKERS": workers}})
+                self.assertEqual((cores["playwright"], cores["android-e2e"]), (2 * workers, 8))
 
     def lone_step(self, settings, directory):
         """The runner of a gate whose only open step is android-e2e, on a pool of 24 cores."""
@@ -2067,6 +2103,27 @@ class RunnerTests(unittest.TestCase):
             "android-e2e 8 (default), playwright 6\n",
             result.stdout,
         )
+
+    def test_the_plan_names_the_browser_workers_and_their_cores(self):
+        for settings, workers in (
+            ("", 4),
+            ("[quality.max_cores]\nplaywright = 6\n", 3),
+            ("[gate.worker-caps]\nE2E_WORKERS = 5\n", 5),
+        ):
+            with self.subTest(settings=settings):
+                result, _, _, _ = self.run_gate(
+                    ["playwright web - selected -"],
+                    [],
+                    "--plan",
+                    settings_text=settings,
+                    env={"BAUKIT_GATE_CORES": "24"},
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(
+                    "gate: workers: a browser worker takes 2 cores, "
+                    f"most browser workers a step starts: playwright {workers}\n",
+                    result.stdout,
+                )
 
     def test_only_emulator_steps_get_the_emulator_settings(self):
         body = 'echo "emulators $2 ${BAUKIT_QA_ANDROID_EMULATORS:-none}" >> "$(dirname "$0")/ran"\n'
