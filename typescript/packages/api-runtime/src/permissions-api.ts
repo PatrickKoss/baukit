@@ -29,6 +29,8 @@ interface Credential {
   readonly permissions: readonly string[];
   /** Most writes on one day in UTC. Missing without a limit. */
   readonly writeLimitPerDay?: number;
+  /** Most units to spend on one day in UTC. Missing without a limit. */
+  readonly spendLimitPerDay?: number;
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly lastUsedAt?: string;
@@ -64,6 +66,8 @@ export interface AgentGrantChange {
   readonly permissions: readonly string[];
   /** Without it the limit stays, and `null` removes it. */
   readonly writeLimitPerDay?: number | null;
+  /** Without it the limit stays, and `null` removes it. */
+  readonly spendLimitPerDay?: number | null;
   readonly expiresAt: string;
 }
 
@@ -110,6 +114,7 @@ function isCredential(value: unknown): value is Credential & Record<string, unkn
     isNonEmptyString(value['id']) &&
     isStringArray(value['permissions']) &&
     isMissingOr(isDailyLimit, value['writeLimitPerDay']) &&
+    isMissingOr(isDailyLimit, value['spendLimitPerDay']) &&
     isTime(value['createdAt']) &&
     isTime(value['expiresAt']) &&
     isMissingOr(isTime, value['lastUsedAt']) &&

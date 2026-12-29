@@ -133,6 +133,7 @@ impl<S: ApiTokenStore> DifferentialSubject<Command> for Driver<S> {
                     display_prefix: "bk_test".to_owned(),
                     grants: BTreeSet::from(["records:read".to_owned()]),
                     write_limit_per_day: u32::try_from(token).ok().and_then(NonZeroU32::new),
+                    spend_limit_per_day: NonZeroU32::new(30),
                     created_at: instant(at_s),
                     expires_at: instant(at_s + lifetime_s),
                 })

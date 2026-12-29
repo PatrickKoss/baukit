@@ -107,6 +107,10 @@ pub struct ApiTokenDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<u32>, minimum = 1)]
     pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: Option<NonZeroU32>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +130,7 @@ impl ApiTokenDto {
             display_prefix: token.display_prefix,
             permissions: token.grants,
             write_limit_per_day: token.write_limit_per_day,
+            spend_limit_per_day: token.spend_limit_per_day,
             created_at: token.created_at,
             expires_at: token
                 .expires_at
@@ -149,6 +154,10 @@ pub struct CreatedApiTokenDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<u32>, minimum = 1)]
     pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: Option<NonZeroU32>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     pub active: bool,
@@ -166,6 +175,9 @@ pub struct CreateApiTokenRequest {
     /// Most writes on one day in UTC. Without it there is no limit.
     #[schema(value_type = Option<u32>, minimum = 1)]
     pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC. Without it there is no limit.
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: Option<NonZeroU32>,
     /// Offer 90 days as the default of the form.
     #[schema(minimum = 1, maximum = 365)]
     pub expires_in_days: i64,
@@ -184,6 +196,10 @@ pub struct AgentGrantDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<u32>, minimum = 1)]
     pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: Option<NonZeroU32>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,6 +219,7 @@ impl AgentGrantDto {
             label: grant.label,
             permissions: grant.permissions,
             write_limit_per_day: grant.write_limit_per_day,
+            spend_limit_per_day: grant.spend_limit_per_day,
             created_at: grant.created_at,
             expires_at: grant.expires_at,
             last_used_at: grant.last_used_at,
@@ -224,6 +241,10 @@ pub struct ChangeAgentGrantRequest {
     #[serde(default)]
     #[schema(value_type = Option<u32>, minimum = 1)]
     pub write_limit_per_day: LimitChange,
+    /// Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.
+    #[serde(default)]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: LimitChange,
     /// In the future and at most 365 days away.
     pub expires_at: Timestamp,
 }
@@ -310,6 +331,7 @@ async fn create_api_token<P: ApiPorts>(
     let lifetime = SignedDuration::from_hours(request.expires_in_days * HOURS_PER_DAY);
     let wanted = NewApiToken {
         write_limit_per_day: request.write_limit_per_day,
+        spend_limit_per_day: request.spend_limit_per_day,
         ..NewApiToken::new(request.name, request.permissions, now + lifetime)
     };
     let issued = state
@@ -325,6 +347,7 @@ async fn create_api_token<P: ApiPorts>(
         display_prefix: shown.display_prefix,
         permissions: shown.permissions,
         write_limit_per_day: shown.write_limit_per_day,
+        spend_limit_per_day: shown.spend_limit_per_day,
         created_at: shown.created_at,
         expires_at: shown.expires_at,
         active: shown.active,
@@ -392,6 +415,7 @@ async fn change_agent_grant<P: ApiPorts>(
         label: request.label,
         permissions: request.permissions,
         write_limit_per_day: request.write_limit_per_day,
+        spend_limit_per_day: request.spend_limit_per_day,
         expires_at: request.expires_at,
     };
     let changed = state.credentials.grants.change(owner, id, change).await;

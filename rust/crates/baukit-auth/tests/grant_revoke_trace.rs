@@ -200,6 +200,7 @@ impl World {
                 .collect(),
             expires_at: self.clock.now() + SignedDuration::from_hours(1),
             write_limit_per_day: LimitChange::Keep,
+            spend_limit_per_day: LimitChange::Keep,
         };
         let changed = self
             .grants

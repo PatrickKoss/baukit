@@ -105,6 +105,7 @@ fn wider() -> ClientGrantChange {
         permissions: BTreeSet::from(["notes:write".to_owned(), "notes:read".to_owned()]),
         expires_at: Timestamp::now() + SignedDuration::from_hours(24),
         write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
     }
 }
 

@@ -153,4 +153,21 @@ mod tests {
         assert!(message.contains("2027-01-01T00:00:00Z"), "{message}");
         Ok(())
     }
+
+    #[test]
+    fn a_refused_spend_tells_the_model_that_units_ran_out() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let limit = NonZeroU32::new(50).ok_or("a limit")?;
+        let denial = GrantLimitReached::for_spend(limit, "2026-12-31T12:00:00Z".parse()?);
+        let error = ToolError::from(denial);
+        assert_eq!(error.code, "grant_limit_reached");
+        assert!(error.message.contains("daily spending limit of 50"));
+        let content = error
+            .into_result()
+            .structured_content
+            .ok_or("structured content")?;
+        assert_eq!(content["limit"], 50);
+        assert_eq!(content["resetsAt"], "2027-01-01T00:00:00Z");
+        Ok(())
+    }
 }

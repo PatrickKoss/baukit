@@ -59,7 +59,7 @@ pub use check::{
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{PostgresClientGrantStore, erase_owner_client_grants};
 #[cfg(feature = "sqlx-postgres")]
-pub use recheck::{RecheckError, recheck_credential};
+pub use recheck::{RecheckError, recheck_credential, reserve_spend};
 
 /// Reference PostgreSQL schema of [`PostgresClientGrantStore`].
 ///
@@ -101,6 +101,8 @@ pub struct ClientGrant {
     pub permissions: BTreeSet<String>,
     /// Most writes on one day in UTC, or `None` for no limit.
     pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC, or `None` for no limit.
+    pub spend_limit_per_day: Option<NonZeroU32>,
     /// When the client connected or reconnected.
     pub created_at: Timestamp,
     /// When the grant stops working.
@@ -194,6 +196,8 @@ pub struct ClientGrantChange {
     pub permissions: BTreeSet<String>,
     /// Most writes on one day in UTC. [`LimitChange::Keep`] leaves the stored limit.
     pub write_limit_per_day: LimitChange,
+    /// Most units to spend on one day in UTC. [`LimitChange::Keep`] leaves the stored limit.
+    pub spend_limit_per_day: LimitChange,
     /// Expiry, in the future and at most [`MAX_CLIENT_GRANT_LIFETIME`] away.
     pub expires_at: Timestamp,
 }

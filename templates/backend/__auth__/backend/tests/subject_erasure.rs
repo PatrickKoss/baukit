@@ -4,8 +4,12 @@
 
 use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
 
-use baukit_auth::{NewApiToken, Principal, access::Caller};
-use baukit_core::error_text::error_without_values;
+use baukit_auth::{
+    NewApiToken, Principal,
+    access::{Caller, Permission},
+    credential_usage::Spend,
+};
+use baukit_core::{clock::SystemClock, error_text::error_without_values};
 use baukit_data_subject::consent::{
     ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _, PolicyVersion, Purpose,
 };
@@ -127,7 +131,8 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     let credentials = product_credentials(pool, &accounts)?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
     let token = NewApiToken::new("script", ["items:write"], expires_at)
-        .with_write_limit_per_day(NonZeroU32::MIN);
+        .with_write_limit_per_day(NonZeroU32::MAX)
+        .with_spend_limit_per_day(NonZeroU32::MAX);
     let token = credentials.tokens.issue(user.id, token).await?.token;
     let script = Caller::from_principal(&Principal::from_api_token(SUBJECT, token));
     let agent = Principal::new(SUBJECT)
@@ -146,6 +151,16 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     };
     let renamed = sessions::system_writes(items.update(&script, item)).await?;
     renamed.ok_or("the script renames the item")?;
+    let spend = Spend {
+        operation_id: Uuid::now_v7(),
+        units: 1,
+    };
+    let needed = [Permission::new("items:write")];
+    let mut transaction = pool.begin().await?;
+    script
+        .reserve_spend(&mut transaction, user.id, &needed, spend, &SystemClock)
+        .await?;
+    transaction.commit().await?;
     let consent = ConsentChange {
         purpose: Purpose::new("analytics")?,
         decision: ConsentDecision::Granted,

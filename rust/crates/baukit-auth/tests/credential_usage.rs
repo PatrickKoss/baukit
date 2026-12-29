@@ -30,9 +30,9 @@ use crate::credential_recheck::{
 
 const NOTES_DELETE: Permission = Permission::new("notes:delete");
 const OWNERS: u64 = 2;
-const CREDENTIALS: u64 = 3;
+pub const CREDENTIALS: u64 = 3;
 const MAX_LIMIT: u32 = 3;
-const HOURS: u64 = 60;
+pub const HOURS: u64 = 60;
 
 /// One transaction that writes, `at_h` hours after a midnight in UTC.
 #[derive(Clone, Copy, Debug)]
@@ -48,16 +48,24 @@ struct Write {
 /// The counted writes of the day after the transaction, or the denial.
 type Observed = Result<u64, GrantLimitReached>;
 
-fn owner_id(slot: u64) -> Uuid {
+pub fn owner_id(slot: u64) -> Uuid {
     Uuid::from_u128((u128::from(slot) + 1) << 64)
 }
 
-/// Even slots are API tokens, odd ones OAuth clients.
-fn credential_id(owner: u64, slot: u64) -> Uuid {
+pub fn credential_id(owner: u64, slot: u64) -> Uuid {
     Uuid::from_u128((u128::from(owner) << 32) + u128::from(slot) + 1)
 }
 
-fn at(hours: u64) -> Timestamp {
+/// The credential in `slot`: even slots are API tokens, odd ones OAuth clients.
+pub fn via(id: Uuid, slot: u64) -> Via {
+    if slot.is_multiple_of(2) {
+        Via::ApiToken(id)
+    } else {
+        Via::OauthClient(id)
+    }
+}
+
+pub fn at(hours: u64) -> Timestamp {
     let midnight: Timestamp = "2026-12-30T00:00:00Z".parse().expect("valid test instant");
     midnight + SignedDuration::from_hours(i64::try_from(hours).unwrap_or(0))
 }
@@ -96,13 +104,15 @@ fn apply_in_memory(usage: &mut InMemoryCredentialUsage, write: Write) -> Observe
     Ok(usage.writes(owner_id, credential_id, at(write.at_h)))
 }
 
-struct Database(PgPool);
+pub struct Database(pub PgPool);
 
 impl Database {
-    async fn emptied(pool: &PgPool) -> Result<Self, TestError> {
-        sqlx::raw_sql("TRUNCATE api_tokens, client_grants, credential_usage, owners, notes")
-            .execute(pool)
-            .await?;
+    pub async fn emptied(pool: &PgPool) -> Result<Self, TestError> {
+        sqlx::raw_sql(
+            "TRUNCATE api_tokens, client_grants, credential_usage, spend_holds, owners, notes",
+        )
+        .execute(pool)
+        .await?;
         for owner in 0..OWNERS {
             sqlx::query("INSERT INTO owners (id) VALUES ($1)")
                 .bind(owner_id(owner))
@@ -120,10 +130,10 @@ impl Database {
             owner_id(write.owner),
             credential_id(write.owner, write.credential),
         );
-        let (table, via) = if write.credential.is_multiple_of(2) {
-            ("api_tokens", Via::ApiToken(id))
-        } else {
-            ("client_grants", Via::OauthClient(id))
+        let via = via(id, write.credential);
+        let table = match via {
+            Via::ApiToken(_) => "api_tokens",
+            _ => "client_grants",
         };
         set_limit(&self.0, table, id, NonZeroU32::new(write.limit)).await?;
         let clock = FixedClock(at(write.at_h));

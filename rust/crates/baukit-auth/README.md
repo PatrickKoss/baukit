@@ -577,7 +577,7 @@ async fn delete_note(
      `SELECT ... FOR UPDATE`
   2. the product's own rows
   3. `erase_owner_client_grants` and `erase_owner_api_tokens`
-  4. `erase_owner_credential_usage`
+  4. `erase_owner_spend_holds`, then `erase_owner_credential_usage`
   5. the audit entries and the row that the foreign keys of grants, tokens and counts point at
 
   Don't lock the row of step 5 first. A reconnect and the first counted write of a day hold their
@@ -599,6 +599,9 @@ on one day in UTC. `None` is no limit, and new credentials have none. Set it wit
 There `LimitChange::Keep` leaves the stored limit, so an app that does not know the field takes no
 limit away. A reconnect keeps the
 limit and starts again at zero writes.
+
+Both limits of a credential need the tables of this crate, `client_grants` and `api_tokens`. A
+product that keeps API tokens in a table of its own has neither limit for them.
 
 `Caller::recheck` and `recheck_credential` count one write when `needed` has an action other than
 `read`, in the transaction of the write. A rollback takes the count back. **A write that never calls
@@ -635,8 +638,33 @@ ALTER TABLE credential_usage
 ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
 ```
 
+Add the same key to `spend_holds`.
+
 `erase_owner_credential_usage` deletes the counts of one account when the owner row stays. `purges`
 deletes a count 30 days after its day.
+
+### Daily spending limit
+
+`spend_limit_per_day` limits what the credential spends on one day in UTC, in credits or another unit of the
+product. `None` is no limit. Set it like the write limit.
+
+Call `Caller::reserve_spend` instead of `Caller::recheck` in the transaction that writes the operation. It checks
+the permissions, counts one write and adds the units under the limit. **A spend that never calls it has no limit.**
+
+- `Spend::operation_id` is the product's ID of the operation, the same in every retry. A repeat answers
+  `SpendHold::Repeated` and counts nothing. The ID of another spend or of a returned one gets 409
+  `operation_id_reused`.
+- Above the limit the call answers `grant_limit_reached` like a write. Roll the transaction back.
+- `return_spend` gives the units back to the day on which they were counted, at most once. Call it when the
+  operation spends nothing in the end.
+- Count the units that you reserve, not the ones that you settle.
+
+The reservation at the credit service is a call to another server, so it comes after the commit. The
+[platform guide](../../../docs/platform/platform-receiver.md#a-daily-spending-limit) has the order and what a crash
+leaves behind.
+
+`erase_owner_spend_holds` deletes the holds of one account. Call it before `erase_owner_credential_usage`, because a
+spend locks its hold before the count. `purges` deletes a hold 30 days after its day.
 
 The model [GrantRevoke](../../../models/GrantRevoke/README.md) covers the order of a check, a write, a
 job, a revoke and a reconnect.

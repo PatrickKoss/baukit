@@ -180,6 +180,7 @@ impl Agent {
             display_prefix: String::new(),
             grants: self.permissions.iter().copied().map(Into::into).collect(),
             write_limit_per_day: None,
+            spend_limit_per_day: None,
             created_at: Timestamp::UNIX_EPOCH,
             expires_at: None,
             last_used_at: None,

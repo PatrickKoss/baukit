@@ -518,6 +518,25 @@ response for another wallet, subject, reservation or amount as
 | Repeated `reserve`, hold is `expired` | `ReservationExpired` |
 | Anything else | `Hub(HubError)` |
 
+#### A daily spending limit
+
+A user can limit what an API token or an OAuth client spends on one day in UTC. The hub does not know this
+limit. The product checks it before each `reserve`, with one operation ID for all three steps:
+
+1. In one transaction, write the row of the operation and call
+   [`Caller::reserve_spend`](../../rust/crates/baukit-auth/README.md#daily-spending-limit) with the credits to reserve.
+   It counts them, or answers 429 `grant_limit_reached`, and then nothing reaches the hub.
+2. Call `Credits::reserve` with the operation ID as the idempotency key.
+3. When the hub refuses for good, or you release the hold, store that and call `return_spend` in one transaction.
+   The credits go back to the day on which they were counted, once.
+
+Keep the row of the operation until step 2 has an answer. A crash after step 1 leaves the credits counted, and a
+job that finds the open row repeats step 2 with the same ID, or releases the hold and does step 3. Until then the
+limit is too strict, never too loose. After `Unavailable` repeat step 2 and return nothing yet.
+
+A settled hold keeps its counted credits, also when it charged less. A session has no limit and counts nothing, so
+the same code serves it.
+
 #### Settle first or run first
 
 Give each press of the user a fresh key. Reserve, then write the job row and the reservation ID in one

@@ -81,6 +81,7 @@ fn change(permissions: &[Permission], now: Timestamp) -> ClientGrantChange {
             .collect(),
         expires_at: now + SignedDuration::from_hours(24),
         write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
     }
 }
 
@@ -239,10 +240,12 @@ async fn a_change_keeps_the_limit_unless_it_names_one() -> Result<(), TestError>
         let request: LimitRequest = serde_json::from_str(body)?;
         let change = ClientGrantChange {
             write_limit_per_day: request.limit,
+            spend_limit_per_day: request.limit,
             ..change(&[NOTES_WRITE], instant())
         };
         let changed = grants.change(owner_id, id, change).await?;
         assert_eq!(changed.write_limit_per_day, expected, "{body}");
+        assert_eq!(changed.spend_limit_per_day, expected, "{body}");
     }
     for body in [r#"{"limit":0}"#, r#"{"limit":-1}"#, r#"{"limit":"20"}"#] {
         assert!(

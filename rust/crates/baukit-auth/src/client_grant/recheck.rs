@@ -1,8 +1,13 @@
-use std::{collections::BTreeSet, num::NonZeroU32};
+use std::collections::BTreeSet;
 
-use axum::response::{IntoResponse, Response};
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use baukit_audit::Via;
 use baukit_core::clock::Clock;
+use baukit_http::ApiError;
+use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::PgConnection;
 use thiserror::Error;
@@ -14,12 +19,20 @@ use crate::{
     AuthRejection,
     access::{Action, Caller, Permission},
     axum_integration::identity_unavailable,
-    credential_usage::{GrantLimitReached, count_write, limit_from_sql, usage_day},
+    credential_usage::{
+        CredentialLimits, GrantLimitReached, count_write, limit_from_sql, usage_day,
+    },
 };
 
 mod postgres;
+mod spend;
 
-/// Why [`recheck_credential`] refused. Roll the transaction back.
+pub use spend::reserve_spend;
+
+/// Error code of a spend whose operation ID was used before.
+const OPERATION_REUSED_CODE: &str = "operation_id_reused";
+
+/// Why [`recheck_credential`] or [`reserve_spend`] refused. Roll the transaction back.
 #[derive(Debug, Error)]
 pub enum RecheckError {
     /// The grant of the OAuth client is revoked, expired or replaced, or it lacks a permission.
@@ -31,9 +44,13 @@ pub enum RecheckError {
     /// The caller has no stored credential, or never had one of the permissions.
     #[error("the caller may not do this")]
     PermissionDenied,
-    /// The credential allows the write, but used up its writes of this day.
+    /// The credential allows the write, but reached its daily limit of writes or of spending.
     #[error(transparent)]
     LimitReached(GrantLimitReached),
+    /// The operation ID of [`reserve_spend`] belongs to another spend, or to one that was returned.
+    /// Reserve again with a new ID.
+    #[error("the operation ID was used before")]
+    OperationReused,
     /// The credential could not be read.
     #[error("the credential could not be read")]
     Database(#[from] sqlx::Error),
@@ -46,6 +63,12 @@ impl IntoResponse for RecheckError {
             Self::InactiveToken => AuthRejection::InvalidToken.into_response(),
             Self::PermissionDenied => AuthRejection::PermissionDenied.into_response(),
             Self::LimitReached(denial) => denial.into_response(),
+            Self::OperationReused => ApiError::new(
+                StatusCode::CONFLICT,
+                OPERATION_REUSED_CODE,
+                "The operation ID was used before",
+            )
+            .into_response(),
             Self::Database(_) => identity_unavailable().with_cause(self).into_response(),
         }
     }
@@ -55,21 +78,30 @@ struct Credential {
     permissions: BTreeSet<String>,
     expires_at: Option<SqlTimestamp>,
     ended: bool,
-    write_limit_per_day: Option<NonZeroU32>,
+    limits: CredentialLimits,
 }
 
-type CredentialRow = (Vec<String>, Option<SqlTimestamp>, bool, Option<i64>);
+type CredentialRow = (
+    Vec<String>,
+    Option<SqlTimestamp>,
+    bool,
+    Option<i64>,
+    Option<i64>,
+);
 
 impl TryFrom<CredentialRow> for Credential {
     type Error = sqlx::Error;
 
     fn try_from(row: CredentialRow) -> Result<Self, Self::Error> {
-        let (permissions, expires_at, ended, write_limit_per_day) = row;
+        let (permissions, expires_at, ended, write_limit, spend_limit) = row;
         Ok(Self {
             permissions: permissions.into_iter().collect(),
             expires_at,
             ended,
-            write_limit_per_day: limit_from_sql(write_limit_per_day)?,
+            limits: CredentialLimits {
+                write_limit_per_day: limit_from_sql(write_limit)?,
+                spend_limit_per_day: limit_from_sql(spend_limit)?,
+            },
         })
     }
 }
@@ -126,8 +158,30 @@ pub async fn recheck_credential(
     needed: &[Permission],
     clock: &impl Clock,
 ) -> Result<(), RecheckError> {
+    let Some(held) = hold(connection, owner_id, via, needed, clock).await? else {
+        return Ok(());
+    };
+    count(connection, owner_id, held, needed, clock.now()).await
+}
+
+/// The credential of a write, whose row stays locked until the transaction ends.
+#[derive(Clone, Copy)]
+struct Held {
+    id: Uuid,
+    limits: CredentialLimits,
+}
+
+/// Locks the credential `via` when it allows `needed`. A caller without a credential has nothing to
+/// lock.
+async fn hold(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+    via: Via,
+    needed: &[Permission],
+    clock: &impl Clock,
+) -> Result<Option<Held>, RecheckError> {
     match via {
-        Via::Session | Via::System => Ok(()),
+        Via::Session | Via::System => Ok(None),
         Via::OauthClient(id) => {
             let grant = hold_client_grant(connection, owner_id, id)
                 .await?
@@ -139,7 +193,10 @@ pub async fn recheck_credential(
                     missing, None,
                 )));
             }
-            count(connection, owner_id, id, &grant, needed, clock).await
+            Ok(Some(Held {
+                id,
+                limits: grant.limits,
+            }))
         }
         Via::ApiToken(id) => {
             let token = hold_api_token(connection, owner_id, id)
@@ -149,7 +206,10 @@ pub async fn recheck_credential(
             if !token.missing(needed).is_empty() {
                 return Err(RecheckError::PermissionDenied);
             }
-            count(connection, owner_id, id, &token, needed, clock).await
+            Ok(Some(Held {
+                id,
+                limits: token.limits,
+            }))
         }
     }
 }
@@ -157,10 +217,9 @@ pub async fn recheck_credential(
 async fn count(
     connection: &mut PgConnection,
     owner_id: Uuid,
-    credential_id: Uuid,
-    credential: &Credential,
+    held: Held,
     needed: &[Permission],
-    clock: &impl Clock,
+    now: Timestamp,
 ) -> Result<(), RecheckError> {
     if needed
         .iter()
@@ -168,9 +227,8 @@ async fn count(
     {
         return Ok(());
     }
-    let now = clock.now();
-    let limit = credential.write_limit_per_day;
-    let counted = count_write(connection, owner_id, credential_id, usage_day(now), limit).await?;
+    let limit = held.limits.write_limit_per_day;
+    let counted = count_write(connection, owner_id, held.id, usage_day(now), limit).await?;
     match limit {
         Some(limit) if !counted => Err(RecheckError::LimitReached(GrantLimitReached::new(
             limit, now,
@@ -227,23 +285,31 @@ impl Caller {
         needed: &[Permission],
         clock: &impl Clock,
     ) -> Result<(), RecheckError> {
+        let via = self.via_for(needed)?;
+        recheck_credential(connection, owner_id, via, needed, clock)
+            .await
+            .map_err(|error| self.with_settings_page(error))
+    }
+
+    fn via_for(&self, needed: &[Permission]) -> Result<Via, RecheckError> {
         if let Some(denial) = self.grant_required(needed) {
             return Err(RecheckError::GrantRequired(denial));
         }
-        let via = self
-            .via()
+        self.via()
             .filter(|_| needed.iter().all(|needed| self.may(*needed)))
-            .ok_or(RecheckError::PermissionDenied)?;
-        recheck_credential(connection, owner_id, via, needed, clock)
-            .await
-            .map_err(|error| match error {
-                RecheckError::GrantRequired(denial) => RecheckError::GrantRequired(
-                    GrantRequired::new(denial.missing().to_vec(), self.manage_url().cloned()),
-                ),
-                RecheckError::LimitReached(denial) => {
-                    RecheckError::LimitReached(denial.with_manage_url(self.manage_url().cloned()))
-                }
-                other => other,
-            })
+            .ok_or(RecheckError::PermissionDenied)
+    }
+
+    fn with_settings_page(&self, error: RecheckError) -> RecheckError {
+        match error {
+            RecheckError::GrantRequired(denial) => RecheckError::GrantRequired(GrantRequired::new(
+                denial.missing().to_vec(),
+                self.manage_url().cloned(),
+            )),
+            RecheckError::LimitReached(denial) => {
+                RecheckError::LimitReached(denial.with_manage_url(self.manage_url().cloned()))
+            }
+            other => other,
+        }
     }
 }

@@ -178,6 +178,7 @@ async fn a_permission_that_only_the_token_has_needs_the_user() -> Result<(), Tes
             .into(),
         expires_at: SystemClock.now() + SignedDuration::from_hours(1),
         write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
     };
     world
         .grants()

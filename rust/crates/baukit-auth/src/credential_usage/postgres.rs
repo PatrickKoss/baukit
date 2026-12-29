@@ -7,10 +7,10 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::usage_day;
+use super::{purge_spend_holds, usage_day};
 use crate::postgres::{PURGE_LIMIT, purged};
 
-/// How long the counts of a day stay.
+/// How long the counts and the spend holds of a day stay.
 const USAGE_RETENTION: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 pub(crate) fn limit_to_sql(limit: NonZeroU32) -> i64 {
@@ -53,8 +53,9 @@ pub(crate) async fn count_write(
 /// Deletes the counts of every credential of one account and returns how many rows went.
 ///
 /// An owner foreign key with `ON DELETE CASCADE` does the same. In an erasure, call it after
-/// [`erase_owner_client_grants`](crate::client_grant::erase_owner_client_grants) and
-/// [`erase_owner_api_tokens`](crate::erase_owner_api_tokens), because a write locks its credential
+/// [`erase_owner_client_grants`](crate::client_grant::erase_owner_client_grants),
+/// [`erase_owner_api_tokens`](crate::erase_owner_api_tokens) and
+/// [`erase_owner_spend_holds`](super::erase_owner_spend_holds), because a write locks its credential
 /// before it counts.
 ///
 /// # Errors
@@ -111,9 +112,19 @@ where
 }
 
 pub(crate) fn purges(pool: &PgPool) -> Purges {
-    let pool = pool.clone();
-    Purges::new().with("credential_usage", move |now| {
-        let pool = pool.clone();
+    let (counts, holds) = (pool.clone(), pool.clone());
+    let purges = Purges::new().with("spend_holds", move |now| {
+        let pool = holds.clone();
+        async move {
+            let before = cutoff(now, USAGE_RETENTION);
+            let mut connection = pool.acquire().await?;
+            let purge = purge_spend_holds(&mut *connection, before, PURGE_BATCH);
+            let answer = timeout(PURGE_LIMIT, purge).await.ok();
+            purged(connection, answer).map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+        }
+    });
+    purges.with("credential_usage", move |now| {
+        let pool = counts.clone();
         async move {
             let before = cutoff(now, USAGE_RETENTION);
             let mut connection = pool.acquire().await?;

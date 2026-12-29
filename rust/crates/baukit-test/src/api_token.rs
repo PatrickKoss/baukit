@@ -171,6 +171,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
             display_prefix: record.display_prefix,
             grants: record.grants,
             write_limit_per_day: record.write_limit_per_day,
+            spend_limit_per_day: record.spend_limit_per_day,
             created_at: record.created_at,
             expires_at: Some(record.expires_at),
             last_used_at: None,
@@ -274,6 +275,7 @@ mod tests {
             display_prefix: "bk_".to_owned(),
             grants: std::collections::BTreeSet::new(),
             write_limit_per_day: None,
+            spend_limit_per_day: None,
             created_at,
             expires_at: created_at + jiff::SignedDuration::from_hours(1),
         }

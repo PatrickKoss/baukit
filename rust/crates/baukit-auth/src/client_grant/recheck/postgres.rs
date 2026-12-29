@@ -11,7 +11,7 @@ pub(super) async fn hold_client_grant(
     let row: Option<CredentialRow> = sqlx::query_as(
         "SELECT permissions, expires_at,
                 revoked_at IS NOT NULL OR replaced_at IS NOT NULL OR resources <> '{}'::jsonb,
-                write_limit_per_day
+                write_limit_per_day, spend_limit_per_day
          FROM client_grants WHERE owner_id = $1 AND id = $2 FOR SHARE",
     )
     .bind(owner_id)
@@ -27,7 +27,8 @@ pub(super) async fn hold_api_token(
     id: Uuid,
 ) -> Result<Option<Credential>, sqlx::Error> {
     let row: Option<CredentialRow> = sqlx::query_as(
-        "SELECT grants, expires_at, revoked_at IS NOT NULL, write_limit_per_day
+        "SELECT grants, expires_at, revoked_at IS NOT NULL, write_limit_per_day,
+                spend_limit_per_day
          FROM api_tokens WHERE owner_id = $1 AND id = $2 FOR SHARE",
     )
     .bind(owner_id)

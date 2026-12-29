@@ -210,6 +210,15 @@
               "null"
             ]
           },
+          "spendLimitPerDay": {
+            "description": "Most units to spend on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it there is no limit.",
             "format": "int32",
@@ -276,6 +285,15 @@
               "null"
             ]
           },
+          "spendLimitPerDay": {
+            "description": "Most units to spend on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it there is no limit.",
             "format": "int32",
@@ -320,6 +338,15 @@
             "maxItems": 64,
             "type": "array",
             "uniqueItems": true
+          },
+          "spendLimitPerDay": {
+            "description": "Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it the limit stays, and `null` removes it.",
@@ -472,6 +499,15 @@
             "type": "array",
             "uniqueItems": true
           },
+          "spendLimitPerDay": {
+            "description": "Most units to spend on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it there is no limit.",
             "format": "int32",
@@ -519,6 +555,15 @@
             },
             "type": "array",
             "uniqueItems": true
+          },
+          "spendLimitPerDay": {
+            "description": "Most units to spend on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "token": {
             "description": "The secret. The server keeps only its hash, so show it once.",
