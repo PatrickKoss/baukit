@@ -19,10 +19,12 @@ pub(super) const GRACE: Duration = HOUR.saturating_mul(24);
 /// The last transaction of a run keeps the appends of a tenant waiting while it deletes these rows.
 pub(super) const BATCH_ROWS: i64 = 5_000;
 pub(super) const MAX_BATCH_BYTES: i64 = 32 * 1024 * 1024;
+/// How long one call of the verification starts to read new segments.
+pub(super) const VERIFY_TIME: Duration = Duration::from_secs(2 * 60);
 /// How long one call starts new segments. The calls of an attempt of the job take turns, and a worker ends an
 /// attempt after 10 minutes unless the product changes that.
 pub(super) const ARCHIVE_TIME: Duration = Duration::from_secs(2 * 60);
-/// How long one step of the cleanup starts new deletes.
+/// How long one step of the cleanup starts new deletes. The job has two of them.
 pub(super) const REMOVAL_TIME: Duration = Duration::from_secs(60);
 /// How many rows a step of the cleanup takes at once.
 pub(super) const REMOVALS: i64 = 100;

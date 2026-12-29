@@ -45,7 +45,8 @@ pub struct ArchivedFeeds {
     pub entries: u64,
     /// Runs that ended because another one was at work or the rows changed.
     pub skipped: u64,
-    /// Feeds with an entry that this version cannot read. All their entries stay in PostgreSQL.
+    /// Feeds with an entry that this version cannot read, or with a key that does not open. All their entries
+    /// that are not archived yet stay in PostgreSQL.
     pub held_back: u64,
     /// The time of the call was over, or the rows kept changing, before every entry that is due had its turn.
     pub unfinished: bool,
@@ -149,7 +150,8 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityArchive<S, K,
     ///
     /// # Errors
     ///
-    /// [`AuditArchiveError`] when a store, the ring or the database fails, or when a block does not open.
+    /// [`AuditArchiveError`] when a store, the ring or the database fails, or when the key of the
+    /// feed or a block does not open.
     pub async fn entries(&self, owner: FeedOwner) -> Result<Vec<ActivityEntry>, AuditArchiveError> {
         let Some(feed) = self.tables.feed_of(owner).await? else {
             return Ok(Vec::new());
@@ -170,7 +172,11 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityArchive<S, K,
         }
         between().await?;
         let blocks = self.tables.blocks_of(feed).await?;
-        let Some(key) = self.keys.load(&[feed]).await?.remove(&feed) else {
+        let mut opened = self.keys.load(&[feed]).await?;
+        if let Some(error) = opened.unopened.remove(&feed) {
+            return Err(error);
+        }
+        let Some(key) = opened.keys.remove(&feed) else {
             return self.resolve(entries).await;
         };
         for stored in blocks {

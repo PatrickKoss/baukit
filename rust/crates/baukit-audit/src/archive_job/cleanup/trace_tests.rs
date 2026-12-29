@@ -130,7 +130,7 @@ impl ChainWork<'_> {
 
 impl ActivityWork<'_> {
     async fn step(&mut self, rows: i64) -> Result<Did, Failure> {
-        let Some(feeds) = &self.feeds else {
+        let Some(feeds) = &mut self.feeds else {
             let read = match self.run.tables.oldest_due(&[]).await? {
                 Some(start) => self.run.tables.read(start, rows, &[]).await?.feeds,
                 None => Feeds::new(),
@@ -148,7 +148,7 @@ impl ActivityWork<'_> {
             return Ok(read_batch(&targets));
         };
         let Some(sealed) = &self.sealed else {
-            self.sealed = self.run.seal(feeds).await?;
+            self.sealed = self.run.seal(feeds, &mut Vec::new()).await?;
             return Ok(match self.sealed {
                 Some(_) => Did::Step("StoreKeys", TraceMap::new()),
                 None => Did::Failed,

@@ -477,7 +477,7 @@ async fn a_crash_between_an_object_and_its_row_breaks_no_chain() -> TestResult {
 
     let cutoff = policy.cutoff(DataClass::Security, fixture.now).to_sqlx();
     let marked = tables
-        .mark_expired_payloads(DataClass::Security, cutoff, &stores.ids(), &[])
+        .mark_expired_payloads(DataClass::Security, cutoff, &stores.ids())
         .await?;
     let removal = marked.first().ok_or("nothing expired")?;
     let part = SegmentPart::Payloads(DataClass::Security);
@@ -541,5 +541,73 @@ async fn a_segment_of_the_activity_log_goes_after_its_last_entry_expired() -> Te
     assert_eq!(removed.segments, 1);
     assert_eq!(fixture.store.keys(), []);
     assert_eq!(fixture.number_of("baukit_activity_blocks").await?, 0);
+    Ok(())
+}
+
+/// Every call has time for one delete of a payload and one of a segment.
+async fn clean_briefly(
+    fixture: &Fixture,
+    store: &RefusingStore,
+    policy: &RetentionPolicy,
+) -> Result<RemovedFromArchive, AuditArchiveError> {
+    crate::AuditArchive::open(fixture.pool.clone(), one(store), policy)
+        .await?
+        .with_clock(SlowClock::new(REMOVAL_TIME * 3 / 5))
+        .remove_expired()
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_refused_object_does_not_keep_another_class_waiting() -> TestResult {
+    for refused in ["security", "privacy"] {
+        let fixture = Fixture::new().await?;
+        let store = RefusingStore::default();
+        fixture.mixed_chain("tenant-a").await?;
+        fixture.archive(one(&store)).await?.archive_chains().await?;
+        fixture.pass_grace().await?;
+        store.refuse([refused.to_owned()]);
+        let policy = short(&[DataClass::Security, DataClass::Privacy])?;
+
+        for _ in 0..64 {
+            clean_briefly(&fixture, &store, &policy).await?;
+        }
+
+        assert_eq!(parts(&store.inner), ["headers", refused]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_refused_segment_does_not_keep_the_others_waiting() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let store = RefusingStore::default();
+    let refused = uuid::Uuid::from_u128(1);
+    for (tenant, segment, hours) in [
+        ("tenant-a", refused, 50),
+        ("tenant-b", uuid::Uuid::from_u128(2), 25),
+    ] {
+        fixture.append(tenant, &login(1), 1).await?;
+        sqlx::query(
+            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, stores, deadline) \
+             VALUES ($1, 'main', $2, 'writing', '{first}', now() - make_interval(hours => $3))",
+        )
+        .bind(segment)
+        .bind(tenant)
+        .bind(hours)
+        .execute(&fixture.pool)
+        .await?;
+    }
+    store.refuse([refused.to_string()]);
+
+    for _ in 0..64 {
+        clean_briefly(&fixture, &store, &RetentionPolicy::default()).await?;
+    }
+
+    let left: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM baukit_audit_archive_segments")
+        .fetch_all(&fixture.pool)
+        .await?;
+    assert_eq!(left, [refused]);
     Ok(())
 }

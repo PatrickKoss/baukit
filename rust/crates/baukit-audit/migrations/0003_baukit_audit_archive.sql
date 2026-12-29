@@ -8,6 +8,8 @@ SET statement_timeout = '1min';
 
 -- One row for each head. oldest_at is the time of the entry at the anchor, NULL in an empty chain.
 -- first_seq is the first entry the archive still holds, NULL until the chain has a segment.
+-- checked_at and check_result belong to the last finished verification of the archive. checked_to is the
+-- last entry that an unfinished one has read.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_chains (
     tenant_id text PRIMARY KEY REFERENCES baukit_audit_heads (tenant_id),
     kind text NOT NULL CHECK (kind IN ('main', 'consent', 'billing')),
@@ -15,6 +17,10 @@ CREATE TABLE IF NOT EXISTS baukit_audit_archive_chains (
     first_seq bigint NULL CHECK (first_seq >= 1),
     first_prev_hash bytea NULL CHECK (length(first_prev_hash) = 32),
     not_before timestamptz NOT NULL DEFAULT '-infinity',
+    checked_at timestamptz NULL,
+    checked_to bigint NULL,
+    check_result text NULL CHECK (check_result IN ('intact', 'broken', 'out_of_reach')),
+    CHECK ((checked_at IS NULL) = (check_result IS NULL)),
     CHECK ((first_seq IS NULL) = (first_prev_hash IS NULL))
 );
 

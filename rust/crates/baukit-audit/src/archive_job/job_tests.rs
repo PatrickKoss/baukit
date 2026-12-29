@@ -10,7 +10,7 @@ use super::*;
 use crate::archive_job::{
     activity_fixture::{ActivityFixture, OWNER},
     fixture::{OLD_DAYS, SlowClock, TestResult, main_of},
-    limits::ARCHIVE_TIME,
+    limits::{ARCHIVE_TIME, VERIFY_TIME},
 };
 
 const JOB_MIGRATIONS: [&str; 10] = [
@@ -28,12 +28,14 @@ const JOB_MIGRATIONS: [&str; 10] = [
 const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(10);
 
-/// The runs by result, the broken chains and the age of the oldest due entry.
+/// The runs by result, the broken chains, the age of the oldest due entry and the time of both gauges.
 #[derive(Debug, Default, PartialEq)]
 struct Metrics {
     runs: Vec<(String, u64)>,
     broken: Option<f64>,
     oldest: Option<f64>,
+    broken_at: Option<f64>,
+    oldest_at: Option<f64>,
 }
 
 /// Runs the job until its first attempt is over.
@@ -98,6 +100,12 @@ async fn run_with(
             (ARCHIVE_OLDEST_DUE_METRIC, DebugValue::Gauge(value)) => {
                 found.oldest = Some(value.into_inner());
             }
+            (ARCHIVE_LAST_VERIFIED_METRIC, DebugValue::Gauge(value)) => {
+                found.broken_at = Some(value.into_inner());
+            }
+            (ARCHIVE_OLDEST_DUE_UPDATED_METRIC, DebugValue::Gauge(value)) => {
+                found.oldest_at = Some(value.into_inner());
+            }
             _ => {}
         }
     }
@@ -115,6 +123,10 @@ async fn a_slot_archives_both_logs_and_schedules_the_next() -> TestResult {
 
     assert_eq!(found.runs, [("completed".to_owned(), 1)]);
     assert_eq!((found.broken, found.oldest), (Some(0.0), Some(0.0)));
+    for at in [found.broken_at, found.oldest_at] {
+        let age = Timestamp::now().as_duration().as_secs_f64() - at.ok_or("no time")?;
+        assert!(age.abs() < 60.0, "{age}");
+    }
     assert_eq!(fixture.base.rows(&main_of("tenant-a")?).await?.len(), 1);
     assert_eq!(fixture.hot().await?, 0);
     let pending: i64 =
@@ -135,6 +147,7 @@ async fn a_slot_without_the_store_fails_and_reports_the_age() -> TestResult {
     let found = run_once(&fixture).await?;
 
     assert_eq!(found.runs, [("failed".to_owned(), 1)]);
+    assert!(found.oldest_at.is_some());
     let days = found.oldest.ok_or("no age")? / Duration::from_secs(86_400).as_secs_f64();
     assert!((119.0..121.0).contains(&days), "{days}");
     assert_eq!(fixture.base.rows(&main_of("tenant-a")?).await?, all);
@@ -179,5 +192,30 @@ async fn a_slot_goes_on_until_no_entry_is_left() -> TestResult {
             .fetch_one(&fixture.base.pool)
             .await?;
     assert!(deferrals > 0, "{deferrals}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_long_verification_leaves_time_to_archive_in_the_same_run() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    for tenant in ["tenant-a", "tenant-b", "tenant-c"] {
+        fixture.base.mixed_chain(tenant).await?;
+    }
+    let archive = fixture.base.archive(fixture.stores.clone()).await?;
+    archive.archive_chains().await?;
+    fixture.base.mixed_chain("tenant-d").await?;
+
+    let found = run_with(&fixture, SlowClock::new(VERIFY_TIME * 3 / 5)).await?;
+
+    assert_eq!(found.runs, [("completed".to_owned(), 1)]);
+    assert_eq!((found.broken, found.oldest), (Some(0.0), Some(0.0)));
+    let checked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM baukit_audit_archive_chains WHERE check_result = 'intact'",
+    )
+    .fetch_one(&fixture.base.pool)
+    .await?;
+    assert!(checked >= 3, "{checked}");
+    assert_eq!(fixture.base.rows(&main_of("tenant-d")?).await?.len(), 1);
     Ok(())
 }

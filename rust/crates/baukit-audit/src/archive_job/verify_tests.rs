@@ -7,7 +7,7 @@ use crate::{
     ArchiveKey, DataClass, MemoryArchiveStore, RetentionPolicy,
     archive_job::{
         chain_run::{ChainOutcome, archive_batch},
-        fixture::{Fixture, OLD_DAYS, TestResult, login, main_of, one, two},
+        fixture::{Fixture, OLD_DAYS, SlowClock, TestResult, login, main_of, one, two},
     },
 };
 
@@ -15,11 +15,15 @@ const INTACT: VerifiedArchives = VerifiedArchives {
     intact: 1,
     broken: 0,
     out_of_reach: 0,
+    unchecked: 0,
+    unfinished: false,
 };
 const BROKEN: VerifiedArchives = VerifiedArchives {
     intact: 0,
     broken: 1,
     out_of_reach: 0,
+    unchecked: 0,
+    unfinished: false,
 };
 
 /// A chain with two archived segments and one entry row.
@@ -144,5 +148,62 @@ async fn a_store_that_does_not_answer_is_no_broken_chain() -> TestResult {
         failed,
         Err(AuditArchiveError::Archive(ArchiveError::Unavailable(_)))
     ));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_verification_goes_on_behind_the_last_segment_it_had_time_for() -> TestResult {
+    let store = MemoryArchiveStore::new();
+    let fixture = archived(&store).await?;
+    let archive = fixture.archive(one(&store)).await?;
+    let reads_one = || {
+        archive
+            .clone()
+            .with_clock(SlowClock::new(VERIFY_TIME * 3 / 5))
+    };
+
+    let first = reads_one().verify_chains().await?;
+    assert_eq!((first.unchecked, first.unfinished), (1, true));
+
+    let id: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM baukit_audit_archive_segments ORDER BY first_seq LIMIT 1",
+    )
+    .fetch_one(&fixture.pool)
+    .await?;
+    store
+        .delete(&object(&store, &format!("{id}/headers"))?)
+        .await?;
+    assert_eq!(reads_one().verify_chains().await?, INTACT);
+
+    assert_eq!(archive.verify_chains().await?, BROKEN);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_break_stays_counted_until_the_chain_is_read_again() -> TestResult {
+    let store = MemoryArchiveStore::new();
+    let fixture = archived(&store).await?;
+    let archive = fixture.archive(one(&store)).await?;
+    let start = Timestamp::now();
+    let headers = object(&store, "headers")?;
+    let length: i64 = sqlx::query_scalar(
+        "SELECT length FROM baukit_audit_archive_objects WHERE part = 'headers' \
+         AND strpos($1, segment::text) > 0",
+    )
+    .bind(headers.as_str())
+    .fetch_one(&fixture.pool)
+    .await?;
+    let body = store
+        .read_range(&headers, 0..u64::try_from(length)?)
+        .await?;
+    store.delete(&headers).await?;
+    assert_eq!(archive.verify_chains_since(start).await?, BROKEN);
+
+    store.put(&headers, body.bytes().clone()).await?;
+
+    assert_eq!(archive.verify_chains_since(start).await?, BROKEN);
+    assert_eq!(archive.verify_chains().await?, INTACT);
     Ok(())
 }

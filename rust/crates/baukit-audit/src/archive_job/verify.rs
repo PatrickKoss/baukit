@@ -1,22 +1,31 @@
-use baukit_core::error_text::error_without_values;
+use baukit_core::{clock::Clock, error_text::error_without_values};
 use baukit_telemetry::tracing;
 use bytes::Bytes;
+use jiff::Timestamp;
+use jiff_sqlx::Timestamp as SqlxTimestamp;
 use thiserror::Error;
 
 use super::{
     ArchiveStores, AuditArchiveError, ChainSegment, SegmentError, SegmentKind, SegmentPart,
+    budget::Budget,
     chain_run::ChainKey,
-    postgres_verify::{ArchivedChain, StoredSegment, VerifyTables},
+    limits::VERIFY_TIME,
+    postgres_verify::{ArchivedChain, StoredSegment, UncheckedChain, VerifyTables},
 };
-use crate::{ArchiveError, ArchiveStore, ChainBreak, ChainHead, ChainVerifier};
+use crate::{ArchiveError, ArchiveStore, ChainBreak, ChainHead, ChainVerifier, postgres::to_i64};
 
-/// What one call of [`AuditArchive::verify_chains`](crate::AuditArchive::verify_chains) found.
+/// The chains with an archive by the result of their last finished check, from
+/// [`AuditArchive::verify_chains`](crate::AuditArchive::verify_chains).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VerifiedArchives {
     pub intact: u64,
     pub broken: u64,
     /// Chains without a break in what could be read, but with a copy in a store that is not configured.
     pub out_of_reach: u64,
+    /// Chains that no call has read to the end yet.
+    pub unchecked: u64,
+    /// The time of the call was over before every chain had its turn. The next call goes on.
+    pub unfinished: bool,
 }
 
 /// The state of the archive of one chain.
@@ -25,6 +34,8 @@ pub(super) enum Verified {
     Intact,
     OutOfReach,
     Broken(ArchiveBreak),
+    /// The time was over behind this entry.
+    Paused(i64),
 }
 
 /// Why the archive of a chain does not hold what its rows say.
@@ -46,61 +57,103 @@ enum Fault {
 }
 
 /// Walks the archived entries of each chain up to the first entry row.
-pub(super) struct ArchiveVerification<'a, S> {
+pub(super) struct ArchiveVerification<'a, S, C> {
     pub(super) tables: VerifyTables,
     pub(super) stores: &'a ArchiveStores<S>,
+    pub(super) clock: &'a C,
 }
 
-impl<S: ArchiveStore> ArchiveVerification<'_, S> {
-    pub(super) async fn run(&self) -> Result<VerifiedArchives, AuditArchiveError> {
-        let mut found = VerifiedArchives::default();
-        let mut unread = None;
-        let mut after: Option<ChainKey> = None;
-        loop {
-            let chains = self.tables.chains(after.as_ref()).await?;
-            let Some(last) = chains.last().cloned() else {
+impl<S: ArchiveStore, C: Clock> ArchiveVerification<'_, S, C> {
+    /// Checks the chains that no check since `start` has finished, or all of them without a start.
+    pub(super) async fn run(
+        &self,
+        start: Option<Timestamp>,
+    ) -> Result<VerifiedArchives, AuditArchiveError> {
+        let budget = Budget::new(self.clock, VERIFY_TIME);
+        let start = self.tables.start_of_pass(start).await?;
+        let mut first_error = None;
+        let mut unread = Vec::new();
+        let mut unfinished = false;
+        while !unfinished {
+            let chains = self.tables.unchecked(start, &unread).await?;
+            if chains.is_empty() {
                 break;
-            };
-            for key in &chains {
-                match self.verify(key).await {
-                    Ok(Verified::Intact) => found.intact = found.intact.saturating_add(1),
-                    Ok(Verified::OutOfReach) => {
-                        found.out_of_reach = found.out_of_reach.saturating_add(1);
-                    }
-                    Ok(Verified::Broken(reason)) => {
-                        found.broken = found.broken.saturating_add(1);
-                        tracing::error!(message = "audit archive broken", chain = key.chain.as_str(), reason = %reason);
-                        tracing::debug!(message = "audit archive broken for tenant", tenant = %key.tenant);
-                    }
+            }
+            for chain in &chains {
+                if budget.is_over() {
+                    unfinished = true;
+                    break;
+                }
+                match self.check(chain, start, &budget).await {
+                    Ok(finished) => unfinished |= !finished,
                     Err(error) if error.stops_the_job() => return Err(error),
                     Err(error) => {
                         tracing::warn!(
                             message = "audit archive verification failed",
                             error = error_without_values(&error)
                         );
-                        unread.get_or_insert(error);
+                        unread.push(chain.key.text());
+                        first_error.get_or_insert(error);
                     }
                 }
             }
-            after = Some(last);
         }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        let found = self.tables.results().await?;
         if found.out_of_reach > 0 {
             tracing::warn!(
                 message = "the archive of a chain has a copy in a store that is not configured",
                 chains = found.out_of_reach
             );
         }
-        unread.map_or(Ok(found), Err)
+        Ok(VerifiedArchives {
+            unfinished,
+            ..found
+        })
+    }
+
+    /// Verifies the chain and records the result. Returns `false` when the time was over before the end of the
+    /// chain.
+    async fn check(
+        &self,
+        chain: &UncheckedChain,
+        start: SqlxTimestamp,
+        budget: &Budget<'_, C>,
+    ) -> Result<bool, AuditArchiveError> {
+        let key = &chain.key;
+        let result = match self.verify(chain, budget).await? {
+            Verified::Intact => "intact",
+            Verified::OutOfReach => "out_of_reach",
+            Verified::Broken(reason) => {
+                tracing::error!(message = "audit archive broken", chain = key.chain.as_str(), reason = %reason);
+                tracing::debug!(message = "audit archive broken for tenant", tenant = %key.tenant);
+                "broken"
+            }
+            Verified::Paused(checked_to) => {
+                self.tables.pause_check(key, checked_to).await?;
+                return Ok(false);
+            }
+        };
+        self.tables.finish_check(key, start, result).await?;
+        Ok(true)
     }
 
     /// Checks the archive of the chain. A run or a cleanup can change it during the walk, so a break counts
     /// only when the rows are still the same.
-    pub(super) async fn verify(&self, key: &ChainKey) -> Result<Verified, AuditArchiveError> {
+    async fn verify(
+        &self,
+        unchecked: &UncheckedChain,
+        budget: &Budget<'_, C>,
+    ) -> Result<Verified, AuditArchiveError> {
+        let UncheckedChain { key, checked_to } = unchecked;
         let mut archived = self.tables.archived(key).await?;
         while let Some(chain) = archived {
-            let reason = match self.walk(key, &chain).await {
-                Ok(()) if self.reaches(&chain) => return Ok(Verified::Intact),
-                Ok(()) => return Ok(Verified::OutOfReach),
+            let reason = match self.walk(key, &chain, *checked_to, budget).await {
+                Ok(Some(paused)) => return Ok(Verified::Paused(paused)),
+                Ok(None) if self.reaches(&chain) => return Ok(Verified::Intact),
+                Ok(None) => return Ok(Verified::OutOfReach),
                 Err(Fault::Error(error)) => return Err(error),
                 Err(Fault::Break(reason)) => reason,
             };
@@ -117,25 +170,47 @@ impl<S: ArchiveStore> ArchiveVerification<'_, S> {
         segments.all(|stored| self.stores.reach(&stored.stores))
     }
 
-    async fn walk(&self, key: &ChainKey, chain: &ArchivedChain) -> Result<(), Fault> {
+    /// Reads the segments behind `checked_to`, at least one. Returns the last entry it read when the time was
+    /// over before the last segment.
+    async fn walk(
+        &self,
+        key: &ChainKey,
+        chain: &ArchivedChain,
+        checked_to: Option<i64>,
+        budget: &Budget<'_, C>,
+    ) -> Result<Option<i64>, Fault> {
         linked(chain).map_err(|broken| Fault::Break(broken.into()))?;
+        let mut read_to = None;
         for stored in &chain.segments {
-            let Some(segment) = self.read(key, stored).await? else {
+            let last = to_i64(stored.bounds.seq).map_err(|error| Fault::Error(error.into()))?;
+            if checked_to.is_some_and(|checked_to| last <= checked_to) {
                 continue;
-            };
-            if segment.id() != stored.id {
-                return Err(Fault::Break(ArchiveBreak::Object { part: "headers" }));
             }
-            let mut verifier = ChainVerifier::new(&key.tenant, key.chain, &stored.bounds);
-            for entry in segment.entries() {
-                verifier
-                    .check(entry)
-                    .map_err(|error| segment_fault(error.into()))?;
+            if read_to.is_some() && budget.is_over() {
+                return Ok(read_to);
             }
-            verifier
-                .finish(&stored.bounds)
-                .map_err(|broken| Fault::Break(broken.into()))?;
+            self.check_segment(key, stored).await?;
+            read_to = Some(last);
         }
+        Ok(None)
+    }
+
+    async fn check_segment(&self, key: &ChainKey, stored: &StoredSegment) -> Result<(), Fault> {
+        let Some(segment) = self.read(key, stored).await? else {
+            return Ok(());
+        };
+        if segment.id() != stored.id {
+            return Err(Fault::Break(ArchiveBreak::Object { part: "headers" }));
+        }
+        let mut verifier = ChainVerifier::new(&key.tenant, key.chain, &stored.bounds);
+        for entry in segment.entries() {
+            verifier
+                .check(entry)
+                .map_err(|error| segment_fault(error.into()))?;
+        }
+        verifier
+            .finish(&stored.bounds)
+            .map_err(|broken| Fault::Break(broken.into()))?;
         Ok(())
     }
 

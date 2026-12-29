@@ -524,21 +524,25 @@ the archive, and `remove_expired` deletes them there:
   entry that ended it is still in PostgreSQL or in the other chain. So a payload can stay up to 7 days longer than its
   period, the span of a segment.
 - An object that a store refuses to delete stays with its row. The other objects go, `refused` counts it, and the next
-  call tries again. Before the first delete the row is marked, so verification no longer expects the object.
+  call tries again, in random order and after the objects that expired since. Before the first delete the row is marked, so verification no longer expects the object.
 - Each of the two steps, payloads and segments, ends after 1 minute. Then `unfinished` is true.
 - A segment goes when only its headers are left, and only the first one of its chain, so the rest still links up.
 - What a crashed run left goes 24 hours after its deadline. No write of that run can still arrive then. Every delete of an
   object waits for this time.
 
 A trigger on the entries records the end of an archived consent in the transaction that writes the withdrawal or the
-erasure. That holds for a binary from before the archive too, and the end stays when the purge clears the payload of the
+erasure. The run that moves a consent also writes the head of the other chain, so an ending there waits for the run and
+then sees the archived consent. In a `REPEATABLE READ` or `SERIALIZABLE` transaction that began before the run ended,
+PostgreSQL refuses the append with SQLSTATE `40001`. Call `append_in_transaction` under `READ COMMITTED`, or repeat the
+whole transaction after this error. The trigger holds for a binary from before the archive too, and the end stays when the purge clears the payload of the
 withdrawal before the archive takes it.
 
 If you turn the archive off, the purge still deletes no entries of an archived chain. Keep the job running
 until the last segment has expired.
 
 A login that records an erasure or runs the purge needs `SELECT` on `baukit_audit_archived_consents` once an archive is
-configured. The login of the archive job writes the four archive tables. No other login should.
+configured. The login of the archive job writes the four archive tables, and it
+needs the rights on the entries and heads that the purge has, with `INSERT` on the heads. No other login should.
 
 ### The archive of the activity log
 
@@ -552,8 +556,9 @@ let done = feeds.archive_feeds().await?;
 let everything = feeds.entries(FeedOwner::Account(account)).await?;
 ```
 
-`archive_feeds` has the same limit of 2 minutes. A feed with an entry that can't be read stays in PostgreSQL as a whole,
-`held_back` counts it, and the other feeds go on.
+`archive_feeds` has the same limit of 2 minutes. When an entry of a feed can't be read or the key of the feed does
+not open, the entries of that feed that are still in PostgreSQL stay there. `held_back` counts the feed, and the other
+feeds go on. `entries` fails for a feed whose key does not open.
 
 One segment holds a sealed block for each feed. Each feed has its own key, and the key ring of `keys` seals that key in
 PostgreSQL. `forget_in` deletes the feed and with it the key, so an erasure needs no call to the store. The sealed bytes stay
@@ -564,19 +569,23 @@ until the segment expires. Pass `ActivityFeedKeyRows` to the rotation of the rin
 
 ### Verification of the archive
 
-`verify_chains` reads every object of every archived chain back, from both stores when there are two, and checks that the
+`verify_chains` reads the objects of the archived chains back, from both stores when there are two, and checks that the
 entries link up from the first archived one to the first entry row. `ChainVerification` checks the chain from that row on.
 A missing or changed object is a broken chain. A store that does not answer is an error. A chain with a segment in a
 store that is not configured counts as `out_of_reach`, not as broken, and its other segments are still read. An expired
 payload object that the cleanup has marked for deletion is not read, whether it is still there or not.
 
-This reads the whole archive each time, so its cost grows with the archive.
+A call takes the chain with the oldest check first and starts no new segment after 2 minutes. Then `unfinished` is true, and
+the next call goes on behind the last segment it read. The result counts each chain by its last finished check, which
+`baukit_audit_archive_chains` keeps, and `unchecked` counts the chains that never had one. The cost of a full pass grows
+with the archive.
 
 ### The job
 
 `AuditArchiveJob` runs all of it once a day: it verifies, archives the chains, archives the activity log and deletes what
 expired. A step that fails does not keep the later ones from their work. When a step ran out of time, the job goes on
-1 second later, up to 48 times for one day, and does not verify again.
+1 second later, up to 48 times for one day. It verifies each chain once a day, and goes on the next day when the time was not enough.
+The worker must allow a run of 10 minutes, the default `job_timeout`.
 
 ```rust
 let job = AuditArchiveJob::new(archive, job_store)?.with_activity(feeds);
@@ -588,7 +597,9 @@ let recurring = job.recurring();
 | --- | --- |
 | `audit_archive_runs_total{result}` | `completed`, `failed`, and `incomplete` when it left something out: a chain or a feed that an error held back, a segment in a store that is not configured, a refused delete, or work left after the last of the 48 continuations. A run that only goes on later is not counted |
 | `audit_archive_oldest_due_age_seconds` | The age of the oldest entry that should be in the archive, 0 when there is none |
-| `audit_archive_broken_chains` | Chains whose archive failed the last verification |
+| `audit_archive_oldest_due_updated_timestamp_seconds` | The Unix time at which this worker last set the age. The alert uses the newest one |
+| `audit_archive_broken_chains` | Chains whose archive failed its last verification. Not set while a chain can't be read, or while none is broken and one never had a check |
+| `audit_archive_last_verified_timestamp_seconds` | The Unix time at which this worker last set the broken chains. The alert uses the newest one |
 
 ### After a restore
 

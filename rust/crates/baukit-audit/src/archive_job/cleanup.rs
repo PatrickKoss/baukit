@@ -2,6 +2,7 @@ use baukit_core::{clock::Clock, error_text::error_without_values};
 use baukit_telemetry::tracing;
 use baukit_trace::protocol_event;
 use jiff_sqlx::ToSqlx as _;
+use uuid::Uuid;
 
 use super::{
     ArchiveStores, AuditArchiveError, SegmentKind, SegmentPart,
@@ -73,39 +74,71 @@ impl<S: ArchiveStore, C: Clock> Cleanup<'_, S, C> {
         })
     }
 
-    /// Marks each object before a store loses the first copy, so the verification does not miss it.
+    /// Marks each object before a store loses the first copy, so the verification does not miss it. The objects
+    /// of every class that expired get their first try before the ones that an earlier call left.
     pub(super) async fn delete_payloads(&self) -> Result<Deleted, AuditArchiveError> {
         let budget = Budget::new(self.clock, REMOVAL_TIME);
         let now = self.tables.now().await?;
         let mut deleted = Deleted::default();
+        let mut refused = Vec::new();
         for class in DataClass::ALL {
             let cutoff = self.policy.cutoff(class, now).to_sqlx();
-            let mut refused = Vec::new();
             loop {
                 let expired = self
                     .tables
-                    .mark_expired_payloads(class, cutoff, &self.stores.ids(), &refused)
+                    .mark_expired_payloads(class, cutoff, &self.stores.ids())
                     .await?;
                 if expired.is_empty() {
                     break;
                 }
-                for removal in &expired {
-                    if budget.is_over() {
-                        deleted.unfinished = true;
-                        return Ok(deleted);
-                    }
-                    if self.delete_payload(removal, class).await? {
-                        deleted.done = deleted.done.saturating_add(1);
-                    } else {
-                        deleted.refused = deleted.refused.saturating_add(1);
-                        refused.push(removal.segment);
-                    }
+                let expired = expired.into_iter().map(|removal| (removal, class));
+                let batch: Vec<_> = expired.collect();
+                self.delete_batch(&batch, &budget, &mut deleted, &mut refused)
+                    .await?;
+                if deleted.unfinished {
+                    return Ok(deleted);
                 }
+            }
+        }
+        loop {
+            let left = self
+                .tables
+                .marked_payloads(&self.stores.ids(), &refused)
+                .await?;
+            if left.is_empty() {
+                break;
+            }
+            self.delete_batch(&left, &budget, &mut deleted, &mut refused)
+                .await?;
+            if deleted.unfinished {
+                return Ok(deleted);
             }
         }
         let consents = self.policy.cutoff(DataClass::Consent, now).to_sqlx();
         self.tables.forget_consents(consents).await?;
         Ok(deleted)
+    }
+
+    async fn delete_batch(
+        &self,
+        batch: &[(Removal, DataClass)],
+        budget: &Budget<'_, C>,
+        deleted: &mut Deleted,
+        refused: &mut Vec<(Uuid, DataClass)>,
+    ) -> Result<(), AuditArchiveError> {
+        for (removal, class) in batch {
+            if budget.is_over() {
+                deleted.unfinished = true;
+                break;
+            }
+            if self.delete_payload(removal, *class).await? {
+                deleted.done = deleted.done.saturating_add(1);
+            } else {
+                deleted.refused = deleted.refused.saturating_add(1);
+                refused.push((removal.segment, *class));
+            }
+        }
+        Ok(())
     }
 
     async fn delete_payload(

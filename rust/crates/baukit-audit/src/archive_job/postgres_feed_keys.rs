@@ -67,6 +67,20 @@ impl NewKey {
     }
 }
 
+/// The keys of some feeds. A feed that is in neither map has none.
+#[derive(Default)]
+pub(super) struct OpenedKeys {
+    pub(super) keys: BTreeMap<Uuid, RecordKey>,
+    /// Feeds whose stored key does not open.
+    pub(super) unopened: BTreeMap<Uuid, AuditArchiveError>,
+}
+
+impl OpenedKeys {
+    fn knows(&self, feed: &Uuid) -> bool {
+        self.keys.contains_key(feed) || self.unopened.contains_key(feed)
+    }
+}
+
 /// Makes and opens the keys of feeds.
 pub(super) struct FeedKeys<K> {
     pool: PgPool,
@@ -82,11 +96,11 @@ impl<K: KeyRingStore + 'static> FeedKeys<K> {
     pub(super) async fn load_or_create(
         &self,
         feeds: &[Uuid],
-    ) -> Result<BTreeMap<Uuid, RecordKey>, AuditArchiveError> {
+    ) -> Result<OpenedKeys, AuditArchiveError> {
         let known = self.load(feeds).await?;
         let missing: Vec<Uuid> = feeds
             .iter()
-            .filter(|feed| !known.contains_key(feed))
+            .filter(|feed| !known.knows(feed))
             .copied()
             .collect();
         if missing.is_empty() {
@@ -97,29 +111,29 @@ impl<K: KeyRingStore + 'static> FeedKeys<K> {
     }
 
     /// The stored keys of `feeds`.
-    pub(super) async fn load(
-        &self,
-        feeds: &[Uuid],
-    ) -> Result<BTreeMap<Uuid, RecordKey>, AuditArchiveError> {
-        let mut gone = 0;
+    ///
+    /// # Errors
+    ///
+    /// When the database or the ring fails. A key that does not open is no error.
+    pub(super) async fn load(&self, feeds: &[Uuid]) -> Result<OpenedKeys, AuditArchiveError> {
+        let mut opened = OpenedKeys::default();
+        let mut gone = feeds.to_vec();
         for _ in 0..LOAD_ATTEMPTS {
-            match self.try_load(feeds).await? {
-                Ok(keys) => return Ok(keys),
-                Err(version) => gone = version,
+            gone = self.load_into(&mut opened, &gone).await?;
+            if gone.is_empty() {
+                break;
             }
         }
-        Err(ManagedKeyError::MissingKey {
-            ring: self.ring.ring().to_string(),
-            version: gone,
-        }
-        .into())
+        Ok(opened)
     }
 
-    /// Fails with the version of a data key that a rotation deleted after the rows were read.
-    async fn try_load(
+    /// Returns the feeds whose data key a rotation deleted after their rows were read. They count as unopened
+    /// until a later call opens them.
+    async fn load_into(
         &self,
+        opened: &mut OpenedKeys,
         feeds: &[Uuid],
-    ) -> Result<Result<BTreeMap<Uuid, RecordKey>, i32>, AuditArchiveError> {
+    ) -> Result<Vec<Uuid>, AuditArchiveError> {
         let rows: Vec<KeyColumns> = sqlx::query_as(
             "SELECT feed, record_id, ring, key_version, nonce, ciphertext \
              FROM baukit_activity_feed_keys WHERE feed = ANY ($1)",
@@ -127,20 +141,49 @@ impl<K: KeyRingStore + 'static> FeedKeys<K> {
         .bind(feeds)
         .fetch_all(&self.pool)
         .await?;
-        let mut keys = BTreeMap::new();
+        let mut gone = Vec::new();
         for row in rows {
-            let (feed, _, ring, version, ..) = &row;
-            if ring != self.ring.ring().as_str() {
-                return Err(AuditError::Corrupt("another ring seals the key of a feed").into());
+            let feed = row.0;
+            match self.open_row(row).await? {
+                Ok(key) => {
+                    opened.unopened.remove(&feed);
+                    opened.keys.insert(feed, key);
+                }
+                Err(error) => {
+                    if matches!(
+                        error,
+                        AuditArchiveError::Keys(ManagedKeyError::MissingKey { .. })
+                    ) {
+                        gone.push(feed);
+                    }
+                    opened.unopened.insert(feed, error);
+                }
             }
-            let (feed, version) = (*feed, *version);
-            let Some(ring) = self.ring.keys_for(version).await? else {
-                return Ok(Err(version));
-            };
-            let key = open(ring.cipher(), row).map_err(ManagedKeyError::from)?;
-            keys.insert(feed, key);
         }
-        Ok(Ok(keys))
+        Ok(gone)
+    }
+
+    /// The inner error concerns this row only.
+    async fn open_row(
+        &self,
+        row: KeyColumns,
+    ) -> Result<Result<RecordKey, AuditArchiveError>, AuditArchiveError> {
+        let (_, _, ring, version, ..) = &row;
+        if ring != self.ring.ring().as_str() {
+            let error = AuditError::Corrupt("another ring seals the key of a feed");
+            return Ok(Err(error.into()));
+        }
+        let version = *version;
+        let keys = match self.ring.keys_for(version).await {
+            Ok(Some(keys)) => keys,
+            Ok(None) => {
+                let ring = self.ring.ring().to_string();
+                return Ok(Err(ManagedKeyError::MissingKey { ring, version }.into()));
+            }
+            Err(error @ ManagedKeyError::UnopenableKey { .. }) => return Ok(Err(error.into())),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(open(keys.cipher(), row).map_err(|error| ManagedKeyError::from(error).into()))
     }
 
     /// Stores a key for every feed that still exists and has none. It never replaces a key, and an erasure

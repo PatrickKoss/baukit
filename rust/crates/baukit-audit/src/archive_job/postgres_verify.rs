@@ -1,10 +1,13 @@
 //! Every statement that reads what the archive of the chains should hold.
 
+use jiff::Timestamp;
+use jiff_sqlx::{Timestamp as SqlxTimestamp, ToSqlx as _};
 use sqlx::{PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use super::{
-    AuditArchiveError, SegmentKind, SegmentPart, chain_run::ChainKey, postgres::ArchiveTables,
+    AuditArchiveError, SegmentKind, SegmentPart, VerifiedArchives, chain_run::ChainKey,
+    postgres::ArchiveTables,
 };
 use crate::{ArchiveDigest, AuditChain, AuditError, ChainHead, Hash, TenantId};
 
@@ -30,6 +33,14 @@ pub(super) struct StoredSegment {
     pub(super) objects: Vec<(SegmentPart, ArchiveDigest)>,
 }
 
+/// A chain that waits for its check.
+#[derive(Clone, Debug)]
+pub(super) struct UncheckedChain {
+    pub(super) key: ChainKey,
+    /// The last entry that an unfinished check has read.
+    pub(super) checked_to: Option<i64>,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct VerifyTables {
     pool: PgPool,
@@ -42,22 +53,41 @@ impl VerifyTables {
         }
     }
 
-    /// The next chains that have an archive, after `after` in the order of their keys.
-    pub(super) async fn chains(
+    /// The start of a pass: `wanted`, or a time after every finished check without one. A clock that was set
+    /// back hides no chain from the pass.
+    pub(super) async fn start_of_pass(
         &self,
-        after: Option<&ChainKey>,
-    ) -> Result<Vec<ChainKey>, AuditArchiveError> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT tenant_id, kind FROM baukit_audit_archive_chains \
-             WHERE first_seq IS NOT NULL AND ($1::text IS NULL OR tenant_id > $1) \
-             ORDER BY tenant_id LIMIT $2",
+        wanted: Option<Timestamp>,
+    ) -> Result<SqlxTimestamp, AuditArchiveError> {
+        Ok(sqlx::query_scalar(
+            "SELECT least($1, greatest(clock_timestamp(), max(checked_at) + interval '1 microsecond')) \
+             FROM baukit_audit_archive_chains",
         )
-        .bind(after.map(ChainKey::text))
+        .bind(wanted.map(|wanted| wanted.to_sqlx()))
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// The next chains with an archive that no check since `start` has finished, without the `unread` ones.
+    /// The one with the oldest check comes first.
+    pub(super) async fn unchecked(
+        &self,
+        start: SqlxTimestamp,
+        unread: &[String],
+    ) -> Result<Vec<UncheckedChain>, AuditArchiveError> {
+        let rows: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+            "SELECT tenant_id, kind, checked_to FROM baukit_audit_archive_chains \
+             WHERE first_seq IS NOT NULL AND (checked_at IS NULL OR checked_at < $1) \
+               AND tenant_id <> ALL($2) \
+             ORDER BY checked_at NULLS FIRST, tenant_id LIMIT $3",
+        )
+        .bind(start)
+        .bind(unread)
         .bind(PAGE)
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
-            .map(|(key, kind)| {
+            .map(|(key, kind, checked_to)| {
                 let chain = AuditChain::ALL
                     .into_iter()
                     .find(|chain| chain.as_str() == kind)
@@ -65,12 +95,66 @@ impl VerifyTables {
                 let tenant = chain
                     .tenant_of(&key)
                     .ok_or(AuditError::Corrupt("a chain key without its suffix"))?;
-                Ok(ChainKey {
+                let key = ChainKey {
                     tenant: TenantId::new(tenant)?,
                     chain,
-                })
+                };
+                Ok(UncheckedChain { key, checked_to })
             })
             .collect()
+    }
+
+    /// Records the result of a check that read the whole archive of the chain.
+    pub(super) async fn finish_check(
+        &self,
+        key: &ChainKey,
+        start: SqlxTimestamp,
+        result: &str,
+    ) -> Result<(), AuditArchiveError> {
+        sqlx::query(
+            "UPDATE baukit_audit_archive_chains SET checked_at = greatest(clock_timestamp(), $2), \
+             check_result = $3, checked_to = NULL WHERE tenant_id = $1",
+        )
+        .bind(key.text())
+        .bind(start)
+        .bind(result)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Lets the next check of the chain begin behind the entry `checked_to`.
+    pub(super) async fn pause_check(
+        &self,
+        key: &ChainKey,
+        checked_to: i64,
+    ) -> Result<(), AuditArchiveError> {
+        sqlx::query("UPDATE baukit_audit_archive_chains SET checked_to = $2 WHERE tenant_id = $1")
+            .bind(key.text())
+            .bind(checked_to)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The chains with an archive by the result of their last finished check.
+    pub(super) async fn results(&self) -> Result<VerifiedArchives, AuditArchiveError> {
+        let (intact, broken, out_of_reach, unchecked): (i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE check_result = 'intact'), \
+               count(*) FILTER (WHERE check_result = 'broken'), \
+               count(*) FILTER (WHERE check_result = 'out_of_reach'), \
+               count(*) FILTER (WHERE check_result IS NULL) \
+             FROM baukit_audit_archive_chains WHERE first_seq IS NOT NULL",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(VerifiedArchives {
+            intact: intact.unsigned_abs(),
+            broken: broken.unsigned_abs(),
+            out_of_reach: out_of_reach.unsigned_abs(),
+            unchecked: unchecked.unsigned_abs(),
+            unfinished: false,
+        })
     }
 
     pub(super) async fn archived(

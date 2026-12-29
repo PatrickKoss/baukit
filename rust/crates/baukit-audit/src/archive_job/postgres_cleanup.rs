@@ -61,15 +61,13 @@ impl CleanupTables {
         .await?)
     }
 
-    /// Marks objects whose payloads of `class` have all expired, and returns their segments. A marked object
-    /// stays among them until its row is gone, behind the new ones. A consent counts from its end, so the object
-    /// of an active one is never among them.
+    /// Marks objects whose payloads of `class` have all expired, and returns their segments. A consent counts
+    /// from its end, so the object of an active one is never among them.
     pub(super) async fn mark_expired_payloads(
         &self,
         class: DataClass,
         cutoff: SqlxTimestamp,
         stores: &[String],
-        refused: &[Uuid],
     ) -> Result<Vec<Removal>, AuditArchiveError> {
         let rows: Vec<RemovalRow> = sqlx::query_as(
             "WITH expired AS ( \
@@ -78,16 +76,15 @@ impl CleanupTables {
                JOIN baukit_audit_archive_segments AS segment ON segment.id = object.segment \
                WHERE object.part = $1 AND segment.status = 'stored' AND segment.stores <@ $3 \
                  AND segment.deadline <= now() - make_interval(secs => $4) \
-                 AND segment.id <> ALL($6) \
-                 AND (object.removing OR ( \
-                   CASE WHEN object.last_at IS NULL THEN $1 = 'consent' ELSE object.last_at < $2 END \
-                   AND ($1 <> 'consent' OR NOT EXISTS ( \
-                     SELECT FROM baukit_audit_archived_consents AS consent \
-                     WHERE consent.tenant_id = segment.tenant_id \
-                       AND consent.seq BETWEEN segment.first_seq AND segment.last_seq \
-                       AND consent.event_type = 'consent_changed' \
-                       AND (consent.ended_at IS NULL OR consent.ended_at >= $2))))) \
-               ORDER BY object.removing LIMIT $5) \
+                 AND NOT object.removing \
+                 AND CASE WHEN object.last_at IS NULL THEN $1 = 'consent' ELSE object.last_at < $2 END \
+                 AND ($1 <> 'consent' OR NOT EXISTS ( \
+                   SELECT FROM baukit_audit_archived_consents AS consent \
+                   WHERE consent.tenant_id = segment.tenant_id \
+                     AND consent.seq BETWEEN segment.first_seq AND segment.last_seq \
+                     AND consent.event_type = 'consent_changed' \
+                     AND (consent.ended_at IS NULL OR consent.ended_at >= $2))) \
+               LIMIT $5) \
              UPDATE baukit_audit_archive_objects AS object SET removing = true \
              FROM expired WHERE object.segment = expired.id AND object.part = $1 \
              RETURNING expired.id, expired.kind, expired.stores",
@@ -97,10 +94,45 @@ impl CleanupTables {
         .bind(stores)
         .bind(GRACE.as_secs_f64())
         .bind(REMOVALS)
-        .bind(refused)
         .fetch_all(&self.pool)
         .await?;
         removals(rows)
+    }
+
+    /// Marked objects whose row is still there, without the `refused` ones. The order is random,
+    /// so the ones that a store always refuses cannot take every turn.
+    pub(super) async fn marked_payloads(
+        &self,
+        stores: &[String],
+        refused: &[(Uuid, DataClass)],
+    ) -> Result<Vec<(Removal, DataClass)>, AuditArchiveError> {
+        let (segments, parts): (Vec<Uuid>, Vec<&str>) = refused
+            .iter()
+            .map(|(segment, class)| (*segment, class.as_str()))
+            .unzip();
+        let rows: Vec<(Uuid, String, Vec<String>, String)> = sqlx::query_as(
+            "SELECT segment.id, segment.kind, segment.stores, object.part \
+             FROM baukit_audit_archive_objects AS object \
+             JOIN baukit_audit_archive_segments AS segment ON segment.id = object.segment \
+             WHERE object.removing AND segment.status = 'stored' AND segment.stores <@ $1 \
+               AND (segment.id, object.part) NOT IN (SELECT * FROM unnest($2::uuid[], $3::text[])) \
+             ORDER BY random() LIMIT $4",
+        )
+        .bind(stores)
+        .bind(segments)
+        .bind(parts)
+        .bind(REMOVALS)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|(segment, kind, stores, part)| {
+                let class = DataClass::ALL
+                    .into_iter()
+                    .find(|class| class.as_str() == part)
+                    .ok_or(AuditError::Corrupt("a marked object of an unknown part"))?;
+                Ok((removal((segment, kind, stores))?, class))
+            })
+            .collect()
     }
 
     /// Call it after every copy of the object is deleted.
@@ -220,7 +252,8 @@ impl CleanupTables {
         .rows_affected())
     }
 
-    /// Given up and expired segments that may still have objects, without the `refused` ones.
+    /// Given up and expired segments that may still have objects, without the `refused` ones. The order is
+    /// random, so the ones that a store always refuses cannot take every turn.
     pub(super) async fn to_empty(
         &self,
         stores: &[String],
@@ -230,7 +263,7 @@ impl CleanupTables {
             "SELECT id, kind, stores FROM baukit_audit_archive_segments \
              WHERE status IN ('abandoned', 'expiring') AND stores <@ $1 AND id <> ALL($4) \
                AND deadline <= now() - make_interval(secs => $2) \
-             ORDER BY deadline LIMIT $3",
+             ORDER BY random() LIMIT $3",
         )
         .bind(stores)
         .bind(GRACE.as_secs_f64())
@@ -265,15 +298,15 @@ impl CleanupTables {
 }
 
 fn removals(rows: Vec<RemovalRow>) -> Result<Vec<Removal>, AuditArchiveError> {
-    rows.into_iter()
-        .map(|(segment, kind, stores)| {
-            let kind = SegmentKind::parse(&kind)
-                .ok_or(AuditError::Corrupt("a segment of an unknown kind"))?;
-            Ok(Removal {
-                segment,
-                kind,
-                stores,
-            })
-        })
-        .collect()
+    rows.into_iter().map(removal).collect()
+}
+
+fn removal((segment, kind, stores): RemovalRow) -> Result<Removal, AuditArchiveError> {
+    let kind =
+        SegmentKind::parse(&kind).ok_or(AuditError::Corrupt("a segment of an unknown kind"))?;
+    Ok(Removal {
+        segment,
+        kind,
+        stores,
+    })
 }

@@ -18,8 +18,15 @@ pub const ARCHIVE_JOB_TYPE: &str = "audit.archive";
 pub const ARCHIVE_RUNS_METRIC: &str = "audit_archive_runs_total";
 /// Gauge of the age of the oldest entry that is due for the archive, zero when none is.
 pub const ARCHIVE_OLDEST_DUE_METRIC: &str = "audit_archive_oldest_due_age_seconds";
-/// Gauge of chains whose archive failed the last verification.
+/// Gauge of the Unix time at which a worker last set [`ARCHIVE_OLDEST_DUE_METRIC`]. Of several workers the
+/// newest one is right.
+pub const ARCHIVE_OLDEST_DUE_UPDATED_METRIC: &str =
+    "audit_archive_oldest_due_updated_timestamp_seconds";
+/// Gauge of chains whose archive failed its last verification.
 pub const ARCHIVE_BROKEN_CHAINS_METRIC: &str = "audit_archive_broken_chains";
+/// Gauge of the Unix time at which a worker last set [`ARCHIVE_BROKEN_CHAINS_METRIC`]. Of several workers the
+/// newest one is right.
+pub const ARCHIVE_LAST_VERIFIED_METRIC: &str = "audit_archive_last_verified_timestamp_seconds";
 
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_ATTEMPTS: u32 = 5;
@@ -40,7 +47,17 @@ pub(crate) fn describe_archive_metrics() {
     );
     metrics::describe_gauge!(
         ARCHIVE_BROKEN_CHAINS_METRIC,
-        "Audit chains whose archive failed the last verification"
+        "Audit chains whose archive failed its last verification"
+    );
+    metrics::describe_gauge!(
+        ARCHIVE_OLDEST_DUE_UPDATED_METRIC,
+        metrics::Unit::Seconds,
+        "Unix time at which this worker last measured the age of the oldest due entry"
+    );
+    metrics::describe_gauge!(
+        ARCHIVE_LAST_VERIFIED_METRIC,
+        metrics::Unit::Seconds,
+        "Unix time at which this worker last counted the broken archives"
     );
 }
 
@@ -48,7 +65,7 @@ pub(crate) fn describe_archive_metrics() {
 ///
 /// A step that fails does not keep the later ones from their work. The job then fails, and its retry finds
 /// what is left. A run whose time was over defers the job, which goes on a second later, up to 48 times in a
-/// slot. Only the first run of a slot verifies.
+/// slot. A slot verifies each chain once.
 pub struct AuditArchiveJob<O, S, K = PostgresKeyRingStore, C = SystemClock> {
     chains: AuditArchive<O, C>,
     feeds: Option<ActivityArchive<O, K, C>>,
@@ -128,13 +145,17 @@ where
     }
 
     /// Fails with a deferral when work is left and the slot may go on.
-    async fn run(&self, deferrals: u32, cancellation: &JobCancellation) -> Result<(), JobError> {
+    async fn run(
+        &self,
+        slot: Timestamp,
+        deferrals: u32,
+        cancellation: &JobCancellation,
+    ) -> Result<(), JobError> {
         let mut steps = Steps::default();
-        if deferrals == 0
-            && let Some(verified) = steps.keep(self.chains.verify_chains().await)
-        {
-            publish_broken(verified);
+        if let Some(verified) = steps.keep(self.chains.verify_chains_since(slot).await) {
+            self.publish_broken(verified);
             steps.left_out(verified.out_of_reach);
+            steps.unfinished |= verified.unfinished;
         }
         proceed(cancellation)?;
         if let Some(chains) = steps.keep(self.chains.archive_chains().await) {
@@ -156,6 +177,7 @@ where
         let age = self.oldest_due_age().await;
         if let Some(age) = steps.keep(age) {
             metrics::gauge!(ARCHIVE_OLDEST_DUE_METRIC).set(age);
+            metrics::gauge!(ARCHIVE_OLDEST_DUE_UPDATED_METRIC).set(self.unix_time());
         }
         steps.end(deferrals < MAX_CONTINUATIONS)
     }
@@ -168,6 +190,21 @@ where
         };
         Ok(chains.max(feeds))
     }
+
+    /// The caller has it only when no chain failed to be read, so an unread chain never hides a break. Neither
+    /// does one that no run has checked yet.
+    fn publish_broken(&self, verified: VerifiedArchives) {
+        if verified.broken == 0 && verified.unchecked > 0 {
+            return;
+        }
+        let broken = u32::try_from(verified.broken).unwrap_or(u32::MAX);
+        metrics::gauge!(ARCHIVE_BROKEN_CHAINS_METRIC).set(f64::from(broken));
+        metrics::gauge!(ARCHIVE_LAST_VERIFIED_METRIC).set(self.unix_time());
+    }
+
+    fn unix_time(&self) -> f64 {
+        self.clock.now().as_duration().as_secs_f64()
+    }
 }
 
 fn proceed(cancellation: &JobCancellation) -> Result<(), JobError> {
@@ -175,12 +212,6 @@ fn proceed(cancellation: &JobCancellation) -> Result<(), JobError> {
         return Err(JobError::retryable("archive_cancelled"));
     }
     Ok(())
-}
-
-/// The caller has it only when every chain was read, so an unread chain never hides a break.
-fn publish_broken(verified: VerifiedArchives) {
-    let broken = u32::try_from(verified.broken).unwrap_or(u32::MAX);
-    metrics::gauge!(ARCHIVE_BROKEN_CHAINS_METRIC).set(f64::from(broken));
 }
 
 /// What the steps of a run left for a later one.
@@ -262,10 +293,12 @@ where
         job: &ClaimedJob,
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
-        self.recurring
+        let slot = self
+            .recurring
             .slot_of(job)
             .map_err(|error| JobError::permanent("invalid_archive_payload").log_cause(&error))?;
-        self.run(job.deferrals, &cancellation).await?;
+        self.run(slot.starts_at(), job.deferrals, &cancellation)
+            .await?;
         let next = self
             .recurring
             .next_job(job, self.clock.now())

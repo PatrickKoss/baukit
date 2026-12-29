@@ -12,7 +12,7 @@ use super::{
     limits::{DUE_DAYS, HOLD_BACK_DAYS, HOT_DAYS, MAX_BATCH_BYTES, RUN_TIME, SPAN_DAYS},
 };
 use crate::{
-    AuditChain, AuditError, StoredEntry, TenantId,
+    AuditChain, AuditError, GENESIS, StoredEntry, TenantId,
     chain::{CONSENT_CHANGED, SUBJECT_ERASED},
     postgres::{entry_from_row, head_from_row, to_i64},
     retention::count,
@@ -337,35 +337,64 @@ pub(super) async fn lock_row(
     Ok(writing == Some(true))
 }
 
-/// Whether the chain still begins where the segment does. An ending in one of the chains of a tenant can
-/// belong to a consent in the other one, so a run on either locks both.
+/// Whether the chain still begins where the segment does.
+///
+/// An ending in one of the chains of a tenant can belong to a consent in the other one. So a run that moves
+/// consents or endings also writes the head of the other chain, which it creates when it is missing. An append
+/// there waits, and it sees the archived consents afterwards. One in a `REPEATABLE READ` transaction from before
+/// the run cannot see them, and PostgreSQL refuses it with SQLSTATE `40001`.
 async fn lock_heads(
     connection: &mut PgConnection,
     key: &ChainKey,
     segment: &ChainSegment,
 ) -> Result<bool, AuditArchiveError> {
-    let locked: &[AuditChain] = match key.chain {
-        AuditChain::Billing => &[AuditChain::Billing],
-        AuditChain::Main | AuditChain::Consent => &[AuditChain::Consent, AuditChain::Main],
-    };
-    let mut starts_here = false;
-    for chain in locked {
-        let row = sqlx::query(
-            "SELECT seq, hash, anchor_seq, anchor_prev_hash FROM baukit_audit_heads \
-             WHERE tenant_id = $1 FOR UPDATE",
-        )
-        .bind(chain.key(&key.tenant))
-        .fetch_optional(&mut *connection)
-        .await?;
-        let Some(row) = row else { continue };
-        if *chain == key.chain {
-            let head = head_from_row(&row)?;
-            let bounds = segment.bounds();
-            starts_here = (head.anchor_seq, head.anchor_prev_hash)
-                == (bounds.anchor_seq, bounds.anchor_prev_hash);
+    let moves_consents = !consent_subjects(segment).is_empty();
+    match key.chain {
+        AuditChain::Main if moves_consents => {
+            write_head(connection, &AuditChain::Consent.key(&key.tenant)).await?;
+            starts_here(connection, key, segment).await
+        }
+        AuditChain::Consent if moves_consents => {
+            let starts_here = starts_here(connection, key, segment).await?;
+            write_head(connection, &AuditChain::Main.key(&key.tenant)).await?;
+            Ok(starts_here)
+        }
+        AuditChain::Main | AuditChain::Consent | AuditChain::Billing => {
+            starts_here(connection, key, segment).await
         }
     }
-    Ok(starts_here)
+}
+
+/// Writes the head of a chain without a change, so an append from an older snapshot fails.
+async fn write_head(connection: &mut PgConnection, chain: &str) -> Result<(), AuditArchiveError> {
+    sqlx::query(
+        "INSERT INTO baukit_audit_heads (tenant_id, seq, hash, anchor_seq, anchor_prev_hash) \
+         VALUES ($1, 0, $2, 1, $2) \
+         ON CONFLICT (tenant_id) DO UPDATE SET seq = baukit_audit_heads.seq",
+    )
+    .bind(chain)
+    .bind(GENESIS.as_slice())
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+async fn starts_here(
+    connection: &mut PgConnection,
+    key: &ChainKey,
+    segment: &ChainSegment,
+) -> Result<bool, AuditArchiveError> {
+    let row = sqlx::query(
+        "SELECT seq, hash, anchor_seq, anchor_prev_hash FROM baukit_audit_heads \
+         WHERE tenant_id = $1 FOR UPDATE",
+    )
+    .bind(key.text())
+    .fetch_optional(connection)
+    .await?;
+    let Some(row) = row else { return Ok(false) };
+    let head = head_from_row(&row)?;
+    let bounds = segment.bounds();
+    Ok((head.anchor_seq, head.anchor_prev_hash) == (bounds.anchor_seq, bounds.anchor_prev_hash))
 }
 
 async fn record(

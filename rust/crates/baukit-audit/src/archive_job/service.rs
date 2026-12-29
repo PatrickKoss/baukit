@@ -3,7 +3,7 @@ use baukit_core::{
     error_text::error_without_values,
 };
 use baukit_telemetry::tracing;
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 
 use super::{
@@ -140,8 +140,10 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
         .await
     }
 
-    /// Reads every object of every archived chain back and checks that the entries link up from the first
-    /// archived one to the first entry row. [`ChainVerification`](crate::ChainVerification) checks the rest of
+    /// Reads the objects of the archived chains back and checks that the entries link up from the first
+    /// archived one to the first entry row. It starts with the chain whose last check is the oldest and ends
+    /// after two minutes. The next call then goes on, also in the middle of a chain. The result counts every
+    /// chain by its last finished check. [`ChainVerification`](crate::ChainVerification) checks the rest of
     /// the chain. A broken chain is a result and not an error, and so is a copy in a store that is not
     /// configured. An object that the cleanup is deleting is not missing.
     ///
@@ -150,13 +152,22 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
     /// [`AuditArchiveError`] when a store or the database fails, or when an object has a later format. The
     /// other chains are checked in the last case.
     pub async fn verify_chains(&self) -> Result<VerifiedArchives, AuditArchiveError> {
-        self.verification().run().await
+        self.verification().run(None).await
     }
 
-    pub(super) fn verification(&self) -> ArchiveVerification<'_, S> {
+    /// Like [`Self::verify_chains`], without the chains that a check since `start` has finished.
+    pub(super) async fn verify_chains_since(
+        &self,
+        start: Timestamp,
+    ) -> Result<VerifiedArchives, AuditArchiveError> {
+        self.verification().run(Some(start)).await
+    }
+
+    fn verification(&self) -> ArchiveVerification<'_, S, C> {
         ArchiveVerification {
             tables: VerifyTables::new(&self.tables),
             stores: &self.stores,
+            clock: &self.clock,
         }
     }
 

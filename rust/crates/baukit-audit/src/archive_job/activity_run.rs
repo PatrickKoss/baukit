@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{collections::BTreeMap, time::Instant};
 
 use baukit_core::{clock::Clock, error_text::error_without_values};
 use baukit_credential_vault::managed::KeyRingStore;
@@ -12,7 +12,7 @@ use super::{
     limits::{ACTIVITY, RUN_TIME},
     postgres::Committed,
     postgres_activity::{ActivityTables, Feeds, ReadFeeds, SealedFeeds},
-    postgres_feed_keys::FeedKeys,
+    postgres_feed_keys::{FeedKeys, OpenedKeys},
 };
 use crate::ArchiveStore;
 
@@ -66,7 +66,7 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
     }
 
     /// Archives up to `rows` entries of the days that begin at `start`. A feed with a row that this version
-    /// cannot read goes to `held` and stays, and a feed in `held` is not read.
+    /// cannot read, or with a key that does not open, goes to `held` and stays. A feed in `held` is not read.
     pub(super) async fn finish(
         self,
         start: SqlxTimestamp,
@@ -98,31 +98,36 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
         rows: i64,
         held: &mut Vec<Uuid>,
     ) -> Result<FeedsOutcome, AuditArchiveError> {
-        let ReadFeeds { feeds, unreadable } = self.tables.read(start, rows, held).await?;
-        for (feed, error) in unreadable {
-            tracing::error!(
-                message = "a feed of the activity log could not be archived",
-                error = error_without_values(&error)
-            );
-            held.push(feed);
-        }
+        let ReadFeeds {
+            mut feeds,
+            unreadable,
+        } = self.tables.read(start, rows, held).await?;
+        hold(unreadable, held);
         if feeds.is_empty() {
             return Ok(FeedsOutcome::Nothing);
         }
-        let Some(sealed) = self.seal(&feeds).await? else {
-            return Ok(FeedsOutcome::Changed);
+        let Some(sealed) = self.seal(&mut feeds, held).await? else {
+            return Ok(if feeds.is_empty() {
+                FeedsOutcome::Nothing
+            } else {
+                FeedsOutcome::Changed
+            });
         };
         self.write(&sealed).await?;
         self.commit(&sealed, &feeds).await
     }
 
-    /// Seals each feed with its stored key. `None` when every feed was erased.
+    /// Seals each feed with its stored key. A feed whose key does not open moves from `feeds` to `held`.
+    /// `None` when no feed is left or an erasure deleted all of them.
     pub(super) async fn seal(
         &self,
-        feeds: &Feeds,
+        feeds: &mut Feeds,
+        held: &mut Vec<Uuid>,
     ) -> Result<Option<SealedFeeds>, AuditArchiveError> {
         let ids: Vec<Uuid> = feeds.keys().copied().collect();
-        let keys = self.keys.load_or_create(&ids).await?;
+        let OpenedKeys { keys, unopened } = self.keys.load_or_create(&ids).await?;
+        feeds.retain(|feed, _| !unopened.contains_key(feed));
+        hold(unopened, held);
         if keys.is_empty() {
             return Ok(None);
         }
@@ -158,6 +163,17 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
             Committed::Changed => Ok(FeedsOutcome::Changed),
             Committed::Lost => Err(AuditArchiveError::Overdue),
         }
+    }
+}
+
+/// Keeps the feeds that an error concerns out of the later runs of the call.
+fn hold(failed: BTreeMap<Uuid, AuditArchiveError>, held: &mut Vec<Uuid>) {
+    for (feed, error) in failed {
+        tracing::error!(
+            message = "a feed of the activity log could not be archived",
+            error = error_without_values(&error)
+        );
+        held.push(feed);
     }
 }
 

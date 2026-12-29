@@ -1,12 +1,14 @@
 //! Docker-gated tests that no order of writers, runs and retention loses the end of an archived consent.
 
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, time::Duration};
 
 use super::*;
 use crate::{
-    AuditLog as _, ConsentChange, DataClass, MemoryArchiveStore, RetentionCursor, RetentionPolicy,
-    TenantId,
-    archive_job::fixture::{Fixture, OLD_DAYS, TestResult, consent, erased, key, one, subject},
+    AuditLog as _, ConsentChange, DataClass, EVENT_VERSION, MemoryArchiveStore, RetentionCursor,
+    RetentionPolicy, TenantId,
+    archive_job::fixture::{
+        Fixture, OLD_DAYS, TestResult, chain_of, consent, erased, key, login, one, subject,
+    },
     postgres::{append_to, finds_consents, has_archive},
 };
 
@@ -159,4 +161,92 @@ async fn a_withdrawal_that_loses_its_payload_before_the_archive_ends_its_consent
     let end = Some(fixture.days_ago(SHORT_DAYS + 2));
     assert_eq!(fixture.consent_end(&consents).await?, end);
     assert_the_consent_leaves(&fixture, &store).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_ending_from_an_older_snapshot_is_refused_and_ends_the_consent_when_repeated()
+-> TestResult {
+    for (consents, ending) in [
+        (AuditChain::Consent, AuditChain::Main),
+        (AuditChain::Main, AuditChain::Consent),
+    ] {
+        let fixture = Fixture::new().await?;
+        let store = MemoryArchiveStore::new();
+        let tenant = TenantId::new(TENANT)?;
+        let key = key(TENANT, consents)?;
+        let version = if consents == AuditChain::Main {
+            1
+        } else {
+            EVENT_VERSION
+        };
+        let granted = (
+            consent(ConsentChange::Granted, 1)?,
+            version,
+            fixture.days_ago(OLD_DAYS),
+        );
+        if consents == AuditChain::Consent {
+            fixture.append(TENANT, &login(2), 1).await?;
+        }
+        fixture.insert(&key, &chain_of(&key, [granted])?).await?;
+        let mut older = fixture
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ")
+            .await?;
+        sqlx::query("SELECT count(*) FROM baukit_audit_archived_consents")
+            .execute(&mut *older)
+            .await?;
+        archive(&fixture, &store).await?;
+        let at = fixture.days_ago(OLD_DAYS - 10);
+
+        let refused = append_to(&mut older, &tenant, ending, &erased(1), at).await;
+
+        assert!(refused.is_err(), "{ending:?}");
+        older.rollback().await?;
+        let mut repeated = fixture.pool.begin().await?;
+        append_to(&mut repeated, &tenant, ending, &erased(1), at).await?;
+        repeated.commit().await?;
+        assert_eq!(fixture.consent_end(&key).await?, Some(at), "{ending:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_run_waits_for_the_first_ending_in_a_new_consent_chain() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let store = MemoryArchiveStore::new();
+    let key = key(TENANT, AuditChain::Main)?;
+    let granted = (
+        consent(ConsentChange::Granted, 1)?,
+        1,
+        fixture.days_ago(OLD_DAYS),
+    );
+    fixture.insert(&key, &chain_of(&key, [granted])?).await?;
+    let archive = fixture.archive(one(&store)).await?;
+    let at = fixture.days_ago(OLD_DAYS - 10);
+    let withdrawn = consent(ConsentChange::Withdrawn, 1)?;
+    let mut ending = fixture.pool.begin().await?;
+    append_to(
+        &mut ending,
+        &key.tenant,
+        AuditChain::Consent,
+        &withdrawn,
+        at,
+    )
+    .await?;
+
+    let run = tokio::spawn(async move { archive.archive_chains().await });
+    let mut waits = false;
+    while !waits && !run.is_finished() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        waits = sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)")
+            .fetch_one(&fixture.pool)
+            .await?;
+    }
+    ending.commit().await?;
+    run.await??;
+
+    assert_eq!(fixture.consent_end(&key).await?, Some(at));
+    Ok(())
 }

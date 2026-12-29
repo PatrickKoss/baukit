@@ -37,7 +37,8 @@ pub use cleanup::RemovedFromArchive;
 pub use error::AuditArchiveError;
 pub(crate) use job::describe_archive_metrics;
 pub use job::{
-    ARCHIVE_BROKEN_CHAINS_METRIC, ARCHIVE_JOB_TYPE, ARCHIVE_OLDEST_DUE_METRIC, ARCHIVE_RUNS_METRIC,
+    ARCHIVE_BROKEN_CHAINS_METRIC, ARCHIVE_JOB_TYPE, ARCHIVE_LAST_VERIFIED_METRIC,
+    ARCHIVE_OLDEST_DUE_METRIC, ARCHIVE_OLDEST_DUE_UPDATED_METRIC, ARCHIVE_RUNS_METRIC,
     AuditArchiveJob,
 };
 pub use postgres_feed_keys::ActivityFeedKeyRows;
