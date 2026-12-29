@@ -31,7 +31,7 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 | `DenyRequest`, `RecoverRequest`, `ReplayRequest`, `FailRequest` | a 401, `onUnauthorized` runs and answers `retry-once`, the runtime replays once, or the caller gets the 401 |
 | `ReplayRenewed` | the check after the 401 already has a renewed token of the same account, so the runtime replays with it and calls no hook |
 | `AboutCurrent`, `Interrupted` | `RequestAccount.refusedSession` and the check after it in `handleUnauthorized` (`api-runtime/src/fetch.ts`) |
-| `RefuseRequest` | the runtime rejects with `account_changed`, because of the subjects or of the tokens |
+| `RefuseRequest` | the runtime rejects with `account_changed`, because of the subjects or of the tokens. After `served` only the answer is lost |
 | `Another`, `AskTokens` | `RequestAccount.requireSame` and `requireSameForReplay` (`api-runtime/src/account.ts`) |
 
 Fixed design: `handleProfileErased(subject)` erases only that subject's partition; api-runtime drops an

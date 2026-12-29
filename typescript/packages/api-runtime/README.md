@@ -409,6 +409,9 @@ even after a reload. A completed or pending receipt, including 401
 storage. An uncertain key does not expire on a timer. If key removal fails,
 `ProfileErasureKeyCleanupError` carries the committed receipt so callers can
 still erase local data and sign out, then report the local cleanup failure.
+Give this client the fetch of a runtime without `sessionSubject` and with the
+token captured before the deletion, as the auth templates do. With `sessionSubject`, a receipt that arrives
+after another account signed in is an ambiguous outcome.
 The client releases a key on 409 `erasure_idempotency_conflict`. Other
 rejections keep it because an earlier attempt could have committed before a
 response was lost.
@@ -563,13 +566,23 @@ go out without the token and their 401s fire no hook.
 
 Pass `sessionSubject` with the subject of the session that `tokenProvider` answers for, or `undefined`
 while you don't know it. A confirmed profile ID works as well as the subject of the sign-in session.
-The runtime reads it when a request starts, before each send and after each 401. It knows only what
+The runtime reads it when a request starts, before each send, when an answer arrives and after the caller
+read its body. It knows only what
 `sessionSubject` and the tokens name. An unset subject means unknown, not another account.
 
 - **`sessionSubject` names another account.** The runtime sends nothing more and rejects with a
   `CodedError` with the code `account_changed`. Check it with `isAccountChangedError(error)`, show a
   translated text and load the data again for the new account. When a 401 led to it, that 401 is the
   error's `cause`.
+- **An answer arrives after the switch.** The caller gets `account_changed` instead of the data, and
+  instead of an `ApiError` or `HttpError`, which is then the `cause`. The server can have done the request,
+  so `classifyMutationError` keeps the idempotency key. The same goes for a body that the caller reads
+  later with `json()`, `text()` or another reader of the response or its clone. After a sign-out the
+  subject is unset, so the answer to the sign-out or the deletion still arrives.
+- **What the runtime can't check.** A stream that you read from `response.body` yourself, and anything your
+  code does after it has the data. Abort such work when the account changes, or store its result under the
+  account that asked. An answer that arrives while the subject is unset reaches its caller too, so keep the
+  account in every cache key. Requests to other origins and calls that bypass the runtime are not checked.
 - **A 401 arrives.** The runtime calls `tokenProvider` again, a second time when it answers none, and
   compares the unverified `sub` of its token with the one of the refused token. When they differ, no hook
   runs and the caller gets `account_changed`. When they are equal, `onUnauthorized` runs, also while the
@@ -611,8 +624,6 @@ The runtime reads it when a request starts, before each send and after each 401.
   `onUnauthorizedExhausted` runs under the same rule.
 
 A 401 with the code `profile_erased` always reaches the caller as an `ApiError`, also after a switch.
-A successful answer that arrives after the switch is returned as well. Check the account before you
-store it.
 
 **This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
 apart. A request of account A that gets a 401 while account B signs in is then sent again with the

@@ -549,9 +549,11 @@ FailRequest(r) ==
     /\ Move(r, "failed")
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
-\* The caller gets account_changed.
+\* The caller gets account_changed. After "served" the server has done the
+\* request, and only its answer does not reach the caller.
 RefuseRequest(r) ==
-    /\ \/ req[r].phase \in {"asking", "ready", "denied", "recovering"} /\ Another(r)
+    /\ \/ /\ req[r].phase \in {"asking", "ready", "served", "denied", "recovering"}
+          /\ Another(r)
        \/ req[r].phase = "asking" /\ AskTokens(r) /\ OtherToken(r)
        \/ req[r].phase = "denied" /\ BindRequests /\ OtherToken(r)
     /\ Move(r, "refused")

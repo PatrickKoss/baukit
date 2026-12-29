@@ -134,7 +134,8 @@ export const englishPermissions = {
       'This operation was already sent once, so nothing was done now. Start it again.',
     not_found: 'This access has ended in the meantime. The list is up to date again.',
     signed_out: 'Your session has ended. Sign in again.',
-    account_changed: 'Your account changed, so nothing was saved.',
+    account_changed:
+      'Your account changed. Sign in with the earlier account to see if the change was saved.',
     not_allowed: 'Your session may not change this. Sign in again.',
     too_many_requests: 'That was too often. Wait a moment, then try again.',
     unavailable: 'The service is unavailable, so nothing was changed. Try again later.',
@@ -285,7 +286,8 @@ export const germanPermissions: typeof englishPermissions = {
       'Dieser Vorgang wurde schon einmal gesendet, deshalb ist jetzt nichts passiert. Starte ihn neu.',
     not_found: 'Dieser Zugriff ist inzwischen beendet. Die Liste ist wieder aktuell.',
     signed_out: 'Deine Sitzung ist beendet. Melde dich erneut an.',
-    account_changed: 'Dein Konto hat gewechselt, deshalb wurde nichts gespeichert.',
+    account_changed:
+      'Dein Konto hat gewechselt. Melde dich mit dem vorigen Konto an, um zu sehen, ob die Änderung gespeichert wurde.',
     not_allowed: 'Deine Sitzung darf das nicht ändern. Melde dich erneut an.',
     too_many_requests: 'Das war zu oft. Warte einen Moment und versuche es erneut.',
     unavailable:
