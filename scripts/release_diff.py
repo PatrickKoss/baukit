@@ -37,7 +37,7 @@ RENDER_FLAGS = ("--backend", "--mobile", "--web", "--mcp", "--auth", "oidc")
 TAG_PATTERN = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 CARGO_RESULT = re.compile(r"test result: \w+\. (\d+) passed")
 VITEST_RESULT = re.compile(r"Tests\s+(?:\d+ failed \| )?(\d+) passed")
-BREAKING_LINE = re.compile(r"^\s*[-*]?\s*Breaking:", re.IGNORECASE)
+BREAKING_LINE = re.compile(r"^\s*[-*]?\s*(?:Breaking:|\*\*Breaking(?::\*\*|\*\*:))", re.IGNORECASE)
 
 
 @dataclass(frozen=True)

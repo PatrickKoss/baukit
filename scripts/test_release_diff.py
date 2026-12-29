@@ -40,6 +40,13 @@ class BreakingAnnouncementTests(unittest.TestCase):
         lines = release_diff.added_breaking_lines(PREVIOUS_CHANGELOG, current)
         self.assertTrue(release_diff.announces(ENVELOPE, lines))
 
+    def test_a_breaking_line_counts_with_a_bold_label(self):
+        for label in ("**Breaking:**", "**Breaking**:"):
+            with self.subTest(label=label):
+                current = PREVIOUS_CHANGELOG + f"- {label} the event envelope is new.\n"
+                lines = release_diff.added_breaking_lines(PREVIOUS_CHANGELOG, current)
+                self.assertTrue(release_diff.announces(ENVELOPE, lines))
+
     def test_a_breaking_line_from_an_earlier_release_does_not_count(self):
         lines = release_diff.added_breaking_lines(PREVIOUS_CHANGELOG, PREVIOUS_CHANGELOG)
         self.assertFalse(release_diff.announces(ENVELOPE, lines))
