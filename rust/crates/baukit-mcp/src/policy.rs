@@ -1,7 +1,10 @@
 use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 
 pub use baukit_auth::Principal as VerifiedPrincipal;
-use baukit_auth::{access::Caller, client_grant::GrantRequired};
+use baukit_auth::{
+    access::{Caller, Permission, Selection},
+    client_grant::GrantRequired,
+};
 
 /// Identity and grants after a product's authentication policy has run.
 /// Effective scopes start as the verified API token's grants or OIDC scopes.
@@ -11,6 +14,7 @@ pub struct Principal {
     subject: String,
     scopes: BTreeSet<String>,
     caller: Option<Caller>,
+    credential: Caller,
 }
 
 impl From<VerifiedPrincipal> for Principal {
@@ -21,6 +25,7 @@ impl From<VerifiedPrincipal> for Principal {
                 .grants()
                 .unwrap_or_else(|| identity.scopes())
                 .clone(),
+            credential: Caller::from_principal(&identity),
             identity,
             caller: None,
         }
@@ -69,6 +74,19 @@ impl Principal {
     /// entries. `None` when the policy read no grant.
     pub const fn caller(&self) -> Option<&Caller> {
         self.caller.as_ref()
+    }
+
+    /// The objects for which this caller may use `permission`. Pass it to the repository of a tool that
+    /// [`selects`](crate::ScopedTool::selects).
+    ///
+    /// Without a policy that reads grants, it is what the API token of the request stores.
+    #[must_use]
+    pub fn selection(&self, permission: Permission) -> Selection<'_> {
+        self.credential().selection(permission)
+    }
+
+    pub(crate) fn credential(&self) -> &Caller {
+        self.caller.as_ref().unwrap_or(&self.credential)
     }
 
     pub fn subject(&self) -> &str {

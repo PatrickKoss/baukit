@@ -37,6 +37,7 @@ impl ToolService for Subject {
             output_schema: None,
             permissions: &[ITEMS_READ],
             asks_first: false,
+            selects: false,
             annotations: Default::default(),
         }]
     }

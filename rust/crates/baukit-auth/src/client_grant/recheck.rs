@@ -20,6 +20,7 @@ use crate::{
     access::{Action, Caller, Permission, action_of},
     ask_first::{MUST_ASK_FIRST_CODE, MustAskFirst},
     axum_integration::identity_unavailable,
+    chosen_objects::{SELECTION_UNSUPPORTED_CODE, SelectionUnsupported},
     credential_usage::{
         CredentialLimits, GRANT_LIMIT_REACHED_CODE, GrantLimitReached, count_write, limit_from_sql,
         usage_day,
@@ -61,6 +62,9 @@ pub enum RecheckError {
     /// back, and store a [pending action](crate::pending_action) instead.
     #[error(transparent)]
     MustAskFirst(MustAskFirst),
+    /// The user limited the credential to chosen objects, and the write cannot be limited to them.
+    #[error(transparent)]
+    SelectionUnsupported(SelectionUnsupported),
     /// The credential could not be read.
     #[error("the credential could not be read")]
     Database(#[from] sqlx::Error),
@@ -78,6 +82,7 @@ impl RecheckError {
             Self::LimitReached(_) => Some(GRANT_LIMIT_REACHED_CODE),
             Self::OperationReused => Some(OPERATION_REUSED_CODE),
             Self::MustAskFirst(_) => Some(MUST_ASK_FIRST_CODE),
+            Self::SelectionUnsupported(_) => Some(SELECTION_UNSUPPORTED_CODE),
             Self::Database(_) => None,
         }
     }
@@ -91,6 +96,7 @@ impl IntoResponse for RecheckError {
             Self::PermissionDenied => AuthRejection::PermissionDenied.into_response(),
             Self::LimitReached(denial) => denial.into_response(),
             Self::MustAskFirst(denial) => denial.into_response(),
+            Self::SelectionUnsupported(denial) => denial.into_response(),
             Self::OperationReused => ApiError::new(
                 StatusCode::CONFLICT,
                 OPERATION_REUSED_CODE,

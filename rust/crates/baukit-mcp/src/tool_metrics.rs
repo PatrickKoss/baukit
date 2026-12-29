@@ -98,6 +98,7 @@ mod tests {
             output_schema: None,
             permissions: &[],
             asks_first: false,
+            selects: false,
             annotations: Default::default(),
         }
     }

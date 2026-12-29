@@ -123,6 +123,7 @@ let tool = ScopedTool {
     output_schema: None,
     permissions: &[NOTES_READ, NOTES_WRITE],
     asks_first: false,
+    selects: false,
     annotations: Default::default(),
 };
 ```

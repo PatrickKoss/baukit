@@ -29,5 +29,6 @@ mod pending_actions;
 mod pending_actions_vs_fake;
 mod postgres;
 mod providers;
+mod selected_routes;
 mod store_audit;
 mod token_profiles;

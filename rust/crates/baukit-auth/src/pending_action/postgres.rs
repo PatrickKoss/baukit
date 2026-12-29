@@ -187,7 +187,10 @@ impl From<RecheckError> for Refused {
             }
             RecheckError::GrantRequired(_)
             | RecheckError::PermissionDenied
-            | RecheckError::MustAskFirst(_) => Self::Other(PendingActionError::PermissionDenied),
+            | RecheckError::MustAskFirst(_)
+            | RecheckError::SelectionUnsupported(_) => {
+                Self::Other(PendingActionError::PermissionDenied)
+            }
             RecheckError::LimitReached(denial) => {
                 Self::Other(PendingActionError::LimitReached(denial))
             }

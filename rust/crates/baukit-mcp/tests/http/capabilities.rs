@@ -15,6 +15,7 @@ impl ToolService for TextErrorTool {
             ),
             permissions: &[DRAFT_READ],
             asks_first: false,
+            selects: false,
             annotations: Default::default(),
         }]
     }

@@ -7,6 +7,9 @@
 //!
 //! What it means for the handlers of a product:
 //!
+//! - A route or tool without [`Access::selects`](crate::access::Access::selects) answers
+//!   `403 selection_unsupported` to a limited credential. So a product that marks no route shares no more
+//!   than the user chose.
 //! - A list of a credential that may see no object is empty, not an error.
 //! - A read of an object outside the selection is `404`, like that of a missing one.
 //! - A new object belongs to a chosen container. The choice names the container, never the new object. An
@@ -49,6 +52,10 @@ use crate::{
     access::{ChosenObjects, ChosenObjectsError, Permission},
     client_grant::{LimitChange, adapter_error::AdapterError},
 };
+
+mod unsupported;
+
+pub use unsupported::{SELECTION_UNSUPPORTED_CODE, SelectionUnsupported};
 
 /// Reference PostgreSQL migration of the `resources` column of API tokens.
 ///

@@ -718,6 +718,9 @@ fn map_service_error(error: ServiceError) -> ApiError {
             ApiError::from(denial)
         }
         ServiceError::Repository(RepositoryError::MustAskFirst(denial)) => ApiError::from(denial),
+        ServiceError::Repository(RepositoryError::SelectionUnsupported(denial)) => {
+            ApiError::from(denial)
+        }
 {% endif %}        ServiceError::NotFound => ApiError::not_found("Item not found"),
         ServiceError::Invalid(DomainError::Limit(error)) => map_limit_error(error),
         ServiceError::Invalid(error) => {
@@ -828,7 +831,7 @@ fn error_response_rules() -> ErrorResponseRules {
         .status(
             When::Secured,
             403,
-            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission.",
+            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them.",
         ){% endif %};
     layer_error_rules(rules)
 }

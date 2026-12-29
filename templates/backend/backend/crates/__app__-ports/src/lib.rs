@@ -9,8 +9,8 @@ pub mod permissions;
 
 {% if context.auth_enabled %}{% if context.worker %}use baukit_audit::Via;
 {% endif %}use baukit_auth::{
-    access::Caller, ask_first::MustAskFirst, client_grant::GrantRequired,
-    credential_usage::GrantLimitReached,
+    access::Caller, ask_first::MustAskFirst, chosen_objects::SelectionUnsupported,
+    client_grant::GrantRequired, credential_usage::GrantLimitReached,
 };
 {% endif %}{% if context.worker %}use serde::{Deserialize, Serialize};
 {% endif %}{% if context.auth_enabled or context.worker %}
@@ -123,6 +123,9 @@ pub enum RepositoryError {
     /// The user approves each use of this permission, and nobody approved this one.
     #[error(transparent)]
     MustAskFirst(MustAskFirst),
+    /// The user limited the caller to chosen objects, and this write cannot be limited to them.
+    #[error(transparent)]
+    SelectionUnsupported(SelectionUnsupported),
 {% endif %}    #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.

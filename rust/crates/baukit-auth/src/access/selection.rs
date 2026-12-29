@@ -311,7 +311,7 @@ mod proofs {
 
     const LISTED: usize = 3;
 
-    fn allows(
+    fn is_reached(
         is_narrowed: bool,
         applies_selection: bool,
         chosen: Option<&[Uuid]>,
@@ -340,12 +340,12 @@ mod proofs {
         let object = Uuid::from_u128(id);
 
         let longer_list = is_named.then_some(&listed[..longer]);
-        let allowed = allows(is_narrowed, applies_selection, longer_list, object);
+        let allowed = is_reached(is_narrowed, applies_selection, longer_list, object);
         let is_listed = is_named && ids[..longer].contains(&id);
         assert_eq!(allowed, !is_narrowed || (applies_selection && is_listed));
 
         let shorter_list = is_named.then_some(&listed[..shorter]);
-        let allowed_by_shorter = allows(is_narrowed, applies_selection, shorter_list, object);
+        let allowed_by_shorter = is_reached(is_narrowed, applies_selection, shorter_list, object);
         assert!(!allowed_by_shorter || allowed);
         kani::cover!(is_narrowed && allowed_by_shorter);
         kani::cover!(is_narrowed && allowed && !allowed_by_shorter);

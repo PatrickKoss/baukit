@@ -1,10 +1,12 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt::Display};
 
 use baukit_auth::{
     access::Permission,
     ask_first::{MUST_ASK_FIRST_CODE, MustAskFirst},
+    chosen_objects::{SELECTION_UNSUPPORTED_CODE, SelectionUnsupported},
     client_grant::{
         ClientGrantStore, GRANT_REQUIRED_CODE, GrantCheck, GrantDenial, GrantOwner, GrantRequired,
+        ManageUrl,
     },
     credential_usage::{GRANT_LIMIT_REACHED_CODE, GrantLimitReached},
     pending_action::{APPROVAL_REQUIRED_CODE, ApprovalRequired},
@@ -97,6 +99,18 @@ pub(crate) fn must_ask_first(
     principal.caller()?.must_ask_first(&needed)
 }
 
+/// The denial when the user limited the credential to chosen objects and the tool, resource or prompt
+/// cannot be limited to them.
+pub(crate) fn selection_unsupported(
+    principal: &Principal,
+    permissions: &[Permission],
+    selects: bool,
+) -> Option<SelectionUnsupported> {
+    principal
+        .credential()
+        .selection_unsupported(permissions, selects)
+}
+
 /// The JSON of a denial, with the error code under `code_key`.
 pub(crate) fn denial_content(denial: &GrantRequired, code_key: &str) -> Value {
     let mut content: Map<_, _> = denial.details().into_iter().collect();
@@ -148,23 +162,38 @@ impl From<ApprovalRequired> for ToolError {
 impl From<MustAskFirst> for ToolError {
     /// Names the permissions that need an approval and the settings page.
     fn from(denial: MustAskFirst) -> Self {
-        let message = settings_advice(&denial);
+        let message = settings_advice(&denial, denial.manage_url());
         with_details(MUST_ASK_FIRST_CODE, message, denial.details())
     }
 }
 
-fn settings_advice(denial: &MustAskFirst) -> String {
-    let place = denial
-        .manage_url()
-        .map_or_else(String::new, |url| format!(" at {url}"));
+impl From<SelectionUnsupported> for ToolError {
+    /// Names the closed permissions and the settings page, but no object.
+    fn from(denial: SelectionUnsupported) -> Self {
+        let message = settings_advice(&denial, denial.manage_url());
+        with_details(SELECTION_UNSUPPORTED_CODE, message, denial.details())
+    }
+}
+
+fn settings_advice(denial: &impl Display, manage_url: Option<&ManageUrl>) -> String {
+    let place = manage_url.map_or_else(String::new, |url| format!(" at {url}"));
     format!("{denial} Only the user can change that{place}.")
+}
+
+/// The JSON of a [`SelectionUnsupported`], for a protocol error.
+pub(crate) fn selection_unsupported_content(denial: &SelectionUnsupported) -> Value {
+    content(
+        SELECTION_UNSUPPORTED_CODE,
+        &settings_advice(denial, denial.manage_url()),
+        denial.details(),
+    )
 }
 
 /// The JSON of a [`MustAskFirst`], for a protocol error.
 pub(crate) fn must_ask_first_content(denial: &MustAskFirst) -> Value {
     content(
         MUST_ASK_FIRST_CODE,
-        &settings_advice(denial),
+        &settings_advice(denial, denial.manage_url()),
         denial.details(),
     )
 }
@@ -184,8 +213,6 @@ fn with_details(code: &str, message: String, details: BTreeMap<String, Value>) -
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
-
-    use baukit_auth::client_grant::ManageUrl;
 
     use super::*;
 

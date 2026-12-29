@@ -11,13 +11,15 @@ use super::{Access, Permission, Route};
 
 const ACCESS_EXTENSION: &str = "x-access";
 const ASKS_FIRST_EXTENSION: &str = "x-asks-first";
+const SELECTS_EXTENSION: &str = "x-selects";
 const SCHEMA_VERSION: u64 = 1;
 
 /// Writes the rules of `routes` into the operations of `document`.
 ///
 /// Each operation gets `x-access` with `public`, `sessionOnly` or `granted`. A granted operation also
 /// names its permissions as the scopes of the bearer scheme, in place of its own security
-/// requirement. One with [`Access::AsksFirst`] also gets `x-asks-first: true`. An operation without a rule stays as it is, and
+/// requirement. One with [`Access::AsksFirst`] also gets `x-asks-first: true`,
+/// and one with [`Access::selects`] `x-selects: true`. An operation without a rule stays as it is, and
 /// [`AccessTable::new`](super::AccessTable::new) names it.
 pub fn document_access(routes: &[Route], document: &mut OpenApi) {
     for (method, path, access) in routes {
@@ -36,7 +38,9 @@ fn document_rule(access: Access, operation: &mut Operation) {
     let name = match access {
         Access::Public => "public",
         Access::SessionOnly => "sessionOnly",
-        Access::Granted(permissions) | Access::AsksFirst(permissions) => {
+        Access::Granted(permissions)
+        | Access::AsksFirst(permissions)
+        | Access::Selected { permissions, .. } => {
             let scopes = permissions.iter().map(|permission| permission.as_str());
             operation.security = Some(vec![SecurityRequirement::new(BEARER_AUTH_SCHEME, scopes)]);
             "granted"
@@ -44,8 +48,11 @@ fn document_rule(access: Access, operation: &mut Operation) {
     };
     let extensions = operation.extensions.get_or_insert_with(Extensions::default);
     extensions.insert(ACCESS_EXTENSION.to_owned(), name.into());
-    if matches!(access, Access::AsksFirst(_)) {
+    if access.asks_first() {
         extensions.insert(ASKS_FIRST_EXTENSION.to_owned(), true.into());
+    }
+    if access.applies_selection() {
+        extensions.insert(SELECTS_EXTENSION.to_owned(), true.into());
     }
 }
 
