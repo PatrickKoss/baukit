@@ -194,3 +194,19 @@ fn the_path_of_the_rule_stays_in_the_repository() {
         assert!(config(outside).is_err(), "{outside}");
     }
 }
+
+#[test]
+fn write_replaces_the_target_without_leaving_temp_files() {
+    let root = tempfile::tempdir().unwrap();
+    super::write(root.path(), "docs/map.md", "first\n").unwrap();
+    super::write(root.path(), "docs/map.md", "second\n").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("docs/map.md")).unwrap(),
+        "second\n"
+    );
+    let entries: Vec<_> = std::fs::read_dir(root.path().join("docs"))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+}
