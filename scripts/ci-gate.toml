@@ -461,6 +461,8 @@ migrations = 30
 "templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants", "openapi-breaking"]
 "scripts/openapi-breaking.sh" = ["openapi-breaking"]
 "scripts/schemathesis-nightly.sh" = []
+"scripts/android-engine-entry-test.sh" = []
+"scripts/engine_entry_server.py" = []
 "scripts/schemathesis/**" = []
 "scripts/ui-explore-nightly.sh" = []
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
