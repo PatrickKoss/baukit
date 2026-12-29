@@ -31,6 +31,9 @@ memory-gib = 12
 prepare = []
 
 [quality]
+# 12 s of preparing work waited for a free core and kept trace-e2e back until 941 s of a 2980 s
+# release run, which ended with trace-e2e. Light steps start at once.
+light = ["ts-install", "fixture-ts-packages", "fixture-cli"]
 # Emulator block 5780 to 5787 for native-android, outside every product block.
 android_emulator_port = 5780
 android_emulators = 2
@@ -107,8 +110,10 @@ docker-heavy = ["platform-e2e", "platform-e2e-nodes", "trace-e2e"]
 # The 0.32.0 gate started fuzz after the other lanes had drained the pool, so it got 1 core
 # and ran its 19 targets of 60 s one after another: 2236 s, the slowest lane. With 6 cores
 # the targets run in 4 rounds (about 240 s) and the build gets 6 jobs.
+# cli-tests took 780 to 958 s with 1 core and 192 to 243 s with 4.
 [quality.min_cores]
 fuzz = 6
+cli-tests = 4
 
 # The weighted share gives a long step up to the whole pool when few lanes are left: the
 # full-tier gate on main granted fixture-2 20 of 24 cores, and with fixture-1's 4 the pool
