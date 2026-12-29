@@ -553,7 +553,7 @@ try {
 
 - `target.name` can be text that an agent wrote. Show it as a quote, never as part of your own sentence without quotation marks.
 - Do not offer the approval of an action with `outdated: true` or with a `kind` that you have no text for. Offer only the rejection.
-- When two devices answer, the first one wins. The other gets `already_approved` or `already_rejected`.
+- When two devices answer, the first one wins. The other gets `already_approved` or `already_rejected`. `no_longer_waits` means the action expired or the credential lost its access, and `action_outdated` means the object changed after the question.
 - After `daily_limit_reached` the action still waits, so the person can approve it after `resetAt`.
 - `refusedSend` is set when an approved send did not go out because the credential had lost its access. Its `code` is for logs and not for a person.
 - Load the list again after each answer, also after a failure.
@@ -627,7 +627,7 @@ const { entries, next } = await readArchiveResult(archive, requests[0].id, undef
 
 - Read a state with `archiveRequestState`. A state that this version does not know becomes `other`, so the list still shows.
 - `nextArchiveCheck(requests)` says after how many milliseconds to load the list again: 30 seconds while a request is queued, otherwise when the first result expires.
-- `sign_in_again` means that the last sign-in is older than 15 minutes. Start a new one with `freshLogin: true` in `login` of `@baukit/auth-web` or `signIn` of `@baukit/auth-native`.
+- `sign_in_again` means that the last sign-in is older than 15 minutes. Start a new one with `freshLogin: true` in `login` of `@baukit/auth-web` or `signIn` of `@baukit/auth-native`. `already_open` means another request of the account is not finished yet.
 - `limit` has the time from which the account can ask again. Keep it on the page: the runtime holds the route for a shorter time and then answers `later`.
 - `readArchiveResult` passes over pages without entries. `isArchiveResultGone(error)` is true when the result expired while it was open, so remove its entries from the page.
 
