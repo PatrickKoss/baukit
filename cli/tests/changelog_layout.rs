@@ -43,7 +43,11 @@ fn every_flavor_has_changelogs_with_one_blank_line_around_headings() -> Result<(
     let mut products: Vec<(String, NewOptions)> = snapshot_flavors(parent.path())
         .map(|(name, options)| (name.to_owned(), options))
         .collect();
-    for auth in [AuthProvider::Oidc, AuthProvider::Clerk, AuthProvider::Workos] {
+    for auth in [
+        AuthProvider::Oidc,
+        AuthProvider::Clerk,
+        AuthProvider::Workos,
+    ] {
         let (_, mut options) = snapshot_flavors(parent.path())
             .next()
             .ok_or_else(|| anyhow::anyhow!("no flavor"))?;
