@@ -253,6 +253,16 @@ class KaniLogTest(unittest.TestCase):
                 shared_runner = proof_mutants.Runner(copy, work, 30)
             self.assertEqual(shared_runner.environment["CARGO_TARGET_DIR"], str(work.parent))
 
+    def test_the_copy_joins_the_trusted_folders_of_the_caller(self) -> None:
+        copy = type("FakeCopy", (), {"path": Path("/work/copy")})()
+        for inherited, expected in (("", "/work/copy"), ("/checkout", "/work/copy:/checkout")):
+            with (
+                self.subTest(inherited),
+                mock.patch.dict("os.environ", {"MISE_TRUSTED_CONFIG_PATHS": inherited}),
+            ):
+                environment = proof_mutants.Runner(copy, Path("/work"), 30).environment
+                self.assertEqual(environment["MISE_TRUSTED_CONFIG_PATHS"], expected)
+
 
 if __name__ == "__main__":
     unittest.main()
