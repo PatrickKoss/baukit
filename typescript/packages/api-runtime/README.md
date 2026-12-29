@@ -501,7 +501,7 @@ try {
 - `grantChange` holds `resources` only when the person changed the choice. `null` opens the grant to all objects.
 - `client.selectableObjects(type, { search, cursor })` reads one page of objects to choose from. `client.chosenObjects(type, ids)` reads the names of the chosen ones, and an object without a name in the answer no longer exists. Keep the names in memory only.
 - With a choice, only permissions whose type is limited too work. `isClosedByChoice(known, form, scope)` tells which ones to mark as not available. `newToken` and `grantChange` leave them out, and `usablePermissions(known, form)` names the ones that stay.
-- When the last permission of a limited type goes off, its choice goes away with it. `lostChoices(known, form)` names these types. With `opensAll` no limit is left and the remaining permissions cover all objects, so always show it.
+- When the last permission of a limited type goes off, its choice goes away with it. `lostChoices(known, form)` names these types. A permission or type that is not in `known` comes from a newer server. Saving keeps both, and a server that disagrees refuses the change. `hasUnknownLimit(known, form)` tells when to say that such a limit applies. With `opensAll` no limit is left and the remaining permissions cover all objects, so always show it.
 - `chosenCounts(credential)` counts the chosen objects for a list.
 - The client refuses a list of tokens or grants in which `resources` is empty or malformed, so that a limited one never shows as one for all.
 - `nextLimitReset()` is the next midnight in UTC, when the daily counts start again. Show it in local time.

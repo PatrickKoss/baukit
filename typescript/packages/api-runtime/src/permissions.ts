@@ -36,6 +36,7 @@ import { requestFailure, type RequestFailure } from './request-failure.js';
 
 export {
   chosenCounts,
+  hasUnknownLimit,
   invalidObjectTypes,
   isChoiceFull,
   isClosedByChoice,
@@ -174,11 +175,11 @@ export function newTokenForm(known: readonly Permission[]): TokenForm {
  * Throws for a limit or a choice that `invalidTokenFields` names.
  */
 export function newToken(known: readonly Permission[], form: TokenForm): NewApiToken {
-  const { name, permissions, objects, expiresInDays } = savedChoice(known, form);
+  const { name, permissions, expiresInDays } = savedChoice(known, form);
   return {
     name: name.trim(),
     permissions,
-    ...newResources(objects),
+    ...newResources(known, form),
     ...newLimits(form),
     expiresInDays,
   };
@@ -242,7 +243,7 @@ export function grantChange(
   form: GrantForm,
   now: number = Date.now(),
 ): AgentGrantChange {
-  const { permissions, objects } = savedChoice(known, form);
+  const { permissions } = savedChoice(known, form);
   const label = form.label.trim();
   const saved = grant.label ?? '';
   const lifetime = (form.expiresInDays ?? 0) * DAY_MS;
@@ -250,7 +251,7 @@ export function grantChange(
   return {
     label: (label === saved.trim() ? saved : label) || null,
     permissions: isSameSet(grant.permissions, permissions) ? grant.permissions : permissions,
-    ...changedResources(grant, objects),
+    ...changedResources(known, grant, form),
     ...changedLimits(grant, form),
     expiresAt:
       form.expiresInDays === undefined

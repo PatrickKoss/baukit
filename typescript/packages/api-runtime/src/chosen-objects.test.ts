@@ -6,6 +6,7 @@ import {
   createPermissionsClient,
   grantChange,
   grantForm,
+  hasUnknownLimit,
   invalidGrantFields,
   invalidObjectTypes,
   invalidTokenFields,
@@ -71,14 +72,14 @@ describe('the choice of objects', () => {
     expect(withObject(full, 'id-0', false).ids).toHaveLength(MAX_CHOSEN_OBJECTS - 1);
   });
 
-  it('closes the permissions of other types, without a type and unknown ones', () => {
+  it('closes the permissions of other types and without a type, but no unknown one', () => {
     const permissions = ['items:read', 'reports:read', 'old:read'];
     const open = { permissions, objects: {} };
     expect(usablePermissions(KNOWN, open)).toEqual(permissions);
     expect(isClosedByChoice(KNOWN, open, 'reports:read')).toBe(false);
 
     const limited = { permissions, objects: only('a') };
-    expect(usablePermissions(KNOWN, limited)).toEqual(['items:read']);
+    expect(usablePermissions(KNOWN, limited)).toEqual(['items:read', 'old:read']);
     expect(isClosedByChoice(KNOWN, limited, 'items:write')).toBe(false);
     expect(isClosedByChoice(KNOWN, limited, 'folders:read')).toBe(true);
   });
@@ -86,7 +87,7 @@ describe('the choice of objects', () => {
   it('opens a second type when that one is limited too', () => {
     const permissions = ['items:read', 'folders:read'];
     const objects = { ...only('a'), folder: { onlyChosen: true, ids: ['f'] } };
-    expect(objectTypes(KNOWN, { permissions })).toEqual(['item', 'folder']);
+    expect(objectTypes(KNOWN, { permissions, objects })).toEqual(['item', 'folder']);
     expect(usablePermissions(KNOWN, { permissions, objects: only('a') })).toEqual(['items:read']);
     expect(usablePermissions(KNOWN, { permissions, objects })).toEqual(permissions);
   });
@@ -189,6 +190,57 @@ describe('the objects of a grant', () => {
       permissions: ['folders:read'],
       resources: { folder: ['f'] },
     });
+  });
+
+  describe('of a type that this client does not know', () => {
+    const grant: AgentGrant = {
+      ...GRANT,
+      permissions: ['items:read', 'notes:read'],
+      resources: { note: ['n', 'm'] },
+    };
+    const start = grantForm(grant);
+
+    it.each([
+      ['the name changes', { label: 'Phone' }],
+      ['a permission is added', { permissions: [...grant.permissions, 'items:write'] }],
+      ['a permission is removed', { permissions: ['notes:read'] }],
+      ['every known and unknown permission is removed', { permissions: [] }],
+    ])('stay as they are when %s', (_name, patch) => {
+      const form = { ...start, ...patch };
+      expect(hasUnknownLimit(KNOWN, form)).toBe(true);
+      expect(lostChoices(KNOWN, form)).toEqual({ types: [], opensAll: false });
+      expect(objectTypes(KNOWN, form)).not.toContain('note');
+      expect(invalidGrantFields(KNOWN, form)).toEqual([]);
+      expect(grantChange(KNOWN, grant, form)).not.toHaveProperty('resources');
+    });
+
+    it('keep the unknown permission and close the known ones', () => {
+      const change = grantChange(KNOWN, grant, { ...start, label: 'Phone' });
+      expect(change.permissions).toEqual(['notes:read']);
+    });
+
+    it('go back unchanged beside a new choice, also when they are more than this client allows', () => {
+      const note = many(MAX_CHOSEN_OBJECTS + 1);
+      const large = { ...grant, resources: { note } };
+      const form = { ...grantForm(large), objects: { ...grantForm(large).objects, ...only('a') } };
+      expect(grantChange(KNOWN, large, form)).toMatchObject({
+        permissions: ['items:read', 'notes:read'],
+        resources: { item: ['a'], note },
+      });
+    });
+  });
+
+  it('stay while a permission is checked that this client does not know', () => {
+    const grant = { ...LIMITED, permissions: ['items:read', 'items:share'] };
+    const form = { ...grantForm(grant), permissions: ['items:share'] };
+    expect(objectTypes(KNOWN, form)).toEqual(['item']);
+    expect(lostChoices(KNOWN, form).types).toEqual([]);
+    expect(grantChange(KNOWN, grant, form)).not.toHaveProperty('resources');
+    expect(grantChange(KNOWN, grant, form).permissions).toEqual(['items:share']);
+
+    const opened = { ...form, objects: { item: { onlyChosen: false, ids: ['a'] } } };
+    expect(objectTypes(KNOWN, opened)).toEqual(['item']);
+    expect(grantChange(KNOWN, grant, opened).resources).toBeNull();
   });
 
   it('take the permissions that they close out of the grant', () => {
