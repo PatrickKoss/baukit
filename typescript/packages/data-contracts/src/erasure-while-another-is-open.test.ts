@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { eraseProductProfile } from './erasure.js';
-import type { ProfileErasureMarkerStore } from './erasure.js';
+import { InMemoryProfileErasureMarkers } from './erasure-marker.js';
 import type { ScopedPersistenceLifecycle } from './scoped-lifecycle.js';
 import { account, DAY, device, deviceWithTwoAccounts } from './test-support/accounts-on-device.js';
 
@@ -117,15 +117,13 @@ describe('a profile erased while another one is selected', () => {
 
   it('keeps the marker of an account deletion until its data is gone', async () => {
     const { partitions, start, left } = await deviceWithTwoAccounts();
-    const marked = new Set<string>();
-    const store: ProfileErasureMarkerStore = {
-      mark: (subject) => Promise.resolve(void marked.add(subject)),
-      isMarked: (subject) => Promise.resolve(marked.has(subject)),
-      clear: (subject) => {
-        expect([...partitions.values()]).not.toContain(subject);
-        return Promise.resolve(void marked.delete(subject));
-      },
-    };
+    const marks = new Map<string, string>();
+    const store = new InMemoryProfileErasureMarkers(marks);
+    const clear = store.clear.bind(store);
+    vi.spyOn(store, 'clear').mockImplementation((subject) => {
+      expect([...partitions.values()]).not.toContain(subject);
+      return clear(subject);
+    });
     let isBusy = true;
     const app = start({
       erasureMarker: store,
@@ -144,11 +142,11 @@ describe('a profile erased while another one is selected', () => {
       });
 
     await expect(deleteProfileA()).resolves.toMatchObject({ status: 'local-failure' });
-    expect([...marked]).toEqual(['profile-a']);
+    expect([...marks]).toEqual([['profile-a', 'confirmed']]);
     isBusy = false;
 
     await expect(deleteProfileA()).resolves.toMatchObject({ status: 'erased' });
-    expect([...marked]).toEqual([]);
+    expect([...marks]).toEqual([]);
     expect(await left()).toEqual(['profile-b']);
   });
 });

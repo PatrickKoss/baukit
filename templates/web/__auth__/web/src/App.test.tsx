@@ -436,7 +436,7 @@ it('announces its status in a region that is on the page before the text', async
 });
 
 it('opens the local data again on request after it could not be opened', async () => {
-  const read = vi.spyOn(profileErasureMarker, 'isMarked').mockRejectedValue(new Error('locked'));
+  const read = vi.spyOn(profileErasureMarker, 'stageOf').mockRejectedValue(new Error('locked'));
   mocks.currentUser.mockResolvedValue({ id: 'alice-profile', subject: 'alice' });
   renderApp();
   await screen.findByText('Could not open your local account data.');

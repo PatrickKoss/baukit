@@ -1,10 +1,23 @@
 export * from './contracts.js';
 export * from './erasure.js';
+export * from './erasure-marker.js';
 export * from './erased-profile-reports.js';
 export * from './export.js';
 export * from './identity.js';
 export * from './registry-stores.js';
 export * from './scoped-lifecycle.js';
+export type {
+  AccountErasure,
+  ClosableScopedPersistence,
+  ErasedProfile,
+  FailedErasure,
+  OpenScopedPersistenceContext,
+  ProfileErasureCleanup,
+  ScopedPersistenceLifecycleOptions,
+  ScopedPersistenceLifecycleState,
+  ScopedPersistencePartition,
+  TokenAccount,
+} from './scoped-lifecycle-contracts.js';
 export type {
   DeleteSignedOutPartitionOptions,
   DeleteSignedOutPartitionResult,

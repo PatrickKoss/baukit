@@ -324,7 +324,7 @@ it('leaves nothing when the answer to a deletion was lost and the next start hea
   vi.unstubAllGlobals();
   app.unmount();
   expect(status).toBe('ambiguous');
-  expect((await leftovers()).map(({ key }) => key)).toHaveLength(4);
+  expect((await leftovers()).map(({ key }) => key)).toHaveLength(5);
 
   await startWithErasedProfile('account-a');
   await accountConsent.follow({ status: 'visitor' });

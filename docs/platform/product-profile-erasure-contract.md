@@ -107,9 +107,22 @@ a small `eraseLocalPartition` adapter that awaits
 result. The lifecycle closes the store, resets user-scoped memory, deletes device
 data, and removes the registry entry in that order.
 
-Pass `erasureMarker` here and to the lifecycle, so a crash cannot leave the data on the
-device. The first lifecycle transition after a start finishes every marked erasure, whoever
-signs in or nobody, also when the partition has unsent changes. `erase` must succeed when the
+Pass `erasureMarker` here and to the lifecycle, so a crash can neither leave the data of an
+erased profile on the device nor delete the data of a profile that still exists. The mark has
+two stages. `asked` is stored before the request, `confirmed` after a valid receipt.
+
+| Stage at a start | What the lifecycle does |
+| --- | --- |
+| `confirmed` | The first transition deletes the partition, whoever signs in or nobody, also when it has unsent changes and the device is offline. |
+| `asked`, the account is signed in | The partition opens. A 401 `profile_erased` deletes it, and an answer that names the profile removes the mark. Offline it stays open until one of them arrives. |
+| `asked`, nobody or another account is signed in | The partition stays closed and on the device. `unansweredErasures` lists it, and the signed-out page offers to delete it. No time limit deletes it. |
+
+A definite refusal removes an `asked` mark that this request wrote. An ambiguous outcome keeps
+it. So does an `erasure_operation_failed` answer, because the rows of the product may be gone.
+When `confirmed` cannot be stored, the result has a warning and the local deletion goes on.
+A stored mark without a stage reads as `asked`.
+
+`erase` must succeed when the
 data is already gone, because any step can run twice. With a custom `resolveStore` the
 registry does not list the partition, and the erasure finishes only when the same subject is
 selected again.

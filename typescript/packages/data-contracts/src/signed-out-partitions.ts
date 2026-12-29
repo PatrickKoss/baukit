@@ -1,4 +1,4 @@
-import type { OpenScopedPersistenceContext } from './scoped-lifecycle.js';
+import type { OpenScopedPersistenceContext } from './scoped-lifecycle-contracts.js';
 import type { ScopedPersistenceRegistryEntry } from './identity.js';
 
 /** Reads and deletes closed partitions. Spread an adapter's implementation into the lifecycle. */

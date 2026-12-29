@@ -50,6 +50,7 @@ function AuthGate() {
 {% if context.pwa and not context.web %}  useWebSignInReturn(showsScreens, auth);
 {% endif %}  const persistence = {
     profileId,
+    profileConfirmed: profile !== undefined,
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
     sessionExpiredReason: auth.sessionExpiredReason,
     erased: auth.erased,

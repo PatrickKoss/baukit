@@ -6,10 +6,10 @@ import { PersistenceIdentityMismatchError } from './identity-error.js';
 import type {
   ClosableScopedPersistence,
   ErasedProfile,
-  ScopedPersistenceLifecycle,
   ScopedPersistenceLifecycleState,
   TokenAccount,
-} from './scoped-lifecycle.js';
+} from './scoped-lifecycle-contracts.js';
+import type { ScopedPersistenceLifecycle } from './scoped-lifecycle.js';
 
 /** Why the auth client ended the session. */
 export type SessionEndReason =
@@ -29,6 +29,11 @@ export interface PersistenceSession {
   /** The server profile that owns the data, once the server confirmed it. */
   readonly profileId: string | undefined;
   readonly sessionExpiredReason: SessionEndReason | undefined;
+  /**
+   * `true` once the server named `profileId` in this run of the app, not when the device remembered it.
+   * It ends a deletion of this profile that never reached the server.
+   */
+  readonly profileConfirmed?: boolean | undefined;
   /**
    * The account of the token that confirmed `profileId`. Read when `profileId` changes. It lets a later
    * start of the app find the partition when the account is erased. Leave it out when one profile has
@@ -62,6 +67,10 @@ export interface SessionPersistence<TPersistence extends ClosableScopedPersisten
     subject: string,
     error: PersistenceIdentityMismatchError,
   ) => Promise<void>;
+  /** Whether closed data of an account is here whose deletion got no answer. Only a sign-out finds it. */
+  readonly hasUnansweredErasure: boolean;
+  /** For a press. Deletes that data from this device, also changes that the server never got. */
+  readonly deleteUnansweredErasures: () => Promise<void>;
 }
 
 function followSession(
@@ -98,7 +107,7 @@ function namesProfile(
 }
 
 function eraseNamedProfile(
-  lifecycle: ScopedPersistenceLifecycle<ClosableScopedPersistence>,
+  lifecycle: Lifecycle,
   erased: ErasedProfile,
   expiredProfileId: string | undefined,
 ): Promise<unknown> {
@@ -108,18 +117,79 @@ function eraseNamedProfile(
   return lifecycle.handleAccountErased(erased);
 }
 
-/** Opens, closes and erases the profile's partition as the session changes. */
-export function useSessionPersistence<TPersistence extends ClosableScopedPersistence>(
-  lifecycle: ScopedPersistenceLifecycle<TPersistence>,
-  { profileId, sessionExpiredReason, account, erased, client, otherErasures }: PersistenceSession,
-): SessionPersistence<TPersistence> {
+type Lifecycle = ScopedPersistenceLifecycle<ClosableScopedPersistence>;
+
+function useLifecycleValue<TValue>(
+  lifecycle: Pick<Lifecycle, 'subscribe'>,
+  read: () => TValue,
+): TValue {
   const subscribe = useCallback(
     (listener: () => void) => lifecycle.subscribe(listener),
     [lifecycle],
   );
-  const readState = (): ScopedPersistenceLifecycleState<TPersistence> => lifecycle.state;
-  const state = useSyncExternalStore(subscribe, readState, readState);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+function useUnansweredErasures(
+  lifecycle: Lifecycle,
+  confirmedProfileId: string | undefined,
+): Pick<
+  SessionPersistence<ClosableScopedPersistence>,
+  'hasUnansweredErasure' | 'deleteUnansweredErasures'
+> {
+  const hasUnansweredErasure = useLifecycleValue(
+    lifecycle,
+    () => lifecycle.unansweredErasures.length > 0,
+  );
+  useEffect(() => {
+    if (confirmedProfileId === undefined) return;
+    void ignoreFailure(
+      lifecycle.confirmProfileExists(confirmedProfileId),
+      'the mark stays, and the next start drops it',
+    );
+  }, [confirmedProfileId, lifecycle]);
+  const deleteUnansweredErasures = useCallback(
+    () => lifecycle.deleteUnansweredErasures(),
+    [lifecycle],
+  );
+  return { hasUnansweredErasure, deleteUnansweredErasures };
+}
+
+function useOtherErasures(
+  lifecycle: Lifecycle,
+  otherErasures: PersistenceSession['otherErasures'],
+): void {
+  useEffect(
+    () =>
+      otherErasures?.subscribe((other) => {
+        void ignoreFailure(
+          lifecycle.handleAccountErased(other),
+          'failedErasures lists it, and the next transition tries again',
+        );
+      }),
+    [lifecycle, otherErasures],
+  );
+}
+
+/** Opens, closes and erases the profile's partition as the session changes. */
+export function useSessionPersistence<TPersistence extends ClosableScopedPersistence>(
+  lifecycle: ScopedPersistenceLifecycle<TPersistence>,
+  {
+    profileId,
+    sessionExpiredReason,
+    profileConfirmed,
+    account,
+    erased,
+    client,
+    otherErasures,
+  }: PersistenceSession,
+): SessionPersistence<TPersistence> {
+  const state = useLifecycleValue(lifecycle, () => lifecycle.state);
   const selectedProfileId = sessionExpiredReason === undefined ? profileId : undefined;
+  const unanswered = useUnansweredErasures(
+    lifecycle,
+    profileConfirmed === true ? selectedProfileId : undefined,
+  );
   const lastProfileId = useRef<string | undefined>(undefined);
   const accounts = useRef<Pick<PersistenceSession, 'account' | 'erased'>>({});
   useEffect(() => {
@@ -159,17 +229,7 @@ export function useSessionPersistence<TPersistence extends ClosableScopedPersist
     }
   }, [lifecycle, selectedProfileId, sessionExpiredReason]);
 
-  useEffect(
-    () =>
-      otherErasures?.subscribe((other) => {
-        void ignoreFailure(
-          lifecycle.handleAccountErased(other),
-          'failedErasures lists it, and the next transition tries again',
-        );
-      }),
-    [lifecycle, otherErasures],
-  );
-
+  useOtherErasures(lifecycle, otherErasures);
   const clear = useCallback(() => lifecycle.clear(), [lifecycle]);
   const erase = useCallback(
     async (erasedProfileId: string): Promise<void> => {
@@ -192,5 +252,6 @@ export function useSessionPersistence<TPersistence extends ClosableScopedPersist
     clear,
     erase,
     blockIdentityMismatch,
+    ...unanswered,
   };
 }

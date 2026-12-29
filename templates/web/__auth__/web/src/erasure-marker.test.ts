@@ -11,8 +11,8 @@ beforeEach(() => {
 });
 
 describe('profile erasure marker', () => {
-  it('finishes an interrupted local wipe on the next selection instead of opening', async () => {
-    await profileErasureMarker.mark('account-e');
+  it('finishes a confirmed local wipe on the next selection instead of opening', async () => {
+    await profileErasureMarker.mark('account-e', 'confirmed');
     const open = vi.fn(() => Promise.resolve({ close: () => Promise.resolve() }));
     const erase = vi.fn(() => Promise.resolve());
     const lifecycle = createProductPersistenceLifecycle({
@@ -29,12 +29,12 @@ describe('profile erasure marker', () => {
     expect(open).not.toHaveBeenCalled();
     expect(erase).toHaveBeenCalledOnce();
     expect(lifecycle.state).toMatchObject({ status: 'blocked', reason: 'profile-erased' });
-    await expect(profileErasureMarker.isMarked('account-e')).resolves.toBe(false);
+    await expect(profileErasureMarker.stageOf('account-e')).resolves.toBeUndefined();
   });
 
   it('keeps markers per subject', async () => {
-    await profileErasureMarker.mark('u1');
-    await expect(profileErasureMarker.isMarked('u10')).resolves.toBe(false);
-    await expect(profileErasureMarker.isMarked('u1')).resolves.toBe(true);
+    await profileErasureMarker.mark('u1', 'asked');
+    await expect(profileErasureMarker.stageOf('u10')).resolves.toBeUndefined();
+    await expect(profileErasureMarker.stageOf('u1')).resolves.toBe('asked');
   });
 });

@@ -1,30 +1,32 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { eraseProductProfile, type ProfileErasureMarkerStore } from './erasure.js';
+import { eraseProductProfile } from './erasure.js';
+import { InMemoryProfileErasureMarkers, type ProfileErasureMarkerStore } from './erasure-marker.js';
 import {
   InMemoryScopedPersistenceRegistryStore,
   listScopedPersistenceRegistryEntries,
   type ScopedPersistenceRegistryStore,
 } from './identity.js';
-import {
-  ScopedPersistenceLifecycle,
-  type ClosableScopedPersistence,
-  type ScopedPersistenceLifecycleOptions,
-} from './scoped-lifecycle.js';
+import type {
+  ClosableScopedPersistence,
+  ScopedPersistenceLifecycleOptions,
+} from './scoped-lifecycle-contracts.js';
+import { ScopedPersistenceLifecycle } from './scoped-lifecycle.js';
 
 const NAMESPACE = 'example';
 const REGISTRY_LIMIT_MS = 5000;
 const STORAGE_FAILURE = 'storage failure';
 const NO_MARKERS: ProfileErasureMarkerStore = {
   mark: () => Promise.resolve(),
-  isMarked: () => Promise.resolve(false),
+  stageOf: () => Promise.resolve(undefined),
   clear: () => Promise.resolve(),
 };
 
 /** What stays on the device when the app stops. `storageCalls` counts every write and delete. */
 class Device {
   public readonly partitions = new Map<string, string>();
-  public readonly marked = new Set<string>();
+  public readonly marks = new Map<string, string>();
+  public readonly markers = new InMemoryProfileErasureMarkers(this.marks);
   public readonly registry = new InMemoryScopedPersistenceRegistryStore();
   public stopped = false;
   private storageCalls = 0;
@@ -56,9 +58,9 @@ class Device {
 
 function markersOf(device: Device): ProfileErasureMarkerStore {
   return {
-    mark: (subject) => device.change(() => void device.marked.add(subject)),
-    isMarked: (subject) => Promise.resolve(device.marked.has(subject)),
-    clear: (subject) => device.change(() => void device.marked.delete(subject)),
+    mark: (subject, stage) => device.change(() => device.markers.mark(subject, stage)),
+    stageOf: (subject) => device.markers.stageOf(subject),
+    clear: (subject) => device.change(() => device.markers.clear(subject)),
   };
 }
 
@@ -104,9 +106,24 @@ function deleteAccountA(device: Device, app: ReturnType<typeof startApp>) {
   });
 }
 
+/** The app stops after it wrote the mark and before the request leaves the device. */
+async function stopBeforeRequest(device: Device, app: ReturnType<typeof startApp>): Promise<void> {
+  await new Promise<void>((resolve) => {
+    void eraseProductProfile({
+      erasureMarker: { subject: 'account-a', store: markersOf(device) },
+      eraseServerProfile: () => {
+        resolve();
+        return new Promise(() => undefined);
+      },
+      eraseLocalPartition: () => app.handleProfileErased('account-a'),
+      signOut: () => Promise.resolve(),
+    });
+  });
+}
+
 async function expectOnlyAccountBLeft(device: Device): Promise<void> {
   expect([...device.partitions.values()]).toEqual(['account-b']);
-  expect([...device.marked]).toEqual([]);
+  expect([...device.marks]).toEqual([]);
   expect(await device.registered()).toEqual(['account-b']);
 }
 
@@ -133,9 +150,15 @@ describe('an account deletion that stopped halfway', () => {
         device.stopAfter(completedCalls);
         await deleteAccountA(device, before.app);
         device.restart();
+        const isUnanswered = device.marks.get('account-a') === 'asked';
 
-        await nextStart(startApp(device));
+        const app = startApp(device);
+        await nextStart(app);
 
+        if (isUnanswered) {
+          expect([...device.partitions.values()]).toContain('account-a');
+          await app.handleProfileErased('account-a');
+        }
         await expectOnlyAccountBLeft(device);
         completedCalls += 1;
       } while (device.stopped);
@@ -145,7 +168,7 @@ describe('an account deletion that stopped halfway', () => {
 
   it('does not block another account while the deletion keeps failing', async () => {
     const { device, app } = await deviceWithTwoAccounts();
-    await markersOf(device).mark('account-a');
+    await markersOf(device).mark('account-a', 'confirmed');
     await app.clear();
     const restarted = startApp(device);
     device.stopAfter(0);
@@ -161,8 +184,8 @@ describe('an account deletion that stopped halfway', () => {
 
   it('reopens no partition of any account whose deletion it finished', async () => {
     const { device } = await deviceWithTwoAccounts();
-    await markersOf(device).mark('account-a');
-    await markersOf(device).mark('account-b');
+    await markersOf(device).mark('account-a', 'confirmed');
+    await markersOf(device).mark('account-b', 'confirmed');
     const restarted = startApp(device);
     await restarted.clear();
 
@@ -173,14 +196,89 @@ describe('an account deletion that stopped halfway', () => {
     expect(device.partitions.size).toBe(0);
   });
 
+  it.each(Object.entries(nextStarts))(
+    'keeps the library of an account when the request never left and %s',
+    async (_name, nextStart) => {
+      const { device, app } = await deviceWithTwoAccounts();
+      await stopBeforeRequest(device, app);
+
+      await nextStart(startApp(device));
+
+      expect([...device.partitions.values()].sort()).toEqual(['account-a', 'account-b']);
+      const restarted = startApp(device);
+      await expect(restarted.selectSubject('account-a')).resolves.toMatchObject({
+        subject: 'account-a',
+      });
+    },
+  );
+
+  it('keeps the library for a mark that an older version stored', async () => {
+    const { device } = await deviceWithTwoAccounts();
+    device.marks.set('account-a', '1');
+
+    await startApp(device).clear();
+
+    expect([...device.partitions.values()]).toContain('account-a');
+  });
+
+  it('is offered for a press while nobody is signed in', async () => {
+    const { device, app } = await deviceWithTwoAccounts();
+    await stopBeforeRequest(device, app);
+    const restarted = startApp(device);
+    await restarted.selectSubject('account-b');
+    expect(restarted.unansweredErasures).toEqual([]);
+
+    await restarted.clear();
+    await vi.waitFor(() => {
+      expect(restarted.unansweredErasures).toMatchObject([{ subject: 'account-a' }]);
+    });
+    await restarted.deleteUnansweredErasures();
+
+    expect(restarted.unansweredErasures).toEqual([]);
+    await expectOnlyAccountBLeft(device);
+  });
+
+  it('stays offered when the press could not delete it', async () => {
+    const { device, app } = await deviceWithTwoAccounts();
+    await stopBeforeRequest(device, app);
+    const restarted = startApp(device);
+    await restarted.clear();
+    device.stopAfter(0);
+
+    await expect(restarted.deleteUnansweredErasures()).rejects.toThrow(STORAGE_FAILURE);
+
+    expect(restarted.unansweredErasures).toMatchObject([{ subject: 'account-a' }]);
+  });
+
+  it('ends without a deletion when the server names the account again', async () => {
+    const { device, app } = await deviceWithTwoAccounts();
+    await stopBeforeRequest(device, app);
+    const restarted = startApp(device);
+    await restarted.selectSubject('account-a');
+
+    await restarted.confirmProfileExists('account-a');
+
+    expect([...device.marks]).toEqual([]);
+    expect(device.partitions.size).toBe(2);
+  });
+
+  it('keeps a receipt when the server names the account again', async () => {
+    const { device } = await deviceWithTwoAccounts();
+    device.marks.set('account-a', 'confirmed');
+
+    await startApp(device).confirmProfileExists('account-a');
+
+    expect([...device.marks]).toEqual([['account-a', 'confirmed']]);
+  });
+
   it('leaves a deletion alone that still waits for the server', async () => {
     const { device, app } = await deviceWithTwoAccounts();
-    await markersOf(device).mark('account-a');
+    await markersOf(device).mark('account-a', 'asked');
 
     await app.selectSubject('account-b');
 
     expect([...device.partitions.values()]).toContain('account-a');
-    expect([...device.marked]).toEqual(['account-a']);
+    expect([...device.marks]).toEqual([['account-a', 'asked']]);
   });
 });
 
@@ -220,7 +318,7 @@ describe('a profile the server erased while it was open', () => {
       };
       const app = startApp(device, { registry });
       await app.selectSubject('account-a');
-      if (isMarked) device.marked.add('account-a');
+      if (isMarked) device.marks.set('account-a', 'confirmed');
       isBroken = true;
 
       await expect(app.handleProfileErased('account-a')).rejects.toThrow(STORAGE_FAILURE);
@@ -249,7 +347,7 @@ describe('a profile the server erased while it was open', () => {
       const close = vi.fn(() => Promise.resolve());
       const app = startApp(device, { registry, open: () => Promise.resolve({ close }) });
       await app.selectSubject('account-a');
-      if (isMarked) device.marked.add('account-a');
+      if (isMarked) device.marks.set('account-a', 'confirmed');
       isHanging = true;
       vi.useFakeTimers();
       try {

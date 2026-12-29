@@ -11,6 +11,7 @@ import { useLanguage } from './localization/language';
 import type { AuthError } from './session-failure';
 import { settingsCopy } from './settings/copy';
 import { SignInChoice } from './sign-in-choice';
+import { UnansweredErasure } from './unanswered-erasure';
 
 function SignedInIdentity({ session }: { readonly session: AuthSession }): ReactElement {
   const { user, localData, signInSession } = session;
@@ -84,6 +85,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
       <LocalDataBlocked localData={session.localData} />
       {session.authenticated ? <SignedInIdentity session={session} /> : null}
       <SignInChoice session={session} />
+      <UnansweredErasure session={session} />
     </section>
   );
 }

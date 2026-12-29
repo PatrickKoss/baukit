@@ -104,7 +104,11 @@ describe('delete profile service', () => {
     expect(result.status).toBe('ambiguous');
     expect(eraseLocalPartition).not.toHaveBeenCalled();
     expect(authClient.clearSession).not.toHaveBeenCalled();
-    expect(JSON.stringify(localStorage)).not.toContain('profile-a');
+    const requests = Object.entries(localStorage).filter(([key]) =>
+      key.includes(':profile-erasure:v1:'),
+    );
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests)).not.toContain('profile-a');
 
     const second = await createDeleteProfileClient('profile-a');
     await expect(

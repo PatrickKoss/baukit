@@ -329,6 +329,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   const localData = useAuthenticatedLocalData(
     {
       profileId: user?.id,
+      profileConfirmed: user !== undefined,
       sessionExpiredReason,
       account: confirmed?.account,
       erased: expired?.erased,
