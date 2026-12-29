@@ -128,10 +128,7 @@ it.each([
 });
 
 it('keeps the question and the dialog when the daily limit is reached', async () => {
-  api.set(
-    APPROVE_CALL,
-    refusal(429, 'grant_limit_reached', { resetsAt: '2100-01-02T00:00:00Z' }),
-  );
+  api.set(APPROVE_CALL, refusal(429, 'grant_limit_reached', { resetsAt: '2100-01-02T00:00:00Z' }));
   await openPage();
   press(APPROVE);
   confirm();

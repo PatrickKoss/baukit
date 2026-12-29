@@ -56,11 +56,7 @@ export function QuestionsSection({
         load={{ ...load, latest: shown }}
         loading={questions.loading}
         row={(action) => (
-          <QuestionRow
-            action={action}
-            asker={askedBy(action, tokens, agents)}
-            key={action.id}
-          >
+          <QuestionRow action={action} asker={askedBy(action, tokens, agents)} key={action.id}>
             {action.outdated === true || questionLabel(texts, action.kind) === undefined ? null : (
               <RowButton
                 name={questionName(texts, action)}

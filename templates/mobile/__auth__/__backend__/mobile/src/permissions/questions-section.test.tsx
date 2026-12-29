@@ -86,9 +86,7 @@ it('shows what is asked, about what, by whom and until when', async () => {
 it('says when nobody asks', async () => {
   ask();
   await showPage();
-  expect(
-    screen.getByText('No assistant and no API token waits for an answer.'),
-  ).toBeOnTheScreen();
+  expect(screen.getByText('No assistant and no API token waits for an answer.')).toBeOnTheScreen();
 });
 
 it('approves only after the person confirmed it', async () => {
@@ -131,10 +129,7 @@ it.each([
 });
 
 it('keeps the question and the dialog when the daily limit is reached', async () => {
-  api.set(
-    APPROVE_CALL,
-    refusal(429, 'grant_limit_reached', { resetsAt: '2100-01-02T00:00:00Z' }),
-  );
+  api.set(APPROVE_CALL, refusal(429, 'grant_limit_reached', { resetsAt: '2100-01-02T00:00:00Z' }));
   await showPage();
   await approve();
   const dialog = within(screen.getByTestId('dialog'));

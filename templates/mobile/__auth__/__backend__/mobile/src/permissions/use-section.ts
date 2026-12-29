@@ -108,8 +108,7 @@ export function useSection<Dialog>(reload: () => void): Section<Dialog> {
     close,
     run,
     saving,
-    failure:
-      action.state.status === 'failed' ? failureOf(action.state.error) : undefined,
+    failure: action.state.status === 'failed' ? failureOf(action.state.error) : undefined,
     message,
     heading,
   };
