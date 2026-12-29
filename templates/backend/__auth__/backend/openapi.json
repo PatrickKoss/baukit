@@ -209,6 +209,15 @@
               "string",
               "null"
             ]
+          },
+          "writeLimitPerDay": {
+            "description": "Most writes on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -266,6 +275,15 @@
               "string",
               "null"
             ]
+          },
+          "writeLimitPerDay": {
+            "description": "Most writes on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -280,7 +298,7 @@
         "type": "object"
       },
       "ChangeAgentGrantRequest": {
-        "description": "Replaces the three fields. Without `label` the client has no name.",
+        "description": "Replaces all four fields. Without `label` the client has no name.",
         "properties": {
           "expiresAt": {
             "description": "In the future and at most 365 days away.",
@@ -302,6 +320,15 @@
             "maxItems": 64,
             "type": "array",
             "uniqueItems": true
+          },
+          "writeLimitPerDay": {
+            "description": "Most writes on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -444,6 +471,15 @@
             "minItems": 1,
             "type": "array",
             "uniqueItems": true
+          },
+          "writeLimitPerDay": {
+            "description": "Most writes on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -487,6 +523,15 @@
           "token": {
             "description": "The secret. The server keeps only its hash, so show it once.",
             "type": "string"
+          },
+          "writeLimitPerDay": {
+            "description": "Most writes on one day in UTC. Without it there is no limit.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -858,7 +903,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -1071,7 +1116,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -1335,7 +1380,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -1555,7 +1600,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -1749,7 +1794,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -2002,7 +2047,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -2215,7 +2260,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -2409,7 +2454,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -2664,7 +2709,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -2880,7 +2925,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -3101,7 +3146,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -3368,7 +3413,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -3599,7 +3644,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -3788,7 +3833,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -4067,7 +4112,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -4272,7 +4317,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -4463,7 +4508,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -4762,7 +4807,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -4982,7 +5027,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -5173,7 +5218,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -5364,7 +5409,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
@@ -5628,7 +5673,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",

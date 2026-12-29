@@ -49,7 +49,7 @@ impl DemoJobHandler {
         .await;
         drop(transaction);
         match checked {
-            Ok(()) => Ok(()),
+            Ok(()) | Err(RecheckError::LimitReached(_)) => Ok(()),
             Err(error @ RecheckError::Database(_)) => {
                 Err(JobError::retryable("credential_check_failed").log_cause(&error))
             }

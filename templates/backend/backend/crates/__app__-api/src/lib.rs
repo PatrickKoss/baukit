@@ -696,6 +696,9 @@ fn map_service_error(error: ServiceError) -> ApiError {
         ServiceError::Repository(RepositoryError::PermissionDenied) => {
             ApiError::permission_denied()
         }
+        ServiceError::Repository(RepositoryError::GrantLimitReached(denial)) => {
+            ApiError::from(denial)
+        }
 {% endif %}        ServiceError::NotFound => ApiError::not_found("Item not found"),
         ServiceError::Invalid(DomainError::Limit(error)) => map_limit_error(error),
         ServiceError::Invalid(error) => {
@@ -814,7 +817,7 @@ fn layer_error_rules(rules: ErrorResponseRules) -> ErrorResponseRules {
         .status(
             When::Always,
             429,
-            "The rate limit was exceeded; wait for Retry-After.",
+            "The rate limit was exceeded; wait for Retry-After.{% if context.auth_enabled %} After grant_limit_reached, wait until details.resetsAt.{% endif %}",
         )
         .status(When::Always, 500, "An internal error occurred.")
         .status(

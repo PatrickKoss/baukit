@@ -228,6 +228,48 @@ async fn a_write_that_waits_for_a_revoke_changes_nothing() -> TestResult {
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
+async fn a_client_at_its_daily_limit_reads_on_and_writes_nothing() -> TestResult {
+    let world = World::start().await?;
+    let session = world.session(OWNER)?;
+    let agent = world.agent()?;
+    let grant = world.connect().await?;
+    let path = format!("/agent-grants/{grant}");
+    let mut limited = change(&["items:read", "items:write"]);
+    limited["writeLimitPerDay"] = json!(0);
+    let refused = world
+        .send(&session, Method::PATCH, &path, limited.clone())
+        .await?;
+    assert!(refused.status.is_client_error(), "{}", refused.body);
+    limited["writeLimitPerDay"] = json!(1);
+    let changed = world.send(&session, Method::PATCH, &path, limited).await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let listed = world.get(&session, "/agent-grants").await?;
+    assert_eq!(listed.body[0]["writeLimitPerDay"], 1);
+
+    let item = json!({ "name": "from the agent" });
+    let first = world
+        .send(&agent, Method::POST, "/items", item.clone())
+        .await?;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let also_after_midnight = "INSERT INTO credential_usage (owner_id, credential_id, day, writes) \
+         SELECT owner_id, credential_id, day + 1, writes FROM credential_usage";
+    sqlx::query(also_after_midnight)
+        .execute(&world.pool)
+        .await?;
+    let second = world.send(&agent, Method::POST, "/items", item).await?;
+    second.assert(StatusCode::TOO_MANY_REQUESTS, "grant_limit_reached");
+    let details = &second.body["error"]["details"];
+    assert_eq!(details["limit"], 1);
+    assert_eq!(details["manageUrl"], MANAGE_URL);
+    assert!(details["resetsAt"].is_string(), "{details}");
+    assert!(second.headers.get(header::RETRY_AFTER).is_none());
+    assert_eq!(world.count("items").await?, 1);
+    assert_eq!(world.get(&agent, "/items").await?.status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
 async fn an_erasure_during_a_write_finishes_and_leaves_no_credential() -> TestResult {
     let world = World::start().await?;
     let (_, secret) = world.api_token(&["items:read", "items:write"]).await?;
@@ -269,6 +311,7 @@ async fn an_erasure_during_a_write_finishes_and_leaves_no_credential() -> TestRe
         "items",
         "api_tokens",
         "client_grants",
+        "credential_usage",
         "baukit_activity_feeds",
         "baukit_activity_entries",
         "user_identities",

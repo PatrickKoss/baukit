@@ -181,6 +181,10 @@ fn auth_template_credential_migrations_match_the_crate_sql() -> Result<()> {
             "0033_baukit_auth_client_grants.sql",
             "0007_baukit_auth_client_grants.sql",
         ),
+        (
+            "0036_baukit_auth_credential_limits.sql",
+            "0008_baukit_auth_credential_limits.sql",
+        ),
     ] {
         let copy = fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join(template))?;
         let original = fs::read_to_string(repository_path(CRATE_MIGRATIONS).join(source))?;

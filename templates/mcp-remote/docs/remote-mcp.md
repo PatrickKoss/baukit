@@ -48,6 +48,8 @@ Add a `ScopedTool` to `tool_definitions` with its input and output schemas and
 its permissions. Add its dispatch in `call`.
 The HTTP layer requires all declared permissions before execution. The user grants them to each client under
 `/agent-grants`, and a call without them answers `grant_required` with the address of the settings page.
+The user can also limit the writes per day. A write above the limit answers `grant_limit_reached`, and only a
+write method that calls the recheck of the `Caller` counts.
 Pass the `Caller` to every write method, which checks the grant again before it commits. Begin the write with
 `baukit_erasure::begin_fenced_write`. `AccountTools` runs each call in the scope of its account, so a write
 during an erasure stores nothing. Work that a tool spawns on another task has no such scope. `tools/list`

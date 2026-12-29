@@ -118,6 +118,7 @@ name = { category = "user-content", personal = true }
 token_hash = { category = "credential", personal = true }
 token_prefix = { category = "identifier", personal = false }
 grants = { category = "operational", personal = false }
+write_limit_per_day = { category = "operational", personal = false }
 created_at = { category = "operational", personal = false }
 expires_at = { category = "operational", personal = false }
 last_used_at = { category = "operational", personal = false }
@@ -138,11 +139,25 @@ client_id = { category = "identifier", personal = false }
 label = { category = "user-content", personal = true }
 permissions = { category = "operational", personal = false }
 resources = { category = "operational", personal = false }
+write_limit_per_day = { category = "operational", personal = false }
 created_at = { category = "operational", personal = false }
 expires_at = { category = "operational", personal = false }
 last_used_at = { category = "operational", personal = false }
 revoked_at = { category = "operational", personal = false }
 replaced_at = { category = "operational", personal = false }
+
+[tables.credential_usage]
+purpose = "account"
+retention = "30 days after the day it counts, then purged by the daily maintenance run"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "erase_owner_credential_usage" }
+export = { exempt = "daily counters of writes; the export has the writes themselves in the activity feed" }
+
+[tables.credential_usage.columns]
+owner_id = { category = "user-id", personal = true }
+credential_id = { category = "identifier", personal = false }
+day = { category = "operational", personal = false }
+writes = { category = "operational", personal = false }
 
 [tables.baukit_auth_browser_sessions]
 purpose = "account"

@@ -12,7 +12,8 @@ Never put an API key in a web or mobile environment file.
 ## The page for connected clients
 
 `auth.manage_url` is the page on which a user changes what a connected client may do. A client that lacks a
-permission gets 403 `grant_required` with this address and shows it to the user. Without the setting,
+permission gets 403 `grant_required` with this address and shows it to the user. A client or an API token that
+used up its writes of the day gets 429 `grant_limit_reached` with the same address. Without the setting,
 `local` uses {% if context.web or context.pwa %}`/settings/permissions` of the local web app{% else %}an address of the API without a page and logs a warning{% endif %}. In every other environment the API does not start
 until `{{ context.app_env }}__AUTH__MANAGE_URL` is set.
 
