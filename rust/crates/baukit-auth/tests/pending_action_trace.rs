@@ -558,7 +558,7 @@ impl World {
             return Ok(true);
         }
         let mut transaction = pool.begin().await?;
-        let checked = recheck_approved_send(&mut transaction, &claim, clock).await;
+        let checked = recheck_approved_send(&mut transaction, &claim, &[], clock).await;
         transaction.commit().await?;
         let refusal = match checked {
             Ok(_) => None,

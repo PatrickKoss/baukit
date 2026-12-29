@@ -126,6 +126,9 @@ pub enum RepositoryError {
     /// The user limited the caller to chosen objects, and this write cannot be limited to them.
     #[error(transparent)]
     SelectionUnsupported(SelectionUnsupported),
+    /// The write touches an object that the user did not choose for the caller.
+    #[error("the object is not chosen for the caller")]
+    OutsideSelection,
 {% endif %}    #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.

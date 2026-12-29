@@ -123,14 +123,12 @@ Select(objects) ==
     /\ UNCHANGED <<cur, status, allow, ended, cache, phase, grant, touches, late>>
 
 \* An empty selection does not exist, because a user could read it as "all".
-\* trace: not observed (no grant stores a selection yet)
 Narrow(objects) ==
     /\ objects # {}
     /\ objects \subseteq chosen[cur]
     /\ objects # chosen[cur]
     /\ Select(objects)
 
-\* trace: not observed (no grant stores a selection yet)
 Widen(objects) ==
     /\ chosen[cur] \subseteq objects
     /\ objects # chosen[cur]

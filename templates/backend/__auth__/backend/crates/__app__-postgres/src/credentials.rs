@@ -91,6 +91,7 @@ pub(crate) async fn recheck(
             RecheckError::SelectionUnsupported(denial) => {
                 RepositoryError::SelectionUnsupported(denial)
             }
+            RecheckError::OutsideSelection => RepositoryError::OutsideSelection,
             RecheckError::LimitReached(denial) => RepositoryError::GrantLimitReached(denial),
             error => RepositoryError::unavailable(error),
         })

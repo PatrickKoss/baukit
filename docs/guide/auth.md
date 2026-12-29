@@ -521,12 +521,18 @@ The user can also say "ask me first" for a permission that deletes, sends or spe
 `approval_required`, and the action waits for the user. Only a session of that user can approve it. The
 [baukit-auth README](../../rust/crates/baukit-auth/README.md#ask-the-user-first) has the rules.
 
+The user can limit a client or an API token to chosen objects, for example one notebook. A route takes part once it
+carries `Access::selects` and all its queries filter by `Caller::selection`. Every other route answers 403
+`selection_unsupported` to such a credential, and an object that is not chosen is a 404. The
+[baukit-auth README](../../rust/crates/baukit-auth/README.md#limit-a-credential-to-chosen-objects) has the steps.
+
 A client without the needed grant gets `grant_required` with the address of the settings page, and does
 not sign in again.
 
 A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
-`GET /permissions` lists what a grant can name. `writeLimitPerDay` and `spendLimitPerDay` in
+`GET /permissions` lists what a grant can name, and `within` names the object type that can limit a permission.
+`resources` in the same two requests chooses the objects, and `GET /selectable/{type}` lists what the user can choose. `writeLimitPerDay` and `spendLimitPerDay` in
 `PATCH /agent-grants/{id}` and in `POST /api-tokens` set the limits. A `PATCH` without one keeps that
 limit, and `null` removes it. The settings pages for web and phone show and change both limits. They ask for a
 spending limit as soon as somebody allows a permission with the action `spend`. Every write method takes the `Caller` first and

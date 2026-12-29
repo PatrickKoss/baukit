@@ -73,6 +73,13 @@ token asks only when its `askFirst` names the permission. To let another action 
 route the rule `AsksFirst`, store the question as `ask_to_delete` does, and run its write in
 `ProductActionRunner`. Name what it does in `ItemActivity::asked_by`, or a rejection leaves no entry in the feed.
 
+A permission that `GET /permissions` lists with `within`, such as a notebook, can be limited to chosen objects.
+`POST /api-tokens` and `PATCH /agent-grants/{id}` take them as `"resources": {"notebook": ["<id>"]}`, with 1 to 100 ids
+per type. In the `PATCH`, `null` means all objects, and without the field the choice stays. `GET /selectable/{type}`
+lists the objects for the form. No permission has `within` yet. To add one, mark it with `Permission::within`, name
+its objects in the `SelectableObjects` adapter, mark the routes that filter with `Access::selects`, and end their
+writes with `Caller::recheck_objects`. Every other route answers 403 `selection_unsupported` to a limited credential.
+
 The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
 `BAUKIT_WEB_OIDC_SCOPES` configure authorization requests. Mobile uses the matching
 `EXPO_PUBLIC_OIDC_*` variables. Set `OIDC_OFFLINE_ACCESS=false` under each prefix

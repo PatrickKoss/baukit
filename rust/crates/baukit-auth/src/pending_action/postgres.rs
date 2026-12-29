@@ -16,10 +16,10 @@ use super::{
     REJECTED_QUESTION_PAUSE, RefusedSend,
 };
 use crate::{
-    access::Caller,
+    access::{Caller, Touches},
     client_grant::{
         RecheckError,
-        recheck::{Approval, recheck_with},
+        recheck::{Approval, Work, recheck_work},
     },
 };
 
@@ -188,9 +188,8 @@ impl From<RecheckError> for Refused {
             RecheckError::GrantRequired(_)
             | RecheckError::PermissionDenied
             | RecheckError::MustAskFirst(_)
-            | RecheckError::SelectionUnsupported(_) => {
-                Self::Other(PendingActionError::PermissionDenied)
-            }
+            | RecheckError::SelectionUnsupported(_)
+            | RecheckError::OutsideSelection => Self::Other(PendingActionError::PermissionDenied),
             RecheckError::LimitReached(denial) => {
                 Self::Other(PendingActionError::LimitReached(denial))
             }
@@ -240,15 +239,17 @@ impl<R: ActionRunner, C: Clock> PostgresPendingActionStore<R, C> {
             ActionRun::Refused(error) => return Err(error.into()),
         };
         let needed: Vec<_> = action.permissions.iter().map(String::as_str).collect();
-        recheck_with(
-            transaction,
-            owner_id,
-            action.via,
-            &needed,
-            Approval::Given,
-            &self.clock,
-        )
-        .await?;
+        let touched = self.runner.touched(&action, &result);
+        let touched: Vec<_> = touched
+            .iter()
+            .map(|(permission, objects)| Touches::new(*permission, objects))
+            .collect();
+        let work = Work {
+            needed: &needed,
+            touched: &touched,
+            approval: Approval::Given,
+        };
+        recheck_work(transaction, owner_id, action.via, work, &self.clock).await?;
         lend_transaction(transaction).await?;
         self.runner
             .record_in(transaction, &caller, &action, &result, now)

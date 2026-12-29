@@ -721,6 +721,9 @@ fn map_service_error(error: ServiceError) -> ApiError {
         ServiceError::Repository(RepositoryError::SelectionUnsupported(denial)) => {
             ApiError::from(denial)
         }
+        ServiceError::Repository(RepositoryError::OutsideSelection) => {
+            ApiError::not_found("Item not found")
+        }
 {% endif %}        ServiceError::NotFound => ApiError::not_found("Item not found"),
         ServiceError::Invalid(DomainError::Limit(error)) => map_limit_error(error),
         ServiceError::Invalid(error) => {

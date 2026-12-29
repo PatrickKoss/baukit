@@ -9,7 +9,7 @@ use baukit_core::clock::Clock;
 use baukit_http::ApiError;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, types::JsonValue};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -17,7 +17,7 @@ use self::postgres::{hold_api_token, hold_client_grant};
 use super::{GRANT_REQUIRED_CODE, GrantRequired};
 use crate::{
     AuthRejection,
-    access::{Action, Caller, Permission, action_of},
+    access::{Action, Caller, ChosenObjects, NotChosen, Permission, Touches, action_of},
     ask_first::{MUST_ASK_FIRST_CODE, MustAskFirst},
     axum_integration::identity_unavailable,
     chosen_objects::{SELECTION_UNSUPPORTED_CODE, SelectionUnsupported},
@@ -34,6 +34,7 @@ mod spend;
 pub use own_token::{OwnTokenRow, recheck_own_token};
 pub use spend::reserve_spend;
 
+const NOT_FOUND_CODE: &str = "not_found";
 const INACTIVE_TOKEN_CODE: &str = "inactive_token";
 const PERMISSION_DENIED_CODE: &str = "permission_denied";
 /// Error code of a spend whose operation ID was used before.
@@ -65,6 +66,10 @@ pub enum RecheckError {
     /// The user limited the credential to chosen objects, and the write cannot be limited to them.
     #[error(transparent)]
     SelectionUnsupported(SelectionUnsupported),
+    /// The write touches an object that the user did not choose for the credential. Answer like for an
+    /// object that does not exist.
+    #[error("the object is not one of the chosen objects")]
+    OutsideSelection,
     /// The credential could not be read.
     #[error("the credential could not be read")]
     Database(#[from] sqlx::Error),
@@ -83,7 +88,19 @@ impl RecheckError {
             Self::OperationReused => Some(OPERATION_REUSED_CODE),
             Self::MustAskFirst(_) => Some(MUST_ASK_FIRST_CODE),
             Self::SelectionUnsupported(_) => Some(SELECTION_UNSUPPORTED_CODE),
+            Self::OutsideSelection => Some(NOT_FOUND_CODE),
             Self::Database(_) => None,
+        }
+    }
+}
+
+impl From<NotChosen> for RecheckError {
+    fn from(refused: NotChosen) -> Self {
+        match refused {
+            NotChosen::Unsupported(permissions) => {
+                Self::SelectionUnsupported(SelectionUnsupported::new(permissions, None))
+            }
+            NotChosen::Outside => Self::OutsideSelection,
         }
     }
 }
@@ -97,6 +114,7 @@ impl IntoResponse for RecheckError {
             Self::LimitReached(denial) => denial.into_response(),
             Self::MustAskFirst(denial) => denial.into_response(),
             Self::SelectionUnsupported(denial) => denial.into_response(),
+            Self::OutsideSelection => ApiError::not_found("Not found").into_response(),
             Self::OperationReused => ApiError::new(
                 StatusCode::CONFLICT,
                 OPERATION_REUSED_CODE,
@@ -114,6 +132,7 @@ struct Credential {
     ended: bool,
     limits: CredentialLimits,
     ask_first: BTreeSet<String>,
+    chosen: ChosenObjects,
 }
 
 type CredentialRow = (
@@ -123,22 +142,25 @@ type CredentialRow = (
     Option<i64>,
     Option<i64>,
     Vec<String>,
+    JsonValue,
 );
 
 impl TryFrom<CredentialRow> for Credential {
     type Error = sqlx::Error;
 
     fn try_from(row: CredentialRow) -> Result<Self, Self::Error> {
-        let (permissions, expires_at, ended, write_limit, spend_limit, ask_first) = row;
+        let (permissions, expires_at, ended, write_limit, spend_limit, ask_first, resources) = row;
+        let chosen = serde_json::from_value(resources).ok();
         Ok(Self {
             permissions: permissions.into_iter().collect(),
             expires_at,
-            ended,
+            ended: ended || chosen.is_none(),
             limits: CredentialLimits {
                 write_limit_per_day: limit_from_sql(write_limit)?,
                 spend_limit_per_day: limit_from_sql(spend_limit)?,
             },
             ask_first: ask_first.into_iter().collect(),
+            chosen: chosen.unwrap_or_default(),
         })
     }
 }
@@ -159,12 +181,16 @@ impl Credential {
             .collect()
     }
 
-    /// The last fence against a write that nobody approved. The user may have turned the question on
-    /// after the request passed the route.
-    fn approved(self, id: Uuid, needed: &[&str], approval: Approval) -> Result<Held, RecheckError> {
-        let asks: Vec<_> = needed
+    /// The last fence against a write to an object that is not chosen any more, or that nobody approved.
+    /// The user may have changed both after the request passed the route.
+    fn allows(self, id: Uuid, work: &Work<'_>) -> Result<Held, RecheckError> {
+        self.chosen.check(work.needed, work.touched)?;
+        let asks: Vec<_> = work
+            .needed
             .iter()
-            .filter(|needed| approval == Approval::Missing && self.ask_first.contains(**needed))
+            .filter(|needed| {
+                work.approval == Approval::Missing && self.ask_first.contains(**needed)
+            })
             .map(|&needed| needed.to_owned())
             .collect();
         if asks.is_empty() {
@@ -204,6 +230,12 @@ impl Credential {
 /// [`PostgresPendingActionStore`](crate::pending_action::PostgresPendingActionStore) and
 /// [`recheck_approved_send`](crate::pending_action::recheck_approved_send).
 ///
+/// # Chosen objects
+///
+/// It names no object, so it refuses a credential that the user limited to chosen objects, with
+/// [`RecheckError::SelectionUnsupported`]. A write that such a credential may do calls
+/// [`recheck_credential_objects`] or [`Caller::recheck_objects`] instead.
+///
 /// # Daily limit
 ///
 /// A call that names a permission whose action is not `read` counts one write of the credential for
@@ -222,8 +254,48 @@ pub async fn recheck_credential(
     needed: &[Permission],
     clock: &impl Clock,
 ) -> Result<(), RecheckError> {
-    let needed = &names(needed)[..];
-    recheck_with(connection, owner_id, via, needed, Approval::Missing, clock).await
+    let work = Work {
+        needed: &names(needed),
+        touched: &[],
+        approval: Approval::Missing,
+    };
+    recheck_work(connection, owner_id, via, work, clock).await
+}
+
+/// Like [`recheck_credential`], for a job that also works for a credential with chosen objects.
+///
+/// Store the objects with the [`Via`] in the payload, or read them from the rows that the job changes.
+/// [`Caller::recheck_objects`] describes `touched`.
+///
+/// # Errors
+///
+/// Returns the errors of [`recheck_credential`], and [`RecheckError::OutsideSelection`] for an object
+/// that the user did not choose or took away since.
+pub async fn recheck_credential_objects(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+    via: Via,
+    touched: &[Touches<'_>],
+    clock: &impl Clock,
+) -> Result<(), RecheckError> {
+    let work = Work {
+        needed: &names(&permissions_of(touched)),
+        touched,
+        approval: Approval::Missing,
+    };
+    recheck_work(connection, owner_id, via, work, clock).await
+}
+
+fn permissions_of(touched: &[Touches<'_>]) -> Vec<Permission> {
+    touched.iter().map(Touches::permission).collect()
+}
+
+/// What a write needs from its credential.
+#[derive(Clone, Copy)]
+pub(crate) struct Work<'a> {
+    pub(crate) needed: &'a [&'a str],
+    pub(crate) touched: &'a [Touches<'a>],
+    pub(crate) approval: Approval,
 }
 
 /// Whether the user approved this write.
@@ -233,18 +305,17 @@ pub(crate) enum Approval {
     Given,
 }
 
-pub(crate) async fn recheck_with(
+pub(crate) async fn recheck_work(
     connection: &mut PgConnection,
     owner_id: Uuid,
     via: Via,
-    needed: &[&str],
-    approval: Approval,
+    work: Work<'_>,
     clock: &impl Clock,
 ) -> Result<(), RecheckError> {
-    let Some(held) = hold(connection, owner_id, via, needed, approval, clock).await? else {
+    let Some(held) = hold(connection, owner_id, via, work, clock).await? else {
         return Ok(());
     };
-    count(connection, owner_id, held, needed, clock.now()).await
+    count(connection, owner_id, held, work.needed, clock.now()).await
 }
 
 fn names(needed: &[Permission]) -> Vec<&'static str> {
@@ -258,14 +329,13 @@ pub(crate) struct Held {
     limits: CredentialLimits,
 }
 
-/// Locks the credential `via` when it allows `needed`. A caller without a credential has nothing to
+/// Locks the credential `via` when it allows `work`. A caller without a credential has nothing to
 /// lock.
 pub(crate) async fn hold(
     connection: &mut PgConnection,
     owner_id: Uuid,
     via: Via,
-    needed: &[&str],
-    approval: Approval,
+    work: Work<'_>,
     clock: &impl Clock,
 ) -> Result<Option<Held>, RecheckError> {
     match via {
@@ -275,23 +345,23 @@ pub(crate) async fn hold(
                 .await?
                 .filter(|grant| grant.is_active(clock))
                 .ok_or_else(|| RecheckError::GrantRequired(GrantRequired::new(Vec::new(), None)))?;
-            let missing = grant.missing(needed);
+            let missing = grant.missing(work.needed);
             if !missing.is_empty() {
                 return Err(RecheckError::GrantRequired(GrantRequired::new(
                     missing, None,
                 )));
             }
-            grant.approved(id, needed, approval).map(Some)
+            grant.allows(id, &work).map(Some)
         }
         Via::ApiToken(id) => {
             let token = hold_api_token(connection, owner_id, id)
                 .await?
                 .filter(|token| token.is_active(clock))
                 .ok_or(RecheckError::InactiveToken)?;
-            if !token.missing(needed).is_empty() {
+            if !token.missing(work.needed).is_empty() {
                 return Err(RecheckError::PermissionDenied);
             }
-            token.approved(id, needed, approval).map(Some)
+            token.allows(id, &work).map(Some)
         }
     }
 }
@@ -373,6 +443,71 @@ impl Caller {
             .map_err(|error| self.with_settings_page(error))
     }
 
+    /// Like [`recheck`](Self::recheck), for a write that a caller with chosen objects may do.
+    ///
+    /// `touched` names the objects for each permission of the write. A selection that the user made
+    /// smaller after the request passed its route refuses the write here. Read the objects from the rows
+    /// that the statements of the transaction changed, and pass both containers of a move.
+    ///
+    /// ```
+    /// use baukit_auth::{access::{Caller, Permission, Touches}, client_grant::RecheckError};
+    /// use baukit_core::clock::Clock;
+    /// use sqlx::PgPool;
+    /// use uuid::Uuid;
+    ///
+    /// const NOTES_WRITE: Permission = Permission::new("notes:write").within("notebook");
+    ///
+    /// async fn move_note(
+    ///     pool: &PgPool,
+    ///     caller: &Caller,
+    ///     owner_id: Uuid,
+    ///     (note_id, to): (Uuid, Uuid),
+    ///     clock: &impl Clock,
+    /// ) -> Result<(), RecheckError> {
+    ///     let mut transaction = pool.begin().await?;
+    ///     let from: Option<Uuid> = sqlx::query_scalar(
+    ///         "SELECT notebook_id FROM notes WHERE owner_id = $1 AND id = $2 FOR UPDATE",
+    ///     )
+    ///     .bind(owner_id)
+    ///     .bind(note_id)
+    ///     .fetch_optional(&mut *transaction)
+    ///     .await?;
+    ///     let Some(from) = from else {
+    ///         return Err(RecheckError::OutsideSelection);
+    ///     };
+    ///     sqlx::query("UPDATE notes SET notebook_id = $3 WHERE owner_id = $1 AND id = $2")
+    ///         .bind(owner_id)
+    ///         .bind(note_id)
+    ///         .bind(to)
+    ///         .execute(&mut *transaction)
+    ///         .await?;
+    ///     let touched = [Touches::new(NOTES_WRITE, &[from, to])];
+    ///     caller
+    ///         .recheck_objects(&mut transaction, owner_id, &touched, clock)
+    ///         .await?;
+    ///     Ok(transaction.commit().await?)
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`recheck`](Self::recheck). For a caller with chosen objects it returns
+    /// [`RecheckError::OutsideSelection`] when one of the objects is not chosen, and
+    /// [`RecheckError::SelectionUnsupported`] when a permission is not within a chosen type or names no
+    /// object.
+    pub async fn recheck_objects(
+        &self,
+        connection: &mut PgConnection,
+        owner_id: Uuid,
+        touched: &[Touches<'_>],
+        clock: &impl Clock,
+    ) -> Result<(), RecheckError> {
+        let via = self.via_for(&permissions_of(touched))?;
+        recheck_credential_objects(connection, owner_id, via, touched, clock)
+            .await
+            .map_err(|error| self.with_settings_page(error))
+    }
+
     fn via_for(&self, needed: &[Permission]) -> Result<Via, RecheckError> {
         if let Some(denial) = self.grant_required(needed) {
             return Err(RecheckError::GrantRequired(denial));
@@ -394,6 +529,9 @@ impl Caller {
             RecheckError::MustAskFirst(denial) => {
                 RecheckError::MustAskFirst(denial.with_manage_url(self.manage_url().cloned()))
             }
+            RecheckError::SelectionUnsupported(denial) => RecheckError::SelectionUnsupported(
+                denial.with_manage_url(self.manage_url().cloned()),
+            ),
             other => other,
         }
     }

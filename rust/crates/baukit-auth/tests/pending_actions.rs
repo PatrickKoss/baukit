@@ -16,6 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 mod answers;
+mod chosen;
 mod previous_release;
 mod sends;
 
@@ -151,7 +152,7 @@ async fn a_second_account_finds_no_action() -> Result<(), TestError> {
     assert_eq!(claim(bob).await?, None);
     assert!(claim(alice).await?.is_some());
     let mut connection = product.pool.acquire().await?;
-    let refused = repeat_approved_send(&mut connection, bob, action.id, &product.clock).await;
+    let refused = repeat_approved_send(&mut connection, bob, action.id, &[], &product.clock).await;
     assert!(matches!(refused, Err(RecheckError::PermissionDenied)));
     Ok(())
 }

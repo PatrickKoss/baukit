@@ -26,9 +26,9 @@ A reconnect gives a new id and a grant without a selection, so a request or a jo
 | `chosen` | the selection in the row of the grant. All objects stand for a grant without one |
 | `touches` | the objects that a request names, or their containers |
 | `Check` | `GrantCheck::caller`, then `enforce_access` or the permission check of an MCP tool |
-| `Commit` | a write that ends with `Caller::recheck` and its commit. The row lock makes them one step |
-| `RunJob` | a job handler that calls `recheck_credential` with the stored `Via` before its commit |
-| `Narrow`, `Widen` | the user takes objects out of the selection or adds some. The code stores no selection yet |
+| `Commit` | a write that ends with `Caller::recheck` or `Caller::recheck_objects` and its commit. The row lock makes them one step |
+| `RunJob` | a job handler that calls `recheck_credential` or `recheck_credential_objects` with the stored `Via` before its commit |
+| `Narrow`, `Widen` | the user takes objects out of the selection or adds some. It is a `ClientGrantService::change` with other `resources` |
 | `Change`, `Revoke`, `Reconnect` | the methods of `ClientGrantService` |
 | `Expire` | the clock passes `expires_at` |
 
@@ -66,8 +66,8 @@ A reconnect gives a new id and a grant without a selection, so a request or a jo
 
 ## Trace validation
 
-`Narrow` and `Widen` have no trace event yet, because no code stores a selection. The trace spec lets each request
-touch all objects.
+The log names the two notebooks of the test `o1` and `o2`. Both stand for a grant without a selection and for
+one that names both.
 
 `grant_revoke_trace_matches_the_model` in `baukit-auth` runs requests, writes, jobs and the user's changes in a
 seeded random order against PostgreSQL. It also asserts that a refused write leaves no row.
@@ -77,4 +77,6 @@ seeded random order against PostgreSQL. It also asserts that a refused write lea
 | `revoke_between_check_and_write.ndjson` | accepted. The write and the job of the old grant are refused, and the new grant works |
 | `write_after_revoke_rejected_at_4.ndjson` | rejected at the write |
 | `write_after_reconnect_rejected_at_6.ndjson` | rejected at a write that uses the grant from before the reconnect |
+| `narrow_between_check_and_write.ndjson` | accepted. A write and a job that touch the object that the user took away are refused, the others go on |
+| `write_after_narrow_rejected_at_4.ndjson` | rejected at a write to both objects after the user took one away |
 | `job_after_permission_removed_rejected_at_5.ndjson` | rejected at the job |

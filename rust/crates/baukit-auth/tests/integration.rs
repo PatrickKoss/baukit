@@ -23,6 +23,7 @@ mod grant_check;
 #[cfg(feature = "trace-validation")]
 mod grant_revoke_trace;
 mod keycloak_client_auth;
+mod narrowed_writes;
 #[cfg(feature = "trace-validation")]
 mod pending_action_trace;
 mod pending_actions;

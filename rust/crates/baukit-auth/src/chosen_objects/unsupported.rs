@@ -30,6 +30,11 @@ impl SelectionUnsupported {
         }
     }
 
+    #[cfg(feature = "sqlx-postgres")]
+    pub(crate) fn with_manage_url(self, manage_url: Option<ManageUrl>) -> Self {
+        Self { manage_url, ..self }
+    }
+
     /// Returns the needed permissions that are closed here.
     #[must_use]
     pub fn permissions(&self) -> &[String] {

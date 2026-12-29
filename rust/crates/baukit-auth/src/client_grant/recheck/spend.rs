@@ -3,7 +3,7 @@ use baukit_core::clock::Clock;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{Approval, RecheckError, count, hold, names};
+use super::{Approval, RecheckError, Work, count, hold, names};
 use crate::{
     access::{Caller, Permission},
     credential_usage::{
@@ -30,7 +30,8 @@ use crate::{
 /// A crash after step 1 leaves the units counted, so the limit is never passed. The retry calls this
 /// function again with the same ID, which counts nothing, or returns the units.
 ///
-/// A session and the service itself have no credential, so nothing counts for them.
+/// A session and the service itself have no credential, so nothing counts for them. A credential that
+/// the user limited to chosen objects cannot spend.
 ///
 /// # Errors
 ///
@@ -60,7 +61,12 @@ async fn reserve(
     clock: &impl Clock,
 ) -> Result<SpendHold, RecheckError> {
     let needed = &names(needed)[..];
-    let Some(held) = hold(connection, owner_id, via, needed, approval, clock).await? else {
+    let work = Work {
+        needed,
+        touched: &[],
+        approval,
+    };
+    let Some(held) = hold(connection, owner_id, via, work, clock).await? else {
         return Ok(SpendHold::Uncounted);
     };
     let now = clock.now();

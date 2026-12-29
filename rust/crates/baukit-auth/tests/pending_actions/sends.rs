@@ -43,7 +43,7 @@ async fn the_job_of_an_approved_send_checks_the_credential_again() -> Result<(),
     let claim = product.claim(&action).await?.ok_or("the first claim")?;
     let check = async |claim: &SendClaim| {
         let mut transaction = product.pool.begin().await?;
-        recheck_approved_send(&mut transaction, claim, &product.clock).await
+        recheck_approved_send(&mut transaction, claim, &[], &product.clock).await
     };
     assert_eq!(check(&claim).await?, action.via);
     assert_eq!(product.writes(owner_id).await?, 1);
@@ -74,7 +74,7 @@ async fn a_retry_after_a_crash_cannot_claim_the_send_again() -> Result<(), TestE
     let action = product.approved(owner_id).await?;
     let repeat = async || {
         let mut transaction = product.pool.begin().await?;
-        repeat_approved_send(&mut transaction, owner_id, action.id, &product.clock).await
+        repeat_approved_send(&mut transaction, owner_id, action.id, &[], &product.clock).await
     };
     let unclaimed = repeat().await;
     assert!(matches!(unclaimed, Err(RecheckError::PermissionDenied)));

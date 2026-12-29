@@ -4,9 +4,12 @@ use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgExecutor, PgPool, Row as _};
 use uuid::Uuid;
 
-use crate::client_grant::{
-    RecheckError,
-    recheck::{Approval, hold},
+use crate::{
+    access::Touches,
+    client_grant::{
+        RecheckError,
+        recheck::{Approval, Work, hold},
+    },
 };
 
 use super::via_from_sql;
@@ -53,7 +56,7 @@ pub struct SendClaim {
 ///         return Ok(());
 ///     };
 ///     let mut transaction = pool.begin().await?;
-///     let refusal = match recheck_approved_send(&mut transaction, &claim, clock).await {
+///     let refusal = match recheck_approved_send(&mut transaction, &claim, &[], clock).await {
 ///         Ok(_) if send_mail(action_id).await => return transaction.commit().await,
 ///         Ok(_) => "mail_refused",
 ///         Err(error) => error.refusal_code().unwrap_or("check_failed"),
@@ -96,6 +99,9 @@ pub async fn claim_approved_send(
 /// action. It counts no write, because the approval counted one, and it does not ask again. End the job on
 /// every error, and store its [`refusal_code`](RecheckError::refusal_code) with [`record_refused_send`].
 ///
+/// `touched` names the objects of the send for each permission of the action. Without them, the check
+/// refuses a credential that the user limited to chosen objects.
+///
 /// The payload of the job is the only copy of what to send once the action is decided. Erase, export and
 /// purge it like the action.
 ///
@@ -107,9 +113,11 @@ pub async fn claim_approved_send(
 pub async fn recheck_approved_send(
     connection: &mut PgConnection,
     claim: &SendClaim,
+    touched: &[Touches<'_>],
     clock: &impl Clock,
 ) -> Result<Via, RecheckError> {
-    check(connection, claim.owner_id, claim.action_id, clock).await
+    let action = (claim.owner_id, claim.action_id);
+    check(connection, action, touched, clock).await
 }
 
 /// Like [`recheck_approved_send`], for a retry of an action that an earlier attempt claimed.
@@ -126,15 +134,16 @@ pub async fn repeat_approved_send(
     connection: &mut PgConnection,
     owner_id: Uuid,
     action_id: Uuid,
+    touched: &[Touches<'_>],
     clock: &impl Clock,
 ) -> Result<Via, RecheckError> {
-    check(connection, owner_id, action_id, clock).await
+    check(connection, (owner_id, action_id), touched, clock).await
 }
 
 async fn check(
     connection: &mut PgConnection,
-    owner_id: Uuid,
-    action_id: Uuid,
+    (owner_id, action_id): (Uuid, Uuid),
+    touched: &[Touches<'_>],
     clock: &impl Clock,
 ) -> Result<Via, RecheckError> {
     let row = sqlx::query(
@@ -150,7 +159,12 @@ async fn check(
     let via = via_from_sql(&row)?;
     let permissions: Vec<String> = row.try_get("permissions")?;
     let needed: Vec<_> = permissions.iter().map(String::as_str).collect();
-    hold(connection, owner_id, via, &needed, Approval::Given, clock).await?;
+    let work = Work {
+        needed: &needed,
+        touched,
+        approval: Approval::Given,
+    };
+    hold(connection, owner_id, via, work, clock).await?;
     Ok(via)
 }
 
