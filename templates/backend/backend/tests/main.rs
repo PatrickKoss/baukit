@@ -37,4 +37,5 @@ mod requeue_mount;
 mod worker_integration;
 mod worker_log_level_mount;
 mod worker_process;
+{% endif %}{% if context.auth_enabled %}mod write_fence;
 {% endif %}

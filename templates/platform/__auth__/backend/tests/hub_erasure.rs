@@ -29,7 +29,7 @@ async fn deleting_the_account_erases_the_entitlements_of_its_suite_subject()
     let config = organization_hub::settings(HUB);
     let pool = fixture.erasure.service.store().pool().clone();
     fixture.erasure.product = Arc::new(product_erasure(pool.clone(), &config)?);
-    let cache = PostgresEntitlementCache::new(pool.clone());
+    let cache = PostgresEntitlementCache::without_accounts(pool.clone());
     let entitlement = EntitlementSnapshot {
         subject: SUITE_SUBJECT.to_owned(),
         product_id: PRODUCT.to_owned(),

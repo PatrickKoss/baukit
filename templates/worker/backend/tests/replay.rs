@@ -54,11 +54,15 @@ async fn create_quoted_item<C: Clock>(
         .get("name")
         .and_then(Value::as_str)
         .ok_or(StatusCode::BAD_REQUEST)?;
-    let item = state
-        .items
-        .create({% if context.auth_enabled %}&sessions::caller(), {% endif %}"replay-owner", name.to_owned())
+{% if context.auth_enabled %}    let caller = sessions::caller();
+    let created = state.items.create(&caller, "replay-owner", name.to_owned());
+    let item = sessions::system_writes(created)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+{% else %}    let item = state
+        .items
+        .create("replay-owner", name.to_owned())
+        .await
+{% endif %}        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(json!({
         "name": item.name,
         "rate": quote.get("rate"),

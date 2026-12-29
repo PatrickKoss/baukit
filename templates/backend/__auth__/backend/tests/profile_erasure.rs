@@ -325,13 +325,13 @@ async fn profile_erasure_on_postgres() -> Result<(), Box<dyn Error>> {
     let fixture = erasure::erasure_fixture().await?;
     let store = fixture.erasure.service.store().clone();
     let pool = store.pool().clone();
-    check_profile_erasure(World {
+    let world = World {
         store,
         product: profile_erasure(pool.clone())?,
         items: PostgresItemRepository::new(pool.clone()),
         consents: PostgresConsentStore::new(pool),
-    })
-    .await
+    };
+    sessions::system_writes(check_profile_erasure(world)).await
 }
 
 #[tokio::test]
@@ -340,12 +340,9 @@ async fn a_failed_profile_erasure_logs_its_cause_and_no_value() -> Result<(), Bo
     const VALUE: &str = "a private note";
     let fixture = erasure::erasure_fixture().await?;
     let pool = fixture.erasure.service.store().pool().clone();
-    PostgresItemRepository::new(pool.clone())
-        .create(
-            &sessions::caller(),
-            Item::new(Uuid::now_v7(), ERASED, "item")?,
-        )
-        .await?;
+    let items = PostgresItemRepository::new(pool.clone());
+    let item = Item::new(Uuid::now_v7(), ERASED, "item")?;
+    sessions::system_writes(items.create(&sessions::caller(), item)).await?;
     sqlx::raw_sql(
         "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN RAISE EXCEPTION 'invalid input: a private note' USING ERRCODE = '22P02'; END $$;
