@@ -7,6 +7,7 @@ import { setStringAsync } from 'expo-clipboard';
 
 import { ActionButton } from '../action-button';
 import { Notice } from './notice';
+import { useHiddenFromRecentApps } from './recent-apps';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
 
@@ -28,8 +29,9 @@ function isAppInBack(): boolean {
 }
 
 /**
- * The only place that shows the secret of a new token. It goes with this component. While the app is
- * not in front the secret is covered, so that the picture in the app switcher does not show it.
+ * The only place that shows the secret of a new token. It goes with this component. On Android the
+ * secret is covered until the app's picture in the list of recent apps is hidden, and stays covered
+ * when that fails. On iOS and in a browser it is covered while the app is not in front.
  */
 export function CreatedToken({
   created,
@@ -41,7 +43,8 @@ export function CreatedToken({
   const { t } = useTexts();
   const styles = usePermissionStyles();
   const heading = useRef<Text>(null);
-  const isCovered = useSyncExternalStore(subscribeToAppState, isAppInBack);
+  const isInBack = useSyncExternalStore(subscribeToAppState, isAppInBack);
+  const isHidden = useHiddenFromRecentApps();
   const copying = useAsyncAction(copyToClipboard);
   useEffect(() => {
     focusAccessibilityElement(heading);
@@ -53,7 +56,7 @@ export function CreatedToken({
       </Text>
       <Text style={styles.text}>{t('secret.text')}</Text>
       <Text selectable style={styles.token}>
-        {isCovered ? COVER : created.token}
+        {isHidden && !isInBack ? created.token : COVER}
       </Text>
       <View style={styles.actions}>
         <ActionButton
