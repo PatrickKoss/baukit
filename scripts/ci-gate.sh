@@ -434,7 +434,8 @@ run_proof_mutants() {
 }
 no_browsers=/nonexistent
 # Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
-# estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
+# estimate from the last full run fits `later` of [quality.mutants_budget_seconds]; otherwise defer to
+# the nightly full run.
 step_mutants() {
   set -- rust-diff
   [ -n "${BAUKIT_GATE_BASE:-}" ] && set -- "$@" --base "$BAUKIT_GATE_BASE"
