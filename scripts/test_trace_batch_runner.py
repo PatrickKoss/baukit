@@ -739,7 +739,11 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                     ["sh", str(models / command[0]), *command[1:]],
                     capture_output=True,
                     text=True,
-                    env=self._trace_check_env(self._classes_dir, TRACE_CHECK_BATCH=batch),
+                    env=self._trace_check_env(
+                        self._classes_dir,
+                        TRACE_CHECK_BATCH=batch,
+                        TLC_DURATION_CACHE=str(Path(tmp) / "durations.tsv"),
+                    ),
                     timeout=60,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
