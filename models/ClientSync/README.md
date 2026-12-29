@@ -41,6 +41,12 @@ screen until the last page arrived, then one transaction exchanges them. The lib
 model has both. An old row that a device shows before the swap is not a fault: the cursor is still the old one,
 so the device does not claim to be up to date.
 
+In a trace, `local` is what the screen reads. A device that collects the pages in memory or in a table of
+its own, while the old rows stay visible, logs no line for these pages and one `Swap` at the exchange. The
+trace spec refuses a `Reset` line whose `local` still has the old row. A recorder that reads the collected
+pages instead, and logs `Reset` and `ApplyPage` for them, describes the state of the resync. Its trace can
+pass, but says nothing about what the screen showed.
+
 A device can have a row before it has a cursor, from its own accepted push or from a push answer. The server
 can delete that row and purge the tombstone before the first pull. No page names the row then. So a first
 load of a store that has such a row swaps too, see `PagesSuffice`. Rows with an unsent edit or a rejection record alone
