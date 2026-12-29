@@ -263,7 +263,9 @@ one, is older than three intervals plus five minutes. A failed iteration logs `b
 | `audit_chain_last_verified_timestamp_seconds` | gauge, Unix time at which this process last set `audit_chain_broken_tenants` | none |
 | `audit_archive_runs_total` | counter | `result` (`completed`, `incomplete`, `failed`) |
 | `audit_archive_oldest_due_age_seconds` | gauge | none |
+| `audit_archive_oldest_due_updated_timestamp_seconds` | gauge, Unix time at which this process last set `audit_archive_oldest_due_age_seconds` | none |
 | `audit_archive_broken_chains` | gauge | none |
+| `audit_archive_last_verified_timestamp_seconds` | gauge, Unix time at which this process last set `audit_archive_broken_chains` | none |
 
 `ChainVerification::verify_all` adds one sample per tenant and then sets
 `audit_chain_broken_tenants` to the number of tenants with a broken chain, and the timestamp with it. If it

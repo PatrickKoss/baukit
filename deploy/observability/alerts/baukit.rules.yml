@@ -326,7 +326,13 @@ groups:
       - alert: BaukitAuditArchiveBroken
         expr: |
           max by (product, service, environment, namespace) (
-            audit_archive_broken_chains{service!=""}
+            last_over_time(audit_archive_broken_chains{service!=""}[50h])
+            and
+            (
+              last_over_time(audit_archive_last_verified_timestamp_seconds{service!=""}[50h])
+              == on (product, service, environment, namespace) group_left ()
+              max by (product, service, environment, namespace) (last_over_time(audit_archive_last_verified_timestamp_seconds{service!=""}[50h]))
+            )
           ) > 0
         labels:
           severity: critical
@@ -339,6 +345,12 @@ groups:
         expr: |
           max by (product, service, environment, namespace) (
             last_over_time(audit_archive_oldest_due_age_seconds{service!=""}[26h])
+            and
+            (
+              last_over_time(audit_archive_oldest_due_updated_timestamp_seconds{service!=""}[26h])
+              == on (product, service, environment, namespace) group_left ()
+              max by (product, service, environment, namespace) (last_over_time(audit_archive_oldest_due_updated_timestamp_seconds{service!=""}[26h]))
+            )
           ) > 106 * 86400
         for: 2d
         labels:

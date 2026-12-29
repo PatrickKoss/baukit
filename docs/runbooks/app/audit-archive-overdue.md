@@ -3,7 +3,8 @@
 ## Meaning
 
 The oldest entry of the audit or activity log that should be in the archive is more than 106 days old, and has been for
-two days: `audit_archive_oldest_due_age_seconds`. The job writes the value at the end of each daily run. It is 0
+two days: `audit_archive_oldest_due_age_seconds`. The job writes the value at the end of each run, and the
+newest value of the last 26 hours counts. It is 0
 when no entry waits. A product without an archive does not have the metric.
 
 The limit follows from the schedule. Entries stay in the database for 92 days and move in segments of 7 days, so a
@@ -22,11 +23,23 @@ expire there and never reach the archive.
 The alert's own signal first, in days:
 
 ```promql triage id=oldest-due-days expect="> 106"
-max(audit_archive_oldest_due_age_seconds{service="<service>", environment="<environment>"}) / 86400
+max(last_over_time(audit_archive_oldest_due_age_seconds{service="<service>", environment="<environment>"}[26h])) / 86400
 ```
 
-The runs of the last three days by result. `failed` means that a step failed, `incomplete` that a chain was held back
-after an error, and an empty answer that no run ended:
+Each worker keeps the value of its own last run. The one with the newest time counts:
+
+```promql
+sort_desc(last_over_time(audit_archive_oldest_due_updated_timestamp_seconds{service="<service>", environment="<environment>"}[26h]))
+```
+
+The runs of the last three days by result. `failed` means that a step failed, and an empty answer that no run ended.
+`incomplete` means that a run left something out. One slot can count it more than once. The cause is one of these:
+
+- an error held back a chain or a feed of the activity log, for example a row that can't be read or a feed key that
+  does not open
+- a segment has a copy in a store that is no longer configured
+- a store refused to delete an expired object
+- work was left after the last of the 48 continuations of a day
 
 ```promql
 sum by (result) (increase(audit_archive_runs_total{service="<service>", environment="<environment>"}[3d]))
@@ -65,7 +78,8 @@ WHERE occurred_at < now() - interval '99 days';
 - The log says `a chain of the audit log could not be archived`: its `error` field names the cause. A chain that does
   not link up is one of them. Then follow [BaukitAuditChainBroken](audit-chain-broken.md).
 - Only the activity log waits: check the key ring that seals its feeds. See
-  [BaukitDataKeyUnopenable](data-key-unopenable.md).
+  [BaukitDataKeyUnopenable](data-key-unopenable.md). The log says `a feed of the activity log could not be archived`
+  for each feed that is held back. The other feeds go on.
 - The runs are `completed` and the age falls from day to day: the archive is new, or was off for long. One run moves
   up to 200 segments with at most 5,000 entries each from the chains, and as many from the activity log. Wait, or
   silence the alert until the backlog is gone.
@@ -74,13 +88,8 @@ WHERE occurred_at < now() - interval '99 days';
   runner. For a row that nobody claims, follow [BaukitWorkerQueueOldestAgeHigh](worker-queue-oldest-age-high.md).
 
 Do not delete old entries by hand. The alert stops after the first run that leaves nothing older than 106 days. It
-can stay for up to 26 hours when the worker restarted since the last bad run. With several workers, only the one that
-ran the job updates its value. If the alert stays after good runs, compare the value of each worker and restart the one
-with the old value:
-
-```promql
-audit_archive_oldest_due_age_seconds{service="<service>", environment="<environment>"}
-```
+does not matter which worker ran the job. It also stops when no run sets the value for 26 hours, and then
+[BaukitAuditArchiveStale](audit-archive-stale.md) fires.
 
 ## Escalation
 

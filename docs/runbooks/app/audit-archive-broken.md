@@ -2,13 +2,15 @@
 
 ## Meaning
 
-The daily archive job read every object of the audit archive back, and at least one chain does not hold what the
-database says: `audit_archive_broken_chains`, the number of such chains, is above zero. An object is missing or its
+The daily archive job reads the objects of the audit archive back, and at least one chain did not hold what the
+database says when the job last read it: `audit_archive_broken_chains`, the number of such chains, is above zero in the
+newest result of the last 50 hours. An object is missing or its
 content changed, or the archived entries do not link up to the first entry that is still in the database.
 
 A store that does not answer is not a break. The run then fails and the metric keeps its last value. Only a product
-with an archive has the metric. It is missing after a restart of the worker until the next run, so an alert that stops
-with a restart is not solved.
+with an archive has the metric. A restart of the worker does not stop the alert. It also stops when no run sets a
+result for 50 hours. [BaukitAuditArchiveStale](audit-archive-stale.md) covers that case, so check that a run succeeded
+before you call the break solved.
 
 ## Impact
 
@@ -20,7 +22,13 @@ ISO 27001, SOC 2 and PCI audits. Treat it as a security incident until you know 
 The alert's own signal first:
 
 ```promql triage id=broken-archives expect="> 0"
-max(audit_archive_broken_chains{service="<service>", environment="<environment>"})
+max(last_over_time(audit_archive_broken_chains{service="<service>", environment="<environment>"}[50h]))
+```
+
+Each worker keeps the result of its own last run. The one with the newest time counts:
+
+```promql
+sort_desc(last_over_time(audit_archive_last_verified_timestamp_seconds{service="<service>", environment="<environment>"}[50h]))
 ```
 
 The log line `audit archive broken` names the chain (`main`, `consent` or `billing`) and the reason. The tenant is
@@ -30,19 +38,31 @@ logged at `debug` only:
 {service="<service>", environment="<environment>"} |= "audit archive broken"
 ```
 
+The result of the last check of each chain, and when it was:
+
+```sql
+SELECT tenant_id, kind, check_result, checked_at, checked_to
+FROM baukit_audit_archive_chains
+WHERE first_seq IS NOT NULL AND check_result IS DISTINCT FROM 'intact'
+ORDER BY checked_at;
+```
+
+A chain without a result waits for its first check. A run of the job reads for 2 minutes and goes on up to 48 times a
+day, so a very large archive takes more than one day.
+
 List the objects that the archive must hold for that chain. `<chain>` is the value from the log:
 
 ```sql
 SELECT segment.tenant_id, segment.kind || '/' || segment.id || '/' || object.part AS name,
-       object.length, encode(object.sha256, 'hex') AS sha256, segment.copies, segment.first_at, segment.last_at
+       object.length, encode(object.sha256, 'hex') AS sha256, segment.stores, segment.first_at, segment.last_at
 FROM baukit_audit_archive_segments AS segment
 JOIN baukit_audit_archive_objects AS object ON object.segment = segment.id
 WHERE segment.kind = '<chain>' AND segment.status = 'stored'
 ORDER BY segment.tenant_id, segment.first_seq, object.part;
 ```
 
-Compare the names and lengths with a listing of the bucket, below the prefix that the product configured. With
-`copies = 2`, compare both buckets. Download each object that differs and the ones of the same length that you doubt,
+Compare the names and lengths with a listing of the bucket, below the prefix that the product configured. When
+`stores` names two, compare both buckets. Download each object that differs and the ones of the same length that you doubt,
 and compare `sha256sum` with the column `sha256`.
 
 Then find out who changed the bucket: its access log, its lifecycle rules, and the versions and delete markers of the
@@ -63,12 +83,7 @@ destroys the evidence the archive exists for.
 - No copy is left: record which entries are lost, from `first_at` to `last_at`, in the incident log. The alert stays
   until those entries expire, so silence it with a link to that record.
 
-The alert stops once the next daily run finds every chain whole. With several workers, only the one that ran the job
-updates its value. If the alert stays after a good run, restart the worker whose value is old:
-
-```promql
-audit_archive_broken_chains{service="<service>", environment="<environment>"}
-```
+The alert stops once a later run has read the broken chains again and finds them whole, in any worker.
 
 ## Escalation
 
