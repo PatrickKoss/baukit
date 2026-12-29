@@ -10,7 +10,10 @@
 --
 -- payload is what the product needs to run the action, and the statement that decides removes it. The
 -- daily purge cancels a row whose expiry has passed and deletes a decided row after 30 days.
--- refused_at and refusal say that the job of an approved action did not send it, and why.
+-- object_hash is a SHA-256 digest of the object that the action is about. A new question about it
+-- cancels the older one.
+-- send_claimed_at is set once, before the job of an approved action sends it. refused_at and refusal say
+-- that the job did not send it, and why.
 --
 -- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
 -- so erasing an owner erases their actions:
@@ -38,16 +41,19 @@ CREATE TABLE IF NOT EXISTS pending_actions (
     permissions TEXT[] NOT NULL CHECK (cardinality(permissions) BETWEEN 1 AND 64),
     payload JSONB CHECK (octet_length(payload::text) <= 65536),
     payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    object_hash BYTEA CHECK (octet_length(object_hash) = 32),
     created_at TIMESTAMPTZ NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
     decided_at TIMESTAMPTZ,
     state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'rejected', 'cancelled')),
+    send_claimed_at TIMESTAMPTZ,
     refused_at TIMESTAMPTZ,
     refusal TEXT CHECK (octet_length(refusal) BETWEEN 1 AND 64),
     CHECK ((state = 'pending') = (decided_at IS NULL)),
     CHECK ((state = 'pending') = (payload IS NOT NULL)),
     CHECK ((refused_at IS NULL) = (refusal IS NULL)),
-    CHECK (refused_at IS NULL OR state = 'done')
+    CHECK (send_claimed_at IS NULL OR state = 'done'),
+    CHECK (refused_at IS NULL OR send_claimed_at IS NOT NULL)
 );
 
 COMMENT ON TABLE pending_actions IS

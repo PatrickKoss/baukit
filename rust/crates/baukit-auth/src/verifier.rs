@@ -45,6 +45,7 @@ pub struct Principal {
     scopes: BTreeSet<String>,
     profile_claims: BTreeMap<String, ProfileClaim>,
     api_token: Option<ApiToken>,
+    api_token_is_stored: bool,
     session: bool,
 }
 
@@ -95,6 +96,7 @@ impl Principal {
             scopes: BTreeSet::new(),
             profile_claims: BTreeMap::new(),
             api_token: None,
+            api_token_is_stored: false,
             session: false,
         }
     }
@@ -116,6 +118,23 @@ impl Principal {
             api_token: Some(api_token),
             ..Self::new(subject)
         }
+    }
+
+    /// Like [`from_api_token`](Self::from_api_token), for a token that has its row in the `api_tokens`
+    /// table of this crate.
+    ///
+    /// [`ApiTokenVerifier`](crate::ApiTokenVerifier) uses it. Only such a token can ask the user first,
+    /// because an approval reads the token from that table again.
+    #[must_use]
+    pub fn from_stored_api_token(subject: impl Into<String>, api_token: ApiToken) -> Self {
+        Self {
+            api_token_is_stored: true,
+            ..Self::from_api_token(subject, api_token)
+        }
+    }
+
+    pub(crate) const fn api_token_is_stored(&self) -> bool {
+        self.api_token_is_stored
     }
 
     /// Changes the subject and keeps the session, the OAuth client, the scopes and the API token.

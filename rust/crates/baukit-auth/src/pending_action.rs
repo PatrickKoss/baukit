@@ -30,7 +30,8 @@
 //! ) -> Result<ApprovalRequired, PendingActionError> {
 //!     let payload = json!({"noteId": note_id, "version": version});
 //!     let question =
-//!         NewPendingAction::new(owner_id, caller, "note.delete", &[NOTES_DELETE], payload)?;
+//!         NewPendingAction::new(owner_id, caller, "note.delete", &[NOTES_DELETE], payload)?
+//!             .about(&note_id.to_string());
 //!     Ok(ApprovalRequired::new(&store.ask(question).await?, caller))
 //! }
 //! ```
@@ -53,15 +54,16 @@ mod postgres;
 
 pub use answer::{APPROVAL_REQUIRED_CODE, ApprovalRequired};
 pub use error::{
-    ACTION_DECIDED_CODE, ACTION_OUTDATED_CODE, NewPendingActionError, PendingActionError,
-    PendingActionStoreError, TOO_MANY_PENDING_ACTIONS_CODE,
+    ACTION_DECIDED_CODE, ACTION_OUTDATED_CODE, ACTION_REJECTED_CODE, NewPendingActionError,
+    PendingActionError, PendingActionStoreError, TOO_MANY_PENDING_ACTIONS_CODE,
 };
 #[cfg(feature = "sqlx-postgres")]
 pub(crate) use postgres::purges;
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{
-    ActionRun, ActionRunner, PostgresPendingActionStore, erase_owner_pending_actions,
-    purge_pending_actions, recheck_approved_send, record_refused_send,
+    ActionRun, ActionRunner, PostgresPendingActionStore, SendClaim, claim_approved_send,
+    erase_owner_pending_actions, purge_pending_actions, recheck_approved_send, record_refused_send,
+    repeat_approved_send,
 };
 
 /// Reference PostgreSQL schema of [`PostgresPendingActionStore`] and of the `ask_first` columns.
@@ -74,6 +76,8 @@ pub const POSTGRES_PENDING_ACTIONS_MIGRATION_SQL: &str =
 
 /// How long an action waits for the user: 24 hours.
 pub const PENDING_ACTION_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
+/// How long the same question of a credential is refused after the user rejected it: 24 hours.
+pub const REJECTED_QUESTION_PAUSE: SignedDuration = SignedDuration::from_hours(24);
 /// Most actions of one credential that wait at the same time.
 pub const MAX_OPEN_PENDING_ACTIONS: usize = 20;
 /// Longest payload of an action, in bytes of JSON.
@@ -92,7 +96,7 @@ pub enum PendingActionState {
     Done,
     /// The user rejected it.
     Rejected,
-    /// It expired, or the connection that asked ended.
+    /// It expired, the connection that asked ended, or the agent asked anew about the same object.
     Cancelled,
 }
 
@@ -218,6 +222,7 @@ pub struct NewPendingAction {
     permissions: BTreeSet<String>,
     payload: Value,
     payload_hash: [u8; digest::SHA256_OUTPUT_LEN],
+    object_hash: Option<[u8; digest::SHA256_OUTPUT_LEN]>,
 }
 
 /// Shows what asks for what, but not the payload.
@@ -244,7 +249,8 @@ impl NewPendingAction {
     ///
     /// # Errors
     ///
-    /// Returns [`NewPendingActionError`] when `caller` is no agent with a stored credential, and for a
+    /// Returns [`NewPendingActionError`] when `caller` is no agent with a credential in the tables of
+    /// this crate, and for a
     /// malformed kind, no or too many permissions, and a payload above [`MAX_PENDING_ACTION_PAYLOAD`]
     /// or with a NUL character.
     pub fn new(
@@ -258,6 +264,9 @@ impl NewPendingAction {
             .via()
             .filter(|via| matches!(via, Via::ApiToken(_) | Via::OauthClient(_)))
             .ok_or(NewPendingActionError::NoCredential)?;
+        if !caller.has_stored_credential() {
+            return Err(NewPendingActionError::OwnTokenTable);
+        }
         if Code::new(kind).is_err() {
             return Err(NewPendingActionError::InvalidKind);
         }
@@ -273,16 +282,25 @@ impl NewPendingAction {
         if stored_length(&payload) > MAX_PENDING_ACTION_PAYLOAD || !is_storable(&payload) {
             return Err(NewPendingActionError::InvalidPayload);
         }
-        let mut payload_hash = [0; digest::SHA256_OUTPUT_LEN];
-        payload_hash.copy_from_slice(digest::digest(&digest::SHA256, &hashed).as_ref());
         Ok(Self {
             owner_id,
             via,
             kind: kind.to_owned(),
             permissions,
             payload,
-            payload_hash,
+            payload_hash: sha256(&[&hashed]),
+            object_hash: None,
         })
+    }
+
+    /// Names the object that the action changes, such as the id of a note.
+    ///
+    /// A new question then cancels an older open one of the same credential with the same kind and
+    /// object, so that a changed object waits once and not once per version. The store keeps a digest.
+    #[must_use]
+    pub fn about(mut self, object: &str) -> Self {
+        self.object_hash = Some(sha256(&[self.kind.as_bytes(), b"\0", object.as_bytes()]));
+        self
     }
 
     /// Returns the account of the action.
@@ -304,6 +322,12 @@ impl NewPendingAction {
         &self.payload_hash
     }
 
+    /// Returns the SHA-256 digest of the kind and of the object in [`about`](Self::about).
+    #[must_use]
+    pub const fn object_hash(&self) -> Option<&[u8; digest::SHA256_OUTPUT_LEN]> {
+        self.object_hash.as_ref()
+    }
+
     /// Returns the action as a store keeps it when the agent asks at `now`.
     #[must_use]
     pub fn into_action(self, id: Uuid, now: Timestamp) -> PendingAction {
@@ -321,6 +345,16 @@ impl NewPendingAction {
             refused_send: None,
         }
     }
+}
+
+fn sha256(parts: &[&[u8]]) -> [u8; digest::SHA256_OUTPUT_LEN] {
+    let mut context = digest::Context::new(&digest::SHA256);
+    for part in parts {
+        context.update(part);
+    }
+    let mut hash = [0; digest::SHA256_OUTPUT_LEN];
+    hash.copy_from_slice(context.finish().as_ref());
+    hash
 }
 
 /// The bytes of `payload` as PostgreSQL writes a `jsonb` value: with a space after each `:` and `,`.
@@ -362,11 +396,16 @@ fn is_storable(payload: &Value) -> bool {
 /// Storage port for the actions that wait for the user.
 ///
 /// Each method names the owner and answers for an action of another account as for a missing one. The
-/// adapter reads the clock itself, once it holds its locks.
+/// adapter reads the clock itself, once it holds its locks. The methods that answer the user take the
+/// [`Caller`] of the request and refuse everything but a session with
+/// [`PendingActionError::PermissionDenied`]. They cannot see whether that session belongs to
+/// `owner_id`, so pass the account of the same request.
 pub trait PendingActionStore: Send + Sync + 'static {
     /// Stores a question, or returns the open action of the same credential that asks the same.
     ///
-    /// It first closes the expired actions of the credential. It answers
+    /// It first closes the expired actions of the credential, and the open ones with the same
+    /// [object](NewPendingAction::about). It answers [`PendingActionError::Rejected`] when the user
+    /// rejected the same question less than [`REJECTED_QUESTION_PAUSE`] ago, and
     /// [`PendingActionError::TooMany`] when [`MAX_OPEN_PENDING_ACTIONS`] others wait.
     fn ask(
         &self,
@@ -379,26 +418,37 @@ pub trait PendingActionStore: Send + Sync + 'static {
     /// An action whose credential ended is not among the open ones, because nobody can approve it.
     fn list_for_owner(
         &self,
+        reader: &Caller,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<PendingAction>, PendingActionError>> + Send;
+
+    /// Returns every stored action of one account for its data export, oldest first.
+    ///
+    /// It has no limit and leaves nothing out, so an action that nobody can approve any more is there
+    /// too, with its payload until the purge drops that.
+    fn export_for_owner(
+        &self,
         owner_id: Uuid,
     ) -> impl Future<Output = Result<Vec<PendingAction>, PendingActionError>> + Send;
 
     /// Runs an action, once, and returns it as done.
     ///
-    /// Call it only for the user's own session. The action runs only while the credential that asked is
+    /// `approver` has to be the user's own session, and it needs each permission of the action now. So a
+    /// user who lost a right since the question cannot use it through the agent. The action runs only while the credential that asked is
     /// alive and allows it. A credential that ended cancels the action. After
     /// [`PendingActionError::LimitReached`], [`PendingActionError::PermissionDenied`] and
     /// [`PendingActionError::Outdated`] it still waits.
     fn approve(
         &self,
+        approver: &Caller,
         owner_id: Uuid,
         action_id: Uuid,
     ) -> impl Future<Output = Result<PendingAction, PendingActionError>> + Send;
 
     /// Rejects an open action and returns it.
-    ///
-    /// Call it only for the user's own session.
     fn reject(
         &self,
+        decider: &Caller,
         owner_id: Uuid,
         action_id: Uuid,
     ) -> impl Future<Output = Result<PendingAction, PendingActionError>> + Send;

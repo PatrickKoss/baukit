@@ -5,33 +5,39 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::{
     access::Caller,
+    client_grant::RecheckError,
     pending_action::{PendingAction, PendingActionStoreError},
 };
 
 /// What [`ActionRunner::run_in`] did.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ActionRun<T> {
     /// It wrote what the user approved.
     Done(T),
     /// The object is gone or has another version than the one that the user approved. The approval
     /// rolls back and answers `409 action_outdated`.
     Outdated,
+    /// [`Caller::reserve_spend`] refused the spend. The approval rolls back and answers with its reason,
+    /// such as `429 grant_limit_reached`.
+    Refused(RecheckError),
 }
 
 /// Runs the actions of a product inside the transaction of their approval.
 ///
-/// The methods run in the order [`begin`](Self::begin), [`run_in`](Self::run_in),
+/// For an approval the methods run in the order [`begin`](Self::begin), [`run_in`](Self::run_in),
 /// [`record_in`](Self::record_in), [`commit`](Self::commit). Between `run_in` and `record_in` the store
 /// checks that the credential that asked still allows the action, and counts one write on its daily
-/// limit. So `run_in` never calls [`Caller::recheck`]. An error rolls everything back, and the action
-/// still waits.
+/// limit. So `run_in` never calls [`Caller::recheck`]. A spend calls [`Caller::reserve_spend`]. An error
+/// rolls everything back, and the action still waits.
+///
+/// For a rejection they are `begin` and [`record_rejection_in`](Self::record_rejection_in).
 ///
 /// A method must not commit or roll back the transaction that it gets.
 pub trait ActionRunner: Send + Sync + 'static {
     /// What a finished action hands to [`record_in`](Self::record_in) and [`commit`](Self::commit).
     type Done: Send + Sync;
 
-    /// Begins the transaction that stores or approves an action.
+    /// Begins the transaction that stores, approves or rejects an action.
     ///
     /// Use `baukit_erasure::begin_fenced_write` in a product with account erasure, or a request that
     /// ends after the erasure leaves a row or writes for the erased account. A product whose audit
@@ -43,9 +49,10 @@ pub trait ActionRunner: Send + Sync + 'static {
 
     /// Writes what `action` asks for, only if the object still has the version in the payload.
     ///
-    /// `caller` is the agent that asked. It may use the permissions of the action and nothing else. A
-    /// send to another system does not belong here: enqueue a job with the id of the action as its
-    /// idempotency key, and call [`recheck_approved_send`](super::recheck_approved_send) in the job.
+    /// `caller` is the agent that asked. It may use the permissions of the action and nothing else, and
+    /// only what the approving user may do now. A send to another system does not belong here: enqueue
+    /// a job with the id of the action as its key, and call
+    /// [`claim_approved_send`](super::claim_approved_send) in the job.
     fn run_in(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
@@ -55,6 +62,10 @@ pub trait ActionRunner: Send + Sync + 'static {
 
     /// Records the audit or activity entry of the write, with the [`Via`](baukit_audit::Via) of
     /// `caller`.
+    ///
+    /// Write the id of `action` into the entry and that the user approved it in a session, for example as
+    /// `ActivityDecision::Approved` of `baukit_audit::activity`. The row of the action is gone after 30
+    /// days, and then the entry is the only proof.
     fn record_in(
         &self,
         connection: &mut PgConnection,
@@ -64,7 +75,19 @@ pub trait ActionRunner: Send + Sync + 'static {
         at: Timestamp,
     ) -> impl Future<Output = Result<(), PendingActionStoreError>> + Send;
 
-    /// Commits the transaction. Implement it when the product has to do something around its commits.
+    /// Records that the user rejected `action`, with its agent, its kind and its id.
+    ///
+    /// The action has no payload any more. An entry that names what it was about would keep what the
+    /// rejection removed.
+    fn record_rejection_in(
+        &self,
+        connection: &mut PgConnection,
+        action: &PendingAction,
+        at: Timestamp,
+    ) -> impl Future<Output = Result<(), PendingActionStoreError>> + Send;
+
+    /// Commits the transaction of an approval. Implement it when the product has to do something around
+    /// its commits.
     fn commit(
         &self,
         transaction: Transaction<'static, Postgres>,

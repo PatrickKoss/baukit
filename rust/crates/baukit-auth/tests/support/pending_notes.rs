@@ -59,7 +59,14 @@ pub async fn prepare(pool: &PgPool) -> Result<(), sqlx::Error> {
          CREATE TABLE note_log (
              owner_id UUID NOT NULL REFERENCES owners (id) ON DELETE CASCADE,
              note_id UUID NOT NULL,
-             credential_id UUID NOT NULL
+             credential_id UUID NOT NULL,
+             action_id UUID NOT NULL
+         );
+         CREATE TABLE rejection_log (
+             action_id UUID PRIMARY KEY,
+             credential_id UUID NOT NULL,
+             kind TEXT NOT NULL,
+             has_payload BOOLEAN NOT NULL
          );",
     )
     .execute(pool)
@@ -123,15 +130,44 @@ impl ActionRunner for DeleteNote {
         note_id: &Uuid,
         _at: Timestamp,
     ) -> Result<(), PendingActionStoreError> {
-        sqlx::query("INSERT INTO note_log (owner_id, note_id, credential_id) VALUES ($1, $2, $3)")
-            .bind(action.owner_id)
-            .bind(note_id)
-            .bind(caller.via().map(credential_id))
-            .execute(connection)
-            .await
-            .map_err(PendingActionStoreError::new)?;
+        sqlx::query(
+            "INSERT INTO note_log (owner_id, note_id, credential_id, action_id)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(action.owner_id)
+        .bind(note_id)
+        .bind(caller.via().map(credential_id))
+        .bind(action.id)
+        .execute(connection)
+        .await
+        .map_err(PendingActionStoreError::new)?;
         Ok(())
     }
+
+    async fn record_rejection_in(
+        &self,
+        connection: &mut PgConnection,
+        action: &PendingAction,
+        _at: Timestamp,
+    ) -> Result<(), PendingActionStoreError> {
+        sqlx::query(
+            "INSERT INTO rejection_log (action_id, credential_id, kind, has_payload)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(action.id)
+        .bind(credential_id(action.via))
+        .bind(&action.kind)
+        .bind(action.payload.is_some())
+        .execute(connection)
+        .await
+        .map_err(PendingActionStoreError::new)?;
+        Ok(())
+    }
+}
+
+/// The user in the app.
+pub fn session() -> Caller {
+    Caller::from_principal(&Principal::new("alice").with_session())
 }
 
 /// The services of one product over one database and one clock.
@@ -202,7 +238,7 @@ impl Product {
             .tokens
             .issue_at(owner_id, token, self.clock.now())
             .await?;
-        let principal = Principal::from_api_token("alice", issued.token);
+        let principal = Principal::from_stored_api_token("alice", issued.token);
         Ok(Caller::from_principal(&principal))
     }
 
@@ -254,11 +290,8 @@ pub fn question(
     version: i64,
 ) -> Result<NewPendingAction, TestError> {
     let payload = json!({"noteId": note_id, "version": version});
-    Ok(NewPendingAction::new(
-        owner_id,
-        caller,
-        DELETE_NOTE,
-        &[NOTES_DELETE],
-        payload,
-    )?)
+    Ok(
+        NewPendingAction::new(owner_id, caller, DELETE_NOTE, &[NOTES_DELETE], payload)?
+            .about(&note_id.to_string()),
+    )
 }

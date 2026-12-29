@@ -615,11 +615,14 @@ pending action, and the user approves or rejects it in the app.
 1. Mark the permission with `Permission::askable`. Only the actions `delete`, `send` and `spend` can
    carry the mark.
 2. Give each route that needs it the rule `Access::AsksFirst` and let the handler store the question.
-   Every other route refuses such an agent with 403 `must_ask_first`.
+   Every other route refuses such an agent with 403 `must_ask_first`. `assert_access_table` of
+   `baukit-test` fails for such a route whose handler does not ask.
 3. Pass the permissions to `ClientGrantService::with_ask_first` and `ApiTokenService::with_ask_first`.
 4. Write an `ActionRunner`, which runs an approved action, and build a `PostgresPendingActionStore`
    with it. Its docs have an example.
-5. Add routes for the list, the approval and the rejection, all with `Access::SessionOnly`.
+5. Add routes for the list, the approval and the rejection, all with `Access::SessionOnly`. Pass the
+   `Caller` of the request to the store. It refuses everything but a session, and it refuses an approval
+   of a user who may not do the action themselves.
 
 ```rust
 use axum::response::{IntoResponse, Response};
@@ -645,22 +648,26 @@ async fn ask_to_delete(
     }
     let payload = json!({ "noteId": note_id, "version": version });
     let question =
-        NewPendingAction::new(owner_id, caller, "note.delete", &[NOTES_DELETE], payload)?;
+        NewPendingAction::new(owner_id, caller, "note.delete", &[NOTES_DELETE], payload)?
+            .about(&note_id.to_string());
     let action = actions.ask(question).await?;
     Ok(Some(ApprovalRequired::new(&action, caller).into_response()))
 }
 ```
 
 The agent gets 202 with the code `approval_required`, the id of the action and the address of the
-settings page. The same question again gives the same action. An MCP tool returns the
-`ApprovalRequired` as its error.
+settings page. The same question again gives the same action. A question about the same object with
+another payload, such as a newer version, cancels the older one of that credential when both name the
+object with `about`. An MCP tool returns the `ApprovalRequired` as its error.
 
 | Case | Answer |
 |---|---|
+| The user rejected the same question in the last 24 hours | 409 `action_rejected`. The agent should stop |
 | The credential has 20 open actions | 429 `too_many_pending_actions` |
 | Another device decided first, or the action expired after 24 hours | 409 `action_decided` with the state |
 | The object changed since the question | 409 `action_outdated`. Nothing runs |
 | The credential reached its daily limit | 429 `grant_limit_reached`. The action still waits |
+| The approving user no longer has the permission | 403 `permission_denied`. The action still waits |
 | The user revoked the credential | 409 `action_decided` with `cancelled`. A reconnect does not bring the action back |
 | The account has no such action | 404 |
 
@@ -669,9 +676,28 @@ settings page. The same question again gives the same action. An MCP tool return
   Existing credentials and the grants of `with_own_clients` start without it.
 - `Caller::recheck` refuses a write of an agent that has to ask with `must_ask_first`, also when the
   user set that after the request passed the door.
+- `ask_first` needs the tables of this crate. An approval reads the credential again, so an API token has
+  to have its row in `api_tokens`. `ApiTokenVerifier` marks its principals so. For a token that another
+  verifier read from that table, use `Principal::from_stored_api_token`. A token from a table of the
+  product comes with `Principal::from_api_token`. It cannot ask, and `NewPendingAction::new` refuses it
+  with `OwnTokenTable`. `recheck_own_token` in a job does not look at `ask_first` at all.
+- `ActionRunner::record_in` and `record_rejection_in` write the entry of the answer into the feed of the
+  account. Store the id of the action and the answer, such as `ActivityDecision::Approved` in
+  `baukit-audit`. A rejection has no payload any more, so name only the agent, the kind and the id.
+- A spend calls `Caller::reserve_spend` last in `run_in`, with the id of the action as the operation ID,
+  and returns `ActionRun::Refused` with its error. The reservation does not ask again and stays inside the
+  daily spend limit. The approval counts one write.
 - A mail or a call to another service does not belong into `run_in`. Enqueue a job there with the id of
-  the action as its idempotency key. In the job, call `recheck_approved_send` right before the send. If
-  it refuses, store the code with `record_refused_send`, so the app can show "not sent".
+  the action as its key. In the job, first call `claim_approved_send`. It commits the claim and hands out a
+  `SendClaim` once per action. Then call `recheck_approved_send` with the claim right before the send.
+  When it or the provider refuses, pass the claim to `record_refused_send`, so the app can show
+  "not sent".
+- A retry gets no claim, because the worker before it may have sent. End the job then, and record nothing.
+  A worker that dies between the claim and the send loses that send. If the provider drops a repeated
+  idempotency key, send the id of the action as that key. Then a retry may go on with
+  `repeat_approved_send`.
+- The export of the account uses `export_for_owner`. It returns every stored action with its payload, also
+  those that the list hides.
 - The payload goes when the user decides. Text in it that the agent wrote is a quote. Show it as such,
   and describe the action from the product's own data.
 - Call `erase_owner_pending_actions` first in an erasure, because an approval locks its action first.

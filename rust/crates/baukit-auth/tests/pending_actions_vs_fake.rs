@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::{
     credential_recheck::{fixture, instant, owner},
-    pending_notes::{MovedClock, Product, TestError, note_of, prepare, question},
+    pending_notes::{MovedClock, Product, TestError, note_of, prepare, question, session},
 };
 
 const OWNERS: u64 = 2;
@@ -38,6 +38,7 @@ enum Command {
         owner: usize,
         credential: usize,
         note: u64,
+        version: i64,
     },
     Approve {
         owner: usize,
@@ -67,6 +68,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             owner,
             credential,
             note: rng.below(NOTES),
+            version: if rng.below(4) == 0 { 2 } else { 1 },
         },
         6..=8 => Command::Approve { owner, action },
         9 | 10 => Command::Reject { owner, action },
@@ -137,25 +139,30 @@ where
                 owner,
                 credential,
                 note,
+                version,
             } => {
                 let (owner_id, callers) = &self.owners[owner];
                 let note = Uuid::from_u128(note.into());
-                let question = question(*owner_id, &callers[credential], note, 1);
+                let question = question(*owner_id, &callers[credential], note, version);
                 let answer = self.store.ask(question.expect("question")).await;
                 self.observe(answer)
             }
             Command::Approve { owner, action } => {
                 let (owner_id, action_id) = (self.owners[owner].0, self.action(action));
-                let answer = self.store.approve(owner_id, action_id).await;
+                let answer = self.store.approve(&session(), owner_id, action_id).await;
                 self.observe(answer)
             }
             Command::Reject { owner, action } => {
                 let (owner_id, action_id) = (self.owners[owner].0, self.action(action));
-                let answer = self.store.reject(owner_id, action_id).await;
+                let answer = self.store.reject(&session(), owner_id, action_id).await;
                 self.observe(answer)
             }
             Command::List { owner } => {
-                match self.store.list_for_owner(self.owners[owner].0).await {
+                match self
+                    .store
+                    .list_for_owner(&session(), self.owners[owner].0)
+                    .await
+                {
                     Ok(listed) => {
                         let seen =
                             |action: &PendingAction| (self.numbers[&action.id], action.state);
@@ -220,6 +227,15 @@ impl ActionRunner for AnswerOnly {
     ) -> Result<(), PendingActionStoreError> {
         Ok(())
     }
+
+    async fn record_rejection_in(
+        &self,
+        _connection: &mut PgConnection,
+        _action: &PendingAction,
+        _at: Timestamp,
+    ) -> Result<(), PendingActionStoreError> {
+        Ok(())
+    }
 }
 
 async fn postgres(
@@ -279,7 +295,7 @@ mod memory {
                 let expires_at = instant() + SignedDuration::from_hours(24);
                 let token = NewApiToken::new("CLI", ["notes:delete"], expires_at);
                 let issued = tokens.issue_at(owner_id, token, instant()).await?;
-                let principal = Principal::from_api_token("alice", issued.token);
+                let principal = Principal::from_stored_api_token("alice", issued.token);
                 callers.push(Caller::from_principal(&principal));
             }
             owners.push((owner_id, callers));
@@ -358,6 +374,7 @@ async fn generated_streams_reach_every_outcome() {
         "listed several",
         "not found",
         &PendingActionError::Outdated.to_string(),
+        &PendingActionError::Rejected.to_string(),
     ] {
         assert!(outcomes.contains(outcome), "no stream reached {outcome}");
     }

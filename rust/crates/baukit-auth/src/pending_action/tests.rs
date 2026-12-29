@@ -11,7 +11,7 @@ const NOTES_READ: Permission = Permission::new("notes:read");
 const OWNER: Uuid = Uuid::from_u128(1);
 
 fn agent() -> Caller {
-    Caller::from_principal(&Principal::from_api_token(
+    Caller::from_principal(&Principal::from_stored_api_token(
         "alice",
         ApiToken {
             id: Uuid::from_u128(7),
@@ -150,4 +150,17 @@ async fn the_agent_learns_where_the_user_approves() {
     assert_eq!(body["actionId"], json!(action.id));
     assert_eq!(body["expiresAt"], "1970-01-02T00:00:00Z");
     assert_eq!(body["manageUrl"], "https://app.example/connections");
+}
+
+#[test]
+fn the_object_of_a_question_counts_per_kind_and_only_when_it_is_named() {
+    let about = |kind: &str, object: &str| {
+        let question = question(kind, json!({})).unwrap().about(object);
+        *question.object_hash().unwrap()
+    };
+    assert_eq!(about("note.delete", "a"), about("note.delete", "a"));
+    assert_ne!(about("note.delete", "a"), about("note.delete", "b"));
+    assert_ne!(about("note.delete", "a"), about("note.send", "a"));
+    let unnamed = question("note.delete", json!({})).unwrap();
+    assert_eq!(unnamed.object_hash(), None);
 }

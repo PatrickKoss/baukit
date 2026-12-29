@@ -232,6 +232,9 @@ assert_permission_table(&document, &SecurityTarget::router(router), &fixtures, &
 - for a route with permissions, as an API token that has all permissions of the table except one, once
   for each permission the route needs, and expects 403.
 - for a route for sessions, as an API token with every permission, and expects 403.
+- for a route with `Access::AsksFirst`, as an API token that has to ask, and expects 202, 404 or
+  `must_ask_first`. A route that answers 400, 415, 422 or 503 failed before it asked. The report lists it in
+  `unasked`, so test its question with a real request.
 
 ```rust,no_run
 # async fn product_test(

@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use baukit_audit::Via;
 use baukit_core::{
     clock::{Clock, SystemClock},
@@ -15,7 +13,7 @@ use uuid::Uuid;
 use super::{
     MAX_LISTED_PENDING_ACTIONS, MAX_OPEN_PENDING_ACTIONS, NewPendingAction, PendingAction,
     PendingActionError, PendingActionState, PendingActionStore, PendingActionStoreError,
-    RefusedSend,
+    REJECTED_QUESTION_PAUSE, RefusedSend,
 };
 use crate::{
     access::Caller,
@@ -32,7 +30,10 @@ mod send;
 pub(crate) use cleanup::purges;
 pub use cleanup::{erase_owner_pending_actions, purge_pending_actions};
 pub use runner::{ActionRun, ActionRunner};
-pub use send::{recheck_approved_send, record_refused_send};
+pub use send::{
+    SendClaim, claim_approved_send, recheck_approved_send, record_refused_send,
+    repeat_approved_send,
+};
 
 const CREDENTIAL_LOCK_NAMESPACE: &str = "baukit_auth.pending_actions:";
 const OAUTH_CLIENT: &str = "oauth_client";
@@ -107,7 +108,18 @@ macro_rules! action_columns {
 ///         _note_id: &Uuid,
 ///         _at: Timestamp,
 ///     ) -> Result<(), PendingActionStoreError> {
-///         // Write the activity entry of the deleted note here, with `caller.via()`.
+///         // Write the activity entry of the deleted note here, with `caller.via()`, the id of the
+///         // action and that the user approved it.
+///         Ok(())
+///     }
+///
+///     async fn record_rejection_in(
+///         &self,
+///         _connection: &mut PgConnection,
+///         _action: &PendingAction,
+///         _at: Timestamp,
+///     ) -> Result<(), PendingActionStoreError> {
+///         // Write that the user rejected the action, with its id, `via` and `kind`.
 ///         Ok(())
 ///     }
 /// }
@@ -190,6 +202,7 @@ impl<R: ActionRunner, C: Clock> PostgresPendingActionStore<R, C> {
     async fn run(
         &self,
         transaction: &mut Transaction<'static, Postgres>,
+        approver: &Caller,
         owner_id: Uuid,
         action_id: Uuid,
     ) -> Result<(PendingAction, R::Done), Refused> {
@@ -198,6 +211,13 @@ impl<R: ActionRunner, C: Clock> PostgresPendingActionStore<R, C> {
             .ok_or(PendingActionError::NotFound)?;
         let now = self.clock.now();
         action.check_open_at(now)?;
+        if !action
+            .permissions
+            .iter()
+            .all(|needed| approver.may_use(needed))
+        {
+            return Err(PendingActionError::PermissionDenied.into());
+        }
         let done = decide(
             transaction,
             owner_id,
@@ -207,12 +227,14 @@ impl<R: ActionRunner, C: Clock> PostgresPendingActionStore<R, C> {
         )
         .await?
         .ok_or(PendingActionError::NotFound)?;
-        let caller = Caller::approved(action.via, &action.permissions);
+        let caller = Caller::approved(action.via, &action.permissions, approver);
         lend_transaction(transaction).await?;
         let run = self.runner.run_in(transaction, &caller, &action).await?;
         take_back(transaction, "ActionRunner::run_in").await?;
-        let ActionRun::Done(result) = run else {
-            return Err(PendingActionError::Outdated.into());
+        let result = match run {
+            ActionRun::Done(result) => result,
+            ActionRun::Outdated => return Err(PendingActionError::Outdated.into()),
+            ActionRun::Refused(error) => return Err(error.into()),
         };
         let needed: Vec<_> = action.permissions.iter().map(String::as_str).collect();
         recheck_with(
@@ -264,12 +286,17 @@ impl<R: ActionRunner, C: Clock> PendingActionStore for PostgresPendingActionStor
         let now = self.clock.now();
         close_expired(&mut transaction, &action, now).await?;
         let known = same_question(&mut transaction, &action).await?;
-        let stored = match known {
-            Some(stored) => stored,
-            None if is_full(&mut transaction, &action).await? => {
+        let stored = if let Some(stored) = known {
+            stored
+        } else {
+            if was_rejected(&mut transaction, &action, now).await? {
+                return Err(PendingActionError::Rejected);
+            }
+            close_older(&mut transaction, &action, now).await?;
+            if is_full(&mut transaction, &action).await? {
                 return Err(PendingActionError::TooMany);
             }
-            None => insert(&mut transaction, action, now).await?,
+            insert(&mut transaction, action, now).await?
         };
         transaction.commit().await?;
         Ok(stored)
@@ -277,28 +304,43 @@ impl<R: ActionRunner, C: Clock> PendingActionStore for PostgresPendingActionStor
 
     async fn list_for_owner(
         &self,
+        reader: &Caller,
         owner_id: Uuid,
     ) -> Result<Vec<PendingAction>, PendingActionError> {
+        require_session(reader)?;
         let now = self.clock.now();
         let mut connection = self.pool.acquire().await?;
-        let listed = listed_actions(&mut connection, owner_id, now).await?;
-        let alive = alive_credentials(&mut connection, owner_id, &listed, now).await?;
-        Ok(listed
-            .into_iter()
-            .filter(|action| {
-                action.state != PendingActionState::Pending
-                    || credential_of(action.via).is_some_and(|(_, id)| alive.contains(&id))
-            })
-            .collect())
+        let alive = alive_credentials(&mut connection, owner_id, now).await?;
+        listed_actions(&mut connection, owner_id, &alive, now).await
+    }
+
+    async fn export_for_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> Result<Vec<PendingAction>, PendingActionError> {
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            action_columns!(),
+            " FROM pending_actions WHERE owner_id = $1 ORDER BY created_at, id"
+        ))
+        .bind(owner_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(pending_action).collect::<Result<_, _>>()?)
     }
 
     async fn approve(
         &self,
+        approver: &Caller,
         owner_id: Uuid,
         action_id: Uuid,
     ) -> Result<PendingAction, PendingActionError> {
+        require_session(approver)?;
         let mut transaction = self.runner.begin(&self.pool).await?;
-        match self.run(&mut transaction, owner_id, action_id).await {
+        let ran = self
+            .run(&mut transaction, approver, owner_id, action_id)
+            .await;
+        match ran {
             Ok((done, result)) => {
                 self.runner.commit(transaction, result).await?;
                 Ok(done)
@@ -313,10 +355,12 @@ impl<R: ActionRunner, C: Clock> PendingActionStore for PostgresPendingActionStor
 
     async fn reject(
         &self,
+        decider: &Caller,
         owner_id: Uuid,
         action_id: Uuid,
     ) -> Result<PendingAction, PendingActionError> {
-        let mut transaction = self.pool.begin().await?;
+        require_session(decider)?;
+        let mut transaction = self.runner.begin(&self.pool).await?;
         let action = lock_action(&mut transaction, owner_id, action_id)
             .await?
             .ok_or(PendingActionError::NotFound)?;
@@ -331,8 +375,22 @@ impl<R: ActionRunner, C: Clock> PendingActionStore for PostgresPendingActionStor
         )
         .await?
         .ok_or(PendingActionError::NotFound)?;
+        lend_transaction(&mut transaction).await?;
+        self.runner
+            .record_rejection_in(&mut transaction, &rejected, now)
+            .await?;
+        take_back(&mut transaction, "ActionRunner::record_rejection_in").await?;
         transaction.commit().await?;
         Ok(rejected)
+    }
+}
+
+/// Agents never see or answer the questions, also when a route has the wrong access rule.
+fn require_session(caller: &Caller) -> Result<(), PendingActionError> {
+    if caller.is_session() {
+        Ok(())
+    } else {
+        Err(PendingActionError::PermissionDenied)
     }
 }
 
@@ -453,6 +511,49 @@ async fn same_question(
     row.as_ref().map(pending_action).transpose()
 }
 
+/// Whether the user rejected the same question, whatever the agent asked in between.
+async fn was_rejected(
+    connection: &mut PgConnection,
+    action: &NewPendingAction,
+    now: Timestamp,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pending_actions
+             WHERE owner_id = $1 AND credential_id = $2 AND payload_hash = $3
+               AND state = 'rejected' AND decided_at > $4
+         )",
+    )
+    .bind(action.owner_id())
+    .bind(credential_of(action.via()).map(|(_, id)| id))
+    .bind(&action.payload_hash()[..])
+    .bind((now - REJECTED_QUESTION_PAUSE).to_sqlx())
+    .fetch_one(connection)
+    .await
+}
+
+/// Cancels the open question about the same object, which the new one replaces.
+async fn close_older(
+    connection: &mut PgConnection,
+    action: &NewPendingAction,
+    now: Timestamp,
+) -> Result<(), sqlx::Error> {
+    let Some(object_hash) = action.object_hash() else {
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE pending_actions SET state = 'cancelled', decided_at = $4, payload = NULL
+         WHERE owner_id = $1 AND credential_id = $2 AND object_hash = $3 AND state = 'pending'",
+    )
+    .bind(action.owner_id())
+    .bind(credential_of(action.via()).map(|(_, id)| id))
+    .bind(&object_hash[..])
+    .bind(now.to_sqlx())
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 async fn is_full(
     connection: &mut PgConnection,
     action: &NewPendingAction,
@@ -475,13 +576,14 @@ async fn insert(
     now: Timestamp,
 ) -> Result<PendingAction, sqlx::Error> {
     let payload_hash = *action.payload_hash();
+    let object_hash = action.object_hash().copied();
     let action = action.into_action(Uuid::now_v7(), now);
     let (via_kind, credential_id) = credential_of(action.via).unzip();
     let row = sqlx::query(concat!(
         "INSERT INTO pending_actions
              (id, owner_id, via_kind, credential_id, kind, permissions, payload, payload_hash,
-              created_at, expires_at, state)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending')
+              object_hash, created_at, expires_at, state)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending')
          RETURNING ",
         action_columns!()
     ))
@@ -493,6 +595,7 @@ async fn insert(
     .bind(action.permissions.iter().collect::<Vec<_>>())
     .bind(&action.payload)
     .bind(&payload_hash[..])
+    .bind(object_hash.as_ref().map(|hash| &hash[..]))
     .bind(action.created_at.to_sqlx())
     .bind(action.expires_at.to_sqlx())
     .fetch_one(connection)
@@ -500,9 +603,12 @@ async fn insert(
     pending_action(&row)
 }
 
+/// The open questions of `alive` credentials and the decided ones. The filter comes before the limit, so
+/// the questions of a revoked credential push out nothing.
 async fn listed_actions(
     connection: &mut PgConnection,
     owner_id: Uuid,
+    alive: &[Uuid],
     now: Timestamp,
 ) -> Result<Vec<PendingAction>, PendingActionError> {
     let limit = i64::try_from(MAX_LISTED_PENDING_ACTIONS).map_err(PendingActionStoreError::new)?;
@@ -510,56 +616,57 @@ async fn listed_actions(
         "SELECT ",
         action_columns!(),
         " FROM pending_actions
-         WHERE owner_id = $1 AND (state <> 'pending' OR expires_at > $2)
+         WHERE owner_id = $1
+           AND (state <> 'pending' OR (expires_at > $2 AND credential_id = ANY($3)))
          ORDER BY (state = 'pending') DESC, created_at DESC, id DESC
-         LIMIT $3"
+         LIMIT $4"
     ))
     .bind(owner_id)
     .bind(now.to_sqlx())
+    .bind(alive)
     .bind(limit)
     .fetch_all(connection)
     .await?;
     Ok(rows.iter().map(pending_action).collect::<Result<_, _>>()?)
 }
 
-/// The credentials behind the open actions that still work. It reads only a table that such an action
+/// The credentials with an open question that still work. It reads only a table that such a question
 /// names, because a product may not have the other one.
 async fn alive_credentials(
     connection: &mut PgConnection,
     owner_id: Uuid,
-    listed: &[PendingAction],
     now: Timestamp,
-) -> Result<BTreeSet<Uuid>, sqlx::Error> {
-    let asked = |wanted: &str| -> Vec<Uuid> {
-        listed
-            .iter()
-            .filter(|action| action.state == PendingActionState::Pending)
-            .filter_map(|action| credential_of(action.via))
-            .filter(|(kind, _)| *kind == wanted)
-            .map(|(_, id)| id)
-            .collect()
-    };
-    let mut alive = BTreeSet::new();
-    for (ids, statement) in [
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let mut alive = Vec::new();
+    for (via_kind, statement) in [
         (
-            asked(OAUTH_CLIENT),
+            OAUTH_CLIENT,
             "SELECT id FROM client_grants
              WHERE owner_id = $1 AND id = ANY($2) AND expires_at > $3
                AND revoked_at IS NULL AND replaced_at IS NULL",
         ),
         (
-            asked(API_TOKEN),
+            API_TOKEN,
             "SELECT id FROM api_tokens
              WHERE owner_id = $1 AND id = ANY($2) AND (expires_at IS NULL OR expires_at > $3)
                AND revoked_at IS NULL",
         ),
     ] {
-        if ids.is_empty() {
+        let asking: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT credential_id FROM pending_actions
+             WHERE owner_id = $1 AND via_kind = $2 AND state = 'pending' AND expires_at > $3",
+        )
+        .bind(owner_id)
+        .bind(via_kind)
+        .bind(now.to_sqlx())
+        .fetch_all(&mut *connection)
+        .await?;
+        if asking.is_empty() {
             continue;
         }
         let found: Vec<Uuid> = sqlx::query_scalar(statement)
             .bind(owner_id)
-            .bind(ids)
+            .bind(asking)
             .bind(now.to_sqlx())
             .fetch_all(&mut *connection)
             .await?;

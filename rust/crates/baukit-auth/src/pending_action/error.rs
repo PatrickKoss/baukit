@@ -14,6 +14,8 @@ use crate::{client_grant::adapter_error::AdapterError, credential_usage::GrantLi
 pub const ACTION_DECIDED_CODE: &str = "action_decided";
 /// Error code for an action whose object changed after the agent asked.
 pub const ACTION_OUTDATED_CODE: &str = "action_outdated";
+/// Error code for a question that the user rejected in the last 24 hours.
+pub const ACTION_REJECTED_CODE: &str = "action_rejected";
 /// Error code for an agent that has too many open questions.
 pub const TOO_MANY_PENDING_ACTIONS_CODE: &str = "too_many_pending_actions";
 
@@ -25,6 +27,10 @@ pub enum NewPendingActionError {
     /// The caller is the user's own session, the service itself or a client without a stored grant.
     #[error("only an API token or a connected client can ask the user")]
     NoCredential,
+    /// The API token has no row in `api_tokens`, so an approval could not read it again. See
+    /// [`Principal::from_stored_api_token`](crate::Principal::from_stored_api_token).
+    #[error("an API token in a table of the product cannot ask the user")]
+    OwnTokenTable,
     /// The kind is not 1 to 64 bytes of `a-z`, `0-9` and `._:-`.
     #[error("the kind of an action is 1 to 64 bytes of a-z, 0-9 and ._:-")]
     InvalidKind,
@@ -78,11 +84,16 @@ pub enum PendingActionError {
     /// The object changed after the agent asked. The action still waits, and the user can reject it.
     #[error("the object changed after the question")]
     Outdated,
+    /// The user rejected the same question of this credential in the last 24 hours. The agent should not
+    /// ask again.
+    #[error("the user rejected this less than 24 hours ago")]
+    Rejected,
     /// The credential already has the most open actions that it may have.
     #[error("too many actions wait for an approval")]
     TooMany,
-    /// The credential that asked no longer has one of the permissions. The action still waits.
-    #[error("the connection may no longer do this")]
+    /// The caller is no session of the user, or the user or the credential that asked no longer has one
+    /// of the permissions. The action still waits.
+    #[error("this may no longer be done")]
     PermissionDenied,
     /// The credential that asked reached its daily limit. The action still waits.
     #[error(transparent)]
@@ -110,6 +121,9 @@ impl From<PendingActionError> for ApiError {
             }
             PendingActionError::Outdated => {
                 Self::new(StatusCode::CONFLICT, ACTION_OUTDATED_CODE, text)
+            }
+            PendingActionError::Rejected => {
+                Self::new(StatusCode::CONFLICT, ACTION_REJECTED_CODE, text)
             }
             PendingActionError::TooMany => Self::new(
                 StatusCode::TOO_MANY_REQUESTS,

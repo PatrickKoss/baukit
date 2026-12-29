@@ -5,8 +5,8 @@ use baukit_auth::{
     client_grant::{ClientGrantChange, LimitChange, RecheckError},
     pending_action::{
         MAX_OPEN_PENDING_ACTIONS, PENDING_ACTION_LIFETIME, PendingAction, PendingActionError,
-        PendingActionState, PendingActionStore as _, erase_owner_pending_actions,
-        purge_pending_actions, recheck_approved_send, record_refused_send,
+        PendingActionState, PendingActionStore as _, claim_approved_send,
+        erase_owner_pending_actions, purge_pending_actions, repeat_approved_send,
     },
 };
 use baukit_core::clock::Clock as _;
@@ -15,10 +15,14 @@ use jiff::SignedDuration;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+mod answers;
+mod previous_release;
+mod sends;
+
 use crate::{
     credential_recheck::{fixture, instant, note_count, owner, wait_for_blocked_update},
     pending_notes::{
-        NOTES_DELETE, NOTES_READ, Product, TestError, credential_id, prepare, question,
+        NOTES_DELETE, NOTES_READ, Product, TestError, credential_id, prepare, question, session,
     },
 };
 
@@ -82,9 +86,10 @@ async fn a_delete_waits_and_two_approvals_run_it_once() -> Result<(), TestError>
         assert_eq!(note_count(&product.pool, owner_id).await?, 1);
         assert_eq!(product.writes(owner_id).await?, i64::try_from(count)?);
 
+        let approver = session();
         let (first, second) = tokio::join!(
-            product.actions.approve(owner_id, action.id),
-            product.actions.approve(owner_id, action.id),
+            product.actions.approve(&approver, owner_id, action.id),
+            product.actions.approve(&approver, owner_id, action.id),
         );
         let (done, late) = if first.is_ok() {
             (first?, second)
@@ -106,7 +111,10 @@ async fn a_delete_waits_and_two_approvals_run_it_once() -> Result<(), TestError>
             1
         );
         assert_eq!(product.writes(owner_id).await?, i64::try_from(count)? + 1);
-        assert_eq!(product.actions.list_for_owner(owner_id).await?[0], done);
+        assert_eq!(
+            product.actions.list_for_owner(&session(), owner_id).await?[0],
+            done
+        );
     }
     Ok(())
 }
@@ -119,23 +127,32 @@ async fn a_second_account_finds_no_action() -> Result<(), TestError> {
     let caller = product.asking_assistant(alice).await?;
     let (_, action) = product.ask_to_delete(alice, &caller).await?;
 
-    assert_eq!(product.actions.list_for_owner(bob).await?, []);
+    assert_eq!(product.actions.list_for_owner(&session(), bob).await?, []);
     for refused in [
-        product.actions.approve(bob, action.id).await,
-        product.actions.reject(bob, action.id).await,
-        product.actions.approve(alice, Uuid::now_v7()).await,
+        product.actions.approve(&session(), bob, action.id).await,
+        product.actions.reject(&session(), bob, action.id).await,
+        product
+            .actions
+            .approve(&session(), alice, Uuid::now_v7())
+            .await,
     ] {
         assert!(matches!(refused, Err(PendingActionError::NotFound)));
     }
     assert_eq!(
-        product.actions.list_for_owner(alice).await?,
+        product.actions.list_for_owner(&session(), alice).await?,
         std::slice::from_ref(&action)
     );
-    product.actions.approve(alice, action.id).await?;
+    assert_eq!(product.actions.export_for_owner(bob).await?, []);
+    product
+        .actions
+        .approve(&session(), alice, action.id)
+        .await?;
+    let claim = |owner_id| claim_approved_send(&product.pool, owner_id, action.id, &product.clock);
+    assert_eq!(claim(bob).await?, None);
+    assert!(claim(alice).await?.is_some());
     let mut connection = product.pool.acquire().await?;
-    let refused = recheck_approved_send(&mut connection, bob, action.id, &product.clock).await;
+    let refused = repeat_approved_send(&mut connection, bob, action.id, &product.clock).await;
     assert!(matches!(refused, Err(RecheckError::PermissionDenied)));
-    assert!(!record_refused_send(&product.pool, bob, action.id, "refused", &product.clock).await?);
     Ok(())
 }
 
@@ -150,14 +167,17 @@ async fn a_revoke_cancels_what_waits() -> Result<(), TestError> {
     ] {
         let (_, action) = product.ask_to_delete(owner_id, &caller).await?;
         product.end(owner_id, action.via).await?;
-        let listed = product.actions.list_for_owner(owner_id).await?;
+        let listed = product.actions.list_for_owner(&session(), owner_id).await?;
         assert!(listed.iter().all(|listed| listed.id != action.id));
         assert_eq!(
             stored_state(&product.pool, action.id).await?,
             ("pending".to_owned(), true)
         );
         for _ in 0..2 {
-            let refused = product.actions.approve(owner_id, action.id).await;
+            let refused = product
+                .actions
+                .approve(&session(), owner_id, action.id)
+                .await;
             assert_eq!(decided(refused), PendingActionState::Cancelled);
         }
         assert_eq!(
@@ -179,7 +199,8 @@ async fn a_changed_object_a_reached_limit_and_a_missing_permission_leave_the_act
     let caller = product.asking_assistant(owner_id).await?;
     let grant_id = credential_id(caller.via().ok_or("a grant")?);
     let (note_id, action) = product.ask_to_delete(owner_id, &caller).await?;
-    let approve = || product.actions.approve(owner_id, action.id);
+    let approver = session();
+    let approve = || product.actions.approve(&approver, owner_id, action.id);
 
     let set_version = async |version: i64| {
         sqlx::query("UPDATE notes SET version = $2 WHERE id = $1")
@@ -207,12 +228,18 @@ async fn a_changed_object_a_reached_limit_and_a_missing_permission_leave_the_act
     );
     product.grants.change(owner_id, grant_id, limited).await?;
     let (_, other) = product.ask_to_delete(owner_id, &caller).await?;
-    product.actions.approve(owner_id, other.id).await?;
+    product
+        .actions
+        .approve(&session(), owner_id, other.id)
+        .await?;
     let refused = approve().await;
     assert!(matches!(refused, Err(PendingActionError::LimitReached(_))));
 
     assert_eq!(product.log(owner_id).await?.len(), 1);
-    assert_eq!(product.actions.list_for_owner(owner_id).await?[0], action);
+    assert_eq!(
+        product.actions.list_for_owner(&session(), owner_id).await?[0],
+        action
+    );
     let unlimited = change(&[NOTES_READ, NOTES_DELETE], LimitChange::Remove);
     product.grants.change(owner_id, grant_id, unlimited).await?;
     assert_eq!(approve().await?.state, PendingActionState::Done);
@@ -227,7 +254,10 @@ async fn a_rejected_or_expired_action_never_runs() -> Result<(), TestError> {
     let owner_id = owner(&product.pool).await?;
     let caller = product.asking_assistant(owner_id).await?;
     let (_, rejected) = product.ask_to_delete(owner_id, &caller).await?;
-    let answer = product.actions.reject(owner_id, rejected.id).await?;
+    let answer = product
+        .actions
+        .reject(&session(), owner_id, rejected.id)
+        .await?;
     assert_eq!(answer.state, PendingActionState::Rejected);
     assert_eq!(answer.payload, None);
 
@@ -237,8 +267,14 @@ async fn a_rejected_or_expired_action_never_runs() -> Result<(), TestError> {
         (rejected.id, PendingActionState::Rejected),
         (expired.id, PendingActionState::Cancelled),
     ] {
-        assert_eq!(decided(product.actions.approve(owner_id, id).await), state);
-        assert_eq!(decided(product.actions.reject(owner_id, id).await), state);
+        assert_eq!(
+            decided(product.actions.approve(&session(), owner_id, id).await),
+            state
+        );
+        assert_eq!(
+            decided(product.actions.reject(&session(), owner_id, id).await),
+            state
+        );
     }
     assert_eq!(note_count(&product.pool, owner_id).await?, 2);
 
@@ -260,8 +296,9 @@ async fn one_credential_has_a_limited_number_of_open_questions() -> Result<(), T
     let (_container, product) = product().await?;
     let owner_id = owner(&product.pool).await?;
     let caller = product.asking_assistant(owner_id).await?;
-    let ask = |caller, version| {
-        let question = question(owner_id, caller, Uuid::nil(), version);
+    let ask = |caller, version: i64| {
+        let note_id = Uuid::from_u128(u128::from(version.unsigned_abs()));
+        let question = question(owner_id, caller, note_id, 1);
         async { Ok::<_, TestError>(product.actions.ask(question?).await) }
     };
     let last = i64::try_from(MAX_OPEN_PENDING_ACTIONS)? - 1;
@@ -279,40 +316,6 @@ async fn one_credential_has_a_limited_number_of_open_questions() -> Result<(), T
     ask(&caller, 0).await??;
     let token = product.asking_token(owner_id).await?;
     ask(&token, 0).await??;
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker; mandatory in the full local gate"]
-async fn the_job_of_an_approved_send_checks_the_credential_again() -> Result<(), TestError> {
-    let (_container, product) = product().await?;
-    let owner_id = owner(&product.pool).await?;
-    let caller = product.asking_assistant(owner_id).await?;
-    let (_, action) = product.ask_to_delete(owner_id, &caller).await?;
-    let check = async || {
-        let mut transaction = product.pool.begin().await?;
-        recheck_approved_send(&mut transaction, owner_id, action.id, &product.clock).await
-    };
-    let refuse =
-        |code| record_refused_send(&product.pool, owner_id, action.id, code, &product.clock);
-    assert!(matches!(check().await, Err(RecheckError::PermissionDenied)));
-    assert!(!refuse("too_early").await?);
-
-    product.actions.approve(owner_id, action.id).await?;
-    assert_eq!(check().await?, action.via);
-    assert_eq!(product.writes(owner_id).await?, 1);
-
-    product.end(owner_id, action.via).await?;
-    let refusal = check().await.err().ok_or("a dead grant sends nothing")?;
-    let code = refusal.refusal_code().ok_or("a final refusal")?;
-    assert_eq!(code, "grant_required");
-    assert!(refuse(code).await?);
-    assert!(!refuse("later").await?);
-    let listed = product.actions.list_for_owner(owner_id).await?;
-    assert_eq!(listed[0].state, PendingActionState::Done);
-    let refused = listed[0].refused_send.as_ref().ok_or("not sent")?;
-    assert_eq!(refused.code, "grant_required");
-    assert_eq!(refused.at, product.clock.now());
     Ok(())
 }
 
@@ -362,7 +365,8 @@ async fn a_revoke_that_waits_for_an_approval_does_not_stop_it() -> Result<(), Te
         .execute(&mut *held)
         .await?;
     let actions = product.actions.clone();
-    let approving = tokio::spawn(async move { actions.approve(owner_id, action.id).await });
+    let approving =
+        tokio::spawn(async move { actions.approve(&session(), owner_id, action.id).await });
     wait_for_blocked_update(&product.pool).await?;
     let revoke = product.end(owner_id, action.via);
     tokio::time::timeout(Duration::from_secs(20), revoke).await??;
@@ -412,5 +416,28 @@ async fn the_purge_drops_old_payloads_and_later_the_rows() -> Result<(), TestErr
         erase_owner_pending_actions(&product.pool, owner_id).await?,
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_action_that_expires_while_its_approval_waits_does_not_run() -> Result<(), TestError> {
+    let (_container, product) = product().await?;
+    let owner_id = owner(&product.pool).await?;
+    let caller = product.asking_assistant(owner_id).await?;
+    let (_, action) = product.ask_to_delete(owner_id, &caller).await?;
+    let mut held = product.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM pending_actions WHERE id = $1 FOR UPDATE")
+        .bind(action.id)
+        .execute(&mut *held)
+        .await?;
+    let actions = product.actions.clone();
+    let approving =
+        tokio::spawn(async move { actions.approve(&session(), owner_id, action.id).await });
+    wait_for_blocked_update(&product.pool).await?;
+    product.clock.advance(PENDING_ACTION_LIFETIME);
+    held.commit().await?;
+    assert_eq!(decided(approving.await?), PendingActionState::Cancelled);
+    assert_eq!(note_count(&product.pool, owner_id).await?, 1);
     Ok(())
 }

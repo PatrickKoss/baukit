@@ -8,6 +8,7 @@ use axum::{
 use baukit_auth::{
     ApiToken, Principal,
     access::{Access, AccessTable},
+    ask_first::MUST_ASK_FIRST_CODE,
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -38,6 +39,9 @@ pub struct AccessTableReport {
     pub guarded: Vec<String>,
     /// Routes that the table declares public. The check does not call them.
     pub public: Vec<String>,
+    /// Routes with [`Access::AsksFirst`] that failed before they asked, because the request has no
+    /// body or a store is down. Test the question of each one with a real request.
+    pub unasked: Vec<String>,
 }
 
 impl fmt::Display for AccessTableReport {
@@ -49,6 +53,12 @@ impl fmt::Display for AccessTableReport {
         )?;
         for route in &self.public {
             writeln!(formatter, "public: {route}")?;
+        }
+        for route in &self.unasked {
+            writeln!(
+                formatter,
+                "failed before it asked, test the question itself: {route}"
+            )?;
         }
         Ok(())
     }
@@ -90,6 +100,10 @@ impl std::error::Error for AccessTableViolations {}
 /// - A route with permissions answers 403 `permission_denied` to an API token that has every permission of
 ///   the table except one, once for each permission the route needs.
 /// - A route for sessions answers the same to an API token with every permission of the table.
+/// - A route with [`Access::AsksFirst`] answers 202, 404 or `must_ask_first` to an API token with every
+///   permission that has to ask for those of the route. Any other answer means that the handler forgot
+///   to ask. A route that answers 400, 415 or 422, because the request has no body, or 503, because
+///   a store is down, is listed as [`unasked`](AccessTableReport::unasked).
 ///
 /// A handler that sits outside the layer answers something else, and the error names it. It has then
 /// run, so use a test database. No request has a body, and each path parameter is a nil UUID.
@@ -162,6 +176,7 @@ pub async fn check_access_table_with_callers(
     let mut report = AccessTableReport {
         guarded: Vec::new(),
         public: Vec::new(),
+        unasked: Vec::new(),
     };
     for (method, path, access) in table.rules() {
         let label = format!("{method} {path}");
@@ -181,6 +196,18 @@ pub async fn check_access_table_with_callers(
             if !answer.denies_permission() {
                 violations.push(format!(
                     "{label}: {}: expected 403 {DENIED_CODE}, got {answer}",
+                    agent.name
+                ));
+            }
+        }
+        if let Some(agent) = asking_agent(access, &every_permission) {
+            let principal = agent.principal(next_caller().await);
+            let answer = send(router, method, path, Some(principal)).await;
+            if answer.fails_before_asking() {
+                report.unasked.push(label.clone());
+            } else if !answer.asks_first() {
+                violations.push(format!(
+                    "{label}: {}: expected 202, 404 or {MUST_ASK_FIRST_CODE}, got {answer}",
                     agent.name
                 ));
             }
@@ -236,6 +263,7 @@ fn report_or_panic(result: Result<AccessTableReport, AccessTableViolations>) -> 
 struct Agent {
     name: String,
     permissions: Vec<&'static str>,
+    ask_first: Vec<&'static str>,
 }
 
 impl Agent {
@@ -246,7 +274,7 @@ impl Agent {
             name: SUBJECT.to_owned(),
             display_prefix: String::new(),
             grants: self.permissions.iter().copied().map(Into::into).collect(),
-            ask_first: BTreeSet::new(),
+            ask_first: self.ask_first.iter().copied().map(Into::into).collect(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
             created_at: Timestamp::UNIX_EPOCH,
@@ -254,7 +282,7 @@ impl Agent {
             last_used_at: None,
             revoked_at: None,
         };
-        Principal::from_api_token(caller.subject, token)
+        Principal::from_stored_api_token(caller.subject, token)
     }
 }
 
@@ -273,6 +301,7 @@ fn refused_agents(access: Access, every_permission: &BTreeSet<&'static str>) -> 
         Access::SessionOnly => vec![Agent {
             name: "an API token with every permission".to_owned(),
             permissions: every_permission.iter().copied().collect(),
+            ask_first: Vec::new(),
         }],
         Access::Granted(needed) | Access::AsksFirst(needed) => needed
             .iter()
@@ -283,9 +312,26 @@ fn refused_agents(access: Access, every_permission: &BTreeSet<&'static str>) -> 
                     .copied()
                     .filter(|permission| *permission != missing.as_str())
                     .collect(),
+                ask_first: Vec::new(),
             })
             .collect(),
     }
+}
+
+/// An agent that may use the route and has to ask the user before each use.
+fn asking_agent(access: Access, every_permission: &BTreeSet<&'static str>) -> Option<Agent> {
+    let Access::AsksFirst(needed) = access else {
+        return None;
+    };
+    Some(Agent {
+        name: "an API token that has to ask first".to_owned(),
+        permissions: every_permission.iter().copied().collect(),
+        ask_first: needed
+            .iter()
+            .filter(|permission| permission.is_askable())
+            .map(|permission| permission.as_str())
+            .collect(),
+    })
 }
 
 fn undeclared(table: &AccessTable, document: &OpenApi) -> Vec<String> {
@@ -309,6 +355,21 @@ struct Answer {
 impl Answer {
     fn denies_permission(&self) -> bool {
         self.status == StatusCode::FORBIDDEN && self.code.as_deref() == Some(DENIED_CODE)
+    }
+
+    fn asks_first(&self) -> bool {
+        matches!(self.status, StatusCode::ACCEPTED | StatusCode::NOT_FOUND)
+            || self.code.as_deref() == Some(MUST_ASK_FIRST_CODE)
+    }
+
+    fn fails_before_asking(&self) -> bool {
+        matches!(
+            self.status,
+            StatusCode::BAD_REQUEST
+                | StatusCode::UNSUPPORTED_MEDIA_TYPE
+                | StatusCode::UNPROCESSABLE_ENTITY
+                | StatusCode::SERVICE_UNAVAILABLE
+        )
     }
 }
 

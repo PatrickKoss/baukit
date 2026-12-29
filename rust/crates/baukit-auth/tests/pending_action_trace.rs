@@ -19,8 +19,8 @@ use baukit_auth::{
     pending_action::{
         ActionRun, ActionRunner, NewPendingAction, PENDING_ACTION_LIFETIME, PendingAction,
         PendingActionError, PendingActionState, PendingActionStore as _, PendingActionStoreError,
-        PostgresPendingActionStore, erase_owner_pending_actions, purge_pending_actions,
-        recheck_approved_send,
+        PostgresPendingActionStore, claim_approved_send, erase_owner_pending_actions,
+        purge_pending_actions, recheck_approved_send, record_refused_send,
     },
 };
 use baukit_core::clock::Clock as _;
@@ -35,6 +35,7 @@ use crate::{
     credential_recheck::{fixture, instant, owner},
     pending_notes::{
         MovedClock, NOTES_DELETE, NOTES_READ, Product, TestError, credential_id, note_of, prepare,
+        session,
     },
 };
 
@@ -42,6 +43,7 @@ const MODEL: &str = "PendingAction";
 const DEVICE: &str = "d1";
 const AGENT: &str = "agent";
 const USER: &str = "owner";
+const WORKER: &str = "worker";
 const SEEDS: u64 = 24;
 const STEPS: usize = 60;
 const MAX_ACTIONS: usize = 18;
@@ -64,6 +66,7 @@ struct Tracked {
     interleaved: usize,
     refused: usize,
     ran: usize,
+    crashed: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -117,6 +120,7 @@ impl Account {
                 interleaved: 0,
                 refused: 0,
                 ran: 0,
+                crashed: 0,
             }),
         };
         account.allow(grant, AskFirstChange::keep()).await?;
@@ -346,6 +350,15 @@ impl ActionRunner for Interleaving {
             args: {}, state: { phase: "checked" });
         Ok(())
     }
+
+    async fn record_rejection_in(
+        &self,
+        _connection: &mut PgConnection,
+        _action: &PendingAction,
+        _at: Timestamp,
+    ) -> Result<(), PendingActionStoreError> {
+        Ok(())
+    }
 }
 
 struct World {
@@ -397,13 +410,22 @@ impl World {
         }
         let payload = json!({"noteId": self.account.note_id, "version": version});
         let owner_id = self.account.owner_id;
-        let question = NewPendingAction::new(owner_id, &caller, kind, &[NOTES_DELETE], payload)?;
-        let action = self.store.ask(question).await?;
+        let question = NewPendingAction::new(owner_id, &caller, kind, &[NOTES_DELETE], payload)?
+            .about(&self.account.note_id.to_string());
+        let action = match self.store.ask(question).await {
+            Err(PendingActionError::Rejected) => return Ok(()),
+            answer => answer?,
+        };
         self.account.close_expired(Some(grant)).await;
         let number = {
             let mut tracked = self.account.tracked();
             if tracked.actions.iter().any(|asked| asked.id == action.id) {
                 return Ok(());
+            }
+            for older in &mut tracked.actions {
+                if older.grant == grant && older.kind == kind {
+                    older.is_pending = false;
+                }
             }
             tracked.actions.push(Asked {
                 id: action.id,
@@ -435,7 +457,7 @@ impl World {
         account.tracked().phase = Phase::Arrived;
         trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Approve",
             args: { action: small(index + 1) }, state: {});
-        let answer = self.store.approve(account.owner_id, id).await;
+        let answer = self.store.approve(&session(), account.owner_id, id).await;
         let phase = account.tracked().phase;
         match (phase, answer) {
             (Phase::Arrived, Err(PendingActionError::Decided(_))) => {
@@ -484,7 +506,8 @@ impl World {
         let Some((index, id)) = self.pick() else {
             return Ok(());
         };
-        match self.store.reject(self.account.owner_id, id).await {
+        let owner_id = self.account.owner_id;
+        match self.store.reject(&session(), owner_id, id).await {
             Ok(_) => {
                 self.account.tracked().actions[index].is_pending = false;
                 trace_event!(self.account.sink, model: MODEL, node: USER, event: "Reject",
@@ -496,35 +519,65 @@ impl World {
         }
     }
 
+    fn queued_job(&self) -> Option<(usize, Uuid)> {
+        let tracked = self.account.tracked();
+        let found = tracked.actions.iter().position(|asked| asked.has_job)?;
+        Some((found, tracked.actions[found].id))
+    }
+
+    /// Whether the worker dies here. The queue then runs the job again.
+    async fn crashes(&self, index: usize) -> bool {
+        let account = &self.account;
+        if account.below(4) > 0 {
+            return false;
+        }
+        account.tracked().crashed += 1;
+        trace_event!(account.sink, model: MODEL, node: WORKER, event: "JobCrash",
+            args: { action: small(index + 1) }, state: {});
+        true
+    }
+
+    fn end_job(&self, index: usize) {
+        self.account.tracked().actions[index].has_job = false;
+    }
+
     async fn run_job(&self) -> Result<bool, TestError> {
         let account = &self.account;
-        let job = {
-            let mut tracked = account.tracked();
-            tracked
-                .actions
-                .iter_mut()
-                .enumerate()
-                .find(|(_, asked)| asked.has_job)
-                .map(|(index, asked)| {
-                    asked.has_job = false;
-                    (index, asked.id)
-                })
-        };
-        let Some((index, id)) = job else {
+        let Some((index, id)) = self.queued_job() else {
             return Ok(false);
         };
-        let product = &account.product;
-        let mut transaction = product.pool.begin().await?;
-        let checked =
-            recheck_approved_send(&mut transaction, account.owner_id, id, &product.clock).await;
+        let Product { pool, clock, .. } = &account.product;
+        let claim = claim_approved_send(pool, account.owner_id, id, clock).await?;
+        trace_event!(account.sink, model: MODEL, node: WORKER, event: "ClaimSend",
+            args: { action: small(index + 1) }, state: { claimed: claim.is_some() });
+        let Some(claim) = claim else {
+            self.end_job(index);
+            return Ok(true);
+        };
+        if self.crashes(index).await {
+            return Ok(true);
+        }
+        let mut transaction = pool.begin().await?;
+        let checked = recheck_approved_send(&mut transaction, &claim, clock).await;
         transaction.commit().await?;
-        let is_sent = match checked {
-            Ok(_) => true,
-            Err(RecheckError::GrantRequired(_) | RecheckError::PermissionDenied) => false,
+        let refusal = match checked {
+            Ok(_) => None,
+            Err(error @ (RecheckError::GrantRequired(_) | RecheckError::PermissionDenied)) => {
+                error.refusal_code()
+            }
             Err(error) => return Err(error.into()),
         };
-        trace_event!(account.sink, model: MODEL, node: "worker", event: "RunJob",
-            args: { action: small(index + 1), sent: is_sent }, state: {});
+        trace_event!(account.sink, model: MODEL, node: WORKER, event: "RunJob",
+            args: { action: small(index + 1), sent: refusal.is_none() }, state: {});
+        if let Some(code) = refusal {
+            record_refused_send(pool, claim, code, clock).await?;
+        } else if self.crashes(index).await {
+            return Ok(true);
+        } else {
+            trace_event!(account.sink, model: MODEL, node: WORKER, event: "FinishJob",
+                args: { action: small(index + 1) }, state: {});
+        }
+        self.end_job(index);
         Ok(true)
     }
 
@@ -617,7 +670,7 @@ impl World {
 async fn pending_action_trace_matches_the_model() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     prepare(&pool).await?;
-    let (mut ran, mut refused, mut interleaved) = (0, 0, 0);
+    let (mut ran, mut refused, mut interleaved, mut crashed) = (0, 0, 0, 0);
     for seed in 0..SEEDS {
         let run = TraceRun::new("pending_action_trace_matches_the_model", seed)?;
         let mut world = World::new(&pool, seed, SelectedTraceSink::from_env(run)).await?;
@@ -629,10 +682,12 @@ async fn pending_action_trace_matches_the_model() -> Result<(), TestError> {
         world.account.sink.finish().await?;
         let tracked = world.account.tracked();
         ran += tracked.ran;
+        crashed += tracked.crashed;
         refused += tracked.refused;
         interleaved += tracked.interleaved;
     }
     assert!(ran > 0, "no seed ran an approved action");
+    assert!(crashed > 0, "no seed stopped the job of a send");
     assert!(refused > 0, "no seed refused an approval at its recheck");
     assert!(
         interleaved > 0,

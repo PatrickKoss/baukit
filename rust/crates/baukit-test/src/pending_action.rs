@@ -4,9 +4,13 @@ use std::{
 };
 
 use baukit_audit::Via;
-use baukit_auth::pending_action::{
-    MAX_LISTED_PENDING_ACTIONS, MAX_OPEN_PENDING_ACTIONS, NewPendingAction, PendingAction,
-    PendingActionError, PendingActionState, PendingActionStore, PendingActionStoreError,
+use baukit_auth::{
+    access::Caller,
+    pending_action::{
+        MAX_LISTED_PENDING_ACTIONS, MAX_OPEN_PENDING_ACTIONS, NewPendingAction, PendingAction,
+        PendingActionError, PendingActionState, PendingActionStore, PendingActionStoreError,
+        REJECTED_QUESTION_PAUSE,
+    },
 };
 use baukit_core::clock::{Clock, SystemClock};
 use uuid::Uuid;
@@ -40,6 +44,7 @@ struct StoreState {
 struct Stored {
     action: PendingAction,
     payload_hash: [u8; 32],
+    object_hash: Option<[u8; 32]>,
 }
 
 impl<R> InMemoryPendingActionStore<R>
@@ -81,6 +86,14 @@ impl<R, C> InMemoryPendingActionStore<R, C> {
     /// Makes every later operation fail.
     pub fn fail_with(&self, error: PendingActionStoreError) {
         self.lock().failure = Some(error);
+    }
+
+    fn check_session(&self, caller: &Caller) -> Result<(), PendingActionError> {
+        if caller.is_session() {
+            self.check()
+        } else {
+            Err(PendingActionError::PermissionDenied)
+        }
     }
 
     fn check(&self) -> Result<(), PendingActionError> {
@@ -130,14 +143,40 @@ where
         {
             return Ok(known.action.clone());
         }
-        if open.len() >= MAX_OPEN_PENDING_ACTIONS {
+        if state.actions.iter().any(|stored| {
+            of_credential(stored)
+                && stored.action.state == PendingActionState::Rejected
+                && stored.payload_hash == *question.payload_hash()
+                && stored
+                    .action
+                    .decided_at
+                    .is_some_and(|at| at > now - REJECTED_QUESTION_PAUSE)
+        }) {
+            return Err(PendingActionError::Rejected);
+        }
+        let object_hash = question.object_hash().copied();
+        let is_older = |stored: &Stored| {
+            of_credential(stored)
+                && stored.action.is_open_at(now)
+                && object_hash.is_some()
+                && stored.object_hash == object_hash
+        };
+        let staying = open.iter().filter(|stored| !is_older(stored)).count();
+        if staying >= MAX_OPEN_PENDING_ACTIONS {
             return Err(PendingActionError::TooMany);
+        }
+        for stored in state.actions.iter_mut().filter(|stored| is_older(stored)) {
+            stored.action = stored
+                .action
+                .clone()
+                .decided(PendingActionState::Cancelled, now);
         }
         let payload_hash = *question.payload_hash();
         let action = question.into_action(Uuid::now_v7(), now);
         state.actions.push(Stored {
             action: action.clone(),
             payload_hash,
+            object_hash,
         });
         Ok(action)
     }
@@ -164,8 +203,20 @@ where
         listed
     }
 
+    fn answer_export(&self, owner_id: Uuid) -> Vec<PendingAction> {
+        let state = self.lock();
+        let actions = state.actions.iter().map(|stored| &stored.action);
+        let mut exported: Vec<_> = actions
+            .filter(|action| action.owner_id == owner_id)
+            .cloned()
+            .collect();
+        exported.sort_by_key(|action| (action.created_at, action.id));
+        exported
+    }
+
     fn decide(
         &self,
+        decider: &Caller,
         owner_id: Uuid,
         action_id: Uuid,
         wanted: PendingActionState,
@@ -179,6 +230,10 @@ where
             .ok_or(PendingActionError::NotFound)?;
         stored.action.check_open_at(now)?;
         if wanted == PendingActionState::Done {
+            let needed = &stored.action.permissions;
+            if !needed.iter().all(|needed| decider.may_use(needed)) {
+                return Err(PendingActionError::PermissionDenied);
+            }
             if ended.contains(&stored.action.via) {
                 let cancelled = PendingActionState::Cancelled;
                 stored.action = stored.action.clone().decided(cancelled, now);
@@ -205,30 +260,45 @@ where
 
     fn list_for_owner(
         &self,
+        reader: &Caller,
         owner_id: Uuid,
     ) -> impl Future<Output = Result<Vec<PendingAction>, PendingActionError>> + Send {
-        ready(self.check().map(|()| self.answer_list(owner_id)))
+        ready(
+            self.check_session(reader)
+                .map(|()| self.answer_list(owner_id)),
+        )
+    }
+
+    fn export_for_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<PendingAction>, PendingActionError>> + Send {
+        ready(self.check().map(|()| self.answer_export(owner_id)))
     }
 
     fn approve(
         &self,
+        approver: &Caller,
         owner_id: Uuid,
         action_id: Uuid,
     ) -> impl Future<Output = Result<PendingAction, PendingActionError>> + Send {
         ready(
-            self.check()
-                .and_then(|()| self.decide(owner_id, action_id, PendingActionState::Done)),
+            self.check_session(approver).and_then(|()| {
+                self.decide(approver, owner_id, action_id, PendingActionState::Done)
+            }),
         )
     }
 
     fn reject(
         &self,
+        decider: &Caller,
         owner_id: Uuid,
         action_id: Uuid,
     ) -> impl Future<Output = Result<PendingAction, PendingActionError>> + Send {
         ready(
-            self.check()
-                .and_then(|()| self.decide(owner_id, action_id, PendingActionState::Rejected)),
+            self.check_session(decider).and_then(|()| {
+                self.decide(decider, owner_id, action_id, PendingActionState::Rejected)
+            }),
         )
     }
 }
