@@ -133,10 +133,10 @@ describe('a changed grant', () => {
     });
   });
 
-  it('keeps the daily limit that the form does not show', () => {
+  it('leaves out the daily limit that the form does not show, so the server keeps it', () => {
     const limited = { ...GRANT, writeLimitPerDay: 20 };
     const form = { ...grantForm(limited), label: 'Phone' };
-    expect(grantChange(limited, form, NOW)).toMatchObject({ writeLimitPerDay: 20 });
+    expect(grantChange(limited, form, NOW)).not.toHaveProperty('writeLimitPerDay');
   });
 
   it('is not changed by a scope that was unchecked and checked again', () => {

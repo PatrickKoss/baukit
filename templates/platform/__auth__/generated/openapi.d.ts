@@ -417,7 +417,7 @@ export interface components {
              */
             writeLimitPerDay?: number | null;
         };
-        /** @description Replaces all four fields. Without `label` the client has no name. */
+        /** @description Replaces the label, the permissions and the expiry. Without `label` the client has no name. */
         ChangeAgentGrantRequest: {
             /**
              * Format: date-time
@@ -428,7 +428,7 @@ export interface components {
             permissions: string[];
             /**
              * Format: int32
-             * @description Most writes on one day in UTC. Without it there is no limit.
+             * @description Most writes on one day in UTC. Without it the limit stays, and `null` removes it.
              */
             writeLimitPerDay?: number | null;
         };

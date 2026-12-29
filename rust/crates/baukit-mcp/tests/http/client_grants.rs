@@ -2,7 +2,7 @@ use baukit_auth::{
     access::Caller,
     client_grant::{
         ClientGrant, ClientGrantChange, ClientGrantService, ClientGrantStoreError, GrantCheck,
-        GrantOwner, GrantOwnerError, GrantRequired, ManageUrl,
+        GrantOwner, GrantOwnerError, GrantRequired, LimitChange, ManageUrl,
     },
 };
 use baukit_mcp::{AuthenticationPolicy, ClientGrantPolicy};
@@ -101,7 +101,7 @@ impl World {
                 .map(|permission| permission.as_str().to_owned())
                 .collect(),
             expires_at: grant.expires_at,
-            write_limit_per_day: None,
+            write_limit_per_day: LimitChange::Keep,
         };
         self.grants()
             .change(self.owner_id, grant.id, change)

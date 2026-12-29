@@ -4,8 +4,8 @@
 use std::{collections::BTreeSet, error::Error, num::NonZeroU32};
 
 use baukit_auth::client_grant::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, NewClientGrant, PostgresClientGrantStore,
-    ReplacementGrant,
+    ClientGrant, ClientGrantChange, ClientGrantStore, LimitChange, NewClientGrant,
+    PostgresClientGrantStore, ReplacementGrant,
 };
 use baukit_test::{
     DifferentialConfig, DifferentialRng, DifferentialSubject, InMemoryClientGrantStore,
@@ -45,7 +45,7 @@ enum Command {
         target: Target,
         labelled: bool,
         writes: bool,
-        write_limit: u32,
+        write_limit: LimitChange,
         lifetime_s: u64,
     },
     Revoke(Target),
@@ -79,7 +79,11 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             target,
             labelled: rng.below(4) > 0,
             writes: rng.below(2) == 0,
-            write_limit: u32::try_from(rng.below(3)).unwrap_or(0),
+            write_limit: match rng.below(4) {
+                0 => LimitChange::Keep,
+                1 => LimitChange::Remove,
+                _ => NonZeroU32::new(20).map_or(LimitChange::Remove, LimitChange::Set),
+            },
             lifetime_s,
         },
         4 => Command::Revoke(target),
@@ -173,7 +177,7 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                     ClientGrantChange {
                         label: labelled.then(|| "Work laptop".to_owned()),
                         permissions: permissions(if writes { &["notes:write"] } else { &[] }),
-                        write_limit_per_day: NonZeroU32::new(write_limit),
+                        write_limit_per_day: write_limit,
                         expires_at: instant(target.at_s + lifetime_s),
                     },
                     instant(target.at_s),

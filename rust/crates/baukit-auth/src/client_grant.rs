@@ -36,6 +36,7 @@ use baukit_core::{
     limits::check_no_nul,
 };
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
 use self::adapter_error::AdapterError;
@@ -150,15 +151,49 @@ pub struct ReplacementGrant {
     pub expires_at: Timestamp,
 }
 
-/// What a user sets on an active grant. It replaces all four values.
+/// What a change does with a daily limit.
+///
+/// In a request it is the field's value: missing keeps the limit, with `#[serde(default)]` on the
+/// field, `null` removes it and a number sets it. A client that does not know the field then takes no
+/// limit away.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LimitChange<L = NonZeroU32> {
+    /// Leaves the limit as it is stored.
+    #[default]
+    Keep,
+    /// No limit.
+    Remove,
+    /// The new limit.
+    Set(L),
+}
+
+impl<L> LimitChange<L> {
+    /// The limit after the change of a credential whose limit is `stored`.
+    #[must_use]
+    pub fn applied_to(self, stored: Option<L>) -> Option<L> {
+        match self {
+            Self::Keep => stored,
+            Self::Remove => None,
+            Self::Set(limit) => Some(limit),
+        }
+    }
+}
+
+impl<'de, L: Deserialize<'de>> Deserialize<'de> for LimitChange<L> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Option::deserialize(deserializer)?.map_or(Self::Remove, Self::Set))
+    }
+}
+
+/// What a user sets on an active grant. It replaces the label, the permissions and the expiry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClientGrantChange {
     /// Name of the connection, 1 to 100 characters after trimming, or `None` for no name.
     pub label: Option<String>,
     /// At most 64 permissions, each `<resource>:<action>`. An empty set allows nothing.
     pub permissions: BTreeSet<String>,
-    /// Most writes on one day in UTC, or `None` for no limit.
-    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most writes on one day in UTC. [`LimitChange::Keep`] leaves the stored limit.
+    pub write_limit_per_day: LimitChange,
     /// Expiry, in the future and at most [`MAX_CLIENT_GRANT_LIFETIME`] away.
     pub expires_at: Timestamp,
 }
