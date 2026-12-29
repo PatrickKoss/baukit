@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(feature = "trace-validation")]
+mod delivery_trace;
+
 /// The egress breaker of the peer client opens after this many failed calls.
 const BREAKER_MIN_CALLS: usize = 10;
 
