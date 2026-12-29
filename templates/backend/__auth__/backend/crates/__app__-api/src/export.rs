@@ -73,7 +73,15 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
     let actions = actions.map_err(action_error)?.into_iter();
     let entries = state.activity.export(user.id, exported_at).await;
     let entries = entries.map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    let [profile, item, consent, api_token, agent_grant, pending_action, activity] = EXPORT_CATEGORIES;
+    let [
+        profile,
+        item,
+        consent,
+        api_token,
+        agent_grant,
+        pending_action,
+        activity,
+    ] = EXPORT_CATEGORIES;
     let document = vec![
         PortableCategory::from_records(
             profile,

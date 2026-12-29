@@ -28,8 +28,7 @@ use {{ context.app_crate }}_ports::pending_actions::DeleteItem;
 use {{ context.app_crate }}_services::ServiceError;
 
 use crate::{
-    ApiPorts, ApiState, ExportedVia, access::ITEMS_DELETE, credentials::owner_of,
-    map_service_error,
+    ApiPorts, ApiState, ExportedVia, access::ITEMS_DELETE, credentials::owner_of, map_service_error,
 };
 
 /// Everything the routes of this module need.
@@ -166,9 +165,8 @@ pub(crate) async fn ask_to_delete<P: ApiPorts>(
     let owner = owner_of(state, principal).await?;
     let payload =
         serde_json::to_value(DeleteItem { item_id, revision }).map_err(ApiError::internal)?;
-    let question =
-        NewPendingAction::new(owner, caller, DeleteItem::KIND, &[ITEMS_DELETE], payload)
-            .map_err(|error| action_error(error.into()))?;
+    let question = NewPendingAction::new(owner, caller, DeleteItem::KIND, &[ITEMS_DELETE], payload)
+        .map_err(|error| action_error(error.into()))?;
     let actions = &state.pending_actions;
     let action = actions.store.ask(question).await.map_err(action_error)?;
     Ok(ApprovalRequired::new(&action, caller)
@@ -258,9 +256,5 @@ pub(crate) fn action_error(error: PendingActionError) -> ApiError {
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(
-    list_pending_actions,
-    approve_pending_action,
-    reject_pending_action
-))]
+#[openapi(paths(list_pending_actions, approve_pending_action, reject_pending_action))]
 pub(crate) struct PendingActionOpenApi;

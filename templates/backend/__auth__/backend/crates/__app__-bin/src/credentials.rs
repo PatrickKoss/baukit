@@ -89,10 +89,8 @@ pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore>(
         .collect();
     let format = ApiTokenFormat::new(TOKEN_MARKER)?;
     Ok(CredentialApi {
-        tokens: ApiTokenService::with_format(Arc::new(tokens), format)
-            .with_ask_first(&permissions),
-        grants: ClientGrantService::new(Arc::new(grants), &defaults)?
-            .with_ask_first(&permissions),
+        tokens: ApiTokenService::with_format(Arc::new(tokens), format).with_ask_first(&permissions),
+        grants: ClientGrantService::new(Arc::new(grants), &defaults)?.with_ask_first(&permissions),
         permissions: permissions.into(),
     })
 }

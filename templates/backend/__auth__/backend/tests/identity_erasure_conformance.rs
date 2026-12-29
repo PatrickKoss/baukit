@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use crate::support::{
     database,
-    ports::test_credentials, test_pending_actions,
+    ports::{TestPendingActions, test_credentials, test_pending_actions},
     sessions::{self, AUDIENCE},
 };
 

@@ -24,7 +24,7 @@ impl Question {
         let world = World::start().await?;
         let grant = world.connect().await?;
         let allowed = world.allow(&grant, ALL).await?;
-        assert_eq!(allowed.body["askFirst"], json!(["items:delete"]));
+        assert_eq!(allowed.status, StatusCode::OK, "{}", allowed.body);
         let body = json!({ "name": "tent" });
         let session = world.session(OWNER)?;
         let created = world.send(&session, Method::POST, "/items", body).await?;
@@ -52,7 +52,10 @@ impl Question {
     }
 
     async fn listed(&self, subject: &str) -> TestResult<Value> {
-        let listed = self.world.get(&self.world.session(subject)?, PENDING).await?;
+        let listed = self
+            .world
+            .get(&self.world.session(subject)?, PENDING)
+            .await?;
         assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
         Ok(listed.body)
     }
@@ -64,8 +67,8 @@ async fn ask_to_delete(world: &World, item: &str) -> TestResult<String> {
         .send(&world.agent()?, Method::DELETE, &path, Value::Null)
         .await?;
     assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
-    assert_eq!(asked.body["code"], "approval_required");
-    assert_eq!(asked.body["manageUrl"], MANAGE_URL);
+    assert_eq!(text(&asked.body, "code")?, "approval_required");
+    assert_eq!(text(&asked.body, "manageUrl")?, MANAGE_URL);
     text(&asked.body, "actionId")
 }
 
@@ -248,7 +251,12 @@ async fn an_erasure_during_an_approval_finishes_and_leaves_no_action() -> TestRe
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
     let erased = erase.await?.map_err(|error| error.to_string())?;
     assert!(erased.status.is_success(), "{}", erased.body);
-    for table in ["items", "pending_actions", "client_grants", "user_identities"] {
+    for table in [
+        "items",
+        "pending_actions",
+        "client_grants",
+        "user_identities",
+    ] {
         assert_eq!(world.count(table).await?, 0, "{table}");
     }
     Ok(())

@@ -5,9 +5,9 @@ pub use platform::*;
 mod credentials;
 mod erasure;
 mod feed_scopes;
-mod pending_actions;
 {% endif %}mod fenced;
-
+{% if context.auth_enabled %}mod pending_actions;
+{% endif %}
 {% if context.auth_enabled %}pub use activity::ItemLabels;
 pub use erasure::PostgresProfileErasure;
 pub use feed_scopes::{FeedClientGrants, FeedSignIns};

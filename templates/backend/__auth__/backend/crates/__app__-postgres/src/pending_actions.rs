@@ -40,6 +40,7 @@ pub struct DeletedItem {
 impl ActionRunner for ProductActionRunner {
     type Done = DeletedItem;
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn begin(
         &self,
         pool: &PgPool,
@@ -59,7 +60,7 @@ impl ActionRunner for ProductActionRunner {
         let Some(wanted) = DeleteItem::from_action(action) else {
             return Ok(ActionRun::Outdated);
         };
-        let subject = credentials::subject(&mut **transaction, action.owner_id)
+        let subject = credentials::subject(transaction, action.owner_id)
             .await
             .map_err(PendingActionStoreError::new)?;
         let Some(subject) = subject else {
@@ -97,6 +98,7 @@ impl ActionRunner for ProductActionRunner {
         }))
     }
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn record_in(
         &self,
         connection: &mut PgConnection,
@@ -117,6 +119,7 @@ impl ActionRunner for ProductActionRunner {
             .map_err(PendingActionStoreError::new)
     }
 
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn commit(
         &self,
         transaction: Transaction<'static, Postgres>,

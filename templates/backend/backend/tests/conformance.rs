@@ -764,7 +764,7 @@ impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
     type Consent = baukit_data_subject::consent::InMemoryConsentStore;
     type ApiTokens = baukit_test::InMemoryApiTokenStore;
     type ClientGrants = baukit_test::InMemoryClientGrantStore;
-    type PendingActions = support::ports::TestPendingActions;
+    type PendingActions = ports::TestPendingActions;
     type Activity = baukit_audit::MemoryActivityLog;
     type ActivityLabels = crate::support::ports::NoLabels;
 {% endif %}}

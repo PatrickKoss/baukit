@@ -114,10 +114,7 @@ impl ItemRepository for InMemoryItemRepository {
     }
 
 {% if context.auth_enabled %}    async fn revision(&self, owner_id: &str, id: Uuid) -> Result<Option<i64>, RepositoryError> {
-        Ok(self
-            .read()
-            .live(owner_id, id)
-            .map(|stored| stored.revision))
+        Ok(self.read().live(owner_id, id).map(|stored| stored.revision))
     }
 
 {% endif %}    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
