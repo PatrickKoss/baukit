@@ -49,7 +49,9 @@ export const pageIsNotBlank = always(
 const LOADING_TEXT = qaConfig.loadingText ?? 'Loading';
 
 function matchesLoadingText(text: string): boolean {
-  return typeof LOADING_TEXT === 'string' ? text.includes(LOADING_TEXT) : text.search(LOADING_TEXT) >= 0;
+  return typeof LOADING_TEXT === 'string'
+    ? text.includes(LOADING_TEXT)
+    : text.search(LOADING_TEXT) >= 0;
 }
 
 const loadingTexts = extract((state) => visibleTexts(state).filter(matchesLoadingText));
