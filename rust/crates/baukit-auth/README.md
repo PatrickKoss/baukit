@@ -425,6 +425,12 @@ match grants.caller(owner_id, principal).await {
   Call these and `reconnect` only for the user's own session.
 - A revoked or expired grant keeps the client out, also when it signs in again. `reconnect` gives it a
   new grant with a new id and the default permissions. The old id never works again.
+- `with_own_clients(["shop-extension"], &[NOTES_READ, NOTES_WRITE])` names clients that the product
+  ships and that are no session, such as a browser extension or a command-line tool with the device
+  flow. Their grant starts with these permissions, cut to the scopes of the token. Without it they can
+  only read until the user allows more. The user can limit and revoke them like any other client. Never
+  put them into `with_first_party_clients`, which gives every right of the user, also to delete the
+  account.
 - A token without an issuer or a client id is refused. Name the claim that holds the client with
   `PrincipalClaimMapping`.
 - When the store fails, `caller` returns `ClientGrantError::Storage`. Refuse the request.

@@ -121,6 +121,55 @@ async fn a_new_client_gets_only_the_defaults_that_its_token_carries() -> Result<
     Ok(())
 }
 
+#[tokio::test]
+async fn an_own_client_starts_with_its_permissions_and_stays_revocable() -> Result<(), TestError> {
+    const OWN: &[Permission] = &[NOTES_READ, NOTES_WRITE, Permission::new("notes:delete")];
+    let store = Arc::new(InMemoryClientGrantStore::new());
+    let grants = ClientGrantService::new(Arc::clone(&store), DEFAULTS)?
+        .with_own_clients(["extension"], OWN)?
+        .with_clock(FixedClock(instant()));
+    let owner_id = Uuid::now_v7();
+    let extension = client("extension");
+
+    let caller = grants.caller(owner_id, &extension).await?;
+    assert!(!caller.is_session());
+    assert!(caller.may(NOTES_READ) && caller.may(NOTES_WRITE));
+    assert!(!caller.may(Permission::new("notes:delete")));
+    assert!(!caller.may(TAGS_READ));
+    let assistant = grants.caller(owner_id, &assistant()).await?;
+    assert!(!assistant.may(NOTES_WRITE));
+
+    let id = grant_id(&caller);
+    grants.revoke(owner_id, id).await?;
+    assert!(matches!(
+        grants.caller(owner_id, &extension).await,
+        Err(ClientGrantError::Revoked)
+    ));
+    grants.reconnect(owner_id, id).await?;
+    let again = grants.caller(owner_id, &extension).await?;
+    assert_ne!(grant_id(&again), id);
+    assert!(again.may(NOTES_WRITE));
+
+    let id = grant_id(&assistant);
+    grants.revoke(owner_id, id).await?;
+    let reconnected = grants.reconnect(owner_id, id).await?;
+    let defaults = ["notes:read", "tags:read"].map(str::to_owned);
+    assert_eq!(reconnected.permissions, BTreeSet::from(defaults));
+    Ok(())
+}
+
+#[test]
+fn a_malformed_permission_of_an_own_client_is_refused() -> Result<(), TestError> {
+    let malformed = Permission::new("product:library.write");
+    let refused = ClientGrantService::new(Arc::new(InMemoryClientGrantStore::new()), DEFAULTS)?
+        .with_own_clients(["extension"], &[NOTES_WRITE, malformed]);
+    assert_eq!(
+        refused.err(),
+        Some(DefaultPermissionError::Malformed(malformed))
+    );
+    Ok(())
+}
+
 #[test]
 fn only_read_permissions_can_be_defaults() {
     for refused in ["notes:write", "invites:send", "notes", "Notes:read"] {

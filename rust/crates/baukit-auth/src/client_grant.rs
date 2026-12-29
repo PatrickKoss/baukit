@@ -250,6 +250,9 @@ pub enum DefaultPermissionError {
     /// The permission is malformed or its action is not `read`.
     #[error("`{0}` cannot be a default permission of a new client, only `<resource>:read` can")]
     NotRead(Permission),
+    /// The permission of one of the product's own clients is not `<resource>:<action>`.
+    #[error("`{0}` is no permission of the form <resource>:<action>")]
+    Malformed(Permission),
     /// There are more than 64 permissions.
     #[error("a new client cannot get more than 64 default permissions")]
     TooMany,
@@ -288,6 +291,8 @@ pub enum ClientGrantError {
 pub struct ClientGrantService<S, C = SystemClock> {
     store: Arc<S>,
     defaults: BTreeSet<String>,
+    own_clients: BTreeSet<String>,
+    own_client_permissions: BTreeSet<String>,
     clock: C,
 }
 
@@ -296,6 +301,8 @@ impl<S, C: Clone> Clone for ClientGrantService<S, C> {
         Self {
             store: Arc::clone(&self.store),
             defaults: self.defaults.clone(),
+            own_clients: self.own_clients.clone(),
+            own_client_permissions: self.own_client_permissions.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -306,6 +313,8 @@ impl<S, C> fmt::Debug for ClientGrantService<S, C> {
         formatter
             .debug_struct("ClientGrantService")
             .field("defaults", &self.defaults)
+            .field("own_clients", &self.own_clients)
+            .field("own_client_permissions", &self.own_client_permissions)
             .finish_non_exhaustive()
     }
 }
@@ -327,28 +336,61 @@ impl<S: ClientGrantStore> ClientGrantService<S> {
         {
             return Err(DefaultPermissionError::NotRead(*refused));
         }
-        let defaults: BTreeSet<_> = defaults
-            .iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect();
-        if defaults.len() > MAX_CLIENT_GRANT_PERMISSIONS {
-            return Err(DefaultPermissionError::TooMany);
-        }
         Ok(Self {
             store,
-            defaults,
+            defaults: start_permissions(defaults)?,
+            own_clients: BTreeSet::new(),
+            own_client_permissions: BTreeSet::new(),
             clock: SystemClock,
         })
     }
 }
 
 impl<S, C> ClientGrantService<S, C> {
+    /// Names OAuth clients of the product itself that act for a user without being the user's
+    /// session, such as a browser extension or a command-line tool.
+    ///
+    /// A new grant of such a client starts with `permissions` that its token also carries, not with
+    /// the defaults, so it can write after the sign-in without a visit to the settings page. The user
+    /// still sees the grant and can limit or revoke it, and it ends after
+    /// [`CLIENT_GRANT_LIFETIME`]. Name only clients that the product ships. Anyone can use the id of a
+    /// public client, so leave out what no such client needs.
+    ///
+    /// Web and mobile apps are the user's session and need no grant:
+    /// [`OidcConfig::with_first_party_clients`](crate::OidcConfig::with_first_party_clients).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultPermissionError`] for a permission that is not `<resource>:<action>` and for
+    /// more than 64 permissions.
+    pub fn with_own_clients<I, T>(
+        mut self,
+        clients: I,
+        permissions: &[Permission],
+    ) -> Result<Self, DefaultPermissionError>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        if let Some(refused) = permissions
+            .iter()
+            .find(|permission| permission.action().is_none())
+        {
+            return Err(DefaultPermissionError::Malformed(*refused));
+        }
+        self.own_client_permissions = start_permissions(permissions)?;
+        self.own_clients = clients.into_iter().map(Into::into).collect();
+        Ok(self)
+    }
+
     /// Reads the current time from `clock`.
     #[must_use]
     pub fn with_clock<D: Clock>(self, clock: D) -> ClientGrantService<S, D> {
         ClientGrantService {
             store: self.store,
             defaults: self.defaults,
+            own_clients: self.own_clients,
+            own_client_permissions: self.own_client_permissions,
             clock,
         }
     }
@@ -359,7 +401,8 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
     ///
     /// A session and an API token give the same caller as [`Caller::from_principal`] and read no
     /// grant. Any other principal is an OAuth client. Its grant is read from the store on every call
-    /// and created on the first one with the default permissions that the token also carries.
+    /// and created on the first one with the default permissions that the token also carries, or with
+    /// those of [`with_own_clients`](Self::with_own_clients).
     ///
     /// # Errors
     ///
@@ -397,16 +440,24 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         Ok(NewClientGrant {
             id: Uuid::now_v7(),
             owner_id,
-            issuer,
-            client_id,
             permissions: self
-                .defaults
+                .start_of(&client_id)
                 .intersection(principal.scopes())
                 .cloned()
                 .collect(),
+            issuer,
+            client_id,
             created_at: now,
             expires_at: now + CLIENT_GRANT_LIFETIME,
         })
+    }
+
+    fn start_of(&self, client_id: &str) -> &BTreeSet<String> {
+        if self.own_clients.contains(client_id) {
+            &self.own_client_permissions
+        } else {
+            &self.defaults
+        }
     }
 
     /// Lists at most [`MAX_LISTED_CLIENT_GRANTS`] clients connected to the account, active ones first,
@@ -471,8 +522,8 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
 
     /// Lets a client with a revoked or expired grant in again, with a new grant.
     ///
-    /// The new grant has another id, the default permissions and the old label. Call it only for the
-    /// user's own session.
+    /// The new grant has another id, the old label and the default permissions, or those of
+    /// [`with_own_clients`](Self::with_own_clients). Call it only for the user's own session.
     ///
     /// # Errors
     ///
@@ -484,9 +535,10 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         grant_id: Uuid,
     ) -> Result<ClientGrant, ClientGrantError> {
         let now = self.clock.now();
+        let permissions = self.replacement_permissions(owner_id, grant_id).await?;
         let replacement = ReplacementGrant {
             id: Uuid::now_v7(),
-            permissions: self.defaults.clone(),
+            permissions,
             created_at: now,
             expires_at: now + CLIENT_GRANT_LIFETIME,
         };
@@ -495,6 +547,34 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
             .await?
             .ok_or(ClientGrantError::NotFound)
     }
+
+    async fn replacement_permissions(
+        &self,
+        owner_id: Uuid,
+        grant_id: Uuid,
+    ) -> Result<BTreeSet<String>, ClientGrantError> {
+        if self.own_clients.is_empty() {
+            return Ok(self.defaults.clone());
+        }
+        let listed = self.list_for_owner(owner_id).await?;
+        let grant = listed.iter().find(|grant| grant.id == grant_id);
+        Ok(grant
+            .map_or(&self.defaults, |grant| self.start_of(&grant.client_id))
+            .clone())
+    }
+}
+
+fn start_permissions(
+    permissions: &[Permission],
+) -> Result<BTreeSet<String>, DefaultPermissionError> {
+    let permissions: BTreeSet<_> = permissions
+        .iter()
+        .map(|permission| permission.as_str().to_owned())
+        .collect();
+    if permissions.len() > MAX_CLIENT_GRANT_PERMISSIONS {
+        return Err(DefaultPermissionError::TooMany);
+    }
+    Ok(permissions)
 }
 
 fn client_of(principal: &Principal) -> Result<(String, String), ClientGrantError> {

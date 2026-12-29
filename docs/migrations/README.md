@@ -33,6 +33,8 @@ crates and packages your product uses.
    `<resource>:<action>` with the action `read`, `write`, `delete`, `send`, `spend` or `fetch`, and the expiry is at
    most 365 days away. Offer 90 days as the default in your form. Delete the tokens of earlier versions and let people
    create new ones. An old token without an expiry still signs in, and a permission in the old form matches no rule.
+   One name is the permission of a token, of a route and of a tool, and the scope at the identity provider. So rename a
+   scope with another form, for example `shop:library.write`, there too, as in step 11.
 6. Products that sign in with `OidcVerifier`, such as Keycloak: name your own web app, mobile app and browser-session
    client with `OidcConfig::with_first_party_clients` before you add the access table. Without the list every token
    counts as an agent's, and your own app gets 403. Clerk and WorkOS need no list. A generated backend sets the list
@@ -96,7 +98,7 @@ crates and packages your product uses.
     tool](../guide/mcp.md#permissions-of-a-tool) has the table of actions and hints.
     - Declare each permission once as a constant, for example `Permission::new("notes:write")`. Rename every scope that
       is not `<resource>:<action>` with the action `read`, `write`, `delete`, `send`, `spend` or `fetch`, in the
-      identity provider too.
+      identity provider too. A token keeps its old scope names, so people have to connect each client again.
     - Replace `required_scopes: vec![..]` with `permissions: &[..]` and remove `read_only`. Use the constants, because
       `&[Permission::new(..)]` inside a function does not compile.
     - Add `.on_by_default()` to reads that are harmless for every user, not to health, finance or journal data. Mark at
@@ -207,6 +209,11 @@ crates and packages your product uses.
       then the grants and API tokens, then the owner row, and write audit entries last. Don't lock the owner row at the
       start when the grants have a foreign key to it: a reconnect holds its grant and then waits for that row.
     - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
+    - Products that ship their own client next to the web and mobile app, such as a browser extension or a command-line
+      tool with the device flow: name its client ID and its permissions with `ClientGrantService::with_own_clients`.
+      Otherwise it can only read until the person allows more on the settings page. Don't add it to
+      `auth.first_party_clients`, because that gives it every right of the person. The grant ends after 90 days, so show
+      the person `manageUrl` from the answer `grant_required`.
 23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
     OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
     - Copy `access.rs` from a fresh render into your API crate and write one line per route: `Granted(&[..])` with a
