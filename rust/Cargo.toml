@@ -67,6 +67,7 @@ baukit-sync = { version = "=0.52.0", path = "crates/baukit-sync" }
 baukit-test = { version = "=0.52.0", path = "crates/baukit-test", default-features = false }
 baukit-telemetry = { version = "=0.52.0", path = "crates/baukit-telemetry", default-features = false }
 baukit-trace = { version = "=0.52.0", path = "crates/baukit-trace" }
+bytes = "1.12.2"
 config = "0.15.27"
 dotenvy = "0.15.7"
 http = "1.5.0"

@@ -3,6 +3,8 @@
 
 #[cfg(feature = "activity")]
 mod activity;
+#[cfg(feature = "archive")]
+mod archive;
 mod canonical;
 mod chain;
 mod confidential;
@@ -41,6 +43,10 @@ pub use activity::{
 };
 #[cfg(all(feature = "activity", feature = "postgres"))]
 pub use activity::{PostgresActivityLog, TransactionalActivityLog};
+#[cfg(all(feature = "archive", feature = "test-support"))]
+pub use archive::{ArchiveConformanceError, MemoryArchiveStore, check_archive_store_conformance};
+#[cfg(feature = "archive")]
+pub use archive::{ArchiveDigest, ArchiveError, ArchiveKey, ArchivePart, ArchiveStore};
 pub use canonical::{
     EntryHeader, GENESIS, Hash, chain_hash, entry_bytes, payload_bytes, payload_digest,
 };

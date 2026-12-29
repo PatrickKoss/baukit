@@ -23,15 +23,19 @@ postgres = ["dep:sqlx", "dep:jiff-sqlx"]
 maintenance = ["baukit-core/sqlx-postgres", "dep:baukit-jobs", "dep:baukit-telemetry"]
 # The activity feed an account reads: `ActivityLog` and, with `postgres`, `PostgresActivityLog`.
 activity = ["baukit-core/pagination"]
+# The object storage port for archived entries: `ArchiveStore`, `ArchiveKey` and `ArchiveDigest`.
+archive = ["dep:bytes"]
 # `RecordingAuditEvents`, an in-memory sink for tests of emitting services, and
 # `MemoryAuditLog`, an in-memory `AuditLog` held equal to PostgreSQL by `tests/adapter_vs_fake.rs`.
 # With `activity` also `MemoryActivityLog`, held equal by `tests/activity/adapter_vs_fake.rs`.
+# With `archive` also `MemoryArchiveStore` and `check_archive_store_conformance`.
 test-support = []
 
 [dependencies]
 baukit-core.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-telemetry = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
 serde.workspace = true
@@ -42,7 +46,7 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-baukit-audit = { path = ".", features = ["activity", "test-support"] }
+baukit-audit = { path = ".", features = ["activity", "archive", "test-support"] }
 baukit-core = { path = "../baukit-core" }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }

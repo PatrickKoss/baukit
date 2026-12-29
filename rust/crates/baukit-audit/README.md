@@ -410,3 +410,35 @@ missing feed, so call it behind the erasure fence.
 | `baukit_activity_entries` | `SELECT`, `INSERT`, `DELETE`, `UPDATE (item_count)` |
 
 The purge selects its batch with `FOR UPDATE`, which `UPDATE (item_count)` covers.
+
+## The archive port
+
+The feature `archive` adds `ArchiveStore`, the port to object storage for archived entries.
+[baukit-archive-s3](../baukit-archive-s3/README.md) implements it for S3. An object is written once, read and
+deleted, never changed.
+
+```rust
+use baukit_audit::{ArchiveDigest, ArchiveKey, ArchiveStore as _};
+
+let key = ArchiveKey::new("chain/0198c1/headers.v1")?;
+let digest = ArchiveDigest::of(&body);
+store.put(&key, body).await?;
+let read_back = store.read_verified(&key, &digest).await?;
+```
+
+Delete the rows only after `read_verified` succeeded. It reads the whole object and compares its length and
+SHA-256. `read_range` returns all bytes of the range or an error, never a shorter part.
+
+| `ArchiveError` | Meaning for the caller |
+| --- | --- |
+| `NotFound` | The store answered that the object is absent. No other kind says that. |
+| `AlreadyExists` | The key is taken, perhaps by an earlier attempt whose answer got lost. `read_verified` tells whether the object is the same. |
+| `Unavailable` | The store did not answer or was overloaded. A write or deletion may still have happened. Try again later. |
+| `Denied`, `Unexpected` | The credentials, their rights or the setup are wrong, such as a bucket that does not exist. A retry does not help. |
+| `OutOfRange`, `Incomplete`, `DigestMismatch` | The object is not what was written. Keep the rows. |
+| `InvalidInput` | An empty body or range, a body over the limit of the store, or a key with other characters than `A-Z a-z 0-9 . _ - /`. |
+
+`delete` succeeds for an absent object, so a repeated call is no error.
+
+`MemoryArchiveStore` (features `archive` and `test-support`) can be set to unreachable and can damage an
+object. `check_archive_store_conformance` checks any implementation against the contract.
