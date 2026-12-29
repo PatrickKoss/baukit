@@ -65,11 +65,14 @@ crates and packages your product uses.
      object is known.
    - For chosen objects, name the container with `Permission::within`, apply `selects()` on routes, filter in SQL with
      `AND ($2::uuid[] IS NULL OR <container_col> = ANY($2))` (never in Rust after `LIMIT`), and check both containers
-     on a move.
+     on a move. Pass `caller.selection(PERMISSION)` to every query, call `recheck_objects` in the transaction of each
+     write, and serve `GET /selectable/{type}`. Leave create, sync and export without `selects()`. The item code of a
+     fresh render shows each part.
    - Set `decision` on `NewActivity` and `ActivityEntry` literals, and `ask_first` on `AuditAction` literals.
    - Note that `PATCH /agent-grants/{id}` without a limit field now keeps the existing limit, and `null` removes it.
 5. Backends with an MCP endpoint (`baukit-mcp`): set `asks_first` and `selects` on every `ScopedTool`. Tools without
-   `selects: true` are hidden from and closed to credentials limited to chosen objects.
+   `selects: true` are hidden from and closed to credentials limited to chosen objects. If a permission is askable, wrap
+   the MCP policy in `ClientGrantPolicy`. Without it, a token that has to ask gets `must_ask_first` on every tool.
 6. Backends with background jobs started by API tokens or OAuth clients: store the permissions that admitted the
    request on the job.
    - Add `#[serde(default, skip_serializing_if = "Option::is_none")] needed: Option<NeededPermissions>` to `Requester`
@@ -112,6 +115,10 @@ crates and packages your product uses.
     - Add translations for `daily_limit_reached`, `operation_id_reused`, `writeLimitPerDay`, `spendLimitPerDay` and
       `resources`. Always display `lostChoices`. Add selectable object texts in `src/permissions/object-copy.ts`, and
       add texts for any custom pending-action `kind` in `question-labels.ts`.
+    - The choice "Ask me first" shows for each permission that the backend marks as `.askable()`, and its route needs the
+      rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `askFirst: {}`. Finish the
+      backend rollout before you publish the new web or mobile version, because an old pod drops `askFirst` without an
+      error.
 11. Web and mobile apps with `@baukit/data-contracts`: update custom `ProfileErasureMarkerStore` implementations and
     handle unanswered erasures.
     - Replace a custom marker store with `StoredProfileErasureMarkers`, or update it to implement

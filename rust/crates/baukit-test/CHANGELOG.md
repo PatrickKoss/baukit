@@ -9,6 +9,7 @@ All notable changes to `baukit-test` are documented here.
 - `InMemoryCredentialUsage` (with `reserve_spend`, `return_spend`, `writes`, `spent` and `SpendRefusal`), `InMemoryPendingActionStore` and `InMemorySelectableObjects`. The in-memory token and grant fakes store daily limits and chosen objects.
 - `check_access_table_with_callers`, `assert_access_table_with_callers` and `AccessTableCaller` check an access table with one account per request.
 - `OperationFixtures::query` sends a query string to one operation.
+- `InMemorySelectableObjects::fail_with` makes the fake return an error.
 
 ### Changed
 

@@ -6,7 +6,7 @@
 
 - A page whose query holds a one-time code opens again after sign-in when the parameter is named in `SIGN_IN_SECRETS` and read with `useHeldParams`.
 - The signed-out page reports when an account deletion got no answer and offers to delete that data on the device.
-{% if context.backend %}- The permissions page shows and edits daily limits, chosen items ("Only chosen items") and pending action questions for assistants and API tokens. `TextField` accepts `inputMode`.
+{% if context.backend %}- The permissions page shows and edits daily limits, chosen items ("Only chosen items") and an "Ask me first" choice for each askable permission of assistants and API tokens. `TextField` accepts `inputMode`.
 - The Activity page shows pending action answers and can offer archived entries when `archive: true` is set in `src/activity/options.ts` (off by default).
 {% endif %}
 ### Changed

@@ -1,3 +1,4 @@
+import { englishAskFirst, germanAskFirst } from './ask-first-copy';
 import { englishQuestions, germanQuestions } from './question-copy';
 
 const english = {
@@ -15,6 +16,7 @@ const english = {
     link: 'Manage assistants and API tokens',
   },
   questions: englishQuestions,
+  askFirst: englishAskFirst,
   agents: {
     title: 'Connected assistants',
     text: 'An assistant connects itself when you sign in to this app from there. It can pass on what it may read, for example when a text it reads tells it to. Allow only what it needs.',
@@ -170,6 +172,7 @@ const german: PermissionsCopy = {
     link: 'Assistenten und API-Token verwalten',
   },
   questions: germanQuestions,
+  askFirst: germanAskFirst,
   agents: {
     title: 'Verbundene Assistenten',
     text: 'Ein Assistent verbindet sich, wenn du dich von dort bei dieser App anmeldest. Was er lesen darf, kann er weitergeben, zum Beispiel wenn ihn ein gelesener Text dazu auffordert. Erlaube nur, was er braucht.',

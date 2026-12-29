@@ -30,12 +30,16 @@ export interface Permission {
   readonly onByDefault: boolean;
   /** The type of object that can limit this permission, such as `item`. Missing when nothing can. */
   readonly within?: string;
+  /** The user can choose to approve each use. Missing when they cannot, or the server is older. */
+  readonly askable?: boolean;
 }
 
 interface Credential {
   readonly id: string;
   /** Can hold a scope that the list of permissions no longer has. */
   readonly permissions: readonly string[];
+  /** The permissions whose every use needs the approval of the user. Missing from an older server. */
+  readonly askFirst?: readonly string[];
   /** Most writes on one day in UTC. Missing without a limit. */
   readonly writeLimitPerDay?: number;
   /** Most units to spend on one day in UTC. Missing without a limit. */
@@ -68,6 +72,8 @@ export interface AgentGrant extends Credential {
 export interface NewApiToken {
   readonly name: string;
   readonly permissions: readonly string[];
+  /** The permissions whose every use needs the approval of the user. */
+  readonly askFirst?: readonly string[];
   /** Most writes on one day in UTC. Without it there is no limit. */
   readonly writeLimitPerDay?: number;
   /** Most units to spend on one day in UTC. Without it there is no limit. */
@@ -81,6 +87,8 @@ export interface NewApiToken {
 export interface AgentGrantChange {
   readonly label: string | null;
   readonly permissions: readonly string[];
+  /** Without it the choice stays, and an added permission that can ask starts with the question. */
+  readonly askFirst?: readonly string[];
   /** Without it the limit stays, and `null` removes it. */
   readonly writeLimitPerDay?: number | null;
   /** Without it the limit stays, and `null` removes it. */
@@ -123,7 +131,8 @@ function isPermission(value: unknown): value is Permission {
     isNonEmptyString(value['scope']) &&
     isAction(value['action']) &&
     isBoolean(value['onByDefault']) &&
-    isMissingOr(isNonEmptyString, value['within'])
+    isMissingOr(isNonEmptyString, value['within']) &&
+    isMissingOr(isBoolean, value['askable'])
   );
 }
 
@@ -145,6 +154,7 @@ function isCredential(value: unknown): value is Credential & Record<string, unkn
     isRecord(value) &&
     isNonEmptyString(value['id']) &&
     isStringArray(value['permissions']) &&
+    isMissingOr(isStringArray, value['askFirst']) &&
     isMissingOr(isDailyLimit, value['writeLimitPerDay']) &&
     isMissingOr(isDailyLimit, value['spendLimitPerDay']) &&
     isMissingOr(isResources, value['resources']) &&

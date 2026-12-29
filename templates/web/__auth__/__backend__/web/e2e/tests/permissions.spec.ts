@@ -99,11 +99,29 @@ test.describe('permissions page', () => {
     ] as const) {
       await page.getByRole('button', { name: button }).click();
       const form = page.getByRole('dialog', { name: dialog });
-      await form.getByLabel('Delete items').check();
+      await form.getByRole('checkbox', { name: 'Delete items', exact: true }).check();
+      const asks = form.getByRole('checkbox', { name: 'Ask me first: Delete items' });
+      await expect(asks).toBeChecked({ checked: button !== 'New token' });
       await expect(form.getByText(/hard to undo/u)).toBeVisible();
       await expectNoAxeViolations(page, testInfo, dialog);
       await form.getByRole('button', { name: 'Cancel' }).click();
       await expect(page.getByRole('button', { name: button })).toBeFocused();
     }
+  });
+
+  test('the choice to be asked first fits a narrow window with the largest text', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await openRoute(page, PATH, true);
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    await page.getByRole('button', { name: 'Change: Owner assistant' }).click();
+    const form = page.getByRole('dialog', { name: 'Change Owner assistant' });
+    await form.getByRole('checkbox', { name: 'Delete items', exact: true }).check();
+    await expect(form.getByRole('group', { name: 'Ask me first' })).toBeVisible();
+    const overflow = await form.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
   });
 });

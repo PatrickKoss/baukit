@@ -1,5 +1,6 @@
 import { isOneOf, isSafeInteger, isStringArray } from '@baukit/type-guards';
 
+import { changedAskFirst, newAskFirst, type AskFirstChoices } from './ask-first.js';
 import {
   areObjectsChanged,
   changedResources,
@@ -33,6 +34,7 @@ import {
 } from './permissions-api.js';
 import { requestFailure, type RequestFailure } from './request-failure.js';
 
+export { askFirstChoices, type AskFirstChoice, type AskFirstChoices } from './ask-first.js';
 export {
   chosenCounts,
   hasUnknownLimit,
@@ -150,12 +152,13 @@ export interface TokenForm extends LimitTexts {
   readonly name: string;
   readonly permissions: readonly string[];
   readonly objects: ObjectChoices;
+  readonly askFirst: AskFirstChoices;
   readonly expiresInDays: number;
 }
 
 /**
  * A new token as a form starts: only the `read` permissions that are on by default, for all objects,
- * for 90 days and without a daily limit.
+ * for 90 days, without a daily limit and without "ask me first".
  */
 export function newTokenForm(known: readonly Permission[]): TokenForm {
   return {
@@ -164,6 +167,7 @@ export function newTokenForm(known: readonly Permission[]): TokenForm {
       .filter(({ action, onByDefault }) => action === 'read' && onByDefault)
       .map(({ scope }) => scope),
     objects: {},
+    askFirst: {},
     ...limitTexts(),
     expiresInDays: DEFAULT_LIFETIME_DAYS,
   };
@@ -178,6 +182,7 @@ export function newToken(known: readonly Permission[], form: TokenForm): NewApiT
   return {
     name: name.trim(),
     permissions,
+    ...newAskFirst(known, form),
     ...newResources(known, form),
     ...newLimits(form),
     expiresInDays,
@@ -216,6 +221,7 @@ export interface GrantForm extends LimitTexts {
   readonly label: string;
   readonly permissions: readonly string[];
   readonly objects: ObjectChoices;
+  readonly askFirst: AskFirstChoices;
   /** A new expiry, counted from the moment of saving. `undefined` keeps the one of the grant. */
   readonly expiresInDays: number | undefined;
 }
@@ -225,6 +231,7 @@ export function grantForm(grant: AgentGrant): GrantForm {
     label: grant.label ?? '',
     permissions: grant.permissions,
     objects: objectChoices(grant),
+    askFirst: {},
     ...limitTexts(grant),
     expiresInDays: undefined,
   };
@@ -232,7 +239,7 @@ export function grantForm(grant: AgentGrant): GrantForm {
 
 /**
  * The body that saves `form`. What the person did not change goes back as the server sent it, and an
- * unchanged daily limit or choice of objects is left out. Permissions that a choice of objects closes
+ * unchanged daily limit, choice of objects or "ask me first" is left out. Permissions that a choice of objects closes
  * are not saved, and neither is a choice that no permission uses. Throws for a limit or a choice that
  * `invalidGrantFields` names.
  */
@@ -250,6 +257,7 @@ export function grantChange(
   return {
     label: (label === saved.trim() ? saved : label) || null,
     permissions: isSameSet(grant.permissions, permissions) ? grant.permissions : permissions,
+    ...changedAskFirst(known, grant, form),
     ...changedResources(known, grant, form),
     ...changedLimits(grant, form),
     expiresAt:
@@ -271,6 +279,7 @@ export function isGrantChanged(
     form.label.trim() !== (grant.label ?? '').trim() ||
     !isSameSet(grant.permissions, permissions) ||
     areObjectsChanged(grant, objects) ||
+    changedAskFirst(known, grant, form).askFirst !== undefined ||
     isLimitChanged(grant, form)
   );
 }

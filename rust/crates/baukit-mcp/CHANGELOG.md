@@ -12,6 +12,10 @@
 - `ApprovalRequired` lets a tool ask the owner before running an action.
 - In a tool call, `Principal::caller` carries the permissions of the called tool.
 
+### Fixed
+
+- An API token that has to ask first is refused with `must_ask_first` on every tool when the policy is not wrapped in `ClientGrantPolicy`. Before, a tool with `asks_first: true` ran at once.
+
 ## [0.53.0] - 2026-12-29
 
 ### Added

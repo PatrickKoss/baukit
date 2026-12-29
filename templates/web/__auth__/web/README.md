@@ -65,6 +65,8 @@ When you add a permission to `backend/permissions.json`, give it a text in `src/
 
 When the API sends `within` with a permission, such as `item`, the forms of assistants and API tokens also offer to limit it to chosen objects of that type. Without `within` they offer nothing. Give each such type its texts in `src/permissions/object-copy.ts`, in each language. A type without own texts gets the ones of `other`. The names of the objects are what the person wrote, so keep them in component state only.
 
+When the API sends `askable` with a permission, such as `items:delete`, the forms also offer "Ask me first" for it. An assistant starts with the question for a permission it gets, an API token without. An assistant whose answer has no `askFirst` comes from an older backend, and its form does not offer the choice. The texts are in `src/permissions/ask-first-copy.ts`.
+
 ## Activity page
 
 `/settings/activity` shows what happened in the account, newest first, from `GET /me/activity`. The settings page links to it. The rules are in `@baukit/api-runtime/activity`, the texts in `src/activity/copy.ts`.
@@ -112,6 +114,8 @@ E2E_WEB_PORT=5183 corepack pnpm exec playwright test --config e2e/playwright.sta
 `e2e/stack/activity.spec.ts` creates an API token on the permission page, creates an item with it and expects both on the activity page, with the name of the token.
 
 `e2e/stack/chosen-objects.spec.ts` limits an API token {% if context.auth_oidc %}and a connected assistant {% endif %}to one item on the permission page. It then expects the API to answer for that item, 404 for another item and 403 `selection_unsupported` for a new item and for the sync.{% if context.auth_oidc %} The assistant is a public client that the spec adds to the realm with `createKeycloakTestClient`.{% endif %}
+
+`e2e/stack/ask-first.spec.ts` creates a token with "Ask me first", deletes an item with it and approves the question on the permission page.
 {% endif %}
 ### Write a page test that starts signed in
 

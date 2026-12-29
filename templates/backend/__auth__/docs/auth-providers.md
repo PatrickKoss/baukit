@@ -69,7 +69,8 @@ when the user allows it to an agent. The agent's request then answers 202 `appro
 waits under `GET /pending-actions` for up to 24 hours. Only the user's session can approve or reject it. In the
 list, `outdated` marks an action whose item changed after the question. After a no, the same question answers 409
 `action_rejected` for 24 hours. The activity feed shows both answers with the id of the action. An API
-token asks only when its `askFirst` names the permission. To let another action wait, give its
+token asks only when its `askFirst` names the permission. The forms of agents and API tokens offer the choice for each
+permission with `askable`, and the list names the permissions that ask. To let another action wait, give its
 route the rule `AsksFirst`, store the question as `ask_to_delete` does, and run its write in
 `ProductActionRunner`. Name what it does in `ItemActivity::asked_by`, or a rejection leaves no entry in the feed.
 

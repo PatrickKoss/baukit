@@ -71,7 +71,7 @@ export function CredentialRow({
   readonly noPermissions?: string;
   readonly children: ReactNode;
 }): ReactElement {
-  const { t, day, label, limits, state } = useTexts();
+  const { t, asksFirst, day, label, limits, state } = useTexts();
   const objects = useObjectTexts();
   const styles = usePermissionStyles();
   const { createdAt, lastUsedAt, permissions } = credential;
@@ -86,11 +86,13 @@ export function CredentialRow({
       {permissions.map((scope) => (
         <Text key={scope} style={styles.text}>{`• ${label(scope)}`}</Text>
       ))}
-      {[...objects.chosen(credential), ...limits(known, credential)].map((line) => (
-        <Text key={line} style={styles.text}>
-          {line}
-        </Text>
-      ))}
+      {[...objects.chosen(credential), ...asksFirst(credential), ...limits(known, credential)].map(
+        (line) => (
+          <Text key={line} style={styles.text}>
+            {line}
+          </Text>
+        ),
+      )}
       <Text style={styles.muted}>{t('created', { date: day(createdAt) })}</Text>
       <Text style={styles.muted}>
         {lastUsedAt === undefined ? t('neverUsed') : t('lastUsed', { date: day(lastUsedAt) })}

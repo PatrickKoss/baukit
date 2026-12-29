@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `createKeycloakTestClient` adds a public PKCE client with an audience and scopes to a test realm.
+
 ## 0.53.0
 
 ### Added
