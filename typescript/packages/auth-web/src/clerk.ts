@@ -127,7 +127,9 @@ export class ClerkWebClient extends VendorClient {
     const next =
       signedInSessions.find(({ id }) => id === lastActiveSessionId) ?? signedInSessions[0];
     if (next === undefined) return;
-    await withTimeLimit(this.sdk.setActive({ session: next.id }), VENDOR_STEP_MS);
+    await withTimeLimit(this.sdk.setActive({ session: next.id }), VENDOR_STEP_MS, () => {
+      next.clearCache();
+    });
   }
 
   /** Resolves `false` when Clerk answered that the browser has no session. */
@@ -144,18 +146,25 @@ export class ClerkWebClient extends VendorClient {
     }
   }
 
-  /** Resolves `undefined` when Clerk refuses the session or the account changed meanwhile. */
+  /**
+   * Resolves `undefined` when Clerk refuses the session or the account changed meanwhile. The SDK shares
+   * a running request with every later call, so one that never ends has to leave its cache.
+   */
   private async requestToken(
     skipCache: boolean,
     isCurrent: () => boolean,
   ): Promise<string | null | undefined> {
     const { jwtTemplate: template } = this.config;
-    const token = this.session()?.getToken({
+    const session = this.session();
+    const token = session?.getToken({
       skipCache,
       ...(template === undefined ? {} : { template }),
     });
     try {
-      return await (token && withTimeLimit(token, VENDOR_ANSWER_MS));
+      return await (token &&
+        withTimeLimit(token, VENDOR_ANSWER_MS, () => {
+          session?.clearCache();
+        }));
     } catch (cause) {
       if (!isCurrent() || isClerkSessionRefusal(cause)) return undefined;
       throw refreshFailed();

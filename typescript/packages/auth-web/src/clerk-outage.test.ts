@@ -38,7 +38,7 @@ function tokenOf(subject: string): string {
   return `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode(claims)}.c2lnbmF0dXJl`;
 }
 
-function clientOf(subject: string, status = 'active') {
+function clientOf(subject: string, status = 'active', hasToken = true) {
   const token = { object: 'token', jwt: tokenOf(subject) };
   const user = { object: 'user', id: subject, organization_memberships: [] };
   const session = {
@@ -47,7 +47,7 @@ function clientOf(subject: string, status = 'active') {
     status,
     user,
     public_user_data: { user_id: subject },
-    last_active_token: token,
+    last_active_token: hasToken ? token : null,
   };
   return {
     object: 'client',
@@ -60,11 +60,11 @@ function clientOf(subject: string, status = 'active') {
 const unreachable: Answer = () => Promise.reject(new TypeError('Failed to fetch'));
 
 const signedIn =
-  (subject: string, status = 'active') =>
+  (subject: string, status = 'active', hasToken = true) =>
   (path: string): Promise<Response> => {
     if (path.endsWith('/environment')) return json(200, ENVIRONMENT);
     if (path.endsWith('/tokens')) return json(200, { object: 'token', jwt: tokenOf(subject) });
-    const client = clientOf(subject, status);
+    const client = clientOf(subject, status, hasToken);
     if (path.endsWith('/touch')) return json(200, { response: client.sessions[0], client });
     return json(200, { response: client, client: null });
   };
@@ -239,12 +239,14 @@ const VENDOR_STEP_MS = 45_000;
 const signedInWithout =
   (path: string) =>
   (asked: string): Promise<Response> =>
-    asked.endsWith(path) ? never() : signedIn('alice')(asked);
+    asked.endsWith(path) ? never() : signedIn('alice', 'active', path !== '/tokens')(asked);
 
 it.each([
   ['the start', [], never],
   ['the environment', [], signedInWithout('/environment')],
   ['the activation of the session', [unreachable], signedInWithout('/touch')],
+  ['the token of the activation', [unreachable], signedInWithout('/tokens')],
+  ['the first token', [], signedInWithout('/tokens')],
 ] as const)(
   'goes on with the session when a request for %s never ends',
   async (_, before, hanging) => {

@@ -14,6 +14,7 @@ import { ignoreFailure, withTimeLimit } from '@baukit/async';
 import { isRecord } from '@baukit/type-guards';
 import type { SecureStoragePort } from './index.js';
 import { ClerkNativeClient, type ClerkNativePort } from './clerk.js';
+import { PROVIDER_TIMEOUT_MS } from './provider-deadline.js';
 import { isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 
 /** A load that takes longer than this gets a second attempt beside it. */
@@ -74,18 +75,20 @@ const reloaded = new WeakSet();
  * lists the session of the person and has no user, which would look like a sign-out. Returns the
  * session that the SDK would have chosen.
  */
-function sessionToActivate({ client, session }: ClerkSdk): string | undefined {
+function sessionToActivate({ client, session }: ClerkSdk) {
   if (session || client === undefined) return undefined;
   const { lastActiveSessionId, signedInSessions } = client;
   const lastActive = signedInSessions.find(({ id }) => id === lastActiveSessionId);
-  return (lastActive ?? signedInSessions[0])?.id;
+  return lastActive ?? signedInSessions[0];
 }
 
 async function activateListedSession(sdk: ClerkSdk): Promise<void> {
   const session = reloaded.has(sdk) ? sessionToActivate(sdk) : undefined;
   if (session === undefined) return;
   await ignoreFailure(
-    withTimeLimit(sdk.setActive({ session }), LOAD_STEP_MS),
+    withTimeLimit(sdk.setActive({ session: session.id }), LOAD_STEP_MS, () => {
+      session.clearCache();
+    }),
     'the session stays inactive, and the next load activates it',
   );
 }
@@ -107,6 +110,10 @@ interface HeldSession {
   session?: Clerk['session'];
 }
 
+/**
+ * The SDK shares a running token request with every later call, so one that never ends has to leave its
+ * cache.
+ */
 function clerkPort(
   clerk: Clerk,
   startHostedAuth: ReturnType<typeof useHostedAuth>['startHostedAuth'],
@@ -114,8 +121,13 @@ function clerkPort(
 ): ClerkNativePort {
   return {
     subject: () => clerk.user?.id ?? held.session?.user.id,
-    getToken: async (skipCache) =>
-      (await (clerk.session ?? held.session)?.getToken({ skipCache })) ?? null,
+    getToken: async (skipCache) => {
+      const session = clerk.session ?? held.session;
+      if (!session) return null;
+      return withTimeLimit(session.getToken({ skipCache }), PROVIDER_TIMEOUT_MS, () => {
+        session.clearCache();
+      });
+    },
     signIn: async () => {
       const signedIn = (await startHostedAuth()).createdSessionId !== null;
       if (signedIn) held.session = undefined;
