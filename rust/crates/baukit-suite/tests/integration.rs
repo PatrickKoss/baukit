@@ -68,3 +68,10 @@ mod platform_storage;
 mod protocol;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod span_text;
+#[cfg(all(
+    feature = "http",
+    feature = "jobs",
+    feature = "delivery",
+    feature = "platform"
+))]
+mod webhook_count;
