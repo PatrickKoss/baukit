@@ -1,10 +1,14 @@
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Router,
     extract::Request,
     http::{Method, StatusCode},
     middleware::{self, Next},
+    response::IntoResponse as _,
     routing::get,
 };
 use baukit_auth::{
@@ -16,7 +20,8 @@ use baukit_auth::{
     establish_principal,
 };
 use baukit_test::{
-    AccessTableReport, AccessTableViolations, InMemoryClientGrantStore, check_access_table,
+    AccessTableCaller, AccessTableReport, AccessTableViolations, InMemoryClientGrantStore,
+    check_access_table, check_access_table_with_callers,
 };
 use serde_json::json;
 use utoipa::openapi::OpenApi;
@@ -222,4 +227,73 @@ async fn a_route_the_router_lacks_and_an_operation_without_a_rule_are_named() {
         text.contains("GET /v1/missing: without a credential: expected 401, got 404"),
         "{text}"
     );
+}
+
+/// Allows one write per account, in front of the access rules.
+fn one_write_per_account(routes: Router) -> Router {
+    let writers = Arc::new(Mutex::new(BTreeSet::new()));
+    routes.layer(middleware::from_fn(move |request: Request, next: Next| {
+        let writers = Arc::clone(&writers);
+        async move {
+            let account = request.extensions().get::<Principal>().cloned();
+            if let Some(account) = account.filter(|_| request.method() == Method::PUT) {
+                let first = writers
+                    .lock()
+                    .expect("writers")
+                    .insert(account.subject().to_owned());
+                if !first {
+                    return StatusCode::TOO_MANY_REQUESTS.into_response();
+                }
+            }
+            next.run(request).await
+        }
+    }))
+}
+
+#[tokio::test]
+async fn a_router_with_a_write_quota_per_account_passes_with_a_caller_for_each_request() {
+    let (table, document) = (table(ROUTES), document());
+
+    let shared = check_access_table(&one_write_per_account(guarded(routes())), &table, &document)
+        .await
+        .expect_err("the second write of one account");
+    assert_eq!(shared.violations().len(), 1, "{shared}");
+    assert!(
+        shared.violations()[0].starts_with(
+            "PUT /v1/notes/{noteId}: an API token without pages:fetch: expected 403 permission_denied, got 429"
+        ),
+        "{shared}"
+    );
+
+    let mut callers = 0_u128;
+    let report = check_access_table_with_callers(
+        &one_write_per_account(guarded(routes())),
+        &table,
+        &document,
+        async || {
+            callers += 1;
+            AccessTableCaller {
+                subject: format!("account-{callers}"),
+                owner_id: Uuid::from_u128(callers),
+            }
+        },
+    )
+    .await
+    .expect("every route refuses");
+    assert_eq!(report.guarded.len(), 4);
+    assert_eq!(callers, 5);
+}
+
+#[tokio::test]
+async fn a_caller_for_each_request_still_finds_a_handler_outside_the_layer() {
+    let error =
+        check_access_table_with_callers(&routes(), &table(ROUTES), &document(), async || {
+            AccessTableCaller {
+                subject: "account".to_owned(),
+                owner_id: Uuid::nil(),
+            }
+        })
+        .await
+        .expect_err("no route refuses");
+    assert_eq!(error.violations().len(), 9, "{error}");
 }

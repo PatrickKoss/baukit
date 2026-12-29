@@ -22,6 +22,15 @@ const SUBJECT: &str = "access-table-agent";
 const DENIED_CODE: &str = "permission_denied";
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 
+/// The account that one request of [`check_access_table_with_callers`] comes from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccessTableCaller {
+    /// The subject of the principal.
+    pub subject: String,
+    /// The owner of the API token, which is also the id of the token.
+    pub owner_id: Uuid,
+}
+
 /// What a passing [`check_access_table`] covered.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccessTableReport {
@@ -109,6 +118,45 @@ pub async fn check_access_table(
     table: &AccessTable,
     document: &OpenApi,
 ) -> Result<AccessTableReport, AccessTableViolations> {
+    check_access_table_with_callers(router, table, document, async || AccessTableCaller {
+        subject: SUBJECT.to_owned(),
+        owner_id: Uuid::nil(),
+    })
+    .await
+}
+
+/// Runs [`check_access_table`] and asks `next_caller` for the account of each request with a token.
+///
+/// Use it when a layer outside `enforce_access` limits the requests of an account. With one account
+/// for all requests such a layer answers 429 before the access rule does. `next_caller` can create
+/// the account in the test database.
+///
+/// ```no_run
+/// # async fn product_test(
+/// #     router: axum::Router,
+/// #     table: baukit_auth::access::AccessTable,
+/// #     document: utoipa::openapi::OpenApi,
+/// # ) {
+/// use baukit_test::AccessTableCaller;
+/// use uuid::Uuid;
+///
+/// let next_caller = async || {
+///     let owner_id = Uuid::new_v4();
+///     AccessTableCaller { subject: format!("account-{owner_id}"), owner_id }
+/// };
+/// baukit_test::assert_access_table_with_callers(&router, &table, &document, next_caller).await;
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// Returns the same [`AccessTableViolations`] as [`check_access_table`].
+pub async fn check_access_table_with_callers(
+    router: &Router,
+    table: &AccessTable,
+    document: &OpenApi,
+    mut next_caller: impl AsyncFnMut() -> AccessTableCaller,
+) -> Result<AccessTableReport, AccessTableViolations> {
     let every_permission = every_permission(table);
     let mut violations = undeclared(table, document);
     let mut report = AccessTableReport {
@@ -128,7 +176,8 @@ pub async fn check_access_table(
             ));
         }
         for agent in refused_agents(access, &every_permission) {
-            let answer = send(router, method, path, Some(agent.principal())).await;
+            let principal = agent.principal(next_caller().await);
+            let answer = send(router, method, path, Some(principal)).await;
             if !answer.denies_permission() {
                 violations.push(format!(
                     "{label}: {}: expected 403 {DENIED_CODE}, got {answer}",
@@ -157,7 +206,25 @@ pub async fn assert_access_table(
     table: &AccessTable,
     document: &OpenApi,
 ) -> AccessTableReport {
-    match check_access_table(router, table, document).await {
+    report_or_panic(check_access_table(router, table, document).await)
+}
+
+/// Runs [`assert_access_table`] and asks `next_caller` for the account of each request with a token.
+///
+/// # Panics
+///
+/// Panics with all violations found by [`check_access_table_with_callers`].
+pub async fn assert_access_table_with_callers(
+    router: &Router,
+    table: &AccessTable,
+    document: &OpenApi,
+    next_caller: impl AsyncFnMut() -> AccessTableCaller,
+) -> AccessTableReport {
+    report_or_panic(check_access_table_with_callers(router, table, document, next_caller).await)
+}
+
+fn report_or_panic(result: Result<AccessTableReport, AccessTableViolations>) -> AccessTableReport {
+    match result {
         Ok(report) => {
             println!("{report}");
             report
@@ -172,10 +239,10 @@ struct Agent {
 }
 
 impl Agent {
-    fn principal(&self) -> Principal {
+    fn principal(&self, caller: AccessTableCaller) -> Principal {
         let token = ApiToken {
-            id: Uuid::nil(),
-            owner_id: Uuid::nil(),
+            id: caller.owner_id,
+            owner_id: caller.owner_id,
             name: SUBJECT.to_owned(),
             display_prefix: String::new(),
             grants: self.permissions.iter().copied().map(Into::into).collect(),
@@ -186,7 +253,7 @@ impl Agent {
             last_used_at: None,
             revoked_at: None,
         };
-        Principal::from_api_token(SUBJECT, token)
+        Principal::from_api_token(caller.subject, token)
     }
 }
 
@@ -257,9 +324,10 @@ impl fmt::Display for Answer {
             StatusCode::NOT_FOUND => {
                 formatter.write_str(" (the router has no such route, or its handler ran)")
             }
-            StatusCode::TOO_MANY_REQUESTS => {
-                formatter.write_str(" (pass the router without its rate limiter)")
-            }
+            StatusCode::TOO_MANY_REQUESTS => formatter.write_str(
+                " (pass the router without its rate limiter, or use \
+                 check_access_table_with_callers for a limit per account)",
+            ),
             _ => Ok(()),
         }
     }

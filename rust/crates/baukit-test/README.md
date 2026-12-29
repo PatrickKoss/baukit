@@ -245,7 +245,28 @@ baukit_test::assert_access_table(&router, &table, &document).await;
 
 The error names each handler that sits outside the `enforce_access` layer. That handler has then run,
 so use a test database. The check needs no token and no fixtures. Pass the router without its rate
-limiter, because the many requests would get 429. A rule whose method the router lacks passes,
+limiter, because the many requests would get 429. If the router also limits the writes of each account,
+call `assert_access_table_with_callers` with a function that returns a new `AccessTableCaller` for each
+request:
+
+```rust,no_run
+# async fn product_test(
+#     router: axum::Router,
+#     table: baukit_auth::access::AccessTable,
+#     document: utoipa::openapi::OpenApi,
+# ) {
+use baukit_test::AccessTableCaller;
+use uuid::Uuid;
+
+let next_caller = async || {
+    let owner_id = Uuid::new_v4();
+    AccessTableCaller { subject: format!("account-{owner_id}"), owner_id }
+};
+baukit_test::assert_access_table_with_callers(&router, &table, &document, next_caller).await;
+# }
+```
+
+The function can create the account in the test database. A rule whose method the router lacks passes,
 because the layer answers 403 there as well.
 
 ### Pull conformance

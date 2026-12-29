@@ -1,5 +1,5 @@
 import { isNonEmptyString, isRecord } from '@baukit/type-guards';
-import { SuiteFlowError, type SuiteTransport } from './api.js';
+import { SuiteFlowError, type SuiteRequestOptions, type SuiteTransport } from './api.js';
 
 const EMPTY_STATUSES: ReadonlySet<number> = new Set([202, 204]);
 
@@ -23,7 +23,7 @@ async function responseError(response: Response): Promise<SuiteFlowError> {
 export function suiteFetchTransport(options: {
   /** `createApiRuntime` and `createApiFetch` of `@baukit/api-runtime` return it with `sessionSubject`. */
   readonly fetch: {
-    (input: string, init: RequestInit): Promise<Response>;
+    (input: string, init: RequestInit & SuiteRequestOptions): Promise<Response>;
     readonly accountBound: true;
   };
   /** Goes in front of every path, such as `/api/v1`. */
@@ -31,7 +31,7 @@ export function suiteFetchTransport(options: {
 }): SuiteTransport {
   return {
     accountBound: options.fetch.accountBound,
-    async request(method, path, body): Promise<unknown> {
+    async request(method, path, body, { passNetworkHold } = {}): Promise<unknown> {
       const response = await options.fetch(`${options.basePath}${path}`, {
         method,
         headers: {
@@ -39,6 +39,7 @@ export function suiteFetchTransport(options: {
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(passNetworkHold === true ? { passNetworkHold } : {}),
       });
       if (!response.ok) throw await responseError(response);
       return EMPTY_STATUSES.has(response.status) ? undefined : await response.json();

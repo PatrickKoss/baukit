@@ -6,6 +6,7 @@ import {
   type AuthorizationInput,
   type AuthorizationPreview,
   type SuiteClient,
+  type SuiteRequestOptions,
 } from './api.js';
 import { suiteFailure, type SuiteFailure } from './failure.js';
 export type AuthorizeState =
@@ -44,7 +45,8 @@ export class SuiteAuthorizeMachine {
     this.#preview = undefined;
     this.set({ type: 'ended' });
   }
-  public async load(): Promise<AuthorizeState> {
+  /** Pass `passNetworkHold: true` when a person pressed a button for it. */
+  public async load(options?: SuiteRequestOptions): Promise<AuthorizeState> {
     if (this.#started || this.hasEnded()) return this.#state;
     this.#started = true;
     if (this.environment.framed) return this.set({ type: 'framed' });
@@ -54,13 +56,13 @@ export class SuiteAuthorizeMachine {
     if (!this.environment.signedIn) return this.set({ type: 'login' });
     const state = await this.settle(async () => {
       const { client, hint, hintDomain } = this.input;
-      const preview = await this.client.preview(client, hint, hintDomain);
+      const preview = await this.client.preview(client, hint, hintDomain, options);
       return { type: preview.hintMismatch ? 'hint_mismatch' : 'consent', preview };
     });
     if (!('preview' in state)) return state;
     this.#preview = state.preview;
     return state.type === 'consent' && state.preview.autoApprove
-      ? this.authorize({ automatic: true })
+      ? this.authorize({ automatic: true }, options)
       : state;
   }
   public async approve(): Promise<AuthorizeState> {
@@ -85,6 +87,7 @@ export class SuiteAuthorizeMachine {
   }
   private async authorize(
     approval: Pick<AuthorizationApproval, 'automatic'>,
+    options?: SuiteRequestOptions,
   ): Promise<AuthorizeState> {
     if (
       this.#preview === undefined ||
@@ -95,13 +98,16 @@ export class SuiteAuthorizeMachine {
     this.set({ type: 'submitting' });
     return this.settle(async () => {
       const { client, state, codeChallenge, hint } = this.input;
-      const { redirectUrl } = await this.client.authorize({
-        client,
-        state,
-        codeChallenge,
-        ...(hint === undefined ? {} : { hint }),
-        ...approval,
-      });
+      const { redirectUrl } = await this.client.authorize(
+        {
+          client,
+          state,
+          codeChallenge,
+          ...(hint === undefined ? {} : { hint }),
+          ...approval,
+        },
+        options,
+      );
       return { type: 'redirect', url: redirectUrl };
     });
   }

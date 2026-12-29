@@ -1,5 +1,5 @@
 import { ignoreFailure } from '@baukit/async';
-import { SuiteFlowError, type AuthorizationPreview } from './api.js';
+import { SuiteFlowError, type AuthorizationPreview, type SuiteRequestOptions } from './api.js';
 import {
   SuiteAuthorizeMachine,
   suiteAuthorizationReturnPath,
@@ -62,14 +62,14 @@ export class SuiteAuthorizeFlow {
   }
 
   /** After `stop` the request starts over. */
-  public start(): void {
+  public start(options?: SuiteRequestOptions): void {
     if (this.#active) return;
     this.#active = true;
     if (this.#machine.state.type === 'ended') {
       this.#machine = this.#createMachine();
       this.#snapshot.update(INITIAL);
     }
-    void this.#load(this.#machine);
+    void this.#load(this.#machine, options);
   }
 
   /** A stopped flow sends nothing and starts no redirect. Only an account switch goes on. */
@@ -128,8 +128,8 @@ export class SuiteAuthorizeFlow {
     });
   }
 
-  async #load(machine: SuiteAuthorizeMachine): Promise<void> {
-    const state = await machine.load();
+  async #load(machine: SuiteAuthorizeMachine, options?: SuiteRequestOptions): Promise<void> {
+    const state = await machine.load(options);
     if (!this.#active || machine !== this.#machine) return;
     try {
       if (this.options.signedIn) this.allowLogin();

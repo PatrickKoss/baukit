@@ -73,6 +73,14 @@ export interface SuiteDelivery {
   readonly createdAt: string;
   readonly updatedAt: string;
 }
+export interface SuiteRequestOptions {
+  /**
+   * Sends the request although network failures hold the origin. Set it for a press on "Try again",
+   * never for a load that a timer or an app resume starts. It is the option of the same name of the
+   * `fetch` of `@baukit/api-runtime`.
+   */
+  readonly passNetworkHold?: boolean;
+}
 /**
  * Supply the product's authenticated, JSON-decoding HTTP transport. Return the decoded body
  * untyped; SuiteClient validates every response and throws SuiteResponseError on a mismatch.
@@ -84,10 +92,12 @@ export interface SuiteTransport {
    * `@baukit/api-runtime`. A transport of your own has to keep that promise itself.
    */
   readonly accountBound: true;
+  /** Hand `options` on to `fetch`. */
   request(
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
+    options?: SuiteRequestOptions,
   ): Promise<unknown>;
 }
 /** Whether the account that a client or runtime was built for is still signed in. */
@@ -140,6 +150,11 @@ export function suiteErrorCode(error: unknown): string {
     return error.code;
   return 'suite_unavailable';
 }
+interface SuiteQuestion {
+  readonly method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  readonly path: string;
+  readonly body?: unknown;
+}
 const linkPath = (id: string) => `/suite/links/${encodeURIComponent(id)}`;
 /**
  * The suite API for one account. Once `isCurrent` answers `false`, a request is not sent and an
@@ -160,10 +175,13 @@ export class SuiteClient {
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
+    options?: SuiteRequestOptions,
   ): Promise<unknown> {
     await this.requireCurrentIdentity();
     try {
-      const answer = await this.transport.request(method, path, body);
+      const answer = await (options === undefined
+        ? this.transport.request(method, path, body)
+        : this.transport.request(method, path, body, options));
       await this.requireCurrentIdentity();
       return answer;
     } catch (error) {
@@ -177,17 +195,24 @@ export class SuiteClient {
     path: string,
     body?: unknown,
   ): Promise<T> {
-    const response = await this.request(method, path, body);
+    return this.ask(guard, { method, path, body });
+  }
+  private async ask<T>(
+    guard: (value: unknown) => value is T,
+    { method, path, body }: SuiteQuestion,
+    options?: SuiteRequestOptions,
+  ): Promise<T> {
+    const response = await this.request(method, path, body, options);
     return parseSuiteResponse(`${method} ${path.split('?')[0] ?? path}`, response, guard);
   }
   private async send(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<void> {
     await this.request(method, path, body);
   }
-  public peers(): Promise<readonly SuitePeer[]> {
-    return this.call(isSuitePeers, 'GET', '/suite/peers');
+  public peers(options?: SuiteRequestOptions): Promise<readonly SuitePeer[]> {
+    return this.ask(isSuitePeers, { method: 'GET', path: '/suite/peers' }, options);
   }
-  public list(): Promise<readonly SuiteLink[]> {
-    return this.call(isSuiteLinks, 'GET', '/suite/links');
+  public list(options?: SuiteRequestOptions): Promise<readonly SuiteLink[]> {
+    return this.ask(isSuiteLinks, { method: 'GET', path: '/suite/links' }, options);
   }
   public get(id: string): Promise<SuiteLink> {
     return this.call(isSuiteLink, 'GET', linkPath(id));
@@ -199,30 +224,32 @@ export class SuiteClient {
   }): Promise<SuiteLinkStart> {
     return this.call(isSuiteLinkStart, 'POST', '/suite/links', input);
   }
-  public complete(requestId: string, code: string): Promise<SuiteLink> {
-    return this.call(
-      isSuiteLink,
-      'POST',
-      `/suite/links/requests/${encodeURIComponent(requestId)}/complete`,
-      { code },
-    );
+  public complete(
+    requestId: string,
+    code: string,
+    options?: SuiteRequestOptions,
+  ): Promise<SuiteLink> {
+    const path = `/suite/links/requests/${encodeURIComponent(requestId)}/complete`;
+    return this.ask(isSuiteLink, { method: 'POST', path, body: { code } }, options);
   }
   public preview(
     client: string,
     hint?: string,
     hintDomain?: string,
+    options?: SuiteRequestOptions,
   ): Promise<AuthorizationPreview> {
     const query = new URLSearchParams({ client });
     if (hint !== undefined) query.set('hint', hint);
     if (hintDomain !== undefined) query.set('hint_domain', hintDomain);
-    return this.call(
-      isAuthorizationPreview,
-      'GET',
-      `/suite/authorizations/preview?${query.toString()}`,
-    );
+    const path = `/suite/authorizations/preview?${query.toString()}`;
+    return this.ask(isAuthorizationPreview, { method: 'GET', path }, options);
   }
-  public authorize(input: AuthorizationApproval): Promise<SuiteRedirect> {
-    return this.call(isSuiteRedirect, 'POST', '/suite/authorizations', input);
+  public authorize(
+    input: AuthorizationApproval,
+    options?: SuiteRequestOptions,
+  ): Promise<SuiteRedirect> {
+    const path = '/suite/authorizations';
+    return this.ask(isSuiteRedirect, { method: 'POST', path, body: input }, options);
   }
   public deny(input: { readonly client: string; readonly state: string }): Promise<SuiteRedirect> {
     return this.call(isSuiteRedirect, 'POST', '/suite/authorizations/deny', input);

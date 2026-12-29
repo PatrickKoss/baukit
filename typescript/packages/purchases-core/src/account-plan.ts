@@ -1,5 +1,5 @@
 import { isNonNegativeSafeInteger, isRecord, isString, nullable } from '@baukit/type-guards';
-import type { CreditBalanceSnapshot, EntitlementBackend } from './entitlement.js';
+import type { CreditBalanceSnapshot, EntitlementBackend, PlanReadOptions } from './entitlement.js';
 import { parseEntitlement } from './entitlement-parse.js';
 
 /** Error codes of Baukit's account plan routes. */
@@ -32,7 +32,7 @@ export interface AccountPlanBackendOptions {
   readonly baseUrl: string;
   readonly fetch: (
     input: string,
-    init: { readonly headers: Record<string, string> },
+    init: PlanReadOptions & { readonly headers: Record<string, string> },
   ) => Promise<Response>;
   /** Called per request, for example to add the bearer token. */
   readonly headers?: () => Promise<Record<string, string>> | Record<string, string>;
@@ -112,10 +112,14 @@ export function createAccountPlanBackend(options: AccountPlanBackendOptions): En
   async function read<T>(
     path: string,
     parse: (value: unknown) => T,
+    { passNetworkHold }: PlanReadOptions = {},
     extra: Record<string, string> = {},
   ): Promise<T | null> {
     const headers = { accept: 'application/json', ...(await options.headers?.()), ...extra };
-    const response = await options.fetch(`${base}${path}`, { headers });
+    const response = await options.fetch(`${base}${path}`, {
+      headers,
+      ...(passNetworkHold === true ? { passNetworkHold } : {}),
+    });
     if (!response.ok) {
       const error = await failure(response);
       if (error.code === 'suite_identity_missing') return null;
@@ -124,9 +128,9 @@ export function createAccountPlanBackend(options: AccountPlanBackendOptions): En
     return parse(await response.json());
   }
   return {
-    refreshEntitlement: () => read('/me/entitlement', parseEntitlement),
-    creditBalance: () => read('/me/credits', parseBalance),
-    organizationEntitlement: (organizationId) =>
-      read('/me/entitlement', parseEntitlement, { [ORGANIZATION_HEADER]: organizationId }),
+    refreshEntitlement: (request) => read('/me/entitlement', parseEntitlement, request),
+    creditBalance: (request) => read('/me/credits', parseBalance, request),
+    organizationEntitlement: (organizationId, request) =>
+      read('/me/entitlement', parseEntitlement, request, { [ORGANIZATION_HEADER]: organizationId }),
   };
 }
