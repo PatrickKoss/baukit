@@ -13,6 +13,7 @@ fn scope_configuration_matches_the_registry() {
         input_schema: json!({"type": "object"}),
         output_schema: None,
         permissions: &[],
+        asks_first: false,
         annotations: Default::default(),
     };
     assert!(tool_schema(&[tool.clone()]).is_err());

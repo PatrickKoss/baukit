@@ -32,6 +32,7 @@ fn tool(name: &str, properties: &Value) -> ScopedTool {
         input_schema: json!({"type": "object", "properties": properties}),
         output_schema: None,
         permissions: &[ITEMS_READ],
+        asks_first: false,
         annotations: ToolAnnotations::default(),
     }
 }

@@ -2,7 +2,7 @@
 {% endif %}use std::{sync::Arc, time::Instant};
 
 {% if context.auth_enabled %}use baukit_audit::MemoryActivityLog;
-use baukit_auth::access::Caller;
+use baukit_auth::{access::Caller, client_grant::ManageUrl};
 {% endif %}use baukit_core::{
     clock::SystemClock,
     rng::{OsSecretRng, SecretRngError},
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 {% if context.auth_enabled %}pub use super::account_ports::{
     TestActivityLabels, TestActivityLog, TestApiTokens, TestAuditEvents, TestClientGrants,
-    TestConsent, TestUsers,
+    TestConsent, TestPendingActions, TestUsers, in_memory_actions,
 };
 {% endif %}use super::failing::FailingItemRepository;
 
@@ -26,6 +26,7 @@ use uuid::Uuid;
 {% endif %}use {{ context.app_crate }}_api::ApiItemService;
 use {{ context.app_crate }}_api::ApiPorts;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+use {{ context.app_crate }}_api::PendingActionApi;
 {% endif %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
 use {{ context.app_crate }}_bin::credential_api;
@@ -57,6 +58,7 @@ impl ApiPorts for TestPorts {
     type Consent = TestConsent;
     type ApiTokens = TestApiTokens;
     type ClientGrants = TestClientGrants;
+    type PendingActions = TestPendingActions;
     type Activity = TestActivityLog;
     type ActivityLabels = TestActivityLabels;
 {% endif %}}
@@ -84,7 +86,15 @@ impl ItemRepository for TestItems {
         }
     }
 
-{% if context.auth_enabled %}    async fn create(&self, caller: &Caller, item: Item) -> Result<Item, RepositoryError> {
+{% if context.auth_enabled %}    async fn revision(&self, owner_id: &str, id: Uuid) -> Result<Option<i64>, RepositoryError> {
+        match self {
+            Self::InMemory(items) => items.revision(owner_id, id).await,
+            Self::Postgres(items) => items.revision(owner_id, id).await,
+            Self::Failing(items) => items.revision(owner_id, id).await,
+        }
+    }
+
+    async fn create(&self, caller: &Caller, item: Item) -> Result<Item, RepositoryError> {
         match self {
             Self::InMemory(items) => items.create(caller, item).await,
             Self::Postgres(items) => items.create(caller, item).await,
@@ -234,6 +244,21 @@ pub fn test_credentials() -> Result<CredentialApi<TestApiTokens, TestClientGrant
         TestApiTokens::InMemory(InMemoryApiTokenStore::new()),
         TestClientGrants::InMemory(InMemoryClientGrantStore::new()),
     )
+}
+
+/// Pending actions over an in-memory store.
+pub fn test_pending_actions() -> Result<PendingActionApi<TestPendingActions>, Box<dyn Error>> {
+    pending_actions_over(TestPendingActions::InMemory(in_memory_actions()))
+}
+
+/// Pending actions over `store`, with a settings page of the test.
+pub fn pending_actions_over(
+    store: TestPendingActions,
+) -> Result<PendingActionApi<TestPendingActions>, Box<dyn Error>> {
+    Ok(PendingActionApi {
+        store: Arc::new(store),
+        manage_url: ManageUrl::new("https://app.example/settings/permissions")?,
+    })
 }
 
 /// An empty activity feed in memory.

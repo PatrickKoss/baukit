@@ -104,6 +104,7 @@ mod tests {
                 name: "ci".to_owned(),
                 display_prefix: "bk_live_abcd".to_owned(),
                 grants: BTreeSet::new(),
+                ask_first: BTreeSet::new(),
                 write_limit_per_day: None,
                 spend_limit_per_day: None,
                 created_at: Timestamp::now(),

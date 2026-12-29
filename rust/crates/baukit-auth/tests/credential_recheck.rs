@@ -9,6 +9,7 @@ use baukit_audit::Via;
 use baukit_auth::{
     ApiTokenService, NewApiToken, PostgresApiTokenStore, Principal,
     access::{Caller, Permission},
+    ask_first::AskFirstChange,
     client_grant::{
         ClientGrantChange, ClientGrantService, LimitChange, OwnTokenRow, PostgresClientGrantStore,
         RecheckError, erase_owner_client_grants, recheck_credential,
@@ -82,6 +83,8 @@ pub async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
          ALTER TABLE credential_usage ADD CONSTRAINT credential_usage_owner_fk
              FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
          ALTER TABLE spend_holds ADD CONSTRAINT spend_holds_owner_fk
+             FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE pending_actions ADD CONSTRAINT pending_actions_owner_fk
              FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;",
     )
     .execute(&pool)
@@ -137,6 +140,7 @@ fn change(permissions: &[Permission]) -> ClientGrantChange {
             .map(|permission| permission.as_str().to_owned())
             .collect(),
         expires_at: instant() + SignedDuration::from_hours(24),
+        ask_first: AskFirstChange::keep(),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
     }

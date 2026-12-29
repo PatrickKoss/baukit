@@ -8,10 +8,12 @@ mod account_scope;
 mod activity;
 mod credentials;
 mod export;
+mod pending_actions;
 pub use account_scope::{AccountScopeError, AccountScopes, account_layers};
 pub use activity::{ActivityApi, ExportedActivity, ExportedVia, MAX_EXPORTED_ACTIVITY};
 pub use credentials::CredentialApi;
 pub use export::EXPORT_CATEGORIES;
+pub use pending_actions::PendingActionApi;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -29,6 +31,7 @@ use baukit_auth::{
     access::{AccessTable, Caller, enforce_access},
     client_grant::{ClientGrantStore, GrantOwner},
     establish_principal,
+    pending_action::{ApprovalRequired, PendingActionStore},
 };
 {% else %}use std::collections::BTreeMap;
 
@@ -89,6 +92,7 @@ pub trait ApiPorts: Send + Sync + 'static {
     type Consent: ConsentStore + Clone + 'static;
     type ApiTokens: ApiTokenStore;
     type ClientGrants: ClientGrantStore;
+    type PendingActions: PendingActionStore;
     type Activity: ActivityLog + Clone + 'static;
     type ActivityLabels: ActivityLabels + Clone + 'static;
 {% endif %}}
@@ -104,6 +108,7 @@ pub struct ApiState<P: ApiPorts> {
     pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
     pub consent: ConsentService<P::Consent>,
     pub credentials: CredentialApi<P::ApiTokens, P::ClientGrants>,
+    pub pending_actions: PendingActionApi<P::PendingActions>,
     pub activity: ActivityApi<P::Activity, P::ActivityLabels>,
 {% endif %}}
 
@@ -116,6 +121,7 @@ impl<P: ApiPorts> Clone for ApiState<P> {
             erasure: self.erasure.clone(),
             consent: self.consent.clone(),
             credentials: self.credentials.clone(),
+            pending_actions: self.pending_actions.clone(),
             activity: self.activity.clone(),
 {% endif %}        }
     }
@@ -188,6 +194,7 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
         .route("/me/export", get(export::export_current_user::<P>))
         .merge(consent_routes::<ApiState<P>, P::Consent>())
         .merge(credentials::credential_routes::<P>())
+        .merge(pending_actions::pending_action_routes::<P>())
         .merge(activity_routes::<
             ApiState<P>,
             P::Activity,
@@ -640,7 +647,8 @@ async fn update_item<P: ApiPorts>(
 {% endif %}    params(("id" = Uuid, Path, description = "Item identifier")),
     responses(
         (status = 204, description = "Deleted"),
-        (status = 404, description = "Not found", body = ErrorEnvelope){% if context.auth_enabled %},
+{% if context.auth_enabled %}        (status = 202, description = "Not deleted: the user has to approve it at manageUrl", body = ApprovalRequired),
+{% endif %}        (status = 404, description = "Not found", body = ErrorEnvelope){% if context.auth_enabled %},
         (status = 401, description = "Authentication required", body = ErrorEnvelope){% endif %}
     ),
     tag = "items"
@@ -650,13 +658,16 @@ async fn delete_item<P: ApiPorts>(
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
     Extension(caller): Extension<Caller>,
-{% endif %}) -> Result<StatusCode, ApiError> {
-    state
+{% endif %}) -> Result<{% if context.auth_enabled %}Response{% else %}StatusCode{% endif %}, ApiError> {
+{% if context.auth_enabled %}    if caller.asks_first(access::ITEMS_DELETE) {
+        return pending_actions::ask_to_delete(&state, &principal, &caller, id).await;
+    }
+{% endif %}    state
         .items
         .delete({% if context.auth_enabled %}&caller, principal.subject(){% else %}LOCAL_OWNER{% endif %}, id)
         .await
         .map_err(map_service_error)?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT{% if context.auth_enabled %}.into_response(){% endif %})
 }
 
 #[utoipa::path(
@@ -702,6 +713,7 @@ fn map_service_error(error: ServiceError) -> ApiError {
         ServiceError::Repository(RepositoryError::GrantLimitReached(denial)) => {
             ApiError::from(denial)
         }
+        ServiceError::Repository(RepositoryError::MustAskFirst(denial)) => ApiError::from(denial),
 {% endif %}        ServiceError::NotFound => ApiError::not_found("Item not found"),
         ServiceError::Invalid(DomainError::Limit(error)) => map_limit_error(error),
         ServiceError::Invalid(error) => {
@@ -766,6 +778,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();
     document.merge(ConsentOpenApi::openapi());
     document.merge(credentials::CredentialOpenApi::openapi());
+    document.merge(pending_actions::PendingActionOpenApi::openapi());
     document.merge(ActivityOpenApi::openapi());
 {% endif %}{% if context.auth_enabled and context.platform %}    document.merge(OrganizationMembershipOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
@@ -810,7 +823,7 @@ fn error_response_rules() -> ErrorResponseRules {
         .status(
             When::Secured,
             403,
-            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl.",
+            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission.",
         ){% endif %};
     layer_error_rules(rules)
 }

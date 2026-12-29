@@ -65,10 +65,5 @@ suite_links = "The caller proves the link by a signature made with the secret in
 
 [[models.waivers]]
 rule = "trace-coverage"
-model = "PendingAction"
-reason = "The pending actions do not exist yet, so there is nothing to trace."
-
-[[models.waivers]]
-rule = "trace-coverage"
 model = "AuditArchive"
 reason = "The archive job does not exist yet, so there is nothing to trace."

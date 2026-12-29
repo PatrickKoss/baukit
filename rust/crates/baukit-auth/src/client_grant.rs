@@ -50,14 +50,15 @@ use self::adapter_error::AdapterError;
 use crate::{
     Principal,
     access::{Action, Caller, Permission, action_of},
+    ask_first::{ASK_FIRST_DEFAULTS, AskFirstChange, Askable},
 };
 
-mod adapter_error;
+pub(crate) mod adapter_error;
 mod check;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
 #[cfg(feature = "sqlx-postgres")]
-mod recheck;
+pub(crate) mod recheck;
 
 pub use check::{
     GRANT_REQUIRED_CODE, GrantCheck, GrantDenial, GrantOwner, GrantOwnerError, GrantReadError,
@@ -108,6 +109,8 @@ pub struct ClientGrant {
     pub label: Option<String>,
     /// Permissions the user allows. The scopes of the token still limit them.
     pub permissions: BTreeSet<String>,
+    /// Those of `permissions` for which the client has to ask the user before each use.
+    pub ask_first: BTreeSet<String>,
     /// Most writes on one day in UTC, or `None` for no limit.
     pub write_limit_per_day: Option<NonZeroU32>,
     /// Most units to spend on one day in UTC, or `None` for no limit.
@@ -203,6 +206,9 @@ pub struct ClientGrantChange {
     pub label: Option<String>,
     /// At most 64 permissions, each `<resource>:<action>`. An empty set allows nothing.
     pub permissions: BTreeSet<String>,
+    /// For which of them the client has to ask the user before each use. The service accepts those that
+    /// [`ClientGrantService::with_ask_first`] names.
+    pub ask_first: AskFirstChange,
     /// Most writes on one day in UTC. [`LimitChange::Keep`] leaves the stored limit.
     pub write_limit_per_day: LimitChange,
     /// Most units to spend on one day in UTC. [`LimitChange::Keep`] leaves the stored limit.
@@ -331,7 +337,8 @@ pub enum ClientGrantError {
     /// The expiry is not in the future or more than 365 days away.
     #[error("client grant expiry must be in the future and at most 365 days away")]
     InvalidExpiry,
-    /// There are more than 64 permissions, or one is not `<resource>:<action>`.
+    /// There are more than 64 permissions, or one is not `<resource>:<action>`. Or the client should ask
+    /// first for a permission that it lacks or that [`ClientGrantService::with_ask_first`] does not name.
     #[error("client grant takes at most 64 permissions of the form <resource>:<action>")]
     InvalidPermissions,
     /// The store failed. Refuse the request, since nobody knows whether the grant still holds.
@@ -344,6 +351,7 @@ pub struct ClientGrantService<S, C = SystemClock> {
     store: Arc<S>,
     defaults: BTreeSet<String>,
     own_clients: BTreeMap<String, BTreeSet<String>>,
+    askable: Askable,
     clock: C,
 }
 
@@ -353,6 +361,7 @@ impl<S, C: Clone> Clone for ClientGrantService<S, C> {
             store: Arc::clone(&self.store),
             defaults: self.defaults.clone(),
             own_clients: self.own_clients.clone(),
+            askable: self.askable.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -364,6 +373,7 @@ impl<S, C> fmt::Debug for ClientGrantService<S, C> {
             .debug_struct("ClientGrantService")
             .field("defaults", &self.defaults)
             .field("own_clients", &self.own_clients)
+            .field("askable", &self.askable)
             .finish_non_exhaustive()
     }
 }
@@ -389,6 +399,7 @@ impl<S: ClientGrantStore> ClientGrantService<S> {
             store,
             defaults: start_permissions(defaults)?,
             own_clients: BTreeMap::new(),
+            askable: Askable::default(),
             clock: SystemClock,
         })
     }
@@ -439,6 +450,18 @@ impl<S, C> ClientGrantService<S, C> {
         Ok(self)
     }
 
+    /// Names the permissions for which the user can make a client ask before each use.
+    ///
+    /// When the user adds one of them to a grant and does not choose, the client asks first, as
+    /// [`ASK_FIRST_DEFAULTS`] says. It ignores a permission without the mark of
+    /// [`Permission::askable`]. Without this call no client asks. A client of
+    /// [`with_own_clients`](Self::with_own_clients) starts without questions.
+    #[must_use]
+    pub fn with_ask_first(mut self, permissions: &[Permission]) -> Self {
+        self.askable = Askable::new(permissions);
+        self
+    }
+
     /// Reads the current time from `clock`.
     #[must_use]
     pub fn with_clock<D: Clock>(self, clock: D) -> ClientGrantService<S, D> {
@@ -446,6 +469,7 @@ impl<S, C> ClientGrantService<S, C> {
             store: self.store,
             defaults: self.defaults,
             own_clients: self.own_clients,
+            askable: self.askable,
             clock,
         }
     }
@@ -547,7 +571,7 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         change: ClientGrantChange,
     ) -> Result<ClientGrant, ClientGrantError> {
         let now = self.clock.now();
-        let change = validated(change, now)?;
+        let change = validated(change, &self.askable, now)?;
         self.store
             .change(owner_id, grant_id, change, now)
             .await?
@@ -645,6 +669,7 @@ fn identifier(value: Option<&str>, maximum: usize) -> Result<String, ClientGrant
 
 fn validated(
     change: ClientGrantChange,
+    askable: &Askable,
     now: Timestamp,
 ) -> Result<ClientGrantChange, ClientGrantError> {
     let label = change.label.map(|label| label.trim().to_owned());
@@ -659,6 +684,10 @@ fn validated(
             .permissions
             .iter()
             .all(|permission| action_of(permission).is_some())
+        || !change
+            .ask_first
+            .chosen()
+            .is_none_or(|chosen| askable.allow(chosen, &change.permissions))
     {
         return Err(ClientGrantError::InvalidPermissions);
     }
@@ -666,5 +695,10 @@ fn validated(
     {
         return Err(ClientGrantError::InvalidExpiry);
     }
-    Ok(ClientGrantChange { label, ..change })
+    let added = askable.started(ASK_FIRST_DEFAULTS.client_grants, &change.permissions);
+    Ok(ClientGrantChange {
+        label,
+        ask_first: change.ask_first.with_added(added),
+        ..change
+    })
 }

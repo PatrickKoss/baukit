@@ -254,6 +254,10 @@ fn policy(
 - A write above the daily limit of the client answers a tool error with the code `grant_limit_reached`,
   the `limit`, `resetsAt` and `manageUrl`. Its text tells the model that a retry before then does not
   help. Reads go on.
+- When the user wants to approve each use of a permission, a tool with `asks_first: true` stores the action and
+  returns `ApprovalRequired` as its error, with the code `approval_required`, the `actionId` and the `manageUrl`.
+  A tool with `asks_first: false` answers `must_ask_first` and does not run.
+- A question that the user rejected in the last 24 hours answers `action_rejected`, so the agent stops asking.
 - A scope that only the token lacks still answers 403 `insufficient_scope`.
 
 `Principal::caller` returns the caller for `Caller::recheck`, which a tool calls before its write

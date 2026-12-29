@@ -3,6 +3,9 @@
 #[path = "support/migrations.rs"]
 mod merged;
 
+#[path = "support/pending_notes.rs"]
+mod pending_notes;
+
 mod adapter_vs_fake;
 mod api_token_activity;
 mod api_token_store_errors;
@@ -19,6 +22,10 @@ mod grant_check;
 #[cfg(feature = "trace-validation")]
 mod grant_revoke_trace;
 mod keycloak_client_auth;
+#[cfg(feature = "trace-validation")]
+mod pending_action_trace;
+mod pending_actions;
+mod pending_actions_vs_fake;
 mod postgres;
 mod providers;
 mod store_audit;

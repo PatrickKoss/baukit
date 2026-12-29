@@ -14,6 +14,7 @@ use std::{
 use baukit_audit::Via;
 use baukit_auth::{
     access::Caller,
+    ask_first::AskFirstChange,
     client_grant::{
         ClientGrantChange, ClientGrantError, ClientGrantService, LimitChange,
         PostgresClientGrantStore, RecheckError, recheck_credential,
@@ -199,6 +200,7 @@ impl World {
                 .map(|permission| permission.as_str().to_owned())
                 .collect(),
             expires_at: self.clock.now() + SignedDuration::from_hours(1),
+            ask_first: AskFirstChange::keep(),
             write_limit_per_day: LimitChange::Keep,
             spend_limit_per_day: LimitChange::Keep,
         };

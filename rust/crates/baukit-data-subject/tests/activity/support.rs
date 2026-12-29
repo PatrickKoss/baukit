@@ -68,6 +68,7 @@ pub fn activity(owner: Uuid, action: Note, via: Via, target: Option<Uuid>) -> Ne
         target,
         count: NonZeroU32::MIN,
         outcome: Outcome::Succeeded,
+        decision: None,
     }
 }
 

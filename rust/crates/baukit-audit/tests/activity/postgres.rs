@@ -2,12 +2,13 @@
 use std::{num::NonZeroU32, time::Duration};
 
 use baukit_audit::{
-    ACTIVITY_RETENTION, ActivityActor, ActivityError, ActivityLog as _, FeedOwner, NewActivity,
-    PostgresActivityLog, RecordedActor, TransactionalActivityLog as _, Via, ViaFilter,
-    activity_purges,
+    ACTIVITY_RETENTION, ActivityActor, ActivityDecision, ActivityError, ActivityLog as _,
+    FeedOwner, NewActivity, PostgresActivityLog, RecordedActor, TransactionalActivityLog as _, Via,
+    ViaFilter, activity_purges,
 };
 use baukit_core::pagination::PageParams;
 use jiff::SignedDuration;
+use jiff_sqlx::ToSqlx as _;
 use sqlx::PgPool;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -266,5 +267,49 @@ async fn the_purge_deletes_entries_after_400_days_in_batches() -> Result<(), Tes
         assert_eq!((batch.deleted, batch.more), (2, false));
     }
     assert_eq!(rows(&pool, "entries").await?, 2);
+    Ok(())
+}
+
+/// The statement of a release that does not know the decision columns.
+const ENTRY_OF_AN_OLDER_RELEASE: &str = "INSERT INTO baukit_activity_entries \
+     (feed, id, occurred_at, action, outcome, actor_kind, actor_feed, via, via_id, target_kind, \
+      target_id, item_count) \
+     SELECT feed, gen_random_uuid(), $1, 'note.deleted', 'succeeded', 'self', NULL, 'session', NULL, \
+            'note', NULL, 1 \
+     FROM baukit_activity_feeds";
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_answer_of_the_owner_is_stored_whole_or_not_at_all() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let log = PostgresActivityLog::new(pool.clone());
+    let decision = Some(ActivityDecision::Approved(Uuid::from_u128(50)));
+    let approved = NewActivity {
+        decision,
+        ..note(account(1), Note::Deleted, 7)
+    };
+    log.record(approved, start()).await?;
+    assert_eq!(entries(&log, account(1)).await?[0].decision, decision);
+
+    sqlx::query(ENTRY_OF_AN_OLDER_RELEASE)
+        .bind(start().to_sqlx())
+        .execute(&pool)
+        .await?;
+    assert_eq!(rows(&pool, "entries").await?, 2);
+    for broken in [
+        "UPDATE baukit_activity_entries SET decision = NULL WHERE decision IS NOT NULL",
+        "UPDATE baukit_activity_entries SET decision = 'maybe' WHERE decision IS NOT NULL",
+    ] {
+        let code = sqlx::query(broken)
+            .execute(&pool)
+            .await
+            .err()
+            .and_then(|error| error.into_database_error())
+            .and_then(|error| error.constraint().map(str::to_owned));
+        assert_eq!(
+            code.as_deref(),
+            Some("baukit_activity_entries_decision_check")
+        );
+    }
     Ok(())
 }

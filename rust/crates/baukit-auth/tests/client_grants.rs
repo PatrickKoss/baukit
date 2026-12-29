@@ -11,6 +11,7 @@ use baukit_audit::Via;
 use baukit_auth::{
     Principal,
     access::{Caller, Permission},
+    ask_first::AskFirstChange,
     client_grant::{
         CLIENT_GRANT_LIFETIME, ClientGrant, ClientGrantChange, ClientGrantError,
         ClientGrantService, ClientGrantStore, ClientGrantStoreError, DefaultPermissionError,
@@ -80,6 +81,7 @@ fn change(permissions: &[Permission], now: Timestamp) -> ClientGrantChange {
             .map(|permission| permission.as_str().to_owned())
             .collect(),
         expires_at: now + SignedDuration::from_hours(24),
+        ask_first: AskFirstChange::keep(),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
     }
@@ -302,6 +304,7 @@ async fn a_change_keeps_the_limit_unless_it_names_one() -> Result<(), TestError>
     for (body, expected) in steps {
         let request: LimitRequest = serde_json::from_str(body)?;
         let change = ClientGrantChange {
+            ask_first: AskFirstChange::keep(),
             write_limit_per_day: request.limit,
             spend_limit_per_day: request.limit,
             ..change(&[NOTES_WRITE], instant())

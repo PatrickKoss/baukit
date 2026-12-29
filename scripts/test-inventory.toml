@@ -260,7 +260,10 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/server:
 
 [[run]]
 step = "model-traces"
-files = ["rust/crates/baukit-auth/tests/grant_revoke_trace.rs"]
+files = [
+  "rust/crates/baukit-auth/tests/grant_revoke_trace.rs",
+  "rust/crates/baukit-auth/tests/pending_action_trace.rs",
+]
 evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/{stem}" }]
 
 [[run]]

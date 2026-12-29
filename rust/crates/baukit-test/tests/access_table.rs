@@ -122,8 +122,54 @@ async fn a_router_with_every_route_inside_the_layer_passes() {
                 "PUT /v1/notes/{noteId}".to_owned(),
             ],
             public: vec!["GET /healthz".to_owned()],
+            unasked: Vec::new(),
         }
     );
+}
+
+#[tokio::test]
+async fn a_route_whose_handler_forgets_to_ask_is_named() {
+    const NOTES_DELETE: Permission = Permission::new("notes:delete").askable();
+    const RULES: &[Route] = &[
+        (Method::GET, NOTE, Access::Granted(&[NOTES_READ])),
+        (Method::PUT, NOTE, Access::AsksFirst(&[NOTES_DELETE])),
+        (Method::GET, EXPORT, Access::SessionOnly),
+    ];
+    let answering = |status: StatusCode| {
+        Router::new()
+            .route(NOTE, get(answer).put(async move || status))
+            .route(EXPORT, get(answer))
+            .route_layer(middleware::from_fn_with_state(table(RULES), enforce_access))
+            .layer(middleware::from_fn_with_state(
+                AuthState::new(RejectingVerifier),
+                establish_principal,
+            ))
+    };
+    let named = "PUT /v1/notes/{noteId}";
+    let check =
+        async |status| check_access_table(&answering(status), &table(RULES), &document()).await;
+
+    let wrong = check(StatusCode::NO_CONTENT)
+        .await
+        .expect_err("a violation");
+    assert_eq!(
+        wrong.violations(),
+        [format!(
+            "{named}: an API token that has to ask first: \
+             expected 202, 404 or must_ask_first, got 204"
+        )]
+    );
+    for status in [StatusCode::ACCEPTED, StatusCode::NOT_FOUND] {
+        let report = check(status).await.expect("the handler asks");
+        assert!(report.unasked.is_empty());
+    }
+    for status in [
+        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::SERVICE_UNAVAILABLE,
+    ] {
+        let report = check(status).await.expect("no violation");
+        assert_eq!(report.unasked, [named]);
+    }
 }
 
 #[tokio::test]

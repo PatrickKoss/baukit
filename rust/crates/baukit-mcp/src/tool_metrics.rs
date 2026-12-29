@@ -97,6 +97,7 @@ mod tests {
             input_schema: json!({"type": "object"}),
             output_schema: None,
             permissions: &[],
+            asks_first: false,
             annotations: Default::default(),
         }
     }
