@@ -62,6 +62,7 @@ pub struct Permission {
     name: &'static str,
     on_by_default: bool,
     askable: bool,
+    object_type: Option<&'static str>,
 }
 
 impl Permission {
@@ -73,6 +74,7 @@ impl Permission {
             name: permission,
             on_by_default: false,
             askable: false,
+            object_type: None,
         }
     }
 
@@ -112,6 +114,26 @@ impl Permission {
         self.askable
     }
 
+    /// Names the type of the objects that can narrow the permission, such as `notebook` for
+    /// `notes:read`.
+    ///
+    /// A user can then limit a credential to chosen objects of that type, see
+    /// [`ChosenObjects`](super::ChosenObjects). Name the container of the data, or the data itself when
+    /// it has none. A permission has at most one type.
+    ///
+    /// The type follows the rules for the resource of a permission.
+    #[must_use]
+    pub const fn within(mut self, object_type: &'static str) -> Self {
+        self.object_type = Some(object_type);
+        self
+    }
+
+    /// Returns the type that [`within`](Self::within) named.
+    #[must_use]
+    pub const fn object_type(self) -> Option<&'static str> {
+        self.object_type
+    }
+
     /// Returns the text of the permission.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -133,12 +155,19 @@ impl fmt::Display for Permission {
 
 pub(crate) fn action_of(permission: &str) -> Option<Action> {
     let (resource, action) = permission.split_once(':')?;
-    let named = !resource.is_empty()
-        && permission.len() <= MAX_PERMISSION_LENGTH
-        && resource
+    if permission.len() <= MAX_PERMISSION_LENGTH && is_resource_name(resource) {
+        Action::parse(action)
+    } else {
+        None
+    }
+}
+
+pub(super) fn is_resource_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_PERMISSION_LENGTH
+        && name
             .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'));
-    if named { Action::parse(action) } else { None }
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
 }
 
 #[cfg(test)]
