@@ -179,7 +179,8 @@ connections to the ports of the API, of Keycloak and of `qa_reverse_ports` on th
 host's loopback address, and to nothing else. The device gets 4 CPUs and 6 GiB,
 the relay 1 CPU and 128 MiB, and `BAUKIT_QA_APKSIM_CGROUP_PARENT` puts both in a
 cgroup. In the gate, `android-boot` and `android-e2e` then take neither the
-emulator host lock nor an `emulator-browser` slot.
+emulator host lock nor an `emulator-browser` slot, unless a flow has the tag
+`google-only`.
 
 Maestro runs in the same container, from an image that you build once per host:
 
@@ -194,10 +195,34 @@ To use the image on another host, pipe `docker save` with the name that
 
 A flow on `apksim` can use only files below `mobile/.maestro`. It cannot use a second
 app, a WebView, Play Services or an Android version other than the one of `apksim`. The
-template marks such flows with the tag `google-only` and the reason. To leave them out,
-set `qa_maestro_args=(--exclude-tags google-only)` and name each one in
-`qa_maestro_left_out` in `local.sh`. With sign-in, the other flows open the app with a
-session token. When Keycloak gives none, they use the sign-in page and fail on `apksim`.
+template marks such flows with the tag `google-only` and the reason, in a comment on the
+line of the tag. `test_android.py` fails when a reason is missing. With sign-in, the
+other flows open the app with a session token. When Keycloak gives none, they use the
+sign-in page and fail on `apksim`.
+
+One `make e2e-android ANDROID_ENGINE=apksim` runs both kinds. `run-maestro.sh` gives the
+tagged flows to `run-maestro-split.sh`, which boots one emulator of Google for them, and
+runs the others on `apksim`. So a tagged flow needs KVM, the Android SDK and Maestro on
+the host. Both engines run side by side when `android.sh capacity` finds spare load and
+memory. Otherwise Google's emulator starts after the last flow on `apksim`. A failure on
+one engine does not stop the other. The command fails when either did, and ends with
+one line per flow:
+
+```text
+qa: summary of both Android engines
+qa: .maestro/screens.yaml on apksim: passed
+qa: .maestro/smoke.yaml on google: failed with exit 1
+```
+
+`mobile/maestro-debug/maestro-summary.txt` holds the same lines, and
+`mobile/maestro-debug/split/<engine>` the output of each engine. The emulator stays up
+until `make qa-android-down`. An untagged flow never moves to `google`, also when it
+fails or the image of `apksim` is missing. On `google` every flow runs there.
+
+The device on `google` counts as the second one, so its flows read
+`BAUKIT_QA_SHARD_INDEX=1`, `qa_maestro_env` gets 1, and both engines can use users of
+their own. `qa_maestro_flows` still gets 0. `qa_maestro_shards` names flows per device
+and cannot run beside `apksim` when one of them has the tag.
 
 Maestro waits until the screen is at rest. An animation that never ends, such as a
 spinner, keeps `apksim` busy, so the flow fails and the run prints
@@ -209,7 +234,7 @@ the containers of a run that was killed. Without a next call the containers end
 after 6 hours.
 
 Each run prints the engine with its version and writes the line to
-`mobile/maestro-debug/android-engine.txt`. Inside the gate it also goes to the
+`mobile/maestro-debug/android-engine.txt`, one line per engine. Inside the gate it also goes to the
 report folder of the step. `expo-device-conformance` runs on `google` only.
 
 `scripts/android-engine-entry-test.sh google|apksim` says for each thing the mobile
