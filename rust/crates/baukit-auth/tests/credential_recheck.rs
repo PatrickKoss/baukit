@@ -10,14 +10,15 @@ use baukit_auth::{
     ApiTokenService, NewApiToken, PostgresApiTokenStore, Principal,
     access::{Caller, Permission},
     client_grant::{
-        ClientGrantChange, ClientGrantService, PostgresClientGrantStore, RecheckError,
-        erase_owner_client_grants, recheck_credential,
+        ClientGrantChange, ClientGrantService, LimitChange, OwnTokenRow, PostgresClientGrantStore,
+        RecheckError, erase_owner_client_grants, recheck_credential,
     },
     erase_owner_api_tokens,
 };
 use baukit_core::clock::Clock;
 use baukit_test::{
-    PostgresTestContainer, TraceCapture, assert_failure_logged_once, rejected_value_error,
+    InMemoryApiTokenStore, PostgresTestContainer, TraceCapture, assert_failure_logged_once,
+    rejected_value_error,
 };
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgConnection, PgPool};
@@ -134,7 +135,7 @@ fn change(permissions: &[Permission]) -> ClientGrantChange {
             .map(|permission| permission.as_str().to_owned())
             .collect(),
         expires_at: instant() + SignedDuration::from_hours(24),
-        write_limit_per_day: None,
+        write_limit_per_day: LimitChange::Keep,
     }
 }
 
@@ -452,6 +453,50 @@ async fn only_the_credential_of_the_same_account_and_right_passes() -> Result<()
             .await,
         Err(RecheckError::PermissionDenied)
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_in_an_own_table_passes_only_while_its_row_allows_it() -> Result<(), TestError> {
+    let later = instant() + SignedDuration::from_secs(1);
+    let (_, tokens) = InMemoryApiTokenStore::with_service();
+    let issued = tokens
+        .issue_at(
+            Uuid::now_v7(),
+            NewApiToken::new("CLI", ["notes:read", "notes:write"], later),
+            instant(),
+        )
+        .await?;
+    let token = Caller::from_principal(&Principal::from_api_token("alice", issued.token));
+    let clock = FixedClock(instant());
+    let row = |permissions: &[&str], expires_at, is_revoked| {
+        OwnTokenRow::new(permissions.iter().copied(), expires_at, is_revoked)
+    };
+    let check = |caller: &Caller, row: Option<OwnTokenRow>, needed| {
+        caller.recheck_own_token(row.as_ref(), &[needed], &clock)
+    };
+    const ALL: &[&str] = &["notes:read", "notes:write", "notes:delete"];
+
+    for expires_at in [None, Some(later)] {
+        assert!(check(&token, Some(row(ALL, expires_at, false)), NOTES_WRITE).is_ok());
+    }
+    for ended in [
+        None,
+        Some(row(ALL, None, true)),
+        Some(row(ALL, Some(instant()), false)),
+    ] {
+        let refused = check(&token, ended, NOTES_WRITE);
+        assert!(matches!(refused, Err(RecheckError::InactiveToken)));
+    }
+    let session = Caller::from_principal(&Principal::new("alice").with_session());
+    for (caller, permissions, needed) in [
+        (&token, &["notes:read"][..], NOTES_WRITE),
+        (&token, ALL, NOTES_DELETE),
+        (&session, ALL, NOTES_WRITE),
+    ] {
+        let refused = check(caller, Some(row(permissions, None, false)), needed);
+        assert!(matches!(refused, Err(RecheckError::PermissionDenied)));
+    }
     Ok(())
 }
 

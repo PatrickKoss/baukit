@@ -9,7 +9,7 @@ use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Row as _, Transaction, po
 use uuid::Uuid;
 
 use super::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError,
+    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, LimitChange,
     MAX_LISTED_CLIENT_GRANTS, NewClientGrant, ReplacementGrant,
 };
 use crate::{
@@ -221,7 +221,7 @@ where
         let mut transaction = self.begin().await?;
         let row = sqlx::query(concat!(
             "UPDATE client_grants SET label = $3, permissions = $4, expires_at = $5,
-                 write_limit_per_day = $7
+                 write_limit_per_day = CASE WHEN $7 THEN write_limit_per_day ELSE $8 END
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
                AND revoked_at IS NULL AND expires_at > $6
              RETURNING ",
@@ -233,7 +233,13 @@ where
         .bind(change.permissions.iter().collect::<Vec<_>>())
         .bind(change.expires_at.to_sqlx())
         .bind(now.to_sqlx())
-        .bind(change.write_limit_per_day.map(limit_to_sql))
+        .bind(change.write_limit_per_day == LimitChange::Keep)
+        .bind(
+            change
+                .write_limit_per_day
+                .applied_to(None)
+                .map(limit_to_sql),
+        )
         .fetch_optional(&mut *transaction)
         .await
         .map_err(ClientGrantStoreError::new)?;

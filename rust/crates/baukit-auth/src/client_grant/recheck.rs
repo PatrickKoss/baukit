@@ -17,7 +17,10 @@ use crate::{
     credential_usage::{GrantLimitReached, count_write, limit_from_sql, usage_day},
 };
 
+mod own_token;
 mod postgres;
+
+pub use own_token::{OwnTokenRow, recheck_own_token};
 
 /// Why [`recheck_credential`] refused. Roll the transaction back.
 #[derive(Debug, Error)]
@@ -101,6 +104,9 @@ impl Credential {
 /// Call it after the product's own statements and before the transaction records an audit entry, then
 /// commit. A revoke locks the grant first and the audit chain second, so a transaction that records
 /// first can deadlock with it. The user's revoke waits until the transaction ends, so keep it short.
+///
+/// An API token is read from `api_tokens`. For a table of the product's own, use
+/// [`recheck_own_token`].
 ///
 /// A session and the service itself have no such credential and pass. For a request, use
 /// [`Caller::recheck`]. For a job that an agent started, store the [`Via`] of the caller in the

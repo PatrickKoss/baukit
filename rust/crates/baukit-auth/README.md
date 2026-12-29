@@ -426,11 +426,12 @@ match grants.caller(owner_id, principal).await {
 - A revoked or expired grant keeps the client out, also when it signs in again. `reconnect` gives it a
   new grant with a new id and the default permissions. The old id never works again.
 - `with_own_clients(["shop-extension"], &[NOTES_READ, NOTES_WRITE])` names clients that the product
-  ships and that are no session, such as a browser extension or a command-line tool with the device
-  flow. Their grant starts with these permissions, cut to the scopes of the token. Without it they can
-  only read until the user allows more. The user can limit and revoke them like any other client. Never
-  put them into `with_first_party_clients`, which gives every right of the user, also to delete the
-  account.
+  ships and that are no session, such as a browser extension, a command-line tool with the device flow
+  or a hub that signs in to the products it connects. Their grant starts with these permissions, cut
+  to the scopes of the token. Call it once per list, so a public browser extension does not start with
+  the permissions of a hub. Without it they can only read until the user allows more. The user can
+  limit and revoke them like any other client. Never put them into `with_first_party_clients`, which
+  gives every right of the user, also to delete the account.
 - A token without an issuer or a client id is refused. Name the claim that holds the client with
   `PrincipalClaimMapping`.
 - When the store fails, `caller` returns `ClientGrantError::Storage`. Refuse the request.
@@ -578,6 +579,10 @@ async fn delete_note(
 - A revoke waits until the transaction ends, so keep that time short, and never call another service
   while you hold the row.
 - It covers API tokens too, for their revoke and their expiry. A session passes without a query.
+- It reads the tokens from `api_tokens`. A product with its own token table reads the row itself, with
+  `FOR SHARE` and the owner or tenant in the `WHERE` clause, and passes it as `OwnTokenRow` to
+  `Caller::recheck_own_token`, or to `recheck_own_token` in a job. The docs of the method have the
+  code.
 - An account erasure takes its locks in the order of the writes, or the two can deadlock:
   1. the row that the product's writes lock first, such as the sync counter of the owner, with
      `SELECT ... FOR UPDATE`
@@ -600,8 +605,10 @@ async fn delete_note(
 ### Daily write limit
 
 `write_limit_per_day` on a `ClientGrant` and an `ApiToken` limits how many writes the credential makes
-on one day in UTC. `None` is no limit, and new credentials have none. Set it with `ClientGrantChange`
-or `NewApiToken::with_write_limit_per_day`, only for the user's own session. A reconnect keeps the
+on one day in UTC. `None` is no limit, and new credentials have none. Set it with
+`NewApiToken::with_write_limit_per_day` or with `ClientGrantChange`, only for the user's own session.
+There `LimitChange::Keep` leaves the stored limit, so an app that does not know the field takes no
+limit away. A reconnect keeps the
 limit and starts again at zero writes.
 
 `Caller::recheck` and `recheck_credential` count one write when `needed` has an action other than

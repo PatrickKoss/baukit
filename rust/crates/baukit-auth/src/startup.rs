@@ -102,8 +102,6 @@ mod tests {
         },
     };
 
-    use tracing::instrument::WithSubscriber as _;
-
     use super::*;
 
     fn down() -> io::Error {
@@ -199,6 +197,7 @@ mod tests {
         let mut discovery_url = url();
         discovery_url.set_query(Some("client_secret=hidden"));
         let calls = AtomicU32::new(0);
+        let _capturing = baukit_test::capture_default(subscriber);
         let result = retry_within(
             &discovery_url,
             Duration::from_secs(60),
@@ -214,7 +213,6 @@ mod tests {
                 }
             },
         )
-        .with_subscriber(subscriber)
         .await;
         assert!(result.is_ok());
         let logs = String::from_utf8(output.lock().expect("capture lock").clone()).expect("logs");

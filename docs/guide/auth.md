@@ -503,7 +503,7 @@ Three places use the grant:
 2. `baukit_mcp::ClientGrantPolicy` around the authentication policy of `/mcp`.
 3. `Caller::recheck` in each write transaction, after its own statements and before it records an audit
    entry. Without it, a request that waited can still write after the revoke. It also covers a revoked
-   API token.
+   API token. With a token table of your own, use `Caller::recheck_own_token`.
 
 The same recheck counts the writes of a client and of an API token against `write_limit_per_day`. A
 write above it gets 429 `grant_limit_reached` with `limit`, `resetsAt` and `manageUrl`, and the count
@@ -517,7 +517,7 @@ not sign in again.
 A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
 `GET /permissions` lists what a grant can name. `writeLimitPerDay` in `PATCH /agent-grants/{id}` and in
-`POST /api-tokens` sets the limit. A `PATCH` without it removes the limit. Every write method takes the `Caller` first and
+`POST /api-tokens` sets the limit. A `PATCH` without it keeps the limit, and `null` removes it. Every write method takes the `Caller` first and
 calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
 PostgreSQL.
 

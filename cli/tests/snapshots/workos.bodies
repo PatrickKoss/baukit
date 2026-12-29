@@ -8702,8 +8702,8 @@ appId: ${APP_ID}
     stopApp: false
 - runFlow: shared/sign-in-ui.yaml
 
-=== 1985 mobile/Makefile
-.PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
+=== 2257 mobile/Makefile
+.PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android-engine qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
 
@@ -8720,8 +8720,18 @@ qa-android-build: qa-android-setup
 qa-ios-build: qa-ios-setup
 	bash scripts/qa/build-ios.sh
 
-qa-android: qa-android-setup
-	bash scripts/qa/android-env.sh start
+ifeq ($(origin ANDROID_ENGINE),command line)
+export BAUKIT_QA_ANDROID_ENGINE := $(ANDROID_ENGINE)
+endif
+
+qa-android-engine:
+	@bash scripts/qa/android.sh version
+
+e2e-android e2e-android-live: qa-android-engine
+
+qa-android: qa-android-engine qa-android-setup
+	bash scripts/qa/android.sh start
+	@bash scripts/qa/android.sh version
 
 qa-ios: qa-ios-setup
 	bash scripts/qa/ios-env.sh start
@@ -8758,13 +8768,13 @@ e2e-ios:
 e2e-mobile: e2e-android
 
 qa-android-down:
-	bash scripts/qa/android-env.sh stop
+	bash scripts/qa/android.sh stop
 
 qa-ios-down:
 	bash scripts/qa/ios-env.sh stop
 
 qa-down:
-	@bash scripts/qa/android-env.sh stop
+	@bash scripts/qa/android.sh stop
 	@bash scripts/qa/ios-env.sh stop
 
 === 233 mobile/app/(auth)/_layout.tsx
@@ -10876,6 +10886,50 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
+=== 1522 mobile/scripts/qa/android-engine-google.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+state_dir="${BAUKIT_QA_STATE_DIR:-$(cd "$scripts/../.." && pwd)/.qa}"
+sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+if [[ -z "$sdk_root" && -f "$state_dir/android-home" ]]; then
+  sdk_root="$(<"$state_dir/android-home")"
+fi
+
+emulator_version() {
+  local properties="$sdk_root/emulator/source.properties" revision=""
+  if [[ -n "${BAUKIT_QA_DEVICE_BROKER:-}" && ! -f "$state_dir/android-local" ]]; then
+    echo "on leased devices"
+    return
+  fi
+  [[ ! -f "$properties" ]] || revision="$(sed -n 's/^Pkg\.Revision *= *//p' "$properties")"
+  echo "${revision:-(no emulator package found)}"
+}
+
+print_device_log() {
+  local device="$1"
+  [[ "$device" =~ ^(emulator-[0-9]+|[A-Za-z0-9.-]+:[0-9]+)$ ]] || {
+    echo "usage: $0 logs emulator-<port>|<host>:<port>" >&2
+    exit 2
+  }
+  [[ -n "$sdk_root" ]] || { echo "qa: Android SDK location is missing" >&2; exit 1; }
+  export ADB_LOCAL_TRANSPORT_MAX_PORT=5699
+  exec python3 "$scripts/android-adb.py" "$sdk_root/platform-tools/adb" -s "$device" logcat -d -v threadtime
+}
+
+case "${1:-}" in
+  start | boot | stop) exec bash "$scripts/android-env.sh" "$1" ;;
+  install) exec bash "$scripts/android-env.sh" prepare ;;
+  serial)
+    bash "$scripts/android-env.sh" check
+    grep -v '^$' "$state_dir/android-serial"
+    ;;
+  logs) print_device_log "${2:-}" ;;
+  version) emulator_version ;;
+  *) echo "usage: $0 start|boot|install|serial|logs DEVICE|stop|version" >&2; exit 2 ;;
+esac
+
 === 2913 mobile/scripts/qa/android-session.py
 """Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
 
@@ -10969,6 +11023,93 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+=== 2372 mobile/scripts/qa/android.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+default_engine=google
+known_engines=(google apksim)
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+action="${1:-}"
+
+usage() {
+  echo "usage: $0 start|boot|install|serial|stop, $0 logs DEVICE, $0 engine|version [SETTINGS_FILE]" >&2
+  exit 2
+}
+
+engine_script() { printf '%s/android-engine-%s.sh\n' "$scripts" "$1"; }
+
+setting_or_default() {
+  python3 - "$1" "$default_engine" <<'SETTING'
+import sys, tomllib
+from pathlib import Path
+path = Path(sys.argv[1])
+quality = tomllib.loads(path.read_text()).get("quality", {}) if path.is_file() else {}
+print(quality.get("android_engine", sys.argv[2]))
+SETTING
+}
+
+choose_engine() {
+  local settings="${1:-$scripts/../../../baukit.toml}" name
+  if [[ -n "${ANDROID_ENGINE:-}" && "$ANDROID_ENGINE" != "${BAUKIT_QA_ANDROID_ENGINE:-}" ]]; then
+    echo "qa: ANDROID_ENGINE works on the make command line only; in the environment, set BAUKIT_QA_ANDROID_ENGINE" >&2
+    exit 2
+  fi
+  engine="${BAUKIT_QA_ANDROID_ENGINE:-}"
+  [[ -n "$engine" ]] || engine="$(setting_or_default "$settings")"
+  for name in "${known_engines[@]}"; do
+    [[ "$engine" == "$name" ]] || continue
+    [[ -f "$(engine_script "$engine")" ]] || {
+      echo "qa: the Android engine $engine is not built yet; use $default_engine" >&2
+      exit 2
+    }
+    return 0
+  done
+  echo "qa: unknown Android engine '$engine'; use one of: ${known_engines[*]}" >&2
+  exit 2
+}
+
+print_version() {
+  local version
+  version="$(bash "$(engine_script "$engine")" version)"
+  echo "qa: Android engine $engine $version"
+}
+
+stop_every_engine() {
+  local name script status=0
+  for name in "${known_engines[@]}"; do
+    script="$(engine_script "$name")"
+    [[ "$name" != "$default_engine" && -f "$script" ]] || continue
+    bash "$script" stop || status=$?
+  done
+  script="$(engine_script "$default_engine")"
+  ((status != 0)) || exec bash "$script" stop
+  bash "$script" stop || true
+  exit "$status"
+}
+
+case "$action:$#" in
+  stop:1) stop_every_engine ;;
+  engine:[12])
+    choose_engine "${2:-}"
+    echo "$engine"
+    ;;
+  version:[12])
+    choose_engine "${2:-}"
+    print_version
+    ;;
+  start:1 | boot:1)
+    choose_engine
+    print_version
+    exec bash "$(engine_script "$engine")" "$action"
+    ;;
+  install:1 | serial:1 | logs:2)
+    choose_engine
+    exec bash "$(engine_script "$engine")" "$@"
+    ;;
+  *) usage ;;
+esac
 
 === 2840 mobile/scripts/qa/build-cache.init.gradle
 // Keep the local build cache in a caller-provided directory, or fall back to a shared
