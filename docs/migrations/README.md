@@ -311,8 +311,11 @@ crates and packages your product uses.
       `ChainBreak::Tenant`.
     - `retain_batch` takes a `RetentionCursor`. Begin with `RetentionCursor::START` and pass `next` until it is `None`.
       `apply_retention` has not changed.
-    - In a transaction, write billing entries first, then consent entries, then the others. An erasure calls
-      `withdraw_and_erase_consents` before it records `subject_erased`.
+    - In a transaction, write billing entries first, then consent entries, then the others.
+    - Products that also store consents with `baukit-data-subject`: in the transaction of the account erasure, replace
+      `erase_consents` or your own `DELETE FROM consent_records` with `withdraw_and_erase_consents`, before the entry
+      `subject_erased`. It records the end of each active consent and then deletes the records. Without it, the audit
+      log can't show later when the person gave a consent and that it ended.
 30. Products that store the grants of OAuth clients (step 13): `PostgresClientGrantStore` records each change of a grant
     with `with_audit_events`. Add `with_audit_account` if the owner of a grant is not the subject of the sign-in.
 31. Products with an activity feed (step 14): to show sign-ins, tokens and other security events in it, turn on the
@@ -703,6 +706,8 @@ crates and packages your product uses.
       `web/src/permissions/connections-settings.tsx`.
     - Copy `web/e2e/qa-account-pages.ts`, `qa-activity.ts`, `tests/activity.spec.ts`, `tests/stored.ts`,
       `tests/permissions.spec.ts` and `tests/qa-auth-isolation.spec.ts`. Merge `qa.config.ts` and `navigation-back.json`.
+    - If your app has `web/e2e/stack`, copy `activity.spec.ts` into it. It creates an API token, writes an item with it
+      and expects both on the activity page. Use the texts of your own records in it.
     - Give each code of `backend/activity-actions.json` a kind and a text in each language in
       `web/src/activity/action-labels.ts`. `action-labels.test.ts` fails when one is missing.
     - Record the screenshots of the settings page again.
@@ -2013,8 +2018,6 @@ After the bump, run the steps that release branches often miss before you start 
     - If such a check failed in a log that others can read, revoke the sessions of the accounts it used.
     - Run these tests with throwaway accounts only. The Playwright trace of a failed test records requests and answers,
       tokens included. If your gate runs these tests, CI uploads that trace.
-    - With the activity page of this release, also copy `activity.spec.ts`. It creates an API token, writes an item with
-      it and expects both on the activity page. Use the texts of your own records in it.
 83. Mobile apps: local data has one file per storage, and the web build of a mobile app (`--mobile --pwa` without `--web`)
     uses IndexedDB and localStorage. Before, a signed-in person saw "Could not open your local data." there, because Expo
     SecureStore does nothing in a browser and Expo SQLite refuses file names of more than 64 bytes.
