@@ -242,6 +242,10 @@ class StoppedSuiteTest(unittest.TestCase):
                 time.sleep(0.15)
         self.assertEqual((process.returncode, self.lines("stop")), (0, ["stop"]))
 
+    def forked_or_ended(self, run: subprocess.Popen) -> bool:
+        """The stop at the fork can end the script before a busy host shows its child."""
+        return bool(self.lines("cleaned") or children_of(children_of({run.pid})))
+
     @needs_a_preloaded_library
     def test_a_program_that_lost_the_stop_at_its_fork_ends_too(self) -> None:
         script = 'trap "echo cleaned >>$1" EXIT; sleep 60; :'
@@ -255,7 +259,7 @@ class StoppedSuiteTest(unittest.TestCase):
                 command = preloaded(library, counter, stop, bash)
                 with start_process([*suite.RUN, *command], start_new_session=True) as process:
                     try:
-                        self.wait_until(lambda run=process: children_of(children_of({run.pid})))
+                        self.wait_until(lambda run=process: self.forked_or_ended(run))
                         process.send_signal(signal.SIGTERM)
                         status = process.wait(timeout=20)
                     finally:
