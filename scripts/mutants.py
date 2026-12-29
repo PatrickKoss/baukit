@@ -598,11 +598,14 @@ def sync_copy(copy: Path) -> None:
     drop_stale_entries(ROOT, copy, wanted)
     for name in wanted:
         source, target = ROOT / name, copy / name
-        if same_file(source, target):
-            continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.unlink(missing_ok=True)
-        shutil.copy(source, target, follow_symlinks=False)
+        try:
+            if same_file(source, target):
+                continue
+            target.unlink(missing_ok=True)
+            shutil.copy(source, target, follow_symlinks=False)
+        except FileNotFoundError:
+            target.unlink(missing_ok=True)
     link_node_modules(ROOT, copy, wanted)
 
 
