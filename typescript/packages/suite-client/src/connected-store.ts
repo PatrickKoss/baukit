@@ -142,7 +142,11 @@ export class SuiteConnectedAppsStore {
     }
   };
 
-  /** Connects or reconnects an app. Does nothing while another operation runs. */
+  /**
+   * Connects or reconnects an app. Does nothing while another operation runs. It counts as a press: its
+   * requests go out although network failures hold the origin, so never call it on a timer or an app
+   * resume. The load after it does not count as one.
+   */
   public readonly connect = (
     peerApp: string,
     options: SuiteConnectOptions = {},
@@ -155,14 +159,18 @@ export class SuiteConnectedAppsStore {
       return { kind: 'connected', announce };
     });
 
-  /** Runs one change of a link. Does nothing while another operation runs. */
+  /**
+   * Runs one change of a link. Does nothing while another operation runs. It counts as a press: every
+   * request of the client that `operation` gets goes out although network failures hold the origin. A
+   * request of another client stays held. The load after it does not count as a press.
+   */
   public readonly run = (
     peerApp: string,
     action: SuiteLinkAction,
     operation: (client: SuiteClient) => Promise<unknown>,
   ): Promise<SuiteOperationResult> =>
     this.#perform(peerApp, action, async () => {
-      await operation(this.client);
+      await operation(this.client.forPress());
       return { kind: action, announce: true };
     });
 

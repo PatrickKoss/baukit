@@ -430,6 +430,9 @@ states while the engine retries, so show your start page only for `unknown` and 
 update" when a newer app can read at least one of the rows, otherwise "Some entries can't be shown yet",
 because those rows wait for other data. Persist both timestamps and restore them with `status.hydrate`.
 
+`pendingCount` is the number of the engine's last call and can be 0 although a change waits. Before a sign-out or
+a deletion of local data, count the outbox in the storage, with the function behind `countUnsentChanges`.
+
 ### Show synced preferences
 
 A preference that a sync writes to the local store shows only after the controller reads the store

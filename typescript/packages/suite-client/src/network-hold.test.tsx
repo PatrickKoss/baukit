@@ -3,7 +3,7 @@ import { createApiFetch, MockFetch } from '@baukit/api-runtime';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { suiteFetchTransport } from './index.js';
+import { suiteFetchTransport, type SuiteRuntime, type SuiteRuntimeOptions } from './index.js';
 import {
   SuiteRuntimeProvider,
   useConnectedApps,
@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** A runtime that one failed request in the network holds back for 30 seconds. */
-function runtimeOn(network: MockFetch) {
+function runtimeOn(network: MockFetch, options: Partial<SuiteRuntimeOptions> = {}) {
   const fetch = createApiFetch({
     baseUrl: 'https://api.example',
     environment: 'test',
@@ -39,11 +39,15 @@ function runtimeOn(network: MockFetch) {
     sessionSubject: () => 'account',
   });
   const transport = suiteFetchTransport({ fetch, basePath: '' });
-  const runtime = runtimeFixture(new FakeSuiteServer(), { transport });
+  const runtime = runtimeFixture(new FakeSuiteServer(), { transport, ...options });
   const wrapper = ({ children }: { readonly children: ReactNode }): ReactNode => (
     <SuiteRuntimeProvider runtime={runtime}>{children}</SuiteRuntimeProvider>
   );
   return { runtime, wrapper };
+}
+
+function disconnect(runtime: SuiteRuntime) {
+  return runtime.store.run('beta', 'disconnected', (client) => client.disconnect(link.id));
 }
 
 describe('connected apps while network failures hold the origin', () => {
@@ -110,6 +114,83 @@ describe('useSuiteAuthorize while network failures hold the origin', () => {
     await settled();
     expect(network.requests).toHaveLength(3);
     expect(result.current.state.type).toBe('redirect');
+  });
+});
+
+describe('approve and deny while network failures hold the origin', () => {
+  it.each(['approve', 'deny'] as const)('sends %s again after a failure', async (answer) => {
+    const network = new MockFetch()
+      .enqueueJson(preview)
+      .enqueue(new TypeError('offline'))
+      .enqueueJson({ redirectUrl: 'https://beta.example/answered' });
+    const { wrapper } = runtimeOn(network);
+    const { result } = renderHook(
+      () => useSuiteAuthorize({ query: AUTHORIZE_QUERY, restoring: false, signedIn: true, auth }),
+      { wrapper },
+    );
+    await settled();
+    await act(() => result.current[answer]());
+    expect(result.current.state.type).toBe('failed');
+
+    await act(() => result.current[answer]());
+    expect(network.requests).toHaveLength(3);
+    expect(result.current.state.type).toBe('redirect');
+  });
+});
+
+describe('connect and run while network failures hold the origin', () => {
+  it('sends the start of a connect', async () => {
+    const network = new MockFetch()
+      .enqueue(new TypeError('offline'))
+      .enqueueJson({ requestId: 'request', authorizeUrl: 'https://beta.example/suite/authorize' });
+    const { runtime } = runtimeOn(network);
+    await expect(runtime.client.list()).rejects.toThrow();
+    void runtime.store.connect('beta');
+    await settled();
+    expect(network.requests.map(({ method }) => method)).toEqual(['GET', 'POST']);
+  });
+
+  it('completes a native connect when the network failed during the sign-in', async () => {
+    const network = new MockFetch()
+      .enqueueJson({ requestId: 'request', authorizeUrl: 'https://beta.example/suite/authorize' })
+      .enqueue(new TypeError('offline'))
+      .enqueueJson(link);
+    const { runtime } = runtimeOn(network, {
+      platform: 'native',
+      origin: 'alpha://suite',
+      native: {
+        run: async () => {
+          await expect(runtime.client.list()).rejects.toThrow();
+          return {
+            type: 'success',
+            returnUrl: 'alpha://suite/linked?state=uuid-1&request=request&code=code',
+          };
+        },
+        cancel: () => undefined,
+      },
+    });
+    await expect(runtime.session.connect('beta')).resolves.toMatchObject({ type: 'connected' });
+    expect(network.requests).toHaveLength(3);
+  });
+
+  it('sends the change of a run, then loads the list because the server answers again', async () => {
+    const network = new MockFetch()
+      .enqueue(new TypeError('offline'))
+      .enqueue(new Response(null, { status: 204 }))
+      .enqueueJson([])
+      .enqueueJson([]);
+    const { runtime } = runtimeOn(network);
+    await expect(runtime.client.list()).rejects.toThrow();
+    await expect(disconnect(runtime)).resolves.toBe('done');
+    expect(network.requests).toHaveLength(4);
+    expect(runtime.store.getSnapshot().error).toBeNull();
+  });
+
+  it('holds back the load after a change that failed', async () => {
+    const network = new MockFetch().enqueue(new TypeError('offline'));
+    const { runtime } = runtimeOn(network);
+    await expect(disconnect(runtime)).resolves.toBe('failed');
+    expect(network.requests).toHaveLength(1);
   });
 });
 

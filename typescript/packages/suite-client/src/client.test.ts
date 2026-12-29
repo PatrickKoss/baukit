@@ -259,8 +259,14 @@ describe('OAuth session glue', () => {
         'POST',
         '/suite/links',
         { peerApp: 'beta', returnUrl: 'alpha://suite/linked', stateNonce: 'nonce' },
+        { passNetworkHold: true },
       ],
-      ['POST', '/suite/links/requests/request/complete', { code: 'code' }],
+      [
+        'POST',
+        '/suite/links/requests/request/complete',
+        { code: 'code' },
+        { passNetworkHold: true },
+      ],
     ]);
     expect(f.run).toHaveBeenCalledTimes(1);
   });
@@ -390,6 +396,7 @@ describe('authorize state', () => {
       'POST',
       '/suite/authorizations',
       { client: 'alpha', state: 'state', codeChallenge: 'challenge', hint: 'hint' },
+      { passNetworkHold: true },
     ]);
   });
   it('auto-approves once', async () => {
@@ -418,6 +425,7 @@ describe('authorize state', () => {
       'POST',
       '/suite/authorizations/deny',
       { client: 'alpha', state: 'state' },
+      { passNetworkHold: true },
     ]);
   });
   it('blocks consent and auto-approve on a hint mismatch', async () => {
