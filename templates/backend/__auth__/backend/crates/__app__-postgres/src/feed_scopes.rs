@@ -3,8 +3,8 @@
 
 use baukit_audit::{AuditAction, AuditError, AuditEvents, Via};
 use baukit_auth::client_grant::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, NewClientGrant,
-    ReplacementGrant,
+    ClientGrant, ClientGrantChange, ClientGrantChangeError, ClientGrantStore,
+    ClientGrantStoreError, NewClientGrant, ReplacementGrant,
 };
 use baukit_erasure::{FeedScope, WriteFence, with_security_feed};
 use jiff::Timestamp;
@@ -106,7 +106,7 @@ impl<G: ClientGrantStore> ClientGrantStore for FeedClientGrants<G> {
         grant_id: Uuid,
         change: ClientGrantChange,
         now: Timestamp,
-    ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
+    ) -> Result<Option<ClientGrant>, ClientGrantChangeError> {
         self.grants.change(owner_id, grant_id, change, now).await
     }
 

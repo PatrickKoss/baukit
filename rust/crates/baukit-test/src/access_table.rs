@@ -277,6 +277,7 @@ impl Agent {
             ask_first: self.ask_first.iter().copied().map(Into::into).collect(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
+            resources: baukit_auth::access::ChosenObjects::default(),
             created_at: Timestamp::UNIX_EPOCH,
             expires_at: None,
             last_used_at: None,

@@ -154,6 +154,7 @@ async fn an_approved_spend_counts_once_and_stays_inside_the_daily_limit() -> Res
     let grant_id = credential_id(caller.via().ok_or("a grant")?);
     let limited = ClientGrantChange {
         spend_limit_per_day: LimitChange::Set(NonZeroU32::new(5).ok_or("a limit")?),
+        resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
         ..product.change(&[NOTES_READ, NOTES_DELETE], AskFirstChange::keep())
     };
     product.grants.change(owner_id, grant_id, limited).await?;

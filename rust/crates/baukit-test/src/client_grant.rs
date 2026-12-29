@@ -5,9 +5,10 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
+use baukit_auth::access::ChosenObjects;
 use baukit_auth::client_grant::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError,
-    MAX_LISTED_CLIENT_GRANTS, NewClientGrant, ReplacementGrant,
+    ClientGrant, ClientGrantChange, ClientGrantChangeError, ClientGrantStore,
+    ClientGrantStoreError, MAX_LISTED_CLIENT_GRANTS, NewClientGrant, ReplacementGrant,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -77,13 +78,13 @@ impl InMemoryClientGrantStore {
         })
     }
 
-    fn answer<T>(
+    fn answer<T, E: From<ClientGrantStoreError>>(
         &self,
-        operation: impl FnOnce(&mut StoreState) -> Result<T, ClientGrantStoreError>,
-    ) -> Result<T, ClientGrantStoreError> {
+        operation: impl FnOnce(&mut StoreState) -> Result<T, E>,
+    ) -> Result<T, E> {
         let mut state = self.lock();
         match state.failure.clone() {
-            Some(failure) => Err(failure),
+            Some(failure) => Err(failure.into()),
             None => operation(&mut state),
         }
     }
@@ -123,6 +124,7 @@ impl StoreState {
             id: replacement.id,
             permissions: replacement.permissions,
             ask_first: BTreeSet::new(),
+            resources: ChosenObjects::default(),
             created_at: replacement.created_at,
             expires_at: replacement.expires_at,
             last_used_at: None,
@@ -159,6 +161,7 @@ impl ClientGrantStore for InMemoryClientGrantStore {
                 ask_first: BTreeSet::new(),
                 write_limit_per_day: None,
                 spend_limit_per_day: None,
+                resources: ChosenObjects::default(),
                 created_at: first.created_at,
                 expires_at: first.expires_at,
                 last_used_at: None,
@@ -187,28 +190,30 @@ impl ClientGrantStore for InMemoryClientGrantStore {
         grant_id: Uuid,
         change: ClientGrantChange,
         now: Timestamp,
-    ) -> impl Future<Output = Result<Option<ClientGrant>, ClientGrantStoreError>> + Send {
+    ) -> impl Future<Output = Result<Option<ClientGrant>, ClientGrantChangeError>> + Send {
         ready(self.answer(|state| {
             let active = state
                 .owned(owner_id, grant_id)
                 .filter(|grant| grant.is_active_at(now));
-            Ok(active.map(|grant| {
-                grant.label = change.label;
-                grant.ask_first = change.ask_first.applied_to(
-                    &change.permissions,
-                    &grant.permissions,
-                    &grant.ask_first,
-                );
-                grant.permissions = change.permissions;
-                grant.write_limit_per_day = change
-                    .write_limit_per_day
-                    .applied_to(grant.write_limit_per_day);
-                grant.spend_limit_per_day = change
-                    .spend_limit_per_day
-                    .applied_to(grant.spend_limit_per_day);
-                grant.expires_at = change.expires_at;
-                grant.clone()
-            }))
+            let Some(grant) = active else {
+                return Ok(None);
+            };
+            grant.resources = change.resources.applied_to(&grant.resources)?;
+            grant.label = change.label;
+            grant.ask_first = change.ask_first.applied_to(
+                &change.permissions,
+                &grant.permissions,
+                &grant.ask_first,
+            );
+            grant.permissions = change.permissions;
+            grant.write_limit_per_day = change
+                .write_limit_per_day
+                .applied_to(grant.write_limit_per_day);
+            grant.spend_limit_per_day = change
+                .spend_limit_per_day
+                .applied_to(grant.spend_limit_per_day);
+            grant.expires_at = change.expires_at;
+            Ok(Some(grant.clone()))
         }))
     }
 

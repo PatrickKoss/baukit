@@ -111,6 +111,7 @@ fn wider() -> ClientGrantChange {
         ask_first: AskFirstChange::set([NOTES_DELETE.as_str()]),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
+        resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
     }
 }
 

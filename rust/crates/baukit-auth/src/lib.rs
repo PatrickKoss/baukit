@@ -33,7 +33,8 @@
 //!
 //! [`access`] holds the permissions of API tokens and agents, and the table that says who may use
 //! each route. [`ask_first`] names those for which an agent asks the user each time, and
-//! [`pending_action`] stores what it asked.
+//! [`pending_action`] stores what it asked. [`chosen_objects`] limits a credential to objects that the user
+//! chose.
 //!
 //! # Personal access tokens
 //!
@@ -91,6 +92,7 @@ mod authorized_party;
 mod axum_integration;
 #[cfg(feature = "browser-session")]
 pub mod browser_session;
+pub mod chosen_objects;
 #[cfg(feature = "client-auth")]
 pub mod client_auth;
 pub mod client_grant;

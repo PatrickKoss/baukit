@@ -12,6 +12,7 @@ mod api_token_store_errors;
 mod browser_session;
 mod callers;
 mod capture_erasure;
+mod chosen_objects;
 mod client_auth;
 mod client_grants;
 mod client_grants_vs_fake;

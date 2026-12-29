@@ -217,6 +217,7 @@ impl Product {
             ask_first,
             write_limit_per_day: LimitChange::Keep,
             spend_limit_per_day: LimitChange::Keep,
+            resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
             expires_at: self.clock.now() + SignedDuration::from_hours(300 * 24),
         }
     }

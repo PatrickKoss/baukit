@@ -173,6 +173,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
             ask_first: record.ask_first,
             write_limit_per_day: record.write_limit_per_day,
             spend_limit_per_day: record.spend_limit_per_day,
+            resources: record.resources,
             created_at: record.created_at,
             expires_at: Some(record.expires_at),
             last_used_at: None,
@@ -278,6 +279,7 @@ mod tests {
             ask_first: std::collections::BTreeSet::new(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
+            resources: baukit_auth::access::ChosenObjects::default(),
             created_at,
             expires_at: created_at + jiff::SignedDuration::from_hours(1),
         }

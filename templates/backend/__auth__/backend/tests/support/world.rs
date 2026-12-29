@@ -36,6 +36,7 @@ use {{ context.app_crate }}_bin::ProductClientGrantStore;
 use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::ProductConsentStore;
 use {{ context.app_crate }}_bin::ProductPendingActionStore;
+use {{ context.app_crate }}_bin::ProductSelectableObjects;
 use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::consent_store;
 use {{ context.app_crate }}_bin::product_activity;
@@ -74,6 +75,7 @@ impl ApiPorts for DatabasePorts {
     type Consent = ProductConsentStore;
     type ApiTokens = ProductApiTokenStore;
     type ClientGrants = ProductClientGrantStore;
+    type SelectableObjects = ProductSelectableObjects;
     type PendingActions = ProductPendingActionStore;
     type Activity = PostgresActivityLog;
     type ActivityLabels = ProductActivityLabels;

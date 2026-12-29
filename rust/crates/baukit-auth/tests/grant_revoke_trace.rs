@@ -203,6 +203,7 @@ impl World {
             ask_first: AskFirstChange::keep(),
             write_limit_per_day: LimitChange::Keep,
             spend_limit_per_day: LimitChange::Keep,
+            resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
         };
         let changed = self
             .grants

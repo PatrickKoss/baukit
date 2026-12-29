@@ -31,7 +31,7 @@ pub enum ChosenObjectsError {
 ///
 /// The JSON form is `{"notebook": ["<uuid>"]}`. Any other form is an error, never "no limit". The ID
 /// of a deleted object may stay in the list and matches nothing.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(try_from = "BTreeMap<String, Vec<Uuid>>")]
 pub struct ChosenObjects(BTreeMap<String, Vec<Uuid>>);
 
@@ -63,6 +63,12 @@ impl ChosenObjects {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Returns the IDs of the chosen objects by type, sorted and each once.
+    #[must_use]
+    pub const fn by_type(&self) -> &BTreeMap<String, Vec<Uuid>> {
+        &self.0
     }
 
     /// Returns the objects for which the credential may use `permission`, or `None` when the

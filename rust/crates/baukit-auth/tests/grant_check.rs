@@ -181,6 +181,7 @@ async fn a_permission_that_only_the_token_has_needs_the_user() -> Result<(), Tes
         ask_first: AskFirstChange::keep(),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
+        resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
     };
     world
         .grants()

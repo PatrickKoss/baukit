@@ -69,7 +69,8 @@ fn operation_mut<'a>(item: &'a mut PathItem, method: &Method) -> Option<&'a mut 
 /// Commit the file and compare it in a test, so that a new permission or a changed default is a
 /// change somebody reviews. A permission that is not `<resource>:<action>` is left out, and
 /// [`AccessTable::new`](super::AccessTable::new) refuses it. Only an
-/// [askable](Permission::askable) permission has the field `askable`.
+/// [askable](Permission::askable) permission has the field `askable`, and only one
+/// [`within`](Permission::within) an object type has the field `within`.
 #[must_use]
 pub fn permissions_schema(permissions: impl IntoIterator<Item = Permission>) -> Value {
     let permissions: BTreeMap<_, _> = permissions
@@ -89,6 +90,11 @@ pub fn permissions_schema(permissions: impl IntoIterator<Item = Permission>) -> 
                     .as_object_mut()?
                     .insert("askable".to_owned(), true.into());
             }
+            if let Some(object_type) = permission.object_type() {
+                entry
+                    .as_object_mut()?
+                    .insert("within".to_owned(), object_type.into());
+            }
             Some(entry)
         })
         .collect();
@@ -99,7 +105,9 @@ pub fn permissions_schema(permissions: impl IntoIterator<Item = Permission>) -> 
 mod tests {
     use super::*;
 
-    const NOTES_READ: Permission = Permission::new("notes:read").on_by_default();
+    const NOTES_READ: Permission = Permission::new("notes:read")
+        .on_by_default()
+        .within("notebook");
     const NOTES_DELETE: Permission = Permission::new("notes:delete").askable();
 
     #[test]
@@ -173,7 +181,12 @@ mod tests {
                         "onByDefault": false,
                         "askable": true,
                     },
-                    {"scope": "notes:read", "action": "read", "onByDefault": true},
+                    {
+                        "scope": "notes:read",
+                        "action": "read",
+                        "onByDefault": true,
+                        "within": "notebook",
+                    },
                 ],
             })
         );

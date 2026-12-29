@@ -6,12 +6,14 @@ use baukit_auth::{
     client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
     pending_action::PendingActionStoreError,
 };
-use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
+use baukit_test::{
+    FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore,
+    InMemorySelectableObjects,
+};
 {% endif %}use uuid::Uuid;
 
 use {{ context.app_crate }}_api::ApiPorts;
-{% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
-use {{ context.app_crate }}_api::PendingActionApi;
+{% if context.auth_enabled %}use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
@@ -36,6 +38,7 @@ impl ApiPorts for FailingPorts {
     type Consent = FailingConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type SelectableObjects = InMemorySelectableObjects;
     type PendingActions = super::ports::TestPendingActions;
     type Activity = baukit_audit::MemoryActivityLog;
     type ActivityLabels = super::ports::NoLabels;
@@ -113,13 +116,12 @@ impl GrantOwner for FailingUserRepository {
 }
 
 /// API tokens and client grants over stores that fail every call.
-pub fn failing_credentials()
--> Result<CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore>, Box<dyn Error>> {
+pub fn failing_credentials() -> Result<super::ports::TestCredentials, Box<dyn Error>> {
     let tokens = InMemoryApiTokenStore::new();
     tokens.fail_with(ApiTokenStoreError::internal("the store is down"));
     let grants = InMemoryClientGrantStore::new();
     grants.fail_with(ClientGrantStoreError::new("the store is down"));
-    credential_api(tokens, grants)
+    credential_api(tokens, grants, InMemorySelectableObjects::new())
 }
 
 /// Pending actions over a store that fails every call.

@@ -5,15 +5,18 @@ use baukit_audit::{
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Row as _, Transaction, postgres::PgRow};
+use sqlx::{
+    PgConnection, PgExecutor, PgPool, Postgres, Row as _, Transaction, postgres::PgRow, types::Json,
+};
 use uuid::Uuid;
 
 use super::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, LimitChange,
-    MAX_LISTED_CLIENT_GRANTS, NewClientGrant, ReplacementGrant,
+    ClientGrant, ClientGrantChange, ClientGrantChangeError, ClientGrantStore,
+    ClientGrantStoreError, LimitChange, MAX_LISTED_CLIENT_GRANTS, NewClientGrant, ReplacementGrant,
 };
 use crate::{
     ApiTokenAuditAccount, OwnerIdIsSubject,
+    access::ChosenObjects,
     api_token::permission_codes,
     credential_usage::{limit_from_sql, limit_to_sql},
     store_audit::StoreAudit,
@@ -21,7 +24,7 @@ use crate::{
 
 macro_rules! grant_columns {
     () => {
-        "id, owner_id, issuer, client_id, label, permissions, ask_first, write_limit_per_day, spend_limit_per_day, resources <> '{}'::jsonb AS narrowed,
+        "id, owner_id, issuer, client_id, label, permissions, ask_first, write_limit_per_day, spend_limit_per_day, resources,
          created_at, expires_at, last_used_at, revoked_at"
     };
 }
@@ -39,8 +42,8 @@ struct ChangedGrant<'a> {
 /// [`POSTGRES_CLIENT_GRANTS_MIGRATION_SQL`](super::POSTGRES_CLIENT_GRANTS_MIGRATION_SQL).
 ///
 /// It keeps no grant in memory. `touch_last_used` skips a row that another transaction holds, so a
-/// request never waits for the write of another request of the same client. A row that names chosen
-/// objects fails to load, because this release cannot apply them.
+/// request never waits for the write of another request of the same client. A row whose
+/// chosen objects are not of the form of [`ChosenObjects`] fails to load, so the client is refused.
 ///
 /// `A` records a `client_grant_changed` audit entry in the transaction of each stored change, naming
 /// the account `K` resolves; see [`Self::with_audit_events`].
@@ -220,9 +223,16 @@ where
         grant_id: Uuid,
         change: ClientGrantChange,
         now: Timestamp,
-    ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
+    ) -> Result<Option<ClientGrant>, ClientGrantChangeError> {
         let account = self.account_of(owner_id).await?;
         let mut transaction = self.begin().await?;
+        let stored = lock_resources(&mut transaction, owner_id, grant_id, now)
+            .await
+            .map_err(ClientGrantStoreError::new)?;
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let resources = change.resources.applied_to(&stored)?;
         let row = sqlx::query(concat!(
             "UPDATE client_grants SET label = $3, permissions = $4, expires_at = $5,
                  write_limit_per_day = CASE WHEN $7 THEN write_limit_per_day ELSE $8 END,
@@ -230,7 +240,8 @@ where
                  ask_first = COALESCE($11::text[], ARRAY(
                      SELECT wanted FROM unnest($4::text[]) AS wanted
                      WHERE CASE WHEN wanted = ANY(permissions) THEN wanted = ANY(ask_first)
-                                ELSE wanted = ANY($12::text[]) END))
+                                ELSE wanted = ANY($12::text[]) END)),
+                 resources = $13
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
                AND revoked_at IS NULL AND expires_at > $6
              RETURNING ",
@@ -263,6 +274,7 @@ where
                 .map(|chosen| chosen.iter().collect::<Vec<_>>()),
         )
         .bind(change.ask_first.added().iter().collect::<Vec<_>>())
+        .bind(Json(resources))
         .fetch_optional(&mut *transaction)
         .await
         .map_err(ClientGrantStoreError::new)?;
@@ -418,6 +430,27 @@ where
     Ok(deleted)
 }
 
+/// Locks an active grant for a change and returns its chosen objects.
+async fn lock_resources(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+    grant_id: Uuid,
+    now: Timestamp,
+) -> Result<Option<ChosenObjects>, sqlx::Error> {
+    let stored: Option<Json<ChosenObjects>> = sqlx::query_scalar(
+        "SELECT resources FROM client_grants
+         WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
+           AND revoked_at IS NULL AND expires_at > $3
+         FOR NO KEY UPDATE",
+    )
+    .bind(owner_id)
+    .bind(grant_id)
+    .bind(now.to_sqlx())
+    .fetch_optional(connection)
+    .await?;
+    Ok(stored.map(|Json(chosen)| chosen))
+}
+
 async fn insert_first(
     connection: &mut PgConnection,
     first: &NewClientGrant,
@@ -443,11 +476,6 @@ async fn insert_first(
 }
 
 fn client_grant(row: &PgRow) -> Result<ClientGrant, sqlx::Error> {
-    if row.try_get("narrowed")? {
-        return Err(sqlx::Error::Decode(
-            "the grant names chosen objects, which this release cannot apply".into(),
-        ));
-    }
     let permissions: Vec<String> = row.try_get("permissions")?;
     let ask_first: Vec<String> = row.try_get("ask_first")?;
     Ok(ClientGrant {
@@ -460,6 +488,7 @@ fn client_grant(row: &PgRow) -> Result<ClientGrant, sqlx::Error> {
         ask_first: ask_first.into_iter().collect(),
         write_limit_per_day: limit_from_sql(row.try_get("write_limit_per_day")?)?,
         spend_limit_per_day: limit_from_sql(row.try_get("spend_limit_per_day")?)?,
+        resources: row.try_get::<Json<ChosenObjects>, _>("resources")?.0,
         created_at: row.try_get::<SqlTimestamp, _>("created_at")?.to_jiff(),
         expires_at: row.try_get::<SqlTimestamp, _>("expires_at")?.to_jiff(),
         last_used_at: row

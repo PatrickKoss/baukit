@@ -68,6 +68,7 @@ impl ApiPorts for DeletingPorts {
     type Consent = PostgresConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type SelectableObjects = baukit_test::InMemorySelectableObjects;
     type PendingActions = TestPendingActions;
     type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
     type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
@@ -87,6 +88,7 @@ impl ApiPorts for RetainingPorts {
     type Consent = PostgresConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type SelectableObjects = baukit_test::InMemorySelectableObjects;
     type PendingActions = TestPendingActions;
     type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
     type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;

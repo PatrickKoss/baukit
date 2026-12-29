@@ -309,6 +309,7 @@ impl ApiPorts for AuditedPorts {
     type Consent = <InMemoryPorts as ApiPorts>::Consent;
     type ApiTokens = <InMemoryPorts as ApiPorts>::ApiTokens;
     type ClientGrants = <InMemoryPorts as ApiPorts>::ClientGrants;
+    type SelectableObjects = <InMemoryPorts as ApiPorts>::SelectableObjects;
     type PendingActions = <InMemoryPorts as ApiPorts>::PendingActions;
     type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
     type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;

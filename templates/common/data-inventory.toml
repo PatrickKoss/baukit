@@ -121,6 +121,7 @@ grants = { category = "operational", personal = false }
 ask_first = { category = "operational", personal = false }
 write_limit_per_day = { category = "operational", personal = false }
 spend_limit_per_day = { category = "operational", personal = false }
+resources = { category = "operational", personal = false }
 created_at = { category = "operational", personal = false }
 expires_at = { category = "operational", personal = false }
 last_used_at = { category = "operational", personal = false }

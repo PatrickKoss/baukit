@@ -119,6 +119,7 @@ async fn only_the_users_own_session_may_read() -> TestResult {
         ask_first: BTreeSet::new(),
         write_limit_per_day: None,
         spend_limit_per_day: None,
+        resources: baukit_auth::access::ChosenObjects::default(),
         created_at: Timestamp::UNIX_EPOCH,
         expires_at: None,
         last_used_at: None,

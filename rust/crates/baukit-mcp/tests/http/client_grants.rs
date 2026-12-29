@@ -108,6 +108,7 @@ impl World {
             ask_first: AskFirstChange::keep(),
             write_limit_per_day: LimitChange::Keep,
             spend_limit_per_day: LimitChange::Keep,
+            resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
         };
         self.grants()
             .change(self.owner_id, grant.id, change)
@@ -399,6 +400,7 @@ async fn a_tool_asks_the_user_first_or_refuses() -> Result<(), Box<dyn Error>> {
         ask_first,
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
+        resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
     };
     let grants = world.grants().with_ask_first(&[ITEMS_DELETE]);
     let run = |name: &str| request("tools/call", &json!({"name": name, "arguments": {}}));

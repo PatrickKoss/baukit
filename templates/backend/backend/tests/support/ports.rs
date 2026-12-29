@@ -8,7 +8,7 @@ use baukit_auth::{
 use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
 use baukit_test::{
     FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore,
-    InMemoryPendingActionStore,
+    InMemoryPendingActionStore, InMemorySelectableObjects,
 };
 
 {% endif %}use baukit_test::{SeededSecretRng, SimClock};
@@ -52,6 +52,7 @@ impl ApiPorts for InMemoryPorts {
     type Consent = baukit_data_subject::consent::InMemoryConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type SelectableObjects = InMemorySelectableObjects;
     type PendingActions = TestPendingActions;
     type Activity = MemoryActivityLog;
     type ActivityLabels = NoLabels;
@@ -70,12 +71,15 @@ pub fn test_consent() -> Result<
     ))
 }
 
+pub type TestCredentials =
+    CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore, InMemorySelectableObjects>;
+
 /// API tokens and client grants over in-memory stores.
-pub fn test_credentials()
--> Result<CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore>, Box<dyn Error>> {
+pub fn test_credentials() -> Result<TestCredentials, Box<dyn Error>> {
     credential_api(
         InMemoryApiTokenStore::new(),
         InMemoryClientGrantStore::new(),
+        InMemorySelectableObjects::new(),
     )
 }
 
