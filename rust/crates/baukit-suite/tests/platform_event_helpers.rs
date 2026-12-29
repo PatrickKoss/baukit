@@ -138,6 +138,45 @@ async fn a_store_that_is_down_leaves_the_event_open_for_the_next_delivery() -> T
 }
 
 #[tokio::test]
+async fn a_failed_handle_after_known_subject_leaves_the_event_open_for_retry() -> TestResult {
+    struct FailOnce(AtomicBool);
+    impl PlatformEventHandler for FailOnce {
+        type Prepared = Acknowledge;
+        async fn prepare(&self, _: &PlatformEvent) -> Result<Option<Acknowledge>, PlatformError> {
+            Ok(None)
+        }
+        async fn handle(
+            &self,
+            _: &PlatformEvent,
+            _: &mut EventContext<'_>,
+        ) -> Result<(), PlatformError> {
+            if !self.0.swap(true, Ordering::SeqCst) {
+                return Err(PlatformError::Unavailable);
+            }
+            Ok(())
+        }
+    }
+
+    let next = Arc::new(FailOnce(AtomicBool::new(false)));
+    let handler = KnownSubjects::new(Arc::new(Accounts::Known), Arc::clone(&next));
+    let inbox = InMemoryPlatformInbox::default();
+    let event = entitlements_changed()?;
+    assert_eq!(
+        inbox.receive(&event, BODY_HASH, &handler).await,
+        Err(PlatformError::Unavailable)
+    );
+    assert_eq!(
+        inbox.receive(&event, BODY_HASH, &handler).await?,
+        ReceiptOutcome::Applied
+    );
+    assert_eq!(
+        inbox.receive(&event, BODY_HASH, &handler).await?,
+        ReceiptOutcome::Duplicate
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_known_person_reaches_the_next_handler_with_the_request_time() -> TestResult {
     let next = Arc::new(Next::default());
     let handler = KnownSubjects::new(Arc::new(Accounts::Known), Arc::clone(&next));

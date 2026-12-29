@@ -660,6 +660,62 @@ mod tests {
         assert!(!store.complete(&first, now).await.expect("answered"));
     }
 
+    #[tokio::test]
+    async fn a_stale_lease_from_the_same_worker_cannot_mutate_or_claim_completion() {
+        let store = MemoryJobStore::new();
+        let now = Timestamp::now();
+        let (second_job, first) = claimed_again_after(&store, now, async |lease| {
+            let released = store.release(lease, now, ReleaseReason::Deferred, now);
+            released.await.expect("released");
+        })
+        .await;
+        let second = JobLease::of(&second_job, "worker-a");
+        assert_eq!((second_job.attempts, second_job.claims), (1, 2));
+
+        assert!(
+            !store
+                .heartbeat(&first, LEASE, now)
+                .await
+                .expect("heartbeat")
+        );
+        assert_eq!(
+            store
+                .release(&first, now, ReleaseReason::Deferred, now)
+                .await
+                .expect("release"),
+            None
+        );
+        assert_eq!(
+            store
+                .record_failure(&first, true, now, "stale", now)
+                .await
+                .expect("retryable failure"),
+            None
+        );
+        assert_eq!(
+            store
+                .record_failure(&first, false, now, "stale", now)
+                .await
+                .expect("permanent failure"),
+            None
+        );
+        assert!(!store.cancel(&first, now).await.expect("cancel"));
+
+        assert!(store.complete(&second, now).await.expect("complete"));
+        assert!(
+            !store
+                .completed_by(&first)
+                .await
+                .expect("completed_by first")
+        );
+        assert!(
+            store
+                .completed_by(&second)
+                .await
+                .expect("completed_by second")
+        );
+    }
+
     async fn claimed_again_after(
         store: &MemoryJobStore,
         now: Timestamp,
