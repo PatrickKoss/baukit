@@ -5,6 +5,20 @@ crates and packages your product uses.
 
 ## Upgrading 0.53.0 to 0.54.0
 
+Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. The steps below
+name what changes in the files that your product owns. Work on a branch and in this order: migrations, backend,
+generated files, web and mobile. The backend compiles again only after steps 2 to 9.
+
+Most changes are in code that your product started from. Let Git merge them instead of copying whole files:
+
+- Render your product twice into empty folders, with the CLI of your old version and with the CLI of 0.54.0. Use the
+  flags that you used for your product.
+- For each file that differs between the two renders, run
+  `git merge-file <your file> <old render> <new render>`. Copy the files that are only in the new render.
+- Resolve the conflicts, then read `backend/crates/<app>-api/src/access.rs` line by line. Step 4 says why.
+
+Without the CLI of your old version, compare the new render with your own files by hand.
+
 1. Backends with sign-in, jobs or activity feeds: apply the new SQL migrations before deploying the new binaries, in
    this order. Copy the crate migrations you use into your product's `backend/migrations/` under your next free
    numbers, and add the owner foreign-key migrations from `templates/backend/__auth__/backend/migrations/`.
@@ -16,12 +30,18 @@ crates and packages your product uses.
    - Pending actions and activity decisions: `baukit-auth` `0009_baukit_auth_pending_actions.sql` (template
      `0040_baukit_auth_pending_actions.sql`), followed by template `0041_pending_actions_owner.sql`, then `baukit-audit`
      `0003_baukit_activity_decisions.sql` (template `0042_baukit_activity_decisions.sql`).
-     Its check starts `NOT VALID` and holds for every new row. `0004_baukit_audit_archive.sql` validates it for
-     the old rows, so it runs in a transaction of its own, after this file.
+     Its check starts `NOT VALID` and holds for every new row.
+   - Audit archive tables: `baukit-audit` `0004_baukit_audit_archive.sql` (template
+     `0043_baukit_audit_archive.sql`). Apply it also if you do not archive, because it validates the check of
+     `0003_baukit_activity_decisions.sql` for the old rows. Keep it in a file of its own, after that one. Copy the
+     template's file, not the crate's: it also revokes `INSERT, UPDATE, DELETE` on the five archive tables from the
+     app login, and `backend/tests/app_role.rs` checks that.
    - Chosen objects: `baukit-auth` `0010_baukit_auth_chosen_objects.sql` (template
      `0044_baukit_auth_chosen_objects.sql`).
    - Platform products: keep your existing platform migration file and its path in `baukit.toml`. Only newly generated
      platform products use `0045_platform.sql`.
+   - If your product already uses a template number, give the file your next free number and keep the order of this
+     list. Then correct the file names in `docs/threat-model.md` and in your own docs.
 2. Backends using `baukit-erasure`, `baukit-suite` or `baukit-data-subject`: wrap every write outside a request in a
    write fence. `begin_fenced_write`, `try_begin_fenced_write` and `PostgresConsentStore::record` now fail with
    `ErasureError::NoWriteFence` outside `with_write_fence` and `with_system_writes`.
@@ -45,18 +65,43 @@ crates and packages your product uses.
      spawned work that must outlive a failed or deferred attempt to that token.
 4. Backends with API tokens or OAuth client grants: add daily write and spend limits, pending actions and chosen
    objects to your code and data inventory.
+   - **Check your own routes in `access.rs` first.** The template's `READ`, `WRITE` and `DELETE` now end in
+     `.selects()`, which opens a route to a credential that the user limited to chosen objects. If your own route uses
+     one of them and does not filter by `caller.selection(..)`, that credential reads or changes all of its data. The
+     compiler does not report it. Give such a route the new `PULL` (read) or `CREATE` (write), which have no
+     `selects()`. For another permission, use `Granted(&[..])` without `selects()`.
+   - Copy the new files `pending_actions.rs` and `selectable.rs` of `<app>-api`, `pending_actions.rs` of
+     `<app>-ports`, `pending_actions.rs` and `selectable_items.rs` of `<app>-postgres`, and the tests
+     `chosen_objects.rs`, `pending_actions.rs` and `write_fence.rs`. Declare them in each `lib.rs` and in
+     `backend/tests/main.rs`.
+   - Wire them: `ApiPorts` has the new types `SelectableObjects` and `PendingActions`, `ApiState` has the new field
+     `pending_actions`, and `credential_api` takes the selectable objects as its third argument. In `<app>-bin`, take
+     over `credentials.rs` and pass `product_pending_actions(items, manage_url(config)?)` in `bin/api.rs`.
+   - Add the routes to `ROUTES` in `access.rs`, all as `SessionOnly`: `GET /selectable/{type}`,
+     `GET /pending-actions`, `POST /pending-actions/{id}/approve` and `POST /pending-actions/{id}/reject`.
    - Add `write_limit_per_day`, `spend_limit_per_day`, `ask_first` and `resources` to struct literals for `ApiToken`,
      `ClientGrant`, `NewApiToken` and `ClientGrantChange`. In a custom `ClientGrantStore`, `change` now returns
      `ClientGrantChangeError` instead of `ClientGrantStoreError`.
+   - Add an arm for `ApiTokenError::InvalidResources` and `ClientGrantError::InvalidResources` where you match on
+     these errors. The template answers them like the other invalid fields.
    - Handle the new `RecheckError` variants: `LimitReached` (HTTP 429; a worker rechecking who started a job treats it
      as allowed), `OperationReused` (HTTP 409 `operation_id_reused`), `SelectionUnsupported` (HTTP 403
-     `selection_unsupported`) and `OutsideSelection` (HTTP 404).
+     `selection_unsupported`) and `OutsideSelection` (HTTP 404). The template carries them through `RepositoryError`,
+     which has the new variants `NoWriteFence`, `GrantLimitReached`, `MustAskFirst`, `SelectionUnsupported` and
+     `OutsideSelection`. Map them in `map_service_error` and in the MCP crate.
    - A method that spends credits must call `Caller::reserve_spend` instead of a plain recheck.
-   - In `ProductErasure`, erase in this order: product rows, grants and tokens, `erase_owner_credential_usage`,
-     `erase_owner_spend_holds`, `erase_owner_pending_actions`, then the owner row. Extend the seed in
-     `subject_erasure.rs` and include `pending_actions` in data exports.
-   - Add `[tables.credential_usage]` (including `spent`), `[tables.spend_holds]`, `[tables.pending_actions]` and the
-     `write_limit_per_day` and `spend_limit_per_day` columns to `data-inventory.toml`.
+   - In `ProductErasure`, call `erase_owner_pending_actions` before anything else, also before your own rows. Then
+     erase the product rows, grants and tokens, `erase_owner_spend_holds`, `erase_owner_credential_usage` and last the
+     owner row. Another order can deadlock with a running write or approval. Extend the seed in
+     `subject_erasure.rs`.
+   - Add the category `pending_actions` to the data export. `EXPORT_CATEGORIES` is an array with a fixed length, so
+     correct the number after a merge if you added a category too.
+   - In `data-inventory.toml`, add `[tables.credential_usage]` (including `spent`), `[tables.spend_holds]`,
+     `[tables.pending_actions]` and the tables `baukit_audit_archive_chains`, `baukit_audit_archive_segments`,
+     `baukit_audit_archive_objects`, `baukit_audit_archive_owners` and `baukit_audit_archived_consents`. Add the
+     columns `write_limit_per_day`, `spend_limit_per_day` and `ask_first` to `api_tokens` and `client_grants`,
+     `resources` to `api_tokens`, and `decision` and `pending_action_id` to `baukit_activity_entries`.
+     `baukit check data-inventory` names each one that is missing.
    - Mark permissions that may ask first with `.askable()` and pass them to `with_ask_first` on both credential
      services. Existing credentials keep an empty `ask_first`. Do not expose the ask-first setting in the UI until all
      old pods are gone, and backfill `ask_first` for grants that gained a `delete`, `send` or `spend` permission during
@@ -65,13 +110,14 @@ crates and packages your product uses.
      `ActionRun::Refused` (`ActionRun` is no longer `Copy`, `Clone` or `Eq`). For send jobs, use `claim_approved_send`,
      `recheck_approved_send`, `record_refused_send` and `repeat_approved_send`, passing `&[]` as `touched` when no
      object is known.
-   - For chosen objects, name the container with `Permission::within`, apply `selects()` on routes, filter in SQL with
-     `AND ($2::uuid[] IS NULL OR <container_col> = ANY($2))` (never in Rust after `LIMIT`), and check both containers
-     on a move. Pass `caller.selection(PERMISSION)` to every query, call `recheck_objects` in the transaction of each
-     write, and serve `GET /selectable/{type}`. Leave create, sync and export without `selects()`. The item code of a
-     fresh render shows each part.
    - Set `decision` on `NewActivity` and `ActivityEntry` literals, and `ask_first` on `AuditAction` literals.
    - Note that `PATCH /agent-grants/{id}` without a limit field now keeps the existing limit, and `null` removes it.
+   - Take the new rows of `docs/threat-model.md` from the render, with your own migration numbers and row numbers.
+   - Optional, to let people limit a credential to your own objects: name the container with `Permission::within`,
+     apply `selects()` on routes, filter in SQL with `AND ($2::uuid[] IS NULL OR <container_col> = ANY($2))` (never in
+     Rust after `LIMIT`), and check both containers on a move. Pass `caller.selection(PERMISSION)` to every query, call
+     `recheck_objects` in the transaction of each write, and serve the objects at `GET /selectable/{type}`. Leave
+     create, sync and export without `selects()`. The item code of a fresh render shows each part.
 5. Backends with an MCP endpoint (`baukit-mcp`): set `asks_first` and `selects` on every `ScopedTool`. Tools without
    `selects: true` are hidden from and closed to credentials limited to chosen objects. If a permission is askable, wrap
    the MCP policy in `ClientGrantPolicy`. Without it, a token that has to ask gets `must_ask_first` on every tool.
@@ -107,10 +153,18 @@ crates and packages your product uses.
    - Copy `backend/tests/support/ports.rs`, `failing.rs` and, with sign-in, `account_ports.rs`, `erasure.rs` and
      `world.rs` from the template. With sign-in, also copy `product_credential_stores` in the bin crate.
    - Replace each swapped test port with an enum that has one variant per fake and implements the port by matching.
+   - If you keep your own copy of `tests/conformance.rs`, add `/selectable/{type}` to the routes that the cross-tenant
+     test leaves out, as the template does.
    - Replace other test port sets with `TestPorts` and delete them. If a test program cannot use one set, list it under
      `[test-programs.port-sets]` in `baukit-check.toml` with a reason.
 10. Web and mobile apps with `@baukit/api-runtime` permissions pages: update your permissions forms and handlers.
-    - Copy `src/permissions/` in web and mobile, and `src/text-field.tsx` in web.
+    - First run `make openapi` and `make openapi-client`, because the new forms use the new types. Commit
+      `openapi.json`, `permissions.json` and the generated clients.
+    - Copy `src/permissions/` in web and mobile, `src/text-field.tsx` in web and `src/test/permissions-api.ts` in
+      mobile. In `src/styles.css`, take over `grid-template-columns: minmax(0, 1fr)`, or a long name makes the page
+      wider than the screen.
+    - Copy `e2e/qa-permissions.ts`, `e2e/tests/permissions.spec.ts` and the new `questions.spec.ts`,
+      `chosen-objects.spec.ts` and `permission-forms-width.spec.ts` in web, and the new files in `e2e/stack/`.
     - If you maintain your own permissions forms, pass the known permissions list as the first argument to
       `invalidTokenFields`, `invalidGrantFields`, `newToken`, `grantChange` and `isGrantChanged`. Send `newToken(known,
       form)` instead of the raw form.
@@ -118,15 +172,19 @@ crates and packages your product uses.
       `resources`. Always display `lostChoices`. Add selectable object texts in `src/permissions/object-copy.ts`, and
       add texts for any custom pending-action `kind` in `question-labels.ts`.
     - The choice "Ask me first" shows for each permission that the backend marks as `.askable()`, and its route needs
-      the rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `askFirst: {}`. Finish the
-      backend rollout before you publish the new web or mobile version, because an old pod drops `askFirst` without an
+      the rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `askFirst: {}`. Finish
+      the backend rollout before you publish the new web or mobile version, because an old pod drops `askFirst` without an
       error.
 11. Web and mobile apps with `@baukit/data-contracts`: update custom `ProfileErasureMarkerStore` implementations and
     handle unanswered erasures.
     - Replace a custom marker store with `StoredProfileErasureMarkers`, or update it to implement
       `mark(subject, stage)` and `stageOf(subject)` instead of `mark(subject)` and `isMarked(subject)`.
-    - Call `confirmProfileExists` where a profile request succeeds.
-    - Show the unanswered-erasure notice on the signed-out page as the templates do.
+    - Call `confirmProfileExists` where a profile request succeeds. The templates do it when `profileConfirmed` is
+      true: set it in `src/auth-session.ts` in web and in `app/_layout.tsx` in mobile.
+    - Show the unanswered-erasure notice on the signed-out page. Copy `src/unanswered-erasure.tsx` and its test in web
+      and render `<UnansweredErasure>` in `identity-panel.tsx`. In mobile, also copy
+      `src/unanswered-erasure-context.ts` and take over `src/local-data.ts` and `app/(auth)/sign-in.tsx`. Take over the
+      new texts in `delete-profile-copy.ts`.
     - If you implement `SessionPersistence` in test doubles or wrappers, add `hasUnansweredErasure` and
       `deleteUnansweredErasures`.
 12. Web and mobile apps with `@baukit/api-runtime` and `sessionSubject`: update late-answer handling. With
@@ -170,6 +228,8 @@ crates and packages your product uses.
     - In `access.rs`, add `(Method::POST, "/auth/session/return", Public)` to `ROUTES`. In `compose.rs`, add
       `"/auth/session/return"` to `BROWSER_SESSION_ROUTES` (length 4). In `tests/composed/support.rs`, add
       `("POST", "/auth/session/return")` to `LATE_ROUTES` (length 10).
+    - Take over the changes in `src/sign-in-return.ts` and `src/routes.ts` in web and mobile. In web, also take
+      `src/auth-session.ts`, `src/sign-in/port.ts`, `src/sign-in/provider-client.ts` and `src/held-page.test.tsx`.
     - For each page with a one-time code: in web, name the query parameter in `SIGN_IN_SECRETS`; in Expo, add `opensAt`
       to its `memory` route and add that address as a screen. Read the code with `useHeldParams` and redeem it only
       after a button press.
@@ -221,12 +281,11 @@ crates and packages your product uses.
 28. Optional: Backends with `baukit-auth`: replace hand-rebuilt `Principal` values with `verified.with_subject(..)`.
 29. Optional: Products enabling the audit archive (`baukit-audit` + `baukit-archive-s3`): follow
     `docs/guide/audit-archive.md`.
-    - Copy `baukit-audit` migrations `0004_baukit_audit_archive.sql` (template `0043_baukit_audit_archive.sql`),
-      `0005_baukit_activity_archive.sql` (if archiving activity feeds, after `baukit-credential-vault` migrations) and
-      `0006_baukit_activity_requests.sql` (for user activity archive requests).
-    - Revoke `INSERT, UPDATE, DELETE` on `baukit_audit_archive_chains`, `baukit_audit_archive_segments`,
-      `baukit_audit_archive_objects`, `baukit_audit_archived_consents` and `baukit_audit_archive_owners` from the app
-      login, and give the archive job its own login with the grants in `baukit-audit/README.md`.
+    - Copy `baukit-audit` migrations `0005_baukit_activity_archive.sql` (if archiving activity feeds, after
+      `baukit-credential-vault` migrations) and `0006_baukit_activity_requests.sql` (for user activity archive
+      requests). Step 1 already adds `0004_baukit_audit_archive.sql`.
+    - Check that the app login has no `INSERT, UPDATE, DELETE` on the five tables of `0004`, and give the archive job
+      its own login with the grants in `baukit-audit/README.md`.
     - Add `[egress.audit-archive]` to `data-inventory.toml` (plus `baukit_activity_feed_keys` and
       `baukit_activity_blocks` if using `0005`), and add an exception with a date for `RUSTSEC-2026-0543` in
       `backend/deny.toml` and `osv-scanner.toml`.
