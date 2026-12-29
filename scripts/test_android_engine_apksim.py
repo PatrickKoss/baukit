@@ -69,6 +69,25 @@ elif action == "rm":
     for name in arguments:
         if not name.startswith("--"):
             (world / "containers" / name).unlink()
+elif action == "image":
+    sys.exit(1 if failure == "no-image" else 0)
+elif action == "buildx":
+    (world / "dockerfile").write_text(sys.stdin.read())
+elif action == "exec" and arguments[-1] == "stop":
+    (world / "stopped").touch()
+elif action == "exec" and "/qa/flow.sh" in arguments:
+    print("E/ReactNativeJS: noise of the app", file=sys.stderr)
+    if failure == "flow-hangs":
+        (world / "hangs").touch()
+        time.sleep(600)
+    if failure == "spinner":
+        sys.exit("RuntimeError: Maestro instrumentation could not be initialized")
+    if failure == "wrong-text":
+        print("Assertion is false: \"Nowhere\" is visible")
+        sys.exit(1)
+    for value in values("--output"):
+        Path(value).write_text("report")
+    print("Flow passed")
 elif action == "exec":
     print("I MainActivity: first frame")
     sys.exit(3 if failure == "no-frame" else 0)
@@ -87,7 +106,16 @@ class Product:
         self.scripts.mkdir(parents=True)
         source = qa.render(ENGINE.read_text(), backend=True, auth_enabled=auth)
         (self.scripts / ENGINE.name).write_text(source)
-        for name in ("android.sh", "default-build-variant.py", RELAY.name):
+        for name in (
+            "android.sh",
+            "android-apksim-flow.sh",
+            "android-apksim-image.sh",
+            "android-app-log.py",
+            "apksim.Dockerfile",
+            "default-build-variant.py",
+            "install-maestro.sh",
+            RELAY.name,
+        ):
             shutil.copyfile(QA / name, self.scripts / name)
         (self.scripts / "services.sh").write_text(f'echo "services $1" >>"{self.events}"\n')
         (self.scripts / "android-engine-google.sh").write_text(
@@ -97,6 +125,9 @@ class Product:
             f'echo build >>"{self.events}"\nmkdir -p "{self.apk.parent}"\necho app >"{self.apk}"\n'
         )
         (root / "mobile/package.json").write_text("{}")
+
+    def google_calls(self) -> str:
+        return self.events.read_text() if self.events.exists() else ""
 
 
 class ApksimEngineTests(unittest.TestCase):
@@ -269,13 +300,152 @@ class ApksimEngineTests(unittest.TestCase):
             container.unlink()
         self.assertIn("are gone", self.run_engine("serial").stderr)
 
+    def image(self, action, **environment):
+        return run_process(
+            ["bash", str(self.product.scripts / "android-apksim-image.sh"), action],
+            env=self.environment | environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
     def test_the_template_and_the_tool_list_pin_the_same_image(self):
         images = tomllib.loads((REPOSITORY / "deploy/tools.toml").read_text())["images"]
-        engine = ["bash", str(self.product.scripts / ENGINE.name)]
-        image = run_process([*engine, "image"], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(image.strip(), images["apksim"])
-        entry_test = (REPOSITORY / "scripts/android-engine-entry-test.sh").read_text()
-        self.assertIn(re.search("sha256:[0-9a-f]{64}", image)[0], entry_test)
+        self.assertEqual(self.image("base").stdout.strip(), images["apksim"])
+
+    def test_the_image_is_built_from_the_pins_and_a_new_pin_gives_it_a_new_name(self):
+        built = self.image("build")
+        self.assertEqual(built.returncode, 0, built.stderr)
+        name = built.stdout.strip()
+        dockerfile = self.product.scripts / "apksim.Dockerfile"
+        self.assertEqual((self.world / "dockerfile").read_text(), dockerfile.read_text())
+        call = json.loads(self.docker_calls()[-1])
+        self.assertEqual(call[call.index("--tag") + 1], name)
+        self.assertRegex(" ".join(call), r"MAESTRO_SHA256=[0-9a-f]{64}\b")
+        installer = self.product.scripts / "install-maestro.sh"
+        for pins in (dockerfile, installer):
+            text = pins.read_text()
+            digit = re.search("[0-9a-f]{64}", text)[0]
+            pins.write_text(text.replace(digit, "0" * 64))
+            changed = self.image("name").stdout.strip()
+            self.assertNotEqual(changed, name)
+            name = changed
+
+    def test_boot_without_the_image_names_the_build_command_and_starts_nothing(self):
+        result = self.run_engine("boot", DOCKER_FAILURE="no-image")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("android-apksim-image.sh build", result.stderr)
+        self.assertEqual(self.containers(), {})
+
+    def test_the_device_sees_the_flows_and_the_results_but_not_the_checkout(self):
+        mobile = self.product.root / "mobile"
+        (mobile / ".maestro").mkdir()
+        self.passes("boot")
+        arguments = self.containers()[self.device()]
+        volumes = [
+            arguments[index + 1] for index, word in enumerate(arguments) if word == "--volume"
+        ]
+        self.assertIn(f"{mobile}/.maestro:{mobile}/.maestro:ro", volumes)
+        writable = {volume.split(":")[0] for volume in volumes if not volume.endswith(":ro")}
+        self.assertEqual(
+            writable, {f"{mobile}/maestro-debug", f"{self.product.state}/apksim/relay"}
+        )
+        self.assertFalse({str(mobile), str(self.product.root)} & {v.split(":")[0] for v in volumes})
+
+    def test_a_flow_keeps_the_log_of_the_app_apart_and_its_report_arrives(self):
+        self.passes("boot")
+        device = self.device()
+        self.assertEqual(self.passes("devices").strip(), device)
+        self.passes("open-log", device)
+        report = self.root / "reports/junit.xml"
+        command = ("maestro", device, "test", "--env", "A=b c", "--output", str(report))
+        output = self.passes(*command, ".maestro/smoke.yaml")
+        self.assertEqual(output, "Flow passed\n")
+        self.assertEqual(report.read_text(), "report")
+        call = json.loads(self.docker_calls()[-1])
+        flow = call[call.index("/qa/flow.sh") + 1 :]
+        self.assertEqual(flow[:4], ["run", ".maestro/smoke.yaml", "--env", "A=b c"])
+        log = self.root / "log.txt"
+        checked = self.run_engine("check-log", device, str(log), "app")
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn("noise of the app", checked.stderr)
+
+    def test_a_flow_that_fails_never_moves_to_google_and_a_spinner_gets_its_reason(self):
+        self.passes("boot")
+        device = self.device()
+        issue = "https://github.com/aglose/apksim/issues/1272"
+        for failure, known in (("spinner", True), ("wrong-text", False)):
+            with self.subTest(failure):
+                result = self.run_engine(
+                    "maestro", device, "test", ".maestro/smoke.yaml", DOCKER_FAILURE=failure
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(issue in result.stderr, known)
+                self.assertNotIn("noise of the app", result.stdout + result.stderr)
+        self.assertNotIn("google maestro", self.product.google_calls())
+
+    def test_a_stopped_flow_is_stopped_inside_the_container(self):
+        self.passes("boot")
+        process = start_process(
+            [
+                *("bash", str(self.product.scripts / "android.sh"), "maestro", self.device()),
+                *("test", ".maestro/smoke.yaml"),
+            ],
+            env=self.environment | {"DOCKER_FAILURE": "flow-hangs"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + WATCHDOG_SECONDS
+        while not (self.world / "hangs").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        os.killpg(process.pid, signal.SIGTERM)
+        self.assertEqual(process.wait(WATCHDOG_SECONDS), 128 + signal.SIGTERM)
+        self.assertTrue((self.world / "stopped").exists())
+
+
+class FlowScriptTests(unittest.TestCase):
+    """The script that runs in the container, with a stand-in for apksim."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        source = (QA / "android-apksim-flow.sh").read_text()
+        (group_file,) = re.findall(r"^group_file=(.+)$", source, re.MULTILINE)
+        self.script = self.root / "flow.sh"
+        self.script.write_text(source.replace(group_file, str(self.root / "group")))
+
+    def flow(self, action, apksim):
+        tool = self.root / "apksim"
+        tool.write_text(f"#!/usr/bin/env bash\n{apksim}\n")
+        tool.chmod(0o755)
+        return start_process(
+            ["bash", str(self.script), action, *(["smoke.yaml"] if action == "run" else [])],
+            env={"PATH": f"{self.root}:/usr/bin:/bin"},
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+
+    def test_a_run_passes_the_flow_on_and_ends_with_the_status_of_maestro(self):
+        output, _ = (process := self.flow("run", 'echo "$*"; exit 4')).communicate()
+        self.assertEqual((output, process.returncode), ("maestro /qa/app/app.apk smoke.yaml\n", 4))
+        self.assertFalse((self.root / "group").exists())
+
+    def test_stop_ends_the_run_with_its_children(self):
+        run = self.flow("run", "sleep 600 & echo $!; wait")
+        self.addCleanup(run.stdout.close)
+        child = int(run.stdout.readline())
+        stop = self.flow("stop", "exit 9")
+        stop.communicate(timeout=WATCHDOG_SECONDS)
+        self.assertEqual(stop.returncode, 0)
+        self.assertNotEqual(run.wait(WATCHDOG_SECONDS), 0)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
 
 
 class RelayTests(unittest.TestCase):

@@ -4,10 +4,8 @@
 # checkout, so `start`, `boot` and `stop` find what a killed run left. Both end on their own too.
 set -euo pipefail
 
-apksim_version=0.109.0
-apksim_image="ghcr.io/aglose/apksim:$apksim_version@sha256:ad9f0f5b9ed614f973fedb362cb98e87bb9efb13c47a89011eb89847084b6997"
 container_cpus=4
-container_memory=4g
+container_memory=6g
 relay_cpus=1
 relay_memory=128m
 container_pids=2048
@@ -16,12 +14,18 @@ ready_seconds=30
 removal_seconds=30
 app_start_seconds=180
 label=dev.baukit.qa.apksim
+idle_error="Maestro instrumentation could not be initialized"
+idle_issue=https://github.com/aglose/apksim/issues/1272
 
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$scripts/../../.." && pwd)"
 mobile="$root/mobile"
 state_dir="${BAUKIT_QA_STATE_DIR:-$mobile/.qa}"
 engine_dir="$state_dir/apksim"
+app_log="$engine_dir/app.log"
+flow_log="$engine_dir/flow.log"
+debug_dir="$mobile/maestro-debug"
+apksim_version="$(bash "$scripts/android-apksim-image.sh" version)"
 
 name_containers() {
   local key
@@ -82,7 +86,7 @@ run_relay_side() {
     ${BAUKIT_QA_APKSIM_CGROUP_PARENT:+--cgroup-parent "$BAUKIT_QA_APKSIM_CGROUP_PARENT"} \
     --volume "$engine_dir/relay:/qa/relay" \
     --volume "$scripts/android-apksim-relay.py:/qa/relay.py:ro" \
-    "$@" --entrypoint python3 "$apksim_image" \
+    "$@" --entrypoint python3 "$image" \
     /qa/relay.py "$side" /qa/relay "$container_seconds" "${ports[@]}" >/dev/null
 }
 
@@ -106,9 +110,13 @@ clean_up_after_failure() {
 }
 
 boot_device() {
+  local image
+  local -a flows=()
   require_docker
   stop_device
-  mkdir -p "$engine_dir/relay" "$engine_dir/app"
+  image="$(bash "$scripts/android-apksim-image.sh" require)"
+  mkdir -p "$engine_dir/relay" "$engine_dir/app" "$debug_dir"
+  [[ ! -d "$mobile/.maestro" ]] || flows=(--volume "$mobile/.maestro:$mobile/.maestro:ro")
   name_containers
   trap clean_up_after_failure EXIT
   trap 'exit 129' HUP
@@ -121,7 +129,9 @@ boot_device() {
     --cpus "$relay_cpus" --memory "$relay_memory" --memory-swap "$relay_memory"
   run_relay_side device "$device" --network none --hostname localhost \
     --cpus "$container_cpus" --memory "$container_memory" --memory-swap "$container_memory" \
-    --volume "$engine_dir/app:/qa/app:ro"
+    --volume "$engine_dir/app:/qa/app:ro" \
+    --volume "$scripts/android-apksim-flow.sh:/qa/flow.sh:ro" \
+    --volume "$debug_dir:$debug_dir" "${flows[@]}"
   await_relay
   echo "qa: apksim runs in $device"
 }
@@ -151,9 +161,9 @@ install_app() {
   mv "$engine_dir/app/next.apk" "$engine_dir/app/app.apk"
   docker exec --env APKSIM_HOME=/tmp/apksim --env APKSIM_LOGCAT=1 "$device" \
     timeout "$app_start_seconds" apksim --headless --exit-after-first-frame /qa/app/app.apk \
-    >"$engine_dir/app.log" 2>&1 || {
-    tail -n 40 "$engine_dir/app.log" >&2
-    echo "qa: the app drew no first frame on apksim $apksim_version; see $engine_dir/app.log" >&2
+    >"$app_log" 2>&1 || {
+    tail -n 40 "$app_log" >&2
+    echo "qa: the app drew no first frame on apksim $apksim_version; see $app_log" >&2
     exit 1
   }
   echo "qa: the app starts on apksim in $device"
@@ -162,13 +172,70 @@ install_app() {
 print_log() {
   require_device
   [[ "$1" == "$device" ]] || { echo "usage: $0 logs $device" >&2; exit 2; }
-  [[ -f "$engine_dir/app.log" ]] || { echo "qa: the app has not started on $device yet" >&2; exit 1; }
-  cat "$engine_dir/app.log"
+  [[ -f "$app_log" ]] || { echo "qa: the app has not started on $device yet" >&2; exit 1; }
+  cat "$app_log"
+}
+
+open_log() {
+  require_device
+  echo "--------- apksim $apksim_version" >"$app_log"
+  echo "apksim $apksim_version has no browser"
+}
+
+check_log() {
+  cp "$app_log" "$1"
+  python3 "$scripts/android-app-log.py" --apksim "$1" "$2"
+}
+
+stop_flow() { docker exec "$device" bash /qa/flow.sh stop || true; }
+
+print_flow_failure() {
+  local flow="$1" log_start="$2" output
+  output="$(tail -c "+$((log_start + 1))" "$app_log" | grep -v '^[VDIWEF]/' | tail -n 40 || true)"
+  [[ -z "$output" ]] || echo "$output" >&2
+  if grep -Fq "$idle_error" "$flow_log" <(echo "$output"); then
+    echo "qa: $flow failed because Maestro waits for a screen at rest, and an animation that never ends, such as a spinner, keeps apksim busy: $idle_issue" >&2
+  fi
+}
+
+run_flow() {
+  local flow="${!#}" argument previous="" report="" log_start status=0
+  local container_report="$debug_dir/.apksim-report"
+  local -a options=()
+  [[ "$1" == test ]] || { echo "usage: $0 maestro DEVICE test [ARGUMENT...] FLOW" >&2; exit 2; }
+  for argument in "${@:2:$#-2}"; do
+    if [[ "$previous" == --output ]]; then
+      report="$argument"
+      options+=("$container_report")
+    elif [[ "$argument" == --output=* ]]; then
+      report="${argument#--output=}"
+      options+=("--output=$container_report")
+    else
+      options+=("$argument")
+    fi
+    previous="$argument"
+  done
+  require_device
+  touch "$app_log"
+  log_start="$(wc -c <"$app_log")"
+  rm -f "$container_report"
+  trap 'stop_flow; exit 143' HUP INT TERM
+  {
+    docker exec --workdir "$mobile" --env APKSIM_HOME=/tmp/apksim --env APKSIM_LOGCAT=1 "$device" \
+      setsid --wait bash /qa/flow.sh run "$flow" "${options[@]}" 2>>"$app_log" | tee "$flow_log"
+  } &
+  wait "$!" || status=$?
+  trap - HUP INT TERM
+  if [[ -n "$report" && -f "$container_report" ]]; then
+    mkdir -p "$(dirname "$report")"
+    mv "$container_report" "$report"
+  fi
+  ((status == 0)) || print_flow_failure "$flow" "$log_start"
+  exit "$status"
 }
 
 case "${1:-}" in
   version) echo "$apksim_version" ;;
-  image) echo "$apksim_image" ;;
   start)
     boot_device
     bash "$scripts/services.sh" start
@@ -176,11 +243,16 @@ case "${1:-}" in
     ;;
   boot) boot_device ;;
   install) install_app ;;
-  serial)
+  serial | devices)
     require_device
     echo "$device"
     ;;
+  keyboard | unready | follow-log | processes) ;;
+  attached | connect | await) require_device ;;
+  open-log) open_log ;;
+  check-log) check_log "$3" "$4" ;;
+  maestro) run_flow "${@:3}" ;;
   logs) print_log "${2:-}" ;;
   stop) stop_device ;;
-  *) echo "usage: $0 start|boot|install|serial|logs DEVICE|stop|version|image" >&2; exit 2 ;;
+  *) echo "usage: $0 ACTION; android.sh lists the actions" >&2; exit 2 ;;
 esac

@@ -49,6 +49,29 @@ class AppLogTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("TypeError", result.stderr)
 
+    def check_apksim(self, text):
+        return run_process(
+            [sys.executable, str(SCRIPT), "--apksim", str(self.temporary_log(text)), APP_ID],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_an_error_in_the_log_of_apksim_fails(self):
+        started = "I/ReactNativeJS: Running app\n"
+        for error in ("E/ReactNativeJS: TypeError", "E/AndroidRuntime: FATAL EXCEPTION: main"):
+            with self.subTest(error):
+                result = self.check_apksim(f"{started}{error}\n")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(error, result.stderr)
+
+    def test_a_log_of_apksim_passes_without_an_error_and_fails_without_the_app(self):
+        clean = "--------- apksim 1\nI/ReactNativeJS: Running app\nE/OpenGLRenderer: slow\n"
+        self.assertEqual(self.check_apksim(clean).returncode, 0)
+        result = self.check_apksim("--------- apksim 1\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"shows no process of {APP_ID}", result.stderr)
+
     def test_a_log_that_proves_nothing_fails(self):
         empty = self.temporary_log("\n")
         for log, message in (

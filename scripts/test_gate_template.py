@@ -119,6 +119,7 @@ class EmulatorSettingTests(unittest.TestCase):
             "android-env.sh",
             "android-host-lock.py",
             "local.sh.example",
+            "run-maestro.sh",
             "test_android.py",
         }
     )

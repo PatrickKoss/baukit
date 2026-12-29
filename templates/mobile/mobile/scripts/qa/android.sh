@@ -7,7 +7,20 @@ scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 action="${1:-}"
 
 usage() {
-  echo "usage: $0 start|boot|install|serial|stop, $0 logs DEVICE, $0 engine|version [SETTINGS_FILE]" >&2
+  cat >&2 <<USAGE
+usage: $0 start|boot|install|serial|stop
+       $0 logs DEVICE
+       $0 engine|version [SETTINGS_FILE]
+For run-maestro.sh, one engine at a time:
+       $0 devices                               checks the running devices and prints them
+       $0 keyboard|attached|connect DEVICE
+       $0 await SECONDS DEVICE...               ends with 3 when a device of someone else is in the way
+       $0 unready DEVICE...
+       $0 open-log|follow-log DEVICE
+       $0 processes DEVICE APP_ID
+       $0 check-log DEVICE LOG APP_ID [PID...]
+       $0 maestro DEVICE test [ARGUMENT...] FLOW
+USAGE
   exit 2
 }
 
@@ -62,6 +75,14 @@ stop_every_engine() {
   exit "$status"
 }
 
+run_engine() {
+  local least="$1"
+  shift
+  (($# >= least)) || usage
+  choose_engine
+  exec bash "$(engine_script "$engine")" "$@"
+}
+
 case "$action:$#" in
   stop:1) stop_every_engine ;;
   engine:[12])
@@ -77,9 +98,11 @@ case "$action:$#" in
     print_version
     exec bash "$(engine_script "$engine")" "$action"
     ;;
-  install:1 | serial:1 | logs:2)
-    choose_engine
-    exec bash "$(engine_script "$engine")" "$@"
-    ;;
+  install:1 | serial:1 | devices:1) run_engine 1 "$@" ;;
+  logs:2 | keyboard:2 | attached:2 | connect:2 | open-log:2 | follow-log:2) run_engine 2 "$@" ;;
+  processes:3) run_engine 3 "$@" ;;
+  unready:*) run_engine 2 "$@" ;;
+  await:*) run_engine 3 "$@" ;;
+  check-log:* | maestro:*) run_engine 4 "$@" ;;
   *) usage ;;
 esac
