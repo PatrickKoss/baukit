@@ -193,11 +193,12 @@ impl Address {
         }
     }
 
-    /// The port of the address or of its scheme.
+    /// The port of the address, or the one that its scheme stands for on the web.
     fn known_port(&self) -> Option<u16> {
         self.port.or(match self.scheme.as_deref()? {
             "https" | "wss" | "grpcs" => Some(HTTPS_PORT),
-            _ => Some(HTTP_PORT),
+            "http" | "ws" | "grpc" => Some(HTTP_PORT),
+            _ => None,
         })
     }
 }
@@ -461,6 +462,24 @@ mod tests {
             ("--orders-hub-url", ["ORDERS", "HUB", "URL"]),
         ] {
             assert_eq!(words(name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn only_a_web_scheme_stands_for_a_port() {
+        for (scheme, port, expected) in [
+            ("http", None, Some(80)),
+            ("wss", None, Some(443)),
+            ("https", Some(8443), Some(8443)),
+            ("postgres", None, None),
+            ("smtp", None, None),
+        ] {
+            let address = Address {
+                scheme: Some(scheme.to_owned()),
+                host: "db.example".to_owned(),
+                port,
+            };
+            assert_eq!(address.known_port(), expected, "{scheme} {port:?}");
         }
     }
 
