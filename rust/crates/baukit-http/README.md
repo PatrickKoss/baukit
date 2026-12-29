@@ -273,6 +273,29 @@ hold a permit, so queued requests do not inflate it.
 One recorder per process is the reason for that split. Two crates each installing their own is a
 runtime conflict, and buckets configured in two places drift apart.
 
+### Count incoming webhooks
+
+`count_webhooks` counts the calls of one webhook route in `webhook_requests_total` by `sender`,
+`status` and `outcome`:
+
+```rust
+use axum::{Router, http::StatusCode, routing::post};
+use baukit_http::count_webhooks;
+
+async fn receive() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+let route = post(receive).route_layer(count_webhooks("billing"));
+let app: Router = Router::new().route("/v1/billing/webhooks", route);
+```
+
+The sender is a name from code or config, the `<name>` of the route's `[ingress.<name>]` entry
+in `data-inventory.toml`. For a route with several senders, `count_webhooks_by` takes a function
+that maps the headers to a configured name, and `None` counts as `unknown`. The outcome follows
+the status, so answer `401` to a bad signature (`revoked`) and `422` to an unusable event
+(`permanent`). Only `success` shows that the sender itself called.
+
 ## Keyset pagination
 
 `baukit_core::pagination` owns `PageParams`, `Page`, `PageKey`, and `Cursor`, which implement keyset

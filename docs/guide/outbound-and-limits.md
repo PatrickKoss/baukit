@@ -99,6 +99,12 @@ Enable the `unix-socket` feature and connect with `UnixSocketChannel::connect(pa
 `baukit check patterns` flags `tonic::transport::Channel`, because that type can also reach
 the network.
 
+A library that opens its own connection and accepts no stream, such as an SMTP client, stays outside
+the guard. Wrap its calls in `UnguardedCalls::new("mail", Some(host))` and `count(call, classify)`, so
+`egress_requests_total` and `egress_destination_info` list them. The
+[baukit-egress README](../../rust/crates/baukit-egress/README.md#count-a-library-that-opens-its-own-connection)
+has the adapter.
+
 ## Pick the policy by who chose the destination
 
 The question that decides the policy is who wrote the URL.

@@ -34,9 +34,7 @@ use crate::{
         client_builder, deployment_hosts, record_error, request_span, request_timeout, send_error,
         with_trace_headers,
     },
-    metrics::{
-        SUCCESS, class_label, outcome_label, record_duration, record_outcome, record_request,
-    },
+    metrics::{CANCELED, SUCCESS, outcome_label, record_duration, record_outcome, record_request},
     named_hosts::{NamedHosts, USER_CHOSEN, withhold_host},
 };
 
@@ -47,7 +45,6 @@ const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Shorter than [`KEEP_ALIVE_INTERVAL`], so only connections with an open call are pinged.
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const GRPC_TIMEOUT: &str = "grpc-timeout";
-const CANCELED: &str = "canceled";
 
 /// A gRPC channel over TCP that reaches only the destination the address policy allows.
 ///
@@ -464,7 +461,7 @@ impl Call {
             Outcome::Timeout if !self.judged => Outcome::Ignored,
             outcome => outcome,
         };
-        self.close(outcome, class_label(class));
+        self.close(outcome, class.outcome());
     }
 
     fn fail(&mut self, error: EgressError) -> EgressError {

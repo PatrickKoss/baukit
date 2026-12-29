@@ -10,7 +10,7 @@ use axum::{
 };
 use baukit_config::{LiveSecret, LiveSecretGroup};
 use baukit_core::webhook_signature::verify_webhook_hmac_sha256;
-use baukit_http::{ApiError, ErrorEnvelope};
+use baukit_http::{ApiError, ErrorEnvelope, count_webhooks};
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -95,8 +95,10 @@ impl<I: PlatformInbox, H: PlatformEventHandler, K: Clock> PlatformReceiver<I, H,
 pub fn router<I: PlatformInbox, H: PlatformEventHandler, K: Clock>(
     state: PlatformReceiver<I, H, K>,
 ) -> Router {
+    let count = count_webhooks(state.decoder.source_app().to_owned());
+    let route = post(inbound::<I, H, K>).route_layer(count);
     Router::new()
-        .route("/platform/inbound", post(inbound::<I, H, K>))
+        .route("/platform/inbound", route)
         .with_state(state)
 }
 
