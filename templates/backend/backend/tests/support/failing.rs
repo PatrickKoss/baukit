@@ -10,9 +10,11 @@ use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore};
 {% endif %}use uuid::Uuid;
 
 {% if context.auth_enabled %}use super::ports::{
-    TestApiTokens, TestClientGrants, TestPendingActions, in_memory_actions, pending_actions_over,
+    TestActivityLabels, TestActivityLog, TestApiTokens, TestClientGrants, TestPendingActions,
+    in_memory_actions, pending_actions_over,
 };
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
+use {{ context.app_crate }}_api::CredentialApi;
 use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_domain::InternalUser;
@@ -111,6 +113,14 @@ pub fn failing_credentials()
         TestApiTokens::InMemory(tokens),
         TestClientGrants::InMemory(grants),
     )
+}
+
+/// An activity feed over a log that fails every call.
+pub fn failing_activity() -> ActivityApi<TestActivityLog, TestActivityLabels> {
+    ActivityApi {
+        log: TestActivityLog::Failing,
+        labels: TestActivityLabels::None,
+    }
 }
 
 /// Pending actions over a store that fails every call.

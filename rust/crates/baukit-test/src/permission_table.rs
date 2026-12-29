@@ -3,7 +3,7 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::security_probe::{
-    Operation, OperationFixtures, RouteExclusion, SecurityTarget, bearer, operations, substitute,
+    Operation, OperationFixtures, RouteExclusion, SecurityTarget, bearer, operations,
     validate_exclusions,
 };
 
@@ -367,7 +367,7 @@ async fn probe<const CALLERS: usize>(
     violations: &mut Vec<String>,
 ) {
     let label = operation.label();
-    let uri = match substitute(&operation.path, &fixtures.path_values(&operation.path)) {
+    let uri = match fixtures.uri(operation) {
         Ok(uri) => uri,
         Err(message) => {
             violations.push(format!("{label}: {message}"));
