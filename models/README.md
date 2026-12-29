@@ -27,7 +27,7 @@ interleaving of a small instance.
 | M-18 | [Lease](Lease/README.md) | `rust/crates/baukit-test/src/protocol.rs`, and the lease tables of products | none | `lease_trace.rs` and `lease_conformance.rs` in `baukit-test` |
 | M-19 | [GrantRevoke](GrantRevoke/README.md) | `rust/crates/baukit-auth/src/client_grant/check.rs`, `recheck.rs` and `recheck/postgres.rs` | none | `grant_revoke_trace.rs` in `baukit-auth` |
 | M-20 | [AuditArchive](AuditArchive/README.md) | `rust/crates/baukit-audit` | none | none until the archive job exists |
-| M-21 | [SuiteDelivery](SuiteDelivery/README.md) | `rust/crates/baukit-suite/src/domain/probe.rs`, `services/delivery.rs` and `adapters/postgres/probe.rs` | none | `delivery_probe_wait.rs` and `support/delivery_probe.rs` in `baukit-suite` |
+| M-21 | [SuiteDelivery](SuiteDelivery/README.md) | `rust/crates/baukit-suite/src/domain/probe.rs`, `services/delivery.rs` and `adapters/postgres/probe.rs` | none | `support/delivery_trace.rs`, `delivery_probe_wait.rs` and `support/delivery_probe.rs` in `baukit-suite` |
 | M-22 | [DataSubjectOperation](DataSubjectOperation/README.md) | `rust/crates/baukit-data-subject` | none | `server/operation_trace.rs` in `baukit-data-subject` |
 | M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs` and `recheck/postgres.rs` | none | none until the pending actions exist |
 
