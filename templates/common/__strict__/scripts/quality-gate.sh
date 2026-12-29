@@ -1388,7 +1388,7 @@ step_android_e2e() {
     BAUKIT_QA_SKIP_BUILD=1 bash mobile/scripts/qa/android.sh install || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    counted bash mobile/scripts/qa/run-maestro.sh android || status=$?
+    counted env BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/run-maestro.sh android || status=$?
   fi
   bash mobile/scripts/qa/android.sh stop || status=$?
   return "$status"

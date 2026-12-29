@@ -1703,6 +1703,52 @@ class TeardownTests(unittest.TestCase):
                 self.owners(root), {"android-boot": "4242", "android-stop": "4242"}, output
             )
 
+    def run_with_the_emulators_taken(self, root, steps, environment, settings):
+        slots = root / "slots"
+        slots.mkdir()
+        taken = [
+            root / "cache/baukit/android-emulators.lock",
+            *(slots / f"emulator-browser.slot-{index}.lock" for index in range(2)),
+        ]
+        taken[0].parent.mkdir(parents=True)
+        with contextlib.ExitStack() as held:
+            for path in taken:
+                file = held.enter_context(path.open("w"))
+                fcntl.flock(file, fcntl.LOCK_EX)
+            process = self.gate_process(
+                root,
+                steps,
+                {
+                    "BAUKIT_HEAVY_SLOT_DIR": str(slots),
+                    "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS": "1",
+                    "BAUKIT_GATE_SLOT_WAIT_SECONDS": "1",
+                    **environment,
+                },
+                settings,
+            )
+            output, _ = process.communicate(timeout=60)
+        return output
+
+    def test_a_flow_for_google_makes_a_run_on_apksim_wait_for_the_emulators(self):
+        steps = ["android-boot mobile - selected -", "android-e2e mobile android-boot selected -"]
+        for body, runs in (("tags: [google-only]\n", False), ("tags: [slow]\n", True)):
+            with self.subTest(body), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                flow = root / "mobile/.maestro/sign-in/page.yaml"
+                flow.parent.mkdir(parents=True)
+                flow.write_text(body)
+                tags = root / "mobile/scripts/qa/maestro-tags.py"
+                tags.parent.mkdir(parents=True)
+                tags.write_text(
+                    "import sys\nfrom pathlib import Path\n"
+                    "*_, flow, separator, option, tag = sys.argv\n"
+                    "sys.exit(0 if tag in Path(flow).read_text() else 1)\n"
+                )
+                output = self.run_with_the_emulators_taken(
+                    root, steps, {"BAUKIT_QA_ANDROID_ENGINE": "apksim"}, ""
+                )
+                self.assertEqual("ran android-e2e" in self.ran(root), runs, output)
+
     def test_a_run_on_apksim_needs_no_emulator_lock_or_slot_and_still_stops(self):
         steps = ["android-boot mobile - selected -", "android-e2e mobile android-boot selected -"]
         setting = '[quality]\nandroid_engine = "apksim"\n'
@@ -1714,29 +1760,10 @@ class TeardownTests(unittest.TestCase):
         for name, (environment, settings) in choices.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                slots = root / "slots"
-                slots.mkdir()
-                taken = [
-                    root / "cache/baukit/android-emulators.lock",
-                    *(slots / f"emulator-browser.slot-{index}.lock" for index in range(2)),
-                ]
-                taken[0].parent.mkdir(parents=True)
-                with contextlib.ExitStack() as held:
-                    for path in taken:
-                        file = held.enter_context(path.open("w"))
-                        fcntl.flock(file, fcntl.LOCK_EX)
-                    process = self.gate_process(
-                        root,
-                        [*steps, "smoke other android-e2e always -"] if "beside" in name else steps,
-                        {
-                            "BAUKIT_HEAVY_SLOT_DIR": str(slots),
-                            "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS": "1",
-                            "BAUKIT_GATE_SLOT_WAIT_SECONDS": "1",
-                            **environment,
-                        },
-                        settings,
-                    )
-                    output, _ = process.communicate(timeout=60)
+                selected = (
+                    [*steps, "smoke other android-e2e always -"] if "beside" in name else steps
+                )
+                output = self.run_with_the_emulators_taken(root, selected, environment, settings)
                 ran = self.ran(root)
                 self.assertIn("ran android-e2e", ran, output)
                 self.assertEqual(ran.count("ran android-stop"), 1, output)
