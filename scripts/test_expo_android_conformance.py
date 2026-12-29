@@ -3,7 +3,6 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-import random
 import shutil
 import signal
 import subprocess
@@ -14,7 +13,7 @@ from pathlib import Path
 
 from process_runner import run_process, start_process
 from test_android_host_lock import RELEASE_TIMEOUT_SECONDS
-from test_android_qa import listen_on, process_running
+from test_android_qa import free_relay_console_port, listen_on, process_running
 
 SCRIPT = Path(__file__).resolve().parent / "expo-android-conformance.sh"
 
@@ -38,6 +37,7 @@ echo device-phase >> "$EVENTS"
 
 
 RUNNER_LIVES = 'kill -0 "$TEST_RUNNER_PID" || exit 1'
+JOB_LIVES = 'kill -0 $! 2>/dev/null || { cat "$artifacts"/*.log >&2; exit 1; }'
 
 
 def end_if_running(pid: int) -> None:
@@ -390,7 +390,8 @@ esac
     WITH_KVM = "expo_android_can_use_kvm() { true; }\n"
     WITHOUT_KVM = "expo_android_can_use_kvm() { false; }\n"
     CONTAINER_RUNS = (
-        f'until compgen -G "$EVENTS.containers/*" >/dev/null; do {RUNNER_LIVES}; sleep 0.02; done\n'
+        f'until compgen -G "$EVENTS.containers/*" >/dev/null; do {RUNNER_LIVES}; {JOB_LIVES}; '
+        "sleep 0.02; done\n"
     )
     KILLED_WITH_CLIENT = CONTAINER_RUNS + 'kill -KILL "$emulator_pid" $$\n'
 
@@ -400,7 +401,7 @@ esac
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.serial = f"emulator-{2 * random.SystemRandom().randrange(6000, 7000)}"
+        self.serial = f"emulator-{free_relay_console_port()}"
         self.events = self.root / "events"
         self.avd = self.root / "avd/test-api-36.avd"
         self.avd.mkdir(parents=True)
@@ -599,7 +600,7 @@ esac
 
     def stop_before_kept(self, pid: str, started: str, before: str = "", after: str = "") -> int:
         """Stops the run once `started` holds, right before it keeps the pid of that job."""
-        waits = f"trap - DEBUG; until {started}; do {RUNNER_LIVES}; sleep 0.02; done"
+        waits = f"trap - DEBUG; until {started}; do {RUNNER_LIVES}; {JOB_LIVES}; sleep 0.02; done"
         stop = f'{waits}; jobs -p | tail -n 1 > "$EVENTS.job"; kill $$'
         at_the_gap = f"set -T\ntrap '[[ $BASH_COMMAND != {pid}=* ]] || {{ {stop}; }}' DEBUG\n"
         stopped = self.boot("OK", before + at_the_gap, after, trap="expo_android_cleanup")
