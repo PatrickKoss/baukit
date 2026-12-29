@@ -169,10 +169,24 @@ the engine from the first of these that is set:
    `scripts/ci-gate.toml` for the targets of the baukit repository
 4. `google`
 
-An unknown name stops the run before it starts a service or a device. `apksim` is
-a known name without a script so far, so it stops the run too. A run that fails
-never starts again on the other engine. `qa-android-down` and `qa-down` ignore the
+An unknown name stops the run before it starts a service or a device. A run that
+fails never starts again on the other engine. `qa-android-down` and `qa-down` ignore the
 choice and stop what any engine left running.
+
+`apksim` runs the app in a container. It needs Linux and Docker, and neither KVM
+nor the Android SDK. The container has no network. A second container passes
+connections to the ports of the API, of Keycloak and of `qa_reverse_ports` on the
+host's loopback address, and to nothing else. The device gets 4 CPUs and 4 GiB,
+the relay 1 CPU and 128 MiB, and `BAUKIT_QA_APKSIM_CGROUP_PARENT` puts both in a
+cgroup. In the gate, `android-boot` and `android-e2e` then take neither the
+emulator host lock nor an `emulator-browser` slot. Maestro does not run on
+`apksim` yet, so `start`, `install`, `logs` and `stop` work and `e2e-android`
+does not.
+
+Both containers carry the label `dev.baukit.qa.apksim` with a key of the state
+folder. `start`, `boot` and `stop` remove what has that label, so they also find
+the containers of a run that was killed. Without a next call the containers end
+after 6 hours.
 
 Each run prints the engine with its version and writes the line to
 `mobile/maestro-debug/android-engine.txt`. Inside the gate it also goes to the

@@ -34,6 +34,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TypeVar
 
 from gate_admission import (
     Admission,
@@ -180,6 +181,10 @@ HOST_LOCK_FALLBACK = "fallback"
 HOST_LOCK_REQUEST_SUFFIX = ".needs-host-lock"
 RUN_ID_VARIABLE = "BAUKIT_GATE_RUN_ID"
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
+AnyRule = TypeVar("AnyRule", ResourceRule, CountedRule)
+EMULATOR_RESOURCES = frozenset({EMULATOR_RESOURCE, "emulator-browser"})
+ANDROID_ENGINE_VARIABLE = "BAUKIT_QA_ANDROID_ENGINE"
+DEFAULT_ANDROID_ENGINE = "google"
 EMULATOR_WAITS = ("rust-clippy", "rust-tests", "fuzz", "kani", "playwright", "webkit-repeats")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
 INTERRUPTED_EXIT = 130
@@ -1114,6 +1119,26 @@ def local_emulator_steps(settings: dict) -> frozenset[str]:
     return EMULATOR_STEPS | frozenset(settings.get("quality", {}).get("emulator_steps", []))
 
 
+def uses_local_emulators(settings: dict, environment: Mapping[str, str]) -> bool:
+    """Whether the Android steps start Google's emulator, as in android.sh."""
+    configured = settings.get("quality", {}).get("android_engine", DEFAULT_ANDROID_ENGINE)
+    return (environment.get(ANDROID_ENGINE_VARIABLE) or configured) == DEFAULT_ANDROID_ENGINE
+
+
+def without_android_steps(
+    rules: list[AnyRule], settings: dict, environment: Mapping[str, str]
+) -> list[AnyRule]:
+    """The rules. When no emulator runs, the emulator resources leave out the Android steps."""
+    if uses_local_emulators(settings, environment):
+        return rules
+    return [
+        replace(rule, members=rule.members - EMULATOR_STEPS)
+        if rule.name in EMULATOR_RESOURCES
+        else rule
+        for rule in rules
+    ]
+
+
 def steps_with_emulators(steps: list[Step], settings: dict) -> frozenset[str]:
     members = set(local_emulator_steps(settings))
     for rule in resource_map(settings):
@@ -1143,6 +1168,10 @@ def emulator_span(
     if lock is None:
         return None
     needed = steps_with_emulators(steps, settings)
+    if not uses_local_emulators(settings, environment):
+        needed -= EMULATOR_STEPS
+    if not needed:
+        return None
     stop = (*command, STOP_STEP) if EMULATOR_STEPS & {step.name for step in steps} else ()
     teardown = Teardown(lock.project, log_directory / TEARDOWN_LOG, stop)
 
@@ -2677,11 +2706,11 @@ def host_sharing(
 ) -> HostSharing:
     return HostSharing(
         ResourceLocks.from_environment(environment),
-        resource_map(settings),
+        without_android_steps(resource_map(settings), settings, environment),
         step_waits([item.step for item in planned], waits_for_settings(settings)),
         HostSampler.from_environment(environment, log_directory / HOST_LOG),
         SlotLeases.from_environment(environment),
-        counted_map(settings, environment),
+        without_android_steps(counted_map(settings, environment), settings, environment),
         slot_group_of(settings),
         Admission.from_environment(
             environment, admission_limits(settings), log_directory, quiet_steps(settings)

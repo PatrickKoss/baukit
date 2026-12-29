@@ -114,6 +114,7 @@ class EmulatorSettingTests(unittest.TestCase):
             "android.sh",
             "android-adb.py",
             "android-broker.sh",
+            "android-engine-apksim.sh",
             "android-engine-google.sh",
             "android-env.sh",
             "android-host-lock.py",
