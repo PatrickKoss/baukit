@@ -216,6 +216,41 @@ fn patterns_fail_on_errors_and_unexplained_suppressions() -> Result<()> {
 }
 
 #[test]
+fn patterns_find_a_worker_that_takes_over_open_tabs() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let taking_over = "self.addEventListener('install', () => self.skipWaiting());\n";
+    write(root.path(), "web/public/sw.js", taking_over)?;
+    write(root.path(), "web/src/sw.ts", taking_over)?;
+    write(
+        root.path(),
+        "mobile/public/sw.js",
+        "self.addEventListener('message', () => self.skipWaiting());\n",
+    )?;
+    let ignore = "// ast-grep-ignore: js-skip-waiting";
+    write(
+        root.path(),
+        "kiosk/sw.js",
+        &format!("{ignore} -- a kiosk has one tab\n{taking_over}"),
+    )?;
+    write(
+        root.path(),
+        "kiosk/worker.mjs",
+        &format!("{ignore}\n{taking_over}"),
+    )?;
+    let (code, output) = baukit_check(root.path(), &["patterns"])?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    for finding in [
+        "web/public/sw.js:1: js-skip-waiting: ",
+        "web/src/sw.ts:1: ts-skip-waiting: ",
+        "kiosk/worker.mjs:1: `ast-grep-ignore` without ` -- reason`",
+    ] {
+        assert!(output.contains(&format!("patterns: {finding}")), "{output}");
+    }
+    assert!(output.ends_with("patterns: 3 findings\n"), "{output}");
+    Ok(())
+}
+
+#[test]
 fn patterns_find_a_limited_lock_in_a_subquery_of_rust_and_sql_files() -> Result<()> {
     let root = tempfile::tempdir()?;
     let batch = "SELECT id FROM notes ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED";

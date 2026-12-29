@@ -32,6 +32,7 @@ injection. baukit ships the same rules to every product.
 | `ts-double-cast` | error | `as unknown as T` outside tests |
 | `ts-token-web-storage` | error | token-like keys or values in `localStorage`/`sessionStorage`, token puts into IndexedDB |
 | `ts-dangerous-html` | error | `dangerouslySetInnerHTML`, `innerHTML =`/`outerHTML =` with non-constant values |
+| `js-skip-waiting`, `ts-skip-waiting` | error | a `skipWaiting()` call outside a `message` listener and outside tests, in JavaScript and in TypeScript. `createBuildCache` of `@baukit/pwa-web` lets the new worker wait until the tabs of the old build are closed |
 
 Each rule's `message` says what to do instead and its `note` says why.
 

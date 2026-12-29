@@ -19,10 +19,10 @@ mod sql_files;
 const NAME: &str = "patterns";
 const AST_GREP: &str = "ast-grep";
 const AST_GREP_VERSION: &str = "0.51.1";
-const SCANNED_EXTENSIONS: [&str; 5] = ["rs", "ts", "tsx", "mts", "cts"];
+const SCANNED_EXTENSIONS: [&str; 9] = ["rs", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 const FILES_PER_SCAN: usize = 400;
 /// The general pattern rules; the `ob-` rules belong to `baukit check operability`.
-const PATTERN_RULE_IDS: &str = "^(rust|ts)-";
+const PATTERN_RULE_IDS: &str = "^(rust|ts|js)-";
 
 pub struct Patterns;
 

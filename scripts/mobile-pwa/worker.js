@@ -4,8 +4,7 @@ const START_PAGE = '/index.html';
 const CACHE = 'app-v1';
 
 self.addEventListener('install', (event) => {
-  const store = async () => (await caches.open(CACHE)).add(START_PAGE);
-  event.waitUntil(store().then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.add(START_PAGE)));
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
