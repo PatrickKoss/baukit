@@ -640,8 +640,10 @@ crates and packages your product uses.
       plain `#[path]` there.
 69. Mobile products: a QA run that is stopped right after Maestro started lets Maestro finish. Before, the stop could
     end the process that writes Maestro's log, and Maestro then died at its next line of output, before it had closed
-    its session. Copy `mobile/scripts/qa/run-maestro.sh`. If you changed the script, take over `start_maestro`, the line
-    in `log_output` that writes `$maestro_log.ready`, and the call of `start_maestro` in `run_maestro_once`.
+    its session. A run also waits until Maestro's last lines are in the log before it ends the process that writes them.
+    Copy `mobile/scripts/qa/run-maestro.sh`. If you changed the script, take over `start_maestro`,
+    `await_maestro_group`, `stop_maestro`, the line in `log_output` that writes `$maestro_log.ready`, and
+    `run_maestro_once`.
 70. Backends with sign-in: the template has the activity feed of steps 14, 31 and 34, so users see what happened in
     their account at `GET /me/activity`. MCP tool calls now run behind the erasure fence. Follow this step instead of the
     three if you have no feed yet.
