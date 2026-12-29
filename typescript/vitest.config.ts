@@ -11,6 +11,7 @@ const NAVIGATION_DOM_TESTS = [
   'src/web.test.tsx',
   'src/scroll-history.test.ts',
   'src/expo-page-of-one-record.test.tsx',
+  'src/held-params.test.tsx',
 ];
 
 const workspaceRoot = resolve(import.meta.dirname);
