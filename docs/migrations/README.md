@@ -311,8 +311,11 @@ crates and packages your product uses.
       `ChainBreak::Tenant`.
     - `retain_batch` takes a `RetentionCursor`. Begin with `RetentionCursor::START` and pass `next` until it is `None`.
       `apply_retention` has not changed.
-    - In a transaction, write billing entries first, then consent entries, then the others. An erasure calls
-      `withdraw_and_erase_consents` before it records `subject_erased`.
+    - In a transaction, write billing entries first, then consent entries, then the others.
+    - Products that also store consents with `baukit-data-subject`: in the transaction of the account erasure, replace
+      `erase_consents` or your own `DELETE FROM consent_records` with `withdraw_and_erase_consents`, before the entry
+      `subject_erased`. It records the end of each active consent and then deletes the records. Without it, the audit
+      log can't show later when the person gave a consent and that it ended.
 30. Products that store the grants of OAuth clients (step 13): `PostgresClientGrantStore` records each change of a grant
     with `with_audit_events`. Add `with_audit_account` if the owner of a grant is not the subject of the sign-in.
 31. Products with an activity feed (step 14): to show sign-ins, tokens and other security events in it, turn on the
