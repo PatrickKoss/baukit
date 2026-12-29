@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use baukit_http::RetryClass;
 use baukit_resilience::BreakerState;
 use baukit_telemetry::MetricLabel;
 
@@ -21,6 +20,7 @@ pub const EGRESS_DESTINATION_INFO: &str = "egress_destination_info";
 
 const NO_STATUS: &str = "none";
 pub(crate) const SUCCESS: &str = "success";
+pub(crate) const CANCELED: &str = "canceled";
 
 /// The name of one client's destination, fixed when the client is built.
 pub(crate) type Destination = MetricLabel;
@@ -120,16 +120,6 @@ pub(crate) const fn outcome_label(error: &EgressError) -> &'static str {
             status: StatusCode::TOO_MANY_REQUESTS,
             ..
         } => "rate_limited",
-        _ => class_label(error.retry_class()),
-    }
-}
-
-pub(crate) const fn class_label(class: RetryClass) -> &'static str {
-    match class {
-        RetryClass::RateLimited => "rate_limited",
-        RetryClass::RetryAfter(_) | RetryClass::Unavailable => "unavailable",
-        RetryClass::Timeout => "timeout",
-        RetryClass::Revoked => "revoked",
-        RetryClass::Permanent => "permanent",
+        _ => error.retry_class().outcome(),
     }
 }

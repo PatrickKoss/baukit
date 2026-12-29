@@ -108,7 +108,46 @@ timeout still counts. Tasks spawned by the handler do not inherit it; wrap them 
 
 `outcome` is one of `success`, `unavailable`, `timeout`, `rate_limited`,
 `revoked`, `permanent`, `circuit_open`, `saturated` and `canceled`, which only gRPC
-calls have. The duration covers requests that were sent, up to the response headers.
+calls and `UnguardedCalls` have. The duration covers requests that were sent, up to the response headers.
+
+### Count a library that opens its own connection
+
+An SMTP client or a vendor SDK often accepts neither an HTTP client nor a stream. Its calls
+bypass the guard, and without a counter they look like calls that never happen. Count them in
+the adapter that owns the library:
+
+```rust,no_run
+use baukit_egress::UnguardedCalls;
+use baukit_http::RetryClass;
+
+# struct Mailer;
+# enum MailError { Connection, Refused(u16) }
+# impl Mailer { async fn send(&self, _: &str) -> Result<(), MailError> { Ok(()) } }
+struct SmtpMail {
+    mailer: Mailer,
+    calls: UnguardedCalls,
+}
+
+impl SmtpMail {
+    fn new(mailer: Mailer, configured_host: &str) -> Self {
+        let calls = UnguardedCalls::new("mail", Some(configured_host));
+        Self { mailer, calls }
+    }
+
+    async fn send(&self, message: &str) -> Result<(), MailError> {
+        self.calls
+            .count(self.mailer.send(message), |error| match error {
+                MailError::Connection | MailError::Refused(400..=499) => RetryClass::Unavailable,
+                MailError::Refused(535) => RetryClass::Revoked,
+                MailError::Refused(_) => RetryClass::Permanent,
+            })
+            .await
+    }
+}
+```
+
+The name belongs in `[egress.<name>]` of `data-inventory.toml`, like every destination. The
+type checks no address and sets no timeout. Pass `None` as the host when a user chose it.
 
 ## Hosts in telemetry
 
@@ -121,6 +160,7 @@ client's options do:
 | `with_host_allowlist`, exact entry | the host | the entry |
 | `with_host_allowlist`, wildcard entry | the wildcard, such as `*.provider.example` | the wildcard |
 | `with_named_host` | the host | the host |
+| `UnguardedCalls::new` with a host | no span | the host |
 | `OnlyEndpoint` with `AllowedEndpoint::tenant` or `tenant_from_url` | `user-chosen` | `user-chosen` |
 | Anything else, `BAUKIT_EGRESS_ALLOWED_HOSTS` included | `user-chosen` | `user-chosen` |
 
