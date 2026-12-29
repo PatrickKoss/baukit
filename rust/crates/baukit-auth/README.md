@@ -517,7 +517,7 @@ fn protect<V: IdentityVerifier>(
 | The grant is revoked or expired, or the token names no client | 403 `grant_required` on every route |
 | The grant lacks a permission of the route | 403 `grant_required` with the permission in `missing` |
 | Only the token lacks the permission, or the route is for sessions | 403 `permission_denied` |
-| The product has no account for the principal, or erased it while the grant was read | 403 `permission_denied` |
+| The product has no account for the principal, or erased it while the grant was read | 401 `unauthenticated` with the challenge `invalid_token`, as for a dead token. It does not say that an account was erased |
 | The account or the grant cannot be read | 503 `unavailable` with `Retry-After` |
 
 ```json
