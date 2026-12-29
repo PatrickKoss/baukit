@@ -17,7 +17,8 @@ PRODUCT_PARTS = {"backend", "web", "mobile"}
 BUILD_FOLDERS = {"node_modules", "target", "dist", "build", "coverage"}
 TOOLCHAIN_INPUT = re.compile(r'^\s*toolchain:\s*"?(.+?)"?\s*(?:#.*)?$', re.MULTILINE)
 MSRV_OUTPUT = "$" + "{" + "{ steps.msrv.outputs.version }" + "}"
-UNPINNED_CHANNELS = {"nightly"}
+DATED_NIGHTLY = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
+FUZZ_TOOLCHAIN_LINE = re.compile(r"^\s*fuzz_toolchain=(nightly-\d{4}-\d{2}-\d{2})$", re.MULTILINE)
 NODE_INPUT = re.compile(r"""^[^#\n]*\bnode-version:\s*["']?([^\s"',}]+)""", re.MULTILINE)
 NODE_IMAGE = re.compile(
     r"^\s*(?:ARG|FROM)\b.*?[\s=/\"']node:([\w.]+)", re.MULTILINE | re.IGNORECASE
@@ -198,11 +199,22 @@ def accepts_all(comparators: str, version: Version) -> bool:
 
 class RustToolchainPinTest(unittest.TestCase):
     def test_workflows_install_the_pinned_toolchain(self) -> None:
-        allowed = {mise_version("rust"), MSRV_OUTPUT, *UNPINNED_CHANNELS}
+        allowed = {mise_version("rust"), MSRV_OUTPUT}
+        nightlies: dict[str, list[str]] = {}
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
             for toolchain in TOOLCHAIN_INPUT.findall(path.read_text()):
                 with self.subTest(workflow=path.name, toolchain=toolchain):
-                    self.assertIn(toolchain, allowed)
+                    if DATED_NIGHTLY.fullmatch(toolchain):
+                        nightlies.setdefault(path.name, []).append(toolchain)
+                    else:
+                        self.assertIn(toolchain, allowed)
+        gate_script = ROOT / "scripts/quality-gate.sh"
+        if gate_script.exists():
+            matches = FUZZ_TOOLCHAIN_LINE.findall(gate_script.read_text())
+            if matches:
+                nightlies["scripts/quality-gate.sh"] = matches
+        versions = {version for found in nightlies.values() for version in found}
+        self.assertLessEqual(len(versions), 1, f"dated nightly toolchains differ: {nightlies}")
 
 
 class NodePinTest(unittest.TestCase):
