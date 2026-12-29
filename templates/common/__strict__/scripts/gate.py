@@ -125,10 +125,12 @@ from gate_results import (
 from gate_results import settings_error as cache_settings_error
 from gate_sched import (
     JOBSERVER_JOBS_VARIABLE,
+    SHORT_STEP_SECONDS,
     Priority,
     StartOrder,
     StepCost,
     add_run,
+    is_short,
     jobserver,
     jobserver_enabled,
     jobserver_environment,
@@ -139,6 +141,7 @@ from gate_sched import (
     ramping_memory,
     remaining_seconds,
     render_history,
+    seconds_before,
     step_costs,
     step_costs_error,
 )
@@ -674,10 +677,13 @@ class EmulatorReserve:
 
 class Holds(enum.Enum):
     """The held-back cores a waiting step leaves alone: emulator steps take the reserve held
-    for them, steps with a minimum skip each other's holds."""
+    for them, steps with a minimum skip each other's holds. The ASKED members are for a short
+    step: it leaves only the cores alone that a step already asked for."""
 
     ALL = "all"
+    ASKED = "asked"
     RESERVE = "reserve"
+    ASKED_RESERVE = "asked reserve"
     NONE = "none"
 
 
@@ -700,9 +706,12 @@ class CoreBudget:
         self.emulator_cores = min(self.cores, max(1, emulators.cores))
         self.emulator_steps = emulators.steps
         self.reserved = 0
+        self.reserve_asked = 0
         self.minimums: dict[str, int] = {}
         self.maximums: dict[str, int] = {}
         self.held_for_minimums = 0
+        self.minimums_asked = 0
+        self.asked: set[str] = set()
         self.debt = 0
         self.order = StartOrder()
         self.condition = threading.Condition()
@@ -713,10 +722,12 @@ class CoreBudget:
             self.cancelled.set()
             self.condition.notify_all()
 
-    def reserve(self, cores: int) -> None:
-        """Hold cores back from other steps while an emulator step waits for its reserve."""
+    def reserve(self, cores: int, *, asked: bool = True) -> None:
+        """Hold cores back from other steps while an emulator step waits for its reserve. Steps
+        that borrow may use them until it has `asked`."""
         with self.condition:
             self.reserved = min(self.cores - 1, max(0, cores))
+            self.reserve_asked = self.reserved if asked else 0
             self.condition.notify_all()
 
     def require_minimums(self, minimums: dict[str, int]) -> None:
@@ -730,16 +741,20 @@ class CoreBudget:
     def capped(self, name: str, cores: int) -> int:
         return min(cores, self.maximums.get(name, cores))
 
-    def hold_for_minimums(self, cores: int) -> None:
-        """Hold cores back from other steps while steps with a minimum wait for it."""
+    def hold_for_minimums(self, cores: int, asked: int | None = None) -> None:
+        """Hold cores back from other steps while steps with a minimum wait for it. Steps that
+        borrow leave only the `asked` ones alone, by default all."""
         with self.condition:
             self.held_for_minimums = max(0, cores)
+            self.minimums_asked = self.held_for_minimums if asked is None else max(0, asked)
             self.condition.notify_all()
 
     def held_back(self, holds: Holds) -> int:
         held = {
             Holds.ALL: self.reserved + self.held_for_minimums,
+            Holds.ASKED: self.reserve_asked + self.minimums_asked,
             Holds.RESERVE: self.reserved,
+            Holds.ASKED_RESERVE: self.reserve_asked,
             Holds.NONE: 0,
         }[holds]
         return min(self.cores - 1, held)
@@ -782,11 +797,16 @@ class CoreBudget:
         def fits() -> bool:
             return usable() >= minimum
 
+        def only_held() -> bool:
+            return usable() < minimum <= self.free
+
         local = self.pool is None
-        ticket = self.order.join(priority or Priority(), fits if local else None)
+        checks = (fits, only_held) if local else ()
+        ticket = self.order.join(priority or Priority(), *checks)
         try:
             if not local:
-                return self.acquire_from_pool(want, minimum, holds is not Holds.ALL, ticket, debt)
+                held_back = functools.partial(self.held_back, holds)
+                return self.acquire_from_pool(want, minimum, held_back, ticket, debt)
             with self.condition:
                 self.condition.wait_for(
                     lambda: (fits() and self.order.turn(ticket)) or self.cancelled.is_set()
@@ -802,19 +822,20 @@ class CoreBudget:
                 self.condition.notify_all()
 
     def acquire_from_pool(
-        self, want: int, minimum: int, exempt: bool, ticket: int, debt: int = 0
+        self, want: int, minimum: int, held_back: Callable[[], int], ticket: int, debt: int = 0
     ) -> int:
-        """Leave the cores held for waiting minimums in the shared pool; the emulator
-        reserve stays local to this gate, as before. The pool has no negative count, so
-        this gate keeps the debt and its other steps see the pool that much smaller."""
+        """Leave the cores held back for other steps of this gate in the shared pool, where another
+        gate may take them. The pool has no negative count, so this gate keeps the debt and its
+        other steps see the pool that much smaller."""
         pool = self.pool
         if pool is None:
             return 0
         while not self.cancelled.is_set():
             with self.condition:
-                held = 0 if exempt else min(self.cores - 1, self.held_for_minimums)
-                usable = pool.available() - self.debt - held
-                self.order.report(ticket, usable >= minimum)
+                held = held_back()
+                free = pool.available() - self.debt
+                usable = free - held
+                self.order.report(ticket, usable >= minimum, held=usable < minimum <= free)
                 if usable >= minimum and self.order.turn(ticket):
                     if held or self.debt:
                         want = min(want, usable)
@@ -1314,18 +1335,42 @@ class Runner:
         return bool(claimed_hosts(self.log_directory, name))
 
     def update_reserve(self) -> None:
-        """Reserve emulator cores once an emulator step's dependencies passed, before
-        the steps that waited on the same dependencies wake up and drain the pool."""
-        ready = any(self.step_ready(name) for name in self.emulators_waiting)
-        waiting = ready and self.emulators_running == 0
-        self.budget.reserve(self.budget.emulator_cores if waiting else 0)
-        self.budget.hold_for_minimums(
-            sum(
-                self.budget.minimums[name]
-                for name in self.minimums_waiting
-                if self.step_ready(name)
-            )
+        """Hold the cores of the emulator steps and of the steps with a minimum that are ready or
+        start soon, before the steps that waited on the same dependencies drain the pool."""
+        emulators = {name for name in self.emulators_waiting if self.needs_hold(name)}
+        waiting = bool(emulators) and self.emulators_running == 0
+        self.budget.reserve(
+            self.budget.emulator_cores if waiting else 0,
+            asked=bool(emulators & self.budget.asked),
         )
+        minimums = {
+            name: self.budget.minimums[name]
+            for name in self.minimums_waiting
+            if self.needs_hold(name)
+        }
+        self.budget.hold_for_minimums(
+            sum(minimums.values()),
+            sum(cores for name, cores in minimums.items() if name in self.budget.asked),
+        )
+
+    def needs_hold(self, name: str) -> bool:
+        return self.step_ready(name) or self.starts_soon(name)
+
+    def starts_soon(self, name: str) -> bool:
+        """Whether only short steps are left before the step. A light step without history counts
+        as short."""
+        if (self.span and name in self.span.waiting) or not self.can_run(name):
+            return False
+        lightly = {item.step.name: 0 for item in self.planned if is_light(item.step, self.light)}
+        done = self.status.keys() | self.cached.keys()
+        seconds = seconds_before(name, self.before, lightly | self.expected, done)
+        return seconds is not None and seconds <= SHORT_STEP_SECONDS
+
+    def ask_for_cores(self, name: str) -> None:
+        """Take the cores held for the step back from the steps that may borrow them."""
+        with self.lock:
+            self.budget.asked.add(name)
+            self.update_reserve()
 
     def save_history(self, name: str, seconds: int) -> None:
         earlier = self.history.get(name, [])
@@ -1500,6 +1545,7 @@ class Runner:
         priority = self.priority(step)
         if step.name in self.budget.emulator_steps:
             reserve = self.budget.emulator_cores
+            self.ask_for_cores(step.name)
             cores = self.budget.acquire(
                 self.budget.capped(step.name, max(share, reserve)),
                 reserve,
@@ -1518,7 +1564,13 @@ class Runner:
         least = 1
         if step.name in BROWSER_STEPS:
             least = self.budget.capped(step.name, CORES_PER_BROWSER_WORKER)
-        cores = self.budget.acquire(max(share, least), least, debt=extra, priority=priority)
+        cores = self.budget.acquire(
+            max(share, least),
+            least,
+            debt=extra,
+            priority=priority,
+            holds=Holds.ASKED if is_short(step.name, self.expected) else Holds.ALL,
+        )
         return cores, True
 
     def workers(self, step: Step, cores: int) -> int:
@@ -1526,11 +1578,12 @@ class Runner:
         return max(1, cores - self.context.costs.get(step.name, StepCost()).cores)
 
     def minimum_cores(self, step: Step, share: int, minimum: int, debt: int) -> int:
+        self.ask_for_cores(step.name)
         cores = self.budget.acquire(
             max(share, minimum),
             minimum,
             debt=debt,
-            holds=Holds.RESERVE,
+            holds=Holds.ASKED_RESERVE if is_short(step.name, self.expected) else Holds.RESERVE,
             priority=self.priority(step),
         )
         with self.lock:
@@ -1540,12 +1593,11 @@ class Runner:
 
     def release_cores(self, step: Step, cores: int) -> None:
         debt = self.context.costs.get(step.name, StepCost()).cores if cores else 0
+        if step.name in self.budget.emulator_steps:
+            with self.lock:
+                self.emulators_running -= 1
+                self.update_reserve()
         self.budget.release(cores, debt)
-        if step.name not in self.budget.emulator_steps:
-            return
-        with self.lock:
-            self.emulators_running -= 1
-            self.update_reserve()
 
     def grant_detail(self, asked: float) -> str:
         now = time.monotonic()
@@ -2415,7 +2467,8 @@ def worker_budget(
     extras.append(
         f"workers: lanes share {budget.cores} cores; a finished lane frees its share; "
         f"{', '.join(sorted(budget.emulator_steps))} keeps {budget.emulator_cores} "
-        "for the emulators; "
+        f"for the emulators, held once only steps of up to {SHORT_STEP_SECONDS} s are left before "
+        "them; "
         f"light: {', '.join(sorted(LIGHT_LANES | light))}"
     )
     if budget.minimums:
