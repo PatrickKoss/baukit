@@ -601,8 +601,9 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ProductServer<T, R, P
                 .catalog
                 .requests
                 .register(principal, &context.id, context.ct.clone())?;
+        let principal = principal.clone().with_needed(definition.permissions);
         let call = self.0.service.call(
-            principal,
+            &principal,
             &request.name,
             Value::Object(request.arguments.unwrap_or_default()),
             context.ct.clone(),

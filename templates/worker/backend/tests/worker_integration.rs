@@ -516,12 +516,34 @@ async fn an_unreadable_payload_logs_its_cause_and_no_value() -> Result<(), Box<d
     Ok(())
 }
 {% if context.auth_enabled %}
+#[test]
+fn a_job_of_an_older_release_has_no_needed_permissions() -> Result<(), Box<dyn Error>> {
+    let queued = |requested_by: serde_json::Value| {
+        serde_json::from_value::<ItemCreatedJob>(serde_json::json!({
+            "item_id": uuid::Uuid::nil(),
+            "requested_by": requested_by,
+        }))
+    };
+    let requester = serde_json::json!({
+        "user_id": uuid::Uuid::nil(),
+        "via": Via::ApiToken(uuid::Uuid::nil()),
+    });
+    assert_eq!(queued(requester.clone())?.requested_by.needed, None);
+
+    let mut requester = requester;
+    requester["needed"] = serde_json::json!(["items:write"]);
+    let stored = queued(requester)?.requested_by.needed.ok_or("a list")?;
+    assert_eq!(stored.iter().collect::<Vec<_>>(), ["items:write"]);
+    Ok(())
+}
+
 async fn claim_item_of_a_token(jobs: &PostgresJobStore) -> Result<ClaimedJob, Box<dyn Error>> {
     let payload = serde_json::to_value(ItemCreatedJob {
         item_id: uuid::Uuid::now_v7(),
         requested_by: Requester {
             user_id: Some(uuid::Uuid::now_v7()),
             via: Via::ApiToken(uuid::Uuid::now_v7()),
+            needed: None,
         },
     })?;
     claim_created_item(jobs, payload).await

@@ -93,19 +93,27 @@ pub(crate) async fn recheck(
         })
 }
 
-{% if context.worker %}/// Names the credential that a job acts for. Only a session has no `user_id`.
+{% if context.worker %}/// Names the credential that a job acts for and what its start needed. Only a session has no `user_id`.
+/// A token or a client without a matched access rule starts no job.
 pub(crate) async fn requester(
     connection: &mut PgConnection,
     caller: &Caller,
     subject: &str,
 ) -> Result<Requester, RepositoryError> {
     let via = caller.via().ok_or(RepositoryError::PermissionDenied)?;
-    let user_id = if caller.is_session() {
-        None
-    } else {
-        Some(credential_owner(connection, subject).await?)
-    };
-    Ok(Requester { user_id, via })
+    if caller.is_session() {
+        return Ok(Requester {
+            user_id: None,
+            via,
+            needed: None,
+        });
+    }
+    let needed = caller.needed().ok_or(RepositoryError::PermissionDenied)?;
+    Ok(Requester {
+        user_id: Some(credential_owner(connection, subject).await?),
+        via,
+        needed: Some(needed.clone()),
+    })
 }
 
 {% endif %}impl GrantOwner for PostgresUserRepository {

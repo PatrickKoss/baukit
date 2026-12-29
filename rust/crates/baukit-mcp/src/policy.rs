@@ -1,7 +1,10 @@
 use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 
 pub use baukit_auth::Principal as VerifiedPrincipal;
-use baukit_auth::{access::Caller, client_grant::GrantRequired};
+use baukit_auth::{
+    access::{Caller, Permission},
+    client_grant::GrantRequired,
+};
 
 /// Identity and grants after a product's authentication policy has run.
 /// Effective scopes start as the verified API token's grants or OIDC scopes.
@@ -65,8 +68,15 @@ impl Principal {
         self
     }
 
+    /// The caller remembers what the called tool needs, for a job that the tool starts.
+    pub(crate) fn with_needed(mut self, needed: &[Permission]) -> Self {
+        self.caller = self.caller.map(|caller| caller.with_needed(needed));
+        self
+    }
+
     /// The caller with its stored grant, for the check inside a write transaction and for activity
-    /// entries. `None` when the policy read no grant.
+    /// entries. In a tool call, [`Caller::needed`] has the permissions of the tool. `None` when the
+    /// policy read no grant.
     pub const fn caller(&self) -> Option<&Caller> {
         self.caller.as_ref()
     }

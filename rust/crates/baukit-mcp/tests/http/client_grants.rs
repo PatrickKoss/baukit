@@ -362,7 +362,7 @@ impl ToolService for DeleteTools {
             .caller()
             .ok_or_else(|| ToolError::new("internal", "no caller"))?;
         if !caller.asks_first(ITEMS_DELETE) {
-            return Ok(json!({"deleted": true}));
+            return Ok(json!({"deleted": true, "needed": caller.needed()}));
         }
         let action = NewPendingAction::new(
             Uuid::nil(),
@@ -425,7 +425,10 @@ async fn a_tool_asks_the_user_first_or_refuses() -> Result<(), Box<dyn Error>> {
         .await?;
     for name in ["ask_to_delete", "delete_now"] {
         let (_, _, body) = send(&app, Some(&token), run(name)).await?;
-        assert_eq!(body["result"]["structuredContent"]["deleted"], true);
+        assert_eq!(
+            body["result"]["structuredContent"],
+            json!({"deleted": true, "needed": ["items:delete"]})
+        );
     }
     Ok(())
 }
