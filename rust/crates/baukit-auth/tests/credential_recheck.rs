@@ -8,11 +8,11 @@ use axum::{http::StatusCode, response::IntoResponse as _};
 use baukit_audit::Via;
 use baukit_auth::{
     ApiTokenService, NewApiToken, PostgresApiTokenStore, Principal,
-    access::{Caller, Permission},
+    access::{Caller, NeededPermissions, Permission},
     ask_first::AskFirstChange,
     client_grant::{
         ClientGrantChange, ClientGrantService, LimitChange, OwnTokenRow, PostgresClientGrantStore,
-        RecheckError, erase_owner_client_grants, recheck_credential,
+        RecheckError, erase_owner_client_grants, recheck_credential, recheck_started_job,
     },
     erase_owner_api_tokens,
 };
@@ -527,4 +527,58 @@ fn a_failed_recheck_logs_its_cause_once_and_without_the_value() {
     let capture = TraceCapture::install();
     let _response = RecheckError::Database(rejected_value_error(value)).into_response();
     assert_failure_logged_once(&capture, value);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_started_job_needs_what_its_start_needed_and_what_is_allowed_now() -> Result<(), TestError>
+{
+    const ANY_START: &[Permission] = &[NOTES_WRITE, NOTES_DELETE];
+    let (_container, pool) = fixture().await?;
+    let owner_id = owner(&pool).await?;
+    let client = writer(&pool, owner_id).await?;
+    let (token, _, _) = token_caller(&pool, owner_id).await?;
+    let clock = FixedClock(instant());
+    let stored = |needed: &[Permission]| -> Result<Option<NeededPermissions>, TestError> {
+        let names: Vec<_> = needed.iter().map(|needed| needed.as_str()).collect();
+        Ok(Some(serde_json::from_value(serde_json::json!(names))?))
+    };
+    let (write, delete, nothing) = (
+        stored(&[NOTES_WRITE])?,
+        stored(&[NOTES_DELETE])?,
+        stored(&[])?,
+    );
+    let mut connection = pool.acquire().await?;
+
+    for caller in [&client, &token] {
+        let via = caller.via().ok_or("a stored credential")?;
+        for (needed, declared, is_allowed) in [
+            (write.as_ref(), ANY_START, true),
+            (delete.as_ref(), &[NOTES_WRITE][..], false),
+            (nothing.as_ref(), &[NOTES_WRITE], false),
+            (None, &[NOTES_WRITE], true),
+            (None, ANY_START, false),
+            (None, &[], false),
+        ] {
+            let checked =
+                recheck_started_job(&mut connection, owner_id, via, needed, declared, &clock).await;
+            assert_eq!(checked.is_ok(), is_allowed, "{needed:?} {declared:?}");
+        }
+    }
+
+    let via = client.via().ok_or("a stored credential")?;
+    grants(&pool)
+        .change(owner_id, client_id_of(&client), change(&[NOTES_READ]))
+        .await?;
+    let refused = recheck_started_job(
+        &mut connection,
+        owner_id,
+        via,
+        write.as_ref(),
+        ANY_START,
+        &clock,
+    )
+    .await;
+    assert_eq!(missing(refused), ["notes:write"]);
+    Ok(())
 }

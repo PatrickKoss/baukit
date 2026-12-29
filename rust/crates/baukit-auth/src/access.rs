@@ -47,12 +47,14 @@
 mod caller;
 mod document;
 mod middleware;
+mod needed;
 mod permission;
 mod table;
 
 pub use caller::Caller;
 pub use document::{document_access, permissions_schema};
 pub use middleware::enforce_access;
+pub use needed::NeededPermissions;
 pub use permission::{Action, MAX_PERMISSION_LENGTH, Permission};
 pub use table::{Access, AccessTable, AccessTableError, Route};
 
