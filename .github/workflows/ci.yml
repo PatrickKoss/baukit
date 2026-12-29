@@ -702,6 +702,8 @@ jobs:
           path: .tools
           key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
       - run: scripts/install-deploy-tools.sh
+      - name: Allow unprivileged user namespaces for tests without a network
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/ci-gate.sh --step cli-policy-tests
 
   fuzz:

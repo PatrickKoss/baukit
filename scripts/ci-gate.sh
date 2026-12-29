@@ -606,16 +606,16 @@ step_fixture_cli() {
   count uncounted "builds the CLI for the fixture lanes"
 }
 step_cli_tests() {
-  counted env BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops))' --test-threads "$workers"
+  counted env BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops) | binary(platform_render))' --test-threads "$workers"
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
   count cargo-tests cli/Cargo.toml --test dockerfile buildkit_checks_and_builds_every_binary
 }
 step_cli_policy_tests() {
-  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno,sops
-  cargo test --manifest-path cli/Cargo.toml --test policy_check --test keys_sops -- --include-ignored --test-threads "$workers"
-  count cargo-tests cli/Cargo.toml --test policy_check --test keys_sops
+  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno,sops,flux
+  cargo test --manifest-path cli/Cargo.toml --test policy_check --test keys_sops --test platform_render -- --include-ignored --test-threads "$workers"
+  count cargo-tests cli/Cargo.toml --test policy_check --test keys_sops --test platform_render
 }
 step_cli_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps
