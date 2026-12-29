@@ -497,7 +497,7 @@ Three places use the grant:
 2. `baukit_mcp::ClientGrantPolicy` around the authentication policy of `/mcp`.
 3. `Caller::recheck` in each write transaction, after its own statements and before it records an audit
    entry. Without it, a request that waited can still write after the revoke. It also covers a revoked
-   API token.
+   API token. With a token table of your own, use `Caller::recheck_own_token`.
 
 A client without the needed grant gets `grant_required` with the address of the settings page, and does
 not sign in again.

@@ -880,8 +880,6 @@ fn preparation_validates_without_writing_and_uses_the_service_format() {
 
 #[tokio::test]
 async fn store_failures_during_lookup_or_touch_never_fall_through() {
-    use tracing::instrument::WithSubscriber as _;
-
     #[derive(Clone)]
     struct Captured(Arc<Mutex<Vec<u8>>>);
 
@@ -920,17 +918,16 @@ async fn store_failures_during_lookup_or_touch_never_fall_through() {
             .with_target(false)
             .with_writer(move || writer.clone())
             .finish();
-        let flood = async {
-            for _ in 0..20 {
-                let error = verifier
-                    .verify(&issued.secret)
-                    .await
-                    .expect_err("store unavailable");
-                assert!(matches!(error, VerificationError::Unavailable));
-                assert!(!format!("{error:?}: {error}").contains(&issued.secret));
-            }
-        };
-        flood.with_subscriber(subscriber).await;
+        let capturing = baukit_test::capture_default(subscriber);
+        for _ in 0..20 {
+            let error = verifier
+                .verify(&issued.secret)
+                .await
+                .expect_err("store unavailable");
+            assert!(matches!(error, VerificationError::Unavailable));
+            assert!(!format!("{error:?}: {error}").contains(&issued.secret));
+        }
+        drop(capturing);
         assert!(fallback.seen.lock().expect("seen lock").is_empty());
         let logs = String::from_utf8(output.lock().expect("capture lock").clone()).expect("logs");
         let lines = logs
