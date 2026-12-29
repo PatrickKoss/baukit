@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { isRecord } from '@baukit/type-guards';
 
 import { ACCENT_SURFACES, type Scheme } from '../../src/settings/accent-presets';
+import { stubMatchesMethod } from '../explore/stubs';
 import { qaConfig, type QaApiStub } from '../qa.config';
 import { measureSvgText, type SvgTextFailure } from './svg-text-contrast';
 
@@ -10,6 +11,10 @@ import { measureSvgText, type SvgTextFailure } from './svg-text-contrast';
 export async function stubApi(page: Page, stubs: readonly QaApiStub[]): Promise<void> {
   for (const stub of stubs) {
     await page.route(stub.url, async (route) => {
+      if (!stubMatchesMethod(stub, route.request().method())) {
+        await route.fallback();
+        return;
+      }
       await route.fulfill({
         status: stub.status,
         contentType: 'application/json',

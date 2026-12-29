@@ -15,9 +15,13 @@ import { PERMISSION_OVERLAYS } from './qa-permissions.ts';
  * editing the lists below instead of editing specs.
  */
 
+export type QaHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 export interface QaApiStub {
   /** Glob passed to `page.route`, matched against the full request URL. */
   readonly url: string;
+  /** HTTP method this stub answers. Leave unset to answer every method. */
+  readonly method?: QaHttpMethod;
   readonly status: number;
   readonly body: unknown;
 }

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+import { stubMatchesMethod } from '../explore/stubs';
 import { qaConfig } from '../qa.config';
 import { openRoute, stubApi } from './qa';
 
@@ -57,7 +58,13 @@ test.describe('route state', () => {
       const delayedStubs = route.apiStubs ?? qaConfig.apiStubs;
       for (const stub of delayedStubs) {
         await page.unroute(stub.url);
+      }
+      for (const stub of delayedStubs) {
         await page.route(stub.url, async (routeCall) => {
+          if (!stubMatchesMethod(stub, routeCall.request().method())) {
+            await routeCall.fallback();
+            return;
+          }
           await gate;
           await routeCall.fulfill({
             status: stub.status,
