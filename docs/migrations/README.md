@@ -44,7 +44,8 @@ crates and packages your product uses.
 4. Backends with API tokens or OAuth client grants: add daily write and spend limits, pending actions and chosen
    objects to your code and data inventory.
    - Add `write_limit_per_day`, `spend_limit_per_day`, `ask_first` and `resources` to struct literals for `ApiToken`,
-     `ClientGrant`, `NewApiToken` and `ClientGrantChange`.
+     `ClientGrant`, `NewApiToken` and `ClientGrantChange`. In a custom `ClientGrantStore`, `change` now returns
+     `ClientGrantChangeError` instead of `ClientGrantStoreError`.
    - Handle the new `RecheckError` variants: `LimitReached` (HTTP 429; a worker rechecking who started a job treats it
      as allowed), `OperationReused` (HTTP 409 `operation_id_reused`), `SelectionUnsupported` (HTTP 403
      `selection_unsupported`) and `OutsideSelection` (HTTP 404).
@@ -235,10 +236,10 @@ crates and packages your product uses.
     image with `bash mobile/scripts/qa/android-apksim-image.sh build` and setting `android_engine = "apksim"` under
     `[quality]` in `baukit.toml` (or `BAUKIT_QA_ANDROID_ENGINE`). Flows tagged `google-only` still run on Google's
     emulator.
-32. Backends and TypeScript apps using `baukit-suite` or `@baukit/suite-client`: handle `SuiteStoreError::Refused` and
-    `SuiteErrorCode::Unavailable` (`unavailable` in TypeScript). Exhaustive matches fail to compile until updated.
-    - Add an arm for `SuiteStoreError::Refused` and `SuiteErrorCode::Unavailable` in Rust, and `unavailable` in
-      TypeScript maps on `SuiteErrorCode`.
+32. Backends and TypeScript apps using `baukit-suite` or `@baukit/suite-client`: handle `SuiteStoreError::Refused` in
+    Rust and `unavailable` in TypeScript `SuiteErrorCode` maps (`SUITE_ERROR_CODES` and the OpenAPI `SuiteErrorCode`
+    schema also include `"unavailable"`). Exhaustive matches fail to compile until updated.
+    - Add an arm for `SuiteStoreError::Refused` in Rust, and `unavailable` in TypeScript maps on `SuiteErrorCode`.
     - If a port returned `LinkRevoked` or `LinkInactive` because a consent is missing, return
       `SuiteStoreError::Refused`. After a refused inbound event, the person has to enable the link again.
 33. Backends with fuzzing workflows or `scripts/quality-gate.sh`: pin the fuzzing nightly toolchain by date.
