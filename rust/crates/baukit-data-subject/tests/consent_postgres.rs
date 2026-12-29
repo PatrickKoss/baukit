@@ -196,7 +196,9 @@ async fn concurrent_gpc_signals_store_one_withdrawal_and_one_audit_entry()
     let signals: Vec<_> = (0..CONCURRENT_SIGNALS)
         .map(|_| {
             let service = service.clone();
-            tokio::spawn(async move { service.honour_global_privacy_control("alice", now).await })
+            tokio::spawn(with_system_writes(async move {
+                service.honour_global_privacy_control("alice", now).await
+            }))
         })
         .collect();
     let mut appended = 0;
