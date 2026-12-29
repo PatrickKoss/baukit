@@ -30,6 +30,7 @@ import { reportLocalDataFailure } from './local-data-failure';
 import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
 import { openAppPreferenceStore } from './record-store';
 import { eraseSuiteConnection } from './suite-connection';
+import { UnansweredErasureContext } from './unanswered-erasure-context';
 
 function digest(value: string): Promise<string> {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
@@ -98,7 +99,11 @@ export function AuthenticatedLocalDataProvider({
     );
   }, [account, profileId]);
   const value = { ...localData, retry };
-  return createElement(AuthenticatedLocalDataContext.Provider, { value }, children);
+  return createElement(
+    AuthenticatedLocalDataContext.Provider,
+    { value },
+    createElement(UnansweredErasureContext.Provider, { value: localData }, children),
+  );
 }
 
 export function useAuthenticatedLocalData(): AuthenticatedLocalData {

@@ -1,7 +1,11 @@
 import { renderHook, waitFor, type RenderHookResult } from '@testing-library/react';
 import { vi, type Mock } from 'vitest';
 
-import { InMemoryScopedPersistenceRegistryStore, ScopedPersistenceLifecycle } from '../index.js';
+import {
+  InMemoryScopedPersistenceRegistryStore,
+  type ProfileErasureMarkerStore,
+  ScopedPersistenceLifecycle,
+} from '../index.js';
 import {
   useSessionPersistence,
   type PersistenceSession,
@@ -46,11 +50,12 @@ export function waitUntil(check: () => void): Promise<void> {
   return waitFor(check, { interval: POLL_MS });
 }
 
-export function createLifecycle(): LifecycleSetup {
+export function createLifecycle(erasureMarker?: ProfileErasureMarkerStore): LifecycleSetup {
   const close = vi.fn(() => Promise.resolve());
   const erase = vi.fn((_partition: unknown) => Promise.resolve());
   const lifecycle = new ScopedPersistenceLifecycle({
     namespace: 'demo',
+    ...(erasureMarker === undefined ? {} : { erasureMarker }),
     registry: new InMemoryScopedPersistenceRegistryStore(),
     open: () => Promise.resolve({ close }),
     erase,
@@ -59,8 +64,11 @@ export function createLifecycle(): LifecycleSetup {
   return { lifecycle, close, erase };
 }
 
-export function renderSession(initialProps: PersistenceSession): RenderedSession {
-  const { lifecycle, close, erase } = createLifecycle();
+export function renderSession(
+  initialProps: PersistenceSession,
+  erasureMarker?: ProfileErasureMarkerStore,
+): RenderedSession {
+  const { lifecycle, close, erase } = createLifecycle(erasureMarker);
   const renders: SessionRender[] = [];
   const hook = renderHook(
     (session: PersistenceSession) => {

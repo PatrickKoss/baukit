@@ -33,8 +33,8 @@ beforeEach(() => {
 });
 
 describe('profile erasure marker', () => {
-  it('finishes an interrupted local wipe on the next selection instead of opening', async () => {
-    await profileErasureMarker.mark('account-e');
+  it('finishes a confirmed local wipe on the next selection instead of opening', async () => {
+    await profileErasureMarker.mark('account-e', 'confirmed');
     const open = jest.fn(() => Promise.resolve({ close: () => Promise.resolve() }));
     const erase = jest.fn(() => Promise.resolve());
     const lifecycle = createProductPersistenceLifecycle({
@@ -55,7 +55,7 @@ describe('profile erasure marker', () => {
   });
 
   it('uses only SecureStore-safe key characters', async () => {
-    await profileErasureMarker.mark('user@example.com/äö');
+    await profileErasureMarker.mark('user@example.com/äö', 'asked');
     for (const key of mockKeys.keys()) expect(key).toMatch(/^[\w.-]+$/u);
   });
 });

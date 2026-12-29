@@ -36,7 +36,9 @@ A sync keeps pulled rows that this app version cannot store in the same database
 
 If logout changes to `delete`, close first, delete the database and active registry entry, and report deletion failures. For `quarantine`, keep the partition out of normal mounting until an explicit recovery or deletion flow exists. Add product tests for the selected policy.
 
-`src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle finishes the wipe on the next start, whoever signs in or nobody. It wipes unsent changes too, because the person deleted the account. A crash after the marker but before the server call has the same effect on this device, while the account still exists on the server. Pass `profileId` to `deleteProfile` so the marker is set.
+`src/erasure-marker.ts` records a pending profile erasure before the server call. The mark is `asked` before the call and `confirmed` once the receipt arrived. If the app dies after the receipt but before the local wipe, the lifecycle finishes the wipe on the next start, whoever signs in or nobody. It wipes unsent changes too, because the person deleted the account. Pass `profileId` to `deleteProfile` so the mark is set.
+
+A mark that stayed `asked` deletes nothing, because the request may never have reached the server and the account may still exist. The first answer of the server for that account decides. `/me` drops the mark, and `profile_erased` deletes the local data. Until then the account opens as before, also offline. While nobody is signed in, `src/unanswered-erasure.tsx` tells the person about the data and offers to delete it from this device, because a deleted account can no longer sign in to get an answer.
 
 `src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
 

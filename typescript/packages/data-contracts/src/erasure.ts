@@ -1,3 +1,4 @@
+import type { ProfileErasureMarkerStore, ProfileErasureStage } from './erasure-marker.js';
 import { limited } from './storage-limit.js';
 
 /** Server receipt or local fence confirmation. Rust wire receipts always have an operation ID. */
@@ -6,17 +7,13 @@ export type ErasureReceipt =
   | { readonly operationId: string | null; readonly status: 'pending' };
 
 /** Dependencies for the product-profile erasure sequence. */
-/** Durable per-subject marker that outlives a crash between server and local erase. */
-export interface ProfileErasureMarkerStore {
-  mark(subject: string): Promise<void>;
-  isMarked(subject: string): Promise<boolean>;
-  clear(subject: string): Promise<void>;
-}
-
 export interface ProductProfileErasureDependencies {
   /** A failing hook, such as stopping sync or flushing the outbox, aborts the erase. */
   readonly beforeServerErase?: readonly (() => Promise<void>)[];
-  /** Written before the server call and cleared after the local delete. */
+  /**
+   * `asked` before the server call and `confirmed` after its receipt. Cleared after the local delete, or
+   * when the server refuses the first request. Without a receipt it stays `asked`.
+   */
   readonly erasureMarker?: { readonly subject: string; readonly store: ProfileErasureMarkerStore };
   readonly eraseServerProfile: () => Promise<ErasureReceipt>;
   readonly eraseLocalPartition: () => Promise<void>;
@@ -98,6 +95,15 @@ function isAmbiguous(cause: unknown): boolean {
   );
 }
 
+/** The product rows are gone, only the deletion of the identity failed. */
+function isErasedWithoutIdentity(cause: unknown): boolean {
+  return (
+    typeof cause === 'object' &&
+    cause !== null &&
+    Reflect.get(cause, 'code') === 'erasure_operation_failed'
+  );
+}
+
 function ambiguousCause(cause: unknown): unknown {
   if (cause instanceof Error && cause.cause !== undefined) return cause.cause;
   return cause;
@@ -125,9 +131,11 @@ export async function eraseProductProfile(
 ): Promise<ProductProfileErasureResult> {
   const warnings: ProductProfileErasureIssue[] = [];
   const marker = dependencies.erasureMarker;
+  let earlierStage: ProfileErasureStage | undefined;
   try {
     for (const hook of dependencies.beforeServerErase ?? []) await hook();
-    await marker?.store.mark(marker.subject);
+    earlierStage = await marker?.store.stageOf(marker.subject);
+    await marker?.store.mark(marker.subject, 'asked');
   } catch (cause) {
     return { status: 'server-failure', error: issue('before-server', cause), warnings };
   }
@@ -138,13 +146,14 @@ export async function eraseProductProfile(
     validateErasureReceipt(candidate);
     receipt = candidate;
   } catch (cause) {
-    await clearMarker(marker, warnings);
     if (isAmbiguous(cause)) {
       return { status: 'ambiguous', error: issue('server', ambiguousCause(cause)), warnings };
     }
+    if (!isErasedWithoutIdentity(cause)) await withdrawMarker(marker, earlierStage, warnings);
     return { status: 'server-failure', error: issue('server', cause), warnings };
   }
 
+  await confirmMarker(marker, warnings);
   let localError: ProductProfileErasureIssue | undefined;
   let signOutError: ProductProfileErasureIssue | undefined;
   try {
@@ -175,12 +184,42 @@ export async function eraseProductProfile(
   return { status: receipt.status === 'pending' ? 'pending' : 'erased', receipt, warnings };
 }
 
+type ErasureMarker = ProductProfileErasureDependencies['erasureMarker'];
+
 async function clearMarker(
-  marker: ProductProfileErasureDependencies['erasureMarker'],
+  marker: ErasureMarker,
   warnings: ProductProfileErasureIssue[],
 ): Promise<void> {
   try {
     if (marker !== undefined) await limited(marker.store.clear(marker.subject));
+  } catch (cause) {
+    warnings.push(issue('local', cause));
+  }
+}
+
+/** The mark of an earlier request that got no answer stays, and so does the receipt of another tab. */
+async function withdrawMarker(
+  marker: ErasureMarker,
+  earlierStage: ProfileErasureStage | undefined,
+  warnings: ProductProfileErasureIssue[],
+): Promise<void> {
+  try {
+    if (marker === undefined || earlierStage !== undefined) return;
+    if ((await limited(marker.store.stageOf(marker.subject))) === 'confirmed') return;
+  } catch (cause) {
+    warnings.push(issue('local', cause));
+    return;
+  }
+  await clearMarker(marker, warnings);
+}
+
+/** The local deletion runs anyway. It only cannot be finished by a later start when this fails. */
+async function confirmMarker(
+  marker: ErasureMarker,
+  warnings: ProductProfileErasureIssue[],
+): Promise<void> {
+  try {
+    if (marker !== undefined) await limited(marker.store.mark(marker.subject, 'confirmed'));
   } catch (cause) {
     warnings.push(issue('local', cause));
   }

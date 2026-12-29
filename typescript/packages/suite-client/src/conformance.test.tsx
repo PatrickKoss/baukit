@@ -15,7 +15,7 @@ import { memoryOAuthStorage, ORIGIN } from './test-support/fixture.js';
 import { settled } from './test-support/page.js';
 
 interface Product {
-  /** Whether the client keeps to the account it was built for. */
+  /** Whether the client keeps to the account it was built for and the runtime follows the session. */
   readonly bound: boolean;
 }
 
@@ -61,7 +61,7 @@ function adapterOf({ bound }: Product): SuiteAccountConformanceAdapter {
         environment: 'test',
         fetch: scenario.fetch,
         tokenProvider: () => Promise.resolve(current.token),
-        sessionSubject: () => current.subject,
+        sessionSubject: () => (bound ? current : scenario.account).subject,
       });
       const storages = new Map([[scenario.account.subject, memoryOAuthStorage()]]);
       if (scenario.inFlight !== null)
@@ -143,7 +143,7 @@ it('fails a product that shows a late refusal to the next account', async () => 
   ]);
 });
 
-describe('a product that keeps one client for every account', () => {
+describe('a product that keeps one client and one session subject for every account', () => {
   it('fails each case with an account change on the authorize page', async () => {
     const failed: string[] = [];
     for (const { name, run } of createSuiteAccountConformanceTests(adapterOf({ bound: false })))

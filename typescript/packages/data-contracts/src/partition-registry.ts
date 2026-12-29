@@ -11,7 +11,7 @@ import {
   type ScopedPersistenceRegistryStore,
   type ScopedPersistenceResolver,
 } from './identity.js';
-import type { ProfileErasureMarkerStore } from './erasure.js';
+import type { ProfileErasureMarkerStore, ProfileErasureStage } from './erasure-marker.js';
 import { erasureFailure } from './erasure-errors.js';
 import {
   ownerOfAccount,
@@ -76,13 +76,33 @@ export class PartitionRegistry {
     }
   }
 
+  /** Whether the server confirmed the deletion of the account. */
   public async isMarkedErased(subject: string): Promise<boolean> {
-    const { erasureMarker } = this.options;
-    return erasureMarker !== undefined && (await limited(erasureMarker.isMarked(subject)));
+    return (await this.stageOf(subject)) === 'confirmed';
+  }
+
+  private async stageOf(subject: string): Promise<ProfileErasureStage | undefined> {
+    return limited(this.options.erasureMarker?.stageOf(subject) ?? Promise.resolve(undefined));
+  }
+
+  /** The partitions of accounts whose deletion was asked for and never answered. */
+  public async unansweredErasures(): Promise<readonly OpenScopedPersistenceContext[]> {
+    if (this.options.erasureMarker === undefined) return [];
+    const asked = (await this.entries()).map(async ({ subject, storeName, erasing }) => {
+      const isAsked = erasing !== true && (await this.stageOf(subject)) === 'asked';
+      return isAsked ? [{ subject, storeName }] : [];
+    });
+    return (await Promise.all(asked)).flat();
+  }
+
+  /** Drops the mark of a deletion that never reached the server. */
+  public async dropUnanswered(subject: string): Promise<void> {
+    if ((await this.stageOf(subject)) !== 'asked') return;
+    await limited(this.options.erasureMarker?.clear(subject) ?? Promise.resolve());
   }
 
   /**
-   * Names an account with an erasure marker as erased in the registry too, and returns whether it has one.
+   * Names an account with a confirmed erasure marker as erased in the registry too, and returns whether it has one.
    * An unreadable marker returns `undefined`. That stops no deletion, but nobody may open the partition.
    */
   public async copyMarker(subject: string): Promise<boolean | undefined> {

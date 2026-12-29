@@ -58,6 +58,8 @@ function nameOf(request: Request): string {
  */
 class Device {
   readonly foreignTokens: string[] = [];
+  /** Requests whose answer reached the caller while the device showed another account. */
+  readonly foreignAnswers: string[] = [];
   /** Requests whose one token failed with a 401, unrecovered, while their account was signed in. */
   readonly lostRecoveries: string[] = [];
   readonly sends = new Map<string, number>();
@@ -152,8 +154,12 @@ class Device {
   }
 
   async #run(request: string): Promise<void> {
+    const started = this.#shown;
     try {
       await this.#fetch(`/${request}`);
+      if (started !== undefined && this.#shown !== undefined && this.#shown !== started) {
+        this.foreignAnswers.push(request);
+      }
     } catch (error) {
       const refused = isAccountChangedError(error);
       this.#emit(refused ? 'RequestRefused' : 'RequestFailed', { request });
@@ -310,7 +316,7 @@ const RENEWAL_BEFORE_THE_401: Step[] = [
 
 describe('API requests under account switches', () => {
   it(
-    'carry only the token of their account and are recovered while it is signed in',
+    'carry only the token of their account, answer only to it and are recovered while it is signed in',
     async () => {
       let run = 0;
       await fc.assert(
@@ -326,6 +332,7 @@ describe('API requests under account switches', () => {
             await device.finishAll();
 
             expect(device.foreignTokens).toEqual([]);
+            expect(device.foreignAnswers).toEqual([]);
             expect(device.lostRecoveries).toEqual([]);
             expect(Math.max(0, ...device.sends.values())).toBeLessThanOrEqual(MAX_SENDS);
           },

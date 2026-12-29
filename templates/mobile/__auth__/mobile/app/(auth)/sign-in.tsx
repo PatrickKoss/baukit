@@ -10,6 +10,7 @@ import { SessionUnavailable } from '../../src/session-unavailable';
 import { SignInChoice } from '../../src/sign-in-choice';
 import type { SignInEntry } from '../../src/sign-in-refusal';
 import { useTheme } from '../../src/theme';
+import { UnansweredErasure } from '../../src/unanswered-erasure';
 
 import { PRODUCT_NAME } from '../../src/product';
 {% if context.pwa and not context.web %}import { rememberSignInReturn, useReturnTo } from '../../src/web-sign-in-return';
@@ -66,6 +67,7 @@ export default function SignInScreen(): ReactElement {
               }}
             />
           )}
+          <UnansweredErasure />
         </View>
       </ScrollView>
     </View>

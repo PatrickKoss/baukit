@@ -10,7 +10,9 @@
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `ELSE t = req[r].carries` -> `ELSE TRUE` with ClientAccountSwitch_request_fixed
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) == BindRequests /\ req[r].replayed` -> `AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)` with ClientAccountSwitch_request_fixed
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `TokensDecide /\ token \in {None, req[r].carries}` -> `TokensDecide /\ token \in {None}` with ClientAccountSwitch_request_fixed
-\* Omits: typescript/packages/data-contracts/src/partition-erasures.ts::finishAll (deletes a marked partition at the next transition, and the model keeps it closed)
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `[erasedMark EXCEPT ![active] = "asked"]` -> `[erasedMark EXCEPT ![active] = "confirmed"]`
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `Design = "fixed" /\ erasedMark[token] = "confirmed"` -> `Design = "fixed" /\ FALSE`
+\* Omits: typescript/packages/data-contracts/src/partition-registry.ts::unansweredErasures (a person deletes a partition whose erasure got no answer, and no step does it alone)
 \* Omits: typescript/packages/data-contracts/src/partition-erasures.ts::eraseUnselected (deletes the closed partition of an erased profile while another one is open, and the model keeps it closed)
 \* Omits: typescript/packages/api-runtime/src/fetch.ts::runAccountHook (calls `onProfileErased`, `onOtherProfileErased` or `onUnauthorizedExhausted` after a refusal, account-hooks.test.ts covers it)
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::handleAccountErased (ErasedPartitionOwner models how it finds the partition)
@@ -51,7 +53,7 @@ VARIABLES
     partition,    \* subject -> local partition exists
     outbox,       \* subject -> partition has unsynced changes
     serverErased, \* subject -> erased on the server
-    erasedMark,   \* subject -> durable "erased" marker (fixed design only)
+    erasedMark,   \* subject -> durable mark: None, "asked" or "confirmed" (fixed design only)
     erasingMem,   \* in-memory erased flag of erasure.ts (lost on reload), or None
     erasedByMe,   \* subject -> this device erased it on the server
     inflight,     \* tab 1 request in flight: [subj, gen] stamped at send, or NoReq
@@ -90,7 +92,7 @@ Init ==
     /\ partition = [s \in Subjects |-> FALSE]
     /\ outbox = [s \in Subjects |-> FALSE]
     /\ serverErased = [s \in Subjects |-> FALSE]
-    /\ erasedMark = [s \in Subjects |-> FALSE]
+    /\ erasedMark = [s \in Subjects |-> None]
     /\ erasingMem = None
     /\ erasedByMe = [s \in Subjects |-> FALSE]
     /\ inflight = NoReq /\ adopt = NoReq
@@ -127,13 +129,13 @@ SignOut ==
 
 \* Tab 1 applies the broadcast: selectSubject(token) or clear(). A selected
 \* subject's partition is opened (created if missing). The fixed design
-\* refuses to open a partition with a durable erased marker.
+\* refuses to open a partition whose erasure the server confirmed.
 Deliver ==
     /\ pending
     /\ pending' = FALSE
     /\ IF token = None
        THEN active' = None /\ UNCHANGED <<lastSel, partition>>
-       ELSE IF Design = "fixed" /\ erasedMark[token]
+       ELSE IF Design = "fixed" /\ erasedMark[token] = "confirmed"
        THEN active' = None /\ UNCHANGED <<lastSel, partition>>
        ELSE /\ active' = token
             /\ lastSel' = token
@@ -209,13 +211,15 @@ Recheck ==
 
 \* adopt() pushes the partition's outbox, reading the token at send time.
 \* Fixed: the token provider refuses a token from another generation, so a
-\* switch between recheck and push aborts the adopt.
+\* switch between recheck and push aborts the adopt. The server refuses a push
+\* for a profile it erased.
 \* trace: not observed (the lifecycle test does not run sync adoption)
 Push ==
     /\ adopt # NoReq
     /\ adopt' = NoReq
     /\ LET p == adopt.subj IN
-       IF token = None \/ (Design = "fixed" /\ adopt.gen # gen) \/ ~partition[p]
+       IF token = None \/ ~partition[p]
+          \/ (Design = "fixed" /\ (adopt.gen # gen \/ serverErased[p]))
        THEN UNCHANGED <<outbox, badPush, pushAfterErase>>
        ELSE /\ outbox' = [outbox EXCEPT ![p] = FALSE]
             /\ badPush' = (badPush \/ token # p)
@@ -226,14 +230,14 @@ Push ==
 
 \* This device erases its own profile (erasure.ts): stop sync, mark erased,
 \* server erase, then delete the partition and sign out. Current: the erased
-\* flag lives in memory. Fixed: a durable marker is written before the server
-\* call and cleared after the local delete.
+\* flag lives in memory. Fixed: a durable mark is "asked" before the server
+\* call, "confirmed" after its receipt and gone after the local delete.
 \* trace: not observed (erasure.ts steps before the local delete; SilentErase takes it before an EraseLocalDelete line)
 EraseStart ==
     /\ active # None /\ erasingMem = None
     /\ erasingMem' = active
     /\ adopt' = NoReq
-    /\ erasedMark' = IF Design = "fixed" THEN [erasedMark EXCEPT ![active] = TRUE]
+    /\ erasedMark' = IF Design = "fixed" THEN [erasedMark EXCEPT ![active] = "asked"]
                      ELSE erasedMark
     /\ UNCHANGED <<token, gen, active, lastSel, pending, partition, outbox,
                    serverErased, erasedByMe, inflight, Flags>>
@@ -252,11 +256,41 @@ EraseServerCall ==
                    erasedMark, erasingMem, inflight, adopt, badPush, badErase,
                    pushAfterErase, badSignOut>>
 
+\* The receipt of the server call arrived. The step is optional, because a mark
+\* that cannot be written does not stop the local delete.
+\* trace: not observed (the local delete does not wait for it)
+ConfirmErased ==
+    /\ Design = "fixed"
+    /\ erasingMem # None /\ erasedByMe[erasingMem]
+    /\ erasedMark[erasingMem] = "asked"
+    /\ erasedMark' = [erasedMark EXCEPT ![erasingMem] = "confirmed"]
+    /\ UNCHANGED <<token, gen, active, lastSel, pending, partition, outbox,
+                   serverErased, Erasure, inflight, adopt, Flags>>
+
+\* A start after a crash deletes the partition of a confirmed erasure.
+\* trace: not observed (the lifecycle test has no durable mark)
+FinishMarked(s) ==
+    /\ erasedMark[s] = "confirmed" /\ erasingMem # s
+    /\ LocalErase(s)
+    /\ erasedMark' = [erasedMark EXCEPT ![s] = None]
+    /\ UNCHANGED <<token, gen, active, lastSel, pending, serverErased, Erasure,
+                   inflight, adopt, badPush, pushAfterErase, badDelete,
+                   badSignOut>>
+
+\* The server names the profile, so the erasure that got no answer did not happen.
+\* trace: not observed (the lifecycle test has no durable mark)
+DropUnanswered(s) ==
+    /\ erasedMark[s] = "asked" /\ erasingMem # s
+    /\ token = s /\ ~serverErased[s]
+    /\ erasedMark' = [erasedMark EXCEPT ![s] = None]
+    /\ UNCHANGED <<token, gen, active, lastSel, pending, partition, outbox,
+                   serverErased, Erasure, inflight, adopt, Flags>>
+
 \* Then the tab signs out. Fixed: not when another account signed in since.
 EraseLocalDelete ==
     /\ erasingMem # None /\ erasedByMe[erasingMem]
     /\ LocalErase(erasingMem)
-    /\ erasedMark' = [erasedMark EXCEPT ![erasingMem] = FALSE]
+    /\ erasedMark' = [erasedMark EXCEPT ![erasingMem] = None]
     /\ erasingMem' = None
     /\ LET other == token \notin {None, erasingMem} IN
        IF Design = "fixed" /\ other
@@ -515,9 +549,11 @@ FailRequest(r) ==
     /\ Move(r, "failed")
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
-\* The caller gets account_changed.
+\* The caller gets account_changed. After "served" the server has done the
+\* request, and only its answer does not reach the caller.
 RefuseRequest(r) ==
-    /\ \/ req[r].phase \in {"asking", "ready", "denied", "recovering"} /\ Another(r)
+    /\ \/ /\ req[r].phase \in {"asking", "ready", "served", "denied", "recovering"}
+          /\ Another(r)
        \/ req[r].phase = "asking" /\ AskTokens(r) /\ OtherToken(r)
        \/ req[r].phase = "denied" /\ BindRequests /\ OtherToken(r)
     /\ Move(r, "refused")
@@ -545,8 +581,10 @@ RequestSpec ==
 
 Next ==
     /\ \/ \E s \in Subjects : SignIn(s) \/ EraseServerElsewhere(s)
+                              \/ FinishMarked(s) \/ DropUnanswered(s)
        \/ SignOut \/ Deliver \/ Edit \/ Request \/ Respond \/ Recheck \/ Push
-       \/ EraseStart \/ EraseServerCall \/ EraseLocalDelete \/ Reload
+       \/ EraseStart \/ EraseServerCall \/ ConfirmErased \/ EraseLocalDelete
+       \/ Reload
     /\ UNCHANGED <<Following, Asked>>
 
 Spec == Init /\ [][Next]_vars
@@ -556,8 +594,14 @@ Spec == Init /\ [][Next]_vars
 \* Every push from partition p carries subject(p)'s token (F-53).
 PushCarriesOwnToken == ~badPush
 
-\* A profile_erased signal only deletes partitions of erased subjects (F-38).
+\* Only partitions of erased subjects are deleted, by a profile_erased signal
+\* (F-38) and by a start that finds a mark.
 EraseTouchesOnlyErased == ~badErase
+
+\* A partition whose erasure the server confirmed never opens again.
+ConfirmedStaysClosed ==
+    \A s \in Subjects :
+        erasedMark[s] = "confirmed" /\ erasingMem # s => active # s
 
 \* No push for s after this device erased s on the server (F-54).
 NoPushAfterErase == ~pushAfterErase

@@ -1,7 +1,7 @@
 export type { ErasedProfile, TokenAccount } from '@baukit/api-runtime';
 
 import type { MaybePromise } from './contracts.js';
-import type { ProfileErasureMarkerStore } from './erasure.js';
+import type { ProfileErasureMarkerStore } from './erasure-marker.js';
 import type { ResolveScopedStoreOptions, ScopedPersistenceResolver } from './identity.js';
 import type { ScopedPartitionStorage } from './signed-out-partitions.js';
 
@@ -80,8 +80,9 @@ export interface ScopedPersistenceLifecycleOptions<
   readonly countUnsentChanges?: ScopedPartitionStorage['countUnsentChanges'];
   readonly resetUserScopedState: () => MaybePromise<void>;
   /**
-   * After a crash mid-erasure, the first transition erases every marked account's partition, whoever
-   * signs in, also with unsent changes. A marked account's partition never reopens.
+   * After a crash mid-erasure, the first transition erases the partition of every account whose mark is
+   * `confirmed`, whoever signs in, also with unsent changes. It never reopens. A mark that is `asked`
+   * deletes nothing, because the account may still exist. See `unansweredErasures`.
    */
   readonly erasureMarker?: ProfileErasureMarkerStore;
   /** Milliseconds since the epoch. Defaults to `Date.now`. */

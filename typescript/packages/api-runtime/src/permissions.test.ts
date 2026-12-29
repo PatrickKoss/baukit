@@ -234,6 +234,10 @@ describe('a failure', () => {
       new HttpError(new Response(null, { status: 503 }), ''),
       { code: 'unavailable', retryAt: undefined },
     ],
+    [
+      new HttpError(new Response(null, { status: 503 }), '', 5_000, NOW + 5_000),
+      { code: 'unavailable', retryAt: NOW + 5_000 },
+    ],
     [new HttpError(new Response(null, { status: 502 }), ''), { code: 'no_answer' }],
     [new HttpError(new Response(null, { status: 504 }), ''), { code: 'no_answer' }],
     [new ApiUnavailableError('request-1', NOW), { code: 'unavailable', retryAt: NOW }],

@@ -49,6 +49,7 @@ export {
   parseApiErrorEnvelope,
   type ApiErrorEnvelope,
   type JsonValue,
+  type UnavailableReason,
   type UnavailableScope,
 } from './errors.js';
 export { throwIfAborted } from './retry.js';
@@ -177,8 +178,9 @@ interface CommonRuntimeOptions extends ApiEnvironmentConfig {
   readonly onUnauthorized?: UnauthorizedHandler;
   /**
    * Subject of the session that `tokenProvider` answers for, or `undefined` while it is unknown. The
-   * runtime reads it when a request starts, before each send and after each 401. Once it names another
-   * account, the request fails with the code `account_changed` and is not sent again.
+   * runtime reads it when a request starts, before each send, when an answer arrives and after the caller
+   * read its body. Once it names another account, the request fails with the code `account_changed` and is
+   * not sent again. The server can have done a request that was already sent.
    * After a 401 the runtime also asks `tokenProvider` for the current token. When it names another
    * `sub` than the refused one, no hook runs and nothing is replayed. When it names the same one, the
    * 401 is recovered, also while this value is unset. When a token names none, both values must be set
@@ -231,7 +233,7 @@ export interface ApiRuntime extends ApiEnvironmentConfig {
 
 /**
  * The fetch of a runtime with `sessionSubject`. It rejects with `account_changed` instead of sending a
- * request with the token of another account. A wrapper around it is not one until it says so itself.
+ * request with the token of another account or returning an answer after another one signed in. A wrapper around it is not one until it says so itself.
  */
 export interface AccountBoundFetch extends FetchImplementation {
   readonly accountBound: true;

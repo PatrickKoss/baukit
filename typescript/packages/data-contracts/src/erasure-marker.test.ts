@@ -1,21 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { eraseProductProfile, type ProfileErasureMarkerStore } from './erasure.js';
+import {
+  AmbiguousProductProfileErasureError,
+  eraseProductProfile,
+  type ErasureReceipt,
+} from './erasure.js';
+import { InMemoryProfileErasureMarkers, type ProfileErasureMarkerStore } from './erasure-marker.js';
 import { InMemoryScopedPersistenceRegistryStore } from './identity.js';
 import { ScopedPersistenceLifecycle } from './scoped-lifecycle.js';
 
-class MemoryMarkers implements ProfileErasureMarkerStore {
-  public readonly marked = new Set<string>();
-  public mark(subject: string): Promise<void> {
-    this.marked.add(subject);
-    return Promise.resolve();
-  }
-  public isMarked(subject: string): Promise<boolean> {
-    return Promise.resolve(this.marked.has(subject));
-  }
-  public clear(subject: string): Promise<void> {
-    this.marked.delete(subject);
-    return Promise.resolve();
+/** `marked` holds the stored stage of each subject. */
+class MemoryMarkers extends InMemoryProfileErasureMarkers {
+  public constructor(public readonly marked = new Map<string, string>()) {
+    super(marked);
   }
 }
 
@@ -37,6 +34,18 @@ function lifecycleWith(store: ProfileErasureMarkerStore) {
   return { lifecycle, open, erase };
 }
 
+function deleteAccount(
+  store: ProfileErasureMarkerStore,
+  eraseServerProfile: () => Promise<ErasureReceipt>,
+) {
+  return eraseProductProfile({
+    erasureMarker: { subject: 'account-a', store },
+    eraseServerProfile,
+    eraseLocalPartition: () => Promise.resolve(),
+    signOut: () => Promise.resolve(),
+  });
+}
+
 describe('durable erasure marker', () => {
   it('stays marked when the process dies between server and local erase', async () => {
     const markers = new MemoryMarkers();
@@ -44,17 +53,17 @@ describe('durable erasure marker', () => {
     const result = await eraseProductProfile({
       erasureMarker: { subject: 'account-a', store: markers },
       eraseServerProfile: () => {
-        expect(markers.marked.has('account-a')).toBe(true);
+        expect(markers.marked.get('account-a')).toBe('asked');
         return Promise.resolve({ operationId: 'op', status: 'completed' });
       },
       eraseLocalPartition: () => Promise.reject(crash),
       signOut: () => Promise.resolve(),
     });
     expect(result.status).toBe('local-failure');
-    expect(markers.marked.has('account-a')).toBe(true);
+    expect(markers.marked.get('account-a')).toBe('confirmed');
   });
 
-  it('clears the marker after a successful local delete or a server failure', async () => {
+  it('clears the marker after a successful local delete or a refusal of the server', async () => {
     const markers = new MemoryMarkers();
     const base = {
       erasureMarker: { subject: 'account-a', store: markers },
@@ -70,9 +79,57 @@ describe('durable erasure marker', () => {
     expect(markers.marked.size).toBe(0);
   });
 
+  it.each([
+    ['the answer is lost', new AmbiguousProductProfileErasureError(new Error('timeout'))],
+    ['only the identity is left', { code: 'erasure_operation_failed' }],
+  ])('keeps the question open when %s', async (_name, failure) => {
+    const markers = new MemoryMarkers();
+
+    await deleteAccount(markers, () => Promise.reject(failure as Error));
+
+    await expect(markers.stageOf('account-a')).resolves.toBe('asked');
+  });
+
+  it('keeps the question of an earlier request open when the server refuses the next one', async () => {
+    const markers = new MemoryMarkers();
+    await markers.mark('account-a', 'asked');
+
+    await deleteAccount(markers, () => Promise.reject(new Error('refused')));
+
+    await expect(markers.stageOf('account-a')).resolves.toBe('asked');
+  });
+
+  it('keeps the receipt of another tab when this one is refused', async () => {
+    const markers = new MemoryMarkers();
+
+    await deleteAccount(markers, async () => {
+      await markers.mark('account-a', 'confirmed');
+      throw new Error('refused');
+    });
+
+    await expect(markers.stageOf('account-a')).resolves.toBe('confirmed');
+  });
+
+  it('deletes the local data also when the receipt cannot be stored', async () => {
+    const markers = new MemoryMarkers();
+    const eraseLocalPartition = vi.fn(() => Promise.resolve());
+    const result = await eraseProductProfile({
+      erasureMarker: { subject: 'account-a', store: markers },
+      eraseServerProfile: () => {
+        vi.spyOn(markers, 'mark').mockRejectedValue(new Error('full'));
+        return Promise.resolve({ operationId: 'op', status: 'completed' });
+      },
+      eraseLocalPartition,
+      signOut: () => Promise.resolve(),
+    });
+
+    expect(result).toMatchObject({ status: 'erased', warnings: [{ stage: 'local' }] });
+    expect(eraseLocalPartition).toHaveBeenCalledOnce();
+  });
+
   it('finishes the local delete on startup instead of reopening the partition', async () => {
     const markers = new MemoryMarkers();
-    await markers.mark('account-a');
+    await markers.mark('account-a', 'confirmed');
     const { lifecycle, open, erase } = lifecycleWith(markers);
 
     await expect(lifecycle.selectSubject('account-a')).resolves.toBeUndefined();
@@ -112,29 +169,26 @@ describe('an erasure marker store that does not answer', () => {
     return { ...used, markers };
   }
 
-  it.each(broken)(
-    'opens no partition when it %s, and the next try can',
-    async (_name, isMarked) => {
-      const { lifecycle, open, markers } = await usedDevice();
-      const read = vi.spyOn(markers, 'isMarked').mockImplementation(isMarked);
+  it.each(broken)('opens no partition when it %s, and the next try can', async (_name, stageOf) => {
+    const { lifecycle, open, markers } = await usedDevice();
+    const read = vi.spyOn(markers, 'stageOf').mockImplementation(stageOf);
 
-      const failed = expect(lifecycle.selectSubject('account-a')).rejects.toThrow();
-      await vi.advanceTimersByTimeAsync(TIME_LIMIT_MS);
-      await failed;
-      expect(open).not.toHaveBeenCalled();
+    const failed = expect(lifecycle.selectSubject('account-a')).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(TIME_LIMIT_MS);
+    await failed;
+    expect(open).not.toHaveBeenCalled();
 
-      read.mockRestore();
-      await expect(lifecycle.selectSubject('account-a')).resolves.toMatchObject({
-        subject: 'account-a',
-      });
-    },
-  );
+    read.mockRestore();
+    await expect(lifecycle.selectSubject('account-a')).resolves.toMatchObject({
+      subject: 'account-a',
+    });
+  });
 
   it.each(broken)(
     'still deletes a signed-out partition when it %s on reading',
-    async (_name, isMarked) => {
+    async (_name, stageOf) => {
       const { lifecycle, erase, markers } = await usedDevice();
-      vi.spyOn(markers, 'isMarked').mockImplementation(isMarked);
+      vi.spyOn(markers, 'stageOf').mockImplementation(stageOf);
 
       const deleted = lifecycle.deleteSignedOutPartition('account-a', {
         discardUnsentChanges: true,
@@ -164,7 +218,7 @@ describe('an erasure marker store that does not answer', () => {
 
   it('erases the open profile and keeps it closed until the marker can be read', async () => {
     const { lifecycle, erase, open, markers } = await usedDevice();
-    vi.spyOn(markers, 'isMarked').mockImplementation(never);
+    vi.spyOn(markers, 'stageOf').mockImplementation(never);
     erase.mockRejectedValue(new Error('busy'));
 
     const failed = expect(lifecycle.handleProfileErased('account-b')).rejects.toThrow('busy');
@@ -181,7 +235,7 @@ describe('an erasure marker store that does not answer', () => {
 
   it('tries a failed erasure again with the next account when the marker could not be read', async () => {
     const { lifecycle, erase, markers } = await usedDevice();
-    const read = vi.spyOn(markers, 'isMarked').mockRejectedValue(new Error('unreadable'));
+    const read = vi.spyOn(markers, 'stageOf').mockRejectedValue(new Error('unreadable'));
     erase.mockRejectedValueOnce(new Error('busy'));
     await expect(lifecycle.handleProfileErased('account-b')).rejects.toThrow('busy');
     read.mockRestore();
@@ -196,7 +250,7 @@ describe('an erasure marker store that does not answer', () => {
 
   it('does not delete a kept partition again when the marker could not be read', async () => {
     const { lifecycle, erase, markers } = await usedDevice();
-    const read = vi.spyOn(markers, 'isMarked').mockRejectedValue(new Error('unreadable'));
+    const read = vi.spyOn(markers, 'stageOf').mockRejectedValue(new Error('unreadable'));
     erase.mockRejectedValueOnce(new Error('busy'));
     await expect(
       lifecycle.deleteSignedOutPartition('account-a', { discardUnsentChanges: true }),
