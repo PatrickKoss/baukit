@@ -3720,17 +3720,17 @@ async fn completion_retries_identical_sealed_credentials_outside_the_transaction
     assert_eq!(scripted.exchanges.lock().expect("exchanges").len(), 2);
     let retained: (bool,bool,bool,bool) = sqlx::query_as("SELECT initiator_link_id IS NULL,secret_ciphertext IS NULL,secret_nonce IS NULL,secret_key_version IS NULL FROM suite_link_requests WHERE id=$1").bind(start.request_id).fetch_one(&db.pool).await?;
     assert_eq!(retained, (true, true, true, true));
-    assert_invalid_peer_responses_leave_requests_pending(
+    Box::pin(assert_invalid_peer_responses_leave_requests_pending(
         &service, &scripted, &valid, &code, &db.pool,
-    )
+    ))
     .await?;
     let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM job_outbox")
         .fetch_one(&db.pool)
         .await?;
     assert_eq!(jobs, 0);
-    assert_concurrent_completes_share_one_exchange(
+    Box::pin(assert_concurrent_completes_share_one_exchange(
         &service, &scripted, &valid, owner, code, &db.pool,
-    )
+    ))
     .await?;
     Ok(())
 }
