@@ -1677,6 +1677,15 @@ def use_an_extra_pid_every_second_time(attempt):
         subprocess.run(["true"], check=True)
 
 
+def ready_sleep(ready):
+    """A command whose child creates the file, so that the shell already waits for it by then.
+
+    A shell that creates the file itself starts its sleep afterwards. A sleep that starts after the
+    gate listed the processes gets no SIGTERM, and the shell runs its trap only once it ends.
+    """
+    return f"sh -c 'touch {ready}; exec sleep 60'"
+
+
 class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_kills_grandchildren_that_ignore_sigterm(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1695,7 +1704,7 @@ class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_lets_the_cleanup_of_a_step_finish(self):
         with tempfile.TemporaryDirectory() as directory:
             ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
-            script = f"trap 'sleep 1 && touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
+            script = f"trap 'sleep 1 && touch {cleaned}; exit 143' TERM; {ready_sleep(ready)}"
             shell = subprocess.Popen(["sh", "-c", script])
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not ready.exists():
@@ -1712,7 +1721,7 @@ class ProcessTreeTests(unittest.TestCase):
         os_kill = os.kill
         with tempfile.TemporaryDirectory() as directory:
             ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
-            script = f"trap 'touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
+            script = f"trap 'touch {cleaned}; exit 143' TERM; {ready_sleep(ready)}"
             for attempt in range(MAX_PID_ORDER_ATTEMPTS):
                 use_an_extra_pid_every_second_time(attempt)
                 shell = subprocess.Popen(["sh", "-c", script])
@@ -1768,7 +1777,7 @@ class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_kills_a_cleanup_that_outlives_the_grace(self):
         with tempfile.TemporaryDirectory() as directory:
             ready, pid = Path(directory) / "ready", Path(directory) / "pid"
-            script = f"trap 'sleep 60 & echo $! > {pid}; wait' TERM; touch {ready}; sleep 60"
+            script = f"trap 'sleep 60 & echo $! > {pid}; wait' TERM; {ready_sleep(ready)}"
             shell = subprocess.Popen(["sh", "-c", script])
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not ready.exists():

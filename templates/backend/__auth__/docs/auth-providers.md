@@ -57,7 +57,8 @@ separate resource verifier and does not inherit this REST allowlist.
 
 `auth.first_party_clients` lists the clients of your own apps, by default the generated ones.
 Their tokens are the user's session. Any other client is an agent with the scopes of its token, see
-[openapi-drift.md](openapi-drift.md). An app that is missing there gets 403 `permission_denied`.
+[openapi-drift.md](openapi-drift.md). An app that is missing there gets 403 `permission_denied` on `/me` and 403
+`grant_required` on routes that need a permission.
 
 A new agent gets the permissions that `GET /permissions` marks with `onByDefault`, for 90 days. The user
 changes, revokes and reconnects it under `/agent-grants`, see [the settings page](#the-page-for-connected-clients).
