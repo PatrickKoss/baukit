@@ -46,6 +46,7 @@ export function CreatedToken({
   const isInBack = useSyncExternalStore(subscribeToAppState, isAppInBack);
   const isHidden = useHiddenFromRecentApps();
   const copying = useAsyncAction(copyToClipboard);
+  const copyFailed = isHidden ? t('secret.copyFailed') : t('secret.copyFailedCovered');
   useEffect(() => {
     focusAccessibilityElement(heading);
   }, [created]);
@@ -68,10 +69,7 @@ export function CreatedToken({
         <ActionButton label={t('secret.done')} onPress={onDone} secondary />
       </View>
       <Notice text={copying.state.status === 'done' ? t('secret.copied') : undefined} tone="done" />
-      <Notice
-        text={copying.state.status === 'failed' ? t('secret.copyFailed') : undefined}
-        tone="error"
-      />
+      <Notice text={copying.state.status === 'failed' ? copyFailed : undefined} tone="error" />
     </View>
   );
 }

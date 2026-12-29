@@ -75,6 +75,8 @@
     copy: 'Copy token',
     copied: 'The token is copied.',
     copyFailed: 'Copying did not work. Select the token and copy it.',
+    copyFailedCovered:
+      'Copying did not work. Try again. If it keeps failing, revoke this token and create a new one.',
     done: 'Hide token',
   },
   confirm: {
@@ -193,6 +195,8 @@ export const germanPermissions: typeof englishPermissions = {
     copy: 'Token kopieren',
     copied: 'Das Token ist kopiert.',
     copyFailed: 'Das Kopieren hat nicht geklappt. Markiere das Token und kopiere es.',
+    copyFailedCovered:
+      'Das Kopieren hat nicht geklappt. Versuche es erneut. Wenn es weiter nicht klappt, widerrufe dieses Token und erstelle ein neues.',
     done: 'Token ausblenden',
   },
   confirm: {
