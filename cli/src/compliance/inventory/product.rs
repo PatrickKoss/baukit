@@ -7,9 +7,9 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use regex::Regex;
 
 use super::{
+    egress_clients,
     keys::Keys,
     sql::{self, Schema},
 };
@@ -55,6 +55,7 @@ pub struct Product {
     pub schema: Schema,
     pub keys: Keys,
     pub migration_problems: Vec<MigrationProblem>,
+    pub source_problems: Vec<MigrationProblem>,
     /// Concatenated non-test backend Rust source.
     pub backend_source: String,
     /// `METHOD /path` for every operation in the OpenAPI schema.
@@ -77,17 +78,23 @@ impl Product {
         };
         read_migrations(root, &migrations_dir, &mut product)?;
         let sources = rust_sources(&root.join(BACKEND))?;
-        let pattern = Regex::new(&format!(
-            r#"\b(?:{})\s*::\s*(?:<[^()]*>\s*::\s*)?(?:new|with_resolver)\s*\(\s*"([^"]+)""#,
-            EGRESS_CLIENTS.join("|")
-        ))?;
         for (path, text) in &sources {
-            for capture in pattern.captures_iter(text) {
-                if let Some(name) = capture.get(1) {
-                    product
-                        .destinations
-                        .entry(name.as_str().to_owned())
-                        .or_insert_with(|| relative(root, path));
+            if EGRESS_CLIENTS.iter().any(|client| text.contains(client)) {
+                match egress_clients::calls(text) {
+                    Ok(calls) => {
+                        for call in calls {
+                            if let Some(name) = call.name {
+                                product
+                                    .destinations
+                                    .entry(name)
+                                    .or_insert_with(|| relative(root, path));
+                            }
+                        }
+                    }
+                    Err(error) => product.source_problems.push(MigrationProblem {
+                        path: relative(root, path),
+                        message: format!("cannot read the egress clients of this file: {error}"),
+                    }),
                 }
             }
             product.backend_source.push_str(text);
@@ -297,4 +304,75 @@ pub(crate) fn relative(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::compliance::inventory;
+
+    #[test]
+    fn comments_and_test_modules_do_not_add_egress_destinations() -> Result<()> {
+        let root = TempDir::new()?;
+        let src = root.path().join("backend/crates/app/src");
+        fs::create_dir_all(&src)?;
+        fs::write(
+            src.join("lib.rs"),
+            r#"
+// GuardedClient::new("commented-out", options)
+/// GuardedClient::new("doc-example", options)
+#[cfg(test)]
+use std::fmt;
+
+pub fn real() {
+    let _ = GuardedClient::new("after-cfg-use", options);
+    let _ = GuardedClient::<Fixed>::with_resolver("with-resolver", resolver, options);
+}
+
+macro_rules! make_client {
+    () => {
+        GuardedClient::new("in-macro", options)
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    fn helper() {
+        let _ = GuardedClient::new("test-only", options);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    fn helper() {
+        let _ = GuardedClient::new("unix-test-only", options);
+    }
+}
+"#,
+        )?;
+        let product = Product::read(root.path())?;
+        let names: Vec<&str> = product.destinations.keys().map(String::as_str).collect();
+        assert_eq!(names, ["after-cfg-use", "in-macro", "with-resolver"]);
+        Ok(())
+    }
+
+    #[test]
+    fn unreadable_source_fails_inventory_init_with_file_name() -> Result<()> {
+        let root = TempDir::new()?;
+        let src = root.path().join("backend/crates/app/src");
+        fs::create_dir_all(&src)?;
+        fs::write(
+            src.join("broken.rs"),
+            "fn a() { GuardedClient::new(\"unterminated",
+        )?;
+        let error = inventory::init(root.path()).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("backend/crates/app/src/broken.rs"),
+            "{message}"
+        );
+        Ok(())
+    }
 }
