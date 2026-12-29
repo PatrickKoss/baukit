@@ -51,6 +51,39 @@ fn clean_tree_exits_zero_with_a_summary_per_rule() -> Result<()> {
 }
 
 #[test]
+fn a_relative_root_outside_a_repository_reports_what_the_absolute_root_reports() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write(
+        root.path(),
+        "backend/Cargo.toml",
+        "[package]\nname = \"app\"\n",
+    )?;
+    write(root.path(), "backend/src/lib.rs", &"\n".repeat(1001))?;
+    write(root.path(), "backend/src/unused.rs", "")?;
+    write(root.path(), "backend/src/stale/unused.rs", "")?;
+    write(root.path(), ".gitignore", "stale/\n")?;
+    let rules = ["file-size", "test-programs"];
+    let (code, absolute) = baukit_check(root.path(), &rules)?;
+    ensure!(code == FINDINGS_EXIT, "{absolute}");
+    assert!(absolute.contains("backend/src/unused.rs"), "{absolute}");
+    for (directory, relative) in [(".", "."), ("backend", "..")] {
+        let output = Command::new(env!("CARGO_BIN_EXE_baukit"))
+            .current_dir(root.path().join(directory))
+            .arg("check")
+            .args(rules)
+            .args(["--root", relative])
+            .output()?;
+        assert_eq!(
+            String::from_utf8(output.stdout)?,
+            absolute,
+            "--root {relative}: {}",
+            String::from_utf8(output.stderr)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn findings_exit_one_with_one_line_each() -> Result<()> {
     let root = tempfile::tempdir()?;
     write(root.path(), "src/big.rs", &"x\n".repeat(1001))?;
