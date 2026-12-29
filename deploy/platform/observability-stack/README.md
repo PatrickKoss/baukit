@@ -241,16 +241,33 @@ traces_service_graph_request_total{client="shop/worker", server="billing/api", c
 | `connection_type` | empty when both spans arrived, `virtual_node` when one did |
 | `failed` | `true` when one of the spans has an error |
 
-- **Names.** They come from the Kubernetes API through the pod's address. What a pod claims in
-  `service.name` or `k8s.*` is deleted first. `-primary` is cut off, so Flagger's primary and canary
+- **Names.** `client`, and `server` with an empty `connection_type`, come from the Kubernetes API
+  through the address of the pod that sent the span. What a pod claims in `service.name` or `k8s.*`
+  is deleted first. `-primary` is cut off, so Flagger's primary and canary
   are one node. A span from an address that belongs to no known pod, such as one from a pod on the
   host network, gives no arrow.
-- **Hosts.** `baukit-egress` sets `server.address` to a host the operator listed or to `user-chosen`.
-  A span with another name than `egress.request` can hold a host that a user typed, so its callee is
-  `unknown`.
+- **Hosts.** A `server` with `connection_type="virtual_node"` is what the calling pod reported, not a
+  proven callee. An honest pod with `baukit-egress` reports only hosts the operator listed, or
+  `user-chosen`. A span with another name than `egress.request` can hold a host that a user typed, so
+  its callee is `unknown`. A compromised pod can send an `egress.request` span with an invented host.
+  Its arrows still carry its own name as `client`.
 - **Limits.** The connector keeps at most 10000 open calls for 15s and forgets a series after 15
   minutes without a call. The PodMonitor `service-graph` drops the latency histograms, and a scrape
   with more than 2000 series fails.
+
+**When one pod invents more hosts than the limit,** Prometheus rejects the whole scrape and records no
+calls of any pod until the count falls. `BaukitPlatformTargetDown` fires after 10 minutes with the job
+`observability/service-graph`, and the target's `lastError` is `sample limit exceeded`. The collector
+still serves the series, so count them per caller:
+
+```sh
+kubectl -n observability port-forward deploy/otel-collector 8889:8889 &
+curl -s http://127.0.0.1:8889/metrics | grep '^traces_service_graph_request_total{' \
+  | grep -o 'client="[^"]*"' | sort | uniq -c | sort -rn | head
+```
+
+The first line names the Deployment. Treat its pods as compromised until you know why they report
+those hosts. The arrows come back 15 minutes after the pods stop.
 
 **The connector is alpha.** Its metric, labels and settings may change in any collector release.
 What breaks then is the observed part of the platform map: calls between apps stop appearing as seen.
