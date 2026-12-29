@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::State,
     response::{IntoResponse as _, Response},
     routing::{get, post},
@@ -21,6 +21,7 @@ use baukit_erasure::{ErasureError, is_profile_erased};
 use baukit_http::{ApiError, ApiPath, ErrorEnvelope};
 use jiff::Timestamp;
 use serde::Serialize;
+use serde_json::Value;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -78,6 +79,15 @@ pub struct PendingTargetDto {
     pub name: Option<String>,
 }
 
+impl From<DeleteItem> for PendingTargetDto {
+    fn from(wanted: DeleteItem) -> Self {
+        Self {
+            id: wanted.item_id,
+            name: None,
+        }
+    }
+}
+
 /// An approved send that did not go out, because the token or client lost its access before.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -107,16 +117,16 @@ pub struct PendingActionDto {
     /// Only while the action is pending.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<PendingTargetDto>,
+    /// The target changed or went after the question. An approval answers 409 `action_outdated`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refused_send: Option<RefusedSendDto>,
 }
 
 impl From<PendingAction> for PendingActionDto {
     fn from(action: PendingAction) -> Self {
-        let target = DeleteItem::from_action(&action).map(|wanted| PendingTargetDto {
-            id: wanted.item_id,
-            name: None,
-        });
+        let target = DeleteItem::from_action(&action).map(PendingTargetDto::from);
         let ExportedVia { via, via_id } = action.via.into();
         Self {
             id: action.id,
@@ -129,11 +139,33 @@ impl From<PendingAction> for PendingActionDto {
             expires_at: action.expires_at,
             decided_at: action.decided_at,
             target,
+            outdated: false,
             refused_send: action.refused_send.map(|refused| RefusedSendDto {
                 at: refused.at,
                 code: refused.code,
             }),
         }
+    }
+}
+
+/// A stored action in the export of the account, with what the agent asked for.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExportedPendingAction {
+    #[serde(flatten)]
+    action: PendingActionDto,
+    /// Only while the action is pending. The decision deletes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payload: Option<Value>,
+}
+
+impl From<PendingAction> for ExportedPendingAction {
+    fn from(mut action: PendingAction) -> Self {
+        let wanted = DeleteItem::from_action(&action);
+        let payload = action.payload.take();
+        let mut action = PendingActionDto::from(action);
+        action.target = wanted.map(PendingTargetDto::from);
+        Self { action, payload }
     }
 }
 
@@ -166,7 +198,8 @@ pub(crate) async fn ask_to_delete<P: ApiPorts>(
     let payload =
         serde_json::to_value(DeleteItem { item_id, revision }).map_err(ApiError::internal)?;
     let question = NewPendingAction::new(owner, caller, DeleteItem::KIND, &[ITEMS_DELETE], payload)
-        .map_err(|error| action_error(error.into()))?;
+        .map_err(|error| action_error(error.into()))?
+        .about(&item_id.to_string());
     let actions = &state.pending_actions;
     let action = actions.store.ask(question).await.map_err(action_error)?;
     Ok(ApprovalRequired::new(&action, caller)
@@ -174,19 +207,31 @@ pub(crate) async fn ask_to_delete<P: ApiPorts>(
         .into_response())
 }
 
-async fn name_target<P: ApiPorts>(
-    state: &ApiState<P>,
-    principal: &Principal,
-    target: &mut PendingTargetDto,
-) -> Result<(), ApiError> {
-    match state.items.get(principal.subject(), target.id).await {
-        Ok(item) => {
-            target.name = Some(item.name);
-            Ok(())
-        }
-        Err(ServiceError::NotFound) => Ok(()),
+fn existing<T>(found: Result<T, ServiceError>) -> Result<Option<T>, ApiError> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(ServiceError::NotFound) => Ok(None),
         Err(error) => Err(map_service_error(error)),
     }
+}
+
+/// Adds the current name of the item, and whether an approval would still find what the agent saw.
+async fn describe<P: ApiPorts>(
+    state: &ApiState<P>,
+    principal: &Principal,
+    action: PendingAction,
+) -> Result<PendingActionDto, ApiError> {
+    let wanted = DeleteItem::from_action(&action);
+    let mut shown = PendingActionDto::from(action);
+    let (Some(wanted), Some(target)) = (wanted, &mut shown.target) else {
+        return Ok(shown);
+    };
+    let owner = principal.subject();
+    let revision = existing(state.items.revision(owner, wanted.item_id).await)?;
+    let item = existing(state.items.get(owner, wanted.item_id).await)?;
+    target.name = item.map(|item| item.name);
+    shown.outdated = target.name.is_none() || revision != Some(wanted.revision);
+    Ok(shown)
 }
 
 #[utoipa::path(
@@ -195,17 +240,15 @@ async fn name_target<P: ApiPorts>(
 )]
 async fn list_pending_actions<P: ApiPorts>(
     State(state): State<ApiState<P>>,
+    Extension(caller): Extension<Caller>,
     principal: Principal,
 ) -> Result<Json<Vec<PendingActionDto>>, ApiError> {
     let owner = owner_of(&state, &principal).await?;
-    let actions = state.pending_actions.store.list_for_owner(owner).await;
+    let store = &state.pending_actions.store;
+    let actions = store.list_for_owner(&caller, owner).await;
     let mut listed = Vec::new();
     for action in actions.map_err(action_error)? {
-        let mut shown = PendingActionDto::from(action);
-        if let Some(target) = &mut shown.target {
-            name_target(&state, &principal, target).await?;
-        }
-        listed.push(shown);
+        listed.push(describe(&state, &principal, action).await?);
     }
     Ok(Json(listed))
 }
@@ -215,6 +258,7 @@ async fn list_pending_actions<P: ApiPorts>(
     params(("id" = Uuid, Path)),
     responses(
         (status = 200, description = "It ran", body = PendingActionDto),
+        (status = 403, description = "permission_denied: the user may no longer do this, and the action still waits", body = ErrorEnvelope),
         (status = 404, description = "The account has no such action", body = ErrorEnvelope),
         (status = 409, description = "action_decided: details.state is its final state. action_outdated: the item changed after the question, and nothing ran", body = ErrorEnvelope)
     )
@@ -222,10 +266,15 @@ async fn list_pending_actions<P: ApiPorts>(
 async fn approve_pending_action<P: ApiPorts>(
     State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
+    Extension(caller): Extension<Caller>,
     principal: Principal,
 ) -> Result<Json<PendingActionDto>, ApiError> {
     let owner = owner_of(&state, &principal).await?;
-    let approved = state.pending_actions.store.approve(owner, id).await;
+    let approved = state
+        .pending_actions
+        .store
+        .approve(&caller, owner, id)
+        .await;
     Ok(Json(approved.map_err(action_error)?.into()))
 }
 
@@ -241,10 +290,11 @@ async fn approve_pending_action<P: ApiPorts>(
 async fn reject_pending_action<P: ApiPorts>(
     State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
+    Extension(caller): Extension<Caller>,
     principal: Principal,
 ) -> Result<Json<PendingActionDto>, ApiError> {
     let owner = owner_of(&state, &principal).await?;
-    let rejected = state.pending_actions.store.reject(owner, id).await;
+    let rejected = state.pending_actions.store.reject(&caller, owner, id).await;
     Ok(Json(rejected.map_err(action_error)?.into()))
 }
 

@@ -31,7 +31,6 @@ impl ProductActionRunner {
 /// An item that an approval deleted.
 #[derive(Debug)]
 pub struct DeletedItem {
-    subject: String,
     owner: Uuid,
     item: Uuid,
     revision: i64,
@@ -91,7 +90,6 @@ impl ActionRunner for ProductActionRunner {
             .await
             .map_err(PendingActionStoreError::new)?;
         Ok(ActionRun::Done(DeletedItem {
-            subject,
             owner,
             item: wanted.item_id,
             revision,
@@ -102,19 +100,30 @@ impl ActionRunner for ProductActionRunner {
     async fn record_in(
         &self,
         connection: &mut PgConnection,
-        caller: &Caller,
-        _action: &PendingAction,
+        _caller: &Caller,
+        action: &PendingAction,
         done: &DeletedItem,
-        _at: Timestamp,
+        at: Timestamp,
     ) -> Result<(), PendingActionStoreError> {
+        let item = Some(done.item);
         self.items
-            .record_activity(
-                connection,
-                caller,
-                &done.subject,
-                ItemActivity::Deleted,
-                done.item,
-            )
+            .record_decision(connection, action, ItemActivity::Deleted, item, at)
+            .await
+            .map_err(PendingActionStoreError::new)
+    }
+
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn record_rejection_in(
+        &self,
+        connection: &mut PgConnection,
+        action: &PendingAction,
+        at: Timestamp,
+    ) -> Result<(), PendingActionStoreError> {
+        let Some(asked) = ItemActivity::asked_by(&action.kind) else {
+            return Ok(());
+        };
+        self.items
+            .record_decision(connection, action, asked, None, at)
             .await
             .map_err(PendingActionStoreError::new)
     }

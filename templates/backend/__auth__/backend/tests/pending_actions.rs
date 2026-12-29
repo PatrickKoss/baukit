@@ -110,6 +110,8 @@ async fn a_deletion_waits_for_the_user_and_runs_once() -> TestResult {
         .collect();
     assert_eq!(deletions.len(), 1, "{entries:?}");
     assert_eq!(deletions[0]["via"]["kind"], "oauth_client");
+    assert_eq!(deletions[0]["decision"]["answer"], "approved");
+    assert_eq!(deletions[0]["decision"]["pendingActionId"], question.action);
     let export = question.world.get(&session, "/me/export").await?;
     let exported = export.body.to_string();
     assert!(exported.contains(&question.action), "{exported}");
@@ -126,6 +128,25 @@ async fn a_rejected_deletion_never_runs() -> TestResult {
     let late = question.decide(&session, "approve").await?;
     late.assert(StatusCode::CONFLICT, "action_decided");
     assert_eq!(question.item_status().await?, StatusCode::OK);
+
+    let entries = activity::feed(&question.world, OWNER).await?;
+    let entry = entries
+        .iter()
+        .find(|entry| entry["decision"]["answer"] == "rejected")
+        .ok_or("the rejection has no entry")?;
+    assert_eq!(entry["action"], "item.deleted");
+    assert_eq!(entry["outcome"], "denied");
+    assert_eq!(entry["via"]["id"], question.grant);
+    assert_eq!(entry["decision"]["pendingActionId"], question.action);
+    assert!(!entry.to_string().contains(&question.item), "{entry}");
+
+    let path = format!("/items/{}", question.item);
+    let agent = question.world.agent()?;
+    let again = question
+        .world
+        .send(&agent, Method::DELETE, &path, Value::Null)
+        .await?;
+    again.assert(StatusCode::CONFLICT, "action_rejected");
     Ok(())
 }
 
@@ -182,11 +203,30 @@ async fn an_item_that_changed_after_the_question_stays() -> TestResult {
         .send(&session, Method::PUT, &path, body)
         .await?;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    let listed = question.listed(OWNER).await?;
+    assert_eq!(listed[0]["outdated"], true, "{listed}");
+    assert_eq!(listed[0]["target"]["name"], "tent and pegs");
     let outdated = question.decide(&session, "approve").await?;
     outdated.assert(StatusCode::CONFLICT, "action_outdated");
     assert_eq!(question.item_status().await?, StatusCode::OK);
     let asked = ask_to_delete(&question.world, &question.item).await?;
     assert_ne!(asked, question.action);
+    let listed = question.listed(OWNER).await?;
+    assert_eq!(listed[0]["id"], asked, "{listed}");
+    assert_eq!(listed[0].get("outdated"), None);
+    assert_eq!(listed[1]["id"], question.action);
+    assert_eq!(listed[1]["state"], "cancelled");
+
+    let export = question.world.get(&session, "/me/export").await?;
+    let categories = export.body["categories"].as_array();
+    let exported = categories
+        .and_then(|all| all.iter().find(|one| one["category"] == "pending_actions"))
+        .ok_or("the export has no pending actions")?;
+    let open = exported["records"]
+        .as_array()
+        .and_then(|records| records.iter().find(|record| record["id"] == asked))
+        .ok_or("the export misses the open action")?;
+    assert_eq!(open["payload"]["itemId"], question.item);
     Ok(())
 }
 
@@ -222,6 +262,53 @@ async fn a_token_asks_only_when_the_user_says_so() -> TestResult {
         .send(&world.agent()?, Method::DELETE, &missing, Value::Null)
         .await?;
     assert_eq!(nothing.status, StatusCode::NOT_FOUND, "{}", nothing.body);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_approval_and_a_question_that_wait_for_an_erasure_change_nothing() -> TestResult {
+    let question = Question::ask().await?;
+    let world = &question.world;
+    let session = world.session(OWNER)?;
+    let mut held = world.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM sync_revisions FOR UPDATE")
+        .execute(&mut *held)
+        .await?;
+    let start = |token: String, method, path: String| {
+        let router = world.router.clone();
+        tokio::spawn(async move { send(router, token, method, &path, Value::Null).await })
+    };
+    let erase = start(session.clone(), Method::DELETE, "/me".to_owned());
+    world.blocked(1).await?;
+    let late = [
+        start(
+            session,
+            Method::POST,
+            format!("{PENDING}/{}/approve", question.action),
+        ),
+        start(
+            world.agent()?,
+            Method::DELETE,
+            format!("/items/{}", question.item),
+        ),
+    ];
+    world.blocked(3).await?;
+    held.commit().await?;
+    let erased = erase.await?.map_err(|error| error.to_string())?;
+    assert!(erased.status.is_success(), "{}", erased.body);
+    for answer in late {
+        let answer = answer.await?.map_err(|error| error.to_string())?;
+        assert!(answer.status.is_client_error(), "{}", answer.body);
+    }
+    for table in [
+        "items",
+        "pending_actions",
+        "client_grants",
+        "user_identities",
+    ] {
+        assert_eq!(world.count(table).await?, 0, "{table}");
+    }
     Ok(())
 }
 

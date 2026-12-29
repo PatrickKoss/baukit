@@ -1,12 +1,13 @@
 use std::num::NonZeroU32;
 
 use baukit_audit::{
-    ActivityActor, ActivityError, FeedOwner, NewActivity, Outcome, PostgresActivityLog,
-    TransactionalActivityLog as _,
+    ActivityActor, ActivityDecision, ActivityError, FeedOwner, NewActivity, Outcome,
+    PostgresActivityLog, TransactionalActivityLog as _,
 };
-use baukit_auth::access::Caller;
+use baukit_auth::{access::Caller, pending_action::PendingAction};
 use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
+use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -39,11 +40,41 @@ impl PostgresItemRepository {
             target: Some(item),
             count: NonZeroU32::MIN,
             outcome: Outcome::Succeeded,
+            decision: None,
         };
         PostgresActivityLog::new(self.pool.clone())
             .record_in(connection, activity, SystemClock.now())
             .await
             .map_err(RepositoryError::unavailable)
+    }
+
+    /// Adds what the owner answered to `asked`, in the transaction of the answer. `target` is the item
+    /// that an approval changed.
+    pub(crate) async fn record_decision(
+        &self,
+        connection: &mut PgConnection,
+        asked: &PendingAction,
+        action: ItemActivity,
+        target: Option<Uuid>,
+        at: Timestamp,
+    ) -> Result<(), ActivityError> {
+        let (decision, outcome) = match target {
+            Some(_) => (ActivityDecision::Approved(asked.id), Outcome::Succeeded),
+            None => (ActivityDecision::Rejected(asked.id), Outcome::Denied),
+        };
+        let activity = NewActivity {
+            owner: FeedOwner::Account(asked.owner_id),
+            actor: ActivityActor::Owner,
+            via: asked.via,
+            action,
+            target,
+            count: NonZeroU32::MIN,
+            outcome,
+            decision: Some(decision),
+        };
+        PostgresActivityLog::new(self.pool.clone())
+            .record_in(connection, activity, at)
+            .await
     }
 }
 

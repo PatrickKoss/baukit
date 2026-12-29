@@ -14,7 +14,7 @@ use crate::{
     ApiPorts, ApiState, CurrentUserDto, ItemDto,
     credentials::{AgentGrantDto, ApiTokenDto, grant_error, token_error},
     map_service_error,
-    pending_actions::{PendingActionDto, action_error},
+    pending_actions::{ExportedPendingAction, action_error},
 };
 
 const RETRY_AFTER: Duration = Duration::from_secs(5);
@@ -69,7 +69,7 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
         .collect::<Result<Vec<_>, _>>()?;
     let grants = state.credentials.grants.list_for_owner(user.id).await;
     let grants = grants.map_err(grant_error)?.into_iter();
-    let actions = state.pending_actions.store.list_for_owner(user.id).await;
+    let actions = state.pending_actions.store.export_for_owner(user.id).await;
     let actions = actions.map_err(action_error)?.into_iter();
     let entries = state.activity.export(user.id, exported_at).await;
     let entries = entries.map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
@@ -97,7 +97,7 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
             agent_grant,
             grants.map(|grant| AgentGrantDto::new(grant, exported_at)),
         ),
-        PortableCategory::from_records(pending_action, actions.map(PendingActionDto::from)),
+        PortableCategory::from_records(pending_action, actions.map(ExportedPendingAction::from)),
         PortableCategory::from_records(activity, entries),
     ]
     .into_iter()

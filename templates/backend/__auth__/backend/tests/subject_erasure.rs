@@ -124,6 +124,32 @@ async fn a_failed_erasure_names_its_cause_and_no_value() -> Result<(), Box<dyn E
     Ok(())
 }
 
+/// Leaves an open question of `script` about the item.
+async fn ask_to_delete(
+    items: PostgresItemRepository,
+    account: Uuid,
+    script: &Caller,
+    item_id: Uuid,
+) -> Result<(), Box<dyn Error>> {
+    let revision = items.revision(SUBJECT, item_id).await?;
+    let wanted = DeleteItem {
+        item_id,
+        revision: revision.ok_or("the item has a revision")?,
+    };
+    let question = NewPendingAction::new(
+        account,
+        script,
+        DeleteItem::KIND,
+        &[ITEMS_DELETE],
+        serde_json::to_value(wanted)?,
+    )?
+    .about(&item_id.to_string());
+    let manage_url = ManageUrl::new("https://app.example/settings/permissions")?;
+    let actions = product_pending_actions(items, manage_url);
+    sessions::system_writes(actions.store.ask(question)).await?;
+    Ok(())
+}
+
 /// Returns the internal user id.
 async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     let pool = store.pool();
@@ -140,7 +166,7 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
         .with_write_limit_per_day(NonZeroU32::MAX)
         .with_spend_limit_per_day(NonZeroU32::MAX);
     let token = credentials.tokens.issue(user.id, token).await?.token;
-    let script = Caller::from_principal(&Principal::from_api_token(SUBJECT, token));
+    let script = Caller::from_principal(&Principal::from_stored_api_token(SUBJECT, token));
     let agent = Principal::new(SUBJECT)
         .with_scopes(["items:read"])
         .with_client(
@@ -157,21 +183,7 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     };
     let renamed = sessions::system_writes(items.update(&script, item)).await?;
     let renamed = renamed.ok_or("the script renames the item")?;
-    let revision = items.revision(SUBJECT, renamed.id).await?;
-    let wanted = DeleteItem {
-        item_id: renamed.id,
-        revision: revision.ok_or("the item has a revision")?,
-    };
-    let question = NewPendingAction::new(
-        user.id,
-        &script,
-        DeleteItem::KIND,
-        &[ITEMS_DELETE],
-        serde_json::to_value(wanted)?,
-    )?;
-    let manage_url = ManageUrl::new("https://app.example/settings/permissions")?;
-    let actions = product_pending_actions(items, manage_url);
-    sessions::system_writes(actions.store.ask(question)).await?;
+    ask_to_delete(items, user.id, &script, renamed.id).await?;
     let spend = Spend {
         operation_id: Uuid::now_v7(),
         units: 1,

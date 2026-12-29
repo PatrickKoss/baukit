@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use axum::extract::FromRef;
 use baukit_audit::{
-    ACTIVITY_RETENTION, ActivityDecision, ActivityEntry, ActivityError, ActivityFilter, ActivityLog,
-    Code, FeedOwner, MAX_ACTIVITY_PERIOD, Outcome, RecordedActor, Via,
+    ACTIVITY_RETENTION, ActivityDecision, ActivityEntry, ActivityError, ActivityFilter,
+    ActivityLog, Code, FeedOwner, MAX_ACTIVITY_PERIOD, Outcome, RecordedActor, Via,
 };
 use baukit_core::pagination::{MAX_PAGE_LIMIT, PageParams};
 use baukit_data_subject::activity::ActivityService;

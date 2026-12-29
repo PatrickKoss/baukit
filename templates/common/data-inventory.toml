@@ -166,12 +166,14 @@ kind = { category = "operational", personal = false }
 permissions = { category = "operational", personal = false }
 payload = { category = "user-content", personal = true }
 payload_hash = { category = "identifier", personal = false }
+object_hash = { category = "identifier", personal = false }
 created_at = { category = "operational", personal = false }
 expires_at = { category = "operational", personal = false }
 decided_at = { category = "operational", personal = false }
 state = { category = "operational", personal = false }
 refused_at = { category = "operational", personal = false }
 refusal = { category = "operational", personal = false }
+send_claimed_at = { category = "operational", personal = false }
 
 [tables.credential_usage]
 purpose = "account"
@@ -344,6 +346,8 @@ via_id = { category = "identifier", personal = false }
 target_kind = { category = "operational", personal = false }
 target_id = { category = "identifier", personal = false }
 item_count = { category = "operational", personal = false }
+decision = { category = "operational", personal = false }
+pending_action_id = { category = "identifier", personal = false }
 
 [tables.consent_records]
 purpose = "consent"

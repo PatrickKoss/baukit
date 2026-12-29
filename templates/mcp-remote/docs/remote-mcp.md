@@ -52,7 +52,8 @@ The user can also limit the writes per day. A write above the limit answers `gra
 write method that calls the recheck of the `Caller` counts.
 When the user wants to approve each use of a permission, a tool with `asks_first: false` answers
 `must_ask_first` and does not run. A tool with `asks_first: true` stores the action and returns
-`ApprovalRequired`.
+`ApprovalRequired`. When the user said no to the same question in the last 24 hours, the tool returns
+`action_rejected`, and the agent should stop.
 Pass the `Caller` to every write method, which checks the grant again before it commits. Begin the write with
 `baukit_erasure::begin_fenced_write`. `AccountTools` runs each call in the scope of its account, so a write
 during an erasure stores nothing. Work that a tool spawns on another task has no such scope, and its
