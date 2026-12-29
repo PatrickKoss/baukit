@@ -120,9 +120,8 @@ test.describe('permissions page', () => {
     await page.getByRole('button', { name: 'Change: Owner assistant' }).click();
     const form = page.getByRole('dialog', { name: 'Change Owner assistant' });
     await form.getByRole('checkbox', { name: 'Delete items', exact: true }).check();
-    const group = form.getByRole('group', { name: 'Ask me first' });
-    await expect(group).toBeVisible();
-    const overflow = await group.evaluate((element) => element.scrollWidth - element.clientWidth);
+    await expect(form.getByRole('group', { name: 'Ask me first' })).toBeVisible();
+    const overflow = await form.evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
   });
 });
