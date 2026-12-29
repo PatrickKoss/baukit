@@ -70,5 +70,10 @@ reason = "The pending actions do not exist yet, so there is nothing to trace."
 
 [[models.waivers]]
 rule = "trace-coverage"
+model = "SuiteDelivery"
+reason = "The deliveries write no trace yet. delivery_probe_wait.rs and support/delivery_probe.rs test the same rules on the code."
+
+[[models.waivers]]
+rule = "trace-coverage"
 model = "AuditArchive"
 reason = "The archive job does not exist yet, so there is nothing to trace."
