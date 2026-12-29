@@ -503,6 +503,31 @@ groups:
           description: '{{ $labels.service }} in {{ $labels.namespace }} has the maintenance job, and no run succeeded in the last 50 hours. Expired rows stay in the database.'
           runbook_url: RUNBOOK_BASE_URL/maintenance-stale
 
+      - alert: BaukitAuditArchiveStale
+        expr: |
+          (
+            count by (product, service, environment, namespace) (last_over_time(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[1h]))
+            and
+            count by (product, service, environment, namespace) (last_over_time(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[1h] offset 50h))
+          )
+          unless
+          count by (product, service, environment, namespace) (
+            increase(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[50h]) > 0
+            or
+            (
+              max_over_time(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[50h]) > 0
+              unless
+              last_over_time(worker_job_runs_total{job_kind="audit.archive", outcome="success", service!=""}[1h] offset 50h)
+            )
+          )
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The daily audit archive run has not succeeded for two days
+          description: '{{ $labels.service }} in {{ $labels.namespace }} has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+
       - alert: BaukitMaintenancePurgeFailed
         expr: |
           max by (product, service, environment, namespace, table) (max_over_time(baukit:maintenance_purges:last_timestamp_seconds{outcome="failed"}[26h]))

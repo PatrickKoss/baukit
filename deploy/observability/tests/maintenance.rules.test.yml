@@ -542,3 +542,148 @@ tests:
       - eval_time: 60h
         alertname: BaukitMaintenanceCronJobFailed
         exp_alerts: []
+  - name: an archive job that is registered and never ran fires, and not in its first two days
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x900'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+  - name: an archive whose runs stopped or only fail fires after two days and stops with the next success
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x10 1x700 2x100'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="failure"}'
+        values: '0x10 0x280 5x600'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 53h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+      - eval_time: 60h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+  - name: a daily restart does not hide an archive that never runs
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b",job_kind="audit.archive",outcome="success"}'
+        values: '_x288 0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="c",job_kind="audit.archive",outcome="success"}'
+        values: '_x576 0x285 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="d",job_kind="audit.archive",outcome="success"}'
+        values: '_x864 0x285 stale'
+    alert_rule_test:
+      - eval_time: 50h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+      - eval_time: 72h10m
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+      - eval_time: 73h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The daily audit archive run has not succeeded for two days
+              description: 'fixture-worker in fixture has the audit archive job, and no run succeeded in the last 50 hours. Due entries stay in the database, and nobody verifies the archive.'
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-stale
+  - name: an archive that runs daily stays silent, also when its pods are replaced daily
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x5 1x279 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b",job_kind="audit.archive",outcome="success"}'
+        values: '_x288 0x5 1x279 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="c",job_kind="audit.archive",outcome="success"}'
+        values: '_x576 0x5 1x279 stale'
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="d",job_kind="audit.archive",outcome="success"}'
+        values: '_x864 0x5 1x279 stale'
+    alert_rule_test:
+      - eval_time: 52h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 72h10m
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+  - name: a worker without an archive stays silent for the archive
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="retention.purge",outcome="success"}'
+        values: '0x900'
+    alert_rule_test:
+      - eval_time: 74h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+  - name: a worker that turned the archive off stays silent
+    interval: 5m
+    input_series:
+      - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a",job_kind="audit.archive",outcome="success"}'
+        values: '0x300 stale'
+    alert_rule_test:
+      - eval_time: 51h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: BaukitAuditArchiveStale
+        exp_alerts: []
