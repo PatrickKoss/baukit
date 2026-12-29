@@ -86,12 +86,14 @@ a request spent its time and where it failed.
 
 | Work | Span | Opened by |
 |---|---|---|
-| Inbound request | `http.request` with `http.route` | `baukit-http` |
-| Outbound HTTP call or TCP tunnel | `egress.request` | `baukit-egress` `GuardedClient`, `GuardedConnector` |
+| Inbound request | `http.request` with `http.route`, kind `server` | `baukit-http` |
+| Outbound HTTP call, gRPC call or TCP tunnel | `egress.request`, kind `client` | `baukit-egress` `GuardedClient`, `GuardedGrpcChannel`, `GuardedConnector` |
 | Job attempt | `job {kind}` | the `baukit-jobs` runner |
 | Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
 | Public service method | named after the method | `#[tracing::instrument]` on the method |
 | Background loop iteration | `loop iteration`, in a new trace each time | `baukit_runtime::supervised_loop` |
+
+Every other span has kind `internal`, job attempts included.
 
 `egress.request` carries `server.address`. It is the host only when the client's options list it, and
 `user-chosen` otherwise, so a trace never shows the host of a user's webhook. See

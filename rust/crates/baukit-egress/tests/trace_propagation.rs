@@ -9,7 +9,9 @@ use std::{
 use axum::{Router, extract::State, http::HeaderMap, routing::get};
 use baukit_egress::{AddressPolicy, EgressOptions, EgressRequest, GuardedClient, StaticResolver};
 use baukit_telemetry::{
-    OpenTelemetrySpanExt as _, opentelemetry::trace::TraceContextExt as _, testing::TraceCapture,
+    OpenTelemetrySpanExt as _,
+    opentelemetry::trace::{SpanKind, TraceContextExt as _},
+    testing::TraceCapture,
 };
 use tokio::net::TcpListener;
 use tracing::Instrument as _;
@@ -89,6 +91,7 @@ async fn outbound_request_carries_the_active_trace() -> Result<(), Box<dyn std::
         format!("00-{trace_id}-{}-01", egress.span_context.span_id()),
         "the provider's parent is the egress client span"
     );
+    assert_eq!(egress.span_kind, SpanKind::Client);
     assert_eq!(
         header(untraced, "traceparent").map(|value| value.len()),
         Some(55)

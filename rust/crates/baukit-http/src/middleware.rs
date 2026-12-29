@@ -317,6 +317,7 @@ async fn lifecycle_inner(
     let span = tracing::info_span!(
         "http.request",
         otel.name = %span_name,
+        otel.kind = "server",
         http.request.method = method,
         http.route = %route,
         http.response.status_code = tracing::field::Empty,

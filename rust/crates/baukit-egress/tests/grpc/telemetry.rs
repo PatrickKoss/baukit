@@ -5,7 +5,9 @@ use std::{
 
 use baukit_egress::{EGRESS_REQUEST_DURATION_SECONDS, EGRESS_REQUESTS_TOTAL, HostAllowlist};
 use baukit_telemetry::{
-    OpenTelemetrySpanExt as _, opentelemetry::trace::TraceContextExt as _, testing::TraceCapture,
+    OpenTelemetrySpanExt as _,
+    opentelemetry::trace::{SpanKind, TraceContextExt as _},
+    testing::TraceCapture,
 };
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use tonic::{Code, Request};
@@ -174,4 +176,5 @@ async fn a_call_carries_the_active_trace_and_replaces_a_stale_one() {
         sent,
         format!("00-{trace_id}-{}-01", span.span_context.span_id())
     );
+    assert_eq!(span.span_kind, SpanKind::Client);
 }
