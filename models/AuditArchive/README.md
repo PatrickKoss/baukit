@@ -8,6 +8,9 @@ can take over while the first still runs, and a put whose answer got lost can la
 The code is `rust/crates/baukit-audit/src/archive_job`. This page lists the rules that it must keep for the model
 to apply. The job deletes audit rows, so each rule names the design that fails without it.
 
+One database uses the store here. [ArchiveOwner](../ArchiveOwner/README.md) adds a copy of the database on the same store, and
+[ArchiveHoldBack](../ArchiveHoldBack/README.md) has the order of many chains when the store fails.
+
 ## What maps to what
 
 | Model | Implementation |

@@ -30,6 +30,8 @@ interleaving of a small instance.
 | M-21 | [SuiteDelivery](SuiteDelivery/README.md) | `rust/crates/baukit-suite/src/domain/probe.rs`, `services/delivery.rs` and `adapters/postgres/probe.rs` | none | `support/delivery_trace.rs`, `delivery_probe_wait.rs` and `support/delivery_probe.rs` in `baukit-suite` |
 | M-22 | [DataSubjectOperation](DataSubjectOperation/README.md) | `rust/crates/baukit-data-subject` | none | `server/operation_trace.rs` in `baukit-data-subject` |
 | M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs` and `recheck/postgres.rs` | none | none until the pending actions exist |
+| M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership_tests.rs` in `baukit-audit` |
+| M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service_tests.rs` in `baukit-audit` |
 
 ## Config convention
 
