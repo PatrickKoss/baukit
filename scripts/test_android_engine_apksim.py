@@ -386,25 +386,29 @@ class ApksimEngineTests(unittest.TestCase):
 
     def test_a_stopped_flow_is_stopped_inside_the_container(self):
         self.passes("boot")
-        process = start_process(
-            [
-                *("bash", str(self.product.scripts / "android.sh"), "maestro", self.device()),
-                *("test", ".maestro/smoke.yaml"),
-            ],
-            env=self.environment | {"DOCKER_FAILURE": "flow-hangs"},
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
-        deadline = time.monotonic() + WATCHDOG_SECONDS
-        while not (self.world / "hangs").exists():
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.02)
-        os.killpg(process.pid, signal.SIGTERM)
-        self.assertEqual(process.wait(WATCHDOG_SECONDS), 128 + signal.SIGTERM)
-        self.assertTrue((self.world / "stopped").exists())
+        for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            with self.subTest(sig=sig.name):
+                for marker in ("hangs", "stopped"):
+                    (self.world / marker).unlink(missing_ok=True)
+                process = start_process(
+                    [
+                        *("bash", str(self.product.scripts / "android.sh"), "maestro", self.device()),
+                        *("test", ".maestro/smoke.yaml"),
+                    ],
+                    env=self.environment | {"DOCKER_FAILURE": "flow-hangs"},
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                self.addCleanup(process.wait)
+                self.addCleanup(process.kill)
+                deadline = time.monotonic() + WATCHDOG_SECONDS
+                while not (self.world / "hangs").exists():
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                os.killpg(process.pid, sig)
+                self.assertEqual(process.wait(WATCHDOG_SECONDS), 128 + sig)
+                self.assertTrue((self.world / "stopped").exists())
 
 
 class FlowScriptTests(unittest.TestCase):

@@ -199,6 +199,12 @@ check_log() {
 
 stop_flow() { docker exec "$device" bash /qa/flow.sh stop || true; }
 
+stop_flow_and_exit() {
+  trap '' HUP INT TERM
+  stop_flow
+  exit "$1"
+}
+
 print_flow_failure() {
   local flow="$1" log_start="$2" output
   output="$(tail -c "+$((log_start + 1))" "$app_log" | grep -v '^[VDIWEF]/' | tail -n 40 || true)"
@@ -229,7 +235,9 @@ run_flow() {
   touch "$app_log"
   log_start="$(wc -c <"$app_log")"
   rm -f "$container_report"
-  trap 'stop_flow; exit 143' HUP INT TERM
+  trap 'stop_flow_and_exit 129' HUP
+  trap 'stop_flow_and_exit 130' INT
+  trap 'stop_flow_and_exit 143' TERM
   {
     docker exec --workdir "$mobile" --env APKSIM_HOME=/tmp/apksim --env APKSIM_LOGCAT=1 "$device" \
       setsid --wait bash /qa/flow.sh run "$flow" "${options[@]}" 2>>"$app_log" | tee "$flow_log"
