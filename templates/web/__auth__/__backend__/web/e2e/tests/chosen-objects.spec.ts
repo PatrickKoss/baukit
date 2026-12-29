@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
 import { ACTIVE_AGENT, AGENT_GRANTS_URL } from '../qa-permissions';
@@ -11,6 +11,7 @@ const OBJECTS = Array.from({ length: 60 }, (_, at) => ({
   name: `Recipe ${String(at + 1)}`,
 }));
 const PAGE_SIZE = 50;
+const DIALOG_MARGIN = 64;
 
 type Resources = Readonly<Record<string, readonly string[]>> | null;
 interface Change {
@@ -57,6 +58,16 @@ async function answerWithChoice(page: Page): Promise<Change[]> {
   return changes;
 }
 
+/** Makes the window as high as the dialog, because axe measures no text that is scrolled away. */
+async function showWhole(page: Page, dialog: Locator): Promise<void> {
+  const width = await page.evaluate(() => window.innerWidth);
+  const height = await dialog.evaluate((element) => element.scrollHeight);
+  await page.setViewportSize({ width, height: height + DIALOG_MARGIN });
+  await expect
+    .poll(() => dialog.evaluate((element) => element.scrollHeight - element.clientHeight))
+    .toBe(0);
+}
+
 test.describe('chosen objects', () => {
   test.beforeEach(async ({ page }) => {
     await stubApi(page, qaConfig.apiStubs);
@@ -93,6 +104,7 @@ test.describe('chosen objects', () => {
     await expect(form.getByRole('checkbox', { name: 'Recipe 51' })).toBeFocused();
     await form.getByRole('checkbox', { name: 'Recipe 1', exact: true }).check();
     await expect(form.getByText('2 chosen items')).toBeVisible();
+    await showWhole(page, form);
     await expectNoAxeViolations(page, testInfo, 'chosen items');
     await save();
     await expect(agents.getByText('2 chosen items')).toBeVisible();
@@ -150,7 +162,9 @@ test.describe('chosen objects', () => {
     await answerWithChoice(page);
     await page.setViewportSize({ width: 320, height: 640 });
     await openRoute(page, PATH, true);
-    await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
     await page.getByRole('button', { name: 'Change: Owner assistant' }).click();
     const form = page.getByRole('dialog', { name: 'Change Owner assistant' });
     await form.getByRole('radio', { name: 'Only chosen items' }).check();
