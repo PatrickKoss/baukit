@@ -25,6 +25,7 @@ use baukit_cli::{
     plan_new,
     platform::{
         architecture::{self as platform_map, MapRequest, Mode},
+        observe::{ObserveRequest, observe},
         render::ChartAccess,
     },
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
@@ -94,6 +95,16 @@ fn main() -> ExitCode {
         Commands::Platform {
             command: PlatformCommand::Architecture(command),
         } => findings_report(platform_architecture(command)),
+        Commands::Platform {
+            command: PlatformCommand::Observe(command),
+        } => report(observe(
+            &ObserveRequest {
+                root: command.root,
+                kubeconfig: command.kubeconfig,
+                destinations_rule: command.destinations_rule,
+            },
+            &ProcessTools,
+        )),
     }
 }
 

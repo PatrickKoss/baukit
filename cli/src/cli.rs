@@ -88,6 +88,9 @@ pub enum PlatformCommand {
     /// Map which app calls which app, platform part and external service, from the manifests of the
     /// GitOps repository and of every app. Needs flux, helm and kustomize, and no cluster.
     Architecture(PlatformArchitectureCommand),
+    /// Read from the Prometheus of a cluster which calls were seen, write them to `observed.json`
+    /// and compare them with the declared calls of the map. Needs kubectl.
+    Observe(PlatformObserveCommand),
 }
 
 #[derive(Debug, Args)]
@@ -123,6 +126,20 @@ pub struct PlatformArchitectureCommand {
     /// merman-cli and font into .tools of the root, or into `BAUKIT_TOOLS_DIR`.
     #[arg(long, value_name = "DIR")]
     pub png: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct PlatformObserveCommand {
+    /// Kubeconfig of the cluster. The current context is never used.
+    #[arg(long)]
+    pub kubeconfig: PathBuf,
+    /// Root of the GitOps repository.
+    #[arg(long, default_value = ".")]
+    pub root: PathBuf,
+    /// Also write a `PrometheusRule` with every declared destination to this file below the root.
+    /// The alert on an undeclared destination needs it.
+    #[arg(long)]
+    pub destinations_rule: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]

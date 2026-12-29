@@ -1,0 +1,198 @@
+---
+source: src/platform/observe/tests.rs
+expression: text
+---
+{
+  "schema_version": 1,
+  "source": "observed",
+  "scope": "example",
+  "nodes": [
+    {
+      "id": "app/billing"
+    },
+    {
+      "id": "app/orders"
+    },
+    {
+      "id": "external/example-mail"
+    },
+    {
+      "id": "external/host:invented.example"
+    },
+    {
+      "id": "external/unknown:rates"
+    },
+    {
+      "id": "external/unresolved-identity-provider"
+    },
+    {
+      "id": "external/user-chosen"
+    }
+  ],
+  "edges": [
+    {
+      "from": "app/billing",
+      "to": "app/orders",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "to_components": [
+        "api"
+      ],
+      "evidence": [
+        {
+          "type": "trace",
+          "object": "Deployment/orders-testing/orders-api"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "external/host:invented.example",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "from_components": [
+        "api"
+      ],
+      "external": {
+        "direction": "outbound",
+        "personal_data": "unknown",
+        "active": "unknown"
+      },
+      "evidence": [
+        {
+          "type": "caller-report",
+          "object": "Metric/traces_service_graph_request_total"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "external/unknown:rates",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "from_components": [
+        "api"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "rates",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "rates"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "external/unresolved-identity-provider",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "from_components": [
+        "api"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "oidc",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "oidc"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "external/user-chosen",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "from_components": [
+        "worker"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "feed",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "feed"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "app/billing",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "from_components": [
+        "api"
+      ],
+      "to_components": [
+        "api"
+      ],
+      "evidence": [
+        {
+          "type": "trace",
+          "object": "Deployment/billing-testing/billing-api"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "external/example-mail",
+      "kind": "http",
+      "protocol": "https",
+      "port": 443,
+      "level": "observed",
+      "from_components": [
+        "worker"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "mail",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "mail"
+        },
+        {
+          "type": "caller-report",
+          "object": "Metric/traces_service_graph_request_total"
+        }
+      ]
+    }
+  ],
+  "gaps": [
+    "a call counts as seen for 90 days, and only since the recording rules are installed",
+    "app/billing: calls were seen in traces without the name of the callee",
+    "only calls that baukit-egress or a webhook route counts and calls with a trace are observed, nothing looks for other connections"
+  ]
+}

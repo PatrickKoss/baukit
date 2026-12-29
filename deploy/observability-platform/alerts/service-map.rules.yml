@@ -1,0 +1,24 @@
+groups:
+  - name: baukit-service-map
+    rules:
+      # Silent until `baukit platform observe --destinations-rule` has written the declared list.
+      - alert: BaukitEgressDestinationUndeclared
+        expr: |
+          (
+            max by (namespace, destination) (
+              last_over_time(baukit:egress_edge_last_seen:timestamp_seconds[15m])
+            ) > time() - 7 * 86400
+          )
+          unless on (namespace, destination)
+          last_over_time(baukit:egress_destination_declared:info[15m])
+          and on ()
+          group(last_over_time(baukit:egress_destination_declared:info[15m]))
+        labels:
+          severity: warning
+          component: service-map
+        annotations:
+          summary: 'An app in {{ $labels.namespace }} calls {{ $labels.destination }}, which no inventory lists'
+          description: >-
+            A pod in {{ $labels.namespace }} called the destination {{ $labels.destination }} in the
+            last 7 days, and the data inventory of the app has no entry for it.
+          runbook_url: RUNBOOK_BASE_URL/egress-destination-undeclared

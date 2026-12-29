@@ -22,7 +22,8 @@ platform uses, or what the apps ask of the platform. Three sources can answer th
 - `--check` renders the locked commits again and compares bytes. It needs no cluster, and no network once the charts
   are cached. It names each arrow that came or went with both ends and the kind.
 - `observed.json` in the root of the repository is the place for edges seen in traffic. Without it no arrow is solid,
-  and the page says that nothing was observed.
+  and the page says that nothing was observed. `baukit platform observe` writes it from Prometheus. A callee that only
+  the calling pod names never makes an arrow solid.
 - Nodes with the same arrows share a box, so equal apps stay one box. The page draws vendors with two to four apps.
   A vendor that five apps use is a sentence, and one with a single app is in the picture of that app.
 - Only kinds with the role `request` are in the picture of objects. Delivery and set-up go into a table.

@@ -5,4 +5,5 @@ pub mod edges;
 pub mod graph;
 pub mod lock;
 mod object;
+pub mod observe;
 pub mod render;

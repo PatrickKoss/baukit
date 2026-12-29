@@ -60,9 +60,12 @@ restate them.
   accepted because the image is pinned by version and digest and only the
   observed arrows of the platform map read the metric. It has its own
   configuration file, and removing one `--config` argument switches it off. The
-  names in `client` and `server` come from the Kubernetes API or from a host the
-  operator listed, never from what a pod claims. The labels, the limits and the
-  switch are in the [stack's README](../../deploy/platform/observability-stack/README.md#service-graph).
+  Kubernetes API proves `client`, and `server` too when the callee sent its own
+  span. A `server` with the connection type `virtual_node` is what the calling
+  pod reported. An honest pod with `baukit-egress` reports only hosts the
+  operator listed, but any pod can invent one, and only the limits bound that.
+  The labels, the limits and the switch are in the
+  [stack's README](../../deploy/platform/observability-stack/README.md#service-graph).
 - Protocol events are span events named `baukit.protocol` with target
   `baukit::protocol`. Their attributes are `protocol.model`, `protocol.node`,
   `protocol.event` and one `protocol.<key>` per field the emit site names.

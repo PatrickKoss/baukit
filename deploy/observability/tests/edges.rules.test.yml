@@ -1,0 +1,52 @@
+rule_files:
+  - ../recording-rules/baukit-edges.rules.yml
+evaluation_interval: 5m
+tests:
+  - name: a single call of a job is known on day 80 and gone on day 91
+    interval: 5m
+    input_series:
+      - series: 'egress_requests_total{namespace="shop",container="worker",destination="rates",outcome="success",pod="a"}'
+        values: '_x12 1x6 stale'
+      - series: 'egress_requests_total{namespace="shop",container="worker",destination="idle",pod="a"}'
+        values: '0x20 stale'
+    promql_expr_test:
+      - expr: baukit:egress_edge_last_seen:timestamp_seconds
+        eval_time: 80d
+        exp_samples:
+          - labels: 'baukit:egress_edge_last_seen:timestamp_seconds{namespace="shop",container="worker",destination="rates"}'
+            value: 3900
+      - expr: baukit:egress_edge_last_seen:timestamp_seconds
+        eval_time: 91d
+        exp_samples: []
+  - name: a counter that rises again renews the time
+    interval: 5m
+    input_series:
+      - series: 'egress_requests_total{namespace="shop",container="api",destination="hub",outcome="success",pod="a"}'
+        values: '0x20 1x20'
+    promql_expr_test:
+      - expr: baukit:egress_edge_last_seen:timestamp_seconds
+        eval_time: 95m
+        exp_samples: []
+      - expr: baukit:egress_edge_last_seen:timestamp_seconds
+        eval_time: 200m
+        exp_samples:
+          - labels: 'baukit:egress_edge_last_seen:timestamp_seconds{namespace="shop",container="api",destination="hub"}'
+            value: 6300
+  - name: an accepted webhook is known on day 80 and gone on day 91, a refused one never shows
+    interval: 5m
+    input_series:
+      - series: 'webhook_requests_total{namespace="shop",container="api",sender="billing",status="204",outcome="success",pod="a"}'
+        values: '_x12 1x6 stale'
+      - series: 'webhook_requests_total{namespace="shop",container="api",sender="mail",status="401",outcome="revoked",pod="a"}'
+        values: '0x12 1+1x20 stale'
+      - series: 'webhook_requests_total{namespace="shop",container="api",sender="quiet",pod="a"}'
+        values: '0x20 stale'
+    promql_expr_test:
+      - expr: count by (sender) (baukit:webhook_edge_last_seen:timestamp_seconds)
+        eval_time: 80d
+        exp_samples:
+          - labels: '{sender="billing"}'
+            value: 1
+      - expr: baukit:webhook_edge_last_seen:timestamp_seconds
+        eval_time: 91d
+        exp_samples: []

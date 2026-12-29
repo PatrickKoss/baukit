@@ -98,6 +98,20 @@ fn the_line_of_an_arrow_says_what_is_known() {
         seen.contains(" --> ") && !seen.contains("linkStyle"),
         "{seen}"
     );
+    let mut reported = of(EvidenceType::Address);
+    reported
+        .evidence
+        .extend(of(EvidenceType::CallerReport).evidence);
+    let reported = line(&[reported]);
+    assert!(
+        reported.contains("-.->") && reported.contains("reported by the caller"),
+        "{reported}"
+    );
+    let invented = line(&[of(EvidenceType::CallerReport)]);
+    assert!(
+        invented.contains("linkStyle 0") && invented.contains("reported by the caller"),
+        "{invented}"
+    );
     let flow = line(&[of(EvidenceType::Flow)]);
     assert!(flow.contains("linkStyle 0"), "{flow}");
 }

@@ -12,8 +12,8 @@ use crate::{
     },
     platform::{
         graph::{
-            Answer, Direction, Edge, EdgeKind, Evidence, EvidenceType, ExternalCall, Graph, NodeId,
-            NodeKind, Role,
+            Answer, Direction, Edge, EdgeKind, Evidence, EvidenceType, ExternalCall, Graph, Node,
+            NodeId, NodeKind, Role,
         },
         render::AppFiles,
     },
@@ -173,6 +173,7 @@ impl<'a> Inventories<'a> {
                     add_external(app, key, destination, externals, graph)?;
                 }
             }
+            app.keep_entries_without_arrow(graph)?;
             for (key, webhook) in &app.inventory.ingress {
                 add_webhook(app, key, webhook, cluster, externals, graph)?;
             }
@@ -243,6 +244,22 @@ impl AppInventory<'_> {
             || self
                 .name
                 .is_some_and(|name| recipient.eq_ignore_ascii_case(name))
+    }
+
+    /// Writes the entries that gave no arrow, such as one whose recipient the map does not know,
+    /// into the node of the app, so that the map holds every declared destination.
+    fn keep_entries_without_arrow(&self, graph: &mut Graph) -> Result<()> {
+        let mut node = Node::new(self.node.clone());
+        for key in self.inventory.egress.keys() {
+            let evidence = self.evidence("egress", key);
+            let has_arrow = graph
+                .edges()
+                .any(|edge| edge.from == self.node && edge.evidence.contains(&evidence));
+            if !has_arrow {
+                node.evidence.insert(evidence);
+            }
+        }
+        graph.add_node(node)
     }
 
     fn evidence(&self, table: &str, key: &str) -> Evidence {

@@ -1,0 +1,34 @@
+groups:
+  - name: baukit-edges
+    interval: 5m
+    rules:
+      # When a container last called a destination, kept for 90 days. The first term sees a counter
+      # rise, the second one a counter whose first sample is already above zero, as in a job that
+      # makes one call. The third one carries the old value over up to 7 days without Prometheus.
+      - record: baukit:egress_edge_last_seen:timestamp_seconds
+        expr: |
+          max by (namespace, container, destination) (
+            (time() * (0 * egress_requests_total + 1) and (increase(egress_requests_total[10m]) > 0))
+            or
+            (time() * (0 * egress_requests_total + 1) and (egress_requests_total > 0) unless egress_requests_total offset 10m)
+            or
+            last_over_time(baukit:egress_edge_last_seen:timestamp_seconds[7d])
+          ) > time() - 90 * 86400
+      # When an app last accepted a webhook of a sender, in the same form. Anyone can call the route,
+      # so only a call that passed the signature check counts.
+      - record: baukit:webhook_edge_last_seen:timestamp_seconds
+        expr: |
+          max by (namespace, container, sender) (
+            (
+              time() * (0 * webhook_requests_total{outcome="success"} + 1)
+              and (increase(webhook_requests_total{outcome="success"}[10m]) > 0)
+            )
+            or
+            (
+              time() * (0 * webhook_requests_total{outcome="success"} + 1)
+              and (webhook_requests_total{outcome="success"} > 0)
+              unless webhook_requests_total{outcome="success"} offset 10m
+            )
+            or
+            last_over_time(baukit:webhook_edge_last_seen:timestamp_seconds[7d])
+          ) > time() - 90 * 86400

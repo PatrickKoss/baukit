@@ -138,8 +138,9 @@ data:
       # The connector labels an arrow with service.name, which a pod can set to anything. The name
       # becomes <namespace>/<deployment> as the Kubernetes API knows it. Flagger's primary counts as
       # the deployment it was copied from. A span from an unknown pod has no name and gives no arrow.
-      # The callee of an unanswered client span is server.address, which baukit-egress limits to
-      # hosts the operator listed. Other libraries record any host, so their value is dropped.
+      # The callee of an unanswered client span is the server.address that the caller reported.
+      # baukit-egress reports only hosts the operator listed. Other libraries record any host, so
+      # their value is dropped.
       transform/service-graph-names:
         error_mode: ignore
         trace_statements:

@@ -52,6 +52,7 @@ METRICS = {
     "traces_service_graph_request_server_seconds",
 }
 LABELS = {"client", "server", "connection_type", "failed"}
+INVENTED_HOSTS = 5
 SPAN_NANOSECONDS = 10_000_000
 FORGED = "forged"
 CLAIMS = {
@@ -305,6 +306,10 @@ def send_calls(collector: Collector) -> tuple[set[Arrow], dict[str, str], str]:
     single("shop", "egress.request", {"server.address": "user-chosen"})
     expected.add(("shop/other", "user-chosen", "virtual_node"))
     single(None, "egress.request", {"server.address": "from-an-unknown-pod.example"})
+    for number in range(INVENTED_HOSTS):
+        host = f"invented-{number}.example"
+        single("shop/inventor", "egress.request", {"server.address": host})
+        expected.add(("shop/inventor", host, "virtual_node"))
 
     client, server = call("shop/late", "billing/api")
     collector.send(server)
