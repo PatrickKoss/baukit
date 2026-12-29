@@ -482,7 +482,8 @@ impl Caller {
     ///         .bind(to)
     ///         .execute(&mut *transaction)
     ///         .await?;
-    ///     let touched = [Touches::new(NOTES_WRITE, &[from, to])];
+    ///     let notebooks = [from, to];
+    ///     let touched = [Touches::new(NOTES_WRITE, &notebooks)];
     ///     caller
     ///         .recheck_objects(&mut transaction, owner_id, &touched, clock)
     ///         .await?;
