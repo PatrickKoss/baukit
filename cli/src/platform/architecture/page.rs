@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     JSON_PATH, OBSERVED_PATH,
-    drawing::{Drawing, is_from_client, name},
+    drawing::{Drawing, REPORTED, is_from_client, is_only_reported, name},
 };
 use crate::platform::{
     edges::{KindRole, MAP_CONFIG_PATH, MapConfig},
@@ -187,6 +187,10 @@ impl Writer<'_> {
         self.line("- A solid arrow is a call that was seen in traffic.");
         self.line("- A dotted arrow is a call that a file declares and nobody saw.");
         self.line("- A dashed grey arrow is a network flow that no file explains.");
+        self.line(&format!(
+            "- An arrow with the text \"{REPORTED}\" was seen in a trace, and only the calling pod says \
+             whom it called. A pod can invent a host. Without a declaration the arrow is dashed grey."
+        ));
         self.line(
             "- A dashed black arrow, in the picture of requests, goes through a Kubernetes object: the \
              app writes the object and the platform part acts on it.",
@@ -342,6 +346,7 @@ impl Writer<'_> {
             Answer::Unknown => "not stated".to_owned(),
         };
         let state = match call.active {
+            _ if is_only_reported(edge) => REPORTED,
             Answer::Yes => "on",
             Answer::No => "off here",
             Answer::Unknown => "not stated",

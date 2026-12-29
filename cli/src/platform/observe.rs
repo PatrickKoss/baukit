@@ -14,16 +14,14 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-use super::graph::Graph;
+use super::{
+    architecture::{JSON_PATH, OBSERVED_PATH},
+    graph::Graph,
+};
 use crate::policy::Tools;
 use declared::Declared;
 use prometheus::{ClusterPrometheus, Traffic};
 pub use ticket::destinations_rule;
-
-/// The map with the declared calls, relative to the root of the GitOps repository.
-const MAP_PATH: &str = "docs/platform-architecture.json";
-/// What this command writes, relative to the root of the GitOps repository.
-pub const OBSERVED_PATH: &str = "observed.json";
 
 #[derive(Debug, Clone)]
 pub struct ObserveRequest {
@@ -48,7 +46,7 @@ pub fn observe(request: &ObserveRequest, tools: &impl Tools) -> Result<Vec<Strin
         "there is no kubeconfig at {}",
         request.kubeconfig.display()
     );
-    let path = request.root.join(MAP_PATH);
+    let path = request.root.join(JSON_PATH);
     let text = fs::read_to_string(&path).with_context(|| {
         format!(
             "reading {}; run `baukit platform architecture --write` first",

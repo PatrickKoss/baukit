@@ -14,6 +14,8 @@ const SINGLE_COLUMN: usize = 12;
 const NAMES_PER_LINE: usize = 3;
 /// The drawing program breaks a longer name into lines.
 const UNBROKEN_NAME: usize = 18;
+/// The text of an arrow to a callee that nothing but the calling pod names.
+pub const REPORTED: &str = "reported by the caller";
 const POPULAR: &str = "popular";
 const STYLES: [(&str, &str); 5] = [
     ("actor", "fill:#ffffff,stroke:#5f6368,color:#202124"),
@@ -27,6 +29,8 @@ const STYLES: [(&str, &str); 5] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Fact {
     Declared,
+    /// The calling pod names the callee, and nothing confirms it.
+    Reported,
     /// Metrics or traces show the call.
     Seen,
     /// The network shows packets, not what they are for.
@@ -55,6 +59,10 @@ impl Arrow {
         );
     }
 
+    fn is_reported(&self) -> bool {
+        self.facts.contains(&Fact::Reported) && !self.facts.contains(&Fact::Seen)
+    }
+
     fn line(&self) -> Line {
         let has = |fact| self.facts.contains(&fact);
         if has(Fact::Request) {
@@ -72,6 +80,7 @@ impl Arrow {
 fn fact(evidence: EvidenceType) -> Option<Fact> {
     match (evidence, evidence.level()) {
         (EvidenceType::Flow, _) => Some(Fact::Flow),
+        (EvidenceType::CallerReport, _) => Some(Fact::Reported),
         (_, Level::Observed) => Some(Fact::Seen),
         (_, Level::Configured | Level::Stated) => Some(Fact::Declared),
         (_, Level::Allowed) => None,
@@ -104,6 +113,13 @@ fn label_of(edge: &Edge) -> Option<String> {
             None => edge.protocol.clone(),
         }),
     }
+}
+
+/// Whether only the calling pod says that this call exists.
+pub fn is_only_reported(edge: &Edge) -> bool {
+    edge.evidence
+        .iter()
+        .all(|evidence| evidence.kind == EvidenceType::CallerReport)
 }
 
 pub fn is_from_client(edge: &Edge) -> bool {
@@ -213,7 +229,12 @@ impl Drawing {
                 continue;
             };
             if drawn.insert((from, to)) {
-                let labels: Vec<&str> = arrow.labels.iter().map(String::as_str).collect();
+                let labels: Vec<&str> = arrow
+                    .labels
+                    .iter()
+                    .map(String::as_str)
+                    .chain(arrow.is_reported().then_some(REPORTED))
+                    .collect();
                 chart.arrow(from, to, &labels, arrow.line());
             }
         }

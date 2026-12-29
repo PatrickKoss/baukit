@@ -18,7 +18,7 @@ components:
   kyverno: true
   observability: true
   # Inert without the service graph of observability-stack and a declared list of destinations.
-  platform-map: true
+  service-map: true
   kured: true
   # Inert without the keycloak base: every rule selects container="keycloak".
   keycloak: true

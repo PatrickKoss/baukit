@@ -11,10 +11,11 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use baukit_cli::{
     platform::{
-        architecture::{JSON_PATH, MapRequest, Mode, PAGE_PATH, draw, run},
+        architecture::{JSON_PATH, MapRequest, Mode, OBSERVED_PATH, PAGE_PATH, draw, run},
         edges::{MapConfig, custom_resources, direct_calls},
         graph::{Edge, EdgeKind, EvidenceType, Graph},
         lock::Lock,
+        observe::{ObserveRequest, observe},
         render::{ChartAccess, RenderRequest, Rendered, RenderedObject, Revisions, render},
     },
     policy::{ProcessTools, ToolOutput, Tools},
@@ -646,5 +647,65 @@ fn a_job_with_the_time_in_its_name_leaves_the_map_current() -> Result<()> {
     job("1700003600")?;
     let (lines, failed) = architecture(&platform, &tools, Mode::Check)?;
     assert!(!failed, "{lines:?}");
+    Ok(())
+}
+
+/// Prometheus behind kubectl, with one proven call from orders to the hub.
+struct RecordedPrometheus;
+
+impl Tools for RecordedPrometheus {
+    fn run(&self, _program: &str, args: &[String]) -> Result<ToolOutput> {
+        let query = args.last().context("a query")?;
+        let series = if query.contains("kube_namespace_labels") {
+            json!([
+                {"metric": {"namespace": "orders-testing"}},
+                {"metric": {"namespace": "billing-testing"}},
+                {"metric": {"namespace": "suite-hub-testing"}},
+            ])
+        } else if query.contains("service_graph_edge_last_seen") {
+            json!([{"metric": {
+                "client": "orders-testing/orders",
+                "server": "suite-hub-testing/suite-hub",
+            }}])
+        } else {
+            json!([])
+        };
+        Ok(ToolOutput {
+            success: true,
+            stdout: json!({"status": "success", "data": {"result": series}}).to_string(),
+            stderr: String::new(),
+        })
+    }
+}
+
+#[test]
+fn an_observed_call_turns_solid_and_the_others_stay_dotted() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let root = platform.path("platform");
+    architecture(&platform, &tools, Mode::Write)?;
+    let before = fs::read_to_string(root.join(PAGE_PATH))?;
+    assert!(!before.contains(" --> "), "{before}");
+
+    let kubeconfig = platform.path("cluster.yaml");
+    fs::write(&kubeconfig, "")?;
+    let request = ObserveRequest {
+        root: root.clone(),
+        kubeconfig,
+        destinations_rule: None,
+    };
+    observe(&request, &RecordedPrometheus)?;
+    let first = fs::read_to_string(root.join(OBSERVED_PATH))?;
+    let (_, is_stale) = architecture(&platform, &tools, Mode::Check)?;
+    assert!(is_stale);
+    architecture(&platform, &tools, Mode::Write)?;
+    let page = fs::read_to_string(root.join(PAGE_PATH))?;
+    assert!(page.contains("app_orders --> app_suite_hub"), "{page}");
+    assert!(page.contains("app_billing -.-> app_suite_hub"), "{page}");
+
+    observe(&request, &RecordedPrometheus)?;
+    assert_eq!(fs::read_to_string(root.join(OBSERVED_PATH))?, first);
+    let (lines, is_stale) = architecture(&platform, &tools, Mode::Check)?;
+    assert!(!is_stale, "{lines:?}");
     Ok(())
 }

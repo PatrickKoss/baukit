@@ -111,7 +111,7 @@ fn pair(client: &str, server: &str) -> Value {
 fn checkout(map: &str) -> Result<(TempDir, ObserveRequest)> {
     let root = TempDir::new()?;
     fs::create_dir(root.path().join("docs"))?;
-    fs::write(root.path().join(MAP_PATH), map)?;
+    fs::write(root.path().join(JSON_PATH), map)?;
     let kubeconfig = root.path().join(KUBECONFIG);
     fs::write(&kubeconfig, "")?;
     let request = ObserveRequest {

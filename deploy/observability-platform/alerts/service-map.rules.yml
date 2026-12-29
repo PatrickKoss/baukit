@@ -1,5 +1,5 @@
 groups:
-  - name: baukit-platform-map
+  - name: baukit-service-map
     rules:
       # Silent until `baukit platform observe --destinations-rule` has written the declared list.
       - alert: BaukitEgressDestinationUndeclared
@@ -15,7 +15,7 @@ groups:
           group(last_over_time(baukit:egress_destination_declared:info[15m]))
         labels:
           severity: warning
-          component: platform-map
+          component: service-map
         annotations:
           summary: 'An app in {{ $labels.namespace }} calls {{ $labels.destination }}, which no inventory lists'
           description: >-

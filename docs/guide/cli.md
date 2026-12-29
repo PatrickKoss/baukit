@@ -51,11 +51,13 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 | `baukit platform architecture` | Maps which app calls which app, platform part and vendor, from the manifests of a GitOps repository. See [`baukit platform architecture`](#baukit-platform-architecture). |
+| `baukit platform observe` | Reads from the Prometheus of a cluster which calls were seen and compares them with that map. See [`baukit platform observe`](#baukit-platform-observe). |
 
 `new`, `doctor`, `generate`, `release`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict,
 `models trace` and `models verify` on a rejected trace, and `models coverage` on a gap; all four exit 2 when
-they cannot run. `platform architecture` exits 1 when `--check` finds a stale file and 2 when it cannot run. The
+they cannot run. `platform architecture` exits 1 when `--check` finds a stale file and 2 when it cannot run.
+`platform observe` exits 0 whatever the comparison finds, and 1 when it cannot run. The
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
 
 ## `baukit new`
@@ -1004,13 +1006,66 @@ role = "request"
 
 Without an `observed.json` in the root of the GitOps repository nobody has seen a call, so every arrow is dotted or
 dashed. `observed.json` has the format of the JSON file above with `"source": "observed"`. A call that its
-metrics or traces show gets a solid arrow. A network flow that no file explains gets a dashed grey one.
+metrics or traces show gets a solid arrow. [`baukit platform observe`](#baukit-platform-observe) writes the file. When
+only the calling pod names the callee, the arrow has the text "reported by the caller" and stays dotted, or dashed
+grey if no file declares the call. A network flow that no file explains gets a dashed grey one.
 
 `## Gaps` in the page starts with what no render can know, such as an address that exists only in a Secret or a CI
 job that writes to Git. After it comes each gap of this platform with its file, such as a chart that isn't cached.
 An app that holds a public address only to name it gets one line with the variables and no arrow. An object of the
 GitOps repository that belongs to the whole cluster, such as a `ClusterIssuer`, has no owner. It gets neither an arrow
 nor a line.
+
+## `baukit platform observe`
+
+```sh
+baukit platform observe --kubeconfig FILE [--root DIR] [--destinations-rule FILE]
+```
+
+Asks the Prometheus of a cluster, through the Kubernetes API with `kubectl`, which calls were seen. It writes
+`observed.json` into the root of the GitOps repository and prints the comparison with
+`docs/platform-architecture.json`:
+
+```text
+declared and seen: 14
+declared, never seen: app/orders -> external/example-mail (mail)
+seen, not declared: app/billing -> external/unknown:rates (rates)
+wrote observed.json
+```
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--kubeconfig FILE` | required | The cluster. The command never uses the current context. A cluster without any app namespace of the map is an error. |
+| `--root DIR` | `.` | The checkout of the GitOps repository. |
+| `--destinations-rule FILE` | off | Also writes a `PrometheusRule` with every declared destination to this path below the root. |
+
+Run `baukit platform architecture --write` before it, for the declared calls, and again after it, to draw what was
+seen. `observed.json` holds no counts, times, pod names or IP addresses, so it changes only when a call appears or
+is 90 days old.
+
+The kubeconfig needs `get` on `services/proxy` in the namespace `observability`. The cluster needs the recording rules
+of the charts `baukit-observability` and `baukit-platform-observability`, which remember each call for 90 days. Until
+they have run for 90 days, "never seen" means "not since the rules were installed".
+
+| Source | Shows | Who says it |
+| --- | --- | --- |
+| `egress_requests_total` | Calls through `baukit-egress`, by destination | The calling pod. The namespace and container come from the Kubernetes API. |
+| `webhook_requests_total` with `outcome="success"` | Webhooks that an app accepted, by sender | The receiving pod, after it checked the signature. Refused calls don't count, because anyone can send one. |
+| Service graph, a span from both ends | Calls between workloads | The Kubernetes API names both ends. |
+| Service graph, a span from the caller | Calls to a host | The Kubernetes API names the caller, and the caller names the host. |
+
+The last row has the evidence `caller-report` in `observed.json`, because a pod can invent a host. It counts for one
+day, not for 90. When one workload reports more than 20 hosts that no file lists, the file has a gap with the name of
+the workload and none of the hosts.
+
+Nothing looks for other connections. A database call, or a process without `baukit-egress` and without traces, isn't
+in the comparison.
+
+### Get an alert for an unlisted destination
+
+Commit the file of `--destinations-rule` where Flux applies it. The alert `BaukitEgressDestinationUndeclared` then
+fires when an app calls a destination that has no `[egress.<name>]` entry in its `data-inventory.toml`. Without the
+file it never fires. Write the file again whenever an inventory changes.
 
 ## The control catalog
 

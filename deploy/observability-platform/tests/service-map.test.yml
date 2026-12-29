@@ -1,6 +1,6 @@
 rule_files:
-  - ../recording-rules/platform-map.last-seen.rules.yml
-  - ../alerts/platform-map.rules.yml
+  - ../recording-rules/service-map.last-seen.rules.yml
+  - ../alerts/service-map.rules.yml
 evaluation_interval: 5m
 tests:
   - name: a single call between workloads is known on day 80 and gone on day 91
@@ -39,7 +39,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              component: platform-map
+              component: service-map
               namespace: shop
               destination: rates
             exp_annotations:
