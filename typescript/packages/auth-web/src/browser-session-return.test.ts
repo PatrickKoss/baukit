@@ -236,6 +236,18 @@ describe('a page with a one-time code', () => {
     expect(client.takeReturnRoute()).toBeUndefined();
   });
 
+  it('stays when another tab renews the token of the same account before the app took it', async () => {
+    const { browser } = holdingBackend();
+    const [tab, other] = [browser.tab(), browser.tab()];
+    await load(tab).login({ returnRoute: ROUTE });
+    const client = answer(tab, { code: 'c' });
+    await client.handleCallback();
+
+    await load(other).getAccessToken({ forceRefresh: true });
+
+    expect(client.takeReturnRoute()).toBe(ROUTE);
+  });
+
   it('is gone when another tab signs in as another account before the app took it', async () => {
     const { server, browser, now } = setup();
     let subject = 'user-1';
