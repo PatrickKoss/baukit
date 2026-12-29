@@ -29,7 +29,7 @@ const BALANCE = {
 function setup() {
   const sent: string[] = [];
   const identified: string[] = [];
-  const network = { held: false, tokenRead: Promise.resolve() };
+  const network = { held: false };
   let storeReports = (): void => undefined;
   const port: PurchasesPort = {
     ...createNoopPurchasesPort(),
@@ -46,7 +46,7 @@ function setup() {
   const backend = createAccountPlanBackend({
     baseUrl: '',
     fetch: async (path, { passNetworkHold }) => {
-      await network.tokenRead;
+      await Promise.resolve();
       if (network.held && passNetworkHold !== true) {
         throw Object.assign(new Error('held'), { kind: 'unavailable' });
       }
@@ -91,18 +91,12 @@ describe('PurchaseSession.refresh while network failures hold the origin', () =>
   it('sends one request for the presses during an automatic start', async () => {
     const { sent, identified, network, session, backend } = setup();
     network.held = true;
-    const reads = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()] as const;
-
-    network.tokenRead = reads[0].promise;
-    const unpressed = Promise.allSettled([session.start(backend), session.refresh()]);
-    reads[0].resolve(undefined);
-    expect((await unpressed).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    const unpressed = await Promise.allSettled([session.start(backend), session.refresh()]);
+    expect(unpressed.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
     expect(sent).toEqual([]);
 
-    network.tokenRead = reads[1].promise;
     const press = { passNetworkHold: true };
     const calls = [session.start(backend), session.refresh(press), session.refresh(press)];
-    reads[1].resolve(undefined);
     await Promise.all(calls);
     expect(sent).toEqual(['/me/entitlement']);
     expect(identified).toEqual(['suite|alice']);

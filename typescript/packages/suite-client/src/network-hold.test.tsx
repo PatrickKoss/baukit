@@ -92,11 +92,11 @@ describe('useSuiteAuthorize while network failures hold the origin', () => {
   it('sends the requests of retry and none for a page that loads by itself', async () => {
     const network = new MockFetch().enqueue(new TypeError('offline'));
     const { wrapper } = runtimeOn(network);
-    const page = () =>
+    const usePage = () =>
       useSuiteAuthorize({ query: AUTHORIZE_QUERY, restoring: false, signedIn: true, auth });
-    renderHook(page, { wrapper }).unmount();
+    renderHook(usePage, { wrapper }).unmount();
     await settled();
-    const { result } = renderHook(page, { wrapper });
+    const { result } = renderHook(usePage, { wrapper });
     await settled();
     expect(network.requests).toHaveLength(1);
     expect(result.current.state.type).toBe('failed');
