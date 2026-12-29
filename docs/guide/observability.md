@@ -80,7 +80,7 @@ selects the canary's traces and `=~ ".*-primary"` the primary's.
 worker runtime adds the `worker_*` metrics. The observability pack ships 90-day
 edge recording rules (`baukit-edges.rules.yml` and `service-map.last-seen.rules.yml`),
 `BaukitEgressDestinationUndeclared` (inert until a generated `destinations_rule`
-file is mounted), the five `BaukitAuditArchive*` alerts, and webhook and audit
+file is mounted), the `BaukitAuditArchive*` alerts, and webhook and audit
 archive panels in the service overview dashboard. The OpenTelemetry collector
 counts calls between workloads before tail sampling as
 `traces_service_graph_request_total` on port 8889. You do not record these

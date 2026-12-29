@@ -45,7 +45,7 @@ rule_files:
   - /etc/prometheus/rules/baukit-alerts/*.rules.yml
 ```
 
-Load recording rules before evaluating alerts. Prometheus evaluates groups independently, so allow at least one recording interval after deployment before interpreting alert state. The `baukit-edges.rules.yml` recording rules remember egress calls and accepted webhooks for 90 days for platform observation. Alert rules include the five audit archive alerts (`BaukitAuditArchiveBroken`, `BaukitAuditArchiveOverdue`, `BaukitAuditArchiveStale`, `BaukitAuditArchiveExpiredHeld`, and `BaukitAuditArchiveRefused`).
+Load recording rules before evaluating alerts. Prometheus evaluates groups independently, so allow at least one recording interval after deployment before interpreting alert state. The `baukit-edges.rules.yml` recording rules remember egress calls and accepted webhooks for 90 days for platform observation. Alert rules include the audit archive alerts (`BaukitAuditArchiveBroken`, `BaukitAuditArchiveOverdue`, `BaukitAuditArchiveStale`, `BaukitAuditArchiveExpiredHeld`, and `BaukitAuditArchiveRefused`).
 
 ## SLO and threshold tuning
 

@@ -217,7 +217,7 @@ Item writes outside `account_layers` fail with `RepositoryError::NoWriteFence`
 (500); tests that write without a request open a scope with
 `sessions::system_writes`. Integration tests share one port set (`TestPorts` in
 `backend/tests/support/ports.rs`), and
-`{{ context.app_name }}_bin::product_credential_stores` returns the stores
+`{{ context.app_crate }}_bin::product_credential_stores` returns the stores
 behind `product_credentials`.
 
 Configure the deletion API credential and the root key of the data keys as described
