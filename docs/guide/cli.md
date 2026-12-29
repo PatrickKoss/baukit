@@ -157,6 +157,9 @@ A line that starts with `note: warning:` never fails doctor. One of them names e
 `mobile/app` and `mobile/src` that still shows the template label `BAUKIT MOBILE`. Put the name of
 your product there.
 
+A product with a web app or PWA and a bundled Keycloak also gets a `note:` when no `package.json` in `web`,
+`mobile`, `e2e` or the root lists `@playwright/test`. `make keycloak-theme-browser-test` needs it.
+
 ## `baukit generate`
 
 All four run from the product root.

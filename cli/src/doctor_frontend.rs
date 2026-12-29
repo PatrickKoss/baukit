@@ -13,6 +13,12 @@ pub(crate) struct PackageDependencies {
     dev_dependencies: BTreeMap<String, String>,
 }
 
+impl PackageDependencies {
+    pub(crate) fn lists(&self, dependency: &str) -> bool {
+        self.dependencies.contains_key(dependency) || self.dev_dependencies.contains_key(dependency)
+    }
+}
+
 pub(crate) const EXPO_WEB_SHAPE_DEPENDENCY: &str = "expo-router";
 /// Present in a Vite web app only; a web app that renders the Expo routes has its own client.
 pub(crate) const VITE_WEB_ONLY_FILES: &[&str] = &["web/src/runtime-config.ts"];
@@ -107,9 +113,7 @@ pub(crate) fn validate_frontend_capability(
             .iter()
             .chain(target_dependencies)
         {
-            if !sections.dependencies.contains_key(*dependency)
-                && !sections.dev_dependencies.contains_key(*dependency)
-            {
+            if !sections.lists(dependency) {
                 failures.push(format!(
                     "{capability}/package.json is missing dependency `{dependency}`"
                 ));
