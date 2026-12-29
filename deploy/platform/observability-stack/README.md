@@ -213,8 +213,10 @@ trace with an error span or longer than 1s, keep every trace whose
 `deployment.environment.name` is `local`, `testing` or `staging`, and in
 `production` keep 25% of the traces with a `baukit.protocol` span event and
 10% of the rest. The collector decides 10s after a trace's first span, so it
-needs every span of a trace in one replica. It runs one replica; a second
-needs a trace-ID-aware load balancer in front.
+needs every span of a trace in one replica. `lint/check_collector_replicas.py`
+runs in `validate.sh` and fails when a base or overlay gives a collector with
+`tail_sampling` a second replica, a rolling update or an autoscaler. A second
+replica needs a trace-ID-aware load balancer in front, and a change of that check.
 
 The collector exports its own metrics on 8888 through a PodMonitor.
 `BaukitOtelCollectorRefusedSpans` fires when the receiver refuses spans

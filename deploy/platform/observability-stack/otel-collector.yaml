@@ -166,8 +166,6 @@ metadata:
     app.kubernetes.io/name: otel-collector
     app.kubernetes.io/part-of: baukit-platform
 spec:
-  # Tail sampling needs every span of a trace in one process. More replicas need a
-  # trace-id-aware load balancer in front.
   replicas: 1
   strategy:
     type: Recreate
