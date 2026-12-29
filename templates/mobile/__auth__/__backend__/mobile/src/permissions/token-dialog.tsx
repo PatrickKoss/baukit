@@ -9,8 +9,8 @@ import {
   type TokenForm,
 } from '@baukit/api-runtime/permissions';
 
-import { ExpiryField, PermissionFields, TextField } from './form-fields';
-import { LimitFields } from './limit-fields';
+import { AccessFields } from './access-fields';
+import { ExpiryField, TextField } from './form-fields';
 import { PageDialog, type DialogState } from './page-dialog';
 import { useTexts } from './texts';
 import { useFormErrors } from './use-form-errors';
@@ -26,14 +26,16 @@ export function TokenDialog({
   const { t } = useTexts();
   const [form, setForm] = useState(() => newTokenForm(known));
   const name = useRef<TextInput>(null);
-  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, { name });
+  const errors = useFormErrors(state.failure, {
+    name,
+  });
   const change = (patch: Partial<TokenForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
     const fields = invalidTokenFields(known, form);
-    mark(fields);
-    if (fields.length === 0) onSubmit(newToken(form));
+    errors.mark(fields);
+    if (fields.length === 0) onSubmit(newToken(known, form));
   };
   return (
     <PageDialog
@@ -43,7 +45,7 @@ export function TokenDialog({
       title={t('form.newTokenTitle')}
     >
       <TextField
-        error={errorOf('name', t('fieldError.name'))}
+        error={errors.errorOf('name', t('fieldError.name'))}
         help={t('form.nameHelp')}
         inputRef={name}
         label={t('form.name')}
@@ -52,25 +54,16 @@ export function TokenDialog({
         }}
         value={form.name}
       />
-      <PermissionFields
-        error={errorOf('permissions', t('fieldError.permissions'))}
-        held={[]}
-        known={known}
-        onChange={(permissions) => {
-          change({ permissions });
-        }}
-        selected={form.permissions}
-      />
-      <LimitFields
-        errorOf={errorOf}
+      <AccessFields
+        errors={errors}
         form={form}
-        inputRefs={limitInputs}
         known={known}
         onChange={change}
+        permissionsError={t('fieldError.permissions')}
       />
       <ExpiryField
         days={form.expiresInDays}
-        error={errorOf('expiresInDays', t('fieldError.expiry'))}
+        error={errors.errorOf('expiresInDays', t('fieldError.expiry'))}
         onChange={(days) => {
           if (days !== undefined) change({ expiresInDays: days });
         }}

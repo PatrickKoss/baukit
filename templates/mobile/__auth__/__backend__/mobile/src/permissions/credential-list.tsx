@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../action-button';
 import { Notice } from './notice';
+import { useObjectTexts } from './object-texts';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
 import type { AccountLoad } from './use-account-load';
@@ -71,6 +72,7 @@ export function CredentialRow({
   readonly children: ReactNode;
 }): ReactElement {
   const { t, day, label, limits, state } = useTexts();
+  const objects = useObjectTexts();
   const styles = usePermissionStyles();
   const { createdAt, lastUsedAt, permissions } = credential;
   return (
@@ -84,7 +86,7 @@ export function CredentialRow({
       {permissions.map((scope) => (
         <Text key={scope} style={styles.text}>{`• ${label(scope)}`}</Text>
       ))}
-      {limits(known, credential).map((line) => (
+      {[...objects.chosen(credential), ...limits(known, credential)].map((line) => (
         <Text key={line} style={styles.text}>
           {line}
         </Text>
