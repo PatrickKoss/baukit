@@ -1,0 +1,39 @@
+[package]
+name = "baukit-archive-s3"
+description = "S3 object storage for the baukit audit archive, with all requests sent through baukit-egress."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+baukit-audit = { workspace = true, features = ["archive"] }
+baukit-egress.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+object_store.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+baukit-audit = { path = "../baukit-audit", features = ["archive", "test-support"] }
+baukit-test = { path = "../baukit-test" }
+metrics.workspace = true
+metrics-util.workspace = true
+testcontainers.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
