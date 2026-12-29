@@ -8,6 +8,7 @@ import {
   isSameSet,
   newResources,
   objectChoices,
+  savedChoice,
   type ObjectChoices,
 } from './chosen-objects.js';
 import {
@@ -34,14 +35,17 @@ import {
 import { requestFailure, type RequestFailure } from './request-failure.js';
 
 export {
-  blockedByChoice,
   chosenCounts,
   invalidObjectTypes,
   isChoiceFull,
+  isClosedByChoice,
+  lostChoices,
   MAX_CHOSEN_OBJECTS,
   objectChoice,
   objectTypes,
+  usablePermissions,
   withObject,
+  type LostChoices,
   type ObjectChoice,
   type ObjectChoices,
 } from './chosen-objects.js';
@@ -165,9 +169,12 @@ export function newTokenForm(known: readonly Permission[]): TokenForm {
   };
 }
 
-/** The body that creates the token of `form`. Throws for a limit or a choice that `invalidTokenFields` names. */
-export function newToken(form: TokenForm): NewApiToken {
-  const { name, permissions, objects, expiresInDays } = form;
+/**
+ * The body that creates the token of `form`, without the permissions that a choice of objects closes.
+ * Throws for a limit or a choice that `invalidTokenFields` names.
+ */
+export function newToken(known: readonly Permission[], form: TokenForm): NewApiToken {
+  const { name, permissions, objects, expiresInDays } = savedChoice(known, form);
   return {
     name: name.trim(),
     permissions,
@@ -199,8 +206,8 @@ export function invalidTokenFields(
   const invalid: PermissionField[] = [];
   if (form.name.trim() === '' || isTooLong(form.name)) invalid.push('name');
   if (form.permissions.length === 0) invalid.push('permissions');
-  if (invalidObjectTypes(form.objects).length > 0) invalid.push('resources');
-  invalid.push(...invalidLimitFields(known, form));
+  if (invalidObjectTypes(known, form).length > 0) invalid.push('resources');
+  invalid.push(...invalidLimitFields(known, savedChoice(known, form)));
   if (!isLifetime(form.expiresInDays)) invalid.push('expiresInDays');
   return invalid;
 }
@@ -225,24 +232,25 @@ export function grantForm(grant: AgentGrant): GrantForm {
 
 /**
  * The body that saves `form`. What the person did not change goes back as the server sent it, and an
- * unchanged daily limit or choice of objects is left out. Throws for a limit or a choice that
+ * unchanged daily limit or choice of objects is left out. Permissions that a choice of objects closes
+ * are not saved, and neither is a choice that no permission uses. Throws for a limit or a choice that
  * `invalidGrantFields` names.
  */
 export function grantChange(
+  known: readonly Permission[],
   grant: AgentGrant,
   form: GrantForm,
   now: number = Date.now(),
 ): AgentGrantChange {
+  const { permissions, objects } = savedChoice(known, form);
   const label = form.label.trim();
   const saved = grant.label ?? '';
   const lifetime = (form.expiresInDays ?? 0) * DAY_MS;
   const longest = MAX_LIFETIME_DAYS * DAY_MS - CLOCK_MARGIN_MS;
   return {
     label: (label === saved.trim() ? saved : label) || null,
-    permissions: isSameSet(grant.permissions, form.permissions)
-      ? grant.permissions
-      : form.permissions,
-    ...changedResources(grant, form.objects),
+    permissions: isSameSet(grant.permissions, permissions) ? grant.permissions : permissions,
+    ...changedResources(grant, objects),
     ...changedLimits(grant, form),
     expiresAt:
       form.expiresInDays === undefined
@@ -252,12 +260,17 @@ export function grantChange(
 }
 
 /** Whether saving `form` would change the grant. */
-export function isGrantChanged(grant: AgentGrant, form: GrantForm): boolean {
+export function isGrantChanged(
+  known: readonly Permission[],
+  grant: AgentGrant,
+  form: GrantForm,
+): boolean {
+  const { permissions, objects } = savedChoice(known, form);
   return (
     form.expiresInDays !== undefined ||
     form.label.trim() !== (grant.label ?? '').trim() ||
-    !isSameSet(grant.permissions, form.permissions) ||
-    areObjectsChanged(grant, form.objects) ||
+    !isSameSet(grant.permissions, permissions) ||
+    areObjectsChanged(grant, objects) ||
     isLimitChanged(grant, form)
   );
 }
@@ -272,8 +285,8 @@ export function invalidGrantFields(
 ): readonly PermissionField[] {
   const invalid: PermissionField[] = [];
   if (isTooLong(form.label)) invalid.push('label');
-  if (invalidObjectTypes(form.objects).length > 0) invalid.push('resources');
-  invalid.push(...invalidLimitFields(known, form));
+  if (invalidObjectTypes(known, form).length > 0) invalid.push('resources');
+  invalid.push(...invalidLimitFields(known, savedChoice(known, form)));
   if (form.expiresInDays !== undefined && !isLifetime(form.expiresInDays)) {
     invalid.push('expiresAt');
   }

@@ -484,7 +484,7 @@ form = {
 };
 const invalid = invalidTokenFields(known, form); // the fields to mark; create the token only when it is empty
 try {
-  const { token } = await client.createApiToken(newToken(form));
+  const { token } = await client.createApiToken(newToken(known, form));
 } catch (error) {
   const failure = permissionFailure(error); // { code: 'token_limit_reached', limit: 20 }, ...
 }
@@ -493,14 +493,16 @@ try {
 - `token` is the secret, and only this answer holds it. Keep it in the state of the page that shows it. Never put it into storage, a query cache, a URL, a log or an analytics event.
 - `groupPermissions(known, held)` puts a scope that the server no longer lists into the group `unknown`. Show it, so that a person can remove it.
 - `addedRisks(known, before, selected)` names the added scopes that delete, send, spend or fetch.
-- `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing. It holds a daily limit only when the person changed it. `null` removes one.
+- `grantChange(known, grant, form)` builds the whole body of a change, with the old value where the person changed nothing. It holds a daily limit only when the person changed it. `null` removes one.
 - A form holds `writeLimitPerDay` and `spendLimitPerDay` as the typed texts, and an empty text is no limit. `newToken` and `grantChange` throw a `RangeError` for a text that `invalidTokenFields` or `invalidGrantFields` names, so a typing mistake never becomes "no limit".
 - As soon as a permission with the action `spend` is chosen, `needsSpendLimit` is true and the form needs a daily spending limit. `limitFields(known, credential)` names the limits to show: the one for spending only when the product has such a permission or the credential has the limit.
 - A permission with `within`, such as `item`, can be limited to chosen objects of that type. `objectTypes(known, form)` names the types to offer "all" or "only chosen" for. It is empty when no checked permission has `within`.
 - `form.objects` holds the choice of each type. Read it with `objectChoice(form, type)` and change it with `withObject(choice, id, chosen)`, which stops at `MAX_CHOSEN_OBJECTS`, 100. "Only chosen" without an object makes the form invalid with the field `resources`, and `newToken` and `grantChange` throw a `RangeError` for it. It never becomes "all".
 - `grantChange` holds `resources` only when the person changed the choice. `null` opens the grant to all objects.
 - `client.selectableObjects(type, { search, cursor })` reads one page of objects to choose from. `client.chosenObjects(type, ids)` reads the names of the chosen ones, and an object without a name in the answer no longer exists. Keep the names in memory only.
-- `blockedByChoice(known, form)` names the checked permissions that do not work with the choice. `chosenCounts(credential)` counts the chosen objects for a list.
+- With a choice, only permissions whose type is limited too work. `isClosedByChoice(known, form, scope)` tells which ones to mark as not available. `newToken` and `grantChange` leave them out, and `usablePermissions(known, form)` names the ones that stay.
+- When the last permission of a limited type goes off, its choice goes away with it. `lostChoices(known, form)` names these types. With `opensAll` no limit is left and the remaining permissions cover all objects, so always show it.
+- `chosenCounts(credential)` counts the chosen objects for a list.
 - The client refuses a list of tokens or grants in which `resources` is empty or malformed, so that a limited one never shows as one for all.
 - `nextLimitReset()` is the next midnight in UTC, when the daily counts start again. Show it in local time.
 - `daily_limit_reached` and `operation_id_reused` come from calls with a token or a grant. A session has no daily limit.

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { ApiError, createApiFetch } from './index.js';
 import {
-  blockedByChoice,
   chosenCounts,
   createPermissionsClient,
   grantChange,
@@ -11,13 +10,16 @@ import {
   invalidObjectTypes,
   invalidTokenFields,
   isChoiceFull,
+  isClosedByChoice,
   isGrantChanged,
+  lostChoices,
   MAX_CHOSEN_OBJECTS,
   newToken,
   newTokenForm,
   objectChoice,
   objectTypes,
   permissionFailure,
+  usablePermissions,
   withObject,
   type AgentGrant,
   type ObjectChoices,
@@ -32,7 +34,9 @@ const READ: Permission = {
 };
 const WRITE: Permission = { ...READ, scope: 'items:write', action: 'write', onByDefault: false };
 const REPORTS: Permission = { scope: 'reports:read', action: 'read', onByDefault: false };
-const KNOWN = [READ, WRITE, REPORTS];
+const FOLDERS: Permission = { ...READ, scope: 'folders:read', within: 'folder' };
+const SPEND: Permission = { scope: 'items:spend', action: 'spend', onByDefault: false };
+const KNOWN = [READ, WRITE, REPORTS, FOLDERS, SPEND];
 const GRANT: AgentGrant = {
   id: 'grant-1',
   clientId: 'assistant',
@@ -42,7 +46,7 @@ const GRANT: AgentGrant = {
   active: true,
 };
 const LIMITED: AgentGrant = { ...GRANT, resources: { item: ['a', 'b'] } };
-const TOKEN = { ...newTokenForm(KNOWN), name: 'Backup' };
+const TOKEN = { ...newTokenForm(KNOWN), name: 'Backup', permissions: ['items:read'] };
 const only = (...ids: string[]): ObjectChoices => ({ item: { onlyChosen: true, ids } });
 const many = (count: number): string[] =>
   Array.from({ length: count }, (_, at) => `id-${String(at)}`);
@@ -52,11 +56,6 @@ describe('the choice of objects', () => {
     expect(objectTypes(KNOWN, TOKEN)).toEqual(['item']);
     expect(objectTypes(KNOWN, { ...TOKEN, permissions: ['reports:read'] })).toEqual([]);
     expect(objectTypes([{ ...REPORTS, scope: 'items:read' }], TOKEN)).toEqual([]);
-  });
-
-  it('stays visible while it limits, also for a type that no permission names any more', () => {
-    const form = grantForm({ ...LIMITED, permissions: [], resources: { folder: ['a'] } });
-    expect(objectTypes(KNOWN, form)).toEqual(['folder']);
   });
 
   it('adds and removes single objects and stops at the most that the server takes', () => {
@@ -72,22 +71,49 @@ describe('the choice of objects', () => {
     expect(withObject(full, 'id-0', false).ids).toHaveLength(MAX_CHOSEN_OBJECTS - 1);
   });
 
-  it('names the checked permissions that it makes useless', () => {
+  it('closes the permissions of other types, without a type and unknown ones', () => {
     const permissions = ['items:read', 'reports:read', 'old:read'];
-    expect(blockedByChoice(KNOWN, { permissions, objects: {} })).toEqual([]);
-    expect(blockedByChoice(KNOWN, { permissions, objects: only('a') })).toEqual([
-      'reports:read',
-      'old:read',
-    ]);
+    const open = { permissions, objects: {} };
+    expect(usablePermissions(KNOWN, open)).toEqual(permissions);
+    expect(isClosedByChoice(KNOWN, open, 'reports:read')).toBe(false);
+
+    const limited = { permissions, objects: only('a') };
+    expect(usablePermissions(KNOWN, limited)).toEqual(['items:read']);
+    expect(isClosedByChoice(KNOWN, limited, 'items:write')).toBe(false);
+    expect(isClosedByChoice(KNOWN, limited, 'folders:read')).toBe(true);
+  });
+
+  it('opens a second type when that one is limited too', () => {
+    const permissions = ['items:read', 'folders:read'];
+    const objects = { ...only('a'), folder: { onlyChosen: true, ids: ['f'] } };
+    expect(objectTypes(KNOWN, { permissions })).toEqual(['item', 'folder']);
+    expect(usablePermissions(KNOWN, { permissions, objects: only('a') })).toEqual(['items:read']);
+    expect(usablePermissions(KNOWN, { permissions, objects })).toEqual(permissions);
+  });
+
+  it('is lost with the last permission that uses it, and says when all objects open', () => {
+    const lost = (permissions: string[], objects: ObjectChoices = only('a')) =>
+      lostChoices(KNOWN, { permissions, objects });
+    expect(lost(['items:write'])).toEqual({ types: [], opensAll: false });
+    expect(lost(['reports:read'])).toEqual({ types: ['item'], opensAll: true });
+    expect(lost(['reports:read'], only())).toEqual({ types: ['item'], opensAll: true });
+    expect(lost([])).toEqual({ types: ['item'], opensAll: false });
+    const folder = { onlyChosen: true, ids: ['f'] };
+    expect(lost(['folders:read'], { ...only('a'), folder })).toEqual({
+      types: ['item'],
+      opensAll: false,
+    });
+    const undone = { item: { onlyChosen: false, ids: ['a'] } };
+    expect(lost(['reports:read'], undone)).toEqual({ types: [], opensAll: false });
   });
 });
 
 describe('a new token', () => {
   it('reaches all objects unless the person limits it', () => {
-    expect(newToken(TOKEN)).not.toHaveProperty('resources');
+    expect(newToken(KNOWN, TOKEN)).not.toHaveProperty('resources');
     const undone = { item: { onlyChosen: false, ids: ['a'] } };
-    expect(newToken({ ...TOKEN, objects: undone })).not.toHaveProperty('resources');
-    expect(newToken({ ...TOKEN, objects: only('a') }).resources).toEqual({ item: ['a'] });
+    expect(newToken(KNOWN, { ...TOKEN, objects: undone })).not.toHaveProperty('resources');
+    expect(newToken(KNOWN, { ...TOKEN, objects: only('a') }).resources).toEqual({ item: ['a'] });
   });
 
   it.each([
@@ -96,8 +122,16 @@ describe('a new token', () => {
   ])('cannot be saved while %s chosen, and never turns into one for all', (_name, ids) => {
     const form = { ...TOKEN, objects: only(...ids) };
     expect(invalidTokenFields(KNOWN, form)).toEqual(['resources']);
-    expect(invalidObjectTypes(form.objects)).toEqual(['item']);
-    expect(() => newToken(form)).toThrow(RangeError);
+    expect(invalidObjectTypes(KNOWN, form)).toEqual(['item']);
+    expect(() => newToken(KNOWN, form)).toThrow(RangeError);
+  });
+
+  it('leaves closed permissions out, and asks for nothing that only they need', () => {
+    const permissions = ['items:read', 'items:spend', 'reports:read'];
+    const form = { ...TOKEN, permissions, objects: only('a') };
+    expect(invalidTokenFields(KNOWN, form)).toEqual([]);
+    expect(newToken(KNOWN, form).permissions).toEqual(['items:read']);
+    expect(invalidTokenFields(KNOWN, { ...form, objects: {} })).toEqual(['spendLimitPerDay']);
   });
 
   it('can hold as many objects as the server takes', () => {
@@ -109,10 +143,12 @@ describe('a new token', () => {
 describe('the objects of a grant', () => {
   it('stay out of the request while nobody changes them', () => {
     const form = { ...grantForm(LIMITED), objects: only('b', 'a') };
-    expect(isGrantChanged(LIMITED, form)).toBe(false);
-    expect(grantChange(LIMITED, { ...form, label: 'Phone' })).not.toHaveProperty('resources');
+    expect(isGrantChanged(KNOWN, LIMITED, form)).toBe(false);
+    expect(grantChange(KNOWN, LIMITED, { ...form, label: 'Phone' })).not.toHaveProperty(
+      'resources',
+    );
     const undone = { item: { onlyChosen: false, ids: ['a'] } };
-    expect(isGrantChanged(GRANT, { ...grantForm(GRANT), objects: undone })).toBe(false);
+    expect(isGrantChanged(KNOWN, GRANT, { ...grantForm(GRANT), objects: undone })).toBe(false);
   });
 
   it.each([
@@ -122,24 +158,52 @@ describe('the objects of a grant', () => {
     ['opened to all', LIMITED, { item: { onlyChosen: false, ids: ['a', 'b'] } }, null],
   ])('are %s', (_name, grant, objects, resources) => {
     const form = { ...grantForm(grant), objects };
-    expect(isGrantChanged(grant, form)).toBe(true);
-    expect(grantChange(grant, form).resources).toEqual(resources);
+    expect(isGrantChanged(KNOWN, grant, form)).toBe(true);
+    expect(grantChange(KNOWN, grant, form).resources).toEqual(resources);
   });
 
   it('keep the choice for the other types', () => {
     const grant = { ...GRANT, resources: { item: ['a'], folder: ['f'] } };
-    const form = grantForm(grant);
+    const form = { ...grantForm(grant), permissions: ['items:read', 'folders:read'] };
     const objects = { ...form.objects, item: { onlyChosen: true, ids: ['b'] } };
-    expect(grantChange(grant, { ...form, objects }).resources).toEqual({
+    expect(grantChange(KNOWN, grant, { ...form, objects }).resources).toEqual({
       item: ['b'],
       folder: ['f'],
+    });
+  });
+
+  it('go away together with the last permission that uses them', () => {
+    const form = { ...grantForm(LIMITED), permissions: ['reports:read'] };
+    expect(isGrantChanged(KNOWN, LIMITED, form)).toBe(true);
+    expect(grantChange(KNOWN, LIMITED, form)).toMatchObject({
+      permissions: ['reports:read'],
+      resources: null,
+    });
+    const both = {
+      ...GRANT,
+      permissions: ['items:read', 'folders:read'],
+      resources: { item: ['a'], folder: ['f'] },
+    };
+    const less = { ...grantForm(both), permissions: ['folders:read'] };
+    expect(grantChange(KNOWN, both, less)).toMatchObject({
+      permissions: ['folders:read'],
+      resources: { folder: ['f'] },
+    });
+  });
+
+  it('take the permissions that they close out of the grant', () => {
+    const grant = { ...GRANT, permissions: ['items:read', 'reports:read'] };
+    const form = { ...grantForm(grant), objects: only('a') };
+    expect(grantChange(KNOWN, grant, form)).toMatchObject({
+      permissions: ['items:read'],
+      resources: { item: ['a'] },
     });
   });
 
   it('cannot be saved empty, and never turn into all', () => {
     const form = { ...grantForm(LIMITED), objects: only() };
     expect(invalidGrantFields(KNOWN, form)).toEqual(['resources']);
-    expect(() => grantChange(LIMITED, form)).toThrow(RangeError);
+    expect(() => grantChange(KNOWN, LIMITED, form)).toThrow(RangeError);
   });
 
   it('are counted for the list', () => {

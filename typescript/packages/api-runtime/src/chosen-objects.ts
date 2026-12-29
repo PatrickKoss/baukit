@@ -40,15 +40,21 @@ const limitedTypes = (objects: ObjectChoices): readonly string[] =>
     .filter(([, { onlyChosen }]) => onlyChosen)
     .map(([type]) => type);
 
-/**
- * The types to offer a choice for: the ones that can limit a checked permission, and the ones that are
- * limited already. It is empty for a product whose permissions name no type.
- */
-export function objectTypes(known: readonly Permission[], form: ChoiceForm): readonly string[] {
+/** The types to offer a choice for: the ones that can limit a checked permission. */
+export function objectTypes(
+  known: readonly Permission[],
+  { permissions }: Pick<ChoiceForm, 'permissions'>,
+): readonly string[] {
   const used = known
-    .filter(({ scope }) => form.permissions.includes(scope))
+    .filter(({ scope }) => permissions.includes(scope))
     .flatMap(({ within }) => (within === undefined ? [] : [within]));
-  return [...new Set([...used, ...limitedTypes(form.objects)])];
+  return [...new Set(used)];
+}
+
+/** The types that limit the token or grant once `form` is saved. */
+function savedTypes(known: readonly Permission[], form: ChoiceForm): readonly string[] {
+  const used = objectTypes(known, form);
+  return limitedTypes(form.objects).filter((type) => used.includes(type));
 }
 
 /** Adds or removes one object. An object above `MAX_CHOSEN_OBJECTS` is not added. */
@@ -65,27 +71,67 @@ export function isChoiceFull({ ids }: ObjectChoice): boolean {
 }
 
 /** The types whose choice cannot be saved: only chosen objects, and none or too many are chosen. */
-export function invalidObjectTypes(objects: ObjectChoices): readonly string[] {
-  return limitedTypes(objects).filter((type) => {
-    const count = objects[type]?.ids.length ?? 0;
+export function invalidObjectTypes(
+  known: readonly Permission[],
+  form: ChoiceForm,
+): readonly string[] {
+  return savedTypes(known, form).filter((type) => {
+    const count = objectChoice(form, type).ids.length;
     return count === 0 || count > MAX_CHOSEN_OBJECTS;
   });
 }
 
 /**
- * The checked permissions that do not work with these choices. A limited token or grant can use only
- * permissions whose type is limited too.
+ * Whether the choice of objects closes `scope`. With a choice, only permissions whose type is limited
+ * too work, and the others are not saved.
  */
-export function blockedByChoice(
+export function isClosedByChoice(
   known: readonly Permission[],
-  { permissions, objects }: ChoiceForm,
+  form: ChoiceForm,
+  scope: string,
+): boolean {
+  const limited = savedTypes(known, form);
+  const within = known.find((permission) => permission.scope === scope)?.within;
+  return limited.length > 0 && (within === undefined || !limited.includes(within));
+}
+
+/** The checked permissions that are saved. */
+export function usablePermissions(
+  known: readonly Permission[],
+  form: ChoiceForm,
 ): readonly string[] {
-  const limited = limitedTypes(objects);
-  if (limited.length === 0) return [];
-  const usable = known
-    .filter(({ within }) => within !== undefined && limited.includes(within))
-    .map(({ scope }) => scope);
-  return permissions.filter((scope) => !usable.includes(scope));
+  return form.permissions.filter((scope) => !isClosedByChoice(known, form, scope));
+}
+
+export interface LostChoices {
+  /** The limited types that no checked permission uses any more. */
+  readonly types: readonly string[];
+  /** Whether no limit is left, so that the checked permissions cover all objects. */
+  readonly opensAll: boolean;
+}
+
+/**
+ * The choices that saving `form` takes away, because the last permission that uses them is off. Always
+ * show them: with `opensAll` the remaining permissions reach more than before.
+ */
+export function lostChoices(known: readonly Permission[], form: ChoiceForm): LostChoices {
+  const saved = savedTypes(known, form);
+  const types = limitedTypes(form.objects).filter((type) => !saved.includes(type));
+  return {
+    types,
+    opensAll: types.length > 0 && saved.length === 0 && form.permissions.length > 0,
+  };
+}
+
+/** `form` with only the permissions and the choices that are saved. */
+export function savedChoice<Form extends ChoiceForm>(
+  known: readonly Permission[],
+  form: Form,
+): Form {
+  const objects = Object.fromEntries(
+    savedTypes(known, form).map((type) => [type, objectChoice(form, type)]),
+  );
+  return { ...form, permissions: usablePermissions(known, form), objects };
 }
 
 /** How many objects a token or grant is limited to, by type. Empty when it reaches all. */
@@ -97,12 +143,12 @@ export function chosenCounts({
 
 /** `null` is all objects. */
 function checkedResources(objects: ObjectChoices): ChosenResources | null {
-  if (invalidObjectTypes(objects).length > 0) {
-    throw new RangeError('A choice of objects is invalid. Check the form first.');
-  }
   const limited = limitedTypes(objects).map(
     (type) => [type, objectChoice({ objects }, type).ids] as const,
   );
+  if (limited.some(([, ids]) => ids.length === 0 || ids.length > MAX_CHOSEN_OBJECTS)) {
+    throw new RangeError('A choice of objects is invalid. Check the form first.');
+  }
   return limited.length === 0 ? null : Object.fromEntries(limited);
 }
 

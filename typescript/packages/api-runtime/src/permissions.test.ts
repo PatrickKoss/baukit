@@ -113,18 +113,16 @@ describe('a new token', () => {
   it('names the fields that the server would refuse', () => {
     const form = { ...newTokenForm(KNOWN), name: 'Backup', expiresInDays: 365 };
     expect(invalidTokenFields(KNOWN, form)).toEqual([]);
-    const objects = { item: { onlyChosen: true, ids: [] } };
     const wrong = {
       name: ' ',
       permissions: [],
-      objects,
+      objects: {},
       writeLimitPerDay: '0',
       spendLimitPerDay: 'x',
     };
     expect(invalidTokenFields(KNOWN, { ...wrong, expiresInDays: 0 })).toEqual([
       'name',
       'permissions',
-      'resources',
       'writeLimitPerDay',
       'spendLimitPerDay',
       'expiresInDays',
@@ -139,8 +137,8 @@ describe('a new token', () => {
 describe('a changed grant', () => {
   it('sends back what the person did not change', () => {
     const form = grantForm(GRANT);
-    expect(isGrantChanged(GRANT, form)).toBe(false);
-    expect(grantChange(GRANT, { ...form, label: ' Phone ' }, NOW)).toEqual({
+    expect(isGrantChanged(KNOWN, GRANT, form)).toBe(false);
+    expect(grantChange(KNOWN, GRANT, { ...form, label: ' Phone ' }, NOW)).toEqual({
       label: 'Phone',
       permissions: ['items:read', 'old:read'],
       expiresAt: '2027-03-01T10:00:00.123456Z',
@@ -149,7 +147,7 @@ describe('a changed grant', () => {
 
   it('is not changed by a scope that was unchecked and checked again', () => {
     const permissions = ['old:read', 'items:read'];
-    expect(isGrantChanged(GRANT, { ...grantForm(GRANT), permissions })).toBe(false);
+    expect(isGrantChanged(KNOWN, GRANT, { ...grantForm(GRANT), permissions })).toBe(false);
   });
 
   it.each([
@@ -158,12 +156,17 @@ describe('a changed grant', () => {
     ['expiry', { expiresInDays: 30 }, { expiresAt: inDays(30) }],
   ])('sends a new %s', (_name, change, expected) => {
     const form = { ...grantForm(GRANT), ...change };
-    expect(isGrantChanged(GRANT, form)).toBe(true);
-    expect(grantChange(GRANT, form, NOW)).toMatchObject(expected);
+    expect(isGrantChanged(KNOWN, GRANT, form)).toBe(true);
+    expect(grantChange(KNOWN, GRANT, form, NOW)).toMatchObject(expected);
   });
 
   it('keeps the longest expiry valid for a server clock that is a minute behind', () => {
-    const { expiresAt } = grantChange(GRANT, { ...grantForm(GRANT), expiresInDays: 365 }, NOW);
+    const { expiresAt } = grantChange(
+      KNOWN,
+      GRANT,
+      { ...grantForm(GRANT), expiresInDays: 365 },
+      NOW,
+    );
     const left = Date.parse(expiresAt) - (NOW - 60_000);
     expect(left).toBeLessThanOrEqual(365 * DAY_MS);
     expect(left).toBeGreaterThan(364 * DAY_MS);
