@@ -93,6 +93,7 @@ async fn signed_in_call(pool: &PgPool) -> Result<Response, Box<dyn Error>> {
             erasure: erasure_api(pool.clone())?,
             consent: ports::test_consent()?,
             credentials: ports::test_credentials()?,
+            pending_actions: ports::test_pending_actions()?,
             activity: crate::support::ports::test_activity(),
         },
         access_table()?,

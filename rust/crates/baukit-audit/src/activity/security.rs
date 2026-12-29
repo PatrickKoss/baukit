@@ -179,6 +179,7 @@ impl AffectedAccount<'_> {
             target,
             count: NonZeroU32::MIN,
             outcome: Outcome::Succeeded,
+            decision: None,
         }
     }
 }
@@ -224,6 +225,7 @@ mod tests {
                 account,
                 token_id: TOKEN,
                 permissions: &permissions,
+                ask_first: &permissions,
             });
             let expected = (
                 "api_token.created",
@@ -276,6 +278,7 @@ mod tests {
                 grant_id: GRANT,
                 change,
                 permissions: &permissions,
+                ask_first: &permissions,
             };
             let expected = (code, ActivityActor::Owner, via, Some(GRANT));
             assert_eq!(seen(AuditAction::ClientGrantChanged(grant)), Some(expected));

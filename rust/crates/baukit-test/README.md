@@ -232,6 +232,9 @@ assert_permission_table(&document, &SecurityTarget::router(router), &fixtures, &
 - for a route with permissions, as an API token that has all permissions of the table except one, once
   for each permission the route needs, and expects 403.
 - for a route for sessions, as an API token with every permission, and expects 403.
+- for a route with `Access::AsksFirst`, as an API token that has to ask, and expects 202, 404 or
+  `must_ask_first`. A route that answers 400, 415, 422 or 503 failed before it asked. The report lists it in
+  `unasked`, so test its question with a real request.
 
 ```rust,no_run
 # async fn product_test(
@@ -722,6 +725,9 @@ store, never moves `last_used_at` backwards. Call `fail_with` with `ApiTokenStor
 `InMemoryClientGrantStore` implements `ClientGrantStore` for tests with connected OAuth clients. Build
 their principal with `Principal::with_client` and `Principal::with_scopes`, and call `fail_with` to test
 a store outage.
+
+`InMemoryPendingActionStore` implements `PendingActionStore` for tests of "ask me first". Its closure runs an
+approved action. Call `end_credential` when a test revokes a credential, because the fake reads none.
 
 `InMemoryCredentialUsage` counts writes and spending against daily limits like `credential_usage` and
 `spend_holds` on PostgreSQL. It is a plain value, so a fake transaction works on a clone and keeps it only when it commits.

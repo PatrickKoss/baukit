@@ -8,9 +8,9 @@ use jiff::Timestamp;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-#[cfg(feature = "sqlx-postgres")]
-use super::{ApiToken, ApiTokenService};
-use super::{ApiTokenError, ApiTokenStoreError};
+#[cfg(any(test, feature = "sqlx-postgres"))]
+use super::ApiTokenService;
+use super::{ApiToken, ApiTokenError, ApiTokenStoreError};
 
 /// Maps a token owner to the authentication subject that login, export and erasure use.
 ///
@@ -44,7 +44,7 @@ pub(super) struct TokenAudit<A, K> {
 
 #[derive(Clone, Copy)]
 pub(super) enum TokenChange<'a> {
-    Created(&'a BTreeSet<String>),
+    Created(&'a ApiToken),
     Revoked,
 }
 
@@ -71,19 +71,24 @@ impl<A: AuditEvents, K: ApiTokenAuditAccount> TokenAudit<A, K> {
             .await
             .map_err(ApiTokenError::Storage)?;
         let account = account.as_str();
-        let permissions = match change {
-            TokenChange::Created(grants) => permission_codes(grants).map_err(failed)?,
-            TokenChange::Revoked => BTreeSet::new(),
+        let recorded = match change {
+            TokenChange::Created(token) => {
+                let permissions = permission_codes(&token.grants).map_err(failed)?;
+                let ask_first = permission_codes(&token.ask_first).map_err(failed)?;
+                let created = AuditAction::ApiTokenCreated {
+                    account,
+                    token_id,
+                    permissions: &permissions,
+                    ask_first: &ask_first,
+                };
+                self.events.record(created, at).await
+            }
+            TokenChange::Revoked => {
+                let revoked = AuditAction::ApiTokenRevoked { account, token_id };
+                self.events.record(revoked, at).await
+            }
         };
-        let action = match change {
-            TokenChange::Created(_) => AuditAction::ApiTokenCreated {
-                account,
-                token_id,
-                permissions: &permissions,
-            },
-            TokenChange::Revoked => AuditAction::ApiTokenRevoked { account, token_id },
-        };
-        self.events.record(action, at).await.map_err(failed)
+        recorded.map_err(failed)
     }
 }
 
@@ -108,15 +113,77 @@ impl<S, A: TransactionalAuditEvents, K, C> ApiTokenService<S, A, K, C> {
         token: &ApiToken,
     ) -> Result<(), ApiTokenError> {
         let permissions = permission_codes(&token.grants).map_err(failed)?;
+        let ask_first = permission_codes(&token.ask_first).map_err(failed)?;
         let action = AuditAction::ApiTokenCreated {
             account: subject,
             token_id: token.id,
             permissions: &permissions,
+            ask_first: &ask_first,
         };
         self.audit
             .events
             .record_in(connection, action, token.created_at)
             .await
             .map_err(failed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use jiff::SignedDuration;
+
+    use super::{super::tests::MemoryStore, *};
+    use crate::{NewApiToken, access::Permission};
+
+    #[derive(Clone, Default)]
+    struct RecordedCodes(Arc<Mutex<Vec<[BTreeSet<Code>; 2]>>>);
+
+    impl AuditEvents for RecordedCodes {
+        async fn record(&self, action: AuditAction<'_>, _at: Timestamp) -> Result<(), AuditError> {
+            if let AuditAction::ApiTokenCreated {
+                permissions,
+                ask_first,
+                ..
+            } = action
+            {
+                let codes = [permissions.clone(), ask_first.clone()];
+                self.0.lock().expect("codes").push(codes);
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_token_is_recorded_with_what_it_may_do_and_what_it_asks_for() {
+        let audit = RecordedCodes::default();
+        let now = Timestamp::UNIX_EPOCH;
+        let request = NewApiToken::new(
+            "Automation",
+            ["records:delete", "records:read"],
+            now + SignedDuration::from_hours(24),
+        )
+        .with_ask_first(["records:delete"]);
+        ApiTokenService::new(Arc::new(MemoryStore::default()))
+            .with_ask_first(&[Permission::new("records:delete").askable()])
+            .with_audit_events(audit.clone())
+            .issue_at(Uuid::now_v7(), request, now)
+            .await
+            .expect("issue");
+
+        let codes = |names: &[&str]| -> BTreeSet<Code> {
+            names
+                .iter()
+                .map(|name| Code::new(name).expect("code"))
+                .collect()
+        };
+        assert_eq!(
+            *audit.0.lock().expect("codes"),
+            [[
+                codes(&["records:delete", "records:read"]),
+                codes(&["records:delete"])
+            ]]
+        );
     }
 }

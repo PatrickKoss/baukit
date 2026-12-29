@@ -64,6 +64,15 @@ Their tokens are the user's session. Any other client is an agent with the scope
 A new agent gets the permissions that `GET /permissions` marks with `onByDefault`, for 90 days. The user
 changes, revokes and reconnects it under `/agent-grants`, see [the settings page](#the-page-for-connected-clients).
 
+A permission that `GET /permissions` marks with `askable`, such as `items:delete`, starts with "ask me first"
+when the user allows it to an agent. The agent's request then answers 202 `approval_required`, and the action
+waits under `GET /pending-actions` for up to 24 hours. Only the user's session can approve or reject it. In the
+list, `outdated` marks an action whose item changed after the question. After a no, the same question answers 409
+`action_rejected` for 24 hours. The activity feed shows both answers with the id of the action. An API
+token asks only when its `askFirst` names the permission. To let another action wait, give its
+route the rule `AsksFirst`, store the question as `ask_to_delete` does, and run its write in
+`ProductActionRunner`. Name what it does in `ItemActivity::asked_by`, or a rejection leaves no entry in the feed.
+
 The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
 `BAUKIT_WEB_OIDC_SCOPES` configure authorization requests. Mobile uses the matching
 `EXPO_PUBLIC_OIDC_*` variables. Set `OIDC_OFFLINE_ACCESS=false` under each prefix

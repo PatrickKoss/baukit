@@ -24,6 +24,17 @@ pub(crate) async fn user_id(
         .await
 }
 
+/// The subject of the account row `user_id`.
+pub(crate) async fn subject(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_optional(connection)
+        .await
+}
+
 /// The account row of `subject`, created when it is missing. Call it behind the erasure fence.
 pub(crate) async fn ensure_user_id(
     connection: &mut PgConnection,
@@ -76,6 +87,7 @@ pub(crate) async fn recheck(
             RecheckError::GrantRequired(denial) => RepositoryError::GrantRequired(denial),
             RecheckError::InactiveToken => RepositoryError::InactiveToken,
             RecheckError::PermissionDenied => RepositoryError::PermissionDenied,
+            RecheckError::MustAskFirst(denial) => RepositoryError::MustAskFirst(denial),
             RecheckError::LimitReached(denial) => RepositoryError::GrantLimitReached(denial),
             error => RepositoryError::unavailable(error),
         })
@@ -126,9 +138,7 @@ impl ApiTokenAuditAccount for PostgresUserRepository {
         let mut connection = baukit_ops::acquire(&self.pool)
             .await
             .map_err(ApiTokenStoreError::internal)?;
-        sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
-            .bind(owner_id)
-            .fetch_optional(&mut *connection)
+        subject(&mut connection, owner_id)
             .await
             .map_err(ApiTokenStoreError::internal)?
             .ok_or_else(|| ApiTokenStoreError::internal(ErasureError::ProfileErased))

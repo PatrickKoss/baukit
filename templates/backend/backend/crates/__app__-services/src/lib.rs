@@ -108,7 +108,16 @@ impl<R: UserRepository> UserService<R> {
         Ok(item)
     }
 
+{% if context.auth_enabled %}    /// The revision of an item that exists.
     #[tracing::instrument(skip_all, err(level = "warn"))]
+    pub async fn revision(&self, owner_id: &str, id: Uuid) -> Result<i64, ServiceError> {
+        self.repository
+            .revision(owner_id, id)
+            .await?
+            .ok_or(ServiceError::NotFound)
+    }
+
+{% endif %}    #[tracing::instrument(skip_all, err(level = "warn"))]
 {% if context.auth_enabled %}    pub async fn create(
         &self,
         caller: &Caller,

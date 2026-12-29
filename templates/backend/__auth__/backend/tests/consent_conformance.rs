@@ -13,7 +13,9 @@ use tower::ServiceExt as _;
 
 use crate::support::{
     erasure,
-    ports::{self, TestAuditEvents, TestPorts, test_consent, test_credentials},
+    ports::{
+        self, TestAuditEvents, TestPorts, test_consent, test_credentials, test_pending_actions,
+    },
     sessions,
 };
 
@@ -79,6 +81,7 @@ async fn app(issuer: &MockOidcServer) -> Result<App, Box<dyn Error>> {
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            pending_actions: test_pending_actions()?,
             activity: crate::support::ports::test_activity(),
         },
         access_table()?,
@@ -315,6 +318,7 @@ async fn audited_app(
             },
             consent: test_consent()?,
             credentials: test_credentials()?,
+            pending_actions: test_pending_actions()?,
             activity: crate::support::ports::test_activity(),
         },
         access_table()?,

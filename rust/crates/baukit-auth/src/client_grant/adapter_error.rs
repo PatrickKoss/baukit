@@ -4,14 +4,14 @@ use baukit_core::error_text::error_without_values;
 
 /// The error of an adapter. Its debug text shows a database error without the values of a row.
 #[derive(Clone)]
-pub(super) struct AdapterError(Arc<dyn Error + Send + Sync>);
+pub(crate) struct AdapterError(Arc<dyn Error + Send + Sync>);
 
 impl AdapterError {
-    pub(super) fn new(error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+    pub(crate) fn new(error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
         Self(Arc::from(error.into()))
     }
 
-    pub(super) fn as_source(&self) -> &(dyn Error + 'static) {
+    pub(crate) fn as_source(&self) -> &(dyn Error + 'static) {
         self.0.as_ref()
     }
 }

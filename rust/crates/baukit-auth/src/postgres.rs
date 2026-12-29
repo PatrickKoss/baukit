@@ -21,7 +21,7 @@ use crate::{
 
 macro_rules! token_columns {
     () => {
-        "id, owner_id, name, token_prefix, grants, write_limit_per_day, spend_limit_per_day, created_at, expires_at, last_used_at, revoked_at"
+        "id, owner_id, name, token_prefix, grants, ask_first, write_limit_per_day, spend_limit_per_day, created_at, expires_at, last_used_at, revoked_at"
     };
 }
 
@@ -133,10 +133,12 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresApiTokenStore
             .await
             .map_err(ApiTokenStoreError::internal)?;
         let permissions = permission_codes(&token.grants).map_err(ApiTokenStoreError::internal)?;
+        let ask_first = permission_codes(&token.ask_first).map_err(ApiTokenStoreError::internal)?;
         let created = AuditAction::ApiTokenCreated {
             account: &account,
             token_id: token.id,
             permissions: &permissions,
+            ask_first: &ask_first,
         };
         self.audit
             .commit_recorded(transaction, created, token.created_at)
@@ -355,12 +357,14 @@ where
 /// The purges of every table this crate ships, for the maintenance run.
 ///
 /// It deletes `api_tokens` rows revoked or expired for 30 days, `credential_usage` and `spend_holds` rows of days more
-/// than 30 days ago and, with the `browser-session` feature, session families that ended a day ago or earlier. To keep tokens longer, drop their
+/// than 30 days ago, `pending_actions` rows decided for 30 days and, with the `browser-session` feature, session families that ended a day ago or earlier. It also cancels the pending actions whose expiry has passed. To keep tokens longer, drop their
 /// purge with [`Purges::without`] and add one that calls [`purge_inactive_api_tokens`] with
 /// another cutoff.
 #[must_use]
 pub fn purges(pool: &PgPool) -> Purges {
-    let purges = api_token_purges(pool).with_all(crate::credential_usage::purges(pool));
+    let purges = api_token_purges(pool)
+        .with_all(crate::credential_usage::purges(pool))
+        .with_all(crate::pending_action::purges(pool));
     #[cfg(feature = "browser-session")]
     let purges = purges.with_all(crate::browser_session::purges(pool));
     purges
@@ -438,8 +442,8 @@ where
     let row = sqlx::query(concat!(
         "INSERT INTO api_tokens
              (id, owner_id, name, token_hash, token_prefix, grants, created_at, expires_at,
-              write_limit_per_day, spend_limit_per_day)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+              write_limit_per_day, spend_limit_per_day, ask_first)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING ",
         token_columns!()
     ))
@@ -453,6 +457,7 @@ where
     .bind(record.expires_at.to_sqlx())
     .bind(record.write_limit_per_day.map(limit_to_sql))
     .bind(record.spend_limit_per_day.map(limit_to_sql))
+    .bind(record.ask_first.iter().collect::<Vec<_>>())
     .fetch_one(executor)
     .await?;
     api_token(&row)
@@ -467,12 +472,14 @@ fn stored_token(row: &PgRow) -> Result<StoredApiToken, sqlx::Error> {
 
 fn api_token(row: &PgRow) -> Result<ApiToken, sqlx::Error> {
     let grants: Vec<String> = row.try_get("grants")?;
+    let ask_first: Vec<String> = row.try_get("ask_first")?;
     Ok(ApiToken {
         id: row.try_get("id")?,
         owner_id: row.try_get("owner_id")?,
         name: row.try_get("name")?,
         display_prefix: row.try_get("token_prefix")?,
         grants: grants.into_iter().collect::<BTreeSet<_>>(),
+        ask_first: ask_first.into_iter().collect(),
         write_limit_per_day: limit_from_sql(row.try_get("write_limit_per_day")?)?,
         spend_limit_per_day: limit_from_sql(row.try_get("spend_limit_per_day")?)?,
         created_at: row.try_get::<SqlTimestamp, _>("created_at")?.to_jiff(),

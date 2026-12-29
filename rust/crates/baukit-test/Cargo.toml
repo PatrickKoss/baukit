@@ -41,6 +41,7 @@ trace-validation = ["sqlx-postgres", "baukit-trace/postgres"]
 axum.workspace = true
 base64.workspace = true
 baukit-suite = { workspace = true, optional = true }
+baukit-audit.workspace = true
 baukit-auth.workspace = true
 baukit-core = { workspace = true, features = ["capture"] }
 baukit-data-subject = { workspace = true, default-features = false, optional = true }

@@ -2,7 +2,8 @@
 use std::num::NonZeroU32;
 
 use baukit_audit::{
-    ACTIVITY_RETENTION, ActivityLog as _, POSTGRES_ACTIVITY_MIGRATION_SQL, PostgresActivityLog,
+    ACTIVITY_RETENTION, ActivityLog as _, POSTGRES_ACTIVITY_DECISIONS_MIGRATION_SQL,
+    POSTGRES_ACTIVITY_MIGRATION_SQL, PostgresActivityLog,
 };
 use baukit_test::{PostgresAppRole, PostgresTestOptions};
 use jiff::SignedDuration;
@@ -55,9 +56,12 @@ async fn a_login_without_ownership_writes_reads_purges_and_erases() -> Result<()
         .await?;
     let owner = PgPool::connect(container.connection_url()).await?;
     sqlx::raw_sql(DEFAULT_RIGHTS).execute(&owner).await?;
-    sqlx::raw_sql(POSTGRES_ACTIVITY_MIGRATION_SQL)
-        .execute(&owner)
-        .await?;
+    for migration in [
+        POSTGRES_ACTIVITY_MIGRATION_SQL,
+        POSTGRES_ACTIVITY_DECISIONS_MIGRATION_SQL,
+    ] {
+        sqlx::raw_sql(migration).execute(&owner).await?;
+    }
     let app = PgPool::connect(container.app_connection_url().ok_or("no app role")?).await?;
     let log = PostgresActivityLog::new(app.clone());
 

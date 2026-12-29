@@ -14,13 +14,15 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use self::postgres::{hold_api_token, hold_client_grant};
-use super::GrantRequired;
+use super::{GRANT_REQUIRED_CODE, GrantRequired};
 use crate::{
     AuthRejection,
-    access::{Action, Caller, Permission},
+    access::{Action, Caller, Permission, action_of},
+    ask_first::{MUST_ASK_FIRST_CODE, MustAskFirst},
     axum_integration::identity_unavailable,
     credential_usage::{
-        CredentialLimits, GrantLimitReached, count_write, limit_from_sql, usage_day,
+        CredentialLimits, GRANT_LIMIT_REACHED_CODE, GrantLimitReached, count_write, limit_from_sql,
+        usage_day,
     },
 };
 
@@ -31,6 +33,8 @@ mod spend;
 pub use own_token::{OwnTokenRow, recheck_own_token};
 pub use spend::reserve_spend;
 
+const INACTIVE_TOKEN_CODE: &str = "inactive_token";
+const PERMISSION_DENIED_CODE: &str = "permission_denied";
 /// Error code of a spend whose operation ID was used before.
 const OPERATION_REUSED_CODE: &str = "operation_id_reused";
 
@@ -53,9 +57,30 @@ pub enum RecheckError {
     /// Reserve again with a new ID.
     #[error("the operation ID was used before")]
     OperationReused,
+    /// The user wants to approve each use of a needed permission, and nobody approved this one. Roll
+    /// back, and store a [pending action](crate::pending_action) instead.
+    #[error(transparent)]
+    MustAskFirst(MustAskFirst),
     /// The credential could not be read.
     #[error("the credential could not be read")]
     Database(#[from] sqlx::Error),
+}
+
+impl RecheckError {
+    /// Returns the code that a job stores when this error ends it, or `None` when the credential could
+    /// not be read and the job has to run again.
+    #[must_use]
+    pub const fn refusal_code(&self) -> Option<&'static str> {
+        match self {
+            Self::GrantRequired(_) => Some(GRANT_REQUIRED_CODE),
+            Self::InactiveToken => Some(INACTIVE_TOKEN_CODE),
+            Self::PermissionDenied => Some(PERMISSION_DENIED_CODE),
+            Self::LimitReached(_) => Some(GRANT_LIMIT_REACHED_CODE),
+            Self::OperationReused => Some(OPERATION_REUSED_CODE),
+            Self::MustAskFirst(_) => Some(MUST_ASK_FIRST_CODE),
+            Self::Database(_) => None,
+        }
+    }
 }
 
 impl IntoResponse for RecheckError {
@@ -65,6 +90,7 @@ impl IntoResponse for RecheckError {
             Self::InactiveToken => AuthRejection::InvalidToken.into_response(),
             Self::PermissionDenied => AuthRejection::PermissionDenied.into_response(),
             Self::LimitReached(denial) => denial.into_response(),
+            Self::MustAskFirst(denial) => denial.into_response(),
             Self::OperationReused => ApiError::new(
                 StatusCode::CONFLICT,
                 OPERATION_REUSED_CODE,
@@ -81,6 +107,7 @@ struct Credential {
     expires_at: Option<SqlTimestamp>,
     ended: bool,
     limits: CredentialLimits,
+    ask_first: BTreeSet<String>,
 }
 
 type CredentialRow = (
@@ -89,13 +116,14 @@ type CredentialRow = (
     bool,
     Option<i64>,
     Option<i64>,
+    Vec<String>,
 );
 
 impl TryFrom<CredentialRow> for Credential {
     type Error = sqlx::Error;
 
     fn try_from(row: CredentialRow) -> Result<Self, Self::Error> {
-        let (permissions, expires_at, ended, write_limit, spend_limit) = row;
+        let (permissions, expires_at, ended, write_limit, spend_limit, ask_first) = row;
         Ok(Self {
             permissions: permissions.into_iter().collect(),
             expires_at,
@@ -104,6 +132,7 @@ impl TryFrom<CredentialRow> for Credential {
                 write_limit_per_day: limit_from_sql(write_limit)?,
                 spend_limit_per_day: limit_from_sql(spend_limit)?,
             },
+            ask_first: ask_first.into_iter().collect(),
         })
     }
 }
@@ -116,13 +145,30 @@ impl Credential {
                 .is_none_or(|expires_at| expires_at.to_jiff() > clock.now())
     }
 
-    fn missing(&self, needed: &[Permission]) -> Vec<String> {
+    fn missing(&self, needed: &[&str]) -> Vec<String> {
         needed
             .iter()
-            .map(|needed| needed.as_str())
-            .filter(|needed| !self.permissions.contains(*needed))
-            .map(str::to_owned)
+            .filter(|needed| !self.permissions.contains(**needed))
+            .map(|&needed| needed.to_owned())
             .collect()
+    }
+
+    /// The last fence against a write that nobody approved. The user may have turned the question on
+    /// after the request passed the route.
+    fn approved(self, id: Uuid, needed: &[&str], approval: Approval) -> Result<Held, RecheckError> {
+        let asks: Vec<_> = needed
+            .iter()
+            .filter(|needed| approval == Approval::Missing && self.ask_first.contains(**needed))
+            .map(|&needed| needed.to_owned())
+            .collect();
+        if asks.is_empty() {
+            Ok(Held {
+                id,
+                limits: self.limits,
+            })
+        } else {
+            Err(RecheckError::MustAskFirst(MustAskFirst::new(asks, None)))
+        }
     }
 }
 
@@ -145,6 +191,13 @@ impl Credential {
 /// [`RecheckError::Database`] and [`RecheckError::LimitReached`]. After the latter the job may run
 /// again from [`GrantLimitReached::resets_at`] on.
 ///
+/// # Ask me first
+///
+/// It refuses a permission for which the user wants to approve each use, also when they turned that on
+/// after the request passed its route. An approved action passes a check of its own, inside
+/// [`PostgresPendingActionStore`](crate::pending_action::PostgresPendingActionStore) and
+/// [`recheck_approved_send`](crate::pending_action::recheck_approved_send).
+///
 /// # Daily limit
 ///
 /// A call that names a permission whose action is not `read` counts one write of the credential for
@@ -163,26 +216,50 @@ pub async fn recheck_credential(
     needed: &[Permission],
     clock: &impl Clock,
 ) -> Result<(), RecheckError> {
-    let Some(held) = hold(connection, owner_id, via, needed, clock).await? else {
+    let needed = &names(needed)[..];
+    recheck_with(connection, owner_id, via, needed, Approval::Missing, clock).await
+}
+
+/// Whether the user approved this write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Approval {
+    Missing,
+    Given,
+}
+
+pub(crate) async fn recheck_with(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+    via: Via,
+    needed: &[&str],
+    approval: Approval,
+    clock: &impl Clock,
+) -> Result<(), RecheckError> {
+    let Some(held) = hold(connection, owner_id, via, needed, approval, clock).await? else {
         return Ok(());
     };
     count(connection, owner_id, held, needed, clock.now()).await
 }
 
+fn names(needed: &[Permission]) -> Vec<&'static str> {
+    needed.iter().map(|needed| needed.as_str()).collect()
+}
+
 /// The credential of a write, whose row stays locked until the transaction ends.
 #[derive(Clone, Copy)]
-struct Held {
+pub(crate) struct Held {
     id: Uuid,
     limits: CredentialLimits,
 }
 
 /// Locks the credential `via` when it allows `needed`. A caller without a credential has nothing to
 /// lock.
-async fn hold(
+pub(crate) async fn hold(
     connection: &mut PgConnection,
     owner_id: Uuid,
     via: Via,
-    needed: &[Permission],
+    needed: &[&str],
+    approval: Approval,
     clock: &impl Clock,
 ) -> Result<Option<Held>, RecheckError> {
     match via {
@@ -198,10 +275,7 @@ async fn hold(
                     missing, None,
                 )));
             }
-            Ok(Some(Held {
-                id,
-                limits: grant.limits,
-            }))
+            grant.approved(id, needed, approval).map(Some)
         }
         Via::ApiToken(id) => {
             let token = hold_api_token(connection, owner_id, id)
@@ -211,10 +285,7 @@ async fn hold(
             if !token.missing(needed).is_empty() {
                 return Err(RecheckError::PermissionDenied);
             }
-            Ok(Some(Held {
-                id,
-                limits: token.limits,
-            }))
+            token.approved(id, needed, approval).map(Some)
         }
     }
 }
@@ -223,12 +294,12 @@ async fn count(
     connection: &mut PgConnection,
     owner_id: Uuid,
     held: Held,
-    needed: &[Permission],
+    needed: &[&str],
     now: Timestamp,
 ) -> Result<(), RecheckError> {
     if needed
         .iter()
-        .all(|needed| needed.action() == Some(Action::Read))
+        .all(|needed| action_of(needed) == Some(Action::Read))
     {
         return Ok(());
     }
@@ -313,6 +384,9 @@ impl Caller {
             )),
             RecheckError::LimitReached(denial) => {
                 RecheckError::LimitReached(denial.with_manage_url(self.manage_url().cloned()))
+            }
+            RecheckError::MustAskFirst(denial) => {
+                RecheckError::MustAskFirst(denial.with_manage_url(self.manage_url().cloned()))
             }
             other => other,
         }

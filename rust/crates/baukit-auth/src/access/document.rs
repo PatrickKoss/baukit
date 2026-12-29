@@ -10,13 +10,14 @@ use utoipa::openapi::{
 use super::{Access, Permission, Route};
 
 const ACCESS_EXTENSION: &str = "x-access";
+const ASKS_FIRST_EXTENSION: &str = "x-asks-first";
 const SCHEMA_VERSION: u64 = 1;
 
 /// Writes the rules of `routes` into the operations of `document`.
 ///
 /// Each operation gets `x-access` with `public`, `sessionOnly` or `granted`. A granted operation also
 /// names its permissions as the scopes of the bearer scheme, in place of its own security
-/// requirement. An operation without a rule stays as it is, and
+/// requirement. One with [`Access::AsksFirst`] also gets `x-asks-first: true`. An operation without a rule stays as it is, and
 /// [`AccessTable::new`](super::AccessTable::new) names it.
 pub fn document_access(routes: &[Route], document: &mut OpenApi) {
     for (method, path, access) in routes {
@@ -35,16 +36,17 @@ fn document_rule(access: Access, operation: &mut Operation) {
     let name = match access {
         Access::Public => "public",
         Access::SessionOnly => "sessionOnly",
-        Access::Granted(permissions) => {
+        Access::Granted(permissions) | Access::AsksFirst(permissions) => {
             let scopes = permissions.iter().map(|permission| permission.as_str());
             operation.security = Some(vec![SecurityRequirement::new(BEARER_AUTH_SCHEME, scopes)]);
             "granted"
         }
     };
-    operation
-        .extensions
-        .get_or_insert_with(Extensions::default)
-        .insert(ACCESS_EXTENSION.to_owned(), name.into());
+    let extensions = operation.extensions.get_or_insert_with(Extensions::default);
+    extensions.insert(ACCESS_EXTENSION.to_owned(), name.into());
+    if matches!(access, Access::AsksFirst(_)) {
+        extensions.insert(ASKS_FIRST_EXTENSION.to_owned(), true.into());
+    }
 }
 
 fn operation_mut<'a>(item: &'a mut PathItem, method: &Method) -> Option<&'a mut Operation> {
@@ -66,7 +68,8 @@ fn operation_mut<'a>(item: &'a mut PathItem, method: &Method) -> Option<&'a mut 
 ///
 /// Commit the file and compare it in a test, so that a new permission or a changed default is a
 /// change somebody reviews. A permission that is not `<resource>:<action>` is left out, and
-/// [`AccessTable::new`](super::AccessTable::new) refuses it.
+/// [`AccessTable::new`](super::AccessTable::new) refuses it. Only an
+/// [askable](Permission::askable) permission has the field `askable`.
 #[must_use]
 pub fn permissions_schema(permissions: impl IntoIterator<Item = Permission>) -> Value {
     let permissions: BTreeMap<_, _> = permissions
@@ -76,11 +79,17 @@ pub fn permissions_schema(permissions: impl IntoIterator<Item = Permission>) -> 
     let entries: Vec<_> = permissions
         .into_values()
         .filter_map(|permission| {
-            Some(json!({
+            let mut entry = json!({
                 "scope": permission.as_str(),
                 "action": permission.action()?.as_str(),
                 "onByDefault": permission.is_on_by_default(),
-            }))
+            });
+            if permission.is_askable() {
+                entry
+                    .as_object_mut()?
+                    .insert("askable".to_owned(), true.into());
+            }
+            Some(entry)
         })
         .collect();
     json!({"version": SCHEMA_VERSION, "permissions": entries})
@@ -91,7 +100,7 @@ mod tests {
     use super::*;
 
     const NOTES_READ: Permission = Permission::new("notes:read").on_by_default();
-    const NOTES_DELETE: Permission = Permission::new("notes:delete");
+    const NOTES_DELETE: Permission = Permission::new("notes:delete").askable();
 
     #[test]
     fn operations_carry_their_rule_and_scopes() -> Result<(), serde_json::Error> {
@@ -103,6 +112,7 @@ mod tests {
                 "/notes": {
                     "get": {"responses": {}, "security": own},
                     "post": {"responses": {}, "security": own},
+                    "delete": {"responses": {}, "security": own},
                 },
                 "/me": {"get": {"responses": {}, "security": own}},
                 "/hook": {"post": {"responses": {}}},
@@ -115,6 +125,7 @@ mod tests {
                     "/notes",
                     Access::Granted(&[NOTES_READ, NOTES_DELETE]),
                 ),
+                (Method::DELETE, "/notes", Access::AsksFirst(&[NOTES_DELETE])),
                 (Method::GET, "/me", Access::SessionOnly),
                 (Method::POST, "/hook", Access::Public),
                 (Method::POST, "/not-documented", Access::Public),
@@ -133,6 +144,12 @@ mod tests {
                         "x-access": "granted",
                     },
                     "post": {"responses": {}, "security": own},
+                    "delete": {
+                        "responses": {},
+                        "security": [{"bearerAuth": ["notes:delete"]}],
+                        "x-access": "granted",
+                        "x-asks-first": true,
+                    },
                 },
                 "/me": {
                     "get": {"responses": {}, "security": own, "x-access": "sessionOnly"},
@@ -150,7 +167,12 @@ mod tests {
             json!({
                 "version": 1,
                 "permissions": [
-                    {"scope": "notes:delete", "action": "delete", "onByDefault": false},
+                    {
+                        "scope": "notes:delete",
+                        "action": "delete",
+                        "onByDefault": false,
+                        "askable": true,
+                    },
                     {"scope": "notes:read", "action": "read", "onByDefault": true},
                 ],
             })
