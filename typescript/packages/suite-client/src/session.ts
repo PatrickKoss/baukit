@@ -67,6 +67,11 @@ export class SuiteSession {
       validateReturnUrl: suiteReturnValidator(options),
     });
   }
+  /**
+   * Counts as a press: its requests go out although network failures hold the origin. Call it only for
+   * a person who pressed a button, never on a timer or an app resume. A second call after a failure is
+   * safe, because the server drops the older open request for the same app.
+   */
   public connect(
     peerApp: string,
     { signal }: SuiteConnectOptions = {},
@@ -82,6 +87,7 @@ export class SuiteSession {
     this.#redirect = undefined;
     this.#nativeReturn = undefined;
     this.#nativeOpen = false;
+    const client = this.options.client.forPress();
     const operation = this.#coordinator
       .authorize({
         platform: this.options.platform,
@@ -89,7 +95,7 @@ export class SuiteSession {
         signal: attempt.signal,
         createAuthorizationUrl: async ({ returnUrl, stateNonce }) =>
           checkedAuthorizeUrl(
-            (await this.options.client.start({ peerApp, returnUrl, stateNonce })).authorizeUrl,
+            (await client.start({ peerApp, returnUrl, stateNonce })).authorizeUrl,
             this.options.authorizeUrlPolicy,
           ),
       })
@@ -97,7 +103,7 @@ export class SuiteSession {
         signal?.removeEventListener('abort', drop);
         this.#attempts.delete(attempt);
       })
-      .then((outcome) => this.complete(outcome));
+      .then((outcome) => this.complete(outcome, { passNetworkHold: true }));
     if (this.options.platform === 'web') return operation;
     const result = operation.finally(() => {
       if (this.#nativeReturn !== undefined) this.#redirect = { url: this.#nativeReturn, result };

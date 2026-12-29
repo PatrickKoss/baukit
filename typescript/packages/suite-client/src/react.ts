@@ -146,9 +146,12 @@ export interface SuiteSignInState {
 }
 
 export interface SuiteAuthorizeModel extends SuiteAuthorizeSnapshot {
-  /** In the `redirect` state this follows the same URL again, for a user who came back. */
+  /**
+   * Counts as a press: the request goes out although network failures hold the origin. In the
+   * `redirect` state this follows the same URL again, for a user who came back.
+   */
   readonly approve: () => Promise<void>;
-  /** Does nothing in the `redirect` state. */
+  /** Counts as a press, as `approve` does. Does nothing in the `redirect` state. */
   readonly deny: () => Promise<void>;
   readonly switchAccount: () => Promise<void>;
   /**

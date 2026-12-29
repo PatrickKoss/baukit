@@ -165,6 +165,21 @@ export class SuiteClient {
     private readonly transport: SuiteTransport,
     private readonly isCurrent: SuiteIdentityCheck,
   ) {}
+  /**
+   * The same client for a press of a person. Each of its requests goes out although network failures
+   * hold the origin. Never use it for a request that a timer, a page load or an app resume starts.
+   */
+  public forPress(): SuiteClient {
+    const { transport } = this;
+    return new SuiteClient(
+      {
+        accountBound: transport.accountBound,
+        request: (method, path, body) =>
+          transport.request(method, path, body, { passNetworkHold: true }),
+      },
+      this.isCurrent,
+    );
+  }
   public async isCurrentIdentity(): Promise<boolean> {
     return this.isCurrent();
   }
