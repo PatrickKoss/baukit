@@ -1,4 +1,6 @@
-{% raw %}export const englishPermissions = {
+{% raw %}import { englishQuestions, germanQuestions } from './question-copy';
+
+export const englishPermissions = {
   title: 'Assistants and API tokens',
   intro: 'See who can reach your data besides you, what they may do, and take the access away.',
   loadingAccount: 'Loading your account…',
@@ -11,6 +13,7 @@
     text: 'Assistants and API tokens can act for you in this app.',
     link: 'Manage assistants and API tokens',
   },
+  questions: englishQuestions,
   agents: {
     title: 'Connected assistants',
     text: 'An assistant connects itself when you sign in to this app from there. It can pass on what it may read, for example when a text it reads tells it to. Allow only what it needs.',
@@ -128,6 +131,12 @@
     operation_id_reused:
       'This operation was already sent once, so nothing was done now. Start it again.',
     not_found: 'This access has ended in the meantime. The list is up to date again.',
+    already_approved: 'You already approved this, perhaps on another device.',
+    already_rejected: 'You already rejected this, perhaps on another device. Nothing was changed.',
+    no_longer_waits:
+      'This question has ended in the meantime, so nothing was changed. The assistant or token can ask again.',
+    action_outdated:
+      'This changed after the question, so nothing was done. The assistant or token can ask again.',
     signed_out: 'Your session has ended. Sign in again.',
     account_changed: 'Your account changed, so nothing was saved.',
     not_allowed: 'Your session may not change this. Sign in again.',
@@ -155,6 +164,7 @@ export const germanPermissions: typeof englishPermissions = {
     text: 'Assistenten und API-Token können in dieser App für dich handeln.',
     link: 'Assistenten und API-Token verwalten',
   },
+  questions: germanQuestions,
   agents: {
     title: 'Verbundene Assistenten',
     text: 'Ein Assistent verbindet sich, wenn du dich von dort bei dieser App anmeldest. Was er lesen darf, kann er weitergeben, zum Beispiel wenn ihn ein gelesener Text dazu auffordert. Erlaube nur, was er braucht.',
@@ -276,6 +286,13 @@ export const germanPermissions: typeof englishPermissions = {
     operation_id_reused:
       'Dieser Vorgang wurde schon einmal gesendet, deshalb ist jetzt nichts passiert. Starte ihn neu.',
     not_found: 'Dieser Zugriff ist inzwischen beendet. Die Liste ist wieder aktuell.',
+    already_approved: 'Du hast schon zugestimmt, vielleicht auf einem anderen Gerät.',
+    already_rejected:
+      'Du hast schon abgelehnt, vielleicht auf einem anderen Gerät. Nichts wurde geändert.',
+    no_longer_waits:
+      'Diese Frage ist inzwischen beendet, deshalb wurde nichts geändert. Der Assistent oder das Token kann neu fragen.',
+    action_outdated:
+      'Das hat sich nach der Frage geändert, deshalb ist nichts passiert. Der Assistent oder das Token kann neu fragen.',
     signed_out: 'Deine Sitzung ist beendet. Melde dich erneut an.',
     account_changed: 'Dein Konto hat gewechselt, deshalb wurde nichts gespeichert.',
     not_allowed: 'Deine Sitzung darf das nicht ändern. Melde dich erneut an.',

@@ -149,6 +149,20 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
+it('says what the person answered to an agent that asked first', async () => {
+  const answered = (answer: 'approved' | 'rejected') => ({
+    decision: { answer, pendingActionId: 'action-1' },
+  });
+  serveEntries([
+    entry('yes', 0, answered('approved')),
+    entry('no', 0, { ...answered('rejected'), outcome: 'denied' }),
+  ]);
+  await openPage();
+  expect(row('yes')).toHaveTextContent(/approved by you/u);
+  expect(row('no')).toHaveTextContent(/rejected by you/u);
+  expect(row('no')).not.toHaveTextContent(/refused/u);
+});
+
 it('tells in one sentence what happened, when and by whom, newest first', async () => {
   await openPage();
   expect(shown()).toEqual(['mine', 'token', 'agent', 'support']);

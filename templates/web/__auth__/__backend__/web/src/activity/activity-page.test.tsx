@@ -280,12 +280,28 @@ it('offers the sign-in to a signed-out person and loads nothing', async () => {
   expect(api.requests).toEqual([]);
 });
 
+it('says what the person answered to an agent that asked first', async () => {
+  const answered = (answer: string) => ({ decision: { answer, pendingActionId: 'action-1' } });
+  serve(
+    apiWithFeed([
+      feedEntry('YES', 0, answered('approved')),
+      feedEntry('NO', 0, { ...answered('rejected'), outcome: 'denied' }),
+    ]),
+  );
+  render(<ActivityPage session={signedIn('alice')} />);
+  expect(await screen.findByText(/YES.*approved by you/u)).toBeTruthy();
+  const rejected = screen.getByText(/NO.*rejected by you/u);
+  expect(rejected.textContent).not.toContain('refused');
+});
+
 it('translates the page', async () => {
   serve(
     apiWithFeed(
       [
         feedEntry('A', 0, { action: 'reports.renamed', outcome: 'denied', count: 2 }),
         feedEntry('B', 40, { via: { kind: 'api_token', id: 'gone' } }),
+        feedEntry('C', 0, { decision: { answer: 'approved', pendingActionId: 'action-1' } }),
+        feedEntry('D', 0, { decision: { answer: 'rejected', pendingActionId: 'action-2' } }),
       ],
       'older',
     ),

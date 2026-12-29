@@ -38,6 +38,11 @@ function createPageStyles(theme: AppTheme) {
         borderRadius: theme.radius.card,
       },
       name: { color: theme.color.text, fontSize: 17, fontWeight: '600' },
+      quote: {
+        borderColor: theme.color.border,
+        borderStartWidth: 3,
+        paddingStart: theme.space.small,
+      },
       actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.small },
       token: { color: theme.color.text, fontFamily: FIXED_WIDTH_FONT, fontSize: 16 },
     }),

@@ -170,7 +170,8 @@ export class UnreadableChangeError extends TypeError {
   }
 }
 
-async function parsedChange<T>(
+/** The checked body of an accepted change, or an `UnreadableChangeError`. */
+export async function parsedChange<T>(
   answer: Promise<Response>,
   guard: (value: unknown) => value is T,
 ): Promise<T> {
@@ -182,7 +183,8 @@ async function parsedChange<T>(
   }
 }
 
-function press(method: string): ApiRequestInit {
+/** The options of a call that a person pressed a button for. */
+export function press(method: string): ApiRequestInit {
   return { method, passNetworkHold: true };
 }
 

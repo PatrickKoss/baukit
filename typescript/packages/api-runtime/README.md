@@ -502,6 +502,44 @@ try {
 - Each change counts as a press and goes out although network failures hold the origin. Call it only when a person pressed a button. The three lists stay held unless you pass `passNetworkHold: true`.
 - After the failure `no_answer` the server may have done the change. Load the list again before another try.
 
+## What agents and tokens ask first
+
+A token or agent can have permissions that need the approval of a person each time.
+`@baukit/api-runtime/pending-actions` reads and answers these questions through `/pending-actions` of the backend
+template. It has no React in it.
+
+```ts
+import {
+  askedBy,
+  createPendingActionsClient,
+  pendingActionFailure,
+  pendingActionState,
+  shownPendingActions,
+} from '@baukit/api-runtime/pending-actions';
+
+const client = createPendingActionsClient(runtime.fetch);
+for (const action of shownPendingActions(await client.list({ signal }))) {
+  show(
+    action.kind,
+    action.target?.name,
+    askedBy(action, tokens, grants),
+    pendingActionState(action),
+  );
+}
+try {
+  await client.approve(id);
+} catch (error) {
+  const failure = pendingActionFailure(error); // { code: 'already_approved' }, ...
+}
+```
+
+- `target.name` can be text that an agent wrote. Show it as a quote, never as part of your own sentence without quotation marks.
+- Do not offer the approval of an action with `outdated: true` or with a `kind` that you have no text for. Offer only the rejection.
+- When two devices answer, the first one wins. The other gets `already_approved` or `already_rejected`.
+- After `daily_limit_reached` the action still waits, so the person can approve it after `resetAt`.
+- `refusedSend` is set when an approved send did not go out because the credential had lost its access. Its `code` is for logs and not for a person.
+- Load the list again after each answer, also after a failure.
+
 ## Activity of the account
 
 `@baukit/api-runtime/activity` has no React in it. It reads `GET /me/activity` of the backend template, newest first,
@@ -538,7 +576,7 @@ if (plan.status === 'ready') {
 - `actions` are your action codes with their translated texts and the kind you list them under. `credentials` come from `activityCredentials(tokens, grants)`.
 - The text stays on the device. When it is part of the text of an action, the search asks for these actions. Otherwise it asks for the one token or agent with the text in its name. `match` tells which of the two applied, so show it. `several_credentials` and `too_many_actions` need another choice from the person, and `no_match` needs no request.
 - One request covers at most 92 days. `readActivity` passes empty parts by itself, so an empty result means that the period has no more entries. After a failure, call it again with the same position.
-- `activityParts` returns who did what for one sentence. An unknown action code stays as it is, so give it a text such as "Other action". Unknown kinds of actors become `other`, and unknown kinds of credentials `me_other_way`.
+- `activityParts` returns who did what for one sentence. `answer` is `approved` or `rejected` when a person answered a question about it. An unknown action code stays as it is, so give it a text such as "Other action". Unknown kinds of actors become `other`, and unknown kinds of credentials `me_other_way`.
 - Don't store the entries on the device and don't send them to analytics. They are a profile of what a person does.
 
 ## Base origin and path
