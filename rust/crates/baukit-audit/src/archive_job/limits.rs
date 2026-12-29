@@ -21,6 +21,10 @@ pub(super) const BATCH_ROWS: i64 = 5_000;
 pub(super) const MAX_BATCH_BYTES: i64 = 32 * 1024 * 1024;
 /// How long one call of the verification starts to read new segments.
 pub(super) const VERIFY_TIME: Duration = Duration::from_secs(2 * 60);
+/// How long one call of the verification starts to read segments of the activity log.
+pub(super) const VERIFY_ACTIVITY_TIME: Duration = Duration::from_secs(30);
+/// How many days a check of a segment of the activity log counts.
+pub(super) const VERIFY_ACTIVITY_DAYS: i32 = 30;
 /// How long one call starts new segments. The calls of an attempt of the job take turns, and a worker ends an
 /// attempt after 10 minutes unless the product changes that.
 pub(super) const ARCHIVE_TIME: Duration = Duration::from_secs(2 * 60);

@@ -459,6 +459,10 @@ SHA-256. `read_range` returns all bytes of the range or an error, never a shorte
 
 `delete` succeeds for an absent object, so a repeated call is no error.
 
+The archive job needs a store whose `put` fails on a taken name, also when two calls run at the same time. The check at
+the start of each run puts one object twice. A store that replaces the object gets nothing more:
+the job ends with `AuditArchiveError::ReplacesObjects`. There is no other mode for such a store.
+
 A `put` that ended with `Unavailable` can take effect after the call has ended. The object can then appear even
 after a `delete` of the same key that succeeded in between. So a `delete` right after such a `put` does not prove
 that the key stays empty.
@@ -481,12 +485,11 @@ You choose the `StoreId`, 1 to 32 characters from `a-z`, `0-9` and `-`. Each seg
 its copies, so treat an id as data. It names the objects, not the address or the credentials:
 
 - Moving to another bucket keeps the id if you copy every object first.
-- An empty bucket gets a new id. With an old id the archive looks there for objects that it never had, and
-  verification reports broken chains.
+- An empty bucket gets a new id. With an old id the job stops, because the bucket has lost the object that names its database.
 - The order of `first` and `second` has no meaning. You can swap them.
 
-`open` fails without `migrations/0003_baukit_audit_archive.sql`, and when a period of the `RetentionPolicy` is
-99 days or shorter.
+`open` fails without `migrations/0003_baukit_audit_archive.sql`, when a period of the `RetentionPolicy` is
+99 days or shorter, and when the login lacks a right. `MissingRight` names the right and the table.
 
 `archive_chains` takes the chain with the oldest entry first and goes on until nothing is due or 2 minutes have passed.
 Then `unfinished` is true and the next call goes on. A segment holds at most
@@ -499,8 +502,10 @@ Then `unfinished` is true and the next call goes on. A segment holds at most
    deletes the entries. When the deleted rows are not the ones of the segment, it rolls back.
 
 A run that stops anywhere before the end of step 4 leaves all entries in PostgreSQL. The next run on that chain
-starts after the deadline, with new names. A chain with an error, such as a broken hash, waits a day, and the other
-chains go on. Appends to the chains of the tenant wait during step 4.
+starts after the deadline, with new names. A chain with an error waits a day, and the other chains go on. That covers a
+broken hash and an object that the store refuses. `held_back` counts these chains, and the call returns the first store error
+after the others are done. After store errors in 3 chains in a row the call ends, so a store that is down does not cost
+a timeout for each chain. `in_future` counts chains that begin with a time in the future. Appends to the chains of the tenant wait during step 4.
 
 A segment of a chain has one object with the entries without their payloads, and one object for the payloads of each
 data class.
@@ -525,6 +530,8 @@ the archive, and `remove_expired` deletes them there:
   period, the span of a segment.
 - An object that a store refuses to delete stays with its row. The other objects go, `refused` counts it, and the next
   call tries again, in random order and after the objects that expired since. Before the first delete the row is marked, so verification no longer expects the object.
+- A consent without its row in `baukit_audit_archived_consents` keeps the payload, because nobody knows when it ended.
+  `unknown_consents` counts these objects.
 - Each of the two steps, payloads and segments, ends after 1 minute. Then `unfinished` is true.
 - A segment goes when only its headers are left, and only the first one of its chain, so the rest still links up.
 - What a crashed run left goes 24 hours after its deadline. No write of that run can still arrive then. Every delete of an
@@ -541,8 +548,52 @@ If you turn the archive off, the purge still deletes no entries of an archived c
 until the last segment has expired.
 
 A login that records an erasure or runs the purge needs `SELECT` on `baukit_audit_archived_consents` once an archive is
-configured. The login of the archive job writes the four archive tables, and it
-needs the rights on the entries and heads that the purge has, with `INSERT` on the heads. No other login should.
+configured. The login of the archive job needs these rights, and no other login should write the archive tables:
+
+```sql
+GRANT SELECT, INSERT, UPDATE ON baukit_audit_heads TO archive_login;
+GRANT SELECT, DELETE ON baukit_audit_entries TO archive_login;
+GRANT SELECT, UPDATE ON baukit_audit_archive_chains TO archive_login;
+GRANT SELECT, INSERT, UPDATE, DELETE ON baukit_audit_archive_segments, baukit_audit_archive_objects,
+    baukit_audit_archived_consents TO archive_login;
+GRANT SELECT, INSERT, UPDATE ON baukit_audit_archive_owners TO archive_login;
+-- Only with the archive of the activity log:
+GRANT SELECT, DELETE ON baukit_activity_entries TO archive_login;
+GRANT SELECT, UPDATE ON baukit_activity_feeds TO archive_login;
+GRANT SELECT, INSERT ON baukit_activity_feed_keys, baukit_activity_blocks TO archive_login;
+```
+
+A delete ends the bytes only in a bucket without versions. With versioning the old version stays, and with an object lock the
+store refuses the delete. Give a versioned bucket a lifecycle rule that removes old versions, and count its days on top of
+the retention period that you tell your users.
+
+### One store, one database
+
+A store belongs to one database. A copy of the database that works on the same store could delete the objects of the original,
+and they are the only copy of the entries. So each store has the object `owner/database` with a random id, and
+`baukit_audit_archive_owners` has the same id. Each run claims the store at its start, and again before each transaction that
+deletes rows and each batch of deletes in the store. A claim is the object `owner/run-<number>` with the next number and
+a random value. The database gets the value first, then the store the object, and the claim before it goes last. A crash
+between any two of these steps leaves a state from which the next run goes on.
+
+A copy finds its last claim gone or the next number taken. The run then ends with `AuditArchiveError::NotTheOwner` before it
+writes or deletes anything. Whichever of the two claims first goes on. An object lock on the claims changes nothing, because
+the next number is taken anyway.
+
+A database that was restored or moved has a new system identifier or a new timeline. It waits for 36 hours before its first
+claim, with `AuditArchiveError::Waiting`, so a person can stop the old one. Without a change the job can't see a copy
+until one of the two has claimed. That leaves these limits:
+
+- A copy of the volume, such as a snapshot, has the same identifier and timeline and doesn't wait. When it runs before the
+  original does, the copy goes on and the original is refused. Every entry is still in one of the two databases or in the
+  store then.
+- Such a copy can lose entries in one case. It was taken after the original claimed and before the transaction that the claim
+  was for, and it claims before the original does again. The copy then takes the segment for one of a run that crashed, and
+  deletes it after 24 hours and the deadline of that run. The original deleted its rows because of that segment. So stop the
+  original for good before a volume copy starts.
+- A logical dump into another cluster has another identifier, so it waits. A dump into the same cluster does not.
+- A `put` of an old claim that arrives after the claim was deleted leaves one small object below `owner/`. A store that
+  delivers it that late can also let one copy pass whose next claim has exactly that number.
 
 ### The archive of the activity log
 
@@ -575,6 +626,13 @@ A missing or changed object is a broken chain. A store that does not answer is a
 store that is not configured counts as `out_of_reach`, not as broken, and its other segments are still read. An expired
 payload object that the cleanup has marked for deletion is not read, whether it is still there or not.
 
+A chain that the store does not give out keeps its last result, and `unread` counts it. The call goes on with the other
+chains and returns the error at the end. It stops after 3 such chains in a row.
+
+`verify_chains` also reads the segments of the activity log, for at most 30 seconds in a call. Each segment gets a check once
+in 30 days, and a broken one every day. `broken_activity` counts the segments whose last check failed. This needs no key,
+because it compares the sealed bytes with their SHA-256.
+
 A call takes the chain with the oldest check first and starts no new segment after 2 minutes. Then `unfinished` is true, and
 the next call goes on behind the last segment it read. The result counts each chain by its last finished check, which
 `baukit_audit_archive_chains` keeps, and `unchecked` counts the chains that never had one. The cost of a full pass grows
@@ -583,7 +641,8 @@ with the archive.
 ### The job
 
 `AuditArchiveJob` runs all of it once a day: it verifies, archives the chains, archives the activity log and deletes what
-expired. A step that fails does not keep the later ones from their work. When a step ran out of time, the job goes on
+expired. Each attempt begins one step later than the one before, so a slow step does not take the time of the same
+later step again and again. A step that fails does not keep the later ones from their work. When a step ran out of time, the job goes on
 1 second later, up to 48 times for one day. It verifies each chain once a day, and goes on the next day when the time was not enough.
 The worker must allow a run of 10 minutes, the default `job_timeout`.
 
@@ -595,13 +654,19 @@ let recurring = job.recurring();
 
 | Metric | Meaning |
 | --- | --- |
-| `audit_archive_runs_total{result}` | `completed`, `failed`, and `incomplete` when it left something out: a chain or a feed that an error held back, a segment in a store that is not configured, a refused delete, or work left after the last of the 48 continuations. A run that only goes on later is not counted |
+| `audit_archive_runs_total{result}` | `completed`, `failed`, `waiting` while a moved database waits, and `incomplete` when it left something out: a chain or a feed that an error held back, a segment in a store that is not configured, a refused delete, or work left after the last of the 48 continuations. A run that only goes on later is not counted |
 | `audit_archive_oldest_due_age_seconds` | The age of the oldest entry that should be in the archive, 0 when there is none |
 | `audit_archive_oldest_due_updated_timestamp_seconds` | The Unix time at which this worker last set the age. The alert uses the newest one |
-| `audit_archive_broken_chains` | Chains whose archive failed its last verification. Not set while a chain can't be read, or while none is broken and one never had a check |
+| `audit_archive_broken_chains` | Chains and segments of the activity log whose archive failed its last verification. A chain that can't be read counts by its last result. Not set while none is broken and one never had a check |
 | `audit_archive_last_verified_timestamp_seconds` | The Unix time at which this worker last set the broken chains. The alert uses the newest one |
+| `audit_archive_oldest_held_age_seconds` | The longest time that an object stayed after it could have been deleted, 0 when none waits |
+| `audit_archive_oldest_held_updated_timestamp_seconds` | The Unix time at which this worker last set that age. The alert uses the newest one |
+| `audit_archive_refused_timestamp_seconds` | The Unix time at which this worker last stopped because a store does not belong to its database |
+| `audit_archive_claimed_timestamp_seconds` | The Unix time at which this worker last claimed its stores. The alert fires while the newest refusal is later |
 
 ### After a restore
 
-After you restore PostgreSQL from a backup, the objects of segments stored after the backup have no row. Nothing deletes
-them. Compare the names in the bucket with `baukit_audit_archive_segments` after a restore.
+Stop the old database for good first. The objects of segments that it stored after the backup have no row in the restored one,
+and nothing deletes them. The restored database also has the accounts again that were erased since the backup. The runbook of
+`BaukitAuditArchiveRefused` in `docs/runbooks/app/audit-archive-refused.md` has the commands: it lists the objects without a
+row, repeats the erasures and lets the restored database take over the stores.

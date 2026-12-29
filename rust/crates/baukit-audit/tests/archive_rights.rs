@@ -2,9 +2,10 @@
 use std::{error::Error, num::NonZeroU32};
 
 use baukit_audit::{
-    Actor, AuditChain, AuditEvent, AuditLog as _, LoginMethod, Outcome,
-    POSTGRES_ACTIVITY_MIGRATION_SQL, POSTGRES_ARCHIVE_MIGRATION_SQL, POSTGRES_MIGRATION_SQL,
-    PostgresAuditLog, RetentionCursor, RetentionPolicy, RetentionWork, SubjectRef, TenantId,
+    Actor, ArchiveStores, AuditArchive, AuditArchiveError, AuditChain, AuditEvent, AuditLog as _,
+    LoginMethod, MemoryArchiveStore, NamedStore, Outcome, POSTGRES_ACTIVITY_MIGRATION_SQL,
+    POSTGRES_ARCHIVE_MIGRATION_SQL, POSTGRES_MIGRATION_SQL, PostgresAuditLog, RetentionCursor,
+    RetentionPolicy, RetentionWork, StoreId, SubjectRef, TenantId,
 };
 use baukit_test::{PostgresAppRole, PostgresTestContainer, PostgresTestOptions};
 use jiff::{SignedDuration, Timestamp};
@@ -23,14 +24,16 @@ const DEFAULT_RIGHTS: &str = "ALTER DEFAULT PRIVILEGES IN SCHEMA public \
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO audit_app";
 /// The statement of the README for such a schema.
 const REVOKE_WRITES: &str = "REVOKE INSERT, UPDATE, DELETE ON baukit_audit_archive_chains, \
-    baukit_audit_archive_segments, baukit_audit_archive_objects, baukit_audit_archived_consents \
-    FROM audit_app";
-const ARCHIVE_TABLES: [&str; 4] = [
+    baukit_audit_archive_segments, baukit_audit_archive_objects, baukit_audit_archived_consents, \
+    baukit_audit_archive_owners FROM audit_app";
+const ARCHIVE_TABLES: [&str; 5] = [
     "baukit_audit_archive_chains",
     "baukit_audit_archive_segments",
     "baukit_audit_archive_objects",
     "baukit_audit_archived_consents",
+    "baukit_audit_archive_owners",
 ];
+const README: &str = include_str!("../README.md");
 const INSUFFICIENT_PRIVILEGE: &str = "42501";
 
 struct Fixture {
@@ -168,6 +171,7 @@ async fn a_login_that_loses_its_default_rights_on_the_archive_still_appends()
         "DELETE FROM baukit_audit_archive_objects",
         "UPDATE baukit_audit_archived_consents SET ended_at = now()",
         "DELETE FROM baukit_audit_archived_consents",
+        "UPDATE baukit_audit_archive_owners SET bound = true",
         "SELECT baukit_audit_archive_follow_head()",
     ] {
         assert_eq!(
@@ -203,6 +207,71 @@ async fn a_login_with_the_rights_of_the_log_still_purges_and_records_erasures()
         .append(&tenant, &erased, Timestamp::now())
         .await?;
     assert_eq!(entry.chain, AuditChain::Main);
+    Ok(())
+}
+
+/// The rights that the README gives the login of a job that archives only the chains, without `SELECT`.
+fn rights_of_the_readme() -> Result<Vec<(String, String)>, Box<dyn Error>> {
+    let (_, block) = README.split_once("GRANT ").ok_or("no rights")?;
+    let (block, _) = block.split_once("-- Only with").ok_or("no end")?;
+    let mut rights = Vec::new();
+    for grant in block.split("GRANT ") {
+        let (privileges, rest) = grant.split_once(" ON ").ok_or("no tables")?;
+        let (tables, _) = rest.split_once(" TO archive_login;").ok_or("no login")?;
+        for table in tables.split(',') {
+            for privilege in privileges.split(", ") {
+                rights.push((privilege.to_owned(), table.trim().to_owned()));
+            }
+        }
+    }
+    Ok(rights)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_archive_opens_with_the_rights_of_the_readme_and_names_each_missing_one()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::before_the_archive().await?;
+    fixture.add_the_archive().await?;
+    let change = async |sql: String| {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&fixture.owner)
+            .await
+    };
+    change(format!(
+        "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {APP_ROLE}"
+    ))
+    .await?;
+    let rights = rights_of_the_readme()?;
+    for (privilege, table) in &rights {
+        change(format!("GRANT {privilege} ON {table} TO {APP_ROLE}")).await?;
+    }
+    let store = MemoryArchiveStore::new();
+    let open = async || {
+        let id = StoreId::new("first")?;
+        let stores = ArchiveStores::One(NamedStore {
+            id,
+            store: store.clone(),
+        });
+        AuditArchive::open(fixture.app.clone(), stores, &RetentionPolicy::default()).await
+    };
+
+    let archive = open().await?;
+    archive.archive_chains().await?;
+    archive.verify_chains().await?;
+    archive.remove_expired().await?;
+
+    for (privilege, table) in &rights {
+        change(format!("REVOKE {privilege} ON {table} FROM {APP_ROLE}")).await?;
+        let Err(AuditArchiveError::MissingRight(missing)) = open().await else {
+            return Err(format!("opens without {privilege} on {table}").into());
+        };
+        assert!(
+            missing.contains(privilege) && missing.contains(table),
+            "{missing}"
+        );
+        change(format!("GRANT {privilege} ON {table} TO {APP_ROLE}")).await?;
+    }
     Ok(())
 }
 

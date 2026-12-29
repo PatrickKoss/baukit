@@ -9,11 +9,14 @@ use sqlx::PgPool;
 use super::{
     ArchiveStores, AuditArchiveError,
     budget::Budget,
-    chain_run::{ChainOutcome, archive_batch},
+    chain_run::{ChainKey, ChainOutcome, archive_batch},
     cleanup::{Cleanup, RemovedFromArchive},
     limits::{ARCHIVE_TIME, BATCH_ROWS, DUE_DAYS},
+    ownership::Ownership,
+    partial::{Partial, StoreFailures},
     postgres::ArchiveTables,
     postgres_cleanup::CleanupTables,
+    postgres_ownership::OwnerTable,
     postgres_verify::VerifyTables,
     verify::{ArchiveVerification, VerifiedArchives},
 };
@@ -37,6 +40,8 @@ pub struct ArchivedChains {
     pub skipped: u64,
     /// Chains with an error, which wait a day before the next run. A broken chain is one of them.
     pub held_back: u64,
+    /// Chains whose first entry has a time more than a day ahead. They are not due before that time.
+    pub in_future: u64,
     /// The time of the call was over before every chain that is due had its turn.
     pub unfinished: bool,
 }
@@ -47,8 +52,9 @@ impl<S: ArchiveStore> AuditArchive<S> {
     /// [`AuditArchiveError::MissingMigration`] without the tables of
     /// [`POSTGRES_ARCHIVE_MIGRATION_SQL`](crate::POSTGRES_ARCHIVE_MIGRATION_SQL),
     /// [`AuditArchiveError::RetentionTooShort`] when `policy` lets an entry expire before the archive
-    /// takes it, [`AuditArchiveError::SameStore`] when both stores have one id, and
-    /// [`AuditArchiveError::Audit`] when the database fails.
+    /// takes it, [`AuditArchiveError::MissingRight`] when the login lacks one,
+    /// [`AuditArchiveError::SameStore`] when both stores have one id, and [`AuditArchiveError::Audit`] when
+    /// the database fails.
     pub async fn open(
         pool: PgPool,
         stores: ArchiveStores<S>,
@@ -80,42 +86,97 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
     }
 
     /// Archives the chains that are due, the oldest entry first, until none is left or two minutes are
-    /// over. An error in one chain does not stop the others.
+    /// over. An error in one chain does not stop the others. After three failures of a store in a row the call
+    /// ends, because the store then fails for every chain.
     ///
     /// # Errors
     ///
-    /// [`AuditArchiveError`] when a store or the database fails, or when both stores are the same.
+    /// [`AuditArchiveError`] when a store or the database fails, also when the other chains went on. Nothing is
+    /// done when a store does not keep a taken name, does not belong to this database or has to wait because
+    /// the database moved.
     pub async fn archive_chains(&self) -> Result<ArchivedChains, AuditArchiveError> {
+        self.archive_chains_partly().await?.into_result()
+    }
+
+    pub(super) async fn archive_chains_partly(
+        &self,
+    ) -> Result<Partial<ArchivedChains>, AuditArchiveError> {
+        self.ownership().start().await?;
         let budget = Budget::new(&self.clock, ARCHIVE_TIME);
-        let mut done = ArchivedChains::default();
+        let mut result = Partial::whole(ArchivedChains::default());
+        let done = &mut result.done;
         let mut skipped = Vec::new();
-        while let Some(key) = self.tables.oldest_due(self.chains(), &skipped).await? {
+        let mut failures = StoreFailures::default();
+        while let Some((text, chain)) = self.tables.oldest_due(self.chains(), &skipped).await? {
             if budget.is_over() {
                 done.unfinished = true;
                 break;
             }
-            match archive_batch(&self.tables, &self.stores, &self.clock, &key, BATCH_ROWS).await {
+            match self.archive_chain(chain, &text).await {
                 Ok(ChainOutcome::Stored(entries)) => {
                     done.segments = done.segments.saturating_add(1);
                     done.entries = done.entries.saturating_add(entries);
+                    failures.passed();
                 }
                 Ok(ChainOutcome::Busy | ChainOutcome::Nothing | ChainOutcome::Changed) => {
                     done.skipped = done.skipped.saturating_add(1);
-                    skipped.push(key.text());
+                    skipped.push(text);
                 }
                 Err(error) if error.stops_the_job() => return Err(error),
                 Err(error) => {
                     tracing::error!(
                         message = "a chain of the audit log could not be archived",
-                        chain = key.chain.as_str(),
+                        chain = chain.as_str(),
                         error = error_without_values(&error)
                     );
-                    self.tables.hold_back(&key).await?;
+                    self.tables.hold_back(&text).await?;
                     done.held_back = done.held_back.saturating_add(1);
+                    let give_up = failures.add(&error);
+                    if error.is_store_failure() {
+                        result.error.get_or_insert(error);
+                    }
+                    if give_up {
+                        break;
+                    }
                 }
             }
         }
-        Ok(done)
+        done.in_future = self.tables.in_future().await?.unsigned_abs();
+        if done.in_future > 0 {
+            tracing::error!(
+                message =
+                    "a chain of the audit log begins with a time in the future and is never due",
+                chains = done.in_future
+            );
+        }
+        Ok(result)
+    }
+
+    async fn archive_chain(
+        &self,
+        chain: AuditChain,
+        text: &str,
+    ) -> Result<ChainOutcome, AuditArchiveError> {
+        let key = ChainKey::parse(chain, text)?;
+        archive_batch(&self.tables, &self.stores, &self.clock, &key, BATCH_ROWS).await
+    }
+
+    fn ownership(&self) -> Ownership<'_, S> {
+        Ownership::new(OwnerTable::new(self.tables.pool().clone()), &self.stores)
+    }
+
+    fn cleanup(&self) -> Cleanup<'_, S, C> {
+        Cleanup {
+            tables: CleanupTables::new(self.tables.pool().clone()),
+            stores: &self.stores,
+            policy: self.policy,
+            clock: &self.clock,
+        }
+    }
+
+    /// The age in seconds of the longest wait of an object that may be deleted, zero when none waits.
+    pub(super) async fn oldest_held_age(&self) -> Result<f64, AuditArchiveError> {
+        self.cleanup().oldest_held_age().await
     }
 
     /// Deletes what expired from the archives of both logs, and what crashed runs left there. A payload goes
@@ -128,38 +189,37 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
     ///
     /// # Errors
     ///
-    /// [`AuditArchiveError`] when the database fails. The next call goes on from there.
+    /// [`AuditArchiveError`] when the database fails, or when a store cannot be claimed like in
+    /// [`Self::archive_chains`]. The next call goes on from there.
     pub async fn remove_expired(&self) -> Result<RemovedFromArchive, AuditArchiveError> {
-        Cleanup {
-            tables: CleanupTables::new(self.tables.pool().clone()),
-            stores: &self.stores,
-            policy: self.policy,
-            clock: &self.clock,
-        }
-        .run()
-        .await
+        self.ownership().start().await?;
+        self.cleanup().run().await
     }
 
     /// Reads the objects of the archived chains back and checks that the entries link up from the first
     /// archived one to the first entry row. It starts with the chain whose last check is the oldest and ends
-    /// after two minutes. The next call then goes on, also in the middle of a chain. The result counts every
-    /// chain by its last finished check. [`ChainVerification`](crate::ChainVerification) checks the rest of
-    /// the chain. A broken chain is a result and not an error, and so is a copy in a store that is not
+    /// after two minutes. The next call then goes on, also in the middle of a chain. A chain that could not be
+    /// read last time comes after the others. The result counts every chain by its last finished check.
+    /// [`ChainVerification`](crate::ChainVerification) checks the rest of the chain. A broken chain is a result
+    /// and not an error, and so is a copy in a store that is not
     /// configured. An object that the cleanup is deleting is not missing.
+    ///
+    /// Each segment of the activity log is read back too, once in 30 days and for at most 30 seconds in a call.
+    /// Only its digest is checked, because the blocks are sealed.
     ///
     /// # Errors
     ///
     /// [`AuditArchiveError`] when a store or the database fails, or when an object has a later format. The
-    /// other chains are checked in the last case.
+    /// other chains are checked, unless a store fails three times in a row.
     pub async fn verify_chains(&self) -> Result<VerifiedArchives, AuditArchiveError> {
-        self.verification().run(None).await
+        self.verification().run(None).await?.into_result()
     }
 
     /// Like [`Self::verify_chains`], without the chains that a check since `start` has finished.
     pub(super) async fn verify_chains_since(
         &self,
         start: Timestamp,
-    ) -> Result<VerifiedArchives, AuditArchiveError> {
+    ) -> Result<Partial<VerifiedArchives>, AuditArchiveError> {
         self.verification().run(Some(start)).await
     }
 
@@ -185,3 +245,7 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;

@@ -54,10 +54,11 @@ pub use archive::{ArchiveConformanceError, MemoryArchiveStore, check_archive_sto
 pub use archive::{ArchiveDigest, ArchiveError, ArchiveKey, ArchivePart, ArchiveStore};
 #[cfg(feature = "archive-job")]
 pub use archive_job::{
-    ARCHIVE_BROKEN_CHAINS_METRIC, ARCHIVE_JOB_TYPE, ARCHIVE_LAST_VERIFIED_METRIC,
-    ARCHIVE_OLDEST_DUE_METRIC, ARCHIVE_OLDEST_DUE_UPDATED_METRIC, ARCHIVE_RUNS_METRIC,
-    ActivityArchive, ActivityBlock, ActivityFeedKeyRows, ActivitySegment, ArchiveStores,
-    ArchivedActivity, ArchivedActor, ArchivedChains, ArchivedFeeds, AuditArchive,
+    ARCHIVE_BROKEN_CHAINS_METRIC, ARCHIVE_CLAIMED_METRIC, ARCHIVE_JOB_TYPE,
+    ARCHIVE_LAST_VERIFIED_METRIC, ARCHIVE_OLDEST_DUE_METRIC, ARCHIVE_OLDEST_DUE_UPDATED_METRIC,
+    ARCHIVE_OLDEST_HELD_METRIC, ARCHIVE_OLDEST_HELD_UPDATED_METRIC, ARCHIVE_REFUSED_METRIC,
+    ARCHIVE_RUNS_METRIC, ActivityArchive, ActivityBlock, ActivityFeedKeyRows, ActivitySegment,
+    ArchiveStores, ArchivedActivity, ArchivedActor, ArchivedChains, ArchivedFeeds, AuditArchive,
     AuditArchiveError, AuditArchiveJob, ChainSegment, NamedStore, RemovedFromArchive, SegmentError,
     SegmentKind, SegmentObject, SegmentPart, StoreId, VerifiedArchives, open_activity_block,
 };

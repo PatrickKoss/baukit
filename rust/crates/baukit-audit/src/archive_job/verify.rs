@@ -10,6 +10,7 @@ use super::{
     budget::Budget,
     chain_run::ChainKey,
     limits::VERIFY_TIME,
+    partial::{Partial, StoreFailures},
     postgres_verify::{ArchivedChain, StoredSegment, UncheckedChain, VerifyTables},
 };
 use crate::{ArchiveError, ArchiveStore, ChainBreak, ChainHead, ChainVerifier, postgres::to_i64};
@@ -24,6 +25,11 @@ pub struct VerifiedArchives {
     pub out_of_reach: u64,
     /// Chains that no call has read to the end yet.
     pub unchecked: u64,
+    /// Chains that the last check could not read, because a store or the database failed. Each one also counts
+    /// by its last finished check.
+    pub unread: u64,
+    /// Segments of the activity log whose object was missing or changed at the last check.
+    pub broken_activity: u64,
     /// The time of the call was over before every chain had its turn. The next call goes on.
     pub unfinished: bool,
 }
@@ -68,38 +74,47 @@ impl<S: ArchiveStore, C: Clock> ArchiveVerification<'_, S, C> {
     pub(super) async fn run(
         &self,
         start: Option<Timestamp>,
-    ) -> Result<VerifiedArchives, AuditArchiveError> {
+    ) -> Result<Partial<VerifiedArchives>, AuditArchiveError> {
         let budget = Budget::new(self.clock, VERIFY_TIME);
         let start = self.tables.start_of_pass(start).await?;
-        let mut first_error = None;
+        let mut error = None;
+        let mut failures = StoreFailures::default();
         let mut unread = Vec::new();
         let mut unfinished = false;
-        while !unfinished {
+        'pass: loop {
             let chains = self.tables.unchecked(start, &unread).await?;
             if chains.is_empty() {
                 break;
             }
-            for chain in &chains {
+            for chain in chains {
                 if budget.is_over() {
                     unfinished = true;
-                    break;
+                    break 'pass;
                 }
-                match self.check(chain, start, &budget).await {
-                    Ok(finished) => unfinished |= !finished,
-                    Err(error) if error.stops_the_job() => return Err(error),
-                    Err(error) => {
+                match self.check(&chain, start, &budget).await {
+                    Ok(true) => failures.passed(),
+                    Ok(false) => {
+                        unfinished = true;
+                        break 'pass;
+                    }
+                    Err(failed) => {
                         tracing::warn!(
                             message = "audit archive verification failed",
-                            error = error_without_values(&error)
+                            error = error_without_values(&failed)
                         );
-                        unread.push(chain.key.text());
-                        first_error.get_or_insert(error);
+                        self.tables.fail_check(&chain.text).await?;
+                        unread.push(chain.text);
+                        let give_up = failures.add(&failed);
+                        error.get_or_insert(failed);
+                        if give_up {
+                            break 'pass;
+                        }
                     }
                 }
             }
         }
-        if let Some(error) = first_error {
-            return Err(error);
+        if let Some(failed) = self.check_activity(start).await? {
+            error.get_or_insert(failed);
         }
         let found = self.tables.results().await?;
         if found.out_of_reach > 0 {
@@ -108,10 +123,11 @@ impl<S: ArchiveStore, C: Clock> ArchiveVerification<'_, S, C> {
                 chains = found.out_of_reach
             );
         }
-        Ok(VerifiedArchives {
+        let done = VerifiedArchives {
             unfinished,
             ..found
-        })
+        };
+        Ok(Partial { done, error })
     }
 
     /// Verifies the chain and records the result. Returns `false` when the time was over before the end of the
@@ -122,8 +138,8 @@ impl<S: ArchiveStore, C: Clock> ArchiveVerification<'_, S, C> {
         start: SqlxTimestamp,
         budget: &Budget<'_, C>,
     ) -> Result<bool, AuditArchiveError> {
-        let key = &chain.key;
-        let result = match self.verify(chain, budget).await? {
+        let key = &ChainKey::parse(chain.chain, &chain.text)?;
+        let result = match self.verify(key, chain.checked_to, budget).await? {
             Verified::Intact => "intact",
             Verified::OutOfReach => "out_of_reach",
             Verified::Broken(reason) => {
@@ -144,13 +160,13 @@ impl<S: ArchiveStore, C: Clock> ArchiveVerification<'_, S, C> {
     /// only when the rows are still the same.
     async fn verify(
         &self,
-        unchecked: &UncheckedChain,
+        key: &ChainKey,
+        checked_to: Option<i64>,
         budget: &Budget<'_, C>,
     ) -> Result<Verified, AuditArchiveError> {
-        let UncheckedChain { key, checked_to } = unchecked;
         let mut archived = self.tables.archived(key).await?;
         while let Some(chain) = archived {
-            let reason = match self.walk(key, &chain, *checked_to, budget).await {
+            let reason = match self.walk(key, &chain, checked_to, budget).await {
                 Ok(Some(paused)) => return Ok(Verified::Paused(paused)),
                 Ok(None) if self.reaches(&chain) => return Ok(Verified::Intact),
                 Ok(None) => return Ok(Verified::OutOfReach),
@@ -275,16 +291,24 @@ fn linked(chain: &ArchivedChain) -> Result<(), ChainBreak> {
     Ok(())
 }
 
-fn object_fault(part: SegmentPart, error: ArchiveError) -> Fault {
-    match error {
+/// Whether the store answered and the object is not the one of its row.
+pub(super) const fn is_lost(error: &ArchiveError) -> bool {
+    matches!(
+        error,
         ArchiveError::NotFound
-        | ArchiveError::OutOfRange
-        | ArchiveError::Incomplete { .. }
-        | ArchiveError::DigestMismatch => Fault::Break(ArchiveBreak::Object {
+            | ArchiveError::OutOfRange
+            | ArchiveError::Incomplete { .. }
+            | ArchiveError::DigestMismatch
+    )
+}
+
+fn object_fault(part: SegmentPart, error: ArchiveError) -> Fault {
+    if is_lost(&error) {
+        return Fault::Break(ArchiveBreak::Object {
             part: part.as_str(),
-        }),
-        other => Fault::Error(other.into()),
+        });
     }
+    Fault::Error(error.into())
 }
 
 fn segment_fault(error: SegmentError) -> Fault {

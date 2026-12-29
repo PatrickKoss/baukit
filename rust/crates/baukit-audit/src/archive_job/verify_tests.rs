@@ -7,7 +7,7 @@ use crate::{
     ArchiveKey, DataClass, MemoryArchiveStore, RetentionPolicy,
     archive_job::{
         chain_run::{ChainOutcome, archive_batch},
-        fixture::{Fixture, OLD_DAYS, SlowClock, TestResult, login, main_of, one, two},
+        fixture::{Fixture, OLD_DAYS, SlowClock, TestResult, login, main_of, objects, one, two},
     },
 };
 
@@ -16,6 +16,8 @@ const INTACT: VerifiedArchives = VerifiedArchives {
     broken: 0,
     out_of_reach: 0,
     unchecked: 0,
+    unread: 0,
+    broken_activity: 0,
     unfinished: false,
 };
 const BROKEN: VerifiedArchives = VerifiedArchives {
@@ -23,6 +25,8 @@ const BROKEN: VerifiedArchives = VerifiedArchives {
     broken: 1,
     out_of_reach: 0,
     unchecked: 0,
+    unread: 0,
+    broken_activity: 0,
     unfinished: false,
 };
 
@@ -39,7 +43,7 @@ async fn archived(store: &MemoryArchiveStore) -> Result<Fixture, Box<dyn std::er
 }
 
 fn object(store: &MemoryArchiveStore, part: &str) -> Result<ArchiveKey, &'static str> {
-    let mut keys = store.keys().into_iter();
+    let mut keys = objects(store).into_iter();
     keys.find(|key| key.as_str().ends_with(part))
         .ok_or("no such object")
 }
@@ -59,7 +63,7 @@ async fn an_archive_is_intact_up_to_the_rows_also_when_payloads_expired() -> Tes
 
     policy = policy.with_days(DataClass::Privacy, 110)?;
     assert_eq!(fixture.clean(one(&store), &policy).await?.segments, 2);
-    assert_eq!(store.keys(), []);
+    assert_eq!(objects(&store), []);
     assert_eq!(archive.verify_chains().await?, INTACT);
     Ok(())
 }
@@ -199,11 +203,11 @@ async fn a_break_stays_counted_until_the_chain_is_read_again() -> TestResult {
         .read_range(&headers, 0..u64::try_from(length)?)
         .await?;
     store.delete(&headers).await?;
-    assert_eq!(archive.verify_chains_since(start).await?, BROKEN);
+    assert_eq!(archive.verify_chains_since(start).await?.done, BROKEN);
 
     store.put(&headers, body.bytes().clone()).await?;
 
-    assert_eq!(archive.verify_chains_since(start).await?, BROKEN);
+    assert_eq!(archive.verify_chains_since(start).await?.done, BROKEN);
     assert_eq!(archive.verify_chains().await?, INTACT);
     Ok(())
 }

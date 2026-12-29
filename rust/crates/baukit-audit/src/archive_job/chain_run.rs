@@ -8,9 +8,11 @@ use uuid::Uuid;
 use super::{
     ArchiveStores, AuditArchiveError, ChainSegment, SegmentKind, SegmentObject,
     limits::{CHAIN, RUN_TIME},
+    ownership::Ownership,
     postgres::{ArchiveTables, Committed},
+    postgres_ownership::OwnerTable,
 };
-use crate::{ArchiveStore, AuditChain, TenantId};
+use crate::{ArchiveStore, AuditChain, AuditError, TenantId};
 
 /// One chain of one tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +22,17 @@ pub(super) struct ChainKey {
 }
 
 impl ChainKey {
+    /// Reads the key that the tables have for a chain.
+    pub(super) fn parse(chain: AuditChain, text: &str) -> Result<Self, AuditError> {
+        let tenant = chain
+            .tenant_of(text)
+            .ok_or(AuditError::Corrupt("a chain key without its suffix"))?;
+        Ok(Self {
+            tenant: TenantId::new(tenant)?,
+            chain,
+        })
+    }
+
     pub(super) fn text(&self) -> String {
         self.chain.key(&self.tenant)
     }
@@ -124,12 +137,15 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
         self.stores.write(objects, self.clock, self.deadline).await
     }
 
-    /// Records the segment and deletes exactly its entries, in one transaction.
+    /// Claims the stores, then records the segment and deletes exactly its entries in one transaction.
     pub(super) async fn commit(
         &self,
         segment: &ChainSegment,
         objects: &[SegmentObject],
     ) -> Result<ChainOutcome, AuditArchiveError> {
+        Ownership::new(OwnerTable::new(self.tables.pool().clone()), self.stores)
+            .claim()
+            .await?;
         if self.clock.instant() >= self.deadline {
             return Err(AuditArchiveError::Overdue);
         }

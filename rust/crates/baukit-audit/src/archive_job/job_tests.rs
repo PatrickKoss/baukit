@@ -9,7 +9,7 @@ use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use super::*;
 use crate::archive_job::{
     activity_fixture::{ActivityFixture, OWNER},
-    fixture::{OLD_DAYS, SlowClock, TestResult, main_of},
+    fixture::{OLD_DAYS, SlowClock, TestResult, main_of, objects},
     limits::{ARCHIVE_TIME, VERIFY_TIME},
 };
 
@@ -29,7 +29,8 @@ const JOB_MIGRATIONS: [&str; 11] = [
 const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(10);
 
-/// The runs by result, the broken chains, the age of the oldest due entry and the time of both gauges.
+/// The runs by result, the broken chains, the age of the oldest due entry, the time of both gauges, and whether
+/// the stores were claimed or refused.
 #[derive(Debug, Default, PartialEq)]
 struct Metrics {
     runs: Vec<(String, u64)>,
@@ -37,6 +38,8 @@ struct Metrics {
     oldest: Option<f64>,
     broken_at: Option<f64>,
     oldest_at: Option<f64>,
+    claimed: bool,
+    refused: bool,
 }
 
 /// Runs the job until its first attempt is over.
@@ -107,6 +110,8 @@ async fn run_with(
             (ARCHIVE_OLDEST_DUE_UPDATED_METRIC, DebugValue::Gauge(value)) => {
                 found.oldest_at = Some(value.into_inner());
             }
+            (ARCHIVE_CLAIMED_METRIC, _) => found.claimed = true,
+            (ARCHIVE_REFUSED_METRIC, _) => found.refused = true,
             _ => {}
         }
     }
@@ -124,6 +129,7 @@ async fn a_slot_archives_both_logs_and_schedules_the_next() -> TestResult {
 
     assert_eq!(found.runs, [("completed".to_owned(), 1)]);
     assert_eq!((found.broken, found.oldest), (Some(0.0), Some(0.0)));
+    assert!(found.claimed && !found.refused);
     for at in [found.broken_at, found.oldest_at] {
         let age = Timestamp::now().as_duration().as_secs_f64() - at.ok_or("no time")?;
         assert!(age.abs() < 60.0, "{age}");
@@ -219,4 +225,59 @@ async fn a_long_verification_leaves_time_to_archive_in_the_same_run() -> TestRes
     assert!(checked >= 3, "{checked}");
     assert_eq!(fixture.base.rows(&main_of("tenant-d")?).await?.len(), 1);
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_break_stays_counted_while_the_store_does_not_answer() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.base.mixed_chain("tenant-a").await?;
+    let archive = fixture.base.archive(fixture.stores.clone()).await?;
+    archive.archive_chains().await?;
+    for object in objects(&fixture.store) {
+        fixture.store.delete(&object).await?;
+    }
+    assert_eq!(archive.verify_chains().await?.broken, 1);
+    fixture.store.set_reachable(false);
+
+    let found = run_once(&fixture).await?;
+
+    assert_eq!(found.runs, [("failed".to_owned(), 1)]);
+    assert_eq!(found.broken, Some(1.0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_store_of_another_database_stops_the_job_and_a_moved_database_waits() -> TestResult {
+    for (change, result) in [
+        ("DELETE FROM baukit_audit_archive_owners", "failed"),
+        (
+            "UPDATE baukit_audit_archive_owners SET origin = 'another'",
+            "waiting",
+        ),
+    ] {
+        let fixture = ActivityFixture::new().await?;
+        let archive = fixture.base.archive(fixture.stores.clone()).await?;
+        archive.archive_chains().await?;
+        let all = fixture.base.mixed_chain("tenant-a").await?;
+        fixture.record(OWNER, 1, OLD_DAYS).await?;
+        sqlx::query(change).execute(&fixture.base.pool).await?;
+
+        let found = run_once(&fixture).await?;
+
+        assert_eq!(found.runs, [(result.to_owned(), 1)]);
+        assert_eq!(found.refused, result == "failed");
+        assert!(!found.claimed);
+        assert_eq!(fixture.base.rows(&main_of("tenant-a")?).await?, all);
+        assert_eq!(fixture.hot().await?, 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn every_step_comes_first_in_one_of_four_attempts() {
+    let firsts = [0, 1, 2, 3].map(|earlier| Step::order(earlier)[0]);
+    assert_eq!(firsts, Step::order(0));
+    assert_eq!(Step::order(4), Step::order(0));
 }

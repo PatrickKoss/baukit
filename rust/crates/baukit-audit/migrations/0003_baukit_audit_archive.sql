@@ -9,7 +9,8 @@ SET statement_timeout = '1min';
 -- One row for each head. oldest_at is the time of the entry at the anchor, NULL in an empty chain.
 -- first_seq is the first entry the archive still holds, NULL until the chain has a segment.
 -- checked_at and check_result belong to the last finished verification of the archive. checked_to is the
--- last entry that an unfinished one has read.
+-- last entry that an unfinished one has read. read_failed_at is the last time that a store or the database
+-- failed during a check, NULL after a check that read everything.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_chains (
     tenant_id text PRIMARY KEY REFERENCES baukit_audit_heads (tenant_id),
     kind text NOT NULL CHECK (kind IN ('main', 'consent', 'billing')),
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS baukit_audit_archive_chains (
     checked_at timestamptz NULL,
     checked_to bigint NULL,
     check_result text NULL CHECK (check_result IN ('intact', 'broken', 'out_of_reach')),
+    read_failed_at timestamptz NULL,
     CHECK ((checked_at IS NULL) = (check_result IS NULL)),
     CHECK ((first_seq IS NULL) = (first_prev_hash IS NULL))
 );
@@ -29,7 +31,7 @@ CREATE INDEX IF NOT EXISTS baukit_audit_archive_chains_oldest
 
 -- A run writes its row before its first object. Until the deadline it may still send objects. The
 -- columns after the deadline are NULL until the row is stored, and in a segment of the activity log.
--- stores holds the ids of the stores with its copies.
+-- stores holds the ids of the stores with its copies. ended_at is the time at which a stored segment expired.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_segments (
     id uuid PRIMARY KEY,
     kind text NOT NULL CHECK (kind IN ('main', 'consent', 'billing', 'activity')),
@@ -46,6 +48,7 @@ CREATE TABLE IF NOT EXISTS baukit_audit_archive_segments (
     last_hash bytea NULL CHECK (length(last_hash) = 32),
     first_at timestamptz NULL,
     last_at timestamptz NULL,
+    ended_at timestamptz NULL,
     CHECK ((kind = 'activity') = (tenant_id IS NULL)),
     CHECK (last_seq >= first_seq),
     CHECK (status IN ('writing', 'abandoned', 'emptied') OR kind = 'activity' OR (
@@ -69,7 +72,9 @@ CREATE INDEX IF NOT EXISTS baukit_audit_archive_segments_status
 
 -- The digest that every copy of an object was read back with. The row of a payload object goes when
 -- the object is deleted, and removing is true from before the first of its copies is. last_at is the time
--- of its last entry, NULL for headers, blocks and consents.
+-- of its last entry, NULL for headers, blocks and consents. consents is the number of consents in it. Each
+-- has a row in baukit_audit_archived_consents, so a lost row is not taken for the end of a consent. The last
+-- three columns belong to the checks of blocks. The ones of a chain are in its row.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_objects (
     segment uuid NOT NULL REFERENCES baukit_audit_archive_segments (id) ON DELETE CASCADE,
     part text NOT NULL,
@@ -77,6 +82,10 @@ CREATE TABLE IF NOT EXISTS baukit_audit_archive_objects (
     sha256 bytea NOT NULL CHECK (length(sha256) = 32),
     last_at timestamptz NULL,
     removing boolean NOT NULL DEFAULT false,
+    consents bigint NULL CHECK (consents >= 0),
+    checked_at timestamptz NULL,
+    check_result text NULL CHECK (check_result IN ('intact', 'broken')),
+    read_failed_at timestamptz NULL,
     PRIMARY KEY (segment, part),
     CHECK (last_at IS NOT NULL OR part IN ('headers', 'blocks', 'consent'))
 );
@@ -102,6 +111,23 @@ CREATE TABLE IF NOT EXISTS baukit_audit_archived_consents (
 
 CREATE INDEX IF NOT EXISTS baukit_audit_archived_consents_subject
     ON baukit_audit_archived_consents (tenant_id, subject);
+
+-- The claims of this database on each archive store, so a copy of the database deletes nothing there. owner
+-- is in the object owner/database of the store, and value in the object owner/run-<number>. next_value is the
+-- value of a claim that has begun. The claims up to forgotten_to are deleted. origin names the cluster, its
+-- timeline and the database. When it changes, the claims wait until waits_until.
+CREATE TABLE IF NOT EXISTS baukit_audit_archive_owners (
+    store text PRIMARY KEY,
+    owner uuid NOT NULL,
+    bound boolean NOT NULL DEFAULT false,
+    number bigint NOT NULL DEFAULT 0 CHECK (number >= 0),
+    value uuid NULL,
+    next_value uuid NULL,
+    forgotten_to bigint NOT NULL DEFAULT 0 CHECK (forgotten_to <= number),
+    origin text NOT NULL,
+    waits_until timestamptz NULL,
+    CHECK ((number = 0) = (value IS NULL))
+);
 
 -- Keeps the row of a chain in step with its head. An append writes its entry before the head, and
 -- retention moves the anchor before it deletes, so the entry at the anchor is there. It runs with the

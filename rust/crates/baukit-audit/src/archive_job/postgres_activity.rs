@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{
     ActivityBlock, ArchivedActivity, ArchivedActor, AuditArchiveError, SegmentKind, SegmentObject,
     limits::{DUE_DAYS, SPAN_DAYS},
-    postgres::{ArchiveTables, Committed, lock_row, record_objects},
+    postgres::{ArchiveTables, Committed, ObjectFacts, lock_row, record_objects, require_rights},
 };
 use crate::{
     ACTIVITY_RETENTION, AuditError, FeedOwner,
@@ -19,6 +19,14 @@ use crate::{
 };
 
 const MIGRATION: &str = "0004_baukit_activity_archive.sql";
+
+/// What the login of the job needs beside `SELECT` and the rights on the tables of the archive.
+const RIGHTS: &[(&str, &[&str])] = &[
+    ("baukit_activity_entries", &["DELETE"]),
+    ("baukit_activity_feeds", &["UPDATE"]),
+    ("baukit_activity_feed_keys", &["INSERT"]),
+    ("baukit_activity_blocks", &["INSERT"]),
+];
 
 /// The entries of one run, by feed.
 pub(super) type Feeds = BTreeMap<Uuid, Vec<ArchivedActivity>>;
@@ -66,7 +74,12 @@ impl ActivityTables {
         if !complete {
             return Err(AuditArchiveError::MissingMigration(MIGRATION));
         }
+        require_rights(tables.pool(), RIGHTS).await?;
         Ok(Self { tables })
+    }
+
+    pub(super) const fn pool(&self) -> &PgPool {
+        self.tables.pool()
     }
 
     /// The oldest entry that has not expired, when it is due and not of a feed in `without`.
@@ -173,7 +186,7 @@ impl ActivityTables {
             &mut transaction,
             segment,
             std::slice::from_ref(&sealed.object),
-            |_| None,
+            |_| ObjectFacts::default(),
         )
         .await?;
         record_blocks(&mut transaction, segment, &blocks).await?;

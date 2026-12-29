@@ -17,8 +17,10 @@ use super::{
     budget::Budget,
     limits::{ARCHIVE_TIME, BATCH_ROWS, MAX_CHANGED_RUNS},
     open_activity_block,
+    ownership::Ownership,
     postgres_activity::{ActivityTables, StoredBlock},
     postgres_feed_keys::FeedKeys,
+    postgres_ownership::OwnerTable,
 };
 use crate::{
     ACTIVITY_RETENTION, ActivityEntry, ArchiveError, ArchiveStore, FeedOwner, RecordedActor,
@@ -60,7 +62,8 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static> ActivityArchive<S, K> {
     /// [`AuditArchiveError::MissingMigration`] without the tables of
     /// [`POSTGRES_ARCHIVE_MIGRATION_SQL`](crate::POSTGRES_ARCHIVE_MIGRATION_SQL) or
     /// [`POSTGRES_ACTIVITY_ARCHIVE_MIGRATION_SQL`](crate::POSTGRES_ACTIVITY_ARCHIVE_MIGRATION_SQL),
-    /// [`AuditArchiveError::SameStore`] when both stores have one id, [`AuditArchiveError::Keys`] when the ring
+    /// [`AuditArchiveError::MissingRight`] when the login lacks one, [`AuditArchiveError::SameStore`] when both
+    /// stores have one id, [`AuditArchiveError::Keys`] when the ring
     /// has no active key, and [`AuditArchiveError::Audit`] when the
     /// database fails.
     pub async fn open(
@@ -98,7 +101,12 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityArchive<S, K,
     /// # Errors
     ///
     /// [`AuditArchiveError`] when a store, the ring or the database fails, or when both stores are the same.
+    /// Without a claim on the stores the errors are those of
+    /// [`AuditArchive::archive_chains`](crate::AuditArchive::archive_chains).
     pub async fn archive_feeds(&self) -> Result<ArchivedFeeds, AuditArchiveError> {
+        Ownership::new(OwnerTable::new(self.tables.pool().clone()), &self.stores)
+            .start()
+            .await?;
         let budget = Budget::new(&self.clock, ARCHIVE_TIME);
         let mut done = ArchivedFeeds::default();
         let mut held = Vec::new();

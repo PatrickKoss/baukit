@@ -16,7 +16,7 @@ use crate::{
         activity_fixture::{ActivityFixture, OTHER, OWNER},
         activity_run::{ActivityRun, FeedsOutcome},
         chain_run::{ChainKey, ChainOutcome, ChainRun},
-        fixture::{TestResult, exported, login, main_of},
+        fixture::{TestResult, exported, login, main_of, objects},
         postgres_activity::{Feeds, SealedFeeds},
     },
 };
@@ -168,6 +168,13 @@ impl ActivityWork<'_> {
 }
 
 impl Work<'_> {
+    const fn writes_next(&self) -> bool {
+        match self {
+            Self::Chain(work) => work.batch.is_some() && !work.written,
+            Self::Activity(work) => work.sealed.is_some() && !work.written,
+        }
+    }
+
     async fn step(&mut self, rows: i64) -> Result<Did, Failure> {
         match self {
             Self::Chain(work) => work.step(rows).await,
@@ -223,9 +230,10 @@ impl<'a> World<'a> {
             .iter()
             .map(|id| self.number(*id))
             .collect::<Result<_, _>>()?;
-        let state = TraceMap::new()
-            .with("stored", text(&stored))
-            .with("objects", u32::try_from(self.fixture.store.keys().len())?);
+        let state = TraceMap::new().with("stored", text(&stored)).with(
+            "objects",
+            u32::try_from(objects(&self.fixture.store).len())?,
+        );
         if self.is_chain() {
             let hot = self.fixture.base.rows(self.key).await?;
             let hot = hot
@@ -448,7 +456,7 @@ impl<'a> World<'a> {
                 .line("Crash", TraceMap::new().with("worker", name))
                 .await;
         }
-        if self.faults < FAULTS && self.rng.chance(1, 6) {
+        if self.faults < FAULTS && worker.work.writes_next() && self.rng.chance(1, 6) {
             self.fixture.store.delay_next_put();
         }
         let rows = 1 + i64::try_from(self.rng.below(3))?;
@@ -625,7 +633,7 @@ async fn write_trace(stream: &'static str, seed: u64) -> TestResult {
         sqlx::query_scalar("SELECT id::text FROM baukit_audit_archive_segments")
             .fetch_all(&fixture.base.pool)
             .await?;
-    for object in fixture.store.keys() {
+    for object in objects(&fixture.store) {
         assert!(keys.iter().any(|segment| object.as_str().contains(segment)));
     }
     Ok(())

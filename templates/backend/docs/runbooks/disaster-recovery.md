@@ -149,6 +149,11 @@ write instead, add `recoveryTarget: {targetTime: "<RFC 3339 time>"}` under `boot
 The restored cluster does not archive WAL yet. The network policy `{{ context.app_name }}-postgres`
 selects pods by `cnpg.io/cluster`, so copy it with the new cluster name before the API connects.
 
+When the product archives its audit log, stop the old API and worker for good before the worker of the restored
+database starts, and follow "After a restore" in the runbook of `BaukitAuditArchiveRefused`. The archive belongs to one
+database. The restored one waits 36 hours before it writes there, and it is refused when the old one went on after the backup.
+Repeat every erasure that was confirmed after the time of the backup, with or without an archive.
+
 Switch the product over once [Verify](#verify) passes. The restored cluster has the roles and passwords of
 the old one. Put the host `$cluster-restored-rw` into the key `uri` of `backing/postgres-dedicated/app-login.enc.yaml`,
 set `backing.postgres.dedicated.clusterName` to `$cluster-restored` for the migrate Job, commit both in

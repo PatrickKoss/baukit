@@ -264,11 +264,25 @@ impl Fixture {
     }
 }
 
-/// A store that deletes no object whose name contains one of the texts.
+/// The keys of all objects without the ones that claim the store.
+pub(super) fn objects(store: &MemoryArchiveStore) -> Vec<ArchiveKey> {
+    let mut keys = store.keys();
+    keys.retain(|key| !is_claim(key));
+    keys
+}
+
+pub(super) fn is_claim(key: &ArchiveKey) -> bool {
+    key.as_str().starts_with("owner/")
+}
+
+/// A store that deletes no object whose name contains one of the texts, and answers for no object that contains
+/// one of the others.
 #[derive(Clone, Debug, Default)]
 pub(super) struct RefusingStore {
     pub(super) inner: MemoryArchiveStore,
     refused: Arc<Mutex<Vec<String>>>,
+    silent: Arc<Mutex<Vec<String>>>,
+    unanswered: Arc<AtomicU32>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -279,10 +293,30 @@ impl RefusingStore {
     pub(super) fn refuse(&self, names: impl IntoIterator<Item = String>) {
         *self.refused.lock().expect("no test panicked") = names.into_iter().collect();
     }
+
+    /// Lets reads and writes of these objects fail.
+    pub(super) fn silence(&self, names: impl IntoIterator<Item = String>) {
+        *self.silent.lock().expect("no test panicked") = names.into_iter().collect();
+    }
+
+    /// How many calls failed because of [`Self::silence`].
+    pub(super) fn unanswered(&self) -> u32 {
+        self.unanswered.load(Ordering::SeqCst)
+    }
+
+    fn answer(&self, key: &ArchiveKey) -> Result<(), ArchiveError> {
+        let silent = self.silent.lock().expect("no test panicked");
+        if silent.iter().any(|name| key.as_str().contains(name)) {
+            self.unanswered.fetch_add(1, Ordering::SeqCst);
+            return Err(ArchiveError::Unavailable(Box::new(Locked)));
+        }
+        Ok(())
+    }
 }
 
 impl ArchiveStore for RefusingStore {
     async fn put(&self, key: &ArchiveKey, body: Bytes) -> Result<(), ArchiveError> {
+        self.answer(key)?;
         self.inner.put(key, body).await
     }
 
@@ -291,6 +325,7 @@ impl ArchiveStore for RefusingStore {
         key: &ArchiveKey,
         range: Range<u64>,
     ) -> Result<ArchivePart, ArchiveError> {
+        self.answer(key)?;
         self.inner.read_range(key, range).await
     }
 
@@ -334,9 +369,35 @@ impl Clock for SlowClock {
     }
 }
 
-/// A store whose next `put` does not do what it answers.
+/// A store that replaces an object when its name is taken.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ReplacingStore {
+    pub(super) inner: MemoryArchiveStore,
+}
+
+impl ArchiveStore for ReplacingStore {
+    async fn put(&self, key: &ArchiveKey, body: Bytes) -> Result<(), ArchiveError> {
+        self.inner.overwrite(key, body);
+        Ok(())
+    }
+
+    async fn read_range(
+        &self,
+        key: &ArchiveKey,
+        range: Range<u64>,
+    ) -> Result<ArchivePart, ArchiveError> {
+        self.inner.read_range(key, range).await
+    }
+
+    async fn delete(&self, key: &ArchiveKey) -> Result<(), ArchiveError> {
+        self.inner.delete(key).await
+    }
+}
+
+/// A store whose `put` does not do what it answers, either for the claims or for all other objects.
 #[derive(Clone, Debug, Default)]
 pub(super) struct LyingStore {
+    pub(super) about_claims: bool,
     pub(super) inner: MemoryArchiveStore,
     pub(super) truncates: bool,
     pub(super) loses_answers: bool,
@@ -349,6 +410,9 @@ pub(super) struct LostAnswer;
 
 impl ArchiveStore for LyingStore {
     async fn put(&self, key: &ArchiveKey, body: Bytes) -> Result<(), ArchiveError> {
+        if is_claim(key) != self.about_claims {
+            return self.inner.put(key, body).await;
+        }
         self.used.store(true, Ordering::SeqCst);
         let kept = if self.truncates {
             body.slice(..body.len() / 2)

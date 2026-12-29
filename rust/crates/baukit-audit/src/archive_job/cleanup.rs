@@ -8,7 +8,9 @@ use super::{
     ArchiveStores, AuditArchiveError, SegmentKind, SegmentPart,
     budget::Budget,
     limits::{ACTIVITY, CHAIN, REMOVAL_TIME},
+    ownership::Ownership,
     postgres_cleanup::{CleanupTables, Removal},
+    postgres_ownership::OwnerTable,
 };
 use crate::{ArchiveStore, DataClass, RetentionPolicy};
 
@@ -24,6 +26,9 @@ pub struct RemovedFromArchive {
     /// Payload objects and segments that stay because a store refused to delete a copy. The next call tries
     /// again.
     pub refused: u64,
+    /// Payload objects with a consent whose row is gone. Nobody can tell whether it is still active, so they
+    /// stay.
+    pub unknown_consents: u64,
     /// The time of the call was over before every expired object had its turn.
     pub unfinished: bool,
 }
@@ -65,13 +70,35 @@ impl<S: ArchiveStore, C: Clock> Cleanup<'_, S, C> {
                 refused
             );
         }
+        let unknown_consents = self.tables.unknown_consents().await?;
+        if unknown_consents > 0 {
+            tracing::error!(
+                message = "the archive keeps payloads because the row of a consent in them is gone",
+                objects = unknown_consents
+            );
+        }
         Ok(RemovedFromArchive {
             payloads: payloads.done,
             segments: self.tables.forget_emptied().await?,
             out_of_reach: out_of_reach.unsigned_abs(),
             refused,
+            unknown_consents: unknown_consents.unsigned_abs(),
             unfinished: payloads.unfinished || segments.unfinished,
         })
+    }
+
+    async fn claim(&self) -> Result<(), AuditArchiveError> {
+        Ownership::new(OwnerTable::new(self.tables.pool().clone()), self.stores)
+            .claim()
+            .await
+    }
+
+    pub(super) async fn oldest_held_age(&self) -> Result<f64, AuditArchiveError> {
+        let now = self.tables.now().await?;
+        let cutoffs = DataClass::ALL.map(|class| (class, self.policy.cutoff(class, now).to_sqlx()));
+        self.tables
+            .oldest_held_age(&cutoffs, &self.stores.ids())
+            .await
     }
 
     /// Marks each object before a store loses the first copy, so the verification does not miss it. The objects
@@ -126,6 +153,7 @@ impl<S: ArchiveStore, C: Clock> Cleanup<'_, S, C> {
         deleted: &mut Deleted,
         refused: &mut Vec<(Uuid, DataClass)>,
     ) -> Result<(), AuditArchiveError> {
+        self.claim().await?;
         for (removal, class) in batch {
             if budget.is_over() {
                 deleted.unfinished = true;
@@ -207,6 +235,7 @@ impl<S: ArchiveStore, C: Clock> Cleanup<'_, S, C> {
             if segments.is_empty() {
                 return Ok(deleted);
             }
+            self.claim().await?;
             for removal in &segments {
                 if budget.is_over() {
                     deleted.unfinished = true;

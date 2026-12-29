@@ -12,18 +12,38 @@ use super::{
     limits::{DUE_DAYS, HOLD_BACK_DAYS, HOT_DAYS, MAX_BATCH_BYTES, RUN_TIME, SPAN_DAYS},
 };
 use crate::{
-    AuditChain, AuditError, GENESIS, StoredEntry, TenantId,
+    AuditChain, AuditError, DataClass, GENESIS, StoredEntry,
     chain::{CONSENT_CHANGED, SUBJECT_ERASED},
     postgres::{entry_from_row, head_from_row, to_i64},
     retention::count,
 };
 
 const MIGRATION: &str = "0003_baukit_audit_archive.sql";
-const TABLES: [&str; 4] = [
+const TABLES: [&str; 5] = [
     "baukit_audit_archive_chains",
     "baukit_audit_archive_segments",
     "baukit_audit_archive_objects",
     "baukit_audit_archived_consents",
+    "baukit_audit_archive_owners",
+];
+/// What the login of the job needs beside `SELECT`, which every one of these tables needs too.
+const RIGHTS: &[(&str, &[&str])] = &[
+    ("baukit_audit_heads", &["INSERT", "UPDATE"]),
+    ("baukit_audit_entries", &["DELETE"]),
+    ("baukit_audit_archive_chains", &["UPDATE"]),
+    (
+        "baukit_audit_archive_segments",
+        &["INSERT", "UPDATE", "DELETE"],
+    ),
+    (
+        "baukit_audit_archive_objects",
+        &["INSERT", "UPDATE", "DELETE"],
+    ),
+    (
+        "baukit_audit_archived_consents",
+        &["INSERT", "UPDATE", "DELETE"],
+    ),
+    ("baukit_audit_archive_owners", &["INSERT", "UPDATE"]),
 ];
 const TRIGGERS: [&str; 5] = [
     "baukit_audit_archive_follow_head",
@@ -103,7 +123,7 @@ pub(super) struct ArchiveTables {
 }
 
 impl ArchiveTables {
-    /// Fails without the tables and triggers of the migration.
+    /// Fails without the tables and triggers of the migration, or without a right on them.
     pub(super) async fn open(pool: PgPool) -> Result<Self, AuditArchiveError> {
         let complete: bool = sqlx::query_scalar(
             "SELECT NOT EXISTS (SELECT FROM unnest($1::text[]) AS name WHERE to_regclass(name) IS NULL) \
@@ -120,6 +140,7 @@ impl ArchiveTables {
         if !complete {
             return Err(AuditArchiveError::MissingMigration(MIGRATION));
         }
+        require_rights(&pool, RIGHTS).await?;
         Ok(Self { pool })
     }
 
@@ -254,12 +275,12 @@ impl ArchiveTables {
         Ok(())
     }
 
-    /// The due chain among `chains` with the oldest entry.
+    /// The key of the due chain among `chains` with the oldest entry.
     pub(super) async fn oldest_due(
         &self,
         chains: &[AuditChain],
         skipped: &[String],
-    ) -> Result<Option<ChainKey>, AuditArchiveError> {
+    ) -> Result<Option<(String, AuditChain)>, AuditArchiveError> {
         let mut oldest = None;
         for chain in chains {
             let row = sqlx::query(
@@ -276,23 +297,14 @@ impl ArchiveTables {
             let Some(row) = row else { continue };
             let at = row.try_get::<SqlxTimestamp, _>("oldest_at")?.to_jiff();
             if oldest.as_ref().is_none_or(|(first, _)| at < *first) {
-                let tenant = chain
-                    .tenant_of(row.try_get("tenant_id")?)
-                    .ok_or(AuditError::Corrupt("a chain key without its suffix"))?;
-                let tenant = TenantId::new(tenant)?;
-                oldest = Some((
-                    at,
-                    ChainKey {
-                        tenant,
-                        chain: *chain,
-                    },
-                ));
+                oldest = Some((at, (row.try_get("tenant_id")?, *chain)));
             }
         }
         Ok(oldest.map(|(_, key)| key))
     }
 
-    /// The age in seconds of the oldest due entry among `chains`.
+    /// The age in seconds of the oldest due entry among `chains`, and in the chains with an archive, also of
+    /// another kind. Their retention waits for the archive.
     pub(super) async fn oldest_due_age(
         &self,
         chains: &[AuditChain],
@@ -300,7 +312,8 @@ impl ArchiveTables {
         let kinds: Vec<&str> = chains.iter().map(|chain| chain.as_str()).collect();
         Ok(sqlx::query_scalar(
             "SELECT extract(epoch FROM now() - min(oldest_at))::float8 FROM baukit_audit_archive_chains \
-             WHERE kind = ANY ($1) AND oldest_at < now() - make_interval(days => $2)",
+             WHERE (kind = ANY ($1) OR first_seq IS NOT NULL) \
+               AND oldest_at < now() - make_interval(days => $2)",
         )
         .bind(kinds)
         .bind(DUE_DAYS)
@@ -308,18 +321,55 @@ impl ArchiveTables {
         .await?)
     }
 
-    /// Keeps the chain away from the runs of the next day.
-    pub(super) async fn hold_back(&self, key: &ChainKey) -> Result<(), AuditArchiveError> {
+    /// How many chains begin with an entry of a later day. They are not due before that time has passed.
+    pub(super) async fn in_future(&self) -> Result<i64, AuditArchiveError> {
+        Ok(sqlx::query_scalar(
+            "SELECT count(*) FROM baukit_audit_archive_chains \
+             WHERE oldest_at > now() + make_interval(days => 1)",
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Keeps the chain with this key away from the runs of the next day.
+    pub(super) async fn hold_back(&self, key: &str) -> Result<(), AuditArchiveError> {
         sqlx::query(
             "UPDATE baukit_audit_archive_chains SET not_before = now() + make_interval(days => $2) \
              WHERE tenant_id = $1",
         )
-        .bind(key.text())
+        .bind(key)
         .bind(HOLD_BACK_DAYS)
         .execute(&self.pool)
         .await?;
         Ok(())
     }
+}
+
+/// Names the first right on a table that the login lacks. A right on one column of a table is enough here.
+pub(super) async fn require_rights(
+    pool: &PgPool,
+    rights: &[(&str, &[&str])],
+) -> Result<(), AuditArchiveError> {
+    let (tables, needed): (Vec<&str>, Vec<&str>) = rights
+        .iter()
+        .flat_map(|(table, rights)| {
+            let rights = ["SELECT"].into_iter().chain(rights.iter().copied());
+            rights.map(|right| (*table, right))
+        })
+        .unzip();
+    let missing: Option<String> = sqlx::query_scalar(
+        "SELECT needed.privilege || ' on ' || needed.name \
+         FROM unnest($1::text[], $2::text[]) AS needed(name, privilege) \
+         WHERE NOT CASE needed.privilege WHEN 'DELETE' \
+           THEN has_table_privilege(to_regclass(needed.name), needed.privilege) \
+           ELSE has_any_column_privilege(to_regclass(needed.name), needed.privilege) END \
+         LIMIT 1",
+    )
+    .bind(tables)
+    .bind(needed)
+    .fetch_optional(pool)
+    .await?;
+    missing.map_or(Ok(()), |right| Err(AuditArchiveError::MissingRight(right)))
 }
 
 /// Whether this run still owns its row, and its time is not over.
@@ -420,8 +470,9 @@ async fn record(
     .bind(time(times().max()))
     .execute(&mut *connection)
     .await?;
-    record_objects(connection, segment.id(), objects, |part| {
-        time(last_at(segment, part))
+    record_objects(connection, segment.id(), objects, |part| ObjectFacts {
+        last_at: time(last_at(segment, part)),
+        consents: consents(segment, part),
     })
     .await?;
     sqlx::query(
@@ -436,23 +487,32 @@ async fn record(
     Ok(())
 }
 
-/// Records each object with the time of its last entry.
+/// What the row of an object keeps for the cleanup.
+#[derive(Debug, Default)]
+pub(super) struct ObjectFacts {
+    pub(super) last_at: Option<SqlxTimestamp>,
+    pub(super) consents: Option<i64>,
+}
+
 pub(super) async fn record_objects(
     connection: &mut PgConnection,
     segment: Uuid,
     objects: &[SegmentObject],
-    last_at: impl Fn(SegmentPart) -> Option<SqlxTimestamp>,
+    facts: impl Fn(SegmentPart) -> ObjectFacts,
 ) -> Result<(), AuditArchiveError> {
     for object in objects {
+        let ObjectFacts { last_at, consents } = facts(object.part);
         sqlx::query(
-            "INSERT INTO baukit_audit_archive_objects (segment, part, length, sha256, last_at) \
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO baukit_audit_archive_objects \
+               (segment, part, length, sha256, last_at, consents) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(segment)
         .bind(object.part.as_str())
         .bind(to_i64(object.digest.length)?)
         .bind(object.digest.sha256.as_slice())
-        .bind(last_at(object.part))
+        .bind(last_at)
+        .bind(consents)
         .execute(&mut *connection)
         .await?;
     }
@@ -472,6 +532,17 @@ fn last_at(segment: &ChainSegment, part: SegmentPart) -> Option<jiff::Timestamp>
         .filter(|entry| entry.event_type != CONSENT_CHANGED)
         .map(|entry| entry.occurred_at)
         .max()
+}
+
+/// How many consents a payload object of consents holds.
+fn consents(segment: &ChainSegment, part: SegmentPart) -> Option<i64> {
+    (part == SegmentPart::Payloads(DataClass::Consent)).then(|| {
+        let consents = segment
+            .entries()
+            .iter()
+            .filter(|entry| entry.payload.is_some() && entry.event_type == CONSENT_CHANGED);
+        i64::try_from(consents.count()).unwrap_or(i64::MAX)
+    })
 }
 
 /// The subjects whose consents the batch can hold or end.

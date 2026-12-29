@@ -9,7 +9,7 @@ use crate::{
         ArchivedFeeds,
         activity_fixture::{ActivityFixture, OTHER, OWNER, ring_of},
         activity_service::ActivityArchive,
-        fixture::{Fixture, OLD_DAYS, TestResult, one, two},
+        fixture::{Fixture, OLD_DAYS, TestResult, objects, one, two},
         limits::BATCH_ROWS,
         open_activity_block,
     },
@@ -43,7 +43,7 @@ async fn a_run_that_stops_after_any_step_loses_and_doubles_nothing() -> TestResu
         let start = fixture.tables.oldest_due(&[]).await?.ok_or("nothing due")?;
 
         let run = fixture.begin().await?;
-        assert_eq!(fixture.store.keys(), []);
+        assert_eq!(objects(&fixture.store), []);
         if !matches!(crash, CrashAfter::Begin) {
             let mut feeds = fixture.tables.read(start, BATCH_ROWS, &[]).await?.feeds;
             let sealed = run

@@ -10,9 +10,11 @@ use uuid::Uuid;
 use super::{
     ActivitySegment, ArchiveStores, AuditArchiveError,
     limits::{ACTIVITY, RUN_TIME},
+    ownership::Ownership,
     postgres::Committed,
     postgres_activity::{ActivityTables, Feeds, ReadFeeds, SealedFeeds},
     postgres_feed_keys::{FeedKeys, OpenedKeys},
+    postgres_ownership::OwnerTable,
 };
 use crate::ArchiveStore;
 
@@ -147,12 +149,15 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
         self.stores.write(objects, self.clock, self.deadline).await
     }
 
-    /// Records the segment and deletes exactly its entries, in one transaction.
+    /// Claims the stores, then records the segment and deletes exactly its entries in one transaction.
     pub(super) async fn commit(
         &self,
         sealed: &SealedFeeds,
         feeds: &Feeds,
     ) -> Result<FeedsOutcome, AuditArchiveError> {
+        Ownership::new(OwnerTable::new(self.tables.pool().clone()), self.stores)
+            .claim()
+            .await?;
         if self.clock.instant() >= self.deadline {
             return Err(AuditArchiveError::Overdue);
         }

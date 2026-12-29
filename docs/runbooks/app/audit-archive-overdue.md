@@ -33,12 +33,15 @@ sort_desc(last_over_time(audit_archive_oldest_due_updated_timestamp_seconds{serv
 ```
 
 The runs of the last three days by result. `failed` means that a step failed, and an empty answer that no run ended.
-`incomplete` means that a run left something out. One slot can count it more than once. The cause is one of these:
+`waiting` means that the database moved or was restored,
+and the job writes nothing for 36 hours. `incomplete` means that a run left something out. One slot can count it more than once. The cause is one of these:
 
 - an error held back a chain or a feed of the activity log, for example a row that can't be read or a feed key that
   does not open
 - a segment has a copy in a store that is no longer configured
 - a store refused to delete an expired object
+- a chain begins with an entry whose time lies in the future
+- an archived consent has no row, so nobody knows when it ended, and its payload stays
 - work was left after the last of the 48 continuations of a day
 
 ```promql
@@ -61,8 +64,8 @@ WHERE oldest_at < now() - interval '99 days'
 ORDER BY oldest_at LIMIT 20;
 ```
 
-Rows with the kind `billing` do not count when the product has one store, because billing entries then stay in the
-database. If no chain waits, the activity log does:
+Rows with the kind `billing` count when the chain has segments. With one store only, billing entries stay in the database,
+but the purge no longer deletes them once the chain is archived. If no chain waits, the activity log does:
 
 ```sql
 SELECT count(*), min(occurred_at) FROM baukit_activity_entries
@@ -77,6 +80,12 @@ WHERE occurred_at < now() - interval '99 days';
   of its own.
 - The log says `a chain of the audit log could not be archived`: its `error` field names the cause. A chain that does
   not link up is one of them. Then follow [BaukitAuditChainBroken](audit-chain-broken.md).
+- Only rows with the kind `billing` wait, and the product went from two stores to one: add the second store again. The purge
+  leaves these entries to the archive, and the archive needs two stores for them.
+- The log says `the login of the archive job has no right to`: grant the right that the message names. The README of
+  `baukit-audit` has the complete `GRANT` block.
+- The log says `a chain of the audit log begins with a time in the future`: the clock of a server was wrong when it wrote the entry. The chain
+  waits until 99 days after that time. Correct the clock, and leave the entry as it is.
 - Only the activity log waits: check the key ring that seals its feeds. See
   [BaukitDataKeyUnopenable](data-key-unopenable.md). The log says `a feed of the activity log could not be archived`
   for each feed that is held back. The other feeds go on.

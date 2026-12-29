@@ -35,6 +35,7 @@ FROM job_outbox WHERE job_type = 'audit.archive' ORDER BY created_at DESC LIMIT 
   [BaukitWorkerQueueOldestAgeHigh](worker-queue-oldest-age-high.md).
 - `last_error` is `audit_archive_failed`: the log of the worker has the cause. Follow the fixes of
   [BaukitAuditArchiveOverdue](audit-archive-overdue.md).
+- `last_error` is `audit_archive_refused`: follow [BaukitAuditArchiveRefused](audit-archive-refused.md).
 - `last_error` is `archive_cancelled`, or the attempts end without an outcome: the worker stops during the run. Look for
   restarts, and give the pod more time to stop.
 

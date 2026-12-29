@@ -12,7 +12,7 @@ use crate::{
     archive_job::{
         fixture::{
             Fixture, LyingStore, OLD_DAYS, SlowClock, TestResult, chain_of, consent, erased, key,
-            login, main_of, one, purchase, two,
+            login, main_of, named, objects, one, purchase, two,
         },
         limits::{ARCHIVE_TIME, BATCH_ROWS},
         service::AuditArchive,
@@ -44,12 +44,12 @@ async fn a_run_that_stops_after_any_step_loses_and_doubles_nothing() -> TestResu
         let all = fixture.mixed_chain(&tenant).await?;
         let key = main_of(&tenant)?;
         let store = MemoryArchiveStore::new();
-        let stores = one(&store);
+        let stores = ArchiveStores::One(named(&format!("store-{number}"), store.clone()));
 
         let run = ChainRun::begin(&fixture.tables, &stores, &SystemClock, &key)
             .await?
             .ok_or("busy")?;
-        assert_eq!(store.keys(), []);
+        assert_eq!(objects(&store), []);
         if !matches!(crash, Crash::AfterBegin) {
             let segment = run.read(BATCH_ROWS).await?.ok_or("nothing to archive")?;
             let objects = segment.encode()?;
@@ -333,7 +333,6 @@ async fn the_same_store_twice_is_not_two_copies() -> TestResult {
         "{refused:?}"
     );
     assert_eq!(fixture.rows(&key).await?, all);
-    assert_eq!(fixture.statuses().await?, ["abandoned"]);
     Ok(())
 }
 
@@ -394,7 +393,8 @@ async fn an_archive_without_its_migration_or_with_short_retention_does_not_open(
         "DROP FUNCTION baukit_audit_archive_follow_head, baukit_audit_archive_end_consents, \
            baukit_audit_archive_started CASCADE; \
          DROP TABLE baukit_audit_archived_consents, baukit_audit_archive_objects, \
-           baukit_audit_archive_segments, baukit_audit_archive_chains;",
+           baukit_audit_archive_segments, baukit_audit_archive_chains, \
+           baukit_audit_archive_owners;",
     )
     .execute(&fixture.pool)
     .await?;

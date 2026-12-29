@@ -19,6 +19,48 @@ pub(super) struct Removal {
     pub(super) stores: Vec<String>,
 }
 
+const OLDEST_HELD_AGE: &str = "\
+WITH class AS ( \
+    SELECT name, now() - cutoff AS period \
+    FROM unnest($1::text[], $2::timestamptz[]) AS class(name, cutoff)), \
+held AS ( \
+    SELECT segment.deadline, object.last_at + class.period AS since \
+    FROM baukit_audit_archive_objects AS object \
+    JOIN baukit_audit_archive_segments AS segment ON segment.id = object.segment \
+    JOIN class ON class.name = object.part \
+    WHERE segment.status = 'stored' AND object.part <> 'consent' \
+    UNION ALL \
+    SELECT segment.deadline, class.period + CASE WHEN object.consents > known.consents \
+      THEN segment.last_at ELSE greatest(known.ended_at, object.last_at) END \
+    FROM baukit_audit_archive_objects AS object \
+    JOIN baukit_audit_archive_segments AS segment ON segment.id = object.segment \
+    JOIN class ON class.name = object.part \
+    CROSS JOIN LATERAL ( \
+      SELECT count(*) AS consents, count(*) FILTER (WHERE consent.ended_at IS NULL) AS active, \
+        max(consent.ended_at) AS ended_at \
+      FROM baukit_audit_archived_consents AS consent \
+      WHERE consent.tenant_id = segment.tenant_id \
+        AND consent.seq BETWEEN segment.first_seq AND segment.last_seq \
+        AND consent.event_type = 'consent_changed') AS known \
+    WHERE segment.status = 'stored' AND object.part = 'consent' \
+      AND (known.active = 0 OR object.consents > known.consents) \
+    UNION ALL \
+    SELECT segment.deadline, segment.last_at + (SELECT min(period) FROM class) \
+    FROM baukit_audit_archive_segments AS segment \
+    JOIN baukit_audit_archive_chains AS chain \
+      ON chain.tenant_id = segment.tenant_id AND chain.first_seq = segment.first_seq \
+    WHERE segment.status = 'stored' AND NOT segment.stores <@ $3 \
+      AND NOT EXISTS (SELECT FROM baukit_audit_archive_objects AS object \
+        WHERE object.segment = segment.id AND object.part <> 'headers') \
+    UNION ALL \
+    SELECT deadline, last_at + make_interval(secs => $5) \
+    FROM baukit_audit_archive_segments WHERE kind = 'activity' AND status = 'stored' \
+    UNION ALL \
+    SELECT deadline, coalesce(ended_at, deadline) \
+    FROM baukit_audit_archive_segments WHERE status IN ('abandoned', 'expiring')) \
+SELECT greatest(0, extract(epoch FROM max( \
+    now() - greatest(since, deadline + make_interval(secs => $4)))))::float8 FROM held";
+
 type RemovalRow = (Uuid, String, Vec<String>);
 
 /// The rows of the archive, for the cleanup. It touches a segment only when no `put` of its run can arrive any
@@ -31,6 +73,10 @@ pub(super) struct CleanupTables {
 impl CleanupTables {
     pub(super) const fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    pub(super) const fn pool(&self) -> &PgPool {
+        &self.pool
     }
 
     pub(super) async fn now(&self) -> Result<jiff::Timestamp, AuditArchiveError> {
@@ -61,8 +107,48 @@ impl CleanupTables {
         .await?)
     }
 
+    /// How many payload objects hold more consents than there are rows for them.
+    pub(super) async fn unknown_consents(&self) -> Result<i64, AuditArchiveError> {
+        Ok(sqlx::query_scalar(
+            "SELECT count(*) FROM baukit_audit_archive_objects AS object \
+             JOIN baukit_audit_archive_segments AS segment ON segment.id = object.segment \
+             WHERE object.part = 'consent' AND segment.status = 'stored' AND NOT object.removing \
+               AND object.consents > ( \
+                 SELECT count(*) FROM baukit_audit_archived_consents AS consent \
+                 WHERE consent.tenant_id = segment.tenant_id \
+                   AND consent.seq BETWEEN segment.first_seq AND segment.last_seq \
+                   AND consent.event_type = 'consent_changed')",
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// How many seconds the object that waits longest could have been deleted for, zero when none waits. The
+    /// headers of a first segment count only with a copy outside `stores`, because the cleanup takes the others
+    /// in the same call as their last payload. A payload object with an unknown consent counts from the period
+    /// after its last entry.
+    pub(super) async fn oldest_held_age(
+        &self,
+        cutoffs: &[(DataClass, SqlxTimestamp)],
+        stores: &[String],
+    ) -> Result<f64, AuditArchiveError> {
+        let (classes, cutoffs): (Vec<&str>, Vec<SqlxTimestamp>) = cutoffs
+            .iter()
+            .map(|(class, cutoff)| (class.as_str(), *cutoff))
+            .unzip();
+        Ok(sqlx::query_scalar(OLDEST_HELD_AGE)
+            .bind(classes)
+            .bind(cutoffs)
+            .bind(stores)
+            .bind(GRACE.as_secs_f64())
+            .bind(ACTIVITY_RETENTION.as_secs_f64())
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
     /// Marks objects whose payloads of `class` have all expired, and returns their segments. A consent counts
-    /// from its end, so the object of an active one is never among them.
+    /// from its end, so the object of an active one is never among them. Neither is one with a consent that has
+    /// no row.
     pub(super) async fn mark_expired_payloads(
         &self,
         class: DataClass,
@@ -78,12 +164,11 @@ impl CleanupTables {
                  AND segment.deadline <= now() - make_interval(secs => $4) \
                  AND NOT object.removing \
                  AND CASE WHEN object.last_at IS NULL THEN $1 = 'consent' ELSE object.last_at < $2 END \
-                 AND ($1 <> 'consent' OR NOT EXISTS ( \
-                   SELECT FROM baukit_audit_archived_consents AS consent \
+                 AND ($1 <> 'consent' OR object.consents = ( \
+                   SELECT count(*) FROM baukit_audit_archived_consents AS consent \
                    WHERE consent.tenant_id = segment.tenant_id \
                      AND consent.seq BETWEEN segment.first_seq AND segment.last_seq \
-                     AND consent.event_type = 'consent_changed' \
-                     AND (consent.ended_at IS NULL OR consent.ended_at >= $2))) \
+                     AND consent.event_type = 'consent_changed' AND consent.ended_at < $2)) \
                LIMIT $5) \
              UPDATE baukit_audit_archive_objects AS object SET removing = true \
              FROM expired WHERE object.segment = expired.id AND object.part = $1 \
@@ -222,7 +307,7 @@ impl CleanupTables {
         .await?
         .rows_affected();
         let ended = sqlx::query(
-            "UPDATE baukit_audit_archive_segments SET status = 'expiring' \
+            "UPDATE baukit_audit_archive_segments SET status = 'expiring', ended_at = now() \
              WHERE id = $1 AND status = 'stored'",
         )
         .bind(segment)
@@ -239,7 +324,7 @@ impl CleanupTables {
     /// Ends the segments of the activity log whose last entry has expired.
     pub(super) async fn end_activity(&self, stores: &[String]) -> Result<u64, AuditArchiveError> {
         Ok(sqlx::query(
-            "UPDATE baukit_audit_archive_segments SET status = 'expiring' \
+            "UPDATE baukit_audit_archive_segments SET status = 'expiring', ended_at = now() \
              WHERE kind = 'activity' AND status = 'stored' AND stores <@ $1 \
                AND last_at < now() - make_interval(secs => $2) \
                AND deadline <= now() - make_interval(secs => $3)",

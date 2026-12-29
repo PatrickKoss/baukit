@@ -338,7 +338,7 @@ groups:
           severity: critical
         annotations:
           summary: Archived audit entries are missing or changed
-          description: 'The archive of {{ $value }} audit chains in {{ $labels.service }} failed verification. The archive holds the only copy of the entries that left the database.'
+          description: '{{ $value }} audit chains or activity segments in the archive of {{ $labels.service }} failed verification. The archive holds the only copy of the entries that left the database.'
           runbook_url: RUNBOOK_BASE_URL/audit-archive-broken
 
       - alert: BaukitAuditArchiveOverdue
@@ -359,6 +359,40 @@ groups:
           summary: Old audit entries do not reach the archive
           description: 'The oldest entry in the database of {{ $labels.service }} that should be in the audit archive is {{ $value | humanizeDuration }} old. A run every day takes entries at 99 days.'
           runbook_url: RUNBOOK_BASE_URL/audit-archive-overdue
+
+      - alert: BaukitAuditArchiveExpiredHeld
+        expr: |
+          max by (product, service, environment, namespace) (
+            last_over_time(audit_archive_oldest_held_age_seconds{service!=""}[26h])
+            and
+            (
+              last_over_time(audit_archive_oldest_held_updated_timestamp_seconds{service!=""}[26h])
+              == on (product, service, environment, namespace) group_left ()
+              max by (product, service, environment, namespace) (last_over_time(audit_archive_oldest_held_updated_timestamp_seconds{service!=""}[26h]))
+            )
+          ) > 4 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: The audit archive keeps expired personal data
+          description: 'An object in the audit archive of {{ $labels.service }} should have been deleted {{ $value | humanizeDuration }} ago. A run every day deletes what expired.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-expired-held
+
+      - alert: BaukitAuditArchiveRefused
+        expr: |
+          max by (product, service, environment, namespace) (last_over_time(audit_archive_refused_timestamp_seconds{service!=""}[50h]))
+          >
+          (
+            max by (product, service, environment, namespace) (last_over_time(audit_archive_claimed_timestamp_seconds{service!=""}[50h]))
+            or
+            max by (product, service, environment, namespace) (last_over_time(audit_archive_refused_timestamp_seconds{service!=""}[50h])) * 0
+          )
+        labels:
+          severity: critical
+        annotations:
+          summary: The audit archive does not trust its store
+          description: 'The archive job of {{ $labels.service }} found a store that does not belong to its database. It archives and deletes nothing until a person looked at it.'
+          runbook_url: RUNBOOK_BASE_URL/audit-archive-refused
 
   - name: baukit-assertion-alerts
     rules:

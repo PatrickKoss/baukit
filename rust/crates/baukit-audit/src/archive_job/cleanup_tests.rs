@@ -2,14 +2,17 @@
 
 use std::num::NonZeroU32;
 
+use baukit_core::clock::SystemClock;
+
 use super::*;
 use crate::{
     AuditChain, AuditLog as _, ConsentChange, MemoryArchiveStore, RetentionCursor, TenantId,
     archive_job::{
         activity_fixture::{ActivityFixture, OTHER, OWNER},
+        chain_run::archive_batch,
         fixture::{
             Fixture, OLD_DAYS, RefusingStore, SlowClock, TestResult, chain_of, consent, erased,
-            exported, key, login, main_of, named, one, purchase, two,
+            exported, key, login, main_of, named, objects, one, purchase, two,
         },
     },
 };
@@ -39,8 +42,7 @@ fn numbers(removed: RemovedFromArchive) -> (u64, u64, u64, u64) {
 }
 
 fn parts(store: &MemoryArchiveStore) -> Vec<String> {
-    let mut parts: Vec<String> = store
-        .keys()
+    let mut parts: Vec<String> = objects(store)
         .iter()
         .filter_map(|key| Some(key.as_str().rsplit('/').next()?.to_owned()))
         .collect();
@@ -238,7 +240,7 @@ async fn the_segments_of_a_chain_leave_from_the_front_only() -> TestResult {
     let both = short(&[DataClass::Security, DataClass::Privacy])?;
     let removed = fixture.clean(one(&store), &both).await?;
     assert_eq!((removed.payloads, removed.segments), (1, 3));
-    assert_eq!(store.keys(), []);
+    assert_eq!(objects(&store), []);
     assert_eq!(fixture.statuses().await?, [] as [String; 0]);
 
     fixture.append("tenant-a", &login(3), OLD_DAYS).await?;
@@ -256,7 +258,8 @@ async fn a_put_that_lands_late_is_still_removed() -> TestResult {
     let store = MemoryArchiveStore::new();
     fixture.mixed_chain("tenant-a").await?;
     store.delay_next_put();
-    let failed = fixture.archive(one(&store)).await?.archive_chains().await;
+    let key = main_of("tenant-a")?;
+    let failed = archive_batch(&fixture.tables, &one(&store), &SystemClock, &key, 100).await;
     assert!(failed.is_err(), "{failed:?}");
     let policy = RetentionPolicy::default();
 
@@ -265,11 +268,11 @@ async fn a_put_that_lands_late_is_still_removed() -> TestResult {
     assert_eq!(fixture.statuses().await?, ["abandoned"]);
 
     store.land_delayed_puts();
-    assert_ne!(store.keys(), []);
+    assert_ne!(objects(&store), []);
     fixture.pass_grace().await?;
     let removed = fixture.clean(one(&store), &policy).await?;
     assert_eq!(removed.segments, 1);
-    assert_eq!(store.keys(), []);
+    assert_eq!(objects(&store), []);
     assert_eq!(fixture.statuses().await?, [] as [String; 0]);
     Ok(())
 }
@@ -296,7 +299,7 @@ async fn a_segment_keeps_its_payload_until_no_put_can_arrive() -> TestResult {
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn the_row_of_a_segment_stays_until_its_objects_are_gone() -> TestResult {
     let fixture = Fixture::new().await?;
-    let store = MemoryArchiveStore::new();
+    let store = RefusingStore::default();
     fixture.mixed_chain("tenant-a").await?;
     fixture.archive(one(&store)).await?.archive_chains().await?;
     fixture.pass_grace().await?;
@@ -310,14 +313,14 @@ async fn the_row_of_a_segment_stays_until_its_objects_are_gone() -> TestResult {
     .await?;
     let policy = RetentionPolicy::default();
 
-    store.set_reachable(false);
+    store.refuse(["headers".to_owned()]);
     let removed = fixture.clean(one(&store), &policy).await?;
     assert_eq!(numbers(removed), (0, 0, 0, 1));
     assert_eq!(fixture.statuses().await?, ["expiring"]);
 
-    store.set_reachable(true);
+    store.refuse([]);
     assert_eq!(fixture.clean(one(&store), &policy).await?.segments, 1);
-    assert_eq!(store.keys(), []);
+    assert_eq!(objects(&store.inner), []);
     Ok(())
 }
 
@@ -362,7 +365,10 @@ async fn both_copies_go_and_a_segment_waits_for_a_missing_store() -> TestResult 
 
     let removed = fixture.clean(both, &policy).await?;
     assert_eq!(numbers(removed), (1, 1, 0, 0));
-    assert_eq!((first.keys(), second.keys()), (Vec::new(), Vec::new()));
+    assert_eq!(
+        (objects(&first), objects(&second)),
+        (Vec::new(), Vec::new())
+    );
     Ok(())
 }
 
@@ -375,20 +381,20 @@ async fn another_store_in_the_same_place_touches_nothing() -> TestResult {
     fixture.archive(one(&old)).await?.archive_chains().await?;
     fixture.pass_grace().await?;
     let policy = short(&[DataClass::Security, DataClass::Privacy])?;
-    let (objects, statuses) = (old.keys(), fixture.statuses().await?);
+    let (kept, statuses) = (objects(&old), fixture.statuses().await?);
 
     let other = ArchiveStores::One(named("other", new));
     let removed = fixture.clean(other.clone(), &policy).await?;
 
     assert_eq!(numbers(removed), (0, 0, 1, 0));
-    assert_eq!((old.keys(), fixture.statuses().await?), (objects, statuses));
+    assert_eq!((objects(&old), fixture.statuses().await?), (kept, statuses));
     let verified = fixture.archive(other).await?.verify_chains().await?;
     let (intact, broken) = (verified.intact, verified.broken);
     assert_eq!((intact, broken, verified.out_of_reach), (0, 0, 1));
 
     let removed = fixture.clean(one(&old), &policy).await?;
     assert_eq!(numbers(removed), (2, 1, 0, 0));
-    assert_eq!(old.keys(), []);
+    assert_eq!(objects(&old), []);
     Ok(())
 }
 
@@ -416,7 +422,7 @@ async fn two_stores_that_change_places_keep_their_segments() -> TestResult {
     let policy = short(&[DataClass::Security, DataClass::Privacy])?;
     let removed = fixture.clean(swapped, &policy).await?;
     assert_eq!(numbers(removed), (2, 1, 0, 0));
-    assert_eq!(first.keys(), []);
+    assert_eq!(objects(&first), []);
     Ok(())
 }
 
@@ -539,7 +545,7 @@ async fn a_segment_of_the_activity_log_goes_after_its_last_entry_expired() -> Te
         .await?;
     let removed = fixture.base.clean(one(&fixture.store), &policy).await?;
     assert_eq!(removed.segments, 1);
-    assert_eq!(fixture.store.keys(), []);
+    assert_eq!(objects(&fixture.store), []);
     assert_eq!(fixture.number_of("baukit_activity_blocks").await?, 0);
     Ok(())
 }
@@ -609,5 +615,72 @@ async fn a_refused_segment_does_not_keep_the_others_waiting() -> TestResult {
         .fetch_all(&fixture.pool)
         .await?;
     assert_eq!(left, [refused]);
+    Ok(())
+}
+
+/// Lets the runs end long before the payloads expire.
+async fn pass_a_month(fixture: &Fixture) -> TestResult {
+    fixture
+        .unguarded(
+            "baukit_audit_archive_segments",
+            "UPDATE baukit_audit_archive_segments SET deadline = now() - interval '30 days'",
+        )
+        .await
+}
+
+fn days(seconds: f64) -> f64 {
+    seconds / 86_400.0
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_expired_object_that_stays_is_measured_until_it_is_gone() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let store = RefusingStore::default();
+    fixture.append("tenant-a", &login(1), EXPIRED_DAYS).await?;
+    fixture.archive(one(&store)).await?.archive_chains().await?;
+    pass_a_month(&fixture).await?;
+    let policy = short(&[DataClass::Security])?;
+    let held = async |stores| -> Result<f64, AuditArchiveError> {
+        crate::AuditArchive::open(fixture.pool.clone(), stores, &policy)
+            .await?
+            .oldest_held_age()
+            .await
+    };
+
+    store.refuse(["security".to_owned()]);
+    assert_eq!(fixture.clean(one(&store), &policy).await?.refused, 1);
+    let age = days(held(one(&store)).await?);
+    assert!((4.9..5.1).contains(&age), "{age}");
+    let elsewhere = ArchiveStores::One(named("other", RefusingStore::default()));
+    let age = days(held(elsewhere).await?);
+    assert!((4.9..5.1).contains(&age), "{age}");
+
+    store.refuse([]);
+    fixture.clean(one(&store), &policy).await?;
+    let age = held(one(&store)).await?;
+    assert!(age.abs() < f64::EPSILON, "{age}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_consent_without_its_row_keeps_the_payload() -> TestResult {
+    let fixture = Fixture::new().await?;
+    let store = MemoryArchiveStore::new();
+    let granted = consent(ConsentChange::Granted, 1)?;
+    fixture.append("tenant-a", &granted, 1_900).await?;
+    fixture.archive(one(&store)).await?.archive_chains().await?;
+    fixture.pass_grace().await?;
+    sqlx::query("DELETE FROM baukit_audit_archived_consents")
+        .execute(&fixture.pool)
+        .await?;
+
+    let removed = fixture
+        .clean(one(&store), &RetentionPolicy::default())
+        .await?;
+
+    assert_eq!((removed.payloads, removed.unknown_consents), (0, 1));
+    assert_eq!(parts(&store), ["consent", "headers"]);
     Ok(())
 }

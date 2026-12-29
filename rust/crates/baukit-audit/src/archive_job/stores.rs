@@ -47,7 +47,7 @@ impl<S: ArchiveStore> ArchiveStores<S> {
             .collect()
     }
 
-    fn all(&self) -> impl Iterator<Item = &NamedStore<S>> {
+    pub(super) fn all(&self) -> impl Iterator<Item = &NamedStore<S>> {
         let (first, second) = match self {
             Self::One(only) => (only, None),
             Self::Two { first, second } => (first, Some(second)),

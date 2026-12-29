@@ -9,7 +9,7 @@ use super::{
     AuditArchiveError, SegmentKind, SegmentPart, VerifiedArchives, chain_run::ChainKey,
     postgres::ArchiveTables,
 };
-use crate::{ArchiveDigest, AuditChain, AuditError, ChainHead, Hash, TenantId};
+use crate::{ArchiveDigest, AuditChain, AuditError, ChainHead, Hash};
 
 /// How many chains a pass takes at once.
 const PAGE: i64 = 500;
@@ -34,9 +34,11 @@ pub(super) struct StoredSegment {
 }
 
 /// A chain that waits for its check.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct UncheckedChain {
-    pub(super) key: ChainKey,
+    /// The key in the tables.
+    pub(super) text: String,
+    pub(super) chain: AuditChain,
     /// The last entry that an unfinished check has read.
     pub(super) checked_to: Option<i64>,
 }
@@ -69,7 +71,7 @@ impl VerifyTables {
     }
 
     /// The next chains with an archive that no check since `start` has finished, without the `unread` ones.
-    /// The one with the oldest check comes first.
+    /// The one with the oldest check comes first, and the ones that could not be read last time come last.
     pub(super) async fn unchecked(
         &self,
         start: SqlxTimestamp,
@@ -79,7 +81,7 @@ impl VerifyTables {
             "SELECT tenant_id, kind, checked_to FROM baukit_audit_archive_chains \
              WHERE first_seq IS NOT NULL AND (checked_at IS NULL OR checked_at < $1) \
                AND tenant_id <> ALL($2) \
-             ORDER BY checked_at NULLS FIRST, tenant_id LIMIT $3",
+             ORDER BY read_failed_at NULLS FIRST, checked_at NULLS FIRST, tenant_id LIMIT $3",
         )
         .bind(start)
         .bind(unread)
@@ -87,19 +89,16 @@ impl VerifyTables {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
-            .map(|(key, kind, checked_to)| {
+            .map(|(text, kind, checked_to)| {
                 let chain = AuditChain::ALL
                     .into_iter()
                     .find(|chain| chain.as_str() == kind)
                     .ok_or(AuditError::Corrupt("a chain of an unknown kind"))?;
-                let tenant = chain
-                    .tenant_of(&key)
-                    .ok_or(AuditError::Corrupt("a chain key without its suffix"))?;
-                let key = ChainKey {
-                    tenant: TenantId::new(tenant)?,
+                Ok(UncheckedChain {
+                    text,
                     chain,
-                };
-                Ok(UncheckedChain { key, checked_to })
+                    checked_to,
+                })
             })
             .collect()
     }
@@ -113,11 +112,23 @@ impl VerifyTables {
     ) -> Result<(), AuditArchiveError> {
         sqlx::query(
             "UPDATE baukit_audit_archive_chains SET checked_at = greatest(clock_timestamp(), $2), \
-             check_result = $3, checked_to = NULL WHERE tenant_id = $1",
+             check_result = $3, checked_to = NULL, read_failed_at = NULL WHERE tenant_id = $1",
         )
         .bind(key.text())
         .bind(start)
         .bind(result)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Remembers that a store or the database failed during the check. The last result stays.
+    pub(super) async fn fail_check(&self, chain: &str) -> Result<(), AuditArchiveError> {
+        sqlx::query(
+            "UPDATE baukit_audit_archive_chains SET read_failed_at = clock_timestamp() \
+             WHERE tenant_id = $1",
+        )
+        .bind(chain)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -139,22 +150,35 @@ impl VerifyTables {
 
     /// The chains with an archive by the result of their last finished check.
     pub(super) async fn results(&self) -> Result<VerifiedArchives, AuditArchiveError> {
-        let (intact, broken, out_of_reach, unchecked): (i64, i64, i64, i64) = sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE check_result = 'intact'), \
+        type Counts = (i64, i64, i64, i64, i64, i64);
+        let (intact, broken, out_of_reach, unchecked, unread, broken_activity): Counts =
+            sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE check_result = 'intact'), \
                count(*) FILTER (WHERE check_result = 'broken'), \
                count(*) FILTER (WHERE check_result = 'out_of_reach'), \
-               count(*) FILTER (WHERE check_result IS NULL) \
+               count(*) FILTER (WHERE check_result IS NULL), \
+               count(*) FILTER (WHERE read_failed_at IS NOT NULL), \
+               (SELECT count(*) FROM baukit_audit_archive_objects AS object \
+                 JOIN baukit_audit_archive_segments AS segment ON segment.id = object.segment \
+                 WHERE object.part = 'blocks' AND object.check_result = 'broken' \
+                   AND segment.status = 'stored') \
              FROM baukit_audit_archive_chains WHERE first_seq IS NOT NULL",
-        )
-        .fetch_one(&self.pool)
-        .await?;
+            )
+            .fetch_one(&self.pool)
+            .await?;
         Ok(VerifiedArchives {
             intact: intact.unsigned_abs(),
             broken: broken.unsigned_abs(),
             out_of_reach: out_of_reach.unsigned_abs(),
             unchecked: unchecked.unsigned_abs(),
+            unread: unread.unsigned_abs(),
+            broken_activity: broken_activity.unsigned_abs(),
             unfinished: false,
         })
+    }
+
+    pub(super) const fn pool(&self) -> &PgPool {
+        &self.pool
     }
 
     pub(super) async fn archived(
@@ -231,12 +255,12 @@ fn object_from_row(
     Ok(Some((part, digest)))
 }
 
-fn number(row: &PgRow, column: &str) -> Result<u64, AuditArchiveError> {
+pub(super) fn number(row: &PgRow, column: &str) -> Result<u64, AuditArchiveError> {
     let value: i64 = row.try_get(column)?;
     Ok(u64::try_from(value).map_err(|_| AuditError::Corrupt("a negative number"))?)
 }
 
-fn hash(row: &PgRow, column: &str) -> Result<Hash, AuditArchiveError> {
+pub(super) fn hash(row: &PgRow, column: &str) -> Result<Hash, AuditArchiveError> {
     let value: &[u8] = row.try_get(column)?;
     Ok(Hash::try_from(value).map_err(|_| AuditError::Corrupt("a hash of the wrong length"))?)
 }
