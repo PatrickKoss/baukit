@@ -3573,7 +3573,7 @@ impl ActivityAction for ItemActivity {
     }
 }
 
-=== 3254 backend/crates/snapshot-app-ports/src/lib.rs
+=== 3470 backend/crates/snapshot-app-ports/src/lib.rs
 pub mod activity;
 pub mod permissions;
 
@@ -3645,6 +3645,10 @@ pub trait UserRepository: Send + Sync + 'static {
 pub enum RepositoryError {
     #[error("profile erased")]
     ProfileErased,
+    /// The write runs neither in the scope of an account nor in `with_system_writes`. This is a
+    /// mistake in the wiring, so a retry cannot help.
+    #[error("write outside the write fence")]
+    NoWriteFence,
     /// The user has to change the grant of this OAuth client first.
     #[error(transparent)]
     GrantRequired(GrantRequired),
@@ -3799,7 +3803,7 @@ impl ActivityLabels for ItemLabels {
     }
 }
 
-=== 544 backend/crates/snapshot-app-postgres/src/fenced.rs
+=== 633 backend/crates/snapshot-app-postgres/src/fenced.rs
 use sqlx::{PgPool, Postgres, Transaction};
 
 use snapshot_app_ports::RepositoryError;
@@ -3812,6 +3816,7 @@ pub(crate) async fn begin_write(
         .await
         .map_err(|error| match error {
             baukit_erasure::ErasureError::ProfileErased => RepositoryError::ProfileErased,
+            baukit_erasure::ErasureError::NoWriteFence => RepositoryError::NoWriteFence,
             error => RepositoryError::unavailable(error),
         })
 }
@@ -5843,7 +5848,7 @@ async fn local_realm_issues_workos_shaped_tokens_for_the_production_verifier()
     Ok(())
 }
 
-=== 596 backend/tests/main.rs
+=== 613 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod activity;
@@ -5872,6 +5877,7 @@ mod purge_process;
 mod simulation;
 mod subject_erasure;
 mod support;
+mod write_fence;
 
 === 546 backend/tests/openapi_drift.rs
 use snapshot_app_api::openapi_document;
@@ -6600,10 +6606,11 @@ pub fn test_activity() -> ActivityApi<MemoryActivityLog, NoLabels> {
     }
 }
 
-=== 1879 backend/tests/support/sessions.rs
+=== 2192 backend/tests/support/sessions.rs
 use std::{error::Error, time::Duration};
 
 use baukit_auth::{OidcConfig, OidcVerifier, Principal, PrincipalClaimMapping, access::Caller};
+use baukit_erasure::with_system_writes;
 use baukit_test::{MockOidcServer, MockOidcSession};
 
 pub const AUDIENCE: &str = "snapshot-app-backend";
@@ -6647,6 +6654,12 @@ pub fn session(issuer: &MockOidcServer, subject: &str) -> Result<MockOidcSession
 /// A person in the product's own app, for a repository or service call without a request.
 pub fn caller() -> Caller {
     Caller::from_principal(&Principal::new("session-caller").with_session())
+}
+
+/// Runs repository or service calls that write without a request, such as the rows a test starts
+/// from. A route opens the scope itself, so never wrap a request in this.
+pub async fn system_writes<F: Future>(work: F) -> F::Output {
+    with_system_writes(work).await
 }
 
 === 1160 backend/tests/support/telemetry.rs
@@ -6716,6 +6729,51 @@ fn registered_resources_and_prompts_match_committed_schema() {
         actual["prompts"], expected["prompts"],
         "update mcp-tools.json after reviewing prompt arguments and scopes"
     );
+}
+
+=== 1398 backend/tests/write_fence.rs
+//! An item write needs the scope that `account_layers` opens around each request.
+
+use std::sync::Arc;
+
+use axum::http::{Method, StatusCode};
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
+use serde_json::json;
+
+use crate::support::{
+    sessions,
+    world::{OWNER, TestResult, World},
+};
+
+use snapshot_app_ports::RepositoryError;
+use snapshot_app_postgres::PostgresItemRepository;
+use snapshot_app_services::{ItemService, ServiceError};
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_item_write_outside_the_account_scope_stores_nothing() -> TestResult {
+    let world = World::start().await?;
+    let repository = Arc::new(PostgresItemRepository::new(world.pool.clone()));
+    let items = ItemService::new(repository, SystemClock, OsSecretRng);
+
+    let refused = items
+        .create(&sessions::caller(), OWNER, "unscoped".to_owned())
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(ServiceError::Repository(RepositoryError::NoWriteFence))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(world.count("items").await?, 0);
+
+    let body = json!({ "name": "scoped" });
+    let session = world.session(OWNER)?;
+    let created = world.send(&session, Method::POST, "/items", body).await?;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(world.count("items").await?, 1);
+    Ok(())
 }
 
 === 2348 baukit-check.toml
