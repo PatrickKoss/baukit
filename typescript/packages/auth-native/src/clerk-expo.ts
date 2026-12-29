@@ -59,6 +59,37 @@ function isAnsweredByClerk(sdk: unknown): boolean {
   );
 }
 
+type ClerkSdk = ReturnType<typeof getClerkInstance>;
+
+/** The SDKs that `reload` loaded and whose person the client has not taken over yet. */
+const reloaded = new WeakSet();
+
+/**
+ * The SDK chooses a session only for the first client it gets. After a start with an empty client it
+ * lists the session of the person and has no user, which would look like a sign-out. Returns the
+ * session that the SDK would have chosen.
+ */
+function sessionToActivate({ client, session }: ClerkSdk): string | undefined {
+  if (session || client === undefined) return undefined;
+  const { lastActiveSessionId, signedInSessions } = client;
+  const lastActive = signedInSessions.find(({ id }) => id === lastActiveSessionId);
+  return (lastActive ?? signedInSessions[0])?.id;
+}
+
+async function activateListedSession(sdk: ClerkSdk): Promise<void> {
+  const session = reloaded.has(sdk) ? sessionToActivate(sdk) : undefined;
+  if (session === undefined) return;
+  await ignoreFailure(
+    sdk.setActive({ session }),
+    'the session stays inactive, and the next load activates it',
+  );
+}
+
+function hasAnswer(sdk: ClerkSdk): boolean {
+  if (!isAnsweredByClerk(sdk)) return false;
+  return !reloaded.has(sdk) || sessionToActivate(sdk) === undefined;
+}
+
 function retryDelayMs(failures: number): number {
   const fixed = fullJitterBackoffMs(failures, { ...HALF_WAIT, random: () => 1 });
   return fixed + fullJitterBackoffMs(failures, HALF_WAIT);
@@ -121,10 +152,12 @@ async function reload(
   let failure: unknown;
   try {
     const sdk = getClerkInstance();
+    reloaded.add(sdk);
     if (answersWithoutClient.has(sdk)) answersWithoutClient.set(sdk, false);
     if (sdk.loaded) await sdk.__internal_reloadInitialResources();
     else await sdk.load({ standardBrowser: false });
-    if (isAnsweredByClerk(sdk)) return true;
+    if (isAnsweredByClerk(sdk)) await activateListedSession(sdk);
+    if (hasAnswer(sdk)) return true;
   } catch (cause) {
     failure = cause;
   }
@@ -221,11 +254,13 @@ export function createClerkExpoClient(
     const { isLoaded } = useAuth();
     const clerk = useClerk();
     const { startHostedAuth } = useHostedAuth();
-    const isAnswered = isLoaded && isAnsweredByClerk(getClerkInstance());
+    const isAnswered = isLoaded && hasAnswer(getClerkInstance());
     const status = useClerkStatus(clerk);
     const isFailed = status === 'error' || (isLoaded && !isAnswered);
     useEffect(() => {
-      if (isAnswered) client.bind(clerkPort(clerk, startHostedAuth, held));
+      if (!isAnswered) return;
+      reloaded.delete(getClerkInstance());
+      client.bind(clerkPort(clerk, startHostedAuth, held));
     }, [isAnswered, clerk, startHostedAuth]);
     useEffect(() => {
       if (isAnswered) return undefined;

@@ -20,7 +20,7 @@ const sdk = vi.hoisted(() => ({
 }));
 vi.mock('@clerk/expo', () => ({
   getClerkInstance: () => ({
-    client: { id: sdk.answered ? 'client_123' : undefined },
+    client: { id: sdk.answered ? 'client_123' : undefined, signedInSessions: sdk.remaining },
     load: sdk.load,
   }),
   ClerkProvider: (props: ProviderProps) => {

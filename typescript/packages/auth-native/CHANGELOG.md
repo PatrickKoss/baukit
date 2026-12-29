@@ -5,6 +5,7 @@
 ### Fixed
 
 - `ServerProfileSession` keeps an open profile after a lasting error that is no refusal, such as a 404 or an answer that cannot be read, and reports the error with the `profileId`. Before, it closed the profile, and the app closed the local data of the person. A 401, a 403 and another subject still close it.
+- Clerk: a person who starts the app while the device is offline stays signed in when the network returns. Before, the SDK knew the session again but did not activate it, so the client reported `refresh_rejected` and the person had to sign in again. The provider now activates the session before the client asks for a token, and tries again when that fails. A session that Clerk ended still signs the person out.
 
 ### Changed
 
