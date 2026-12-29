@@ -16,6 +16,8 @@ crates and packages your product uses.
    - Pending actions and activity decisions: `baukit-auth` `0009_baukit_auth_pending_actions.sql` (template
      `0040_baukit_auth_pending_actions.sql`), followed by template `0041_pending_actions_owner.sql`, then `baukit-audit`
      `0003_baukit_activity_decisions.sql` (template `0042_baukit_activity_decisions.sql`).
+     Its check starts `NOT VALID` and holds for every new row. `0004_baukit_audit_archive.sql` validates it for
+     the old rows, so it runs in a transaction of its own, after this file.
    - Chosen objects: `baukit-auth` `0010_baukit_auth_chosen_objects.sql` (template
      `0044_baukit_auth_chosen_objects.sql`).
    - Platform products: keep your existing platform migration file and its path in `baukit.toml`. Only newly generated

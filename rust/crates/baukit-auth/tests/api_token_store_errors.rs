@@ -87,10 +87,10 @@ async fn a_unique_violation_keeps_its_source_and_shows_no_value() -> Result<(), 
     ] {
         assert!(!shown.contains(&marker), "{shown}");
     }
-    assert!(
-        error_without_values(&error).contains("SQLSTATE 23505, table api_tokens, constraint"),
-        "{error:?}"
-    );
+    assert_eq!(error.to_string(), "API token store failed");
+    let cause = "SQLSTATE 23505, table api_tokens, constraint";
+    assert!(error_without_values(&error).contains(cause), "{error:?}");
+    assert!(format!("{error:?}").contains(cause), "{error:?}");
     Ok(())
 }
 

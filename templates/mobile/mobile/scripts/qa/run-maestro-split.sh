@@ -143,7 +143,11 @@ print_summary() {
 parts=()
 unset ANDROID_ENGINE
 work="$(mktemp -d "$state_dir/split.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+remove_work() {
+  trap '' HUP INT TERM
+  rm -rf "$work"
+}
+trap remove_work EXIT
 trap 'stop_parts 129' HUP
 trap 'stop_parts 130' INT
 trap 'stop_parts 143' TERM

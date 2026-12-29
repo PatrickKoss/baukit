@@ -103,10 +103,20 @@ await_relay() {
   done
 }
 
+stop_in_own_session() { setsid --wait bash "$scripts/android-engine-apksim.sh" stop || true; }
+
 clean_up_after_failure() {
   local status=$?
-  ((status == 0)) || stop_device || true
+  trap '' HUP INT TERM
+  ((status == 0)) || stop_in_own_session
   exit "$status"
+}
+
+clean_up_and_exit() {
+  trap '' HUP INT TERM
+  trap - EXIT
+  stop_in_own_session
+  exit "$1"
 }
 
 boot_device() {
@@ -119,9 +129,9 @@ boot_device() {
   [[ ! -d "$mobile/.maestro" ]] || flows=(--volume "$mobile/.maestro:$mobile/.maestro:ro")
   name_containers
   trap clean_up_after_failure EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  trap 'clean_up_and_exit 129' HUP
+  trap 'clean_up_and_exit 130' INT
+  trap 'clean_up_and_exit 143' TERM
   remove_containers
   read_hooks
   ports=("$api_port" "${qa_reverse_ports[@]}"{% if context.auth_enabled %} "$keycloak_port"{% endif %})

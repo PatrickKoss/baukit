@@ -264,10 +264,11 @@ affected = 15
 
 # mutants and ts-mutants, until a full run has stored a timing. mutants builds the unmutated tests
 # before the budget starts, for up to `build` seconds (default 900). The first run of the tests without
-# a mutant may take as long again and does not count against the budget either.
+# a mutant may take as long again and does not count against the budget either. A mutant of baukit-auth
+# takes about 155 seconds on two cores: first_run holds four of them, later holds two.
 [quality.mutants_budget_seconds]
-first_run = 300
-later = 150
+first_run = 650
+later = 330
 
 # Lanes over budget print a warning; enforce = true makes them fail the gate.
 [quality.lane_budget_seconds]

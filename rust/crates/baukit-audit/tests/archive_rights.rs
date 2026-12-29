@@ -3,7 +3,8 @@ use std::{error::Error, num::NonZeroU32};
 
 use baukit_audit::{
     Actor, ArchiveStores, AuditArchive, AuditArchiveError, AuditChain, AuditEvent, AuditLog as _,
-    LoginMethod, MemoryArchiveStore, NamedStore, Outcome, POSTGRES_ACTIVITY_MIGRATION_SQL,
+    LoginMethod, MemoryArchiveStore, NamedStore, Outcome,
+    POSTGRES_ACTIVITY_DECISIONS_MIGRATION_SQL, POSTGRES_ACTIVITY_MIGRATION_SQL,
     POSTGRES_ARCHIVE_MIGRATION_SQL, POSTGRES_MIGRATION_SQL, PostgresAuditLog, RetentionCursor,
     RetentionPolicy, RetentionWork, StoreId, SubjectRef, TenantId,
 };
@@ -56,6 +57,7 @@ impl Fixture {
         for sql in [
             POSTGRES_MIGRATION_SQL,
             POSTGRES_ACTIVITY_MIGRATION_SQL,
+            POSTGRES_ACTIVITY_DECISIONS_MIGRATION_SQL,
             AUDIT_RIGHTS,
         ] {
             sqlx::raw_sql(sql).execute(&owner).await?;

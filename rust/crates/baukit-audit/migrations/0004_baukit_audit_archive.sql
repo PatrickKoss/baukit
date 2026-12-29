@@ -4,6 +4,10 @@
 -- Without a configured archive the tables only say how old each chain is.
 
 SET lock_timeout = '5s';
+SET statement_timeout = '15min';
+
+ALTER TABLE baukit_activity_entries VALIDATE CONSTRAINT baukit_activity_entries_decision_check;
+
 SET statement_timeout = '1min';
 
 -- One row for each head. oldest_at is the time of the entry at the anchor, NULL in an empty chain.
