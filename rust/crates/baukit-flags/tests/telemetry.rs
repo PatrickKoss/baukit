@@ -40,7 +40,7 @@ fn an_evaluation_emits_an_event_and_a_counter() -> Result<(), Box<dyn std::error
         .with_writer(move || writer.clone())
         .finish();
     let flags = Flags::Static(StaticFlags::new().with_value("new-checkout", true));
-    tracing::subscriber::with_default(subscriber, || {
+    baukit_test::with_capture(subscriber, || {
         metrics::with_local_recorder(&recorder, || {
             runtime.block_on(flags.evaluate("new-checkout", false, &EvaluationContext::new()))
         })

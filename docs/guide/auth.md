@@ -503,7 +503,7 @@ Three places use the grant:
 2. `baukit_mcp::ClientGrantPolicy` around the authentication policy of `/mcp`.
 3. `Caller::recheck` in each write transaction, after its own statements and before it records an audit
    entry. Without it, a request that waited can still write after the revoke. It also covers a revoked
-   API token.
+   API token. With a token table of your own, use `Caller::recheck_own_token`.
 
 The same recheck counts the writes of a client and of an API token against `write_limit_per_day`. A
 write above it gets 429 `grant_limit_reached` with `limit`, `resetsAt` and `manageUrl`, and the count

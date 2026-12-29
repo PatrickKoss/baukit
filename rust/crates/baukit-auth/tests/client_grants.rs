@@ -160,6 +160,20 @@ async fn an_own_client_starts_with_its_permissions_and_stays_revocable() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn each_own_client_starts_with_the_list_of_its_call() -> Result<(), TestError> {
+    let grants = ClientGrantService::new(Arc::new(InMemoryClientGrantStore::new()), DEFAULTS)?
+        .with_own_clients(["extension", "hub"], &[NOTES_READ])?
+        .with_own_clients(["hub"], &[NOTES_READ, NOTES_WRITE])?;
+    let owner_id = Uuid::now_v7();
+
+    let extension = grants.caller(owner_id, &client("extension")).await?;
+    assert!(extension.may(NOTES_READ) && !extension.may(NOTES_WRITE));
+    let hub = grants.caller(owner_id, &client("hub")).await?;
+    assert!(hub.may(NOTES_READ) && hub.may(NOTES_WRITE));
+    Ok(())
+}
+
 #[test]
 fn a_malformed_permission_of_an_own_client_is_refused() -> Result<(), TestError> {
     let malformed = Permission::new("product:library.write");
