@@ -133,7 +133,7 @@ The fences of erased subjects stop working too, because nobody can compute their
 before an erasure would open a new, empty profile for that person. Data that no ring seals is not affected.
 Then start over:
 
-1. Stop the API and the worker.
+1. Stop the API, the worker and any writer outside the chart, such as a script or a product CronJob.
 2. Finish the open erasures by hand. The jobs hold the account ids in plain text. Delete each account at the
    identity provider:
 

@@ -106,7 +106,7 @@ class KeycloakPolicyTests(unittest.TestCase):
             failures,
             [
                 "client 'fixture-backend' calls the admin API but lacks the kc-admin-api "
-                "scope Keycloak 26.8.2 requires"
+                "scope Keycloak requires"
             ],
         )
 
