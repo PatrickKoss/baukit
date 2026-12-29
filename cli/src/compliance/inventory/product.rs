@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use regex::Regex;
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 use super::{
     keys::Keys,
@@ -77,16 +77,12 @@ impl Product {
         };
         read_migrations(root, &migrations_dir, &mut product)?;
         let sources = rust_sources(&root.join(BACKEND))?;
-        let pattern = Regex::new(&format!(
-            r#"\b(?:{})\s*::\s*(?:<[^()]*>\s*::\s*)?(?:new|with_resolver)\s*\(\s*"([^"]+)""#,
-            EGRESS_CLIENTS.join("|")
-        ))?;
         for (path, text) in &sources {
-            for capture in pattern.captures_iter(text) {
-                if let Some(name) = capture.get(1) {
+            if EGRESS_CLIENTS.iter().any(|client| text.contains(client)) {
+                for name in literal_destinations(text) {
                     product
                         .destinations
-                        .entry(name.as_str().to_owned())
+                        .entry(name)
                         .or_insert_with(|| relative(root, path));
                 }
             }
@@ -297,4 +293,151 @@ pub(crate) fn relative(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+const CONSTRUCTORS: [&str; 2] = ["new", "with_resolver"];
+
+fn literal_destinations(source: &str) -> Vec<String> {
+    let Ok(stream) = source.parse::<TokenStream>() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    visit_destinations(stream, &mut found);
+    found
+}
+
+fn visit_destinations(stream: TokenStream, found: &mut Vec<String>) {
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    let mut rest = tokens.as_slice();
+    while let [first, following @ ..] = rest {
+        if is_cfg_test(rest) {
+            rest = after_item(following);
+            continue;
+        }
+        rest = following;
+        match first {
+            TokenTree::Group(group) => visit_destinations(group.stream(), found),
+            TokenTree::Ident(client) if EGRESS_CLIENTS.iter().any(|name| client == name) => {
+                if let Some(name) = constructor_literal(following) {
+                    found.push(name);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_punct(token: &TokenTree, expected: char) -> bool {
+    matches!(token, TokenTree::Punct(punct) if punct.as_char() == expected)
+}
+
+fn is_cfg_test(tokens: &[TokenTree]) -> bool {
+    let [first, TokenTree::Group(attribute), ..] = tokens else {
+        return false;
+    };
+    if !is_punct(first, '#') || attribute.delimiter() != Delimiter::Bracket {
+        return false;
+    }
+    let inner: Vec<TokenTree> = attribute.stream().into_iter().collect();
+    matches!(
+        inner.as_slice(),
+        [TokenTree::Ident(name), TokenTree::Group(args)]
+            if name == "cfg"
+                && args.delimiter() == Delimiter::Parenthesis
+                && args.stream().to_string().trim() == "test"
+    )
+}
+
+fn after_item(tokens: &[TokenTree]) -> &[TokenTree] {
+    let mut rest = tokens;
+    while let [first, following @ ..] = rest {
+        rest = following;
+        match first {
+            TokenTree::Punct(punct) if punct.as_char() == ';' => return rest,
+            TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => return rest,
+            _ => {}
+        }
+    }
+    rest
+}
+
+fn constructor_literal(tokens: &[TokenTree]) -> Option<String> {
+    let path = after_colon_pair(tokens)?;
+    let path = match path {
+        [open, ..] if is_punct(open, '<') => after_colon_pair(after_generics(path)?)?,
+        path => path,
+    };
+    let [TokenTree::Ident(name), TokenTree::Group(arguments), ..] = path else {
+        return None;
+    };
+    if !CONSTRUCTORS.iter().any(|c| name == c) || arguments.delimiter() != Delimiter::Parenthesis {
+        return None;
+    }
+    let mut arguments = arguments.stream().into_iter();
+    let Some(TokenTree::Literal(literal)) = arguments.next() else {
+        return None;
+    };
+    let raw = literal.to_string();
+    let value = raw.strip_prefix('"')?.strip_suffix('"')?;
+    if !arguments.next().is_none_or(|next| is_punct(&next, ',')) {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+fn after_colon_pair(tokens: &[TokenTree]) -> Option<&[TokenTree]> {
+    match tokens {
+        [first, second, rest @ ..] if is_punct(first, ':') && is_punct(second, ':') => Some(rest),
+        _ => None,
+    }
+}
+
+fn after_generics(tokens: &[TokenTree]) -> Option<&[TokenTree]> {
+    let mut depth = 0_usize;
+    for (index, token) in tokens.iter().enumerate() {
+        if is_punct(token, '<') {
+            depth += 1;
+        } else if is_punct(token, '>') {
+            depth = depth.checked_sub(1)?;
+        }
+        if depth == 0 {
+            return tokens.get(index + 1..);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn comments_and_test_modules_do_not_add_egress_destinations() -> Result<()> {
+        let root = TempDir::new()?;
+        let src = root.path().join("backend/crates/app/src");
+        fs::create_dir_all(&src)?;
+        fs::write(
+            src.join("lib.rs"),
+            r#"
+// GuardedClient::new("commented-out", options)
+/// GuardedClient::new("doc-example", options)
+pub fn real() {
+    let _ = GuardedClient::new("real-dest", options);
+}
+
+#[cfg(test)]
+mod tests {
+    fn helper() {
+        let _ = GuardedClient::new("test-only", options);
+    }
+}
+"#,
+        )?;
+        let product = Product::read(root.path())?;
+        let names: Vec<&str> = product.destinations.keys().map(String::as_str).collect();
+        assert_eq!(names, ["real-dest"]);
+        Ok(())
+    }
 }
