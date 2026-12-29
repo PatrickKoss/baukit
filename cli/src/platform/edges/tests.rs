@@ -399,3 +399,56 @@ config = "billing.url"
     assert!(!has_gap(&graph, "[egress.billing]"));
     Ok(())
 }
+
+#[test]
+fn an_external_name_service_leads_to_its_target_host() -> Result<()> {
+    let service = r"
+apiVersion: v1
+kind: Service
+metadata: {name: vendor, namespace: orders-testing}
+spec:
+  type: ExternalName
+  externalName: api.vendor.example
+";
+    let graph = map(&[
+        APPS,
+        service,
+        &orders("env: [{name: VENDOR_URL, value: 'https://vendor.orders-testing.svc'}]"),
+    ])?;
+    assert_eq!(
+        lines(&graph),
+        ["app/orders -> external/host:api.vendor.example https:443"]
+    );
+    let inside = map(&[
+        APPS,
+        &service.replace(
+            "api.vendor.example",
+            "billing.billing-testing.svc.cluster.local.",
+        ),
+        &orders("env: [{name: VENDOR_URL, value: 'http://vendor.orders-testing.svc'}]"),
+    ])?;
+    assert_eq!(lines(&inside), ["app/orders -> app/billing http:8080"]);
+    let incomplete = r"
+apiVersion: v1
+kind: Service
+metadata: {name: broken, namespace: orders-testing}
+spec:
+  type: ExternalName
+";
+    let broken = map(&[APPS, incomplete])?;
+    assert!(has_gap(
+        &broken,
+        "Service orders-testing/broken has type ExternalName without externalName"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_policy_for_a_namespace_that_is_not_rendered_is_a_gap() -> Result<()> {
+    let caller = orders("image: orders");
+    let gap = "NetworkPolicy/orders-testing/calls has a namespaceSelector that matches no rendered namespace";
+    assert!(!has_gap(&map(&[APPS, &caller, EGRESS])?, gap));
+    let missing = EGRESS.replace("billing-testing", "missing-namespace");
+    assert!(has_gap(&map(&[APPS, &caller, &missing])?, gap));
+    Ok(())
+}
