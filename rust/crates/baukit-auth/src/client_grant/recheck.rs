@@ -188,9 +188,9 @@ impl Credential {
 /// [`recheck_own_token`].
 ///
 /// A session and the service itself have no such credential and pass. For a request, use
-/// [`Caller::recheck`]. For a job that an agent started, use [`recheck_started_job`]. End the job as cancelled on every error but
-/// [`RecheckError::Database`] and [`RecheckError::LimitReached`]. After the latter the job may run
-/// again from [`GrantLimitReached::resets_at`] on.
+/// [`Caller::recheck`]. For a job that an agent started, use [`recheck_started_job`]. End the job as
+/// cancelled on every error but [`RecheckError::Database`] and [`RecheckError::LimitReached`]. After
+/// the latter the job may run again from [`GrantLimitReached::resets_at`] on.
 ///
 /// # Ask me first
 ///
