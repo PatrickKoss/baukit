@@ -10,23 +10,24 @@ const REDIRECT_URI = 'https://app.test';
 const vendor = vi.hoisted(() => ({
   user: undefined as { id: string } | null | undefined,
   report: undefined as (() => void) | undefined,
+  refuseRenewal: undefined as (() => void) | undefined,
   answer: () => Promise.resolve(),
   load: () => Promise.resolve(),
-  token: () => Promise.resolve('token'),
+  token: (): Promise<string | null> => Promise.resolve('token'),
   requests: 0,
   navigations: [] as string[],
 }));
 
 vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
-    client = { signedInSessions: [] };
+    client = { signedInSessions: [] as unknown[] };
     load = () => vendor.load();
     loaded = true;
     get user() {
       return vendor.user;
     }
     get session() {
-      return vendor.user && { getToken: () => Promise.resolve('token') };
+      return vendor.user && { getToken: () => vendor.token() };
     }
     addListener(listener: (state: { user: { id: string } | null | undefined }) => void) {
       vendor.report = () => {
@@ -40,8 +41,12 @@ vi.mock('@clerk/clerk-js', () => ({
     };
     async signOut(onEnded: () => void) {
       vendor.requests += 1;
+      this.client = {
+        signedInSessions: [{ user: vendor.user, getToken: () => vendor.token() }],
+      };
       vendor.user = undefined;
       await vendor.answer();
+      this.client = { signedInSessions: [] };
       onEnded();
       vendor.user = null;
       vendor.report?.();
@@ -53,12 +58,16 @@ vi.mock('@clerk/clerk-js', () => ({
 vi.mock('@workos-inc/authkit-js', () => ({
   createClient: async (
     _clientId: string,
-    options: { onRefresh: (response: { user: { id: string } }) => void },
+    options: {
+      onRefresh: (response: { user: { id: string } }) => void;
+      onRefreshFailure: () => void;
+    },
   ) => {
     await vendor.load();
     vendor.report = () => {
       if (vendor.user != null) options.onRefresh({ user: vendor.user });
     };
+    vendor.refuseRenewal = options.onRefreshFailure;
     return {
       getUser: () => vendor.user ?? null,
       getAccessToken: () => vendor.token(),
@@ -369,4 +378,75 @@ describe('Clerk sign-out that gets no answer', () => {
     expect(client.hasSession()).toBe(false);
     expect(reasons).toEqual(['signed_out']);
   });
+});
+
+describe.each([
+  ['WorkOS', workos, () => Promise.reject(new LoginRequiredError())],
+  ['Clerk', clerk, () => Promise.resolve(null)],
+] as const)('%s token call that is refused during the own sign-out', (_name, create, refuse) => {
+  it('reports nothing', async () => {
+    const client = create();
+    await client.handleCallback();
+    vendor.report?.();
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    const request = pending();
+    vendor.answer = () => request.promise;
+    const logout = client.logout();
+    await vi.advanceTimersByTimeAsync(1);
+    vendor.token = refuse;
+
+    await expect(client.accessToken({ forceRefresh: true })).resolves.toBeUndefined();
+    request.settle();
+
+    await expect(logout).resolves.toBe(true);
+    expect(client.hasSession()).toBe(false);
+    expect(reasons).toEqual([]);
+  });
+
+  it('reports the refusal at the next token call when the sign-out fails', async () => {
+    const client = create();
+    await client.handleCallback();
+    vendor.report?.();
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    vendor.answer = () => pending().promise;
+    const failed = client.logout();
+    const isRefused = expect(failed).rejects.toMatchObject({ code: 'logout_failed' });
+    await vi.advanceTimersByTimeAsync(1);
+    vendor.token = refuse;
+    await expect(client.accessToken({ forceRefresh: true })).resolves.toBeUndefined();
+    vendor.user = { id: 'alice' };
+    await vi.advanceTimersByTimeAsync(LIMIT_MS);
+    await isRefused;
+    expect(reasons).toEqual([]);
+
+    await expect(client.accessToken()).resolves.toBeUndefined();
+    expect(reasons).toEqual(['refresh_rejected']);
+    expect(client.hasSession()).toBe(false);
+  });
+});
+
+it('WorkOS reports a refused renewal, but not during the own sign-out', async () => {
+  const reasons: string[] = [];
+  const signIn = async () => {
+    vendor.user = { id: 'alice' };
+    const client = workos();
+    await client.handleCallback();
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    return client;
+  };
+  const leaving = await signIn();
+  const request = pending();
+  vendor.answer = () => request.promise;
+  const logout = leaving.logout();
+  await vi.advanceTimersByTimeAsync(1);
+  vendor.refuseRenewal?.();
+  request.settle();
+  await expect(logout).resolves.toBe(true);
+  expect(reasons).toEqual([]);
+
+  await signIn();
+  vendor.refuseRenewal?.();
+  expect(reasons).toEqual(['refresh_rejected']);
 });

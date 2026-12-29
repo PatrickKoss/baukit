@@ -127,8 +127,8 @@ where
 /// Deletes the spend holds of every credential of one account and returns how many rows went.
 ///
 /// An owner foreign key with `ON DELETE CASCADE` does the same. In an erasure, call it before
-/// [`erase_owner_credential_usage`](super::erase_owner_credential_usage), because a spend locks its
-/// hold before the count.
+/// [`erase_owner_credential_usage`](crate::credential_usage::erase_owner_credential_usage), because a
+/// spend locks its hold before the count.
 ///
 /// # Errors
 ///

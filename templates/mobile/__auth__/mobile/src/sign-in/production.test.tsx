@@ -53,7 +53,7 @@ jest.mock('@clerk/expo', () => ({
     return props.children;
   },
   getClerkInstance: () => ({
-    client: { id: mockSdk.loaded ? 'client_clerk' : undefined },
+    client: { id: mockSdk.loaded ? 'client_clerk' : undefined, signedInSessions: [] },
     load: () => mockSdk.load(),
   }),
   useAuth: () => ({ isLoaded: mockSdk.loaded }),

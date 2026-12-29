@@ -374,8 +374,15 @@ crates and packages your product uses.
     - Copy `mobile/app/settings/permissions.tsx`, `mobile/src/permissions/` and `mobile/src/test/permissions-api.ts`.
       Merge the changes in `mobile/app/_layout.tsx`, `mobile/src/routes.ts`, `mobile/src/action-button.tsx`,
       `mobile/src/localization/i18n.ts`, `mobile/src/settings/` and `mobile/.maestro/`.
-    - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It is a native module, so build and release a new app. An
-      over-the-air update does not bring it.
+    - Copy the folder `mobile/modules/recent-apps-picture/`. It hides the app's picture in Android's list of recent apps
+      while the secret of a new token is on the screen. In `mobile/.gitignore`, change `android/` to `/android/` and
+      `ios/` to `/ios/`, and add `/modules/*/android/build/`. With the old lines Git ignores the Kotlin code of the
+      module. Copy the root `.dockerignore`, which leaves out the same paths. Add
+      `src/permissions/recent-apps.android.ts!` to `entry` in `mobile/knip.json`.
+      Copy `build-android.sh`, `build-ios.sh` and `test_android.py` from `mobile/scripts/qa/` too: a changed file
+      in `mobile/modules/` now starts a new prebuild.
+    - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It and the folder above are native code, so build and release
+      a new app. An over-the-air update does not bring them, and the page then keeps the secret covered.
     - Give each permission in `backend/permissions.json` a text in `mobile/src/permissions/permission-labels.ts`, in each
       language. A test compares the two files.
     - Add the route `settings/permissions` to each of your tests that renders the root layout.
@@ -608,6 +615,8 @@ crates and packages your product uses.
       Without `issuedAt` the code still compiles, but the first attempt waits at least 10 seconds from the call, also
       for a session that has already expired.
     - With a web build of the mobile app, copy `mobile/src/sign-in/browser-client.ts`.
+    - Clerk products with a mobile app: copy `mobile/src/sign-in/production.test.tsx`. The adapter reads
+      `signedInSessions` of Clerk's client now, and the old test double has none.
     - `expiresAt` of a Clerk or WorkOS session is now a time of the device clock. For the time of the server, read
       `tokenTiming(token).expiresAt`.
     - A test that expects a renewal at once needs an `issuedAt` at least 10 seconds in the past.
@@ -2004,6 +2013,8 @@ After the bump, run the steps that release branches often miss before you start 
     - If such a check failed in a log that others can read, revoke the sessions of the accounts it used.
     - Run these tests with throwaway accounts only. The Playwright trace of a failed test records requests and answers,
       tokens included. If your gate runs these tests, CI uploads that trace.
+    - With the activity page of this release, also copy `activity.spec.ts`. It creates an API token, writes an item with
+      it and expects both on the activity page. Use the texts of your own records in it.
 83. Mobile apps: local data has one file per storage, and the web build of a mobile app (`--mobile --pwa` without `--web`)
     uses IndexedDB and localStorage. Before, a signed-in person saw "Could not open your local data." there, because Expo
     SecureStore does nothing in a browser and Expo SQLite refuses file names of more than 64 bytes.

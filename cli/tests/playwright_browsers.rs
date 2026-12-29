@@ -3,9 +3,9 @@ use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
 };
 
+use crate::gate_step_handlers::product_shell;
 use anyhow::{Context, Result, ensure};
 use baukit_cli::{Component, Components, NewOptions, QualityProfile, doctor, generate_new};
 
@@ -70,10 +70,9 @@ impl Product {
     }
 
     fn run(&self, command: &str, directory: &Path, browsers: Option<&str>) -> Result<String> {
-        let mut shell = Command::new("sh");
+        let mut shell = product_shell(directory);
         shell
             .args(["-ec", command])
-            .current_dir(directory)
             .env(
                 "PATH",
                 format!("{}:{}", self.home.join("bin").display(), env::var("PATH")?),
@@ -81,8 +80,6 @@ impl Product {
             .env("HOME", &self.home)
             .env_remove("XDG_CACHE_HOME")
             .env_remove("PLAYWRIGHT_BROWSERS_PATH")
-            .env_remove("BAUKIT_GATE_COUNTS")
-            .env_remove("BAUKIT_GATE_LOG_DIR")
             .env("BAUKIT_PREBUILT_IMAGES", "true")
             .env("TEST_INSTALL_LOG", self.install_log())
             .env(
