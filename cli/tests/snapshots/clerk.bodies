@@ -5740,7 +5740,7 @@ fn random_requests_fail_closed_without_server_errors() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-=== 3962 backend/tests/local_realm.rs
+=== 4017 backend/tests/local_realm.rs
 use std::{error::Error, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -5769,10 +5769,11 @@ fn realm_export() -> Result<Value, Box<dyn Error>> {
 
 async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
     let mut realm = realm_export()?;
-    realm
+    let settings = realm
         .as_object_mut()
-        .ok_or("realm export is not an object")?
-        .remove("loginTheme");
+        .ok_or("realm export is not an object")?;
+    settings.remove("loginTheme");
+    settings.remove("emailTheme");
     let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
     let config: BaukitConfig<ProductConfig> =
         ConfigLoader::new("local-realm-test", Environment::Local)?
@@ -8127,7 +8128,7 @@ export default library({
   }
 }
 
-=== 1576 keycloak/reconcile.json
+=== 1594 keycloak/reconcile.json
 {
   "environmentClass": "development",
   "serviceAccountRoles": {"snapshot-app-backend": ["manage-users"]},
@@ -8138,6 +8139,7 @@ export default library({
     "registrationAllowed",
     "loginWithEmailAllowed",
     "loginTheme",
+    "emailTheme",
     "passwordPolicy",
     "bruteForceProtected",
     "accessTokenLifespan",
@@ -8183,6 +8185,9 @@ export default library({
   ],
   "users": ["test"]
 }
+
+=== 16 keycloak/themes/baukit-accessible/email/theme.properties
+parent=keycloak
 
 === 20 keycloak/themes/baukit-accessible/login/messages/messages_en.properties
 languages=Languages
