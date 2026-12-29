@@ -11,6 +11,8 @@ type Merge = (client: FakeClient, rows: FakeRows, remote: FakeStoredRow) => void
 
 export type FakeSwapDefect =
   | 'swap drops rows that were never sent'
+  | 'swap skips every row with a refused edit'
+  | 'swap keeps pushed rows without a cursor'
   | 'swap commits before it is complete'
   | 'swap leaves the refused rows';
 
@@ -19,6 +21,9 @@ function keptRows(
   changes: readonly FakeStoredRow[],
   defects: ReadonlySet<FakeDefect>,
 ): FakeRows {
+  if (defects.has('swap keeps pushed rows without a cursor') && client.cursor.revision === 0) {
+    return new Map(client.rows);
+  }
   const unsent = defects.has('swap drops rows that were never sent') ? [] : client.outbox;
   const kept = new Set([
     ...changes.map(({ row }) => rowKey(row)),
@@ -45,7 +50,11 @@ export const fakeSwap =
     const apply = (target: FakeRows, remote: FakeStoredRow): void => {
       merge(client, target, remote);
     };
+    const skipped = new Set(
+      defects.has('swap skips every row with a refused edit') ? client.rejected.map(rowKey) : [],
+    );
     for (const remote of changes) {
+      if (skipped.has(rowKey(remote.row))) continue;
       staged.take(remote, (target) => {
         apply(target, remote);
       });

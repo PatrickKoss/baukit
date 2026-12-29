@@ -8,7 +8,7 @@
 \* Guards: typescript/packages/sync-client/src/conformance-trace.ts
 \* Guards: typescript/packages/data-contracts/src/refused-rows.ts
 \* Mutant: models/ClientSync/ClientSync.tla: `PendingSkips == {Design = "skip_pending"}` -> `PendingSkips == BOOLEAN`
-\* Synced: 71140cee38a8848c9522d5d77eac683e55620ad4
+\* Synced: ab938ded8744ed6243435c4c151cbe577fb17101
 (* One device and one row. Other writers change the row at the server. The
    device shows its own edit at once, keeps it in the outbox until an answer
    settles it, and pulls pages in between. Answers can be late, lost or
@@ -30,7 +30,7 @@ ASSUME Design \in {"fixed", "settle_by_row", "unguarded_page",
                    "refused_row_overwrites", "reset_leaves_refused_row",
                    "equal_page_replaces_edit", "swap_replaces_unsent",
                    "swap_reads_unsent_early", "swap_keeps_missing_row",
-                   "swap_skips_refused_edit"}
+                   "swap_skips_refused_edit", "first_load_in_pages"}
 
 VARIABLES
     server,     \* the row at the server
@@ -256,6 +256,15 @@ Swap(refuse) ==
     /\ download' = NoDownload
     /\ UNCHANGED <<server, rev, horizon, applied, outbox, made, replaced, refused, answers>>
 
+\* A device without a cursor may have a row from its own accepted push or from a push answer.
+\* The server can have deleted and purged it since, and no page names it. So the first load
+\* swaps, unless the device has only rows with a pending or refused edit.
+PagesSuffice ==
+    \/ cursor > 0
+    \/ Design = "first_load_in_pages"
+    \/ /\ kept = NothingKept \/ Design = "reset_leaves_refused_row"
+       /\ (local = NoRow \/ outbox # {} \/ refused # {})
+
 PurgeTombstone ==
     /\ horizon = 0
     /\ server # NoRow
@@ -279,17 +288,15 @@ Next ==
               /\ Submit(outbox, rowOnReplay)
     \/ \E answer \in answers, skip \in PendingSkips, refuse \in BOOLEAN :
            Settle(answer, skip, refuse)
-    \/ \E complete \in BOOLEAN : Fetch(complete)
+    \/ PagesSuffice /\ \E complete \in BOOLEAN : Fetch(complete)
     \/ \E skip \in PendingSkips, refuse \in BOOLEAN : ApplyPage(skip, refuse)
     \/ Rollback
     \/ Reset
     \/ Download
     \/ \E refuse \in BOOLEAN : Swap(refuse)
     \* The device does not wait longer than the tombstone retention with an
-    \* unsent edit, an open request or an unfinished download, or before its first
-    \* pull with a row.
+    \* unsent edit, an open request or an unfinished download.
     \/ /\ outbox = {} /\ answers = {} /\ page = NoPage /\ download = NoDownload
-       /\ cursor > 0 \/ (kept = NothingKept /\ local = NoRow)
        /\ PurgeTombstone
 
 Spec == Init /\ [][Next]_vars

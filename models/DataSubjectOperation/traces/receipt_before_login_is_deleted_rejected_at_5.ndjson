@@ -1,0 +1,5 @@
+{"v":1,"model":"DataSubjectOperation","seq":1,"clock":1,"node":"client","event":"Accept","args":{"login":true},"state":{"identity":"none","job":"queued","op":"pending","records":"present"}}
+{"v":1,"model":"DataSubjectOperation","seq":2,"clock":2,"node":"w1","event":"Claim","args":{"worker":"w1"},"state":{"identity":"none","job":"running","op":"pending","records":"present"}}
+{"v":1,"model":"DataSubjectOperation","seq":3,"clock":3,"node":"w1","event":"Commit","args":{"worker":"w1"},"state":{"identity":"pending","job":"queued","op":"pending","records":"erased"}}
+{"v":1,"model":"DataSubjectOperation","seq":4,"clock":4,"node":"w2","event":"Claim","args":{"worker":"w2"},"state":{"identity":"pending","job":"running","op":"pending","records":"erased"}}
+{"v":1,"model":"DataSubjectOperation","seq":5,"clock":5,"node":"w2","event":"Commit","args":{"worker":"w2"},"state":{"identity":"pending","job":"none","op":"completed","records":"erased"}}
