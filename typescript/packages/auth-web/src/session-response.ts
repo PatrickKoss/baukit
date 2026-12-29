@@ -6,6 +6,7 @@ import {
   type IssuedSession,
 } from './browser-session-support.js';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
+import { readReturnRoute } from './return-page.js';
 
 const HTTP_NO_CONTENT = 204;
 /** An answer whose rest does not arrive in this time counts as one without a body. */
@@ -25,6 +26,18 @@ export async function readIssuedSession(response: Response): Promise<IssuedSessi
     throw new OidcError('invalid_token_response');
   }
   return value;
+}
+
+export interface ExchangedSession extends IssuedSession {
+  /** The page that the backend held during the sign-in. */
+  readonly returnRoute?: string;
+}
+
+export async function readExchangedSession(response: Response): Promise<ExchangedSession> {
+  const { returnRoute: received, ...session }: IssuedSession & { readonly returnRoute?: unknown } =
+    await readIssuedSession(response);
+  const returnRoute = readReturnRoute(received);
+  return returnRoute === undefined ? session : { ...session, returnRoute };
 }
 
 /** The sign-out page of the provider that a logout answer names. */

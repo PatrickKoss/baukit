@@ -1,4 +1,3 @@
-import type { LoginOptions } from './login-options.js';
 import {
   browserSessionEnvironment,
   readSessionMessage,
@@ -26,6 +25,7 @@ import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { ProviderSignOut } from './provider-sign-out.js';
 import { continueSignInOrThrow } from './repeated-sign-in.js';
 import { refreshLeewayMs } from './refresh-leeway.js';
+import { ReturnPage, type BrowserLoginOptions } from './return-page.js';
 import { RunningLogouts } from './running-logouts.js';
 import { SessionBackend } from './session-backend.js';
 import { SessionDoubt } from './session-doubt.js';
@@ -58,6 +58,7 @@ export class BrowserSessionClient {
   private readonly record: SessionRecord;
   private readonly order: SessionOrder;
   private readonly unfinished: UnfinishedSignIn;
+  private readonly returnPage: ReturnPage;
   private readonly turns: SessionTurns;
   private readonly doubt = new SessionDoubt();
   private readonly handoff = new SessionHandoff();
@@ -96,6 +97,7 @@ export class BrowserSessionClient {
       environment.sessionStorage,
       `${prefix}:unfinished-sign-in`,
     );
+    this.returnPage = new ReturnPage(this.backend, environment, `${prefix}:return-key`);
     this.turns = new SessionTurns(environment.locks, `${prefix}:refresh`);
     this.subject = this.account()?.subject;
     this.channel = environment.openChannel?.(`${prefix}:session`);
@@ -114,10 +116,18 @@ export class BrowserSessionClient {
     return this.record.account();
   }
 
-  /** `options` carries UI state and the registration entry, see {@link LoginOptions}. */
-  public login(options: LoginOptions = {}): Promise<void> {
+  /** `options` carries UI state, the registration entry and a page to hold, see {@link BrowserLoginOptions}. */
+  public async login(options: BrowserLoginOptions = {}): Promise<void> {
     this.unfinished.end();
-    return this.oidc.login(options);
+    return this.oidc.login(await this.returnPage.loginOptions(options));
+  }
+
+  /**
+   * Returns the `returnRoute` of the finished sign-in once, after `handleCallback()` resolved `true`. The
+   * text comes from the backend, so open it only when `createHeldRouteGuard` accepts it.
+   */
+  public takeReturnRoute(): string | undefined {
+    return this.returnPage.take();
   }
 
   /**
@@ -282,6 +292,7 @@ export class BrowserSessionClient {
     });
     if (isCleared()) return false;
     this.accept(session, { newSignIn: true });
+    this.returnPage.arrive(session.returnRoute);
     this.oidc.confirmFreshLogin();
     return true;
   }
@@ -409,6 +420,7 @@ export class BrowserSessionClient {
     const accountChanged = this.subject !== undefined && this.subject !== session.subject;
     this.revision += 1;
     this.subject = session.subject;
+    this.returnPage.forgetKey();
     this.token = memoryToken(session, this.environment.now());
     return accountChanged;
   }
@@ -470,6 +482,7 @@ export class BrowserSessionClient {
     this.doubt.clear();
     this.order.end();
     this.unfinished.end();
+    this.returnPage.clear();
     this.revision += 1;
     this.token = undefined;
     this.subject = undefined;

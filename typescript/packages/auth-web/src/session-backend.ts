@@ -3,7 +3,12 @@ import type { BrowserSessionEnvironment, IssuedSession } from './browser-session
 import { isRetryableStatus } from './logout-request.js';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { requiredUrl } from './oidc-helpers.js';
-import { readIssuedSession } from './session-response.js';
+import type { HeldReturnPage } from './return-page.js';
+import {
+  readExchangedSession,
+  readIssuedSession,
+  type ExchangedSession,
+} from './session-response.js';
 import { withAbort } from './session-turns.js';
 
 export const BROWSER_SESSION_PATH = '/auth/session';
@@ -27,7 +32,10 @@ export class SessionBackend {
   }
 
   /** Redeems the code. `onAnswer` runs when the backend answered, also with an error. */
-  public exchange(callback: AuthorizationCallback, onAnswer: () => void): Promise<IssuedSession> {
+  public exchange(
+    callback: AuthorizationCallback,
+    onAnswer: () => void,
+  ): Promise<ExchangedSession> {
     return withAbort(EXCHANGE_TIMEOUT_MS, async (signal) => {
       const failed = () => new OidcError('token_exchange_failed');
       const response = await this.post('exchange', signal, callback).catch(() => {
@@ -37,7 +45,7 @@ export class SessionBackend {
       if (!response.ok) {
         throw new OidcError('token_exchange_failed', { status: response.status });
       }
-      return readSession(response, signal, failed);
+      return readSession(readExchangedSession(response), signal, failed);
     });
   }
 
@@ -55,8 +63,13 @@ export class SessionBackend {
           retryable: isRetryableStatus(response.status),
         });
       }
-      return readSession(response, signal, failed);
+      return readSession(readIssuedSession(response), signal, failed);
     });
+  }
+
+  /** A backend from before this route answers 404, and the sign-in goes on without the page. */
+  public async holdReturnPage(page: HeldReturnPage, signal: AbortSignal): Promise<boolean> {
+    return (await this.post('return', signal, page)).ok;
   }
 
   public logout(signal: AbortSignal): Promise<Response> {
@@ -78,12 +91,12 @@ export class SessionBackend {
   }
 }
 
-function readSession(
-  response: Response,
+function readSession<Session extends IssuedSession>(
+  session: Promise<Session>,
   signal: AbortSignal,
   failed: () => OidcError,
-): Promise<IssuedSession> {
-  return readIssuedSession(response).catch((error: unknown) => {
+): Promise<Session> {
+  return session.catch((error: unknown) => {
     throw signal.aborted ? failed() : error;
   });
 }

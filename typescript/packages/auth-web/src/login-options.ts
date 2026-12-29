@@ -30,6 +30,11 @@ export interface LoginOptions {
    * reason `already_signed_in`. A pending fresh-login requirement changes neither request.
    */
   readonly entry?: LoginEntry;
+  /**
+   * The random key of the page that the backend holds during the sign-in. `BrowserSessionClient` makes it
+   * for the `returnRoute` of its `login()`.
+   */
+  readonly returnKey?: string;
 }
 
 /** State segments for a login theme: `ap1.<d|l|s>[.<PRIMARY>.<SECONDARY>]`. */
