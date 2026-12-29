@@ -2,7 +2,7 @@
 //! declares, and checks that the committed file matches a fresh render.
 
 mod facts;
-mod mermaid;
+pub(crate) mod mermaid;
 mod render;
 mod sources;
 #[cfg(test)]

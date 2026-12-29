@@ -10,8 +10,8 @@ use baukit_cli::{
     check::{CheckOptions, CheckRequest, GitHistory, model_drift, run_check},
     cli::{
         CheckCommand, Cli, Commands, ComplianceCommand, EvidenceCommand, GenerateCommand,
-        InventoryCommand, ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
-        ReleaseCheckCommand, ReleaseCommand,
+        InventoryCommand, ModelsCommand, NewCommand, PlatformArchitectureCommand, PlatformCommand,
+        PolicyCheckCommand, PolicyCommand, ReleaseCheckCommand, ReleaseCommand,
     },
     compliance::{inventory::init as init_inventory, render as render_compliance, write_oscal},
     doctor,
@@ -23,6 +23,10 @@ use baukit_cli::{
         check as check_models, check_golden, collect, coverage, verify,
     },
     plan_new,
+    platform::{
+        architecture::{self as platform_map, MapRequest, Mode},
+        render::ChartAccess,
+    },
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
     release_check::{Moment, ReleaseCheckRequest, check_release},
@@ -87,7 +91,31 @@ fn main() -> ExitCode {
             &command.out,
             command.check,
         )),
+        Commands::Platform {
+            command: PlatformCommand::Architecture(command),
+        } => findings_report(platform_architecture(command)),
     }
+}
+
+fn platform_architecture(command: PlatformArchitectureCommand) -> Result<(Vec<String>, bool)> {
+    let mode = match (command.check, command.update) {
+        (true, _) => Mode::Check,
+        (false, true) => Mode::Update,
+        (false, false) => Mode::Write,
+    };
+    let request = MapRequest {
+        root: command.root,
+        cluster: command.cluster,
+        checkouts: command.checkouts,
+        chart_cache: command.chart_cache,
+        charts: command.charts.unwrap_or(match mode {
+            Mode::Check => ChartAccess::Cached,
+            Mode::Write | Mode::Update => ChartAccess::Fetch,
+        }),
+        mode,
+    };
+    let map = platform_map::draw(&request, &ProcessTools)?;
+    platform_map::run(&map, &request.root, mode)
 }
 
 /// Baukit's gate logs to `.ci-gate`, a product's to `.quality-gate`.
@@ -129,22 +157,18 @@ fn evidence(command: EvidenceCommand) -> Result<Vec<String>> {
     baukit_cli::evidence::collect(&request, &assets, &signer).map(|report| report.lines)
 }
 
-/// `$BAUKIT_TOOLS_DIR`, else `.tools` next to the models directory.
-fn tools_dir(models: &Path) -> PathBuf {
-    env::var_os("BAUKIT_TOOLS_DIR").map_or_else(
-        || {
-            models
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .join(".tools")
-        },
-        PathBuf::from,
-    )
+/// `$BAUKIT_TOOLS_DIR`, else `.tools` below `root`.
+fn tools_dir(root: &Path) -> PathBuf {
+    env::var_os("BAUKIT_TOOLS_DIR").map_or_else(|| root.join(".tools"), PathBuf::from)
+}
+
+fn beside_models(models: &Path) -> PathBuf {
+    tools_dir(models.parent().unwrap_or_else(|| Path::new(".")))
 }
 
 fn models_check(names: Vec<String>, models: PathBuf) -> ExitCode {
     let tlc = TlcSource {
-        tools: &tools_dir(&models),
+        tools: &beside_models(&models),
         fetch: &CurlFetch,
     };
     findings_report(
@@ -155,7 +179,7 @@ fn models_check(names: Vec<String>, models: PathBuf) -> ExitCode {
 
 fn models_trace(dir: Option<PathBuf>, models: PathBuf, out: Option<PathBuf>) -> ExitCode {
     let tlc = TlcSource {
-        tools: &tools_dir(&models),
+        tools: &beside_models(&models),
         fetch: &CurlFetch,
     };
     let report = match dir {
@@ -174,7 +198,7 @@ fn models_trace(dir: Option<PathBuf>, models: PathBuf, out: Option<PathBuf>) -> 
 
 fn models_verify(root: PathBuf, mutants: bool) -> ExitCode {
     let tlc = TlcSource {
-        tools: &tools_dir(&root.join("models")),
+        tools: &tools_dir(&root),
         fetch: &CurlFetch,
     };
     findings_report(

@@ -20,6 +20,21 @@ pub enum EdgeKind {
     Network,
 }
 
+impl EdgeKind {
+    /// The name in the JSON file.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Data => "data",
+            Self::Telemetry => "telemetry",
+            Self::Event => "event",
+            Self::CustomResource => "custom-resource",
+            Self::Network => "network",
+        }
+    }
+}
+
 /// How strong the evidence for an edge is, weakest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

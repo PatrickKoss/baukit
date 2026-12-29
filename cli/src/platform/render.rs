@@ -78,6 +78,22 @@ pub struct Origin {
     pub release: Option<String>,
 }
 
+impl Origin {
+    /// The file for a person who looks for it, and the release whose chart wrote the object.
+    #[must_use]
+    pub fn place(&self) -> String {
+        let path = self.file.as_deref().unwrap_or(&self.path);
+        let path = match &self.repository {
+            Some(repository) => format!("{path} of {repository}"),
+            None => path.to_owned(),
+        };
+        match &self.release {
+            Some(release) => format!("the chart of HelmRelease {release} in {path}"),
+            None => path,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderedObject {
     pub object: Value,
@@ -90,7 +106,7 @@ pub struct Rendered {
     pub objects: Vec<RenderedObject>,
     /// The files of every other repository at the revision in use, by `host/owner/name`.
     pub apps: BTreeMap<String, AppFiles>,
-    /// What the render could not read, sorted.
+    /// What the render could not read and the file that asks for it, sorted.
     pub gaps: BTreeSet<String>,
     /// The revisions in use. It lacks a repository that no source names any more.
     pub lock: Lock,
@@ -148,9 +164,7 @@ pub fn render(request: &RenderRequest, tools: &impl Tools) -> Result<Rendered> {
         walk.done.insert(key.clone());
         match walk.expand(&key) {
             Ok(()) => {}
-            Err(Stop::Gap(text)) => {
-                walk.gaps.insert(text);
-            }
+            Err(Stop::Gap(text)) => walk.add_gap(&key, &text),
             Err(Stop::Failed(error)) => return Err(error),
         }
     }
@@ -259,6 +273,15 @@ impl<T: Tools> Walk<'_, T> {
         self.build(&object, &folder)
     }
 
+    /// Names the file of the Flux object that a gap belongs to.
+    fn add_gap(&mut self, key: &ObjectKey, text: &str) {
+        let place = self.objects.get(key).map(|found| found.origin.place());
+        self.gaps.insert(match place {
+            Some(place) => format!("{text} (in {place})"),
+            None => text.to_owned(),
+        });
+    }
+
     fn build(&mut self, kustomization: &Value, folder: &SourceFolder) -> Step<()> {
         let namespace = namespace_of(kustomization).unwrap_or_default();
         let name = name_of(kustomization);
@@ -356,10 +379,11 @@ impl<T: Tools> Walk<'_, T> {
             if let Some(found) = found {
                 variables.extend(found.clone());
             } else if reference.get("optional").and_then(Value::as_bool) != Some(true) {
-                self.gaps.insert(format!(
+                let gap = format!(
                     "{label} takes variables from {kind} {namespace}/{name}, which the map cannot \
                      read"
-                ));
+                );
+                self.add_gap(&ObjectKey::of(kustomization), &gap);
             }
         }
         if let Some(Value::Object(own)) = build.remove("substitute") {
