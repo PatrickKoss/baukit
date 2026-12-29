@@ -252,6 +252,9 @@ narrowest level that works:
 | `migration.networkPolicy.additionalEgress` | migration Job pods |
 | `seed.networkPolicy.additionalEgress` | seed Job pods |
 
+The migration Job of the first install starts before the release-wide rules exist. Put the rules it needs
+under `migration.networkPolicy.additionalEgress`, which Helm creates before the Job.
+
 Each value is a raw list of Kubernetes NetworkPolicy egress rules. A webhook
 sender that targets arbitrary public hosts needs a rule for TCP 443 to
 `0.0.0.0/0` with the private ranges listed under `except`, so the policy and

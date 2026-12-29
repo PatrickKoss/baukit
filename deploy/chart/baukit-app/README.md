@@ -468,7 +468,7 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `networkPolicy.dns.podSelector` | `k8s-app=kube-dns` | CoreDNS pod selector. |
 | `networkPolicy.dns.k3sCompatible` | `false` | Add a destination-independent TCP/UDP port-53 rule for k3s Service-IP policy enforcement. |
 | `networkPolicy.additionalIngress` | `[]` | Raw NetworkPolicy ingress-rule list admitted to every process. |
-| `networkPolicy.additionalEgress` | `[]` | Raw NetworkPolicy egress-rule list appended after TCP/UDP DNS. |
+| `networkPolicy.additionalEgress` | `[]` | Raw NetworkPolicy egress-rule list appended after TCP/UDP DNS. The migrate Job of the first install starts before these rules exist, so list what it needs under `migration.networkPolicy.additionalEgress`. |
 
 ## Service level objectives
 

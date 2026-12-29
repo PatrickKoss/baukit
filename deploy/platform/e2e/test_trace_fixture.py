@@ -396,15 +396,23 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(doc["api"]["image"]["pullPolicy"], "IfNotPresent")
         self.assertEqual(doc["worker"]["image"]["pullPolicy"], "IfNotPresent")
         self.assertEqual(doc["migration"]["image"]["pullPolicy"], "IfNotPresent")
-        egress = doc["networkPolicy"]["additionalEgress"]
-        self.assertTrue(
-            any(
-                rule["to"][0]["podSelector"]["matchLabels"].get("cnpg.io/cluster")
-                == "e2e-shared-postgres"
-                for rule in egress
-                if "podSelector" in rule["to"][0]
+        for process in ("api", "worker", "migration"):
+            self.assertEqual(
+                doc[process]["networkPolicy"]["additionalEgress"],
+                [
+                    {
+                        "to": [
+                            {
+                                "podSelector": {
+                                    "matchLabels": {"cnpg.io/cluster": "e2e-shared-postgres"}
+                                }
+                            }
+                        ],
+                        "ports": [{"protocol": "TCP", "port": 5432}],
+                    }
+                ],
+                process,
             )
-        )
 
     def test_shared_database_rejects_invalid_db_name(self):
         result = run_script("shared-database", "ns", "pg", "bad;DROP TABLE x")
