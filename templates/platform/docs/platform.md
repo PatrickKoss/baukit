@@ -156,11 +156,12 @@ Skip the people it returns and write the others. Delete those rows in `erase_sub
 `backend/crates/{{ context.app_name }}-postgres/src/platform.rs`.
 
 In hub mode the API process runs `platform::spawn_erasure_reports`. Every
-60 seconds it calls `HubClient::report_erasure` with `ErasureReport::Completed` for each pending
+60 seconds it calls `deliver_erasure_receipt` with `ErasureReport::Completed` for each pending
 erasure, oldest first. That sends
 `POST <api_url>/platform/v1/erasures/{erasureId}/receipts` with `{"state": "completed"}` and the service
 token. The row is marked reported after
-a 2xx answer. A failed report stays pending for the next run. Replicas can report
+a 2xx answer, or a 409 with `erasure_finalized` or `erasure_receipt_conflict`: the hub then has the
+result already. A failed report stays pending for the next run. Replicas can report
 the same erasure twice, and the hub treats a repeat as one report. The Baukit
 guide `docs/platform/platform-receiver.md` has the full hub contract. Reported rows are deleted 30 days later. The
 fence then lapses, which matches the receipt replay window.

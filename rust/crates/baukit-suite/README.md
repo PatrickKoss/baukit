@@ -46,6 +46,10 @@ A product handler that stores rows about people writes them through
 people of the event, and `connection_for(subject)` returns `None` for one who was erased
 and has not come back. The [receiver guide](../../../docs/platform/platform-receiver.md)
 has an example.
+`KnownSubjects` around the entitlement handler drops `entitlements.changed` for people the
+product does not know. `deliver_erasure_receipt` reports an erasure to the hub, and
+`HubPreferences` reads the notification settings of an account. The same guide describes all three.
+
 After a change that is not an erasure, use
 `EntitlementCache::require_revision(subject, product_id, revision)`. It keeps an
 expired row at that revision, so an older answer that arrives late is not stored.
