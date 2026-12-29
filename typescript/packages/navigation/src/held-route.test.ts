@@ -1,6 +1,11 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { createHeldRouteGuard, createRouteGuard, type RouteStorage } from './index.js';
+import {
+  createHeldRouteGuard,
+  createRouteGuard,
+  type HeldRouteOptions,
+  type RouteStorage,
+} from './index.js';
 
 const PATTERNS = [
   '/',
@@ -94,14 +99,19 @@ describe('createHeldRouteGuard', () => {
   });
 
   it('rejects a parameter that is kept and secret at the same time', () => {
-    const options = { storage: {}, keepQuery: { '/': ['page', 'code'] } } as const;
+    interface Query<Name extends string> {
+      readonly '/': readonly Name[];
+    }
+    type Secrets<Name extends string, Kept extends string> = NonNullable<
+      HeldRouteOptions<'/', Query<Kept>, Query<Name>>['secretQuery']
+    >;
+    expectTypeOf<Query<'code'>>().not.toExtend<Secrets<'code', 'page' | 'code'>>();
+    expectTypeOf<Query<'token'>>().toExtend<Secrets<'token', 'page' | 'code'>>();
     createHeldRouteGuard(['/'], {
-      ...options,
-      // @ts-expect-error -- `code` is in both lists
+      storage: {},
+      keepQuery: { '/': ['page'] },
       secretQuery: { '/': ['code'] },
     });
-    createHeldRouteGuard(['/'], { ...options, secretQuery: { '/': ['token'] } });
-    createHeldRouteGuard(['/'], { storage: {}, secretQuery: { '/': ['code'] } });
   });
 
   it('accepts only a listed route without a placeholder as the address', () => {

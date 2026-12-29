@@ -405,8 +405,8 @@ harness, twin and model with its bounds. A proof covers only what its harness or
 `rust/fuzz/fuzz_targets` holds targets for the decoders of untrusted input: `egress_destination`,
 `event_envelope`, `expo_responses`, `http_headers`, `identity_deletion_payload`, `idp_delete_url`,
 `jwks_parse`, `jwt_verify`, `mcp_jsonrpc`, `media_grant_verify`, `oauth_state_parse`,
-`receipt_verify`, `session_cookie`, `suite_event_decode`, `suite_return_url`, `suite_ticket`,
-`sync_hlc`, `webhook_verify` and `xff_resolve`. The `fuzz` step runs each for its seconds in `rust/fuzz/budgets.txt`, else 30, and a
+`receipt_verify`, `return_page`, `session_cookie`, `suite_event_decode`, `suite_return_url`,
+`suite_ticket`, `sync_hlc`, `webhook_verify` and `xff_resolve`. The `fuzz` step runs each for its seconds in `rust/fuzz/budgets.txt`, else 30, and a
 nightly run uses 1800 seconds. A clean run means no crash was found in that time. It does not
 mean none exists.
 
