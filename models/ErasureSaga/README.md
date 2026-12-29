@@ -32,8 +32,8 @@ and `Requests = "guarded"` (product writes run `guard_subject` in their own tran
 - A hook that commits the lent transaction itself. The deletes it made stay, `require_open` refuses the unit
   of work, and the subject has no fence and no operation until the client erases again. `tests/lent_transaction.rs`
   covers the refusal.
-- A write that begins outside `with_write_fence` or on another task. It takes no lock and checks no fence, as in
-  the design before F-42.
+- A write that begins inside `with_system_writes`, such as one of a job. It takes no lock and checks no fence. Any
+  other write outside `with_write_fence` is refused before it runs a statement.
 - An attempt that gives its claim back: one of the first `max_deferrals` deferrals, or a retryable failure while
   the worker shuts down. The job is pending again with the attempts it had before the claim. A deferral past
   `max_deferrals` keeps its attempt. It is `WorkerDelete` with a retryable answer, so the last attempt fails the

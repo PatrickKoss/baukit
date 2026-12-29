@@ -152,7 +152,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
 | `affected_replaces` | list of globs from `[quality.affected]` | `[]`; `baukit new` writes `mobile/.maestro/**` with mobile | Globs that replace the wider ones instead of adding to them. |
 | `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
-| `pin_fixtures` | list of folders | `[]` | Test fixtures `scripts/rust-toolchain-pin.test.py` does not compare with the versions of the product, such as `backend/tests/fixtures/old-app`. A folder that does not exist or names no Node or corepack version fails the check. Applies to both profiles. |
+| `pin_fixtures` | list of folders | `[]` | Test fixtures `scripts/rust-toolchain-pin.test.py` does not compare with the versions of the product, such as `backend/tests/fixtures/old-app`. The check fails for a folder that does not exist, or that names no Node or corepack version and holds no broken `package.json`. Applies to both profiles. |
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
