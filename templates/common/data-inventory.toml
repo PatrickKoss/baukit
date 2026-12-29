@@ -297,6 +297,9 @@ oldest_at = { category = "operational", personal = false }
 first_seq = { category = "operational", personal = false }
 first_prev_hash = { category = "operational", personal = false }
 not_before = { category = "operational", personal = false }
+checked_at = { category = "operational", personal = false }
+checked_to = { category = "operational", personal = false }
+check_result = { category = "operational", personal = false }
 
 [tables.baukit_audit_archive_segments]
 purpose = "audit"
@@ -307,7 +310,7 @@ id = { category = "identifier", personal = false }
 kind = { category = "operational", personal = false }
 tenant_id = { category = "operational", personal = false }
 status = { category = "operational", personal = false }
-copies = { category = "operational", personal = false }
+stores = { category = "operational", personal = false }
 deadline = { category = "operational", personal = false }
 first_seq = { category = "operational", personal = false }
 last_seq = { category = "operational", personal = false }
@@ -325,6 +328,8 @@ segment = { category = "identifier", personal = false }
 part = { category = "operational", personal = false }
 length = { category = "operational", personal = false }
 sha256 = { category = "operational", personal = false }
+last_at = { category = "operational", personal = false }
+removing = { category = "operational", personal = false }
 
 [tables.baukit_audit_archived_consents]
 purpose = "audit"
