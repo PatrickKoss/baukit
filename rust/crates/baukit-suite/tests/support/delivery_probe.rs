@@ -280,3 +280,61 @@ async fn events_wait_for_the_result_of_a_probe_on_its_way() -> TestResult {
     assert_eq!(refused, DeliveryAction::Disabled);
     Ok(())
 }
+
+/// The context of an app instance whose peer answers again and adds the delivery ids to `received`.
+fn context_with_answering_peer(
+    context: &Arc<SuiteContext>,
+    received: &Arc<Mutex<Vec<String>>>,
+) -> Result<Arc<SuiteContext>, SuitePeerError> {
+    let log = Arc::clone(received);
+    let router = Router::new().route(
+        "/suite/inbound/{link_id}",
+        axum::routing::post(move |headers: axum::http::HeaderMap| {
+            let id = headers["x-suite-delivery-id"].to_str().map(str::to_owned);
+            log.lock().expect("deliveries").extend(id);
+            async { StatusCode::NO_CONTENT }
+        }),
+    );
+    let peer = baukit_test::suite::InProcessSuitePeer::new();
+    peer.mount(router)?;
+    let mut context = (**context).clone();
+    context.peer = Arc::new(TestPeer::InProcess(Arc::new(peer)));
+    Ok(Arc::new(context))
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_older_attempt_waits_after_a_deferred_probe_and_reaches_the_peer() -> TestResult {
+    let (_db, context, owner) = authorizer_fixture().await?;
+    let service = SuiteLinkService::new(Arc::clone(&context));
+    let (link, _) = exchange_link(&service, owner, None, None).await?;
+    let due = disable(&context, owner, link.id).await?;
+    open_breaker(&context, &link).await?;
+    let older = due + SignedDuration::from_secs(10);
+    let newer = older + SignedDuration::from_millis(1);
+    let waiting = delivery(link.id, older);
+    let event_id = waiting.envelope.event_id.clone();
+    let deliveries = SuiteDeliveryService::new(Arc::clone(&context));
+
+    let probe_action = deliveries.deliver(delivery(link.id, newer), newer).await?;
+    assert!(
+        matches!(probe_action, DeliveryAction::Deferred { .. }),
+        "{probe_action:?}"
+    );
+    let action = deliveries.deliver(waiting.clone(), older).await?;
+    let DeliveryAction::Deferred { after } = action else {
+        return Err(format!("the older attempt ended as {action:?}").into());
+    };
+
+    let received = Arc::default();
+    let context = context_with_answering_peer(&context, &received)?;
+    let resumed_at = older + SignedDuration::try_from(after)?;
+    let action = SuiteDeliveryService::new(Arc::clone(&context))
+        .deliver(waiting, resumed_at)
+        .await?;
+    assert_eq!(action, DeliveryAction::Delivered);
+    assert_eq!(*received.lock().expect("deliveries"), [event_id]);
+    let healed = service.get(owner, link.id).await?;
+    assert_eq!(healed.delivery_health, DeliveryHealth::Healthy);
+    Ok(())
+}
