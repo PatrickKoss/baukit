@@ -600,8 +600,10 @@ async fn delete_note(
   such a scope, keep the row in step 5. A counted write then holds its credential and waits for the row.
   A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
-  `permission_denied` or `selection_unsupported`, 404 for an object that is not chosen, 429
-  `grant_limit_reached`, or 503 when the row cannot be read.
+  `permission_denied` or `selection_unsupported`, 404 for an object that is not chosen, 409
+  `operation_id_reused` (`RecheckError::OperationReused`), 429 `grant_limit_reached`, or 503 when
+  the row cannot be read.
+- `Principal::with_subject` gives a verified principal another subject while keeping its credential.
 - A job stores the account id, `Caller::via` and `Caller::needed` in its payload and calls
   `recheck_started_job` in the transaction that does its work. `needed` has the permissions of the matched
   access rule or MCP tool. A job without that list is checked against the permissions that the job kind

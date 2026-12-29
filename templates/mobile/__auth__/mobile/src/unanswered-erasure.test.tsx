@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+{% raw %}import { fireEvent, render, screen } from '@testing-library/react-native';
 
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
@@ -33,4 +33,4 @@ it('deletes the data only after a press, and says so when that failed', async ()
 it('is not shown without such data', async () => {
   await render(<UnansweredErasure />);
   expect(screen.queryByText(copy.unanswered)).toBeNull();
-});
+});{% endraw %}

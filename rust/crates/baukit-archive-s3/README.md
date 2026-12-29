@@ -3,7 +3,7 @@
 The `ArchiveStore` of [baukit-audit](../baukit-audit/README.md#the-archive-port) on S3 object storage, such as
 AWS S3 or RustFS. The `object_store` crate signs the requests. [baukit-egress](../baukit-egress/README.md) sends
 all of them, so timeouts, the address check, the circuit breaker and the egress metrics apply. The metric label
-is `destination="audit-archive"`.
+is `destination="audit-archive"` (`ARCHIVE_DESTINATION`).
 
 ```rust,no_run
 use baukit_archive_s3::{S3ArchiveConfig, S3ArchiveStore, S3Credentials};

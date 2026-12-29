@@ -59,6 +59,8 @@ For QA files generated before this template version, `field` and `value` still w
 
 The section "Questions for you" at the top of the page shows what an assistant or API token asked first, with the buttons to approve and to reject it. The rules are in `@baukit/api-runtime/pending-actions`. When the backend gets a new `kind` of pending action, give it a text in `src/permissions/question-labels.ts` in each language. The page offers only the rejection of a kind without a text.
 
+The Activity page shows pending action answers and can offer archived entries when `archive: true` is set in `src/activity/options.ts` (off by default).
+
 When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files. The page shows the secret of a new token once and keeps it only in component state. Do not store it, log it or send it to analytics.
 
 When the API sends `within` with a permission, such as `item`, the forms of assistants and API tokens also offer to limit it to chosen objects of that type. Without `within` they offer nothing. Give each such type its texts in `src/permissions/object-copy.ts`, in each language. A type without own texts gets the ones of `other`. The names of the objects are what the person wrote, so keep them in component state only.

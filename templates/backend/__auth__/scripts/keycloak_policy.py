@@ -321,7 +321,7 @@ def admin_api_scope_failures(
         if not isinstance(default_scopes, list) or ADMIN_API_SCOPE not in default_scopes:
             failures.append(
                 f"client {client_id!r} calls the admin API but lacks the {ADMIN_API_SCOPE} scope "
-                "Keycloak 26.8.2 requires"
+                "Keycloak requires"
             )
     return failures
 

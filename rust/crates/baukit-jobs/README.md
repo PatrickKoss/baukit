@@ -553,7 +553,8 @@ outcome because its lease is gone logs a warning and increments
 claiming and a panic in the runner's own code end `run` with an error.
 
 A panic in the handler ends that attempt and no other. The runner drops the
-handler, cancels the attempt's `JobCancellation`, logs `job handler panicked`
+handler, cancels the attempt's `JobCancellation` (as it also does when a handler
+returns an error or defers), logs `job handler panicked`
 with the job id, kind and attempt, and records a retryable failure with
 `last_error = 'panicked'`. The job retries with the usual backoff and fails with
 `attempts_exhausted` after its last attempt. A panic during shutdown is recorded

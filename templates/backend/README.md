@@ -213,6 +213,12 @@ to zero. Exclude failed identity jobs from general retention cleanup.
 Ordinary requests from fenced subjects return 401 `profile_erased`. Status
 lookup and DELETE replay remain available to the original token's subject.
 Subject resolution checks the fence in the profile-insert transaction.
+Item writes outside `account_layers` fail with `RepositoryError::NoWriteFence`
+(500); tests that write without a request open a scope with
+`sessions::system_writes`. Integration tests share one port set (`TestPorts` in
+`backend/tests/support/ports.rs`), and
+`{{ context.app_crate }}_bin::product_credential_stores` returns the stores
+behind `product_credentials`.
 
 Configure the deletion API credential and the root key of the data keys as described
 in [authentication provider setup](docs/auth-providers.md). The selected provider's

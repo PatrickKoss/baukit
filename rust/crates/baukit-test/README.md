@@ -101,9 +101,10 @@ types from `security_probe.rs`:
 
 - `SecurityTarget::router(router)` calls the app in process through `oneshot`.
   `SecurityTarget::base_url(url)` sends real HTTP, so the same suite can probe a deployed stack.
-- `OperationFixtures` holds the path values, request bodies and headers each operation needs.
+- `OperationFixtures` holds the path values, query strings, request bodies and headers each operation needs.
   `.path_value("itemId", id)` fills every path that names `itemId`,
   `.path_value_for("/runs/{id}", "id", run_id)` sets the value for one path only,
+  `.query("get", "/items", "limit=10")` sets a query string for one operation,
   `.body("put", "/items/{itemId}", json)` sets a JSON body by method and path template, and
   `.header(name, value)` goes on every request, for example an `idempotency-key`.
 - `RouteExclusion` is a route left out of a probe. Every report prints its reason.
@@ -733,7 +734,9 @@ a store outage.
 approved action. Call `end_credential` when a test revokes a credential, because the fake reads none.
 
 `InMemoryCredentialUsage` counts writes and spending against daily limits like `credential_usage` and
-`spend_holds` on PostgreSQL. It is a plain value, so a fake transaction works on a clone and keeps it only when it commits.
+`spend_holds` on PostgreSQL (`SpendRefusal` models a refused spend hold). It is a plain value, so a fake transaction works on a clone and keeps it only when it commits.
+
+`InMemorySelectableObjects` implements `SelectableObjects` for tests of chosen objects.
 
 `FakeConnector` plays back scripted outbound-integration scenarios, including signature headers, for
 testing retry and failure handling without a real upstream.

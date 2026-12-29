@@ -68,6 +68,10 @@ like the same time to the client.
 Never `DELETE` a syncable row. Set `deleted_at` and allocate a new revision. A hard delete drops
 the row from pulls, so clients that hold it keep it forever.
 
+A deletion in a sync push carries only what identifies the entry. Do not include values of the
+deleted entry, because the tombstone stays in the table with `owner_id`, `id`, `deleted_at`,
+`updated_at` and `revision` until a purge removes it.
+
 A batch delete binds the owner and tombstones `(owner_id, id)` pairs, so ids the caller does not
 own match nothing:
 
