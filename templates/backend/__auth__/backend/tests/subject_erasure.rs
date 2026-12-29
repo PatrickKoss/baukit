@@ -139,8 +139,11 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     credentials.grants.caller(user.id, &agent).await?;
     let items = PostgresItemRepository::new(pool.clone());
     let item = Item::new(Uuid::now_v7(), SUBJECT, "item")?;
-    let mut item = sessions::system_writes(items.create(&sessions::caller(), item)).await?;
-    item.name = "renamed by the script".to_owned();
+    let created = sessions::system_writes(items.create(&sessions::caller(), item)).await?;
+    let item = Item {
+        name: "renamed by the script".to_owned(),
+        ..created
+    };
     let renamed = sessions::system_writes(items.update(&script, item)).await?;
     renamed.ok_or("the script renames the item")?;
     let consent = ConsentChange {
