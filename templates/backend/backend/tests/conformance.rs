@@ -593,12 +593,15 @@ fn with_account_requests(fixtures: OperationFixtures) -> OperationFixtures {
         )
 }
 
-{% endif %}{% if context.auth_enabled %}/// Serves the two routes of an account erasure on `erasures` and every other route on `accounts`. An erasure on the
-/// same store would end the account of the probes, and each route behind it would answer before its handler runs.
-fn split_account_erasure(accounts: axum::Router, erasures: axum::Router) -> axum::Router {
+{% endif %}{% if context.auth_enabled %}/// Serves the requests that `is_other` picks on `other` and the rest on `accounts`.
+fn split(
+    accounts: axum::Router,
+    other: axum::Router,
+    is_other: fn(&Request<Body>) -> bool,
+) -> axum::Router {
     axum::Router::new().fallback(move |request: Request<Body>| {
-        let router = if is_account_erasure(&request) {
-            erasures.clone()
+        let router = if is_other(&request) {
+            other.clone()
         } else {
             accounts.clone()
         };
@@ -606,9 +609,16 @@ fn split_account_erasure(accounts: axum::Router, erasures: axum::Router) -> axum
     })
 }
 
+/// An erasure ends the account of the probes, and each route behind it would answer before its handler runs. So these
+/// two routes get an account of their own.
 fn is_account_erasure(request: &Request<Body>) -> bool {
     let path = request.uri().path();
     path.starts_with("/me/erasures/") || (path == "/me" && request.method() == Method::DELETE)
+}
+
+/// The only route whose own port is the user lookup.
+fn is_profile(request: &Request<Body>) -> bool {
+    request.uri().path() == "/me" && request.method() == Method::GET
 }
 
 fn router_on_working_ports(
@@ -632,16 +642,18 @@ fn router_on_working_ports(
     )?)
 }
 
-/// Every port fails except the store of `erasure`. Each account route asks it first, so on a store that is down
-/// it would answer 503 before its handler runs.
+/// Every port fails except `users` and the store of `erasure`, which the caller chooses. Each account route asks these
+/// two first. If they fail, it answers 5xx before it asks its own port, and a handler that hides the failure of that
+/// port passes.
 fn router_on_failing_ports(
     auth: &AuthState<baukit_auth::ProviderVerifier>,
+    users: UserService<TestUsers>,
     erasure: erasure::FixtureErasureApi,
 ) -> Result<axum::Router, Box<dyn Error>> {
     Ok(router(
         ApiState::<TestPorts> {
             items: ports::sim_item_service(TestItems::Failing(FailingItemRepository)),
-            users: UserService::new(Arc::new(TestUsers::Failing(failing::FailingUserRepository))),
+            users,
             auth: auth.clone(),
             erasure,
             consent: ConsentService::new(
@@ -672,13 +684,25 @@ fn router_on_failing_ports(
     let verifier = sessions::verifier(&issuer).await?;
     let auth = AuthState::new(verifier.into());
     let token = sessions::token(&issuer, "observed-user")?;
-    let healthy = split_account_erasure(
+    let failing_users =
+        || UserService::new(Arc::new(TestUsers::Failing(failing::FailingUserRepository)));
+    let healthy = split(
         router_on_working_ports(&auth, kept_account.erasure.clone())?,
         router_on_working_ports(&auth, erased_account.erasure.clone())?,
+        is_account_erasure,
     );
-    let failing = split_account_erasure(
-        router_on_failing_ports(&auth, kept_account.erasure.clone())?,
-        router_on_failing_ports(&auth, erasure::erasure_api(unreachable_pool()?)?)?,
+    let failing = split(
+        split(
+            router_on_failing_ports(&auth, ports::test_users(), kept_account.erasure.clone())?,
+            router_on_failing_ports(&auth, failing_users(), kept_account.erasure.clone())?,
+            is_profile,
+        ),
+        router_on_failing_ports(
+            &auth,
+            failing_users(),
+            erasure::erasure_api(unreachable_pool()?)?,
+        )?,
+        is_account_erasure,
     );
 {% else %}    let healthy = router(
         ApiState::<TestPorts> {
