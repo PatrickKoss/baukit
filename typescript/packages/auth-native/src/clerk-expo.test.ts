@@ -236,3 +236,23 @@ it('loads the SDK again after a failure and mounts only the SDK anew', async () 
   await vi.advanceTimersByTimeAsync(60_000);
   expect(sdk.load).toHaveBeenCalledTimes(2);
 });
+
+it('loads the SDK again when a load never ends', async () => {
+  vi.useFakeTimers();
+  Object.assign(sdk, { loaded: false, status: 'error', answered: false });
+  sdk.load
+    .mockReset()
+    .mockReturnValueOnce(new Promise<never>(() => undefined))
+    .mockResolvedValue();
+  const { client, Provider } = createClerkExpoClient('pk_test', lockedStorage());
+  const bind = vi.spyOn(client, 'bind');
+  render(createElement(Provider, {}, 'content'));
+  await act(() => vi.advanceTimersByTimeAsync(44_000));
+  expect(sdk.load).toHaveBeenCalledTimes(1);
+
+  Object.assign(sdk, { loaded: true, status: 'ready', answered: true });
+  await act(() => vi.advanceTimersByTimeAsync(3_100));
+  expect(sdk.load).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(bind).toHaveBeenCalled();
+});

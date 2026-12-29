@@ -38,7 +38,7 @@ function tokenOf(subject: string): string {
   return `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode(claims)}.c2lnbmF0dXJl`;
 }
 
-function clientOf(subject: string, status = 'active') {
+function clientOf(subject: string, status = 'active', hasToken = true) {
   const token = { object: 'token', jwt: tokenOf(subject) };
   const user = { object: 'user', id: subject, organization_memberships: [] };
   const session = {
@@ -47,7 +47,7 @@ function clientOf(subject: string, status = 'active') {
     status,
     user,
     public_user_data: { user_id: subject },
-    last_active_token: token,
+    last_active_token: hasToken ? token : null,
   };
   return {
     object: 'client',
@@ -60,11 +60,13 @@ function clientOf(subject: string, status = 'active') {
 const unreachable: Answer = () => Promise.reject(new TypeError('Failed to fetch'));
 
 const signedIn =
-  (subject: string, status = 'active') =>
+  (subject: string, status = 'active', hasToken = true) =>
   (path: string): Promise<Response> => {
     if (path.endsWith('/environment')) return json(200, ENVIRONMENT);
     if (path.endsWith('/tokens')) return json(200, { object: 'token', jwt: tokenOf(subject) });
-    return json(200, { response: clientOf(subject, status), client: null });
+    const client = clientOf(subject, status, hasToken);
+    if (path.endsWith('/touch')) return json(200, { response: client.sessions[0], client });
+    return json(200, { response: client, client: null });
   };
 
 const signedOut = (path: string): Promise<Response> =>
@@ -230,6 +232,42 @@ it('goes on with the session once Clerk answers', async () => {
   expect(reasons).toEqual([]);
 });
 
+const never: Answer = () => new Promise<never>(() => undefined);
+const VENDOR_STEP_MS = 45_000;
+
+/** Clerk lists the session, and only one kind of request gets no answer. */
+const signedInWithout =
+  (path: string) =>
+  (asked: string): Promise<Response> =>
+    asked.endsWith(path) ? never() : signedIn('alice', 'active', path !== '/tokens')(asked);
+
+it.each([
+  ['the start', [], never],
+  ['the environment', [], signedInWithout('/environment')],
+  ['the activation of the session', [unreachable], signedInWithout('/touch')],
+  ['the token of the activation', [unreachable], signedInWithout('/tokens')],
+  ['the first token', [], signedInWithout('/tokens')],
+] as const)(
+  'goes on with the session when a request for %s never ends',
+  async (_, before, hanging) => {
+    // The SDK activates a session at Clerk only in a tab with the focus.
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { client, reasons } = await openAsAlice(before[0] ?? hanging);
+    if (before.length > 0) {
+      await expect(settled(client.accessToken())).rejects.toMatchObject({ retryable: true });
+      answer = hanging;
+    }
+    await expect(settled(client.accessToken())).rejects.toMatchObject({ retryable: true });
+
+    answer = signedIn('alice');
+    await settled(after(VENDOR_STEP_MS));
+
+    await expect(settled(client.accessToken())).resolves.toEqual(expect.any(String));
+    expect(client.account()?.subject).toBe('alice');
+    expect(reasons).toEqual([]);
+  },
+);
+
 it('tells when Clerk answers with another account', async () => {
   const { client, reasons } = await openAsAlice(unreachable);
   await expect(settled(client.handleCallback())).rejects.toMatchObject({ retryable: true });
@@ -354,4 +392,26 @@ it('stays signed in when another tab fails to sign out because Clerk has an erro
   );
   expect(client.account()?.subject).toBe('alice');
   expect(reasons).toEqual([]);
+});
+
+it.each([
+  ['the last active session', 'session_2', 'bob'],
+  ['the first session when the last active one is gone', 'session_3', 'alice'],
+])('goes on with %s of several, as the SDK does', async (_, lastActive, expected) => {
+  const { client } = await openAsAlice(unreachable);
+  await expect(settled(client.accessToken())).rejects.toMatchObject({ retryable: true });
+  const sessionOf = (subject: string, id: string) =>
+    clientOf(subject).sessions.map((session) => ({ ...session, id }));
+  const several = {
+    ...clientOf('alice'),
+    sessions: [...sessionOf('alice', 'session_1'), ...sessionOf('bob', 'session_2')],
+    last_active_session_id: lastActive,
+  };
+  answer = (path) =>
+    path.endsWith('/client')
+      ? json(200, { response: several, client: null })
+      : signedIn(expected)(path);
+
+  await expect(settled(client.handleCallback())).resolves.toBe(true);
+  expect(client.account()?.subject).toBe(expected);
 });

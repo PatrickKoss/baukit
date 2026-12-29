@@ -9,7 +9,11 @@ const mocks = vi.hoisted(() => ({
   clerkSignIn: vi.fn<() => Promise<void>>(),
   clerkSignOut: vi.fn<() => Promise<void>>(),
   clerkNavigate: vi.fn<(to: string) => Promise<void>>(),
-  clerkSessions: [] as unknown[],
+  clerkSessions: [] as {
+    id: string;
+    user: { id: string };
+    getToken: () => Promise<string | null>;
+  }[],
   getUser: vi.fn<() => { id: string } | undefined>(),
   getAccessToken: vi.fn<() => Promise<string>>(),
   workosSignIn: vi.fn<() => Promise<void>>(),
@@ -48,8 +52,10 @@ vi.mock('@clerk/clerk-js', () => ({
     loaded = true;
     redirectToSignIn = mocks.clerkSignIn;
     navigate = mocks.clerkNavigate;
-    setActive = () => {
-      clerkReports({ id: 'alice' });
+    setActive = ({ session }: { session: string }) => {
+      const listed = mocks.clerkSessions.find(({ id }) => id === session);
+      if (listed === undefined) return Promise.reject(new Error(`No session ${session}`));
+      clerkReports(listed.user);
       return Promise.resolve();
     };
     get client() {
@@ -350,7 +356,7 @@ describe('a vendor sign-out that fails', () => {
     const { client, reasons } = await signedInClerk();
     const onSignedOut = vi.fn();
     fail();
-    mocks.clerkSessions = [{ user: { id: 'alice' }, getToken: mocks.getToken }];
+    mocks.clerkSessions = [{ id: 'session_1', user: { id: 'alice' }, getToken: mocks.getToken }];
 
     await expect(client.logout({ onSignedOut })).rejects.toMatchObject({
       code: 'logout_failed',

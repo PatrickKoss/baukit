@@ -135,10 +135,14 @@ describe('withTimeLimit', () => {
           reject(failure);
         }, 2000);
       });
-      const limited = expect(withTimeLimit(work, 1000)).rejects.toThrow('did not finish');
+      const onLimit = vi.fn();
+      const limited = expect(withTimeLimit(work, 1000, onLimit)).rejects.toThrow('did not finish');
+      await expect(withTimeLimit(Promise.resolve('value'), 1000, onLimit)).resolves.toBe('value');
+      expect(onLimit).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1000);
       await limited;
       await vi.advanceTimersByTimeAsync(1000);
+      expect(onLimit).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `withTimeLimit(work, milliseconds, onLimit)` calls `onLimit` when the time passes, for example to end the work.
+
 ## 0.52.0
 
 ### Minor Changes

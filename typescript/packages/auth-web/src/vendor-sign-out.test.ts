@@ -12,7 +12,7 @@ const vendor = vi.hoisted(() => ({
   report: undefined as (() => void) | undefined,
   answer: () => Promise.resolve(),
   load: () => Promise.resolve(),
-  token: () => Promise.resolve('token'),
+  token: (): Promise<string | null> => Promise.resolve('token'),
   requests: 0,
   navigations: [] as string[],
 }));
@@ -26,7 +26,7 @@ vi.mock('@clerk/clerk-js', () => ({
       return vendor.user;
     }
     get session() {
-      return vendor.user && { getToken: () => Promise.resolve('token') };
+      return vendor.user && { getToken: () => vendor.token() };
     }
     addListener(listener: (state: { user: { id: string } | null | undefined }) => void) {
       vendor.report = () => {
@@ -41,7 +41,7 @@ vi.mock('@clerk/clerk-js', () => ({
     async signOut(onEnded: () => void) {
       vendor.requests += 1;
       this.client = {
-        signedInSessions: [{ user: vendor.user, getToken: () => Promise.resolve('token') }],
+        signedInSessions: [{ user: vendor.user, getToken: () => vendor.token() }],
       };
       vendor.user = undefined;
       await vendor.answer();
@@ -372,5 +372,30 @@ describe('Clerk sign-out that gets no answer', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(client.hasSession()).toBe(false);
     expect(reasons).toEqual(['signed_out']);
+  });
+});
+
+describe.each([
+  ['WorkOS', workos, () => Promise.reject(new LoginRequiredError())],
+  ['Clerk', clerk, () => Promise.resolve(null)],
+] as const)('%s token call that is refused during the own sign-out', (_name, create, refuse) => {
+  it('reports nothing', async () => {
+    const client = create();
+    await client.handleCallback();
+    vendor.report?.();
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    const request = pending();
+    vendor.answer = () => request.promise;
+    const logout = client.logout();
+    await vi.advanceTimersByTimeAsync(1);
+    vendor.token = refuse;
+
+    await expect(client.accessToken({ forceRefresh: true })).resolves.toBeUndefined();
+    request.settle();
+
+    await expect(logout).resolves.toBe(true);
+    expect(client.hasSession()).toBe(false);
+    expect(reasons).toEqual([]);
   });
 });
