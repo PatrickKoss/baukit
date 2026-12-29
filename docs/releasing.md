@@ -184,9 +184,9 @@ Crates must go up in dependency order, because each one's internal
 ```text
 baukit-core, baukit-events, baukit-openapi, baukit-sync, baukit-trace, baukit-config,
 baukit-runtime, baukit-telemetry, baukit-credential-vault, baukit-resilience,
-baukit-http, baukit-egress, baukit-jobs, baukit-audit, baukit-archive-s3, baukit-ops, baukit-auth, baukit-erasure,
-baukit-data-subject, baukit-integrations,
-baukit-push, baukit-ratelimit, baukit-suite, baukit-mcp, baukit-test
+baukit-http, baukit-egress, baukit-flags, baukit-jobs, baukit-audit, baukit-archive-s3, baukit-ops,
+baukit-auth, baukit-erasure, baukit-data-subject, baukit-integrations, baukit-push, baukit-ratelimit,
+baukit-suite, baukit-mcp, baukit-test, baukit-sim
 ```
 
 Several crates dev-depend on siblings for test fixtures, and those edges form a
