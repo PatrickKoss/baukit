@@ -62,6 +62,10 @@ Plaintext lives in `CredentialSecrets`, which zeroizes every value on drop and
 implements neither `Debug` nor `Display`. Parsed key material is zeroized when
 the cipher's last clone drops.
 
+`RecordKey` generates or restores a random 32-byte AES-256 key for the records
+of one owner and builds a `CredentialCipher` with `RecordKey::VERSION`. It does
+not implement `Debug` and zeroizes its bytes on drop.
+
 ## Keyring format
 
 One environment value holds the whole ring as comma-separated

@@ -294,7 +294,8 @@ The sender is a name from code or config, the `<name>` of the route's `[ingress.
 in `data-inventory.toml`. For a route with several senders, `count_webhooks_by` takes a function
 that maps the headers to a configured name, and `None` counts as `unknown`. The outcome follows
 the status, so answer `401` to a bad signature (`revoked`) and `422` to an unusable event
-(`permanent`). Only `success` shows that the sender itself called.
+(`permanent`). `RetryClass::outcome` maps a `RetryClass` to its webhook outcome label. Only
+`success` shows that the sender itself called.
 
 ## Keyset pagination
 
