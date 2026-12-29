@@ -1,7 +1,7 @@
 # ADR 0006: The browser never holds a refresh token
 
 ## Status
-Amended 2026-11-27.
+Amended 2026-12-29.
 
 ## Context
 
@@ -19,8 +19,8 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
 `Authorization: Bearer`, so the verifier, MCP and native apps do not change.
 
 - `baukit-auth` behind its `browser-session` feature has the `browser_session` module. Its router
-  mounts under `BROWSER_SESSION_PATH_PREFIX`, `/auth/session`, with `POST exchange`, `refresh` and
-  `logout`. The browser still receives the code on its own origin and posts the code and PKCE
+  mounts under `BROWSER_SESSION_PATH_PREFIX`, `/auth/session`, with `POST return`, `exchange`,
+  `refresh` and `logout`. The browser still receives the code on its own origin and posts the code and PKCE
   verifier to `exchange`. Session responses carry `accessToken`, `expiresAt` (epoch milliseconds),
   `expiresIn` (seconds) and `subject`. The client computes expiry from `expiresIn` when present, so a
   skewed server clock does not matter.
@@ -58,7 +58,7 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   answer is 204 without an end-session URL.
 - `exchange` and `refresh` pass two buckets behind the `BrowserSessionRateLimiter` port. They are
   `auth-session-ip` with 30 per minute and burst 10, and `auth-session-id` with 12 per minute and
-  burst 4. Logout uses the IP bucket only. `StoreBrowserSessionRateLimiter` in `baukit-ratelimit`
+  burst 4. Logout and `return` use the IP bucket only. `StoreBrowserSessionRateLimiter` in `baukit-ratelimit`
   resolves the client IP through `resolve_client_ip` with `trusted_proxy_hops`, which defaults to 0,
   and buckets IPv6 by prefix. With no socket peer it returns 429 instead of sharing one unknown
   bucket. `BrowserSessionConfig::with_rate_limits` changes the numbers but not the group names. When
@@ -75,6 +75,18 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   browser is signed in there, and a code in that answer is never redeemed either. No other sign-in sends
   `prompt=none` as its first request. `@baukit/pwa-web` never caches
   `/auth/session/`, and it stores no page under its own address, which can hold the code of a sign-in return.
+- A page whose address holds a one-time code opens again after the sign-in. The browser posts
+  `{ returnKey, route }` to `POST /auth/session/return` before it leaves for the IdP, without a session. The
+  server seals the route and its expiry with AES-256-GCM and sets `__Host-<name>-return` with the attributes of
+  the session cookie and `Max-Age=1800`. HKDF-SHA-256 derives the key from `returnKey`, which is new for each
+  hold and lies in the `sessionStorage` of the tab. The cookie name and a version byte are authenticated. The
+  server stores nothing, so a route that anyone may call needs no table and no purge. The body has at most
+  2 KiB and the route at most 1024 bytes. A successful `exchange` with the same `returnKey` answers
+  `returnRoute` and clears the cookie. It leaves a cookie that the key does not open, because another tab can
+  own it, and clears an expired one. A failed exchange leaves the cookie for the next try. A malformed
+  `returnKey` counts as absent, and nothing about the page changes the status of an exchange. A successful
+  logout clears the cookie. The server never uses the route as a `Location` and never logs it. A key
+  bound to the OAuth `state` was rejected, because "Create account" sends two requests with two states.
 - `SecurityHeadersLayer` in `baukit-http` sets `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, a
   `default-src 'none'` CSP on API responses, and `no-store` on responses to requests with
   `Authorization`. `@baukit/csp` builds the web CSP the templates serve. Scripts never get
@@ -91,6 +103,10 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   `production_cookie_has_host_prefix_and_secure_attributes`, `same_site_check_uses_the_public_suffix_list`,
   `old_secret_after_the_grace_window_revokes_the_family`, `concurrent_refreshes_make_one_idp_call_and_one_successor`,
   `rate_limits_use_the_ip_and_session_buckets`.
+- `rust/crates/baukit-auth/src/browser_session/return_page_tests.rs`:
+  `an_exchange_returns_the_held_page_and_clears_its_cookie`,
+  `a_cookie_that_the_key_does_not_open_stays_for_its_own_tab`, `a_failed_exchange_keeps_the_page_for_the_next_try`,
+  `neither_logs_nor_debug_output_show_the_page_or_its_key`.
 - `rust/crates/baukit-auth/src/browser_session/refresh_tests.rs`: `dropped_refresh_request_still_stores_the_rotated_token`,
   `lost_refresh_response_is_recovered_by_the_previous_cookie`, `refresh_response_carries_relative_expiry`.
 - `rust/crates/baukit-auth/src/browser_session/pending_rotation_tests.rs`: `a_rotated_token_outlives_a_database_outage`,
@@ -142,3 +158,5 @@ API must share a registrable domain. A reload costs one refresh round trip.
   confirmation mail when the browser is signed in as somebody else. Asking costs one more round trip, during which the
   app shows "Opening registration". The form replaces that page in the history. The native client does not ask, because
   the browser sheet would open twice.
+- 2026-12-29: a second cookie carries a page with a one-time code through the sign-in. Before that the person
+  landed on the start page and had to open the link again.
