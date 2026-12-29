@@ -25,7 +25,7 @@ import {
  *
  * ISSUER is the sign-in provider the export was built with. The app and the provider share its
  * port, so run it in a network of its own, for example through scripts/with-loopback-network.sh.
- * The export needs the pages of scripts/mobile-pwa/add-invite-page.mjs.
+ * The export needs the pages of add-invite-page.mjs and add-switch-page.mjs in scripts/mobile-pwa.
  */
 const CASES = {
   'local-data': localData,
