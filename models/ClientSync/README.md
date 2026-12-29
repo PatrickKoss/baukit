@@ -41,6 +41,11 @@ screen until the last page arrived, then one transaction exchanges them. The lib
 model has both. An old row that a device shows before the swap is not a fault: the cursor is still the old one,
 so the device does not claim to be up to date.
 
+A device can have a row before it has a cursor, from its own accepted push or from a push answer. The server
+can delete that row and purge the tombstone before the first pull. No page names the row then. So a first
+load of a store that has such a row swaps too, see `PagesSuffice`. Rows with an unsent edit or a rejection record alone
+do not need it.
+
 The swap has these rules:
 
 - It reads the outbox inside its own transaction. An edit made during the download stays.
@@ -68,7 +73,7 @@ The swap has these rules:
 
 | Config | Expect |
 |---|---|
-| `ClientSync.cfg` | pass, 525,825 distinct states |
+| `ClientSync.cfg` | pass, 527,365 distinct states |
 | `ClientSync_settle_by_row_current.cfg` | violation of `NoLostEdit`: an answer settles every edit of the row, also the one made after the push |
 | `ClientSync_unguarded_page_current.cfg` | violation of `AcceptedStays`: a page pulled before the push was accepted replaces the edit |
 | `ClientSync_unguarded_refusal_current.cfg` | violation of `AcceptedStays`: the row of a late refusal replaces a newer edit |
@@ -85,6 +90,7 @@ The swap has these rules:
 | `ClientSync_swap_reads_unsent_early_current.cfg` | violation of `PendingShown`: the device reads the outbox when it starts the download, and an edit made since then is not in it |
 | `ClientSync_swap_keeps_missing_row_current.cfg` | violation of `NoGhostRow`: the swap leaves a row that the download lacks |
 | `ClientSync_swap_skips_refused_edit_current.cfg` | violation of `Converged`: the swap skips the downloaded row because a rejection record exists, although the server's row is newer |
+| `ClientSync_first_load_in_pages_current.cfg` | violation of `NoGhostRow`: a device pushes a row, the server deletes and purges it, and the first pull reads pages |
 
 ## A device that skips every pulled row while an edit is pending
 
@@ -103,13 +109,8 @@ the answer to a push was lost" passes for both and fails when neither does it.
   server takes the edit. The conformance case for equal times passes for it. The model has no step that changes
   the time of a waiting edit, so the trace of that case is rejected at its `ApplyPage`.
 - The server's tombstone is purged only when the device has no edit to send, no open request and no unfinished
-  download. A device
-  that keeps an edit for longer than the tombstone retention can bring a deleted row back: the server no
-  longer knows the newer deletion and takes the edit as a new row.
-- A device that shows or keeps a row has a cursor above zero when the tombstone is purged. It gets such a row
-  before its first pull from its own accepted push or from a push answer. If it then does not pull until the
-  server purged the deletion, it never learns of it. A product pulls right after a push, so the model leaves
-  that out.
+  download. A device that keeps an edit for longer than the tombstone retention can bring a deleted row back:
+  the server no longer knows the newer deletion and takes the edit as a new row.
 - `ResyncPossible` looks at refused edits only. A hook that says no for another reason, for ever, is not modelled.
 - An edit that the server accepts between the download and the swap can leave the screen until the next pull,
   because the download does not have it. Its revision is past the stored cursor, so that pull brings it back.
