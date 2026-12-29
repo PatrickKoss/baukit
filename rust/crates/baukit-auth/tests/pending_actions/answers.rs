@@ -141,9 +141,9 @@ async fn questions_of_ended_credentials_hide_no_open_one_and_stay_in_the_export(
              (id, owner_id, via_kind, credential_id, kind, permissions, payload, payload_hash,
               created_at, expires_at, state)
          SELECT gen_random_uuid(), owner_id, via_kind, credential_id, kind, permissions, payload,
-                payload_hash, created_at + interval '1 second', expires_at + interval '1 second',
-                state
-         FROM pending_actions, generate_series(1, 250) WHERE id = $1",
+                sha256(convert_to(number::text, 'UTF8')), created_at + interval '1 second',
+                expires_at + interval '1 second', state
+         FROM pending_actions, generate_series(1, 250) AS number WHERE id = $1",
     )
     .bind(sample.id)
     .execute(&product.pool)

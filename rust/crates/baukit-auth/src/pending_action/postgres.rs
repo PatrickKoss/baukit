@@ -19,7 +19,7 @@ use crate::{
     access::Caller,
     client_grant::{
         RecheckError,
-        recheck::{Approval, recheck_with},
+        recheck::{Approval, hold, recheck_with},
     },
 };
 
@@ -231,21 +231,17 @@ impl<R: ActionRunner, C: Clock> PostgresPendingActionStore<R, C> {
         lend_transaction(transaction).await?;
         let run = self.runner.run_in(transaction, &caller, &action).await?;
         take_back(transaction, "ActionRunner::run_in").await?;
+        let needed: Vec<_> = action.permissions.iter().map(String::as_str).collect();
+        let (via, approval) = (action.via, Approval::Given);
         let result = match run {
             ActionRun::Done(result) => result,
-            ActionRun::Outdated => return Err(PendingActionError::Outdated.into()),
+            ActionRun::Outdated => {
+                hold(transaction, owner_id, via, &needed, approval, &self.clock).await?;
+                return Err(PendingActionError::Outdated.into());
+            }
             ActionRun::Refused(error) => return Err(error.into()),
         };
-        let needed: Vec<_> = action.permissions.iter().map(String::as_str).collect();
-        recheck_with(
-            transaction,
-            owner_id,
-            action.via,
-            &needed,
-            Approval::Given,
-            &self.clock,
-        )
-        .await?;
+        recheck_with(transaction, owner_id, via, &needed, approval, &self.clock).await?;
         lend_transaction(transaction).await?;
         self.runner
             .record_in(transaction, &caller, &action, &result, now)
