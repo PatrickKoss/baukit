@@ -50,6 +50,7 @@ mod connector;
 mod container_labels;
 mod container_start;
 mod credential_probe;
+mod credential_usage;
 mod cross_tenant;
 #[cfg(feature = "sqlx-postgres")]
 mod cuttable_link;
@@ -150,6 +151,7 @@ pub use credential_probe::{
     ScriptedCredentialProbeResponse, assert_credential_probe_conformance,
     check_credential_probe_conformance,
 };
+pub use credential_usage::InMemoryCredentialUsage;
 pub use cross_tenant::{
     CrossTenantCase, CrossTenantError, CrossTenantReport, assert_cross_tenant_denied,
     check_cross_tenant_denied,

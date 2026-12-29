@@ -442,6 +442,8 @@ ALTER TABLE client_grants
 ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
 ```
 
+The store also needs the columns of [the daily write limit](#daily-write-limit).
+
 `erase_owner_client_grants` deletes the grants of one account when the owner row stays. Never purge a
 revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
 the default permissions again.
@@ -575,16 +577,64 @@ async fn delete_note(
      `SELECT ... FOR UPDATE`
   2. the product's own rows
   3. `erase_owner_client_grants` and `erase_owner_api_tokens`
-  4. the audit entries and the row that the foreign keys of grants and tokens point at
+  4. `erase_owner_credential_usage`
+  5. the audit entries and the row that the foreign keys of grants, tokens and counts point at
 
-  Don't lock the row of step 4 first. A reconnect holds its grant and then waits for that row.
+  Don't lock the row of step 5 first. A reconnect and the first counted write of a day hold their
+  credential and then wait for that row.
   A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
-  `permission_denied`, or 503 when the row cannot be read.
+  `permission_denied`, 429 `grant_limit_reached`, or 503 when the row cannot be read.
 - A job stores `Caller::via` in its payload and calls `recheck_credential` in the transaction that does
-  its work. End the job as cancelled when that fails with anything but `RecheckError::Database`.
+  its work. End the job as cancelled when that fails with anything but `RecheckError::Database` and
+  `RecheckError::LimitReached`. After `LimitReached`, run the job again from `resets_at`.
 - For a mail or a call to another service, check in the transaction that claims the send. A revoke
   stops new actions at once. It does not undo what was sent.
+
+### Daily write limit
+
+`write_limit_per_day` on a `ClientGrant` and an `ApiToken` limits how many writes the credential makes
+on one day in UTC. `None` is no limit, and new credentials have none. Set it with `ClientGrantChange`
+or `NewApiToken::with_write_limit_per_day`, only for the user's own session. A reconnect keeps the
+limit and starts again at zero writes.
+
+`Caller::recheck` and `recheck_credential` count one write when `needed` has an action other than
+`read`, in the transaction of the write. A rollback takes the count back. **A write that never calls
+them is not counted and has no limit.** One transaction that calls them twice counts two writes. A
+session is never counted.
+
+At the limit the write gets 429 with the code `grant_limit_reached`:
+
+```json
+{
+  "error": {
+    "code": "grant_limit_reached",
+    "message": "The daily limit of 20 writes is reached. The next write is possible at 2027-01-01T00:00:00Z.",
+    "details": {
+      "limit": 20,
+      "resetsAt": "2027-01-01T00:00:00Z",
+      "manageUrl": "https://app.example/settings/agents"
+    }
+  }
+}
+```
+
+The answer has no `Retry-After` header, so a client that waits and repeats on its own does not try
+again. Reads go on. The rate limiter answers another code.
+
+On PostgreSQL, copy `POSTGRES_CREDENTIAL_LIMITS_MIGRATION_SQL`
+(`migrations/0008_baukit_auth_credential_limits.sql`) after the migrations of the tokens and the
+grants, and add the owner key:
+
+```sql
+ALTER TABLE credential_usage
+    ADD CONSTRAINT credential_usage_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+```
+
+`erase_owner_credential_usage` deletes the counts of one account when the owner row stays. `purges`
+deletes a count 30 days after its day.
 
 The model [GrantRevoke](../../../models/GrantRevoke/README.md) covers the order of a check, a write, a
 job, a revoke and a reconnect.
@@ -752,6 +802,8 @@ ALTER TABLE api_tokens
 Without this key, a token created by a request that ends after the erasure stays in the table.
 Without the key, call `insert_api_token` on the connection of a `baukit_erasure::begin_fenced_write`
 transaction.
+
+The store also needs the columns of [the daily write limit](#daily-write-limit).
 
 A product that wants the database to reject unknown grants adds its own `CHECK` on `grants`.
 

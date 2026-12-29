@@ -177,6 +177,7 @@ async fn a_permission_that_only_the_token_has_needs_the_user() -> Result<(), Tes
             .map(|permission| permission.as_str().to_owned())
             .into(),
         expires_at: SystemClock.now() + SignedDuration::from_hours(1),
+        write_limit_per_day: None,
     };
     world
         .grants()

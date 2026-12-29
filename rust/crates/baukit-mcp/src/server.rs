@@ -114,7 +114,7 @@ impl ToolError {
         self
     }
 
-    fn into_result(self) -> CallToolResult {
+    pub(crate) fn into_result(self) -> CallToolResult {
         let mut result = match self.content {
             ErrorContent::Default => {
                 return CallToolResult::structured_error(

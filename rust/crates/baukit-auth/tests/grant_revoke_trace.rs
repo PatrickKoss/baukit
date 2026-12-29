@@ -199,6 +199,7 @@ impl World {
                 .map(|permission| permission.as_str().to_owned())
                 .collect(),
             expires_at: self.clock.now() + SignedDuration::from_hours(1),
+            write_limit_per_day: None,
         };
         let changed = self
             .grants

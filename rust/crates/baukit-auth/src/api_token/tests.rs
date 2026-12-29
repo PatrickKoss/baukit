@@ -29,6 +29,7 @@ impl ApiTokenStore for MemoryStore {
             name: record.name,
             display_prefix: record.display_prefix,
             grants: record.grants,
+            write_limit_per_day: record.write_limit_per_day,
             created_at: record.created_at,
             expires_at: Some(record.expires_at),
             last_used_at: None,
@@ -474,15 +475,12 @@ async fn missing_malformed_or_excess_permissions_are_rejected_before_storage() {
     }
     assert!(store.tokens.lock().expect("token lock").is_empty());
 
+    let largest = NewApiToken {
+        grants: permissions(MAX_API_TOKEN_GRANTS),
+        ..request("Boundary")
+    };
     service
-        .issue_at(
-            Uuid::now_v7(),
-            NewApiToken {
-                grants: permissions(MAX_API_TOKEN_GRANTS),
-                ..request("Boundary")
-            },
-            instant(),
-        )
+        .issue_at(Uuid::now_v7(), largest, instant())
         .await
         .expect("the maximum grant count is accepted");
 }
@@ -753,6 +751,7 @@ async fn a_store_returning_a_mismatched_hash_does_not_authenticate() {
                     name: "Mismatched".to_owned(),
                     display_prefix: "bk_012345".to_owned(),
                     grants: BTreeSet::new(),
+                    write_limit_per_day: None,
                     created_at: instant(),
                     expires_at: None,
                     last_used_at: None,

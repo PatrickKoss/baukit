@@ -30,10 +30,10 @@ pub type TestError = Box<dyn Error + Send + Sync>;
 pub const NOTES_READ: Permission = Permission::new("notes:read");
 pub const NOTES_WRITE: Permission = Permission::new("notes:write");
 const NOTES_DELETE: Permission = Permission::new("notes:delete");
-const PATIENCE: Duration = Duration::from_secs(20);
+pub const PATIENCE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy)]
-struct FixedClock(Timestamp);
+pub struct FixedClock(pub Timestamp);
 
 impl Clock for FixedClock {
     fn now(&self) -> Timestamp {
@@ -77,6 +77,8 @@ pub async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
          ALTER TABLE client_grants ADD CONSTRAINT client_grants_owner_fk
              FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
          ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_owner_fk
+             FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE credential_usage ADD CONSTRAINT credential_usage_owner_fk
              FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;",
     )
     .execute(&pool)
@@ -132,10 +134,11 @@ fn change(permissions: &[Permission]) -> ClientGrantChange {
             .map(|permission| permission.as_str().to_owned())
             .collect(),
         expires_at: instant() + SignedDuration::from_hours(24),
+        write_limit_per_day: None,
     }
 }
 
-async fn writer(pool: &PgPool, owner_id: Uuid) -> Result<Caller, TestError> {
+pub async fn writer(pool: &PgPool, owner_id: Uuid) -> Result<Caller, TestError> {
     let grants = grants(pool);
     let id = client_id_of(&grants.caller(owner_id, &assistant()).await?);
     grants
@@ -144,7 +147,10 @@ async fn writer(pool: &PgPool, owner_id: Uuid) -> Result<Caller, TestError> {
     Ok(grants.caller(owner_id, &assistant()).await?)
 }
 
-async fn token_caller(pool: &PgPool, owner_id: Uuid) -> Result<(Caller, Uuid, String), TestError> {
+pub async fn token_caller(
+    pool: &PgPool,
+    owner_id: Uuid,
+) -> Result<(Caller, Uuid, String), TestError> {
     let expires_at = instant() + SignedDuration::from_hours(24);
     let issued = tokens(pool)
         .issue_at(
@@ -179,7 +185,7 @@ fn missing(refused: Result<(), RecheckError>) -> Vec<String> {
     }
 }
 
-async fn wait_for_blocked_update(pool: &PgPool) -> Result<(), TestError> {
+pub async fn wait_for_blocked_update(pool: &PgPool) -> Result<(), TestError> {
     for _ in 0..2_000 {
         let is_blocked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
@@ -290,7 +296,10 @@ async fn a_revoke_waits_for_a_write_that_already_checked() -> Result<(), TestErr
     Ok(())
 }
 
-async fn delete_notes(connection: &mut PgConnection, owner_id: Uuid) -> Result<(), sqlx::Error> {
+pub async fn delete_notes(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM notes WHERE owner_id = $1")
         .bind(owner_id)
         .execute(connection)

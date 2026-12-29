@@ -101,6 +101,7 @@ impl World {
                 .map(|permission| permission.as_str().to_owned())
                 .collect(),
             expires_at: grant.expires_at,
+            write_limit_per_day: None,
         };
         self.grants()
             .change(self.owner_id, grant.id, change)

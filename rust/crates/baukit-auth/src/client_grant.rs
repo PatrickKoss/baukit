@@ -29,7 +29,7 @@
 //! # }
 //! ```
 
-use std::{collections::BTreeSet, error::Error, fmt, future::Future, sync::Arc};
+use std::{collections::BTreeSet, error::Error, fmt, future::Future, num::NonZeroU32, sync::Arc};
 
 use baukit_core::{
     clock::{Clock, SystemClock},
@@ -98,6 +98,8 @@ pub struct ClientGrant {
     pub label: Option<String>,
     /// Permissions the user allows. The scopes of the token still limit them.
     pub permissions: BTreeSet<String>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
     /// When the client connected or reconnected.
     pub created_at: Timestamp,
     /// When the grant stops working.
@@ -148,13 +150,15 @@ pub struct ReplacementGrant {
     pub expires_at: Timestamp,
 }
 
-/// What a user sets on an active grant. It replaces all three values.
+/// What a user sets on an active grant. It replaces all four values.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClientGrantChange {
     /// Name of the connection, 1 to 100 characters after trimming, or `None` for no name.
     pub label: Option<String>,
     /// At most 64 permissions, each `<resource>:<action>`. An empty set allows nothing.
     pub permissions: BTreeSet<String>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
     /// Expiry, in the future and at most [`MAX_CLIENT_GRANT_LIFETIME`] away.
     pub expires_at: Timestamp,
 }
@@ -227,7 +231,7 @@ pub trait ClientGrantStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, ClientGrantStoreError>> + Send;
 
     /// Replaces a current grant that is revoked or expired at `replacement.created_at`, and keeps
-    /// its client and label. Returns `None` when there is none.
+    /// its client, label and write limit. Returns `None` when there is none.
     fn reconnect(
         &self,
         owner_id: Uuid,
@@ -428,7 +432,7 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
             .await?)
     }
 
-    /// Sets label, permissions and expiry of an active grant of the account.
+    /// Sets label, permissions, write limit and expiry of an active grant of the account.
     ///
     /// Call it only for the user's own session. The product checks that it knows the permissions.
     ///
@@ -471,8 +475,8 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
 
     /// Lets a client with a revoked or expired grant in again, with a new grant.
     ///
-    /// The new grant has another id, the default permissions and the old label. Call it only for the
-    /// user's own session.
+    /// The new grant has another id, the default permissions, the old label and the old write limit. It
+    /// starts without counted writes. Call it only for the user's own session.
     ///
     /// # Errors
     ///

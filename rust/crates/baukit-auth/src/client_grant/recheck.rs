@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, num::NonZeroU32};
 
 use axum::response::{IntoResponse, Response};
 use baukit_audit::Via;
@@ -12,8 +12,9 @@ use self::postgres::{hold_api_token, hold_client_grant};
 use super::GrantRequired;
 use crate::{
     AuthRejection,
-    access::{Caller, Permission},
+    access::{Action, Caller, Permission},
     axum_integration::identity_unavailable,
+    credential_usage::{GrantLimitReached, count_write, limit_from_sql, usage_day},
 };
 
 mod postgres;
@@ -30,6 +31,9 @@ pub enum RecheckError {
     /// The caller has no stored credential, or never had one of the permissions.
     #[error("the caller may not do this")]
     PermissionDenied,
+    /// The credential allows the write, but used up its writes of this day.
+    #[error(transparent)]
+    LimitReached(GrantLimitReached),
     /// The credential could not be read.
     #[error("the credential could not be read")]
     Database(#[from] sqlx::Error),
@@ -41,6 +45,7 @@ impl IntoResponse for RecheckError {
             Self::GrantRequired(denial) => denial.into_response(),
             Self::InactiveToken => AuthRejection::InvalidToken.into_response(),
             Self::PermissionDenied => AuthRejection::PermissionDenied.into_response(),
+            Self::LimitReached(denial) => denial.into_response(),
             Self::Database(_) => identity_unavailable().with_cause(self).into_response(),
         }
     }
@@ -50,15 +55,22 @@ struct Credential {
     permissions: BTreeSet<String>,
     expires_at: Option<SqlTimestamp>,
     ended: bool,
+    write_limit_per_day: Option<NonZeroU32>,
 }
 
-impl From<(Vec<String>, Option<SqlTimestamp>, bool)> for Credential {
-    fn from((permissions, expires_at, ended): (Vec<String>, Option<SqlTimestamp>, bool)) -> Self {
-        Self {
+type CredentialRow = (Vec<String>, Option<SqlTimestamp>, bool, Option<i64>);
+
+impl TryFrom<CredentialRow> for Credential {
+    type Error = sqlx::Error;
+
+    fn try_from(row: CredentialRow) -> Result<Self, Self::Error> {
+        let (permissions, expires_at, ended, write_limit_per_day) = row;
+        Ok(Self {
             permissions: permissions.into_iter().collect(),
             expires_at,
             ended,
-        }
+            write_limit_per_day: limit_from_sql(write_limit_per_day)?,
+        })
     }
 }
 
@@ -93,12 +105,20 @@ impl Credential {
 /// A session and the service itself have no such credential and pass. For a request, use
 /// [`Caller::recheck`]. For a job that an agent started, store the [`Via`] of the caller in the
 /// payload and pass it here. End the job as cancelled on every error but
-/// [`RecheckError::Database`].
+/// [`RecheckError::Database`] and [`RecheckError::LimitReached`]. After the latter the job may run
+/// again from [`GrantLimitReached::resets_at`] on.
+///
+/// # Daily limit
+///
+/// A call that names a permission whose action is not `read` counts one write of the credential for
+/// the day of `clock` in UTC. Call it once per write. Rolling back takes the count back. A write that
+/// never calls it is not counted, and no limit stops it. The counter row is locked until the
+/// transaction ends, so the writes of one credential run one after the other from here on.
 ///
 /// # Errors
 ///
-/// Returns [`RecheckError`] when the credential does not allow all of `needed`, belongs to another
-/// account or cannot be read.
+/// Returns [`RecheckError`] when the credential does not allow all of `needed`, reached its daily
+/// limit, belongs to another account or cannot be read.
 pub async fn recheck_credential(
     connection: &mut PgConnection,
     owner_id: Uuid,
@@ -111,29 +131,51 @@ pub async fn recheck_credential(
         Via::OauthClient(id) => {
             let grant = hold_client_grant(connection, owner_id, id)
                 .await?
-                .filter(|grant| grant.is_active(clock));
-            let missing = match &grant {
-                Some(grant) => grant.missing(needed),
-                None => Vec::new(),
-            };
-            if grant.is_some() && missing.is_empty() {
-                return Ok(());
+                .filter(|grant| grant.is_active(clock))
+                .ok_or_else(|| RecheckError::GrantRequired(GrantRequired::new(Vec::new(), None)))?;
+            let missing = grant.missing(needed);
+            if !missing.is_empty() {
+                return Err(RecheckError::GrantRequired(GrantRequired::new(
+                    missing, None,
+                )));
             }
-            Err(RecheckError::GrantRequired(GrantRequired::new(
-                missing, None,
-            )))
+            count(connection, owner_id, id, &grant, needed, clock).await
         }
         Via::ApiToken(id) => {
             let token = hold_api_token(connection, owner_id, id)
                 .await?
                 .filter(|token| token.is_active(clock))
                 .ok_or(RecheckError::InactiveToken)?;
-            if token.missing(needed).is_empty() {
-                Ok(())
-            } else {
-                Err(RecheckError::PermissionDenied)
+            if !token.missing(needed).is_empty() {
+                return Err(RecheckError::PermissionDenied);
             }
+            count(connection, owner_id, id, &token, needed, clock).await
         }
+    }
+}
+
+async fn count(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+    credential_id: Uuid,
+    credential: &Credential,
+    needed: &[Permission],
+    clock: &impl Clock,
+) -> Result<(), RecheckError> {
+    if needed
+        .iter()
+        .all(|needed| needed.action() == Some(Action::Read))
+    {
+        return Ok(());
+    }
+    let now = clock.now();
+    let limit = credential.write_limit_per_day;
+    let counted = count_write(connection, owner_id, credential_id, usage_day(now), limit).await?;
+    match limit {
+        Some(limit) if !counted => Err(RecheckError::LimitReached(GrantLimitReached::new(
+            limit, now,
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -142,7 +184,7 @@ impl Caller {
     /// way until the transaction ends.
     ///
     /// Call it before the transaction records an audit entry. [`recheck_credential`] describes the
-    /// locks. A session passes. A caller that
+    /// locks and the daily limit that it counts. A session passes. A caller that
     /// [`from_principal`](Self::from_principal) made from the scopes of a token is refused, because it
     /// has no stored grant that a user could revoke.
     ///
@@ -176,8 +218,8 @@ impl Caller {
     ///
     /// # Errors
     ///
-    /// Returns [`RecheckError`] when the caller may not use all of `needed` any more, or when the
-    /// credential cannot be read.
+    /// Returns [`RecheckError`] when the caller may not use all of `needed` any more, when it reached
+    /// its daily limit, or when the credential cannot be read.
     pub async fn recheck(
         &self,
         connection: &mut PgConnection,
@@ -198,6 +240,9 @@ impl Caller {
                 RecheckError::GrantRequired(denial) => RecheckError::GrantRequired(
                     GrantRequired::new(denial.missing().to_vec(), self.manage_url().cloned()),
                 ),
+                RecheckError::LimitReached(denial) => {
+                    RecheckError::LimitReached(denial.with_manage_url(self.manage_url().cloned()))
+                }
                 other => other,
             })
     }
