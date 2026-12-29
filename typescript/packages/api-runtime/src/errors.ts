@@ -29,8 +29,15 @@ export class ApiError<Code extends string = string> extends Error {
    * `503`, also above `maxRetryAfterMs`. Absent when the answer had no usable header.
    */
   declare readonly retryAfterMs?: number;
+  /** When that wait ends, in epoch milliseconds. Absent with `retryAfterMs`. */
+  declare readonly retryAt?: number;
 
-  constructor(envelope: ApiErrorEnvelope<Code>, status: number, retryAfterMs?: number) {
+  constructor(
+    envelope: ApiErrorEnvelope<Code>,
+    status: number,
+    retryAfterMs?: number,
+    retryAt?: number,
+  ) {
     super(envelope.error.message);
     this.name = 'ApiError';
     this.code = envelope.error.code;
@@ -38,6 +45,7 @@ export class ApiError<Code extends string = string> extends Error {
     this.details = envelope.error.details;
     this.status = status;
     if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
+    if (retryAt !== undefined) this.retryAt = retryAt;
   }
 }
 
@@ -61,6 +69,9 @@ export class NetworkError extends Error {
 /** What a cooldown holds back: every call to the origin, or only one method and path on it. */
 export type UnavailableScope = 'origin' | 'route';
 
+/** What started a cooldown: a `Retry-After` of the server, or repeated network failures. */
+export type UnavailableReason = 'retry-after' | 'network';
+
 /**
  * The origin or the route is cooling down after a `Retry-After` or repeated network failures; no
  * request was sent.
@@ -72,13 +83,24 @@ export class ApiUnavailableError extends Error {
   readonly retryAt: number;
   /** Whether other routes of the origin are held too. Show an outage only for `origin`. */
   readonly scope: UnavailableScope;
+  /**
+   * What holds the call until `retryAt`. With `network` the server may be fine and only the connection
+   * is not, and `passNetworkHold` sends the call anyway.
+   */
+  readonly reason: UnavailableReason;
 
-  constructor(requestId: string, retryAt: number, scope: UnavailableScope = 'origin') {
+  constructor(
+    requestId: string,
+    retryAt: number,
+    scope: UnavailableScope = 'origin',
+    reason: UnavailableReason = 'retry-after',
+  ) {
     super('API is temporarily unavailable');
     this.name = 'ApiUnavailableError';
     this.requestId = requestId;
     this.retryAt = retryAt;
     this.scope = scope;
+    this.reason = reason;
   }
 }
 
@@ -90,8 +112,10 @@ export class HttpError extends Error {
   readonly body: unknown;
   /** The same wait as `ApiError.retryAfterMs`, for an answer without an envelope. */
   declare readonly retryAfterMs?: number;
+  /** The same time as `ApiError.retryAt`. */
+  declare readonly retryAt?: number;
 
-  constructor(response: Response, body: unknown, retryAfterMs?: number) {
+  constructor(response: Response, body: unknown, retryAfterMs?: number, retryAt?: number) {
     const suffix = response.statusText === '' ? '' : ` ${response.statusText}`;
     super(`HTTP ${String(response.status)}${suffix}`);
     this.name = 'HttpError';
@@ -99,6 +123,7 @@ export class HttpError extends Error {
     this.requestId = response.headers.get(REQUEST_ID_HEADER);
     this.body = body;
     if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
+    if (retryAt !== undefined) this.retryAt = retryAt;
   }
 }
 
@@ -129,12 +154,13 @@ export function isHttpError(value: unknown): value is HttpError {
 
 /**
  * Parses the exact Baukit error envelope shape, returning null for any other value. `retryAfterMs` is
- * the wait that the answer named, for `ApiError.retryAfterMs`.
+ * the wait that the answer named, for `ApiError.retryAfterMs`, and `retryAt` its end.
  */
 export function parseApiErrorEnvelope(
   value: unknown,
   status: number,
   retryAfterMs?: number,
+  retryAt?: number,
 ): ApiError | null {
   if (!isRecord(value) || !isRecord(value['error'])) {
     return null;
@@ -161,6 +187,7 @@ export function parseApiErrorEnvelope(
     },
     status,
     retryAfterMs,
+    retryAt,
   );
 }
 
@@ -173,6 +200,7 @@ export async function normalizeResponseError(
   now = Date.now(),
 ): Promise<ApiError | HttpError> {
   const retryAfterMs = retryAfterDelayMs(response, now) ?? undefined;
+  const retryAt = retryAfterMs === undefined ? undefined : now + retryAfterMs;
   let body: unknown;
   try {
     const text = await response.clone().text();
@@ -188,8 +216,8 @@ export async function normalizeResponseError(
   }
 
   return (
-    parseApiErrorEnvelope(body, response.status, retryAfterMs) ??
-    new HttpError(response, body, retryAfterMs)
+    parseApiErrorEnvelope(body, response.status, retryAfterMs, retryAt) ??
+    new HttpError(response, body, retryAfterMs, retryAt)
   );
 }
 

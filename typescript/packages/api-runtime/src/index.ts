@@ -49,6 +49,7 @@ export {
   parseApiErrorEnvelope,
   type ApiErrorEnvelope,
   type JsonValue,
+  type UnavailableReason,
   type UnavailableScope,
 } from './errors.js';
 export { throwIfAborted } from './retry.js';

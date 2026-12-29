@@ -228,7 +228,13 @@ and the backoff match the shared vectors in `fixtures/resilience`. A blocked
 call rejects with `ApiUnavailableError` and its `retryAt` (epoch milliseconds) without sending a
 request. `scope` is `origin` when every route is blocked and `route` when only this one is. Show an
 app-wide "unavailable, retrying at HH:MM" for `origin` only, and the normal failure of the action for
-`route`. Use `isApiUnavailableError` to narrow.
+`route`. `reason` is `retry-after` when the server asked for the wait and `network` when repeated network
+failures started it, so the user can check the connection. When both hold the call, it names the one that
+ends last. Use `isApiUnavailableError` to narrow.
+
+An `ApiError` or `HttpError` for a `429` or `503` with `Retry-After` has the wait as `retryAfterMs` and
+its end as `retryAt` (epoch milliseconds). `permissionFailure` and `activityFailure` return that time as
+the `retryAt` of `unavailable` for a `503`, as they do for a held call.
 
 ```ts
 createApiFetch({

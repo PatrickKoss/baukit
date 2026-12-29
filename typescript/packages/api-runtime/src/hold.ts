@@ -49,7 +49,9 @@ export function throwIfCoolingDown(context: HoldContext, state: HoldState, until
   const retryAt = heldUntil(context, state, origin, routeOf(state));
   if (retryAt === null || retryAt <= until) return;
   const scope = heldUntil(context, state, origin) === retryAt ? 'origin' : 'route';
-  throw new ApiUnavailableError(context.requestId, retryAt, scope);
+  const serverWait = context.cooldown?.retryAfterUntil(origin, routeOf(state));
+  const reason = serverWait === retryAt ? 'retry-after' : 'network';
+  throw new ApiUnavailableError(context.requestId, retryAt, scope, reason);
 }
 
 /** True when only the caller's `passNetworkHold` lets the next attempt out. */
