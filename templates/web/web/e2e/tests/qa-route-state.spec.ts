@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { stubMatchesMethod } from '../explore/stubs';
 import { qaConfig } from '../qa.config';
-import { openRoute, stubApi } from './qa';
+import { loadingText, openRoute, stubApi } from './qa';
 
 const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
@@ -29,7 +29,7 @@ test.describe('route state', () => {
         name: routeState.recovery,
       });
       await expect(recovery).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 
@@ -43,7 +43,7 @@ test.describe('route state', () => {
       });
       await openRoute(page, route.path, route.authenticated);
       await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 
@@ -76,11 +76,11 @@ test.describe('route state', () => {
 
       const navigation = openRoute(page, route.path, route.authenticated);
       await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false }).first()).toBeVisible();
+      await expect(page.getByText(loadingText(), { exact: false }).first()).toBeVisible();
 
       release();
       await navigation;
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 });

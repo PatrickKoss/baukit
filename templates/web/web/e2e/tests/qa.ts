@@ -4,8 +4,15 @@ import { isRecord } from '@baukit/type-guards';
 
 import { ACCENT_SURFACES, type Scheme } from '../../src/settings/accent-presets';
 import { stubMatchesMethod } from '../explore/stubs';
-import { qaConfig, type QaApiStub } from '../qa.config';
+import { qaConfig, type QaApiStub, type QaConfig } from '../qa.config';
 import { measureSvgText, type SvgTextFailure } from './svg-text-contrast';
+
+export const DEFAULT_LOADING_TEXT = 'Loading';
+
+/** Text the browser checks look for while a route loads. */
+export function loadingText(config: Pick<QaConfig, 'loadingText'> = qaConfig): string | RegExp {
+  return config.loadingText ?? DEFAULT_LOADING_TEXT;
+}
 
 /** Serves every configured API path from a fixture, so no backend is required. */
 export async function stubApi(page: Page, stubs: readonly QaApiStub[]): Promise<void> {

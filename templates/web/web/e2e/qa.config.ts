@@ -166,6 +166,8 @@ export interface QaConfig {
   readonly dialogsThatStayOpen?: readonly QaDialogException[];
   /** Compared with `e2e/screenshots/baselines`, light and dark. Keep this list short. */
   readonly screenshots?: readonly QaScreenshot[];
+  /** Text shown while a route loads. Defaults to `'Loading'`. */
+  readonly loadingText?: string | RegExp;
 }
 
 export interface QaScreenshot {

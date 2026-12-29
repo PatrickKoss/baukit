@@ -133,7 +133,7 @@ files after changing the manifest, then run `baukit doctor`.
 
 `e2e/qa.config.ts` is the only file a product edits. It lists routes, overlays, submit targets, deep links that must land in a route state, protected routes, geometry selectors, authentication state, and API stubs. Cases can add their own stubs, mark an authenticated load, use a regular expression for a heading, select a control role, override the screen selector, or opt out of the scroll check. Each spec reads that file. Add product routes and selectors there instead of editing a spec.
 
-An entry in `apiStubs` may set `method` (`'GET'`, `'POST'`, `'PUT'`, `'PATCH'`, or `'DELETE'`) to answer only that HTTP method; without `method`, it answers every method. A request whose method does not match falls through to the next matching stub.
+An entry in `apiStubs` may set `method` (`'GET'`, `'POST'`, `'PUT'`, `'PATCH'`, or `'DELETE'`) to answer only that HTTP method; without `method`, it answers every method. A request whose method does not match falls through to the next matching stub. Set `loadingText` (a string or `RegExp`, default `'Loading'`) when the app renders a different or localized loading message.
 
 Submit targets accept `fields` plus `invalidField`, so the failed-submit check fills every required field, clears the named field, and confirms that all values survive validation. `recoveryRole` accepts `button` or `link` and defaults to `button`.
 
