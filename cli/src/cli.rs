@@ -76,6 +76,32 @@ pub enum Commands {
     /// Render docs/architecture.md from the manifest, data inventory, deploy values, network
     /// policies, OpenAPI schema and models; exits 1 with `--check` when the file is stale.
     Architecture(ArchitectureCommand),
+    /// Work with a whole platform from the checkout of its GitOps repository.
+    Platform {
+        #[command(subcommand)]
+        command: PlatformCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PlatformCommand {
+    /// Read from the Prometheus of a cluster which calls were seen, write them to `observed.json`
+    /// and compare them with the declared calls of the map. Needs kubectl.
+    Observe(PlatformObserveCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct PlatformObserveCommand {
+    /// Kubeconfig of the cluster. The current context is never used.
+    #[arg(long)]
+    pub kubeconfig: PathBuf,
+    /// Root of the GitOps repository.
+    #[arg(long, default_value = ".")]
+    pub root: PathBuf,
+    /// Also write a `PrometheusRule` with every declared destination to this file below the root.
+    /// The alert on an undeclared destination needs it.
+    #[arg(long)]
+    pub destinations_rule: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]

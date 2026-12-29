@@ -26,6 +26,7 @@ pub(crate) use {
     resources::unwrap_list,
     scope::{in_namespace, kind_of, name_of, namespace_of},
     secrets::redact,
+    tools::stdout_of,
     values::VALUES,
 };
 

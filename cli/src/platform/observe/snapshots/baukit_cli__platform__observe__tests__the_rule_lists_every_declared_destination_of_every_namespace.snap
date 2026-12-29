@@ -1,0 +1,37 @@
+---
+source: src/platform/observe/tests.rs
+expression: "fs::read_to_string(root.path().join(\"destinations.yaml\"))?"
+---
+# Written by `baukit platform observe --destinations-rule`. Do not edit.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  name: baukit-declared-destinations
+  namespace: observability
+spec:
+  groups:
+  - interval: 5m
+    name: baukit-declared-destinations
+    rules:
+    - expr: vector(1)
+      labels:
+        destination: mail
+        namespace: orders-production
+      record: baukit:egress_destination_declared:info
+    - expr: vector(1)
+      labels:
+        destination: self
+        namespace: orders-production
+      record: baukit:egress_destination_declared:info
+    - expr: vector(1)
+      labels:
+        destination: mail
+        namespace: orders-testing
+      record: baukit:egress_destination_declared:info
+    - expr: vector(1)
+      labels:
+        destination: self
+        namespace: orders-testing
+      record: baukit:egress_destination_declared:info

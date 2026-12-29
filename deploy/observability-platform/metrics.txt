@@ -128,3 +128,8 @@ alertmanager_notifications_total
 alertmanager_notifications_failed_total
 controller_runtime_active_workers
 controller_runtime_max_concurrent_reconciles
+# The calls of the platform map. The first is a recording rule of baukit-observability, the second
+# is written by `baukit platform observe --destinations-rule`.
+baukit:egress_edge_last_seen:timestamp_seconds
+baukit:egress_destination_declared:info
+traces_service_graph_request_total

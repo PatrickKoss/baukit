@@ -10,8 +10,8 @@ use baukit_cli::{
     check::{CheckOptions, CheckRequest, GitHistory, model_drift, run_check},
     cli::{
         CheckCommand, Cli, Commands, ComplianceCommand, EvidenceCommand, GenerateCommand,
-        InventoryCommand, ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
-        ReleaseCheckCommand, ReleaseCommand,
+        InventoryCommand, ModelsCommand, NewCommand, PlatformCommand, PolicyCheckCommand,
+        PolicyCommand, ReleaseCheckCommand, ReleaseCommand,
     },
     compliance::{inventory::init as init_inventory, render as render_compliance, write_oscal},
     doctor,
@@ -23,6 +23,7 @@ use baukit_cli::{
         check as check_models, check_golden, collect, coverage, verify,
     },
     plan_new,
+    platform::observe::{ObserveRequest, observe},
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
     release_check::{Moment, ReleaseCheckRequest, check_release},
@@ -86,6 +87,16 @@ fn main() -> ExitCode {
             &command.root,
             &command.out,
             command.check,
+        )),
+        Commands::Platform {
+            command: PlatformCommand::Observe(command),
+        } => report(observe(
+            &ObserveRequest {
+                root: command.root,
+                kubeconfig: command.kubeconfig,
+                destinations_rule: command.destinations_rule,
+            },
+            &ProcessTools,
         )),
     }
 }

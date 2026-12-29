@@ -1,0 +1,63 @@
+rule_files:
+  - ../recording-rules/platform-map.last-seen.rules.yml
+  - ../alerts/platform-map.rules.yml
+evaluation_interval: 5m
+tests:
+  - name: a single call between workloads is known on day 80 and gone on day 91
+    interval: 5m
+    input_series:
+      - series: 'traces_service_graph_request_total{client="shop/worker",server="billing/api",failed="false",pod="a"}'
+        values: '_x12 1x3 stale'
+      - series: 'traces_service_graph_request_total{client="shop/worker",server="invented.example",connection_type="virtual_node",failed="false",pod="a"}'
+        values: '_x12 1x3 stale'
+      - series: 'traces_service_graph_request_total{client="user",server="billing/api",failed="false",pod="a"}'
+        values: '_x12 1x3 stale'
+    promql_expr_test:
+      - expr: count by (client, server) (baukit:service_graph_edge_last_seen:timestamp_seconds)
+        eval_time: 80d
+        exp_samples:
+          - labels: '{client="shop/worker",server="billing/api"}'
+            value: 1
+      - expr: baukit:service_graph_edge_last_seen:timestamp_seconds
+        eval_time: 91d
+        exp_samples: []
+
+  - name: a call to an unlisted destination raises a ticket until 7 days after the last one
+    interval: 5m
+    input_series:
+      - series: 'baukit:egress_edge_last_seen:timestamp_seconds{namespace="shop",container="worker",destination="rates"}'
+        values: '600x2500'
+      - series: 'baukit:egress_edge_last_seen:timestamp_seconds{namespace="shop",container="worker",destination="mail"}'
+        values: '600x2500'
+      - series: 'baukit:egress_destination_declared:info{namespace="shop",destination="mail"}'
+        values: '1x2500'
+      - series: 'baukit:egress_destination_declared:info{namespace="billing",destination="rates"}'
+        values: '1x2500'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BaukitEgressDestinationUndeclared
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: platform-map
+              namespace: shop
+              destination: rates
+            exp_annotations:
+              summary: An app in shop calls rates, which no inventory lists
+              description: >-
+                A pod in shop called the destination rates in the
+                last 7 days, and the data inventory of the app has no entry for it.
+              runbook_url: RUNBOOK_BASE_URL/egress-destination-undeclared
+      - eval_time: 8d
+        alertname: BaukitEgressDestinationUndeclared
+        exp_alerts: []
+
+  - name: without a declared list nothing is unlisted
+    interval: 5m
+    input_series:
+      - series: 'baukit:egress_edge_last_seen:timestamp_seconds{namespace="shop",container="worker",destination="rates"}'
+        values: '600x20'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BaukitEgressDestinationUndeclared
+        exp_alerts: []
