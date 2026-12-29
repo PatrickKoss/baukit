@@ -30,6 +30,8 @@ const STORAGE_FAILURE = 'a storage failure is not a refused row';
 const SWAP = 'two rows swap a unique value on one page';
 const SWAP_OVER_PAGES = 'two rows swap a unique value over two pages';
 const RESYNC_SWAP = 'a full resync swap exchanges the rows of the server and keeps unsent changes';
+const RESYNC_SWAP_REFUSED_EDIT = 'a full resync swap takes a newer server row for a refused edit';
+const FIRST_LOAD_SWAP = 'a first load that swaps removes a pushed row that the server has purged';
 const RESYNC_SWAP_STOPS = 'a full resync swap that stops before its commit changes nothing';
 const RESYNC_SWAP_REFUSED =
   'a full resync swap keeps only the refused rows that the server still has';
@@ -173,7 +175,17 @@ describe('sync conformance harness', () => {
     [
       'drops a row that was never sent in a swap',
       ['swap drops rows that were never sent'],
-      [RESYNC_SWAP],
+      [RESYNC_SWAP, FIRST_LOAD_SWAP],
+    ],
+    [
+      'leaves a newer row out of a swap because of a rejection record',
+      ['swap skips every row with a refused edit'],
+      [RESYNC_SWAP_REFUSED_EDIT],
+    ],
+    [
+      'keeps a pushed row in a first load that swaps',
+      ['swap keeps pushed rows without a cursor'],
+      [FIRST_LOAD_SWAP],
     ],
     ['commits a part of a swap', ['swap commits before it is complete'], [RESYNC_SWAP_STOPS]],
     ['keeps refused rows over a swap', ['swap leaves the refused rows'], [RESYNC_SWAP_REFUSED]],

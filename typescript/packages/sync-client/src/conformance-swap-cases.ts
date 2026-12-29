@@ -4,7 +4,14 @@ import type {
   SyncConformanceTestCase,
 } from './conformance.js';
 import type { SyncConformanceKit, SyncConformanceTypes } from './conformance-kit.js';
-import { assert, change, expectFailure, PAGE_SIZE, sameRows } from './conformance-support.js';
+import {
+  assert,
+  change,
+  expectFailure,
+  PAGE_SIZE,
+  sameRows,
+  tombstone,
+} from './conformance-support.js';
 import { validatePullPage } from './transport.js';
 
 type FullResync<T extends SyncConformanceTypes> = SyncConformanceFullResyncCallbacks<
@@ -27,6 +34,8 @@ export function swapConformanceCases<T extends SyncConformanceTypes>(
   if (fullResync.swap === undefined) return [];
   return [
     unsentChangesCase(kit, fullResync),
+    refusedEditCase(kit, fullResync),
+    firstLoadCase(kit, fullResync),
     interruptedSwapCase(kit, fullResync),
     refusedRowSwapCase(kit, fullResync),
   ];
@@ -103,6 +112,66 @@ function unsentChangesCase<T extends SyncConformanceTypes>(
         assert(
           sameRows(await adapter.local.snapshot(clientA), await adapter.server.snapshot(server)),
           'the client differs from the server after the swap and a pull',
+        );
+      }),
+  };
+}
+
+function refusedEditCase<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: FullResync<T>,
+): SyncConformanceTestCase {
+  const { adapter, inScenario, assertPendingState, push, pullAll } = kit;
+  return {
+    name: 'a full resync swap takes a newer server row for a refused edit',
+    run: () =>
+      inScenario(async ({ clientA, server }) => {
+        const purged = change('swap-gone', 'gone', 10, 'gone');
+        await adapter.server.seed(server, purged);
+        await adapter.server.seed(server, change('swap-winner', 'refused', 50, 'winner'));
+        await pullAll(clientA, server);
+        await adapter.outbox.enqueue(clientA, change('swap-behind', 'refused', 40, 'behind'));
+        await push(clientA, server);
+        await adapter.server.seed(server, change('swap-later', 'refused', 60, 'later'));
+        await fullResync.purgeTombstones(server, [purged]);
+        const { changes, cursor } = await download(kit, server, fullResync.zeroCursor);
+
+        await fullResync.swap?.(clientA, changes, cursor);
+
+        await assertPendingState(clientA, 0);
+        assert(
+          sameRows(await adapter.local.snapshot(clientA), await adapter.server.snapshot(server)),
+          'the swap left a newer server row out because the client has a rejection record for it',
+        );
+      }),
+  };
+}
+
+function firstLoadCase<T extends SyncConformanceTypes>(
+  kit: SyncConformanceKit<T>,
+  fullResync: FullResync<T>,
+): SyncConformanceTestCase {
+  const { adapter, inScenario, assertPendingState, push } = kit;
+  return {
+    name: 'a first load that swaps removes a pushed row that the server has purged',
+    run: () =>
+      inScenario(async ({ clientA, server }) => {
+        await adapter.outbox.enqueue(clientA, change('first-push', 'pushed', 10, 'pushed'));
+        await push(clientA, server);
+        const deletion = tombstone('first-delete', 'pushed', 20);
+        await adapter.server.seed(server, deletion);
+        await fullResync.purgeTombstones(server, [deletion]);
+        await adapter.server.seed(server, change('first-other', 'other', 30, 'other'));
+        await adapter.outbox.enqueue(clientA, change('first-edit', 'edited', 40, 'unsent'));
+        const { changes, cursor } = await download(kit, server, fullResync.zeroCursor);
+
+        await fullResync.swap?.(clientA, changes, cursor);
+
+        await assertPendingState(clientA, 1);
+        await push(clientA, server);
+        assert(
+          sameRows(await adapter.local.snapshot(clientA), await adapter.server.snapshot(server)),
+          'the client differs from the server after a first load that swaps',
         );
       }),
   };
