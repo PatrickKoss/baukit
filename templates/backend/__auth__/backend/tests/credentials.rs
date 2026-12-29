@@ -4,8 +4,8 @@ use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-{% if context.mcp and context.auth_oidc %}use crate::support::sessions;
-use crate::support::world::{
+use crate::support::sessions::{self, AUDIENCE};
+{% if context.mcp and context.auth_oidc %}use crate::support::world::{
     AGENT, MANAGE_URL, MCP_RESOURCE, OWNER, STRANGER, TestResult, World, change, send,
 };
 {% else %}use crate::support::world::{MANAGE_URL, OWNER, STRANGER, TestResult, World, change, send};
@@ -123,6 +123,27 @@ async fn an_oauth_client_does_what_its_grant_allows_until_it_is_revoked() -> Tes
     assert_ne!(reconnected.body["id"], json!(grant));
     assert_eq!(reconnected.body["permissions"], json!(["items:read"]));
     assert_eq!(world.get(&agent, "/items").await?.status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_own_app_that_is_not_listed_keeps_its_token_and_is_refused() -> TestResult {
+    let world = World::start().await?;
+    let unlisted = "{{ context.app_name }}-unlisted";
+    let scopes = "openid profile";
+    let token = sessions::agent_token(&world.issuer, OWNER, unlisted, AUDIENCE, scopes)?;
+    let item = json!({ "name": "from the own app" });
+    for (method, path, body, code) in [
+        (Method::GET, "/me", Value::Null, "permission_denied"),
+        (Method::GET, "/items", Value::Null, "grant_required"),
+        (Method::POST, "/items", item, "grant_required"),
+    ] {
+        let answer = world.send(&token, method, path, body).await?;
+        answer.assert(StatusCode::FORBIDDEN, code);
+        assert!(!answer.headers.contains_key(header::WWW_AUTHENTICATE));
+    }
+    world.account(OWNER).await?;
     Ok(())
 }
 
