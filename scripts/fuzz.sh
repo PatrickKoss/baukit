@@ -13,6 +13,8 @@
 set -eu
 
 DEFAULT_SECONDS=30
+# A nightly without a date broke a dependency overnight: https://github.com/rust-lang/rust/issues/168350
+toolchain=nightly-2026-12-28
 mode=${BAUKIT_FUZZ_MODE:-timed}
 target=''
 override=''
@@ -91,10 +93,11 @@ require_positive_integer BAUKIT_FUZZ_JOBS "$jobs"
 cd "$fuzz_dir"
 
 # cargo-fuzz defaults --target to the triple it was built for; prebuilt binaries are musl.
-host=$(rustc +nightly -vV | sed -n 's/^host: //p')
+rustc "+$toolchain" -vV >/dev/null 2>&1 || rustup toolchain install "$toolchain" --profile minimal
+host=$(rustc "+$toolchain" -vV | sed -n 's/^host: //p')
 
 budgets="$fuzz_dir/budgets.txt"
-known=$(cargo +nightly fuzz list)
+known=$(cargo "+$toolchain" fuzz list)
 
 # Fails on a budget line whose target does not exist or whose seconds are not a positive integer.
 check_budgets() {
@@ -138,8 +141,8 @@ else
 fi
 
 # cargo-fuzz has no --locked, so a stale Cargo.lock fails here instead of being rewritten.
-cargo +nightly metadata --locked --format-version 1 >/dev/null
-cargo +nightly fuzz build --target "$host"
+cargo "+$toolchain" metadata --locked --format-version 1 >/dev/null
+cargo "+$toolchain" fuzz build --target "$host"
 
 state=$(mktemp -d)
 # dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
@@ -190,7 +193,7 @@ run_cargo_fuzz() {
   status=0
   (
     exit_if_stopping
-    exec cargo +nightly fuzz run "$@"
+    exec cargo "+$toolchain" fuzz run "$@"
   ) &
   wait "$!" || status=$?
   ended_pid=$!
