@@ -1,0 +1,213 @@
+# The companies and public services that baukit products exchange data with. `recipient_id` in a
+# product's data-inventory.toml names an `id`. `hosts` are the public addresses, `*.` covers every
+# subdomain. `packages` are the npm packages that send data from the app, `*` ends a prefix.
+
+[[recipient]]
+id = "clerk"
+name = "Clerk"
+group = "identity"
+hosts = ["*.clerk.accounts.dev", "api.clerk.com", "img.clerk.com"]
+packages = ["@clerk/*"]
+
+[[recipient]]
+id = "workos"
+name = "WorkOS"
+group = "identity"
+hosts = ["api.workos.com"]
+packages = ["@workos-inc/*"]
+
+[[recipient]]
+id = "anthropic"
+name = "Anthropic"
+group = "ai"
+hosts = ["api.anthropic.com"]
+
+[[recipient]]
+id = "openai"
+name = "OpenAI"
+group = "ai"
+hosts = ["api.openai.com"]
+
+[[recipient]]
+id = "elevenlabs"
+name = "ElevenLabs"
+group = "ai"
+hosts = ["api.elevenlabs.io"]
+
+[[recipient]]
+id = "expo"
+name = "Expo"
+group = "push"
+hosts = ["exp.host"]
+packages = ["expo-notifications"]
+
+[[recipient]]
+id = "google"
+name = "Google"
+group = "several"
+hosts = ["accounts.google.com", "api.fitbit.com", "fcm.googleapis.com", "health.googleapis.com", "oauth2.googleapis.com", "www.fitbit.com", "www.googleapis.com"]
+
+[[recipient]]
+id = "strava"
+name = "Strava"
+group = "health"
+hosts = ["www.strava.com"]
+
+[[recipient]]
+id = "oura"
+name = "Oura"
+group = "health"
+hosts = ["api.ouraring.com", "cloud.ouraring.com"]
+
+[[recipient]]
+id = "polar"
+name = "Polar"
+group = "health"
+hosts = ["flow.polar.com", "polarremote.com", "www.polaraccesslink.com"]
+
+[[recipient]]
+id = "whoop"
+name = "WHOOP"
+group = "health"
+hosts = ["api.prod.whoop.com"]
+
+[[recipient]]
+id = "withings"
+name = "Withings"
+group = "health"
+hosts = ["account.withings.com", "wbsapi.withings.net"]
+
+[[recipient]]
+id = "garmin"
+name = "Garmin"
+group = "health"
+hosts = ["apis.garmin.com", "connect.garmin.com", "connectapi.garmin.com"]
+
+[[recipient]]
+id = "open-food-facts"
+name = "Open Food Facts"
+group = "health"
+hosts = ["search.openfoodfacts.org", "world.openfoodfacts.org"]
+
+[[recipient]]
+id = "github"
+name = "GitHub"
+group = "developer"
+hosts = ["api.github.com", "github.com", "ghcr.io"]
+
+[[recipient]]
+id = "slack"
+name = "Slack"
+group = "chat"
+hosts = ["hooks.slack.com", "slack.com"]
+
+[[recipient]]
+id = "discord"
+name = "Discord"
+group = "chat"
+hosts = ["discord.com"]
+
+[[recipient]]
+id = "telegram"
+name = "Telegram"
+group = "chat"
+hosts = ["api.telegram.org"]
+
+[[recipient]]
+id = "twilio"
+name = "Twilio"
+group = "chat"
+hosts = ["api.twilio.com"]
+
+[[recipient]]
+id = "pagerduty"
+name = "PagerDuty"
+group = "developer"
+hosts = ["api.pagerduty.com", "events.pagerduty.com"]
+
+[[recipient]]
+id = "toggl"
+name = "Toggl"
+group = "developer"
+hosts = ["api.track.toggl.com"]
+
+[[recipient]]
+id = "endoflife"
+name = "endoflife.date"
+group = "developer"
+hosts = ["endoflife.date"]
+
+[[recipient]]
+id = "enable-banking"
+name = "Enable Banking"
+group = "billing"
+hosts = ["api.enablebanking.com", "auth.enablebanking.com"]
+
+[[recipient]]
+id = "paddle"
+name = "Paddle"
+group = "billing"
+hosts = ["api.paddle.com", "sandbox-api.paddle.com"]
+
+[[recipient]]
+id = "revenuecat"
+name = "RevenueCat"
+group = "billing"
+hosts = ["api.revenuecat.com"]
+packages = ["react-native-purchases", "react-native-purchases-ui"]
+
+[[recipient]]
+id = "resend"
+name = "Resend"
+group = "chat"
+hosts = ["api.resend.com"]
+
+[[recipient]]
+id = "vulnerability-feeds"
+name = "Vulnerability feeds"
+group = "developer"
+hosts = ["epss.empiricalsecurity.com", "euvdservices.enisa.europa.eu", "www.cisa.gov"]
+
+[[recipient]]
+id = "posthog"
+name = "PostHog"
+group = "analytics"
+hosts = ["eu.i.posthog.com", "us.i.posthog.com", "posthog.github.io"]
+packages = ["posthog-js", "posthog-react-native"]
+
+[[recipient]]
+id = "sentry"
+name = "Sentry"
+group = "analytics"
+hosts = ["*.ingest.sentry.io"]
+packages = ["@sentry/*"]
+
+[[recipient]]
+id = "postmark"
+name = "Postmark"
+group = "chat"
+hosts = []
+
+[[recipient]]
+id = "lets-encrypt"
+name = "Let's Encrypt"
+group = "platform"
+hosts = ["acme-v02.api.letsencrypt.org", "acme-staging-v02.api.letsencrypt.org"]
+
+[[recipient]]
+id = "cloudflare"
+name = "Cloudflare"
+group = "platform"
+hosts = ["api.cloudflare.com"]
+
+[[recipient]]
+id = "tailscale"
+name = "Tailscale"
+group = "platform"
+hosts = ["pkgs.tailscale.com"]
+
+[[recipient]]
+id = "quay"
+name = "Quay"
+group = "platform"
+hosts = ["quay.io"]

@@ -17,15 +17,19 @@ use crate::manifest::read_manifest;
 
 const DEFAULT_MIGRATIONS: &str = "backend/migrations";
 const DEFAULT_OPENAPI: &str = "backend/openapi.json";
-const BACKEND: &str = "backend";
+pub(crate) const BACKEND: &str = "backend";
+/// The `baukit-egress` types that open a connection under a destination name.
+pub(crate) const EGRESS_CLIENTS: [&str; 3] =
+    ["GuardedClient", "GuardedConnector", "GuardedGrpcChannel"];
 const HTTP_METHODS: [&str; 7] = ["get", "put", "post", "delete", "patch", "head", "options"];
 
 /// Egress destinations that baukit crates open on the product's behalf: crate, the feature that
 /// compiles the client in (`None` when the crate always does), and the destination name.
-pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 6] = [
+pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 7] = [
     ("baukit-auth", None, "oidc"),
     ("baukit-auth", Some("browser-session"), "idp"),
     ("baukit-erasure", None, "keycloak-admin"),
+    ("baukit-flags", None, "flagd"),
     ("baukit-mcp", None, "mcp-introspection"),
     ("baukit-push", None, "expo"),
     ("baukit-suite", Some("delivery"), "suite-peer"),
@@ -68,7 +72,10 @@ impl Product {
         };
         read_migrations(root, &migrations_dir, &mut product)?;
         let sources = rust_sources(&root.join(BACKEND))?;
-        let pattern = Regex::new(r#"GuardedClient::(?:new|with_resolver)\(\s*"([^"]+)""#)?;
+        let pattern = Regex::new(&format!(
+            r#"\b(?:{})\s*::\s*(?:<[^()]*>\s*::\s*)?(?:new|with_resolver)\s*\(\s*"([^"]+)""#,
+            EGRESS_CLIENTS.join("|")
+        ))?;
         for (path, text) in &sources {
             for capture in pattern.captures_iter(text) {
                 if let Some(name) = capture.get(1) {
@@ -86,6 +93,19 @@ impl Product {
         }
         product.routes = routes(&root.join(openapi))?;
         Ok(product)
+    }
+}
+
+impl Product {
+    /// Whether the product serves `METHOD /path`, from the OpenAPI schema or, for a route the schema
+    /// leaves out, a string literal in the backend source.
+    pub(super) fn serves(&self, route: &str) -> bool {
+        self.routes.contains(route)
+            || route.split_once(' ').is_some_and(|(method, path)| {
+                HTTP_METHODS.contains(&method.to_lowercase().as_str())
+                    && path.starts_with('/')
+                    && self.backend_source.contains(&format!("\"{path}\""))
+            })
     }
 }
 
@@ -267,7 +287,7 @@ fn routes(path: &Path) -> Result<BTreeSet<String>> {
     Ok(routes)
 }
 
-fn relative(root: &Path, path: &Path) -> String {
+pub(crate) fn relative(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
