@@ -54,6 +54,18 @@ fn a_call_of_the_product_to_itself_is_no_external_service() -> anyhow::Result<()
 }
 
 #[test]
+fn a_party_only_the_app_reaches_is_in_the_context_view_without_a_gap() -> anyhow::Result<()> {
+    let document = rendered("", &format!("{LEDGER}side = \"client\"\n"))?;
+    assert!(
+        document.contains("[\"Ledger<br/>subprocessor, EU\"]"),
+        "{document}"
+    );
+    assert!(!document.contains("[egress.ledger]"), "{document}");
+    assert!(!document.contains("External services"), "{document}");
+    Ok(())
+}
+
+#[test]
 fn a_missing_manifest_is_an_error_not_a_panic() {
     let files = tree(&[]);
     let error = render(&RenderedTree::new(&files)).err();

@@ -392,17 +392,21 @@ purpose = "fetch entitlements and verify hub tickets{% if not context.auth_enabl
 location = "EU"
 data = ["user-id"]
 callers = ["api"]
-{% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
+config = "hub.api_url"
+{% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_id = "" %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_id = "clerk" %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_id = "workos" %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
 [egress.oidc]
-recipient = "{{ idp_name }}"
+recipient = "{{ idp_name }}"{% if idp_id %}
+recipient_id = "{{ idp_id }}"{% endif %}
 role = "{{ idp_role }}"
 purpose = "verify sign-in tokens"
 location = "{{ idp_location }}"
 data = ["user-id"]
 callers = ["api"]
+config = "auth.issuer"
 
 [egress.idp]
-recipient = "{{ idp_name }}"
+recipient = "{{ idp_name }}"{% if idp_id %}
+recipient_id = "{{ idp_id }}"{% endif %}
 role = "{{ idp_role }}"
 purpose = "exchange and refresh browser session tokens"
 location = "{{ idp_location }}"
@@ -410,15 +414,18 @@ data = ["user-id", "credential"]
 callers = ["api"]
 
 [egress.keycloak-admin]
-recipient = "{{ idp_name }}"
+recipient = "{{ idp_name }}"{% if idp_id %}
+recipient_id = "{{ idp_id }}"{% endif %}
 role = "{{ idp_role }}"
 purpose = "delete the identity when the user erases the account"
 location = "{{ idp_location }}"
 data = ["user-id"]
 callers = ["api"]
+config = "auth.identity_admin_base_url"
 {% if context.mcp %}
 [egress.mcp-introspection]
-recipient = "{{ idp_name }}"
+recipient = "{{ idp_name }}"{% if idp_id %}
+recipient_id = "{{ idp_id }}"{% endif %}
 role = "{{ idp_role }}"
 purpose = "introspect MCP access tokens"
 location = "{{ idp_location }}"
@@ -432,6 +439,7 @@ purpose = "evaluate feature flags when `flags.ofrep_url` is set"
 location = "EU"
 data = [{% if context.auth_enabled %}"user-id"{% endif %}]
 callers = ["api"]
+config = "flags.ofrep_url"
 
 [egress.readiness-probe]
 recipient = "{{ context.app_name }}"
@@ -439,6 +447,26 @@ role = "own-infrastructure"
 purpose = "ask the API on its own host whether it is ready, for the compose healthcheck"
 location = "EU"
 callers = ["outside-chart"]
+{% endif %}{% if (context.web or context.mobile) and (context.auth_clerk or context.auth_workos) %}
+[egress.sign-in]
+recipient = "{% if context.auth_clerk %}Clerk{% else %}WorkOS{% endif %}"
+recipient_id = "{% if context.auth_clerk %}clerk{% else %}workos{% endif %}"
+role = "subprocessor"
+purpose = "sign the user in from the app"
+location = "US"
+data = ["user-id", "name", "email", "credential"]
+side = "client"
+{% if context.auth_clerk %}config = "CLERK_PUBLISHABLE_KEY"
+{% elif context.mobile %}config = "WORKOS_API_HOSTNAME"
+{% endif %}{% endif %}{% if context.mobile %}
+[egress.purchases]
+recipient = "RevenueCat"
+recipient_id = "revenuecat"
+role = "subprocessor"
+purpose = "sell and restore store purchases when the RevenueCat keys are set"
+location = "US"
+data = ["pseudonymous", "purchase"]
+side = "client"
 {% endif %}{% if context.mobile %}
 [store]
 account_deletion_url = {% if not context.auth_enabled %}{ testing = "", production = "" }{% elif context.web %}{ testing = "https://testing.example.com/?page=delete-profile (replace testing.example.com with the web app origin of testing)", production = "https://example.com/?page=delete-profile (replace example.com with the web app origin of production)" }{% elif context.pwa %}{ testing = "https://testing.example.com/delete-profile (replace testing.example.com with the PWA origin of testing)", production = "https://example.com/delete-profile (replace example.com with the PWA origin of production)" }{% else %}{ testing = "", production = "https://example.com/account/delete (replace with a page that deletes an account without the app)" }{% endif %}

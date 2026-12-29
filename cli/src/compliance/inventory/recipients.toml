@@ -1,0 +1,45 @@
+# The companies and public services that baukit products exchange data with. `recipient_id` in a
+# product's data-inventory.toml names an `id`. `hosts` are the public addresses, `*.` covers every
+# subdomain. `packages` are the npm packages that send data from the app, `*` ends a prefix.
+
+[[recipient]]
+id = "clerk"
+name = "Clerk"
+group = "identity"
+hosts = ["*.clerk.accounts.dev", "api.clerk.com", "img.clerk.com"]
+packages = ["@clerk/*"]
+
+[[recipient]]
+id = "workos"
+name = "WorkOS"
+group = "identity"
+hosts = ["api.workos.com"]
+packages = ["@workos-inc/*"]
+
+[[recipient]]
+id = "expo"
+name = "Expo"
+group = "push"
+hosts = ["exp.host"]
+packages = ["expo-notifications"]
+
+[[recipient]]
+id = "revenuecat"
+name = "RevenueCat"
+group = "billing"
+hosts = ["api.revenuecat.com"]
+packages = ["react-native-purchases", "react-native-purchases-ui"]
+
+[[recipient]]
+id = "posthog"
+name = "PostHog"
+group = "analytics"
+hosts = ["eu.i.posthog.com", "us.i.posthog.com", "posthog.github.io"]
+packages = ["posthog-js", "posthog-react-native"]
+
+[[recipient]]
+id = "sentry"
+name = "Sentry"
+group = "analytics"
+hosts = ["*.ingest.sentry.io"]
+packages = ["@sentry/*"]

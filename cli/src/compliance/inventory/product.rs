@@ -96,6 +96,19 @@ impl Product {
     }
 }
 
+impl Product {
+    /// Whether the product serves `METHOD /path`, from the OpenAPI schema or, for a route the schema
+    /// leaves out, a string literal in the backend source.
+    pub(super) fn serves(&self, route: &str) -> bool {
+        self.routes.contains(route)
+            || route.split_once(' ').is_some_and(|(method, path)| {
+                HTTP_METHODS.contains(&method.to_lowercase().as_str())
+                    && path.starts_with('/')
+                    && self.backend_source.contains(&format!("\"{path}\""))
+            })
+    }
+}
+
 fn layout(root: &Path) -> (String, String) {
     let Ok(manifest) = read_manifest(root) else {
         return (DEFAULT_MIGRATIONS.to_owned(), DEFAULT_OPENAPI.to_owned());
