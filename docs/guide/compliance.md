@@ -88,6 +88,11 @@ These fields of an `[egress.<name>]` entry are optional:
 | `apps` | The peer products behind the destination, by the `[app] name` in their `baukit.toml`. Only for the role `own-infrastructure`. |
 | `hosts` | The host names of a recipient the catalog lacks. `*.` covers every subdomain. |
 
+The catalog lists companies and public services, among them identity, billing, health, chat and analytics vendors.
+To add one, append a `[[recipient]]` with `id`, `name`, `group` and the public `hosts` to `recipients.toml`,
+plus `packages` when an npm package of the vendor sends data from the app. Your own products and private hosts
+stay out of it.
+
 A vendor that both the backend and the app reach needs two entries, one per side:
 
 ```toml
