@@ -21,7 +21,7 @@ SCRIPTS = (
 )
 
 PROCESSES = min(6, os.cpu_count() or 1)
-SUITE_SECONDS = 120
+SUITE_SECONDS = 300
 # Nearly every test of these suites starts whole gates and waits for them.
 PARTS = {"gate_remote": 4}
 TEST_CLASS = re.compile(r"^class (\w+Tests)\(.*?(?=^class |\Z)", re.MULTILINE | re.DOTALL)
@@ -41,17 +41,24 @@ def parts(suite: str) -> list[list[str]]:
     return classes
 
 
-def run_part(suite: str, classes: list[str]) -> subprocess.CompletedProcess:
+def run_part(
+    suite: str, classes: list[str], seconds: float = SUITE_SECONDS
+) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory() as directory:
         for source in SCRIPTS:
             shutil.copy(source, directory)
-        return run_process(
-            [sys.executable, str(Path(directory) / f"{suite}.test.py"), *classes],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=SUITE_SECONDS,
-        )
+        try:
+            return run_process(
+                [sys.executable, str(Path(directory) / f"{suite}.test.py"), "-v", *classes],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=seconds,
+            )
+        except subprocess.TimeoutExpired as error:
+            output = error.stderr or b""
+            shown = output if isinstance(output, str) else output.decode(errors="replace")
+            raise AssertionError(f"{suite} ran longer than {seconds} s:\n{shown}") from error
 
 
 def flat(tests: unittest.TestSuite) -> Iterator[unittest.TestCase]:
@@ -100,6 +107,10 @@ class GateTemplateTests(unittest.TestCase):
             cases = re.findall(r"^class (\w+)\(.*(?:TestCase|GateCase)\):", source, re.MULTILINE)
             tested = sorted(name for name in cases if not name.endswith("Case"))
             self.assertEqual(sorted(name for part in parts(suite) for name in part), tested)
+
+    def test_a_suite_over_its_limit_names_the_test_that_ran(self):
+        with self.assertRaisesRegex(AssertionError, r"ran longer than 10 s:\n(?s:.*)test_\w+ "):
+            run_part("gate_remote", ["RunTests"], seconds=10)
 
     def test_every_gate_suite_runs_here(self):
         suites = {

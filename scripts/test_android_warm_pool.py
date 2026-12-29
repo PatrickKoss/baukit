@@ -115,9 +115,9 @@ rm -f \
   "$POOL_STATE/stuck-emulator-$port" \
   "$POOL_STATE/not-booted-emulator-$port"
 running="$POOL_STATE/running-emulator-$port"
-printf '%s' "$avd" > "$running"
 trap 'rm -f "$running"' EXIT
 trap 'exit 143' TERM
+printf '%s' "$avd" > "$running"
 while [[ -e "$running" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """
 
