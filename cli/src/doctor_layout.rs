@@ -600,11 +600,16 @@ pub(super) fn validate_mobile_auth_wiring(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let screens = doctor_screens::screen_modules(root, screens)?;
+    let mut sign_in_screens = Vec::new();
+    for screen in doctor_screens::screen_modules(root, screens)? {
+        if !has_symbol(&read_text(&screen)?, &["freshLogin"], false) {
+            sign_in_screens.push(screen);
+        }
+    }
     for (key, candidates, names) in [
         (
             "mobile_sign_in",
-            &screens,
+            &sign_in_screens,
             &["signIn", "signInWithOidc", "login"][..],
         ),
         (
