@@ -8,4 +8,7 @@ version = '1.0.0'
 
 android {
   namespace 'dev.baukit.recentapps'
+  defaultConfig {
+    versionName '1.0.0'
+  }
 }

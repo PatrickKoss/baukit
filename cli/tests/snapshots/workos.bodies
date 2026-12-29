@@ -9498,7 +9498,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
 export default config;
 
-=== 172 mobile/modules/recent-apps-picture/android/build.gradle
+=== 218 mobile/modules/recent-apps-picture/android/build.gradle
 plugins {
   id 'com.android.library'
   id 'expo-module-gradle-plugin'
@@ -9509,6 +9509,9 @@ version = '1.0.0'
 
 android {
   namespace 'dev.baukit.recentapps'
+  defaultConfig {
+    versionName '1.0.0'
+  }
 }
 
 === 1003 mobile/modules/recent-apps-picture/android/src/main/java/dev/baukit/recentapps/RecentAppsPictureModule.kt
