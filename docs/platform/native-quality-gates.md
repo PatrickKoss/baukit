@@ -178,6 +178,10 @@ Each run prints the engine with its version and writes the line to
 `mobile/maestro-debug/android-engine.txt`. Inside the gate it also goes to the
 report folder of the step. `expo-device-conformance` runs on `google` only.
 
+`scripts/android-engine-entry-test.sh google|apksim` says for each thing the mobile
+tests need whether an engine can do it. The README of
+`examples/expo-device-conformance` lists its checks.
+
 The release builds embed their JavaScript and do not need Metro. A QA-only Expo
 config plugin permits local HTTP in the Android release manifest and iOS
 transport settings because the isolated API and Keycloak use localhost.
