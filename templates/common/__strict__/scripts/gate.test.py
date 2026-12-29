@@ -1686,6 +1686,12 @@ def ready_sleep(ready):
     return f"sh -c 'touch {ready}; exec sleep 60'"
 
 
+def only_child(shell):
+    """The one process under the shell. None while the `touch` of `ready_sleep` still runs there."""
+    children = gate_processes.tree_of([shell], gate_processes.live_parents()) - {shell}
+    return children.pop() if len(children) == 1 else None
+
+
 class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_kills_grandchildren_that_ignore_sigterm(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1727,12 +1733,11 @@ class ProcessTreeTests(unittest.TestCase):
                 shell = subprocess.Popen(["sh", "-c", script])
                 deadline = time.monotonic() + 10
                 child = None
-                while time.monotonic() < deadline and not (ready.exists() and child):
+                while time.monotonic() < deadline and child is None:
                     time.sleep(0.05)
-                    children = gate_processes.tree_of(
-                        [shell.pid], gate_processes.live_parents()
-                    ) - {shell.pid}
-                    child = next(iter(children), None)
+                    if ready.exists():
+                        child = only_child(shell.pid)
+                self.assertIsNotNone(child, "the shell never waited for a single child")
                 if next(iter({shell.pid, child})) == child:
                     break
                 shell.kill()
