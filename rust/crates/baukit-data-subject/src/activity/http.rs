@@ -8,8 +8,8 @@ use axum::{
     routing::get,
 };
 use baukit_audit::{
-    ActivityEntry, ActivityError, ActivityFilter, ActivityLog, Code, Outcome, RecordedActor, Via,
-    ViaFilter,
+    ActivityDecision, ActivityEntry, ActivityError, ActivityFilter, ActivityLog, Code, Outcome,
+    RecordedActor, Via, ViaFilter,
 };
 use baukit_auth::{
     AuthRejection, HasAuthState, Principal, access::Caller, client_grant::GrantOwner,
@@ -148,6 +148,10 @@ struct ActivityEntryDto {
     /// How many objects or repeats the entry counts.
     #[schema(minimum = 1)]
     count: u64,
+    /// What the caller answered when the agent had to ask first. Missing when it did not ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    decision: Option<ActivityDecisionDto>,
 }
 
 impl ActivityEntryDto {
@@ -164,6 +168,38 @@ impl ActivityEntryDto {
                 .target_kind
                 .map(|kind| ActivityTargetDto::new(kind, entry.target_id, labels)),
             count: entry.count.get(),
+            decision: own.then_some(entry.decision).flatten().map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum ActivityAnswerDto {
+    /// Approved by the caller.
+    Approved,
+    /// Rejected by the caller, so the action did not run.
+    Rejected,
+}
+
+/// The answer of the caller to an agent that had to ask first, given in the caller's own session.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct ActivityDecisionDto {
+    answer: ActivityAnswerDto,
+    /// The id of the action that waited for the answer.
+    pending_action_id: Uuid,
+}
+
+impl From<ActivityDecision> for ActivityDecisionDto {
+    fn from(decision: ActivityDecision) -> Self {
+        let (answer, pending_action_id) = match decision {
+            ActivityDecision::Approved(id) => (ActivityAnswerDto::Approved, id),
+            ActivityDecision::Rejected(id) => (ActivityAnswerDto::Rejected, id),
+        };
+        Self {
+            answer,
+            pending_action_id,
         }
     }
 }
@@ -323,6 +359,8 @@ impl ActivityTargetDto {
         ActivityPageDto,
         ActivityEntryDto,
         ActivityOutcomeDto,
+        ActivityDecisionDto,
+        ActivityAnswerDto,
         ActivityActorDto,
         ActivityActorKindDto,
         ActivityViaDto,

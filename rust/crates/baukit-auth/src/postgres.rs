@@ -133,10 +133,12 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresApiTokenStore
             .await
             .map_err(ApiTokenStoreError::internal)?;
         let permissions = permission_codes(&token.grants).map_err(ApiTokenStoreError::internal)?;
+        let ask_first = permission_codes(&token.ask_first).map_err(ApiTokenStoreError::internal)?;
         let created = AuditAction::ApiTokenCreated {
             account: &account,
             token_id: token.id,
             permissions: &permissions,
+            ask_first: &ask_first,
         };
         self.audit
             .commit_recorded(transaction, created, token.created_at)

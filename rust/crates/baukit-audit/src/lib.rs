@@ -37,8 +37,8 @@ mod verify;
 pub use activity::MemoryActivityLog;
 #[cfg(feature = "activity")]
 pub use activity::{
-    ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityEntry, ActivityError,
-    ActivityFilter, ActivityLog, AffectedAccount, FeedOwner, MAX_ACTIVITY_ACTIONS,
+    ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityDecision, ActivityEntry,
+    ActivityError, ActivityFilter, ActivityLog, AffectedAccount, FeedOwner, MAX_ACTIVITY_ACTIONS,
     MAX_ACTIVITY_PERIOD, NewActivity, RecordedActor, SecurityActivity, ViaFilter, activity_purges,
 };
 #[cfg(all(feature = "activity", feature = "postgres"))]
@@ -93,3 +93,9 @@ pub const POSTGRES_MIGRATION_SQL: &str = include_str!("../migrations/0001_baukit
 #[cfg(feature = "activity")]
 pub const POSTGRES_ACTIVITY_MIGRATION_SQL: &str =
     include_str!("../migrations/0002_baukit_activity.sql");
+
+/// Reference migration to copy after [`POSTGRES_ACTIVITY_MIGRATION_SQL`]: the owner's answer to an
+/// agent that had to ask first.
+#[cfg(feature = "activity")]
+pub const POSTGRES_ACTIVITY_DECISIONS_MIGRATION_SQL: &str =
+    include_str!("../migrations/0003_baukit_activity_decisions.sql");

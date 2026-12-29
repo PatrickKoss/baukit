@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, error::Error, sync::Arc};
 
 use baukit_audit::{
-    AuditAction, AuditChain, AuditError, AuditEvent, AuditEvents, AuditLog as _, GrantChange,
+    AuditAction, AuditChain, AuditError, AuditEvent, AuditEvents, AuditLog as _, Code, GrantChange,
     PostgresAuditEvents, PostgresAuditLog, TenantId, TransactionalAuditEvents,
 };
 use baukit_auth::{
@@ -26,6 +26,7 @@ use crate::merged::migrations;
 type TestError = Box<dyn Error + Send + Sync>;
 
 const DEFAULTS: &[Permission] = &[Permission::new("notes:read")];
+const NOTES_DELETE: Permission = Permission::new("notes:delete").askable();
 const PAGE: u32 = 100;
 const CONCURRENT_CONTACTS: usize = 6;
 
@@ -91,7 +92,7 @@ fn audited(
     let store = PostgresClientGrantStore::new(pool.clone())
         .with_audit_events(PostgresAuditEvents::new(pool.clone(), tenant()?))
         .with_audit_account(SubjectOfOwner);
-    Ok(ClientGrantService::new(Arc::new(store), DEFAULTS)?)
+    Ok(ClientGrantService::new(Arc::new(store), DEFAULTS)?.with_ask_first(&[NOTES_DELETE]))
 }
 
 fn assistant() -> Principal {
@@ -103,15 +104,21 @@ fn assistant() -> Principal {
 fn wider() -> ClientGrantChange {
     ClientGrantChange {
         label: Some("Work laptop".to_owned()),
-        permissions: BTreeSet::from(["notes:write".to_owned(), "notes:read".to_owned()]),
+        permissions: ["notes:write", "notes:read", "notes:delete"]
+            .map(str::to_owned)
+            .into(),
         expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-        ask_first: AskFirstChange::keep(),
+        ask_first: AskFirstChange::set([NOTES_DELETE.as_str()]),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
     }
 }
 
-type Recorded = (Uuid, GrantChange, Vec<String>);
+type Recorded = (Uuid, GrantChange, Vec<String>, Vec<String>);
+
+fn names(codes: &BTreeSet<Code>) -> Vec<String> {
+    codes.iter().map(|code| code.as_str().to_owned()).collect()
+}
 
 async fn recorded(pool: &PgPool) -> Result<Vec<Recorded>, TestError> {
     let entries = PostgresAuditLog::new(pool.clone())
@@ -124,15 +131,9 @@ async fn recorded(pool: &PgPool) -> Result<Vec<Recorded>, TestError> {
                 grant_id,
                 change,
                 permissions,
+                ask_first: Some(ask_first),
                 ..
-            }) => Ok((
-                grant_id,
-                change,
-                permissions
-                    .iter()
-                    .map(|code| code.as_str().to_owned())
-                    .collect(),
-            )),
+            }) => Ok((grant_id, change, names(&permissions), names(&ask_first))),
             other => Err(format!("unexpected entry {other:?}").into()),
         })
         .collect()
@@ -170,14 +171,21 @@ async fn each_change_of_a_grant_gives_one_entry() -> Result<(), TestError> {
     }
 
     let read = vec!["notes:read".to_owned()];
-    let both = vec!["notes:read".to_owned(), "notes:write".to_owned()];
+    let every = ["notes:delete", "notes:read", "notes:write"]
+        .map(str::to_owned)
+        .to_vec();
     assert_eq!(
         recorded(&pool).await?,
         [
-            (first, GrantChange::Created, read.clone()),
-            (first, GrantChange::Changed, both),
-            (first, GrantChange::Revoked, Vec::new()),
-            (second, GrantChange::Reconnected, read),
+            (first, GrantChange::Created, read.clone(), Vec::new()),
+            (
+                first,
+                GrantChange::Changed,
+                every,
+                vec!["notes:delete".to_owned()]
+            ),
+            (first, GrantChange::Revoked, Vec::new(), Vec::new()),
+            (second, GrantChange::Reconnected, read, Vec::new()),
         ]
     );
     let accounts: Vec<String> = sqlx::query_scalar("SELECT external_id FROM baukit_audit_subjects")
@@ -226,7 +234,8 @@ async fn a_change_without_its_entry_does_not_stay() -> Result<(), TestError> {
 
     for broken in [Broken::Fails, Broken::EndsTheTransaction] {
         let store = PostgresClientGrantStore::new(pool.clone()).with_audit_events(broken);
-        let unrecorded = ClientGrantService::new(Arc::new(store), DEFAULTS)?;
+        let unrecorded =
+            ClientGrantService::new(Arc::new(store), DEFAULTS)?.with_ask_first(&[NOTES_DELETE]);
         for failed in [
             unrecorded
                 .caller(Uuid::now_v7(), &assistant())

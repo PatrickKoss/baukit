@@ -695,7 +695,7 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
             .await
             .map_err(map_store_error)?;
         self.audit
-            .record(TokenChange::Created(&token.grants), owner_id, token.id, now)
+            .record(TokenChange::Created(&token), owner_id, token.id, now)
             .await?;
         Ok(IssuedApiToken {
             token,

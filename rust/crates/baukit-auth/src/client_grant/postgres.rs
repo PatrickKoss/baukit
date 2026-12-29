@@ -31,6 +31,7 @@ struct ChangedGrant<'a> {
     id: Uuid,
     change: GrantChange,
     permissions: &'a BTreeSet<String>,
+    ask_first: &'a BTreeSet<String>,
     at: Timestamp,
 }
 
@@ -105,11 +106,13 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresClientGrantSt
     ) -> Result<(), ClientGrantStoreError> {
         let permissions =
             permission_codes(changed.permissions).map_err(ClientGrantStoreError::new)?;
+        let ask_first = permission_codes(changed.ask_first).map_err(ClientGrantStoreError::new)?;
         let action = AuditAction::ClientGrantChanged(ChangedClientGrant {
             account,
             grant_id: changed.id,
             change: changed.change,
             permissions: &permissions,
+            ask_first: &ask_first,
         });
         self.audit
             .commit_recorded(transaction, action, changed.at)
@@ -148,6 +151,7 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresClientGrantSt
             id: grant.id,
             change: GrantChange::Created,
             permissions: &grant.permissions,
+            ask_first: &grant.ask_first,
             at: first.created_at,
         };
         self.commit_recorded(transaction, &account, created).await?;
@@ -270,6 +274,7 @@ where
             id: grant.id,
             change: GrantChange::Changed,
             permissions: &grant.permissions,
+            ask_first: &grant.ask_first,
             at: now,
         };
         self.commit_recorded(transaction, &account, changed).await?;
@@ -302,6 +307,7 @@ where
             id: grant_id,
             change: GrantChange::Revoked,
             permissions: &BTreeSet::new(),
+            ask_first: &BTreeSet::new(),
             at: revoked_at,
         };
         self.commit_recorded(transaction, &account, changed).await?;
@@ -350,6 +356,7 @@ where
             id: grant.id,
             change: GrantChange::Reconnected,
             permissions: &grant.permissions,
+            ask_first: &grant.ask_first,
             at: replacement.created_at,
         };
         self.commit_recorded(transaction, &account, changed).await?;

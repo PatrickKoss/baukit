@@ -136,6 +136,7 @@ impl Stored {
             target_kind: self.subject.target_kind.clone(),
             target_id: self.subject.target_id,
             count: count.ok_or(ActivityError::Corrupt("count is not positive"))?,
+            decision: self.subject.decision,
         })
     }
 

@@ -7,8 +7,8 @@ use std::{
 
 use axum::http::header;
 use baukit_audit::{
-    ActivityAction, ActivityActor, ActivityEntry, ActivityError, ActivityFilter, ActivityLog,
-    FeedOwner, MemoryActivityLog, NewActivity, Outcome, Via,
+    ActivityAction, ActivityActor, ActivityDecision, ActivityEntry, ActivityError, ActivityFilter,
+    ActivityLog, FeedOwner, MemoryActivityLog, NewActivity, Outcome, Via,
 };
 use baukit_auth::{ApiToken, Principal};
 use baukit_core::pagination::{Page, PageParams};
@@ -32,6 +32,7 @@ const NOTE: Uuid = Uuid::from_u128(30);
 const TOKEN: Uuid = Uuid::from_u128(40);
 const AGENT: Uuid = Uuid::from_u128(41);
 const ADMIN_TOKEN: Uuid = Uuid::from_u128(0xad);
+const QUESTION: Uuid = Uuid::from_u128(50);
 
 fn accounts() -> Accounts {
     Accounts(BTreeMap::from([("alice", ALICE), ("carol", CAROL)]))
@@ -311,6 +312,54 @@ async fn an_entry_names_only_what_the_caller_may_know() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_entry_says_what_the_caller_answered_to_an_agent_that_asked() -> TestResult {
+    let log = MemoryActivityLog::default();
+    let approved = NewActivity {
+        decision: Some(ActivityDecision::Approved(QUESTION)),
+        ..activity(ALICE, Note::Deleted, Via::OauthClient(AGENT), Some(NOTE))
+    };
+    let rejected = NewActivity {
+        decision: Some(ActivityDecision::Rejected(QUESTION)),
+        outcome: Outcome::Denied,
+        target: None,
+        ..approved
+    };
+    let by_member = NewActivity {
+        actor: ActivityActor::Member(CAROL),
+        ..approved
+    };
+    let unasked = NewActivity {
+        decision: None,
+        ..approved
+    };
+    for (entry, hour) in [(approved, 4), (rejected, 3), (by_member, 2), (unasked, 1)] {
+        log.record(entry, at(hour)?).await?;
+    }
+    let app = routes(log, (NAMES, NAMES), accounts(), Principals::default());
+
+    let answer = get(&app, PERIOD, Some("alice")).await?;
+    let shown: Vec<_> = answer.body["items"]
+        .as_array()
+        .ok_or("items")?
+        .iter()
+        .map(|item| (&item["outcome"], &item["via"]["kind"], &item["decision"]))
+        .collect();
+    let decision = |answer: &str| json!({"answer": answer, "pendingActionId": QUESTION});
+    let (client, missing) = (json!("oauth_client"), json!(null));
+    let (succeeded, denied) = (json!("succeeded"), json!("denied"));
+    assert_eq!(
+        shown,
+        [
+            (&succeeded, &client, &decision("approved")),
+            (&denied, &client, &decision("rejected")),
+            (&succeeded, &missing, &missing),
+            (&succeeded, &client, &missing),
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn openapi_documents_the_route() -> TestResult {
     let document = serde_json::to_value(ActivityOpenApi::openapi())?;
@@ -360,6 +409,10 @@ fn openapi_documents_the_route() -> TestResult {
     assert_eq!(
         schemas["ActivityActorKindDto"]["enum"],
         json!(["self", "member", "former_member", "support", "system"])
+    );
+    assert_eq!(
+        schemas["ActivityAnswerDto"]["enum"],
+        json!(["approved", "rejected"])
     );
     Ok(())
 }
