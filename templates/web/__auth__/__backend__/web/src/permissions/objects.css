@@ -1,5 +1,6 @@
 .object-picker {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: calc(var(--bk-space-small) * 1px);
   margin-bottom: 8px;
 }

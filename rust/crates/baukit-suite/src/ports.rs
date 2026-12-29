@@ -68,6 +68,10 @@ pub enum SuiteStoreError {
     LinkRevoked,
     #[error("suite link cannot deliver")]
     LinkInactive,
+    /// The product refuses the call for this account, for example because a consent is missing. The
+    /// link itself is fine. Routes answer 403 `forbidden`.
+    #[error("the product refuses the suite call")]
+    Refused,
     #[error("invalid suite persistence data: {0}")]
     InvalidData(String),
     #[error("suite payload is invalid: {0}")]
@@ -473,7 +477,8 @@ pub trait SuiteEventApplier: Send + Sync + 'static {
     }
     /// Return `SuiteStoreError::PayloadInvalid` for typed payload rejection.
     /// Return `AppliedOutcomeStatus::Capped` for a permanent owner cap and
-    /// `SuiteStoreError::QuotaExceeded` for a quota that resets.
+    /// `SuiteStoreError::QuotaExceeded` for a quota that resets. `SuiteStoreError::Refused` answers 403,
+    /// after which the peer sends no more events until the person enables the link again.
     fn apply(
         &self,
         tx: &mut sqlx::PgConnection,

@@ -6,6 +6,21 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `InMemoryCredentialUsage` (with `reserve_spend`, `return_spend`, `writes`, `spent` and `SpendRefusal`), `InMemoryPendingActionStore` and `InMemorySelectableObjects`. The in-memory token and grant fakes store daily limits and chosen objects.
+- `check_access_table_with_callers`, `assert_access_table_with_callers` and `AccessTableCaller` check an access table with one account per request.
+- `OperationFixtures::query` sends a query string to one operation.
+
+### Changed
+
+- `check_access_table` calls `AsksFirst` routes and lists them in `AccessTableReport.unasked`.
+- The job store conformance suite requires a new claim number per claim and refuses a released lease.
+- `baukit-test` now depends on `baukit-audit`.
+- The suite fixture `error-codes.json` lists `unavailable`.
+
+## [0.53.0] - 2026-12-29
+
+### Added
+
 - `check_access_table` and `assert_access_table` call every route of an `AccessTable` without the right it needs, and name each handler outside the `enforce_access` layer. The callers are API tokens, so the router keeps its client grant check.
 - `MockOidcServer::issue_client_session` issues a session of a named OAuth client. Its access tokens carry `azp` and `client_id`, also after a refresh.
 - `InMemoryClientGrantStore` implements `ClientGrantStore`. It matches the PostgreSQL store on generated command streams.

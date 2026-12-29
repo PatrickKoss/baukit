@@ -706,7 +706,7 @@ Each key points one wiring check at one file. The file must still contain the wi
 | `worker_tests` | `WorkerRunner` or a PostgreSQL test database fixture |
 | `auth_tests` | `check_auth_router_conformance` or `MockOidcServer` |
 | `pkce_login` | `code_challenge` and `S256` in the optional login helper |
-| `mobile_sign_in` | `signIn`, `signInWithOidc` or `login` in an app route |
+| `mobile_sign_in` | `signIn`, `signInWithOidc` or `login` in an app route that does not ask a signed-in person again with `freshLogin` |
 | `mobile_auth` | `createExpoOidcClient`, `createNativeOidcClient` or `NativeOidcClient` |
 | `mobile_auth_tests` | `signIn` or `signInWithOidc` in a test |
 | `mobile_local_data` | `ScopedPersistenceRegistryStore` |

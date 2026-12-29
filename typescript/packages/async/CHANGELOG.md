@@ -2,10 +2,16 @@
 
 ## [Unreleased]
 
+## 0.53.0
+
 ### Added
 
 - `withTimeLimit(work, milliseconds, onLimit)` calls `onLimit` when the time passes, for example to end the work.
 - `createStuckWorkWatch(milliseconds)` watches work that many callers share, with one limit from the first call.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
 
 ## 0.52.0
 

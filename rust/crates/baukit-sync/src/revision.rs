@@ -1,5 +1,5 @@
 use baukit_core::error_text::sqlx_error_without_values;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 /// Allocates the owner's next revision inside the caller's transaction.
@@ -8,6 +8,9 @@ use uuid::Uuid;
 /// transaction, so concurrent writers for one owner serialize and each sees a
 /// distinct, increasing value. Different owners touch different rows and do not
 /// block each other. A rollback discards the allocation.
+///
+/// `connection` takes a `&mut Transaction` as it is, or the connection of a port that lends only that.
+/// It must be inside a transaction. Otherwise the allocation stays even when the row write fails.
 ///
 /// The owner's counter row must exist; call [`ensure_owner`] once when the
 /// owner is created.
@@ -19,7 +22,7 @@ use uuid::Uuid;
 /// [`sqlx_error_without_values`].
 #[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn next_revision(
-    transaction: &mut Transaction<'_, Postgres>,
+    connection: &mut PgConnection,
     owner_id: Uuid,
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
@@ -29,7 +32,7 @@ pub async fn next_revision(
          RETURNING last_revision",
     )
     .bind(owner_id)
-    .fetch_one(&mut **transaction)
+    .fetch_one(connection)
     .await
     .map_err(sqlx_error_without_values)
 }
@@ -84,6 +87,7 @@ pub async fn current_revision(
 /// Reads and locks the owner's current revision without allocating a new one.
 ///
 /// The row lock lasts until the caller's transaction commits or rolls back.
+/// `connection` must be inside one, or the lock ends with this statement.
 /// Use this before a read-dependent write that must not race another revision
 /// allocation. [`current_revision`] remains the non-locking read for pull
 /// boundaries and status queries.
@@ -94,12 +98,12 @@ pub async fn current_revision(
 /// as `None` and no row is locked.
 #[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn current_revision_for_update(
-    transaction: &mut Transaction<'_, Postgres>,
+    connection: &mut PgConnection,
     owner_id: Uuid,
 ) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar("SELECT last_revision FROM sync_revisions WHERE owner_id = $1 FOR UPDATE")
         .bind(owner_id)
-        .fetch_optional(&mut **transaction)
+        .fetch_optional(connection)
         .await
         .map_err(sqlx_error_without_values)
 }

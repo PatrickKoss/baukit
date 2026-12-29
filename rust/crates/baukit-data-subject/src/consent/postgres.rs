@@ -68,8 +68,17 @@ pub(super) fn code(value: &str) -> Result<Code, ConsentError> {
     Code::new(value).map_err(store_error)
 }
 
-/// Serializes the consent writes of one account until the transaction ends.
-pub(super) async fn lock_consents(
+/// Waits for the consent writes of `account` and holds back new ones until the transaction ends.
+///
+/// [`PostgresConsentStore::record`](ConsentStore::record) and
+/// [`withdraw_and_erase_consents`](super::withdraw_and_erase_consents) take the same lock. Call it in a
+/// transaction, before a read of the consents that later statements depend on. Outside a transaction
+/// PostgreSQL releases the lock when the statement ends.
+///
+/// # Errors
+///
+/// [`ConsentError::Store`] when the statement fails.
+pub async fn lock_consents(
     connection: &mut PgConnection,
     account: &str,
 ) -> Result<(), ConsentError> {
@@ -80,6 +89,26 @@ pub(super) async fn lock_consents(
         .await
         .map_err(store_error)?;
     Ok(())
+}
+
+/// Takes the lock of [`lock_consents`] without waiting. Returns `false` when another transaction holds it.
+///
+/// Use it where a wait could deadlock, for example while the transaction already holds a row that a
+/// consent write needs. On `false`, end the transaction and try again later.
+///
+/// # Errors
+///
+/// [`ConsentError::Store`] when the statement fails.
+pub async fn try_lock_consents(
+    connection: &mut PgConnection,
+    account: &str,
+) -> Result<bool, ConsentError> {
+    sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, $2))")
+        .bind(account)
+        .bind(CONSENT_LOCK_SEED)
+        .fetch_one(connection)
+        .await
+        .map_err(store_error)
 }
 
 const fn audit_change(decision: ConsentDecision) -> AuditConsentChange {

@@ -4,6 +4,29 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+### Breaking
+
+- `ApiToken`, `ClientGrant`, `NewApiToken` and `ClientGrantChange` have the fields `write_limit_per_day`, `spend_limit_per_day`, `ask_first` and `resources`.
+- `RecheckError` has the new variants `LimitReached`, `OperationReused`, `SelectionUnsupported` and `OutsideSelection`.
+- Permissions can be `.askable()` and routes can use `Access::AsksFirst`. A request without approval answers 403 `must_ask_first`. `PostgresPendingActionStore` runs approved actions through an `ActionRunner`, whose `record_rejection_in` is required and whose `touched` defaults to empty. `approve`, `reject` and `list_for_owner` take the deciding `Caller`, and `ActionRun` gained `Refused` and no longer implements `Copy`, `Clone` or `Eq`.
+- `ClientGrantStore::change` uses a dedicated error type, and `Access::Selected` applies chosen objects on a route.
+- `recheck_approved_send`, `repeat_approved_send` and `recheck_started_job` take a `touched` slice of object ids.
+
+### Added
+
+- Daily write and spend limits for API tokens and OAuth client grants: `credential_usage`, `GrantLimitReached`, `Caller::reserve_spend`, `reserve_spend`, `return_spend`, `erase_owner_credential_usage`, `purge_credential_usage`, `erase_owner_spend_holds`, `purge_spend_holds` and migration `0008_baukit_auth_credential_limits.sql`.
+- Pending actions for askable permissions: `ask_first`, `pending_action`, `export_for_owner`, `about`, `from_stored_api_token`, `OwnTokenTable`, `claim_approved_send`, `recheck_approved_send`, `record_refused_send`, `repeat_approved_send`, `erase_owner_pending_actions` and migration `0009_baukit_auth_pending_actions.sql`. A rejected question answers 409 `action_rejected` for 24 hours, and a newer question about the same object cancels the older one.
+- Chosen objects for API tokens and OAuth client grants: `chosen_objects`, `Permission::within`, `ChosenObjects`, `Selection::as_sql`, `Caller::recheck_objects`, `recheck_credential_objects`, `Touches` and migration `0010_baukit_auth_chosen_objects.sql`. `resources` holds up to 100 ids per type, and a missing list means all objects.
+- `POST /auth/session/return` stores a page with a one-time code in an encrypted `HttpOnly` cookie for 30 minutes during sign-in. Exchanging with the same `returnKey` returns `returnRoute` and clears the cookie, and logout clears it too.
+- `Principal::with_subject` gives a verified principal another subject while keeping its credential.
+- `Caller::needed`, `Caller::with_needed`, `AccessTable::rule` and `client_grant::recheck_started_job` store and recheck the exact permissions that started a job.
+
+### Changed
+
+- `check_client_grant` answers 401 `unauthenticated` with the `invalid_token` challenge when an OAuth client's account does not exist or was erased. Before, it answered 403 `permission_denied`.
+
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - The module `access` has permissions, the `Caller`, the `AccessTable` of all routes and the `enforce_access` layer. A route without a rule answers 403, and an API operation without one stops the start.

@@ -15,6 +15,7 @@ mod accessibility_statement;
 mod agent_skills;
 mod architecture;
 mod backend_licenses;
+mod changelog_layout;
 mod check;
 mod check_compliance;
 mod check_continuity;

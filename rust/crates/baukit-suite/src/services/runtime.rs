@@ -105,6 +105,7 @@ impl SuiteServiceError {
             Self::LinkInactive | Self::Store(SuiteStoreError::LinkInactive) => {
                 SuiteErrorCode::SuiteLinkInactive
             }
+            Self::Store(SuiteStoreError::Refused) => SuiteErrorCode::Forbidden,
             Self::Store(SuiteStoreError::LinkRevoked) => SuiteErrorCode::SuiteLinkRevoked,
             Self::Cipher
             | Self::Keys(_)

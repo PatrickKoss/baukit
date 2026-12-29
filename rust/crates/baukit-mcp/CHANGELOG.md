@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ScopedTool` has the required fields `asks_first` and `selects`. Tools without `selects` are hidden from and closed to a credential limited to chosen objects.
+
+### Added
+
+- `From<GrantLimitReached> for ToolError` maps a refused daily write or spend limit to `grant_limit_reached`.
+- `ApprovalRequired` lets a tool ask the owner before running an action.
+- In a tool call, `Principal::caller` carries the permissions of the called tool.
+
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - `ClientGrantPolicy` wraps the authentication policy of `/mcp` and applies the stored grant of an OAuth client. A tool without the needed permission answers `grant_required` with the address of the settings page. `Principal::caller` returns the caller for `Caller::recheck`.

@@ -149,7 +149,9 @@ test.describe('archived activity', () => {
     const server = new ArchiveServer();
     await openReadyResult(page, server);
     await expectNoAxeViolations(page, testInfo, 'archived activity');
-    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );

@@ -20,7 +20,7 @@ should. The clock orders timestamps. It does not choose which record wins.
 A backend that allocates revisions or purges tombstones enables the feature:
 
 ```toml
-baukit-sync = { version = "0.52", features = ["sqlx-postgres"] }
+baukit-sync = { version = "0.53", features = ["sqlx-postgres"] }
 ```
 
 A crate that only needs the clock uses the plain dependency and pulls in no database driver.
@@ -149,6 +149,10 @@ transaction.commit().await?;
 one owner serialize and each receives a distinct, increasing value. A rollback discards the
 allocation along with the row write, which is the point of taking the caller's transaction rather
 than a pool: a revision is never handed out for a write that did not land.
+
+`next_revision` and `current_revision_for_update` take a `&mut PgConnection`. A `&mut transaction` works as
+it is, and a port that lends its caller only the connection can call them too. That connection must be
+inside a transaction, because without one the lock ends with the statement.
 
 `ensure_owner` creates the counter row and is safe to call more than once. `current_revision`
 reads the counter without advancing it, for answering "how far could a pull go".

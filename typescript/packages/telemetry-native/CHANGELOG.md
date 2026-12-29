@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## 0.53.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/telemetry-web@0.53.0
+
 ## 0.52.0
 
 - `installNativeErrorHandlers` reports promises that nobody caught in release builds on phones. Before, they were lost. In the web build of an Expo app it reports uncaught errors and rejected promises too. Apps change nothing. Remove your own call of `HermesInternal.enablePromiseRejectionTracker`, because the last call wins.

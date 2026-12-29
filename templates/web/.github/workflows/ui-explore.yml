@@ -45,6 +45,6 @@ jobs:
         if: {% raw %}${{ failure() }}{% endraw %}
         with:
           name: ui-explore-trace
-          path: web/reports/ui-explore
+          path: web/reports/ui-explore/trace
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7

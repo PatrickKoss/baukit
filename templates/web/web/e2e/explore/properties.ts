@@ -46,9 +46,15 @@ export const pageIsNotBlank = always(
   ),
 );
 
-const loadingTexts = extract((state) =>
-  visibleTexts(state).filter((text) => text.includes('Loading')),
-);
+const LOADING_TEXT = qaConfig.loadingText ?? 'Loading';
+
+function matchesLoadingText(text: string): boolean {
+  return typeof LOADING_TEXT === 'string'
+    ? text.includes(LOADING_TEXT)
+    : text.search(LOADING_TEXT) >= 0;
+}
+
+const loadingTexts = extract((state) => visibleTexts(state).filter(matchesLoadingText));
 export const loadingEnds = always(
   now(() => loadingTexts.current.length > 0).implies(
     eventually(() => loadingTexts.current.length === 0).within(SETTLE_SECONDS, 'seconds'),

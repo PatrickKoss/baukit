@@ -1,6 +1,23 @@
 # Changelog
 
 ## Unreleased
+
+### Added
+
+- A page whose query holds a one-time code opens again after sign-in when the parameter is named in `SIGN_IN_SECRETS` and read with `useHeldParams`.
+- The signed-out page reports when an account deletion got no answer and offers to delete that data on the device.
+{% if context.backend %}- The permissions page shows and edits daily limits, chosen items ("Only chosen items") and pending action questions for assistants and API tokens. `TextField` accepts `inputMode`.
+- The Activity page shows pending action answers and can offer archived entries when `archive: true` is set in `src/activity/options.ts` (off by default).
+{% endif %}
+### Changed
+
+- The error text for `account_changed` no longer claims that nothing was saved.
+{% if context.backend %}
+### Fixed
+
+- The forms for API tokens and assistants fit a narrow window with large text.
+{% endif %}
+## [0.53.0] - 2026-12-29
 {% if context.auth_clerk %}
 ### Fixed
 
@@ -330,8 +347,6 @@
 - Wait for automatic polling before asserting calls in profile deletion tests.
 
 ## [0.7.0] - tag v0.7.0
-
-Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.7.0
 2026-10-04

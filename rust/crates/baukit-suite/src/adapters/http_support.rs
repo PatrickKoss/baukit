@@ -94,7 +94,7 @@ impl From<SuiteServiceError> for HttpError {
         let status = match &error {
             E::Protocol(P::NotFound) | E::Store(S::NotFound) => StatusCode::NOT_FOUND,
             E::Protocol(P::ReturnUrlInvalid | P::PeerUnknown) => StatusCode::BAD_REQUEST,
-            E::Protocol(P::Disabled) => StatusCode::FORBIDDEN,
+            E::Protocol(P::Disabled) | E::Store(S::Refused) => StatusCode::FORBIDDEN,
             E::Protocol(P::AccountMismatch) | E::LinkInactive | E::Store(S::LinkInactive) => {
                 StatusCode::CONFLICT
             }
@@ -167,7 +167,9 @@ impl utoipa::Modify for DocumentedOutage {
     fn modify(&self, document: &mut utoipa::openapi::OpenApi) {
         use utoipa::openapi::{ContentBuilder, Ref, RefOr, response::ResponseBuilder};
         let response = ResponseBuilder::new()
-            .description("suite_unavailable: retry after the seconds in `Retry-After`")
+            .description(
+                "suite_unavailable or unavailable: retry after the seconds in `Retry-After`",
+            )
             .content(
                 "application/json",
                 ContentBuilder::new()
