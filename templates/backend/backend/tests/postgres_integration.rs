@@ -5,7 +5,8 @@ use std::{
     sync::Arc,
 };
 
-use baukit_sync::purge::purge_tombstones;
+{% if context.auth_enabled %}use baukit_auth::access::Selection;
+{% endif %}use baukit_sync::purge::purge_tombstones;
 use baukit_test::{SkewedClock, check_clock_skew};
 
 {% if context.auth_enabled %}use crate::support::{database, owner_scoping, sessions};
@@ -149,9 +150,17 @@ async fn adapter_crud(clock: SkewedClock) -> Result<(), Box<dyn Error>> {
         .create(&sessions::caller(), OWNER, "postgres item".to_owned())
         .await?;
 {% else %}    let created = service.create(OWNER, "postgres item".to_owned()).await?;
-{% endif %}    assert_eq!(service.get(OWNER, created.id).await?, created);
+{% endif %}{% if context.auth_enabled %}    assert_eq!(
+        service.get(OWNER, created.id, Selection::EVERY).await?,
+        created
+    );
+    assert_eq!(
+        service.list(OWNER, Selection::EVERY).await?,
+        vec![created.clone()]
+    );
+{% else %}    assert_eq!(service.get(OWNER, created.id).await?, created);
     assert_eq!(service.list(OWNER).await?, vec![created.clone()]);
-    let updated = service
+{% endif %}    let updated = service
         .update({% if context.auth_enabled %}&sessions::caller(), {% endif %}OWNER, created.id, "updated".to_owned())
         .await?;
     assert_eq!(updated.name, "updated");
@@ -159,7 +168,7 @@ async fn adapter_crud(clock: SkewedClock) -> Result<(), Box<dyn Error>> {
         .delete(&sessions::caller(), OWNER, created.id)
         .await?;
 {% else %}    service.delete(OWNER, created.id).await?;
-{% endif %}    assert!(service.list(OWNER).await?.is_empty());
+{% endif %}    assert!(service.list(OWNER{% if context.auth_enabled %}, Selection::EVERY{% endif %}).await?.is_empty());
     owner_scoping::assert_items_are_owner_scoped(repository.as_ref()).await?;
     owner_scoping::assert_a_foreign_id_acts_like_an_unused_one(repository.as_ref()).await?;
 {% if context.auth_enabled %}

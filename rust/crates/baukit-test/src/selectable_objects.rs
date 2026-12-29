@@ -1,11 +1,12 @@
 use std::{
+    error::Error,
     future::ready,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use baukit_auth::chosen_objects::{
     SELECTABLE_PAGE_SIZE, SelectableObject, SelectableObjects, SelectableObjectsError,
-    SelectablePage, SelectableQuery,
+    SelectablePage, SelectableQuery, StorageFailure,
 };
 use uuid::Uuid;
 
@@ -31,6 +32,7 @@ use uuid::Uuid;
 #[derive(Debug, Default)]
 pub struct InMemorySelectableObjects {
     rows: Mutex<Vec<Row>>,
+    failure: Mutex<Option<StorageFailure>>,
 }
 
 #[derive(Debug)]
@@ -72,6 +74,20 @@ impl InMemorySelectableObjects {
         self.lock().retain(|row| row.object.id != id);
     }
 
+    /// Makes every later read fail. `error` is the source of the failure.
+    pub fn fail_with(&self, error: impl Into<Box<dyn Error + Send + Sync>>) {
+        if let SelectableObjectsError::Storage(failure) = SelectableObjectsError::new(error) {
+            *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(failure);
+        }
+    }
+
+    fn check(&self) -> Result<(), SelectableObjectsError> {
+        let failure = self.failure.lock().unwrap_or_else(PoisonError::into_inner);
+        failure.clone().map_or(Ok(()), |failure| {
+            Err(SelectableObjectsError::Storage(failure))
+        })
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<Row>> {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -82,6 +98,7 @@ impl InMemorySelectableObjects {
         object_type: &str,
         query: SelectableQuery<'_>,
     ) -> Result<SelectablePage, SelectableObjectsError> {
+        self.check()?;
         let rows = self.lock();
         let end = match query.cursor {
             None => rows.len(),
@@ -122,7 +139,7 @@ impl SelectableObjects for InMemorySelectableObjects {
             .iter()
             .filter(|row| row.is_of(owner_id, object_type) && ids.contains(&row.object.id))
             .map(|row| row.object.clone());
-        ready(Ok(named.collect()))
+        ready(self.check().map(|()| named.collect()))
     }
 
     fn page(
@@ -178,6 +195,14 @@ mod tests {
             objects.page(alice, "notebook", malformed).await,
             Err(SelectableObjectsError::InvalidCursor)
         ));
+
+        objects.fail_with("the store is down");
+        let page = objects.page(alice, "notebook", SelectableQuery::default());
+        assert!(matches!(
+            page.await,
+            Err(SelectableObjectsError::Storage(_))
+        ));
+        assert!(objects.named(alice, "notebook", &[]).await.is_err());
         Ok(())
     }
 }

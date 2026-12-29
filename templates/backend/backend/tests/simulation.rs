@@ -5,7 +5,8 @@
 
 use std::{collections::BTreeMap, num::NonZeroUsize, sync::Arc};
 
-use baukit_sim::{
+{% if context.auth_enabled %}use baukit_auth::access::Selection;
+{% endif %}use baukit_sim::{
     SimClock, SimConfig, SimContext, SimError, Simulation, Violation, ensure, run_env_seeds,
 };
 use baukit_test::SeededSecretRng;
@@ -194,7 +195,7 @@ impl Simulation for ItemSync {
         for (owner, expected) in &self.expected {
             let listed: Items = self
                 .service
-                .list(owner)
+                .list(owner{% if context.auth_enabled %}, Selection::EVERY{% endif %})
                 .await
                 .map_err(|error| violation("list", &error))?
                 .into_iter()

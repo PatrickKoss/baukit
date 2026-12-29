@@ -534,7 +534,9 @@ not sign in again.
 A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
 `GET /permissions` lists what a grant can name, and `within` names the object type that can limit a permission.
-`resources` in the same two requests chooses the objects, and `GET /selectable/{type}` lists what the user can choose. `writeLimitPerDay` and `spendLimitPerDay` in
+`resources` in the same two requests chooses the objects, and `GET /selectable/{type}` lists what the user can choose.
+The item permissions are `within` the type `item`: get, list, update and delete reach only the chosen items, and create
+and sync answer `selection_unsupported`. `writeLimitPerDay` and `spendLimitPerDay` in
 `PATCH /agent-grants/{id}` and in `POST /api-tokens` set the limits. A `PATCH` without one keeps that
 limit, and `null` removes it. The settings pages for web and phone show and change both limits. They ask for a
 spending limit as soon as somebody allows a permission with the action `spend`. Every write method takes the `Caller` first and

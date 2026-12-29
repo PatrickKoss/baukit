@@ -6,7 +6,7 @@ use axum::{
     http::{Request, StatusCode{% if context.auth_enabled %}, header{% endif %}},
 {% if context.auth_enabled %}    response::Response,
 {% endif %}};
-{% if context.auth_enabled %}use baukit_auth::AuthState;
+{% if context.auth_enabled %}use baukit_auth::{AuthState, access::Selection};
 use baukit_config::{DatabaseConfig, HttpConfig, LiveSecret, Secret};
 {% else %}use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 {% endif %}use baukit_ops::TrafficGate;
@@ -139,7 +139,7 @@ async fn a_postgres_outage_fails_readiness_and_recovers_without_a_restart()
         StatusCode::SERVICE_UNAVAILABLE
     );
     let started = tokio::time::Instant::now();
-    let outage = service.list(OWNER).await;
+    let outage = service.list(OWNER{% if context.auth_enabled %}, Selection::EVERY{% endif %}).await;
     assert!(outage.is_err(), "a stopped database must fail the request");
     assert!(
         started.elapsed() <= ACQUIRE_TIMEOUT + ANSWER_SLACK,
@@ -168,7 +168,7 @@ async fn a_postgres_outage_fails_readiness_and_recovers_without_a_restart()
 
     postgres.fault()?.start().await?;
     wait_for_ready(&ops).await?;
-    assert!(service.list(OWNER).await?.is_empty());
+    assert!(service.list(OWNER{% if context.auth_enabled %}, Selection::EVERY{% endif %}).await?.is_empty());
     Ok(())
 }
 

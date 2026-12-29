@@ -5,6 +5,7 @@
 use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_audit::NoAuditEvents;
+use baukit_auth::access::Selection;
 use baukit_data_subject::consent::{
     ConsentChange, ConsentDecision, ConsentSource, ConsentStore, InMemoryConsentStore,
     PolicyVersion, PostgresConsentStore, Purpose,
@@ -92,7 +93,7 @@ impl<S, P, I: ItemRepository, C: ConsentStore> World<S, P, I, C> {
 
     async fn rows(&self, subject: &str) -> Result<Rows, Box<dyn Error>> {
         Ok(Rows {
-            items: self.items.list(subject).await?.len(),
+            items: self.items.list(subject, Selection::EVERY).await?.len(),
             consents: self.consents.history(subject).await?.len(),
         })
     }

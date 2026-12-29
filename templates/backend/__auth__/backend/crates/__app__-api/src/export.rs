@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use axum::{Json, extract::State};
 use baukit_audit::{AuditAction, AuditEvents as _};
-use baukit_auth::{Principal, pending_action::PendingActionStore as _};
+use baukit_auth::{Principal, access::Selection, pending_action::PendingActionStore as _};
 use baukit_data_subject::{
     PortableCategory, PortableExport, PortableExportError, consent::ConsentRecordDto,
 };
@@ -53,7 +53,7 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
         .map_err(map_service_error)?;
     let items = state
         .items
-        .list(principal.subject())
+        .list(principal.subject(), Selection::EVERY)
         .await
         .map_err(map_service_error)?;
     let consents = state

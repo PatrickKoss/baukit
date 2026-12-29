@@ -1,5 +1,5 @@
 use baukit_auth::{
-    access::Caller,
+    access::{Caller, Permission, Selection},
     pending_action::{ActionRun, ActionRunner, PendingAction, PendingActionStoreError},
 };
 use baukit_sync::trace::TracedRow;
@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use {{ context.app_crate }}_ports::activity::ItemActivity;
 use {{ context.app_crate }}_ports::pending_actions::DeleteItem;
+use {{ context.app_crate }}_ports::permissions::ITEMS_DELETE;
 
 use crate::{
     ITEMS_TABLE, PostgresItemRepository, TOMBSTONE_ITEM, allocate_revision, credentials,
@@ -86,6 +87,7 @@ impl ActionRunner for ProductActionRunner {
             .bind(owner)
             .bind(wanted.item_id)
             .bind(revision)
+            .bind(Selection::EVERY.as_sql())
             .execute(&mut **transaction)
             .await
             .map_err(PendingActionStoreError::new)?;
@@ -94,6 +96,10 @@ impl ActionRunner for ProductActionRunner {
             item: wanted.item_id,
             revision,
         }))
+    }
+
+    fn touched(&self, _action: &PendingAction, done: &DeletedItem) -> Vec<(Permission, Vec<Uuid>)> {
+        vec![(ITEMS_DELETE, vec![done.item])]
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]

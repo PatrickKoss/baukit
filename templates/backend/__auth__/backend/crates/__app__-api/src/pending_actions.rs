@@ -10,7 +10,7 @@ use axum::{
 };
 use baukit_auth::{
     Principal,
-    access::Caller,
+    access::{Caller, Selection},
     client_grant::ManageUrl,
     pending_action::{
         ApprovalRequired, NewPendingAction, PendingAction, PendingActionError, PendingActionState,
@@ -191,7 +191,7 @@ pub(crate) async fn ask_to_delete<P: ApiPorts>(
 ) -> Result<Response, ApiError> {
     let revision = state
         .items
-        .revision(principal.subject(), item_id)
+        .revision(principal.subject(), item_id, caller.selection(ITEMS_DELETE))
         .await
         .map_err(map_service_error)?;
     let owner = owner_of(state, principal).await?;
@@ -227,8 +227,9 @@ async fn describe<P: ApiPorts>(
         return Ok(shown);
     };
     let owner = principal.subject();
-    let revision = existing(state.items.revision(owner, wanted.item_id).await)?;
-    let item = existing(state.items.get(owner, wanted.item_id).await)?;
+    let every = Selection::EVERY;
+    let revision = existing(state.items.revision(owner, wanted.item_id, every).await)?;
+    let item = existing(state.items.get(owner, wanted.item_id, every).await)?;
     target.name = item.map(|item| item.name);
     shown.outdated = target.name.is_none() || revision != Some(wanted.revision);
     Ok(shown)

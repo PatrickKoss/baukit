@@ -383,29 +383,7 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
         &document,
         &target,
         &fixtures,
-        &baukit_test::CrossTenantCase::new(token("bob")?)
-            .owner(token("alice")?)
-            .leak_marker("alice-private-item")
-            .exclude(
-                "get",
-                "/me/erasures/{operationId}",
-                "erasure status is scoped to the caller's own operation id",
-            )
-            .exclude(
-                "delete",
-                "/me",
-                "acts only on the caller and would end bob's session mid-probe",
-            )
-            .exclude(
-                "put",
-                "/me/consents/{purpose}",
-                "purpose is a policy code, not an owned id; consent_conformance.rs proves the caller scope",
-            ){% if context.platform %}
-            .exclude(
-                "get",
-                "/organizations/{organizationId}/membership",
-                "the hub owns memberships; organization_membership.rs proves a second principal is denied",
-            ){% endif %},
+        &tenant_case(token("alice")?, token("bob")?),
     )
     .await;
     assert!(!cross_tenant.probed.is_empty(), "{cross_tenant}");
@@ -432,6 +410,38 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
     ]);
     baukit_test::assert_permission_table(&document, &target, &fixtures, &table).await;
     Ok(())
+}
+
+/// Another tenant asks for what `owner` has. A path value that names nothing owned is left out.
+fn tenant_case(owner: String, other: String) -> baukit_test::CrossTenantCase {
+    baukit_test::CrossTenantCase::new(other)
+        .owner(owner)
+        .leak_marker("alice-private-item")
+        .exclude(
+            "get",
+            "/me/erasures/{operationId}",
+            "erasure status is scoped to the caller's own operation id",
+        )
+        .exclude(
+            "delete",
+            "/me",
+            "acts only on the caller and would end bob's session mid-probe",
+        )
+        .exclude(
+            "put",
+            "/me/consents/{purpose}",
+            "purpose is a policy code, not an owned id; consent_conformance.rs proves the caller scope",
+        )
+        .exclude(
+            "get",
+            "/selectable/{type}",
+            "type is no owned id; chosen_objects.rs proves that it lists only the caller's items",
+        ){% if context.platform %}
+        .exclude(
+            "get",
+            "/organizations/{organizationId}/membership",
+            "the hub owns memberships; organization_membership.rs proves a second principal is denied",
+        ){% endif %}
 }
 
 /// The router the binary serves, so the probes cover every layer in front of the handlers.
@@ -742,11 +752,6 @@ fn router_on_failing_ports(
             "get",
             "/permissions",
             "lists the permissions that the code declares and asks no port",
-        )
-        .without_forced_failure(
-            "get",
-            "/selectable/{type}",
-            "no permission can be limited to a type yet, so it answers 404 and asks no port",
         ){% endif %},
     )
     .await;

@@ -10,8 +10,8 @@ use {{ context.app_crate }}_ports::activity::ITEM_TARGET;
 
 use crate::{credentials, sync_owner_id};
 
-/// The items that a credential can be limited to. It takes effect once the permissions of the items
-/// are `within("item")`.
+/// The items that a credential can be limited to. Add the next type here, for permissions that are
+/// `within` it.
 #[derive(Clone, Debug)]
 pub struct SelectableItems {
     pool: PgPool,

@@ -2,7 +2,10 @@
 {% endif %}use std::{sync::Arc, time::Instant};
 
 {% if context.auth_enabled %}use baukit_audit::MemoryActivityLog;
-use baukit_auth::{access::Caller, client_grant::ManageUrl};
+use baukit_auth::{
+    access::{Caller, Selection},
+    client_grant::ManageUrl,
+};
 {% endif %}use baukit_core::{
     clock::SystemClock,
     rng::{OsSecretRng, SecretRngError},
@@ -71,27 +74,43 @@ pub enum TestItems {
 }
 
 impl ItemRepository for TestItems {
-    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
-        match self {
-            Self::InMemory(items) => items.list(owner_id).await,
-            Self::Postgres(items) => items.list(owner_id).await,
-            Self::Failing(items) => items.list(owner_id).await,
+{% if context.auth_enabled %}    async fn list(
+        &self,
+        owner_id: &str,
+        selection: Selection<'_>,
+    ) -> Result<Vec<Item>, RepositoryError> {
+{% else %}    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+{% endif %}        match self {
+            Self::InMemory(items) => items.list(owner_id{% if context.auth_enabled %}, selection{% endif %}).await,
+            Self::Postgres(items) => items.list(owner_id{% if context.auth_enabled %}, selection{% endif %}).await,
+            Self::Failing(items) => items.list(owner_id{% if context.auth_enabled %}, selection{% endif %}).await,
         }
     }
 
-    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
-        match self {
-            Self::InMemory(items) => items.get(owner_id, id).await,
-            Self::Postgres(items) => items.get(owner_id, id).await,
-            Self::Failing(items) => items.get(owner_id, id).await,
+{% if context.auth_enabled %}    async fn get(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Option<Item>, RepositoryError> {
+{% else %}    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+{% endif %}        match self {
+            Self::InMemory(items) => items.get(owner_id, id{% if context.auth_enabled %}, selection{% endif %}).await,
+            Self::Postgres(items) => items.get(owner_id, id{% if context.auth_enabled %}, selection{% endif %}).await,
+            Self::Failing(items) => items.get(owner_id, id{% if context.auth_enabled %}, selection{% endif %}).await,
         }
     }
 
-{% if context.auth_enabled %}    async fn revision(&self, owner_id: &str, id: Uuid) -> Result<Option<i64>, RepositoryError> {
+{% if context.auth_enabled %}    async fn revision(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Option<i64>, RepositoryError> {
         match self {
-            Self::InMemory(items) => items.revision(owner_id, id).await,
-            Self::Postgres(items) => items.revision(owner_id, id).await,
-            Self::Failing(items) => items.revision(owner_id, id).await,
+            Self::InMemory(items) => items.revision(owner_id, id, selection).await,
+            Self::Postgres(items) => items.revision(owner_id, id, selection).await,
+            Self::Failing(items) => items.revision(owner_id, id, selection).await,
         }
     }
 

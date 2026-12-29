@@ -96,7 +96,7 @@ pub(crate) fn must_ask_first(
     scopes: &[&'static str],
 ) -> Option<MustAskFirst> {
     let needed: Vec<_> = scopes.iter().copied().map(Permission::new).collect();
-    principal.caller()?.must_ask_first(&needed)
+    principal.credential().must_ask_first(&needed)
 }
 
 /// The denial when the user limited the credential to chosen objects and the tool, resource or prompt

@@ -1,5 +1,5 @@
 {% if context.auth_enabled %}use baukit_auth::{
-    access::Permission,
+    access::{Permission, Touches},
     client_grant::{RecheckError, recheck_started_job},
 };
 use baukit_core::clock::SystemClock;
@@ -34,8 +34,8 @@ impl DemoJobHandler {
     /// Ends the job as cancelled when the token or the OAuth client that asked for it lost its
     /// permission in the meantime.
     ///
-    /// A job that writes calls [`recheck_started_job`] in the transaction of that write instead. This job
-    /// names no object, so it is refused for a credential that the user limited to chosen objects.
+    /// A job that writes calls [`recheck_started_job`] in the transaction of that write instead. Name
+    /// every object that the job touches. A credential that the user limited to other ones is refused.
     async fn check_requester(
         &self,
         job: &ClaimedJob,
@@ -53,7 +53,7 @@ impl DemoJobHandler {
             payload.requested_by.via,
             payload.requested_by.needed.as_ref(),
             DECLARED_FOR_ITEM_CREATED,
-            &[],
+            &[Touches::new(ITEMS_WRITE, &[payload.item_id])],
             &SystemClock,
         )
         .await;

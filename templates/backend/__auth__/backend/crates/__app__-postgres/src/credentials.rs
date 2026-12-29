@@ -1,6 +1,6 @@
 use baukit_auth::{
     ApiTokenAuditAccount, ApiTokenStoreError, Principal,
-    access::{Caller, Permission},
+    access::{Caller, Permission, Touches},
     client_grant::{GrantOwner, GrantOwnerError, RecheckError},
 };
 use baukit_core::clock::SystemClock;
@@ -65,8 +65,21 @@ async fn credential_owner(
         .ok_or(RepositoryError::PermissionDenied)
 }
 
+fn recheck_error(error: RecheckError) -> RepositoryError {
+    match error {
+        RecheckError::GrantRequired(denial) => RepositoryError::GrantRequired(denial),
+        RecheckError::InactiveToken => RepositoryError::InactiveToken,
+        RecheckError::PermissionDenied => RepositoryError::PermissionDenied,
+        RecheckError::MustAskFirst(denial) => RepositoryError::MustAskFirst(denial),
+        RecheckError::SelectionUnsupported(denial) => RepositoryError::SelectionUnsupported(denial),
+        RecheckError::OutsideSelection => RepositoryError::OutsideSelection,
+        RecheckError::LimitReached(denial) => RepositoryError::GrantLimitReached(denial),
+        error => RepositoryError::unavailable(error),
+    }
+}
+
 /// Checks that the caller still may use `needed`, and holds its token or grant until the
-/// transaction ends.
+/// transaction ends. It names no object, so it refuses a caller that the user limited to chosen ones.
 ///
 /// Call it after the statements of the write and before an audit entry. A revoke locks the
 /// credential first and the audit log second, so the other order can deadlock.
@@ -83,18 +96,24 @@ pub(crate) async fn recheck(
     caller
         .recheck(connection, user_id, needed, &SystemClock)
         .await
-        .map_err(|error| match error {
-            RecheckError::GrantRequired(denial) => RepositoryError::GrantRequired(denial),
-            RecheckError::InactiveToken => RepositoryError::InactiveToken,
-            RecheckError::PermissionDenied => RepositoryError::PermissionDenied,
-            RecheckError::MustAskFirst(denial) => RepositoryError::MustAskFirst(denial),
-            RecheckError::SelectionUnsupported(denial) => {
-                RepositoryError::SelectionUnsupported(denial)
-            }
-            RecheckError::OutsideSelection => RepositoryError::OutsideSelection,
-            RecheckError::LimitReached(denial) => RepositoryError::GrantLimitReached(denial),
-            error => RepositoryError::unavailable(error),
-        })
+        .map_err(recheck_error)
+}
+
+/// Like [`recheck`], for a write that touched `touched`. The caller still has to reach these objects.
+pub(crate) async fn recheck_objects(
+    connection: &mut PgConnection,
+    caller: &Caller,
+    subject: &str,
+    touched: &[Touches<'_>],
+) -> Result<(), RepositoryError> {
+    if caller.is_session() {
+        return Ok(());
+    }
+    let user_id = credential_owner(&mut *connection, subject).await?;
+    caller
+        .recheck_objects(connection, user_id, touched, &SystemClock)
+        .await
+        .map_err(recheck_error)
 }
 
 {% if context.worker %}/// Names the credential that a job acts for and what its start needed. Only a session has no `user_id`.

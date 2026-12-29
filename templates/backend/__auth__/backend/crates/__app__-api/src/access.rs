@@ -12,12 +12,17 @@ pub use {{ context.app_crate }}_ports::permissions::ITEMS_WRITE;
 
 use crate::openapi_document;
 
-const READ: Access = Granted(&[ITEMS_READ]);
-const WRITE: Access = Granted(&[ITEMS_WRITE]);
-const DELETE: Access = AsksFirst(&[ITEMS_DELETE]);
+const READ: Access = Granted(&[ITEMS_READ]).selects();
+const WRITE: Access = Granted(&[ITEMS_WRITE]).selects();
+const DELETE: Access = AsksFirst(&[ITEMS_DELETE]).selects();
+const CREATE: Access = Granted(&[ITEMS_WRITE]);
+const PULL: Access = Granted(&[ITEMS_READ]);
 
 /// The rule of each route. A route without one answers 403 to everyone, and [`access_table`] fails
 /// when the OpenAPI document has an operation without one.
+///
+/// `CREATE` and `PULL` have no [`selects`](Access::selects), so they are closed to a credential that the
+/// user limited to chosen items: a new item is not one of them, and a pull also names deleted items.
 ///
 /// `Public` also marks the routes that check their caller themselves:
 ///
@@ -26,11 +31,11 @@ const DELETE: Access = AsksFirst(&[ITEMS_DELETE]);
 {% endif %}{% if context.platform %}/// - `/platform/inbound` checks the signature of the hub.
 {% endif %}pub const ROUTES: &[Route] = &[
     (Method::GET, "/items", READ),
-    (Method::POST, "/items", WRITE),
+    (Method::POST, "/items", CREATE),
     (Method::GET, "/items/{id}", READ),
     (Method::PUT, "/items/{id}", WRITE),
     (Method::DELETE, "/items/{id}", DELETE),
-    (Method::GET, "/sync/items", READ),
+    (Method::GET, "/sync/items", PULL),
     (Method::GET, "/me", SessionOnly),
     (Method::DELETE, "/me", SessionOnly),
     (Method::GET, "/me/export", SessionOnly),

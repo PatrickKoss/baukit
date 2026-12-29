@@ -4,7 +4,8 @@
 
 use std::{collections::BTreeMap, error::Error, num::NonZeroUsize};
 
-use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
+{% if context.auth_enabled %}use baukit_auth::access::Selection;
+{% endif %}use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
 use uuid::Uuid;
 
 {% if context.auth_enabled %}use crate::support::{database, sessions};
@@ -199,13 +200,20 @@ impl<R: ItemRepository> DifferentialSubject<Command> for Subject<R> {
 {% endif %}                Observed::Deleted,
             ),
             Command::Get { owner, item } => observe(
-                repository.get(&owner_key(owner), item_id(item)).await,
-                Observed::Item,
+{% if context.auth_enabled %}                repository
+                    .get(&owner_key(owner), item_id(item), Selection::EVERY)
+                    .await,
+{% else %}                repository.get(&owner_key(owner), item_id(item)).await,
+{% endif %}                Observed::Item,
             ),
-            Command::List { owner } => {
+{% if context.auth_enabled %}            Command::List { owner } => observe(
+                repository.list(&owner_key(owner), Selection::EVERY).await,
+                Observed::Items,
+            ),
+{% else %}            Command::List { owner } => {
                 observe(repository.list(&owner_key(owner)).await, Observed::Items)
             }
-            Command::PullFrom {
+{% endif %}            Command::PullFrom {
                 owner,
                 revision,
                 limit,

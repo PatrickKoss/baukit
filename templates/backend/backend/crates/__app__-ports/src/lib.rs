@@ -9,14 +9,12 @@ pub mod permissions;
 
 {% if context.auth_enabled %}{% if context.worker %}use baukit_audit::Via;
 {% endif %}use baukit_auth::{
-{% if context.worker %}    access::{Caller, NeededPermissions},
+    access::{Caller, {% if context.worker %}NeededPermissions, {% endif %}Selection},
     ask_first::MustAskFirst,
     chosen_objects::SelectionUnsupported,
     client_grant::GrantRequired,
     credential_usage::GrantLimitReached,
-{% else %}    access::Caller, ask_first::MustAskFirst, chosen_objects::SelectionUnsupported,
-    client_grant::GrantRequired, credential_usage::GrantLimitReached,
-{% endif %}};
+};
 {% endif %}{% if context.worker %}use serde::{Deserialize, Serialize};
 {% endif %}{% if context.auth_enabled or context.worker %}
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
@@ -36,21 +34,27 @@ pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
 {% if context.auth_enabled %}///
 /// A write checks in its own transaction that the caller still may do it, so a token or an OAuth
 /// client that the user revoked meanwhile changes nothing.
+///
+/// A read takes the items that the caller may reach, and a write reads them from the caller. An item
+/// outside them is the same as one that does not exist.
 {% endif %}pub trait ItemRepository: Send + Sync + 'static {
     fn list<'a>(
         &'a self,
         owner_id: &'a str,
-    ) -> impl Future<Output = Result<Vec<Item>, RepositoryError>> + Send + 'a;
+{% if context.auth_enabled %}        selection: Selection<'a>,
+{% endif %}    ) -> impl Future<Output = Result<Vec<Item>, RepositoryError>> + Send + 'a;
     fn get<'a>(
         &'a self,
         owner_id: &'a str,
         id: Uuid,
-    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
+{% if context.auth_enabled %}        selection: Selection<'a>,
+{% endif %}    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
 {% if context.auth_enabled %}    /// The revision of the item, for an action that waits until the user approves it.
     fn revision<'a>(
         &'a self,
         owner_id: &'a str,
         id: Uuid,
+        selection: Selection<'a>,
     ) -> impl Future<Output = Result<Option<i64>, RepositoryError>> + Send + 'a;
     fn create<'a>(
         &'a self,

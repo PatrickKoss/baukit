@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
-{% if context.auth_enabled %}use baukit_auth::access::Caller;
+{% if context.auth_enabled %}use baukit_auth::access::{Caller, Selection};
 {% endif %}use baukit_sync::horizon::{% if context.auth_enabled %}{PullCursorError, check_pull_cursor}{% else %}check_pull_cursor{% endif %};
 use uuid::Uuid;
 
@@ -14,7 +14,8 @@ use {{ context.app_crate }}_domain::ItemPullPage;
 use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
-
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::permissions::{ITEMS_DELETE, ITEMS_WRITE};
+{% endif %}
 /// An item, the order it was created in and the revision of its last write. A deleted item
 /// keeps its entry as a tombstone.
 #[derive(Clone)]
@@ -96,25 +97,46 @@ fn change(stored: &Stored) -> ItemChange {
 }
 
 impl ItemRepository for InMemoryItemRepository {
-    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
-        let state = self.read();
+{% if context.auth_enabled %}    async fn list(
+        &self,
+        owner_id: &str,
+        selection: Selection<'_>,
+    ) -> Result<Vec<Item>, RepositoryError> {
+{% else %}    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+{% endif %}        let state = self.read();
         let mut live: Vec<&Stored> = state
             .owned(owner_id)
-            .filter(|stored| !stored.deleted)
+            .filter(|stored| !stored.deleted{% if context.auth_enabled %} && selection.allows(stored.item.id){% endif %})
             .collect();
         live.sort_by_key(|stored| (stored.created, stored.item.id));
         Ok(live.into_iter().map(|stored| stored.item.clone()).collect())
     }
 
-    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+{% if context.auth_enabled %}    async fn get(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Option<Item>, RepositoryError> {
+{% else %}    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+{% endif %}        Ok(self
+            .read()
+            .live(owner_id, id)
+{% if context.auth_enabled %}            .filter(|_| selection.allows(id))
+{% endif %}            .map(|stored| stored.item.clone()))
+    }
+
+{% if context.auth_enabled %}    async fn revision(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Option<i64>, RepositoryError> {
         Ok(self
             .read()
             .live(owner_id, id)
-            .map(|stored| stored.item.clone()))
-    }
-
-{% if context.auth_enabled %}    async fn revision(&self, owner_id: &str, id: Uuid) -> Result<Option<i64>, RepositoryError> {
-        Ok(self.read().live(owner_id, id).map(|stored| stored.revision))
+            .filter(|_| selection.allows(id))
+            .map(|stored| stored.revision))
     }
 
 {% endif %}    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
@@ -135,11 +157,12 @@ impl ItemRepository for InMemoryItemRepository {
         Ok(item)
     }
 
-    async fn update(&self, {% if context.auth_enabled %}_caller: &Caller, {% endif %}item: Item) -> Result<Option<Item>, RepositoryError> {
+    async fn update(&self, {% if context.auth_enabled %}caller: &Caller, {% endif %}item: Item) -> Result<Option<Item>, RepositoryError> {
         let mut state = self.write();
         let Some(created) = state
             .live(&item.owner_id, item.id)
-            .map(|stored| stored.created)
+{% if context.auth_enabled %}            .filter(|_| caller.selection(ITEMS_WRITE).allows(item.id))
+{% endif %}            .map(|stored| stored.created)
         else {
             return Ok(None);
         };
@@ -156,13 +179,15 @@ impl ItemRepository for InMemoryItemRepository {
 
     async fn delete({% if context.auth_enabled %}
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         owner_id: &str,
         id: Uuid,
     {% else %}&self, owner_id: &str, id: Uuid{% endif %}) -> Result<bool, RepositoryError> {
         let mut state = self.write();
-        if state.live(owner_id, id).is_none() {
-            return Ok(false);
+{% if context.auth_enabled %}        let reached = caller.selection(ITEMS_DELETE).allows(id);
+        if !reached || state.live(owner_id, id).is_none() {
+{% else %}        if state.live(owner_id, id).is_none() {
+{% endif %}            return Ok(false);
         }
         let revision = state.next_revision(owner_id);
         if let Some(stored) = state.items.get_mut(&(owner_id.to_owned(), id)) {

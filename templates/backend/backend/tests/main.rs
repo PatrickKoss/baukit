@@ -6,6 +6,7 @@
 {% endif %}mod app_role;
 {% if context.auth_enabled %}mod auth_conformance;
 mod browser_session_erasure;
+mod chosen_objects;
 {% endif %}mod composed;
 mod config_loader;
 mod conformance;

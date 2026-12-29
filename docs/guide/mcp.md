@@ -256,7 +256,9 @@ fn policy(
   help. Reads go on.
 - When the user wants to approve each use of a permission, a tool with `asks_first: true` stores the action and
   returns `ApprovalRequired` as its error, with the code `approval_required`, the `actionId` and the `manageUrl`.
-  A tool with `asks_first: false` answers `must_ask_first` and does not run.
+  A tool with `asks_first: false` answers `must_ask_first` and does not run. Under a policy without
+  `ClientGrantPolicy`, every tool answers `must_ask_first` to an API token that has to ask, so wrap the policy when
+  the product offers askable permissions.
 - When the user limited the client to chosen objects, a tool with `selects: false` answers `selection_unsupported`, and
   `tools/list` leaves it out. So does every resource and prompt. A tool with `selects: true` filters its queries with
   `Principal::selection`, and an object that is not chosen does not exist for it.

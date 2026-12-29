@@ -15,7 +15,7 @@ pub use feed_scopes::{FeedClientGrants, FeedSignIns};
 pub use pending_actions::{DeletedItem, ProductActionRunner};
 pub use selectable_items::SelectableItems;
 
-use baukit_auth::access::Caller;
+use baukit_auth::access::{Caller, Selection, Touches};
 {% endif %}{% if context.worker %}use baukit_jobs::{JobTrace, NewJob, PostgresJobStore};
 
 {% endif %}use baukit_sync::{
@@ -112,7 +112,7 @@ pub const SYNCED_TABLES: &[TombstoneTable] = &[TombstoneTable::new(
 /// Namespace of the UUIDv5 that keys an owner's sync counter and rows.
 const OWNER_NAMESPACE: Uuid = Uuid::from_u128(0x6a3f_2c1e_8d4b_4f7a_9e05_b1c2_d3e4_f5a6);
 
-const TOMBSTONE_ITEM: &str = "UPDATE items SET name = NULL, deleted_at = now(), updated_at = GREATEST(now(), items.updated_at + interval '1 millisecond'), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL";
+const TOMBSTONE_ITEM: &str = "UPDATE items SET name = NULL, deleted_at = now(), updated_at = GREATEST(now(), items.updated_at + interval '1 millisecond'), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL{% if context.auth_enabled %} AND ($4::uuid[] IS NULL OR id = ANY($4)){% endif %}";
 
 /// The `owner_id` of an owner's items and sync counter: a UUIDv5 of the owner key, so every
 /// replica derives the same partition without a lookup.
@@ -211,14 +211,21 @@ impl PostgresItemRepository {
 
 impl ItemRepository for PostgresItemRepository {
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
-        let mut connection = self.connection().await?;
+{% if context.auth_enabled %}    async fn list(
+        &self,
+        owner_id: &str,
+        selection: Selection<'_>,
+    ) -> Result<Vec<Item>, RepositoryError> {
+{% else %}    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+{% endif %}        let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
             "SELECT id, name FROM items WHERE owner_id = $1 AND deleted_at IS NULL \
-             ORDER BY created_at, id",
+{% if context.auth_enabled %}             AND ($2::uuid[] IS NULL OR id = ANY($2)) \
+{% endif %}             ORDER BY created_at, id",
         )
         .bind(sync_owner_id(owner_id))
-        .fetch_all(&mut *connection)
+{% if context.auth_enabled %}        .bind(selection.as_sql())
+{% endif %}        .fetch_all(&mut *connection)
         .await
         .map(|rows| {
             rows.into_iter()
@@ -229,27 +236,43 @@ impl ItemRepository for PostgresItemRepository {
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
-        let mut connection = self.connection().await?;
+{% if context.auth_enabled %}    async fn get(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Option<Item>, RepositoryError> {
+{% else %}    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+{% endif %}        let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
-            "SELECT id, name FROM items WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL",
-        )
+{% if context.auth_enabled %}            "SELECT id, name FROM items WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL \
+             AND ($3::uuid[] IS NULL OR id = ANY($3))",
+{% else %}            "SELECT id, name FROM items WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL",
+{% endif %}        )
         .bind(sync_owner_id(owner_id))
         .bind(id)
-        .fetch_optional(&mut *connection)
+{% if context.auth_enabled %}        .bind(selection.as_sql())
+{% endif %}        .fetch_optional(&mut *connection)
         .await
         .map(|row| row.map(|row| item_from_row(owner_id, row)))
         .map_err(RepositoryError::unavailable)
     }
 
 {% if context.auth_enabled %}    #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn revision(&self, owner_id: &str, id: Uuid) -> Result<Option<i64>, RepositoryError> {
+    async fn revision(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Option<i64>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_scalar(
-            "SELECT revision FROM items WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL",
+            "SELECT revision FROM items WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL \
+             AND ($3::uuid[] IS NULL OR id = ANY($3))",
         )
         .bind(sync_owner_id(owner_id))
         .bind(id)
+        .bind(selection.as_sql())
         .fetch_optional(&mut *connection)
         .await
         .map_err(RepositoryError::unavailable)
@@ -313,19 +336,23 @@ impl ItemRepository for PostgresItemRepository {
             "UPDATE items SET name = $3, revision = $4, \
              updated_at = GREATEST(now(), items.updated_at + interval '1 millisecond') \
              WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL \
-             RETURNING id, name",
+{% if context.auth_enabled %}             AND ($5::uuid[] IS NULL OR id = ANY($5)) \
+{% endif %}             RETURNING id, name",
         )
         .bind(owner)
         .bind(item.id)
         .bind(&item.name)
         .bind(revision)
-        .fetch_optional(&mut *transaction)
+{% if context.auth_enabled %}        .bind(caller.selection(ITEMS_WRITE).as_sql())
+{% endif %}        .fetch_optional(&mut *transaction)
         .await
         .map_err(RepositoryError::unavailable)?;
         let Some(updated) = updated else {
             return Ok(None);
         };
-{% if context.auth_enabled %}        credentials::recheck(&mut transaction, caller, &item.owner_id, &[ITEMS_WRITE]).await?;
+{% if context.auth_enabled %}        let changed = [updated.0];
+        let touched = [Touches::new(ITEMS_WRITE, &changed)];
+        credentials::recheck_objects(&mut transaction, caller, &item.owner_id, &touched).await?;
         self.record_activity(
             &mut transaction,
             caller,
@@ -357,13 +384,16 @@ impl ItemRepository for PostgresItemRepository {
             .bind(owner)
             .bind(id)
             .bind(revision)
-            .execute(&mut *transaction)
+{% if context.auth_enabled %}            .bind(caller.selection(ITEMS_DELETE).as_sql())
+{% endif %}            .execute(&mut *transaction)
             .await
             .map_err(RepositoryError::unavailable)?;
         if tombstoned.rows_affected() != 1 {
             return Ok(false);
         }
-{% if context.auth_enabled %}        credentials::recheck(&mut transaction, caller, owner_id, &[ITEMS_DELETE]).await?;
+{% if context.auth_enabled %}        let deleted = [id];
+        let touched = [Touches::new(ITEMS_DELETE, &deleted)];
+        credentials::recheck_objects(&mut transaction, caller, owner_id, &touched).await?;
         self.record_activity(
             &mut transaction,
             caller,
