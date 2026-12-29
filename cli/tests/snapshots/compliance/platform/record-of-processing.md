@@ -23,6 +23,7 @@ Sign users in, keep their sessions and erase their account on request.
 | `baukit_auth_browser_sessions.subject` | user id | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
 | `client_grants.label` | user content | Art. 6(1)(b) GDPR | until the account is erased, so a revoked OAuth client stays out |
 | `client_grants.owner_id` | user id | Art. 6(1)(b) GDPR | until the account is erased, so a revoked OAuth client stays out |
+| `credential_usage.owner_id` | user id | Art. 6(1)(b) GDPR | 30 days after the day it counts, then purged by the daily maintenance run |
 | `erasure_fences.subject_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept so a replayed sign-in cannot recreate an erased account |
 | `erasure_operations.key_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept as proof that an erasure ran |
 | `erasure_operations.subject_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept as proof that an erasure ran |
@@ -117,6 +118,7 @@ Store and return the items a user saves.
 | `baukit_auth_browser_sessions` | deleted by `erase_subject_browser_sessions` | exempt: encrypted credentials; returning them would hand out live tokens |
 | `client_grants` | deleted by `erase_owner_client_grants` | `GET /me/export` |
 | `consent_records` | deleted by `withdraw_and_erase_consents` | `GET /me/export` |
+| `credential_usage` | deleted by `erase_owner_credential_usage` | exempt: daily counters of writes; the export has the writes themselves in the activity feed |
 | `erasure_fences` | exempt: holds only a hash of the erased subject, needed to keep the erasure in force | exempt: holds no data about a living account |
 | `erasure_operations` | exempt: holds only hashes of the erased subject, kept to prove Art. 17 erasure | exempt: holds no data about a living account |
 | `items` | deleted by `DELETE FROM items WHERE owner_id = $1` | `GET /me/export` |

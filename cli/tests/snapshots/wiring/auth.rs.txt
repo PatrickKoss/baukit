@@ -356,7 +356,8 @@ use crate::{
 use crate::{ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, security_txt_router};
 
 const HSTS_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
-const BROWSER_SESSION_ROUTES: [&str; 3] = [
+const BROWSER_SESSION_ROUTES: [&str; 4] = [
+    "/auth/session/return",
     "/auth/session/exchange",
     "/auth/session/refresh",
     "/auth/session/logout",
