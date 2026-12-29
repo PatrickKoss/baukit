@@ -6,7 +6,7 @@ use bytes::Bytes;
 use uuid::Uuid;
 
 use super::{AuditArchiveError, SegmentKind, SegmentObject, SegmentPart, segment::object_key};
-use crate::{ArchiveError, ArchiveStore};
+use crate::{ArchiveDigest, ArchiveError, ArchiveStore};
 
 /// Where the archive writes its objects.
 #[derive(Clone, Debug)]
@@ -58,6 +58,27 @@ impl<S: ArchiveStore> ArchiveStores<S> {
             Self::Two { first, second } => {
                 first.delete(&key).await?;
                 second.delete(&key).await
+            }
+        }
+    }
+
+    /// Reads an object back from every store that got one of its `copies`.
+    pub(super) async fn read_copies(
+        &self,
+        kind: SegmentKind,
+        segment: Uuid,
+        part: SegmentPart,
+        digest: &ArchiveDigest,
+        copies: i64,
+    ) -> Result<Bytes, ArchiveError> {
+        let key = object_key(kind, segment, part)?;
+        match self {
+            Self::Two { first, second } if copies > 1 => {
+                second.read_verified(&key, digest).await?;
+                first.read_verified(&key, digest).await
+            }
+            Self::One(store) | Self::Two { first: store, .. } => {
+                store.read_verified(&key, digest).await
             }
         }
     }

@@ -11,15 +11,18 @@ mod cleanup;
 mod error;
 #[cfg(test)]
 mod fixture;
+mod job;
 mod limits;
 mod lines;
 mod postgres;
 mod postgres_activity;
 mod postgres_cleanup;
 mod postgres_feed_keys;
+mod postgres_verify;
 mod segment;
 mod service;
 mod stores;
+mod verify;
 
 pub use activity_segment::{
     ActivityBlock, ActivitySegment, ArchivedActivity, ArchivedActor, open_activity_block,
@@ -28,7 +31,13 @@ pub use activity_service::{ActivityArchive, ArchivedFeeds};
 pub use chain_segment::ChainSegment;
 pub use cleanup::RemovedFromArchive;
 pub use error::AuditArchiveError;
+pub(crate) use job::describe_archive_metrics;
+pub use job::{
+    ARCHIVE_BROKEN_CHAINS_METRIC, ARCHIVE_JOB_TYPE, ARCHIVE_OLDEST_DUE_METRIC, ARCHIVE_RUNS_METRIC,
+    AuditArchiveJob,
+};
 pub use postgres_feed_keys::ActivityFeedKeyRows;
 pub use segment::{SegmentError, SegmentKind, SegmentObject, SegmentPart};
 pub use service::{ArchivedChains, AuditArchive};
 pub use stores::ArchiveStores;
+pub use verify::VerifiedArchives;

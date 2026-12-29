@@ -120,6 +120,11 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityArchive<S, K,
         Ok(done)
     }
 
+    /// The age in seconds of the oldest entry that is due.
+    pub(super) async fn oldest_due_age(&self) -> Result<Option<f64>, AuditArchiveError> {
+        self.tables.oldest_due_age().await
+    }
+
     /// Every entry of `owner` that has not expired, newest first, from PostgreSQL and from the archive. It is
     /// for the answer to an access request and not for a page of the feed.
     ///

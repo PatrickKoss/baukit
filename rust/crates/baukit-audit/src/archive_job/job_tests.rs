@@ -1,0 +1,152 @@
+//! Docker-gated tests of the job, run by a real worker.
+
+use std::sync::Arc;
+
+use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
+use baukit_runtime::ShutdownToken;
+use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+use super::*;
+use crate::archive_job::{
+    activity_fixture::{ActivityFixture, OWNER},
+    fixture::{OLD_DAYS, TestResult, main_of},
+};
+
+const JOB_MIGRATIONS: [&str; 10] = [
+    baukit_jobs::POSTGRES_MIGRATION_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0003_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0004_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0005_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0006_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0007_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+];
+const WAIT: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_millis(10);
+
+/// The runs by result, the broken chains and the age of the oldest due entry.
+#[derive(Debug, Default, PartialEq)]
+struct Metrics {
+    runs: Vec<(String, u64)>,
+    broken: Option<f64>,
+    oldest: Option<f64>,
+}
+
+/// Runs the job until its first attempt is over.
+async fn run_once(fixture: &ActivityFixture) -> Result<Metrics, Box<dyn std::error::Error>> {
+    let pool = &fixture.base.pool;
+    for migration in JOB_MIGRATIONS {
+        sqlx::raw_sql(migration).execute(pool).await?;
+    }
+    let store = PostgresJobStore::new(pool.clone());
+    let chains = fixture.base.archive(fixture.stores.clone()).await?;
+    let job = AuditArchiveJob::new(chains, store.clone())?.with_activity(fixture.archive().await?);
+    job.enqueue_initial(Timestamp::now()).await?;
+    let recurring = job.recurring();
+    let config = WorkerConfig {
+        poll_interval: POLL,
+        ..WorkerConfig::default()
+    };
+    let runner =
+        WorkerRunner::new(Arc::new(store), Arc::new(job), config)?.with_recurring(recurring)?;
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    let shutdown = ShutdownToken::new(Duration::from_secs(1));
+    let worker = tokio::spawn(runner.run(shutdown.clone()));
+    let ended = tokio::time::timeout(WAIT, async {
+        let mut ended = false;
+        while !ended {
+            tokio::time::sleep(POLL).await;
+            ended = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM job_outbox \
+                 WHERE status = 'succeeded' OR last_error IS NOT NULL)",
+            )
+            .fetch_one(pool)
+            .await?;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await;
+    shutdown.trigger();
+    worker.await??;
+    ended??;
+    let mut found = Metrics::default();
+    for (key, _, _, value) in snapshotter.snapshot().into_vec() {
+        match (key.key().name(), value) {
+            (ARCHIVE_RUNS_METRIC, DebugValue::Counter(count)) => {
+                let result = key.key().labels().map(|label| label.value().to_owned());
+                found.runs.extend(result.map(|result| (result, count)));
+            }
+            (ARCHIVE_BROKEN_CHAINS_METRIC, DebugValue::Gauge(value)) => {
+                found.broken = Some(value.into_inner());
+            }
+            (ARCHIVE_OLDEST_DUE_METRIC, DebugValue::Gauge(value)) => {
+                found.oldest = Some(value.into_inner());
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_slot_archives_both_logs_and_schedules_the_next() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.base.mixed_chain("tenant-a").await?;
+    fixture.record(OWNER, 1, OLD_DAYS).await?;
+
+    let found = run_once(&fixture).await?;
+
+    assert_eq!(found.runs, [("completed".to_owned(), 1)]);
+    assert_eq!((found.broken, found.oldest), (Some(0.0), Some(0.0)));
+    assert_eq!(fixture.base.rows(&main_of("tenant-a")?).await?.len(), 1);
+    assert_eq!(fixture.hot().await?, 0);
+    let pending: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM job_outbox WHERE status = 'pending'")
+            .fetch_one(&fixture.base.pool)
+            .await?;
+    assert_eq!(pending, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_slot_without_the_store_fails_and_reports_the_age() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    let all = fixture.base.mixed_chain("tenant-a").await?;
+    fixture.store.set_reachable(false);
+
+    let found = run_once(&fixture).await?;
+
+    assert_eq!(found.runs, [("failed".to_owned(), 1)]);
+    let days = found.oldest.ok_or("no age")? / Duration::from_secs(86_400).as_secs_f64();
+    assert!((119.0..121.0).contains(&days), "{days}");
+    assert_eq!(fixture.base.rows(&main_of("tenant-a")?).await?, all);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_broken_archive_is_counted_and_stops_no_other_step() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.base.mixed_chain("tenant-a").await?;
+    let archive = fixture.base.archive(fixture.stores.clone()).await?;
+    archive.archive_chains().await?;
+    let headers = fixture.store.keys().into_iter();
+    for object in headers.filter(|key| key.as_str().ends_with("headers")) {
+        fixture.store.delete(&object).await?;
+    }
+    fixture.base.mixed_chain("tenant-b").await?;
+
+    let found = run_once(&fixture).await?;
+
+    assert_eq!(found.runs, [("completed".to_owned(), 1)]);
+    assert_eq!(found.broken, Some(1.0));
+    assert_eq!(fixture.base.rows(&main_of("tenant-b")?).await?.len(), 1);
+    Ok(())
+}

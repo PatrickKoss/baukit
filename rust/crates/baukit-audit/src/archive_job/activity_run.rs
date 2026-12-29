@@ -3,12 +3,13 @@ use std::time::Instant;
 use baukit_core::clock::Clock;
 use baukit_credential_vault::managed::KeyRingStore;
 use baukit_telemetry::tracing;
+use baukit_trace::protocol_event;
 use jiff_sqlx::Timestamp as SqlxTimestamp;
 use uuid::Uuid;
 
 use super::{
     ActivitySegment, ArchiveStores, AuditArchiveError,
-    limits::RUN_TIME,
+    limits::{ACTIVITY, MODEL, RUN_TIME},
     postgres::Committed,
     postgres_activity::{ActivityTables, Feeds, SealedFeeds},
     postgres_feed_keys::FeedKeys,
@@ -57,7 +58,11 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
                 .ok_or(AuditArchiveError::Overdue)?,
         };
         let begun = tables.begin(run.id, stores.copies()).await?;
-        Ok(begun.then_some(run))
+        if !begun {
+            return Ok(None);
+        }
+        protocol_event!(MODEL, ACTIVITY, "Begin");
+        Ok(Some(run))
     }
 
     /// Archives up to `rows` entries of the days that begin at `start`.
@@ -80,7 +85,9 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
     }
 
     pub(super) async fn give_up(&self) -> Result<(), AuditArchiveError> {
-        self.tables.give_up(self.id).await
+        self.tables.give_up(self.id).await?;
+        protocol_event!(MODEL, ACTIVITY, "GiveUp");
+        Ok(())
     }
 
     async fn move_batch(
@@ -134,7 +141,9 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
         if self.clock.instant() >= self.deadline {
             return Err(AuditArchiveError::Overdue);
         }
-        match self.tables.commit(self.id, sealed, feeds).await? {
+        let committed = self.tables.commit(self.id, sealed, feeds).await?;
+        protocol_event!(MODEL, ACTIVITY, "Commit", { stored: matches!(committed, Committed::Stored(_)) });
+        match committed {
             Committed::Stored(entries) => Ok(FeedsOutcome::Stored(entries)),
             Committed::Changed => Ok(FeedsOutcome::Changed),
             Committed::Lost => Err(AuditArchiveError::Overdue),

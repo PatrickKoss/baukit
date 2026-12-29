@@ -65,6 +65,17 @@ impl ActivityTables {
         .await?)
     }
 
+    /// The age in seconds of the entry that [`Self::oldest_due`] finds.
+    pub(super) async fn oldest_due_age(&self) -> Result<Option<f64>, AuditArchiveError> {
+        let oldest = self.oldest_due().await?;
+        Ok(
+            sqlx::query_scalar("SELECT extract(epoch FROM now() - $1::timestamptz)::float8")
+                .bind(oldest)
+                .fetch_one(self.tables.pool())
+                .await?,
+        )
+    }
+
     pub(super) async fn begin(
         &self,
         segment: Uuid,

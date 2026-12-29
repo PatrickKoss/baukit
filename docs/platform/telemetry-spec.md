@@ -260,6 +260,9 @@ one, is older than three intervals plus five minutes. A failed iteration logs `b
 |---|---|---|
 | `audit_chain_verifications_total` | counter | `outcome` (`intact`, `broken`, `error`) |
 | `audit_chain_broken_tenants` | gauge | none |
+| `audit_archive_runs_total` | counter | `result` (`completed`, `incomplete`, `failed`) |
+| `audit_archive_oldest_due_age_seconds` | gauge | none |
+| `audit_archive_broken_chains` | gauge | none |
 
 `ChainVerification::verify_all` adds one sample per tenant and then sets the gauge to the number of
 broken chains. If it could not read a chain, it returns an error and does not set the gauge to zero. A break logs `audit chain broken` at `error` with the reason and the first failing

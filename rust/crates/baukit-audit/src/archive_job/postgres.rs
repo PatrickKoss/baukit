@@ -287,6 +287,22 @@ impl ArchiveTables {
         Ok(oldest.map(|(_, key)| key))
     }
 
+    /// The age in seconds of the oldest due entry among `chains`.
+    pub(super) async fn oldest_due_age(
+        &self,
+        chains: &[AuditChain],
+    ) -> Result<Option<f64>, AuditArchiveError> {
+        let kinds: Vec<&str> = chains.iter().map(|chain| chain.as_str()).collect();
+        Ok(sqlx::query_scalar(
+            "SELECT extract(epoch FROM now() - min(oldest_at))::float8 FROM baukit_audit_archive_chains \
+             WHERE kind = ANY ($1) AND oldest_at < now() - make_interval(days => $2)",
+        )
+        .bind(kinds)
+        .bind(DUE_DAYS)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Keeps the chain away from the runs of the next day.
     pub(super) async fn hold_back(&self, key: &ChainKey) -> Result<(), AuditArchiveError> {
         sqlx::query(

@@ -76,6 +76,8 @@ pub fn describe_metrics() {
         BROKEN_TENANTS_METRIC,
         "Tenants with an audit chain that failed the last verification pass"
     );
+    #[cfg(feature = "archive-job")]
+    crate::archive_job::describe_archive_metrics();
 }
 
 impl<L: AuditLog> ChainVerification<L> {

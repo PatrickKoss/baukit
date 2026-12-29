@@ -13,6 +13,8 @@ use super::{
     limits::{BATCH_ROWS, DUE_DAYS, MAX_SEGMENTS},
     postgres::ArchiveTables,
     postgres_cleanup::CleanupTables,
+    postgres_verify::VerifyTables,
+    verify::{ArchiveVerification, VerifiedArchives},
 };
 use crate::{ArchiveStore, AuditChain, RetentionPolicy};
 
@@ -124,6 +126,30 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
         }
         .run()
         .await
+    }
+
+    /// Reads every object of every archived chain back and checks that the entries link up from the first
+    /// archived one to the first entry row. [`ChainVerification`](crate::ChainVerification) checks the rest of
+    /// the chain. A broken chain is a result and not an error.
+    ///
+    /// # Errors
+    ///
+    /// [`AuditArchiveError`] when a store or the database fails, or when an object has a later format. The
+    /// other chains are checked in the last case.
+    pub async fn verify_chains(&self) -> Result<VerifiedArchives, AuditArchiveError> {
+        self.verification().run().await
+    }
+
+    pub(super) fn verification(&self) -> ArchiveVerification<'_, S> {
+        ArchiveVerification {
+            tables: VerifyTables::new(&self.tables),
+            stores: &self.stores,
+        }
+    }
+
+    /// The age in seconds of the oldest entry that is due, also of a chain that waits after an error.
+    pub(super) async fn oldest_due_age(&self) -> Result<Option<f64>, AuditArchiveError> {
+        self.tables.oldest_due_age(self.chains()).await
     }
 
     const fn chains(&self) -> &'static [AuditChain] {

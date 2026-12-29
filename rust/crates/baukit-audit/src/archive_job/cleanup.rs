@@ -1,9 +1,10 @@
 use baukit_telemetry::tracing;
+use baukit_trace::protocol_event;
 use jiff_sqlx::ToSqlx as _;
 
 use super::{
-    ArchiveStores, AuditArchiveError, SegmentPart,
-    limits::REMOVAL_ROUNDS,
+    ArchiveStores, AuditArchiveError, SegmentKind, SegmentPart,
+    limits::{ACTIVITY, CHAIN, MODEL, REMOVAL_ROUNDS},
     postgres_cleanup::{CleanupTables, Removal},
 };
 use crate::{ArchiveStore, DataClass, RetentionPolicy, retention::count};
@@ -79,7 +80,9 @@ impl<S: ArchiveStore> Cleanup<'_, S> {
         self.stores
             .delete(removal.kind, removal.segment, part)
             .await?;
-        self.tables.forget_object(removal.segment, part).await
+        self.tables.forget_object(removal.segment, part).await?;
+        protocol_event!(MODEL, stream(removal.kind), "DeletePayload");
+        Ok(())
     }
 
     async fn end_segments(&self) -> Result<(), AuditArchiveError> {
@@ -90,7 +93,9 @@ impl<S: ArchiveStore> Cleanup<'_, S> {
                 break;
             }
             for front in fronts {
-                self.tables.end_front(front).await?;
+                if self.tables.end_front(front).await? {
+                    protocol_event!(MODEL, CHAIN, "EndSegment");
+                }
             }
         }
         Ok(())
@@ -110,12 +115,23 @@ impl<S: ArchiveStore> Cleanup<'_, S> {
                         .await?;
                 }
                 self.tables.mark_emptied(removal.segment).await?;
+                protocol_event!(MODEL, stream(removal.kind), "DeleteObjects");
             }
         }
         self.tables.forget_emptied().await
     }
 }
 
+const fn stream(kind: SegmentKind) -> &'static str {
+    match kind {
+        SegmentKind::Chain(_) => CHAIN,
+        SegmentKind::Activity => ACTIVITY,
+    }
+}
+
 #[cfg(test)]
 #[path = "cleanup_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "trace-validation"))]
+mod trace_tests;

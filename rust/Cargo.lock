@@ -335,6 +335,7 @@ dependencies = [
  "baukit-runtime",
  "baukit-telemetry",
  "baukit-test",
+ "baukit-trace",
  "bytes",
  "jiff 1.0.0",
  "jiff-sqlx",

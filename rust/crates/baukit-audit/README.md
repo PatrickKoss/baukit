@@ -539,6 +539,31 @@ until the segment expires. Pass `ActivityFeedKeyRows` to the rotation of the rin
 `entries` returns the whole feed from both places at once, without pages. It is for the answer to an access request.
 `ActivityLog::list` reads only PostgreSQL. A segment goes when its last entry is 400 days old.
 
+### Verification of the archive
+
+`verify_chains` reads every object of every archived chain back, from both stores when there are two, and checks that the
+entries link up from the first archived one to the first entry row. `ChainVerification` checks the chain from that row on.
+A missing or changed object is a broken chain. A store that does not answer is an error.
+
+This reads the whole archive each time, so its cost grows with the archive.
+
+### The job
+
+`AuditArchiveJob` runs all of it once a day: it verifies, archives the chains, archives the activity log and deletes what
+expired. A step that fails does not keep the later ones from their work.
+
+```rust
+let job = AuditArchiveJob::new(archive, job_store)?.with_activity(feeds);
+job.enqueue_initial(now).await?;
+let recurring = job.recurring();
+```
+
+| Metric | Meaning |
+| --- | --- |
+| `audit_archive_runs_total{result}` | `completed`, `incomplete` when a chain was held back after an error, `failed` |
+| `audit_archive_oldest_due_age_seconds` | The age of the oldest entry that should be in the archive, 0 when there is none |
+| `audit_archive_broken_chains` | Chains whose archive failed the last verification |
+
 ### After a restore
 
 After you restore PostgreSQL from a backup, the objects of segments stored after the backup have no row. Nothing deletes

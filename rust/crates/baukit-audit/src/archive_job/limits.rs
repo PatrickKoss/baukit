@@ -1,5 +1,10 @@
 use std::time::Duration;
 
+/// The model of a run and of the cleanup, `models/AuditArchive`.
+pub(super) const MODEL: &str = "AuditArchive";
+pub(super) const CHAIN: &str = "chain";
+pub(super) const ACTIVITY: &str = "activity";
+
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// Entries stay in PostgreSQL for three months.
