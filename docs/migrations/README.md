@@ -15,7 +15,8 @@ Most changes are in code that your product started from. Let Git merge them inst
   flags that you used for your product.
 - For each file that differs between the two renders, run
   `git merge-file <your file> <old render> <new render>`. Copy the files that are only in the new render.
-- Resolve the conflicts, then read `backend/crates/<app>-api/src/access.rs` line by line. Step 4 says why.
+- Resolve the conflicts, then check your own routes in `backend/crates/<app>-api/src/access.rs`. A rule that ends in
+  `_CHOSEN` needs a filter in the handler. Step 4 says why.
 
 Without the CLI of your old version, compare the new render with your own files by hand.
 
@@ -65,11 +66,11 @@ Without the CLI of your old version, compare the new render with your own files 
      spawned work that must outlive a failed or deferred attempt to that token.
 4. Backends with API tokens or OAuth client grants: add daily write and spend limits, pending actions and chosen
    objects to your code and data inventory.
-   - **Check your own routes in `access.rs` first.** The template's `READ`, `WRITE` and `DELETE` now end in
-     `.selects()`, which opens a route to a credential that the user limited to chosen objects. If your own route uses
-     one of them and does not filter by `caller.selection(..)`, that credential reads or changes all of its data. The
-     compiler does not report it. Give such a route the new `PULL` (read) or `CREATE` (write), which have no
-     `selects()`. For another permission, use `Granted(&[..])` without `selects()`.
+   - In `access.rs`, `READ` and `WRITE` keep their meaning: they are closed to a credential that the user limited to
+     chosen objects. The item routes use the new `READ_CHOSEN`, `WRITE_CHOSEN` and `DELETE_CHOSEN`, which end in
+     `.selects()` and open a route to such a credential. Use them for your own route only if its handler filters by
+     `caller.selection(..)`. Otherwise that credential reads all of its data, and the compiler does not report it.
+     `DELETE` is gone. If your own route uses it, declare a rule without `selects()` for it.
    - Copy the new files `pending_actions.rs` and `selectable.rs` of `<app>-api`, `pending_actions.rs` of
      `<app>-ports`, `pending_actions.rs` and `selectable_items.rs` of `<app>-postgres`, and the tests
      `chosen_objects.rs`, `pending_actions.rs` and `write_fence.rs`. Declare them in each `lib.rs` and in

@@ -12,17 +12,18 @@ pub use {{ context.app_crate }}_ports::permissions::ITEMS_WRITE;
 
 use crate::openapi_document;
 
-const READ: Access = Granted(&[ITEMS_READ]).selects();
-const WRITE: Access = Granted(&[ITEMS_WRITE]).selects();
-const DELETE: Access = AsksFirst(&[ITEMS_DELETE]).selects();
-const CREATE: Access = Granted(&[ITEMS_WRITE]);
-const PULL: Access = Granted(&[ITEMS_READ]);
+const READ: Access = Granted(&[ITEMS_READ]);
+const WRITE: Access = Granted(&[ITEMS_WRITE]);
+const READ_CHOSEN: Access = Granted(&[ITEMS_READ]).selects();
+const WRITE_CHOSEN: Access = Granted(&[ITEMS_WRITE]).selects();
+const DELETE_CHOSEN: Access = AsksFirst(&[ITEMS_DELETE]).selects();
 
 /// The rule of each route. A route without one answers 403 to everyone, and [`access_table`] fails
 /// when the OpenAPI document has an operation without one.
 ///
-/// `CREATE` and `PULL` have no [`selects`](Access::selects), so they are closed to a credential that the
-/// user limited to chosen items: a new item is not one of them, and a pull also names deleted items.
+/// `READ` and `WRITE` are closed to a credential that the user limited to chosen items: a new item is not
+/// one of them, and a pull also names deleted items. The rules that end in `_CHOSEN` open a route to it with
+/// [`selects`](Access::selects), so use them only where the handler filters by the caller's selection.
 ///
 /// `Public` also marks the routes that check their caller themselves:
 ///
@@ -30,12 +31,12 @@ const PULL: Access = Granted(&[ITEMS_READ]);
 {% if context.mcp %}/// - `/mcp` checks an access token of its own audience, and answers 405 to GET and DELETE.
 {% endif %}{% if context.platform %}/// - `/platform/inbound` checks the signature of the hub.
 {% endif %}pub const ROUTES: &[Route] = &[
-    (Method::GET, "/items", READ),
-    (Method::POST, "/items", CREATE),
-    (Method::GET, "/items/{id}", READ),
-    (Method::PUT, "/items/{id}", WRITE),
-    (Method::DELETE, "/items/{id}", DELETE),
-    (Method::GET, "/sync/items", PULL),
+    (Method::GET, "/items", READ_CHOSEN),
+    (Method::POST, "/items", WRITE),
+    (Method::GET, "/items/{id}", READ_CHOSEN),
+    (Method::PUT, "/items/{id}", WRITE_CHOSEN),
+    (Method::DELETE, "/items/{id}", DELETE_CHOSEN),
+    (Method::GET, "/sync/items", READ),
     (Method::GET, "/me", SessionOnly),
     (Method::DELETE, "/me", SessionOnly),
     (Method::GET, "/me/export", SessionOnly),
