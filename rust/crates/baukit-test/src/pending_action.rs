@@ -377,15 +377,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn approval_runs_once_and_blocks_agents_other_owners_lost_roles_and_ended_credentials() {
+    async fn approval_runs_once_and_blocks_agents_other_owners_and_lost_roles() {
         let runs = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&runs);
-        let clock = StepClock::new(Timestamp::UNIX_EPOCH);
         let store = InMemoryPendingActionStore::new(move |_| {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })
-        .with_clock(clock.clone());
+        .with_clock(StepClock::new(Timestamp::UNIX_EPOCH));
 
         let agent = token_caller(OWNER_A, Uuid::from_u128(10));
         let session = Caller::from_principal(&Principal::new("alice").with_session());
@@ -433,6 +432,20 @@ mod tests {
             Err(PendingActionError::Decided(PendingActionState::Done))
         ));
         assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn approval_cancels_the_question_of_an_ended_credential_and_an_expired_one() {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&runs);
+        let clock = StepClock::new(Timestamp::UNIX_EPOCH);
+        let store = InMemoryPendingActionStore::new(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .with_clock(clock.clone());
+        let agent = token_caller(OWNER_A, Uuid::from_u128(10));
+        let session = Caller::from_principal(&Principal::new("alice").with_session());
 
         let q2 = NewPendingAction::new(
             OWNER_A,
@@ -448,7 +461,7 @@ mod tests {
             store.approve(&session, OWNER_A, a2.id).await,
             Err(PendingActionError::Decided(PendingActionState::Cancelled))
         ));
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert_eq!(runs.load(Ordering::SeqCst), 0);
 
         let agent2 = token_caller(OWNER_A, Uuid::from_u128(11));
         let q3 = NewPendingAction::new(
@@ -465,7 +478,7 @@ mod tests {
             store.approve(&session, OWNER_A, a3.id).await,
             Err(PendingActionError::Decided(PendingActionState::Cancelled))
         ));
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert_eq!(runs.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
