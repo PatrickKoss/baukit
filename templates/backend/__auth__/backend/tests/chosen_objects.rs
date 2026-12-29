@@ -1,7 +1,10 @@
 //! API tokens and OAuth clients that the user limited to chosen items, on PostgreSQL.
 
+use std::time::Duration;
+
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 {% if context.mcp and context.auth_oidc %}use crate::support::{
@@ -220,5 +223,40 @@ async fn the_user_chooses_from_their_own_items_only() -> TestResult {
         .send(&session, Method::POST, "/api-tokens", body)
         .await?;
     refused.assert(StatusCode::BAD_REQUEST, "invalid_resources");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn limited_writes_do_not_lock_unchosen_items() -> TestResult {
+    let world = World::start().await?;
+    let items = two_items(&world).await?;
+    let token = limited_token(&world, &items.chosen).await?;
+    let other_id = Uuid::parse_str(&items.other)?;
+    let path = format!("/items/{}", items.other);
+
+    let mut lock = world.pool.begin().await?;
+    let locked: Uuid = sqlx::query_scalar("SELECT id FROM items WHERE id = $1 FOR UPDATE")
+        .bind(other_id)
+        .fetch_one(&mut *lock)
+        .await?;
+    assert_eq!(locked, other_id);
+
+    let limit = Duration::from_secs(5);
+    let updated = timeout(
+        limit,
+        world.send(&token, Method::PUT, &path, json!({ "name": "renamed" })),
+    )
+    .await??;
+    assert_eq!(updated.status, StatusCode::NOT_FOUND, "{}", updated.body);
+
+    let deleted = timeout(
+        limit,
+        world.send(&token, Method::DELETE, &path, Value::Null),
+    )
+    .await??;
+    assert_eq!(deleted.status, StatusCode::NOT_FOUND, "{}", deleted.body);
+
+    lock.rollback().await?;
     Ok(())
 }
