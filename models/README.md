@@ -88,7 +88,7 @@ Each model starts with a header that names its plan id, the code it guards and a
 catch:
 
 ```tla
-\* M-02: the lease and attempt fence of one job_outbox row.
+\* M-02: the lease and claim fence of one job_outbox row.
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `old` -> `new`
 \* Omits: rust/crates/baukit-jobs/src/store.rs::cleanup_terminal_jobs (deletes ended rows, which no slot can claim)
@@ -181,7 +181,7 @@ TraceIncomplete` and `CHECK_DEADLOCK FALSE`, plus the model's constants.
 One JSON object per line, keys in this order, no whitespace:
 
 ```json
-{"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w1/s2","event":"Claim","args":{"attempt":2,"worker":"w1"},"state":{"attempt":2,"locked_by":"w1","status":"running"}}
+{"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w2/s3","event":"Claim","args":{"attempt":2,"claim":2,"worker":"w2"},"state":{"attempt":2,"lease_live":true,"locked_by":"w2","status":"running"}}
 ```
 
 `seq` orders the line, `clock` is a Lamport clock, `node` names the emitter. In a single-process trace

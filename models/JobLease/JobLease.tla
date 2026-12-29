@@ -18,7 +18,7 @@
 \* Omits: rust/crates/baukit-jobs/src/store.rs::request_cancellation_by_key_prefix_on (sets the same columns as `RequestCancel`, for the rows with one key prefix)
 \* Omits: rust/crates/baukit-jobs/src/store/enqueue.rs::enqueue_deduplicated_on (decides whether a row is created, and the model starts with the row)
 \* Omits: rust/crates/baukit-jobs/src/store/lease.rs::complete_lease_despite_cancellation_in_transaction (ErasureSaga models it)
-\* Synced: 13a976cffa8513e4e97ccf78a95ca6dca553f8aa
+\* Synced: d1253968e04a40310a2b8f395335d3dd8420d2ed
 (* One job_outbox row, runner slots that share a worker id, lease expiry and
    renewal, cancellation, releases, a requeue after a failure, work that outlives
    its attempt, and the row lock of a handler's open transaction. See README.md
