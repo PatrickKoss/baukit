@@ -232,15 +232,10 @@ pub fn run(map: &PlatformMap, root: &Path, mode: Mode) -> Result<(Vec<String>, b
 /// Writes one file of the GitOps repository and returns the report line.
 pub(super) fn write(root: &Path, path: &str, text: &str) -> Result<String> {
     let target = root.join(path);
-    let parent = target.parent().unwrap_or(root);
-    fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("creating a temporary file in {}", parent.display()))?;
-    io::Write::write_all(&mut temp, text.as_bytes())
-        .with_context(|| format!("writing {}", target.display()))?;
-    temp.persist(&target)
-        .map_err(|error| error.error)
-        .with_context(|| format!("writing {}", target.display()))?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    fs::write(&target, text).with_context(|| format!("writing {}", target.display()))?;
     Ok(format!("wrote {path}"))
 }
 
