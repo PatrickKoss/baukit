@@ -5959,12 +5959,13 @@ EXPO_PUBLIC_PRIVACY_POLICY_URL=
 EXPO_PUBLIC_TERMS_URL=
 EXPO_PUBLIC_ACCESSIBILITY_URL=
 
-=== 178 mobile/.gitignore
+=== 206 mobile/.gitignore
 node_modules/
 .expo/
 expo-env.d.ts
-android/
-ios/
+/android/
+/ios/
+/modules/*/android/build/
 ios-build/
 .qa/
 maestro-debug/

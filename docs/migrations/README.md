@@ -374,8 +374,14 @@ crates and packages your product uses.
     - Copy `mobile/app/settings/permissions.tsx`, `mobile/src/permissions/` and `mobile/src/test/permissions-api.ts`.
       Merge the changes in `mobile/app/_layout.tsx`, `mobile/src/routes.ts`, `mobile/src/action-button.tsx`,
       `mobile/src/localization/i18n.ts`, `mobile/src/settings/` and `mobile/.maestro/`.
-    - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It is a native module, so build and release a new app. An
-      over-the-air update does not bring it.
+    - Copy the folder `mobile/modules/recent-apps-picture/`. It hides the app's picture in Android's list of recent apps
+      while the secret of a new token is on the screen. In `mobile/.gitignore`, change `android/` to `/android/` and
+      `ios/` to `/ios/`, and add `/modules/*/android/build/`. With the old lines Git ignores the Kotlin code of the
+      module. Add `src/permissions/recent-apps.android.ts!` to `entry` in `mobile/knip.json`.
+      Copy `build-android.sh`, `build-ios.sh` and `test_android.py` from `mobile/scripts/qa/` too: a changed file
+      in `mobile/modules/` now starts a new prebuild.
+    - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It and the folder above are native code, so build and release
+      a new app. An over-the-air update does not bring them, and the page then keeps the secret covered.
     - Give each permission in `backend/permissions.json` a text in `mobile/src/permissions/permission-labels.ts`, in each
       language. A test compares the two files.
     - Add the route `settings/permissions` to each of your tests that renders the root layout.
