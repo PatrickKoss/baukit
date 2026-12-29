@@ -192,6 +192,16 @@ fn a_named_fixture_folder_may_pin_other_versions() -> Result<()> {
     let (passed, output) = pin_check(root)?;
     assert!(passed, "{output}");
 
+    let broken = "backend/tests/fixtures/old-app/web/package.json";
+    write(root, broken, "{ broken on purpose")?;
+    let (passed, output) = pin_check(root)?;
+    assert!(passed, "{output}");
+    for file in ["Dockerfile", ".nvmrc", "package.json"] {
+        fs::remove_file(root.join("backend/tests/fixtures/old-app").join(file))?;
+    }
+    let (passed, output) = pin_check(root)?;
+    assert!(passed, "{output}");
+
     write(root, "backend/tests/fixtures/old-app-2/.nvmrc", "18.0.0\n")?;
     let (passed, output) = pin_check(root)?;
     assert!(!passed && output.contains("old-app-2/.nvmrc"), "{output}");

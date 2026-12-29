@@ -226,6 +226,22 @@ class RealmReconcilerTests(unittest.TestCase):
                     )
                     self.assertEqual(api.realm_value[field], desired_value)
 
+    def test_the_languages_of_the_realm_load_and_reconcile(self):
+        languages = {
+            "internationalizationEnabled": True,
+            "supportedLocales": ["en", "de"],
+            "defaultLocale": "de",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reconcile.json"
+            path.write_text(json.dumps({**self.config, "realmFields": list(languages)}))
+            config = reconcile_keycloak.load_reconcile_config(path)
+        api = FakeApi({"realm": "fixture", "internationalizationEnabled": False})
+        reconcile_keycloak.RealmReconciler(api).reconcile(
+            {**self.desired, **languages}, config, set()
+        )
+        self.assertEqual({field: api.realm_value[field] for field in languages}, languages)
+
     def test_template_realm_settings_are_reconcilable(self):
         realm_source = (SCRIPT_DIRECTORY.parent / "keycloak" / "realm.json").read_text()
         realm_fields = realm_source.split('  "users":', 1)[0]
