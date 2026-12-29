@@ -69,12 +69,7 @@ impl ActivityLabels for ItemLabels {
             return Ok(labels);
         }
         let mut connection = baukit_ops::acquire(&self.pool).await?;
-        let subject: Option<String> =
-            sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
-                .bind(owner)
-                .fetch_optional(&mut *connection)
-                .await?;
-        let Some(subject) = subject else {
+        let Some(subject) = credentials::subject(&mut connection, owner).await? else {
             return Ok(labels);
         };
         let names: Vec<(Uuid, String)> = sqlx::query_as(

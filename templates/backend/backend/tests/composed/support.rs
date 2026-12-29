@@ -16,7 +16,7 @@ use tower::ServiceExt as _;
 
 use crate::support::openapi_responses::conforming;
 use crate::support::ports::InMemoryPorts;
-{% if context.auth_enabled %}use crate::support::ports::{test_consent, test_credentials};
+{% if context.auth_enabled %}use crate::support::ports::{test_consent, test_credentials, test_pending_actions};
 use crate::support::sessions::{self, AUDIENCE};
 {% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
@@ -153,6 +153,7 @@ pub async fn compose_with<V: IdentityVerifier>(
             erasure,
             consent: test_consent()?,
             credentials: test_credentials()?,
+            pending_actions: test_pending_actions()?,
             activity: crate::support::ports::test_activity(),
         },
         auth: verifier,

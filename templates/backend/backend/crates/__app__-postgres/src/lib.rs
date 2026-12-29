@@ -5,11 +5,13 @@ pub use platform::*;
 mod credentials;
 mod erasure;
 mod feed_scopes;
+mod pending_actions;
 {% endif %}mod fenced;
 
 {% if context.auth_enabled %}pub use activity::ItemLabels;
 pub use erasure::PostgresProfileErasure;
 pub use feed_scopes::{FeedClientGrants, FeedSignIns};
+pub use pending_actions::{DeletedItem, ProductActionRunner};
 
 use baukit_auth::access::Caller;
 {% endif %}{% if context.worker %}use baukit_jobs::{JobTrace, NewJob, PostgresJobStore};
@@ -238,7 +240,20 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
-    #[tracing::instrument(skip_all, err(level = "warn"))]
+{% if context.auth_enabled %}    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn revision(&self, owner_id: &str, id: Uuid) -> Result<Option<i64>, RepositoryError> {
+        let mut connection = self.connection().await?;
+        sqlx::query_scalar(
+            "SELECT revision FROM items WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL",
+        )
+        .bind(sync_owner_id(owner_id))
+        .bind(id)
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(RepositoryError::unavailable)
+    }
+
+{% endif %}    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn create({% if context.auth_enabled %}&self, caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
         let owner = sync_owner_id(&item.owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;

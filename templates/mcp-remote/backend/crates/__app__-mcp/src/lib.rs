@@ -107,6 +107,7 @@ pub fn tool_definitions() -> Vec<ScopedTool> {
             json!({"type":"object","oneOf":[{"type":"object","properties":{"items":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string"}},"required":["id","name"],"additionalProperties":false}}},"required":["items"],"additionalProperties":false},{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"],"additionalProperties":false}]}),
         ),
         permissions: &[ITEMS_READ],
+        asks_first: false,
         annotations: Default::default(),
     }]
 }

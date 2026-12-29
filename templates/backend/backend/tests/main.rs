@@ -17,6 +17,7 @@ mod data_keys;
 {% endif %}{% if context.auth_enabled %}mod identity_erasure_conformance;
 mod identity_readiness;
 mod local_realm;
+mod pending_actions;
 {% endif %}mod log_level_mount;
 {% if context.mcp %}mod mcp_account_scope;
 {% endif %}mod openapi_drift;

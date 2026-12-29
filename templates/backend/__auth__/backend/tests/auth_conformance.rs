@@ -16,7 +16,7 @@ use tower::ServiceExt as _;
 
 use crate::support::{
     erasure,
-    ports::{self, InMemoryPorts, test_consent, test_credentials},
+    ports::{self, InMemoryPorts, test_consent, test_credentials, test_pending_actions},
     sessions::{self, AUDIENCE},
 };
 
@@ -82,6 +82,7 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
             credentials: test_credentials()?,
+            pending_actions: test_pending_actions()?,
             activity: crate::support::ports::test_activity(),
         },
         access_table()?,
@@ -247,6 +248,7 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
         erasure: fixture.erasure.clone(),
         consent: test_consent()?,
         credentials: test_credentials()?,
+        pending_actions: test_pending_actions()?,
         activity: crate::support::ports::test_activity(),
     });
     let mut options = RateLimitOptions::default();

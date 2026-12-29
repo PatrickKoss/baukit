@@ -113,7 +113,14 @@ impl ItemRepository for InMemoryItemRepository {
             .map(|stored| stored.item.clone()))
     }
 
-    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
+{% if context.auth_enabled %}    async fn revision(&self, owner_id: &str, id: Uuid) -> Result<Option<i64>, RepositoryError> {
+        Ok(self
+            .read()
+            .live(owner_id, id)
+            .map(|stored| stored.revision))
+    }
+
+{% endif %}    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
         let mut state = self.write();
         let key = (item.owner_id.clone(), item.id);
         if state.items.contains_key(&key) {

@@ -118,6 +118,7 @@ name = { category = "user-content", personal = true }
 token_hash = { category = "credential", personal = true }
 token_prefix = { category = "identifier", personal = false }
 grants = { category = "operational", personal = false }
+ask_first = { category = "operational", personal = false }
 write_limit_per_day = { category = "operational", personal = false }
 spend_limit_per_day = { category = "operational", personal = false }
 created_at = { category = "operational", personal = false }
@@ -139,6 +140,7 @@ issuer = { category = "operational", personal = false }
 client_id = { category = "identifier", personal = false }
 label = { category = "user-content", personal = true }
 permissions = { category = "operational", personal = false }
+ask_first = { category = "operational", personal = false }
 resources = { category = "operational", personal = false }
 write_limit_per_day = { category = "operational", personal = false }
 spend_limit_per_day = { category = "operational", personal = false }
@@ -147,6 +149,29 @@ expires_at = { category = "operational", personal = false }
 last_used_at = { category = "operational", personal = false }
 revoked_at = { category = "operational", personal = false }
 replaced_at = { category = "operational", personal = false }
+
+[tables.pending_actions]
+purpose = "account"
+retention = "an open action expires after 24 hours; a decided one loses its content at once and is purged after 30 days by the daily maintenance run"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "erase_owner_pending_actions" }
+export = { route = "GET /me/export" }
+
+[tables.pending_actions.columns]
+id = { category = "identifier", personal = false }
+owner_id = { category = "user-id", personal = true }
+via_kind = { category = "operational", personal = false }
+credential_id = { category = "identifier", personal = false }
+kind = { category = "operational", personal = false }
+permissions = { category = "operational", personal = false }
+payload = { category = "user-content", personal = true }
+payload_hash = { category = "identifier", personal = false }
+created_at = { category = "operational", personal = false }
+expires_at = { category = "operational", personal = false }
+decided_at = { category = "operational", personal = false }
+state = { category = "operational", personal = false }
+refused_at = { category = "operational", personal = false }
+refusal = { category = "operational", personal = false }
 
 [tables.credential_usage]
 purpose = "account"

@@ -4,12 +4,14 @@ use baukit_auth::{
     ApiTokenStoreError, Principal,
     access::Caller,
     client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
+    pending_action::PendingActionStoreError,
 };
 use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
 {% endif %}use uuid::Uuid;
 
 use {{ context.app_crate }}_api::ApiPorts;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
@@ -34,6 +36,7 @@ impl ApiPorts for FailingPorts {
     type Consent = FailingConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type PendingActions = super::ports::TestPendingActions;
     type Activity = baukit_audit::MemoryActivityLog;
     type ActivityLabels = super::ports::NoLabels;
 {% endif %}}
@@ -55,7 +58,11 @@ impl ItemRepository for FailingItemRepository {
         Err(outage())
     }
 
-    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, _item: Item{% else %}&self, _item: Item{% endif %}) -> Result<Item, RepositoryError> {
+{% if context.auth_enabled %}    async fn revision(&self, _owner_id: &str, _id: Uuid) -> Result<Option<i64>, RepositoryError> {
+        Err(outage())
+    }
+
+{% endif %}    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, _item: Item{% else %}&self, _item: Item{% endif %}) -> Result<Item, RepositoryError> {
         Err(outage())
     }
 
@@ -113,6 +120,16 @@ pub fn failing_credentials()
     let grants = InMemoryClientGrantStore::new();
     grants.fail_with(ClientGrantStoreError::new("the store is down"));
     credential_api(tokens, grants)
+}
+
+/// Pending actions over a store that fails every call.
+pub fn failing_pending_actions()
+-> Result<PendingActionApi<super::ports::TestPendingActions>, Box<dyn Error>> {
+    let actions = super::ports::test_pending_actions()?;
+    actions
+        .store
+        .fail_with(PendingActionStoreError::new("the store is down"));
+    Ok(actions)
 }
 
 /// A consent store that fails every call, so the consent routes answer 5xx.

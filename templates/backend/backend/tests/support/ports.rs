@@ -1,14 +1,22 @@
 {% if context.auth_enabled %}use std::{error::Error, sync::Arc};
 
 use baukit_audit::{ActivityError, MemoryActivityLog};
+use baukit_auth::{
+    client_grant::ManageUrl,
+    pending_action::{PendingAction, PendingActionError},
+};
 use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
-use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
+use baukit_test::{
+    FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore,
+    InMemoryPendingActionStore,
+};
 
 {% endif %}use baukit_test::{SeededSecretRng, SimClock};
 
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
 {% endif %}use {{ context.app_crate }}_api::ApiPorts;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+use {{ context.app_crate }}_api::PendingActionApi;
 {% endif %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
 use {{ context.app_crate }}_bin::credential_api;
@@ -44,6 +52,7 @@ impl ApiPorts for InMemoryPorts {
     type Consent = baukit_data_subject::consent::InMemoryConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type PendingActions = TestPendingActions;
     type Activity = MemoryActivityLog;
     type ActivityLabels = NoLabels;
 {% endif %}}{% if context.auth_enabled %}
@@ -68,6 +77,18 @@ pub fn test_credentials()
         InMemoryApiTokenStore::new(),
         InMemoryClientGrantStore::new(),
     )
+}
+
+/// Pending actions in memory. An approval changes nothing but the action.
+pub type TestPendingActions =
+    InMemoryPendingActionStore<fn(&PendingAction) -> Result<(), PendingActionError>>;
+
+/// Pending actions over an in-memory store.
+pub fn test_pending_actions() -> Result<PendingActionApi<TestPendingActions>, Box<dyn Error>> {
+    Ok(PendingActionApi {
+        store: Arc::new(InMemoryPendingActionStore::new(|_| Ok(()))),
+        manage_url: ManageUrl::new("https://app.example/settings/permissions")?,
+    })
 }
 
 /// Names nothing, so every entry of a feed shows its ids only.

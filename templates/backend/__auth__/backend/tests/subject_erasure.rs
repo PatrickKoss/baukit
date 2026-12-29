@@ -7,7 +7,9 @@ use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
 use baukit_auth::{
     NewApiToken, Principal,
     access::{Caller, Permission},
+    client_grant::ManageUrl,
     credential_usage::Spend,
+    pending_action::{NewPendingAction, PendingActionStore as _},
 };
 use baukit_core::{clock::SystemClock, error_text::error_without_values};
 use baukit_data_subject::consent::{
@@ -22,9 +24,10 @@ use uuid::Uuid;
 use crate::support::{browser_sessions, database, erasure, sessions};
 
 use {{ context.app_crate }}_bin::{audit_events, consent_store};
-use {{ context.app_crate }}_bin::{product_credentials, profile_erasure};
+use {{ context.app_crate }}_bin::{product_credentials, product_pending_actions, profile_erasure};
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_ports::ItemRepository as _;
+use {{ context.app_crate }}_ports::{pending_actions::DeleteItem, permissions::ITEMS_DELETE};
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 use {{ context.app_crate }}_postgres::sync_owner_id;
@@ -130,7 +133,8 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     let accounts = PostgresUserRepository::new(pool.clone(), store.clone());
     let credentials = product_credentials(pool, &accounts)?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
-    let token = NewApiToken::new("script", ["items:write"], expires_at)
+    let token = NewApiToken::new("script", ["items:write", "items:delete"], expires_at)
+        .with_ask_first(["items:delete"])
         .with_write_limit_per_day(NonZeroU32::MAX)
         .with_spend_limit_per_day(NonZeroU32::MAX);
     let token = credentials.tokens.issue(user.id, token).await?.token;
@@ -150,7 +154,22 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
         ..created
     };
     let renamed = sessions::system_writes(items.update(&script, item)).await?;
-    renamed.ok_or("the script renames the item")?;
+    let renamed = renamed.ok_or("the script renames the item")?;
+    let revision = items.revision(SUBJECT, renamed.id).await?;
+    let wanted = DeleteItem {
+        item_id: renamed.id,
+        revision: revision.ok_or("the item has a revision")?,
+    };
+    let question = NewPendingAction::new(
+        user.id,
+        &script,
+        DeleteItem::KIND,
+        &[ITEMS_DELETE],
+        serde_json::to_value(wanted)?,
+    )?;
+    let manage_url = ManageUrl::new("https://app.example/settings/permissions")?;
+    let actions = product_pending_actions(items, manage_url);
+    sessions::system_writes(actions.store.ask(question)).await?;
     let spend = Spend {
         operation_id: Uuid::now_v7(),
         units: 1,

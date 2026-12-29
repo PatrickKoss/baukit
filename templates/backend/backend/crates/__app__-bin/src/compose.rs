@@ -71,6 +71,7 @@ impl ApiPorts for ProductPorts {
     type Consent = crate::ProductConsentStore;
     type ApiTokens = crate::ProductApiTokenStore;
     type ClientGrants = crate::ProductClientGrantStore;
+    type PendingActions = crate::ProductPendingActionStore;
     type Activity = baukit_audit::PostgresActivityLog;
     type ActivityLabels = crate::ProductActivityLabels;
 {% elif context.platform %}    type Items = PostgresItemRepository;

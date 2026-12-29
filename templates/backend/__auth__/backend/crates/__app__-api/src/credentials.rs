@@ -16,6 +16,7 @@ use axum::{
 use baukit_auth::{
     ApiToken, ApiTokenError, ApiTokenService, MAX_API_TOKEN_LIFETIME, NewApiToken, Principal,
     access::{Permission, permissions_schema},
+    ask_first::AskFirstChange,
     client_grant::{
         ClientGrant, ClientGrantChange, ClientGrantError, ClientGrantService, LimitChange,
     },
@@ -93,6 +94,10 @@ pub struct PermissionDto {
     pub action: String,
     /// A newly connected OAuth client gets this permission when its token asks for it.
     pub on_by_default: bool,
+    /// The user can choose to approve each use. Absent when they cannot.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub askable: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -103,6 +108,8 @@ pub struct ApiTokenDto {
     /// The first characters of the token, so a person can tell two tokens apart.
     pub display_prefix: String,
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user.
+    pub ask_first: BTreeSet<String>,
     /// Most writes on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<u32>, minimum = 1)]
@@ -129,6 +136,7 @@ impl ApiTokenDto {
             name: token.name,
             display_prefix: token.display_prefix,
             permissions: token.grants,
+            ask_first: token.ask_first,
             write_limit_per_day: token.write_limit_per_day,
             spend_limit_per_day: token.spend_limit_per_day,
             created_at: token.created_at,
@@ -150,6 +158,8 @@ pub struct CreatedApiTokenDto {
     pub name: String,
     pub display_prefix: String,
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user.
+    pub ask_first: BTreeSet<String>,
     /// Most writes on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<u32>, minimum = 1)]
@@ -172,6 +182,10 @@ pub struct CreateApiTokenRequest {
     pub name: String,
     #[schema(min_items = 1, max_items = 64)]
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user. Without it the product
+    /// decides.
+    #[schema(max_items = 64)]
+    pub ask_first: Option<BTreeSet<String>>,
     /// Most writes on one day in UTC. Without it there is no limit.
     #[schema(value_type = Option<u32>, minimum = 1)]
     pub write_limit_per_day: Option<NonZeroU32>,
@@ -192,6 +206,8 @@ pub struct AgentGrantDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user.
+    pub ask_first: BTreeSet<String>,
     /// Most writes on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<u32>, minimum = 1)]
@@ -218,6 +234,7 @@ impl AgentGrantDto {
             client_id: grant.client_id,
             label: grant.label,
             permissions: grant.permissions,
+            ask_first: grant.ask_first,
             write_limit_per_day: grant.write_limit_per_day,
             spend_limit_per_day: grant.spend_limit_per_day,
             created_at: grant.created_at,
@@ -237,6 +254,10 @@ pub struct ChangeAgentGrantRequest {
     pub label: Option<String>,
     #[schema(max_items = 64)]
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user. Without it they stay.
+    #[serde(default)]
+    #[schema(value_type = Option<BTreeSet<String>>, max_items = 64)]
+    pub ask_first: AskFirstChange,
     /// Most writes on one day in UTC. Without it the limit stays, and `null` removes it.
     #[serde(default)]
     #[schema(value_type = Option<u32>, minimum = 1)]
@@ -268,7 +289,7 @@ pub(crate) fn credential_routes<P: ApiPorts>() -> Router<ApiState<P>> {
         )
 }
 
-async fn owner_of<P: ApiPorts>(
+pub(crate) async fn owner_of<P: ApiPorts>(
     state: &ApiState<P>,
     principal: &Principal,
 ) -> Result<Uuid, ApiError> {
@@ -330,6 +351,7 @@ async fn create_api_token<P: ApiPorts>(
     let now = Timestamp::now();
     let lifetime = SignedDuration::from_hours(request.expires_in_days * HOURS_PER_DAY);
     let wanted = NewApiToken {
+        ask_first: request.ask_first,
         write_limit_per_day: request.write_limit_per_day,
         spend_limit_per_day: request.spend_limit_per_day,
         ..NewApiToken::new(request.name, request.permissions, now + lifetime)
@@ -346,6 +368,7 @@ async fn create_api_token<P: ApiPorts>(
         name: shown.name,
         display_prefix: shown.display_prefix,
         permissions: shown.permissions,
+        ask_first: shown.ask_first,
         write_limit_per_day: shown.write_limit_per_day,
         spend_limit_per_day: shown.spend_limit_per_day,
         created_at: shown.created_at,
@@ -414,6 +437,7 @@ async fn change_agent_grant<P: ApiPorts>(
     let change = ClientGrantChange {
         label: request.label,
         permissions: request.permissions,
+        ask_first: request.ask_first,
         write_limit_per_day: request.write_limit_per_day,
         spend_limit_per_day: request.spend_limit_per_day,
         expires_at: request.expires_at,

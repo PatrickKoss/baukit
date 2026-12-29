@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use crate::support::{
     database,
-    ports::test_credentials,
+    ports::test_credentials, test_pending_actions,
     sessions::{self, AUDIENCE},
 };
 
@@ -68,6 +68,7 @@ impl ApiPorts for DeletingPorts {
     type Consent = PostgresConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type PendingActions = TestPendingActions;
     type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
     type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
 }
@@ -86,6 +87,7 @@ impl ApiPorts for RetainingPorts {
     type Consent = PostgresConsentStore;
     type ApiTokens = InMemoryApiTokenStore;
     type ClientGrants = InMemoryClientGrantStore;
+    type PendingActions = TestPendingActions;
     type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
     type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
 }
@@ -207,6 +209,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
                         ConsentConfig::default().policy()?,
                     ),
                     credentials: test_credentials().map_err(|error| error.to_string())?,
+                    pending_actions: test_pending_actions().map_err(|error| error.to_string())?,
                     activity: crate::support::ports::test_activity(),
                 },
                 access_table_under(self.prefix)?,
@@ -510,6 +513,7 @@ async fn retaining_adapter()
                 ConsentConfig::default().policy()?,
             ),
             credentials: test_credentials().map_err(|error| error.to_string())?,
+            pending_actions: test_pending_actions().map_err(|error| error.to_string())?,
             activity: crate::support::ports::test_activity(),
         },
         access_table()?,

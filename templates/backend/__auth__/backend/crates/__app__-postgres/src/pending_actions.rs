@@ -1,0 +1,135 @@
+use baukit_auth::{
+    access::Caller,
+    pending_action::{ActionRun, ActionRunner, PendingAction, PendingActionStoreError},
+};
+use baukit_sync::trace::TracedRow;
+use jiff::Timestamp;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use uuid::Uuid;
+
+use {{ context.app_crate }}_ports::activity::ItemActivity;
+use {{ context.app_crate }}_ports::pending_actions::DeleteItem;
+
+use crate::{
+    ITEMS_TABLE, PostgresItemRepository, TOMBSTONE_ITEM, allocate_revision, credentials,
+    sync_owner_id,
+};
+
+/// Runs what the user approved, in the transaction of the approval. Add a kind of action here.
+#[derive(Clone)]
+pub struct ProductActionRunner {
+    items: PostgresItemRepository,
+}
+
+impl ProductActionRunner {
+    #[must_use]
+    pub const fn new(items: PostgresItemRepository) -> Self {
+        Self { items }
+    }
+}
+
+/// An item that an approval deleted.
+#[derive(Debug)]
+pub struct DeletedItem {
+    subject: String,
+    owner: Uuid,
+    item: Uuid,
+    revision: i64,
+}
+
+impl ActionRunner for ProductActionRunner {
+    type Done = DeletedItem;
+
+    async fn begin(
+        &self,
+        pool: &PgPool,
+    ) -> Result<Transaction<'static, Postgres>, PendingActionStoreError> {
+        baukit_erasure::begin_fenced_write(pool)
+            .await
+            .map_err(PendingActionStoreError::new)
+    }
+
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn run_in(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        _caller: &Caller,
+        action: &PendingAction,
+    ) -> Result<ActionRun<DeletedItem>, PendingActionStoreError> {
+        let Some(wanted) = DeleteItem::from_action(action) else {
+            return Ok(ActionRun::Outdated);
+        };
+        let subject = credentials::subject(&mut **transaction, action.owner_id)
+            .await
+            .map_err(PendingActionStoreError::new)?;
+        let Some(subject) = subject else {
+            return Ok(ActionRun::Outdated);
+        };
+        let owner = sync_owner_id(&subject);
+        let revision = allocate_revision(transaction, owner)
+            .await
+            .map_err(PendingActionStoreError::new)?;
+        let unchanged = sqlx::query(
+            "SELECT 1 FROM items \
+             WHERE owner_id = $1 AND id = $2 AND revision = $3 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(owner)
+        .bind(wanted.item_id)
+        .bind(wanted.revision)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(PendingActionStoreError::new)?;
+        if unchanged.is_none() {
+            return Ok(ActionRun::Outdated);
+        }
+        sqlx::query(TOMBSTONE_ITEM)
+            .bind(owner)
+            .bind(wanted.item_id)
+            .bind(revision)
+            .execute(&mut **transaction)
+            .await
+            .map_err(PendingActionStoreError::new)?;
+        Ok(ActionRun::Done(DeletedItem {
+            subject,
+            owner,
+            item: wanted.item_id,
+            revision,
+        }))
+    }
+
+    async fn record_in(
+        &self,
+        connection: &mut PgConnection,
+        caller: &Caller,
+        _action: &PendingAction,
+        done: &DeletedItem,
+        _at: Timestamp,
+    ) -> Result<(), PendingActionStoreError> {
+        self.items
+            .record_activity(
+                connection,
+                caller,
+                &done.subject,
+                ItemActivity::Deleted,
+                done.item,
+            )
+            .await
+            .map_err(PendingActionStoreError::new)
+    }
+
+    async fn commit(
+        &self,
+        transaction: Transaction<'static, Postgres>,
+        done: DeletedItem,
+    ) -> Result<(), PendingActionStoreError> {
+        let row = TracedRow {
+            table: ITEMS_TABLE,
+            id: done.item,
+            live: false,
+        };
+        self.items
+            .commit_write(transaction, done.owner, done.revision, row)
+            .await
+            .map_err(PendingActionStoreError::new)
+    }
+}

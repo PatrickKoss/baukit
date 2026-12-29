@@ -4,13 +4,16 @@ use baukit_auth::{
     ApiTokenFormat, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, PostgresApiTokenStore,
     access::Permission,
     client_grant::{ClientGrantService, ClientGrantStore, ManageUrl, PostgresClientGrantStore},
+    pending_action::PostgresPendingActionStore,
 };
 use baukit_config::{BaukitConfig, Environment};
 {% if not (context.web or context.pwa) %}use baukit_telemetry::tracing;
 {% endif %}
-use {{ context.app_crate }}_api::CredentialApi;
+use {{ context.app_crate }}_api::{CredentialApi, PendingActionApi};
 use {{ context.app_crate }}_postgres::FeedClientGrants;
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
+use {{ context.app_crate }}_postgres::ProductActionRunner;
 
 use crate::{ProductAuditEvents, ProductConfig, audit_events, permissions::permissions};
 
@@ -25,6 +28,24 @@ pub type ProductApiTokenStore = PostgresApiTokenStore<ProductAuditEvents, Postgr
 /// Client grants in PostgreSQL. Each change commits together with its audit entry.
 pub type ProductClientGrantStore =
     FeedClientGrants<PostgresClientGrantStore<ProductAuditEvents, PostgresUserRepository>>;
+/// The questions of agents in PostgreSQL. An approval runs the action in its own transaction.
+pub type ProductPendingActionStore = PostgresPendingActionStore<ProductActionRunner>;
+
+/// The pending actions that the binary serves. An approved write goes through `items`.
+#[must_use]
+pub fn product_pending_actions(
+    items: PostgresItemRepository,
+    manage_url: ManageUrl,
+) -> PendingActionApi<ProductPendingActionStore> {
+    let pool = items.pool().clone();
+    PendingActionApi {
+        store: Arc::new(PostgresPendingActionStore::new(
+            pool,
+            ProductActionRunner::new(items),
+        )),
+        manage_url,
+    }
+}
 
 /// The credentials that the binary serves.
 ///
@@ -49,7 +70,8 @@ pub fn product_credentials(
 }
 
 /// API tokens and client grants over any stores. A new OAuth client starts with the permissions that
-/// are on by default.
+/// are on by default. `ASK_FIRST_DEFAULTS` of baukit-auth decides whether the user approves each use
+/// of an askable permission until they choose otherwise.
 ///
 /// # Errors
 ///
@@ -67,8 +89,10 @@ pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore>(
         .collect();
     let format = ApiTokenFormat::new(TOKEN_MARKER)?;
     Ok(CredentialApi {
-        tokens: ApiTokenService::with_format(Arc::new(tokens), format),
-        grants: ClientGrantService::new(Arc::new(grants), &defaults)?,
+        tokens: ApiTokenService::with_format(Arc::new(tokens), format)
+            .with_ask_first(&permissions),
+        grants: ClientGrantService::new(Arc::new(grants), &defaults)?
+            .with_ask_first(&permissions),
         permissions: permissions.into(),
     })
 }

@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
 };
 use baukit_audit::PostgresActivityLog;
-use baukit_auth::{AuthState, ProviderVerifier};
+use baukit_auth::{AuthState, ProviderVerifier, client_grant::ManageUrl};
 use baukit_config::BaukitConfig;
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_data_subject::consent::ConsentService;
@@ -35,10 +35,12 @@ use {{ context.app_crate }}_bin::ProductApiTokenStore;
 use {{ context.app_crate }}_bin::ProductClientGrantStore;
 use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::ProductConsentStore;
+use {{ context.app_crate }}_bin::ProductPendingActionStore;
 use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::consent_store;
 use {{ context.app_crate }}_bin::product_activity;
 use {{ context.app_crate }}_bin::product_credentials;
+use {{ context.app_crate }}_bin::product_pending_actions;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
@@ -72,6 +74,7 @@ impl ApiPorts for DatabasePorts {
     type Consent = ProductConsentStore;
     type ApiTokens = ProductApiTokenStore;
     type ClientGrants = ProductClientGrantStore;
+    type PendingActions = ProductPendingActionStore;
     type Activity = PostgresActivityLog;
     type ActivityLabels = ProductActivityLabels;
 }
@@ -116,11 +119,8 @@ impl World {
         config.product.mcp.issuer = issuer.issuer().to_owned();
         MCP_RESOURCE.clone_into(&mut config.product.mcp.resource_url);
         config.product.mcp.allowed_hosts = vec!["localhost".to_owned()];
-{% endif %}        let items = ItemService::new(
-            Arc::new(PostgresItemRepository::new(pool.clone())),
-            SystemClock,
-            OsSecretRng,
-        );
+{% endif %}        let repository = PostgresItemRepository::new(pool.clone());
+        let items = ItemService::new(Arc::new(repository.clone()), SystemClock, OsSecretRng);
         let users = PostgresUserRepository::new(pool.clone(), store);
         let deps = ApiDependencies {
             session_keys: {{ context.app_crate }}_bin::browser_session_keys(
@@ -133,6 +133,7 @@ impl World {
             api_state: ApiState::<DatabasePorts> {
                 items,
                 credentials: product_credentials(&pool, &users)?,
+                pending_actions: product_pending_actions(repository, ManageUrl::new(MANAGE_URL)?),
                 users: UserService::new(Arc::new(users)),
                 auth: AuthState::from_shared(Arc::clone(&verifier)),
                 erasure: fixture.erasure.clone(),
