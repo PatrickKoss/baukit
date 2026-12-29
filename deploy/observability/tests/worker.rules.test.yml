@@ -114,6 +114,357 @@ tests:
       - eval_time: 13m
         alertname: BaukitAuditChainBroken
         exp_alerts: []
+  - name: a broken archive fires until a verification finds it whole
+    interval: 1m
+    input_series:
+      - series: 'audit_archive_broken_chains{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '0x5 2x5 0x5'
+      - series: 'audit_archive_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '60x5 360x5 660x5'
+      - series: 'audit_archive_broken_chains{product="fixture",service="",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '3x15'
+      - series: 'audit_archive_last_verified_timestamp_seconds{product="fixture",service="",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '60x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BaukitAuditArchiveBroken
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: BaukitAuditArchiveBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: Archived audit entries are missing or changed
+              description: 2 audit chains or activity segments in the archive of fixture-worker failed verification. The archive holds the only copy of the entries that left the database.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-broken
+      - eval_time: 13m
+        alertname: BaukitAuditArchiveBroken
+        exp_alerts: []
+  - name: the newest value counts when another worker runs the archive job next
+    interval: 5m
+    input_series:
+      - series: 'audit_archive_broken_chains{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '2x900'
+      - series: 'audit_archive_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '3600x900'
+      - series: 'audit_archive_broken_chains{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="b"}'
+        values: '_x288 0x600'
+      - series: 'audit_archive_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="b"}'
+        values: '_x288 90000x600'
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '9417600x1200'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '3600x1200'
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="b"}'
+        values: '_x720 0x480'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="b"}'
+        values: '_x720 219600x480'
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: BaukitAuditArchiveBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: Archived audit entries are missing or changed
+              description: 2 audit chains or activity segments in the archive of fixture-worker failed verification. The archive holds the only copy of the entries that left the database.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-broken
+      - eval_time: 25h
+        alertname: BaukitAuditArchiveBroken
+        exp_alerts: []
+      - eval_time: 50h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: Old audit entries do not reach the archive
+              description: The oldest entry in the database of fixture-worker that should be in the audit archive is 109d 0h 0m 0s old. A run every day takes entries at 99 days.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-overdue
+      - eval_time: 61h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+  - name: a broken archive keeps firing after the worker that saw it is replaced
+    interval: 5m
+    input_series:
+      - series: 'audit_archive_broken_chains{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '2x60 stale'
+      - series: 'audit_archive_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '3600x60 stale'
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: BaukitAuditArchiveBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: Archived audit entries are missing or changed
+              description: 2 audit chains or activity segments in the archive of fixture-worker failed verification. The archive holds the only copy of the entries that left the database.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-broken
+      - eval_time: 60h
+        alertname: BaukitAuditArchiveBroken
+        exp_alerts: []
+  - name: a product without an archive has neither metric and stays quiet
+    interval: 1m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '0x4400'
+    alert_rule_test:
+      - eval_time: 3d
+        alertname: BaukitAuditArchiveBroken
+        exp_alerts: []
+      - eval_time: 3d
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+  - name: entries that stay out of the archive for two days past 106 days fire
+    interval: 1m
+    input_series:
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '9072000x1439 9244800x1439 9331200x1439 9417600x1439 0x100'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '86400x1439 172800x1439 259200x1439 345600x1439 432000x100'
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '17280000x5860'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '86400x5860'
+    alert_rule_test:
+      - eval_time: 2d23h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+      - eval_time: 3d1h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: Old audit entries do not reach the archive
+              description: The oldest entry in the database of fixture-worker that should be in the audit archive is 109d 0h 0m 0s old. A run every day takes entries at 99 days.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-overdue
+      - eval_time: 4d1h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+  - name: a worker that restarts every day does not hide overdue entries
+    interval: 1m
+    input_series:
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="first"}'
+        values: '9244800x700 stale'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="first"}'
+        values: '86400x700 stale'
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="second"}'
+        values: '_x1440 9331200x700 stale'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="second"}'
+        values: '_x1440 172800x700 stale'
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="third"}'
+        values: '_x2880 9417600x700 stale'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="third"}'
+        values: '_x2880 259200x700 stale'
+    alert_rule_test:
+      - eval_time: 1d23h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+      - eval_time: 2d1h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: Old audit entries do not reach the archive
+              description: The oldest entry in the database of fixture-worker that should be in the audit archive is 109d 0h 0m 0s old. A run every day takes entries at 99 days.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-overdue
+  - name: a chain that waits after an error and a backlog that two runs clear stay quiet
+    interval: 1m
+    input_series:
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="waiting-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '0x1439 8640000x1439 8726400x1439 0x1500'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="waiting-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '86400x1439 172800x1439 259200x1439 345600x1500'
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="new-archive-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '34560000x1439 12960000x1430 0x3000'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="new-archive-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '86400x1439 172800x1430 259200x3000'
+    alert_rule_test:
+      - eval_time: 1d23h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+      - eval_time: 2d1h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+      - eval_time: 4d
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+  - name: an expired object that no run can delete fires after four days, and stops when another worker deleted it
+    interval: 5m
+    input_series:
+      - series: 'audit_archive_oldest_held_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '302400x287 388800x600'
+      - series: 'audit_archive_oldest_held_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '3600x287 90000x600'
+      - series: 'audit_archive_oldest_held_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="b"}'
+        values: '_x576 0x300'
+      - series: 'audit_archive_oldest_held_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="b"}'
+        values: '_x576 176400x300'
+      - series: 'audit_archive_oldest_held_age_seconds{product="fixture",service="",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '864000x900'
+      - series: 'audit_archive_oldest_held_updated_timestamp_seconds{product="fixture",service="",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '3600x900'
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: BaukitAuditArchiveExpiredHeld
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: BaukitAuditArchiveExpiredHeld
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The audit archive keeps expired personal data
+              description: An object in the audit archive of fixture-worker should have been deleted 4d 12h 0m 0s ago. A run every day deletes what expired.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-expired-held
+      - eval_time: 49h
+        alertname: BaukitAuditArchiveExpiredHeld
+        exp_alerts: []
+  - name: a refused store fires until a later run claims it, whichever worker runs
+    interval: 5m
+    input_series:
+      - series: 'audit_archive_refused_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '0x12 7200x287 93600x288 93600x600'
+      - series: 'audit_archive_claimed_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="a"}'
+        values: '3600x1200'
+      - series: 'audit_archive_claimed_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",instance="b"}'
+        values: '_x588 180000x600'
+      - series: 'audit_archive_refused_timestamp_seconds{product="fixture",service="",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '7200x900'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: The audit archive does not trust its store
+              description: The archive job of fixture-worker found a store that does not belong to its database. It archives and deletes nothing until a person looked at it.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-refused
+      - eval_time: 26h
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: The audit archive does not trust its store
+              description: The archive job of fixture-worker found a store that does not belong to its database. It archives and deletes nothing until a person looked at it.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-refused
+      - eval_time: 50h
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts: []
+  - name: a store that was never claimed fires too
+    interval: 5m
+    input_series:
+      - series: 'audit_archive_refused_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '3600x100'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: The audit archive does not trust its store
+              description: The archive job of fixture-worker found a store that does not belong to its database. It archives and deletes nothing until a person looked at it.
+              runbook_url: RUNBOOK_BASE_URL/audit-archive-refused
+  - name: a database that moved waits 36 hours and misses one more day without an alert
+    interval: 5m
+    input_series:
+      - series: 'audit_archive_oldest_held_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '0x287 86400x287 172800x287 259200x287 0x100'
+      - series: 'audit_archive_oldest_held_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '3600x287 90000x287 176400x287 262800x287 349200x100'
+      - series: 'audit_archive_oldest_due_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '8553600x287 8640000x287 8726400x287 8812800x287 0x100'
+      - series: 'audit_archive_oldest_due_updated_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '3600x287 90000x287 176400x287 262800x287 349200x100'
+      - series: 'audit_archive_claimed_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '3600x1151 349200x100'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: BaukitAuditArchiveExpiredHeld
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+      - eval_time: 71h
+        alertname: BaukitAuditArchiveExpiredHeld
+        exp_alerts: []
+      - eval_time: 71h
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts: []
+      - eval_time: 71h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+      - eval_time: 95h
+        alertname: BaukitAuditArchiveExpiredHeld
+        exp_alerts: []
+      - eval_time: 95h
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts: []
+      - eval_time: 95h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
+      - eval_time: 97h
+        alertname: BaukitAuditArchiveExpiredHeld
+        exp_alerts: []
+      - eval_time: 97h
+        alertname: BaukitAuditArchiveRefused
+        exp_alerts: []
+      - eval_time: 97h
+        alertname: BaukitAuditArchiveOverdue
+        exp_alerts: []
   - interval: 1m
     input_series:
       # One failed run every 10 minutes: 100% failures, but below the 0.01 runs/s floor.

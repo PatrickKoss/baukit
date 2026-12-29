@@ -328,11 +328,14 @@ name = "baukit-audit"
 version = "0.52.0"
 dependencies = [
  "baukit-audit",
+ "baukit-config",
  "baukit-core",
+ "baukit-credential-vault",
  "baukit-jobs",
  "baukit-runtime",
  "baukit-telemetry",
  "baukit-test",
+ "baukit-trace",
  "bytes",
  "jiff 1.0.0",
  "jiff-sqlx",
@@ -342,6 +345,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tempfile",
  "testcontainers",
  "thiserror",
  "tokio",

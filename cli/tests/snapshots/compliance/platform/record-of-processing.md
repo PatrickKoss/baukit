@@ -51,6 +51,11 @@ Keep a tamper-evident record of sign-ins, changes to API tokens and connected OA
 
 | Column | Category | Legal basis | Retention |
 |---|---|---|---|
+| `baukit_audit_archived_consents.change` | operational | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
+| `baukit_audit_archived_consents.ended_at` | operational | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
+| `baukit_audit_archived_consents.occurred_at` | operational | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
+| `baukit_audit_archived_consents.purpose` | operational | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
+| `baukit_audit_archived_consents.subject` | pseudonymous id | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
 | `baukit_audit_entries.payload` | pseudonymous id | Art. 6(1)(f) GDPR, for billing entries Art. 6(1)(c) GDPR | security, privacy and administration entries 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their calendar year; the daily maintenance run redacts expired payloads and deletes rows below the anchor of each chain |
 | `baukit_audit_entries.subject` | pseudonymous id | Art. 6(1)(f) GDPR, for billing entries Art. 6(1)(c) GDPR | security, privacy and administration entries 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their calendar year; the daily maintenance run redacts expired payloads and deletes rows below the anchor of each chain |
 | `baukit_audit_subjects.external_id` | user id | Art. 6(1)(f) GDPR | until the account is erased |
@@ -116,6 +121,7 @@ Store and return the items a user saves.
 | `api_tokens` | deleted by `erase_owner_api_tokens` | `GET /me/export` |
 | `baukit_activity_entries` | deleted by `forget_in` | `GET /me/export` |
 | `baukit_activity_feeds` | deleted by `forget_in` | exempt: maps the account to the random id of its feed; GET /me/export returns the entries of the feed |
+| `baukit_audit_archived_consents` | exempt: the rows hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so they no longer link to the person | exempt: pseudonymous security records; the rows hold no data the user provided |
 | `baukit_audit_entries` | exempt: entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies | exempt: pseudonymous security records; the entries hold no data the user provided |
 | `baukit_audit_subjects` | deleted by `ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>` | exempt: maps the account subject to a random pseudonym; GET /me already returns the subject |
 | `baukit_auth_browser_sessions` | deleted by `erase_subject_browser_sessions` | exempt: encrypted credentials; returning them would hand out live tokens |

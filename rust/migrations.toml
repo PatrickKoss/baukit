@@ -46,7 +46,8 @@ after = ["baukit-jobs", "baukit-credential-vault"]
 
 [[crate]]
 name = "baukit-audit"
-after = []
+after = ["baukit-credential-vault"]
+separate = ["0005_baukit_activity_archive.sql"]
 
 [[crate]]
 name = "baukit-http"

@@ -260,9 +260,22 @@ one, is older than three intervals plus five minutes. A failed iteration logs `b
 |---|---|---|
 | `audit_chain_verifications_total` | counter | `outcome` (`intact`, `broken`, `error`) |
 | `audit_chain_broken_tenants` | gauge | none |
+| `audit_chain_last_verified_timestamp_seconds` | gauge, Unix time at which this process last set `audit_chain_broken_tenants` | none |
+| `audit_archive_runs_total` | counter | `result` (`completed`, `incomplete`, `waiting`, `failed`) |
+| `audit_archive_oldest_due_age_seconds` | gauge | none |
+| `audit_archive_oldest_due_updated_timestamp_seconds` | gauge, Unix time at which this process last set `audit_archive_oldest_due_age_seconds` | none |
+| `audit_archive_broken_chains` | gauge | none |
+| `audit_archive_last_verified_timestamp_seconds` | gauge, Unix time at which this process last set `audit_archive_broken_chains` | none |
+| `audit_archive_oldest_held_age_seconds` | gauge, longest time that an archived object stayed after it could have been deleted | none |
+| `audit_archive_oldest_held_updated_timestamp_seconds` | gauge, Unix time at which this process last set `audit_archive_oldest_held_age_seconds` | none |
+| `audit_archive_refused_timestamp_seconds` | gauge, Unix time at which this process last stopped because a store does not belong to its database | none |
+| `audit_archive_claimed_timestamp_seconds` | gauge, Unix time at which this process last claimed its stores | none |
 
-`ChainVerification::verify_all` adds one sample per tenant and then sets the gauge to the number of
-broken chains. If it could not read a chain, it returns an error and does not set the gauge to zero. A break logs `audit chain broken` at `error` with the reason and the first failing
+`ChainVerification::verify_all` adds one sample per tenant and then sets
+`audit_chain_broken_tenants` to the number of tenants with a broken chain, and the timestamp with it. If it
+could not read a chain, it returns an error, and it sets the two gauges only when it found a break. The pass
+runs once a day in one of the workers, so each worker keeps the result of its own last pass. The result that
+counts is the one with the newest timestamp. A break logs `audit chain broken` at `error` with the reason and the first failing
 `seq`; the tenant id goes to `debug`. Tenant ids are never labels.
 
 ### 2.19 Runtime assertions (owned by `baukit-trace`)

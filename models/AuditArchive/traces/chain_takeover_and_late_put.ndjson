@@ -1,0 +1,21 @@
+{"v":1,"model":"AuditArchive","seq":1,"clock":1,"node":"chain","event":"Write","args":{"entry":1},"state":{"hot":"1","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":2,"clock":2,"node":"chain","event":"Write","args":{"entry":2},"state":{"hot":"1 2","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":3,"clock":3,"node":"chain","event":"Write","args":{"entry":3},"state":{"hot":"1 2 3","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":4,"clock":4,"node":"chain","event":"Begin","args":{"worker":"w1","segment":1},"state":{"hot":"1 2 3","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":5,"clock":5,"node":"chain","event":"ReadBatch","args":{"worker":"w1","rows":"1 2"},"state":{"hot":"1 2 3","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":6,"clock":6,"node":"chain","event":"Begin","args":{"worker":"w2","segment":2},"state":{"hot":"1 2 3","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":7,"clock":7,"node":"chain","event":"ReadBatch","args":{"worker":"w2","rows":"1 2"},"state":{"hot":"1 2 3","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":8,"clock":8,"node":"chain","event":"Crash","args":{"worker":"w1"},"state":{"hot":"1 2 3","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":9,"clock":9,"node":"chain","event":"ReadBack","args":{"worker":"w2"},"state":{"hot":"1 2 3","anchor":1,"stored":"","objects":3}}
+{"v":1,"model":"AuditArchive","seq":10,"clock":10,"node":"chain","event":"Commit","args":{"worker":"w2","stored":true},"state":{"hot":"3","anchor":3,"stored":"2","objects":3}}
+{"v":1,"model":"AuditArchive","seq":11,"clock":11,"node":"chain","event":"Expire","args":{"entry":1},"state":{"hot":"3","anchor":3,"stored":"2","objects":4}}
+{"v":1,"model":"AuditArchive","seq":12,"clock":12,"node":"chain","event":"MarkPayload","args":{"segment":2,"class":"short","last":false},"state":{}}
+{"v":1,"model":"AuditArchive","seq":13,"clock":13,"node":"chain","event":"DeletePayload","args":{"segment":2,"class":"short","last":true},"state":{"hot":"3","anchor":3,"stored":"2","objects":3}}
+{"v":1,"model":"AuditArchive","seq":14,"clock":14,"node":"chain","event":"Expire","args":{"entry":2},"state":{"hot":"3","anchor":3,"stored":"2","objects":3}}
+{"v":1,"model":"AuditArchive","seq":15,"clock":15,"node":"chain","event":"MarkPayload","args":{"segment":2,"class":"long","last":false},"state":{}}
+{"v":1,"model":"AuditArchive","seq":16,"clock":16,"node":"chain","event":"DeletePayload","args":{"segment":2,"class":"long","last":true},"state":{"hot":"3","anchor":3,"stored":"2","objects":2}}
+{"v":1,"model":"AuditArchive","seq":17,"clock":17,"node":"chain","event":"EndSegment","args":{"segment":2,"last":true},"state":{"hot":"3","anchor":3,"stored":"","objects":2}}
+{"v":1,"model":"AuditArchive","seq":18,"clock":18,"node":"chain","event":"DeleteObjects","args":{"segment":1,"last":false},"state":{}}
+{"v":1,"model":"AuditArchive","seq":19,"clock":19,"node":"chain","event":"DeleteRow","args":{"segment":1,"last":false},"state":{}}
+{"v":1,"model":"AuditArchive","seq":20,"clock":20,"node":"chain","event":"DeleteObjects","args":{"segment":2,"last":false},"state":{}}
+{"v":1,"model":"AuditArchive","seq":21,"clock":21,"node":"chain","event":"DeleteRow","args":{"segment":2,"last":true},"state":{"hot":"3","anchor":3,"stored":"","objects":0}}

@@ -215,7 +215,6 @@ impl CredentialCipher {
         self.keys.get(&version)
     }
 
-    #[cfg(feature = "managed-keys")]
     pub(crate) fn from_keys(active_version: i32, keys: BTreeMap<i32, KeyMaterial>) -> Self {
         Self {
             active_version,

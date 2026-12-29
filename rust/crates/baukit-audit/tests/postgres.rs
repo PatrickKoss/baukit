@@ -1,5 +1,5 @@
 //! Docker-gated tests of the PostgreSQL adapter and its database-level guards.
-use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
+use std::{error::Error, num::NonZeroU32, sync::Arc};
 
 use baukit_audit::{
     Actor, AuditChain, AuditEvent, AuditLog as _, BROKEN_TENANTS_METRIC, ChainBreak,
@@ -18,7 +18,7 @@ const APPENDS_PER_WRITER: usize = 10;
 const POOL_SIZE: u32 = 12;
 
 async fn fixture() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = crate::migrations::migrations()?;
     let container = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPoolOptions::new()
         .max_connections(POOL_SIZE)

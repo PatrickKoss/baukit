@@ -1,4 +1,7 @@
-use baukit_core::error_text::error_without_values;
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    error_text::error_without_values,
+};
 use baukit_telemetry::{metrics, tracing};
 
 use crate::{
@@ -9,6 +12,8 @@ use crate::{
 pub const VERIFICATIONS_METRIC: &str = "audit_chain_verifications_total";
 /// Gauge of tenants with a broken chain in the last full pass.
 pub const BROKEN_TENANTS_METRIC: &str = "audit_chain_broken_tenants";
+/// Gauge of the Unix time at which this process last set [`BROKEN_TENANTS_METRIC`].
+pub const LAST_VERIFIED_METRIC: &str = "audit_chain_last_verified_timestamp_seconds";
 
 const PAGE: u32 = 500;
 
@@ -33,6 +38,8 @@ impl VerificationSummary {
         if every_chain_read || self.broken > 0 {
             let broken = u32::try_from(self.broken).unwrap_or(u32::MAX);
             metrics::gauge!(BROKEN_TENANTS_METRIC).set(f64::from(broken));
+            metrics::gauge!(LAST_VERIFIED_METRIC)
+                .set(SystemClock.now().as_duration().as_secs_f64());
         }
     }
 }
@@ -76,6 +83,13 @@ pub fn describe_metrics() {
         BROKEN_TENANTS_METRIC,
         "Tenants with an audit chain that failed the last verification pass"
     );
+    metrics::describe_gauge!(
+        LAST_VERIFIED_METRIC,
+        metrics::Unit::Seconds,
+        "Unix time of the verification pass that set audit_chain_broken_tenants"
+    );
+    #[cfg(feature = "archive-job")]
+    crate::archive_job::describe_archive_metrics();
 }
 
 impl<L: AuditLog> ChainVerification<L> {
@@ -187,13 +201,13 @@ impl<L: AuditLog> ChainVerification<L> {
     }
 
     /// Verifies every tenant, records one `audit_chain_verifications_total` sample per tenant
-    /// and sets `audit_chain_broken_tenants`.
+    /// and sets `audit_chain_broken_tenants` and `audit_chain_last_verified_timestamp_seconds`.
     ///
     /// # Errors
     ///
     /// [`AuditError`] when listing tenants fails, or when a chain could not be read. The other
-    /// chains are verified in that case, and the gauge then only ever reports a break. An unread
-    /// chain does not set it to zero.
+    /// chains are verified in that case, and the pass then sets the two gauges only when it found
+    /// a break.
     pub async fn verify_all(&self) -> Result<VerificationSummary, AuditError> {
         let mut summary = VerificationSummary::default();
         let mut unread = None;

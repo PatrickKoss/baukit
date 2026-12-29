@@ -12,12 +12,11 @@ use crate::{
     EVENT_VERSION, RetentionBatch, RetentionCursor, RetentionPolicy, RetentionWork, StoredEntry,
     SubjectRef, TenantId,
     canonical::{EntryHeader, GENESIS, chain_hash, payload_digest},
+    chain::{CONSENT_CHANGED, SUBJECT_ERASED},
     expiry::may_go,
     retention::count,
 };
 
-const CONSENT_CHANGED: &str = "consent_changed";
-const SUBJECT_ERASED: &str = "subject_erased";
 const EMPTY: ChainHead = ChainHead {
     seq: 0,
     hash: GENESIS,

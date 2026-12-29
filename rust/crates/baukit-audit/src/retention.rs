@@ -82,6 +82,17 @@ impl RetentionPolicy {
     }
 }
 
+#[cfg(feature = "archive-job")]
+impl RetentionPolicy {
+    /// The shortest period that a setting can change.
+    pub(crate) fn shortest(&self) -> SignedDuration {
+        self.security
+            .min(self.privacy)
+            .min(self.consent)
+            .min(self.administration)
+    }
+}
+
 /// What retention changed for a tenant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RetentionOutcome {

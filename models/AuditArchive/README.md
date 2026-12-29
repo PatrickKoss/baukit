@@ -5,14 +5,17 @@ as one segment of a few objects, reads the objects back, and deletes the rows. A
 whose entries expired and the objects of runs that crashed. The job can crash at any point, a second one
 can take over while the first still runs, and a put whose answer got lost can land later.
 
-The model came before the code of the job. This page lists the rules that the code must keep for the model
+The code is `rust/crates/baukit-audit/src/archive_job`. This page lists the rules that it must keep for the model
 to apply. The job deletes audit rows, so each rule names the design that fails without it.
+
+One database uses the store here. [ArchiveOwner](../ArchiveOwner/README.md) adds a copy of the database on the same store, and
+[ArchiveHoldBack](../ArchiveHoldBack/README.md) has the order of many chains when the store fails.
 
 ## What maps to what
 
 | Model | Implementation |
 |---|---|
-| `Stream` | `chain`: one hash chain of `baukit-audit`. `activity`: the feeds, with one key per feed |
+| `Stream` | `chain`: one hash chain of `baukit-audit`. `consents`: a chain where entry 2 ends the consent of entry 1. `activity`: the feeds, with one key per feed |
 | `hot`, `anchor` | the rows in PostgreSQL, and the first sequence number of the chain that is not archived |
 | `status` | the row of a segment: `writing`, `stored`, `abandoned`, `expiring`, then `emptied` and `gone` while the cleanup removes it |
 | `rows`, `enc` | the entries that the run read, and the feed key that sealed each block |
@@ -20,9 +23,12 @@ to apply. The job deletes audit rows, so each rule names the design that fails w
 | `flying`, `Put`, `Land`, `Settle` | a put that was sent, its arrival, and the moment after which it can no longer arrive |
 | `Begin`, `StoreKeys`, `Commit` | three transactions of a run. `ReadBatch` is a read between the first two |
 | `ReadBack` | `ArchiveStore::read_verified` for each object of the segment |
-| `Crash` | process death. The put it sent stays in `flying` |
+| `Crash` | process death, or a run that ends with an error or passes its deadline. The put it sent stays in `flying` |
 | `Expire`, `PurgeHot`, `Erase` | the end of a retention period, the purge that exists today, and the deletion of an account |
-| `EndSegment`, `DeletePayload`, `DeleteObjects`, `DeleteRow`, `GiveUp` | the cleanup |
+| `EndSegment`, `MarkPayload`, `DeletePayload`, `DeleteObjects`, `DeleteRow`, `GiveUp` | the cleanup |
+| `marked`, `MarkPayload` | the column `removing` of an object, and the transaction that sets it before the delete |
+| `recorded` | `ended_at` of an archived consent. A trigger on the entries sets it when the ending commits, and the last transaction of a run when the consent leaves after its ending |
+| `redacted`, `Redact` | an entry whose payload the purge cleared in PostgreSQL |
 | `ReadFirst`, `ReadSecond` | a reader of both places: the chain verifier, or the answer to a user's request |
 
 ## The lost answer
@@ -73,12 +79,51 @@ last run before a quiet period keeps its objects. Rules 1, 7 and 8 close them.
 9. **Expiry.** Delete the payload of a class when its last entry has expired. Decide that when it happens and
    not in the run that writes the segment, because a later entry can end a consent. The segments of a chain
    leave from the front only.
-10. **Readers.** Read the rows first and the segments second, or both in one snapshot, and drop duplicates by
+10. **Mark before delete.** Commit a mark on the row of a payload object before the store gets the delete. A store can
+    refuse the delete, and the process can die between the object and its row. The verifier reads no marked object, so
+    a missing one is a broken chain only without a mark.
+11. **End of a consent.** Record the end of an archived consent in the transaction that commits its ending, in the
+    database and not in the application, because an older version of the application still writes. Do not wait
+    until the archive takes the ending. The purge can clear its payload before that, and then nobody knows whom it
+    names.
+12. **Readers.** Read the rows first and the segments second, or both in one snapshot, and drop duplicates by
     id. The other order misses the entries that move between the two reads.
 
 The chain hash covers the tenant, chain, sequence number, time, data class, event type, event version, subject
 and payload digest. The headers object has to hold all of them, or the verifier cannot compute the hash
 after the payload expired.
+
+## Trace validation
+
+`AuditArchiveTrace.tla` checks the trace of one stream. `node` is the stream, `chain` or `activity`. The test
+`archive_job/cleanup/trace_tests.rs` drives the steps of two runs and the cleanup in random order against PostgreSQL.
+Lists such as `rows` and `hot` are numbers in order, with a space between them.
+
+| Event | When the test logs it | `args` |
+|---|---|---|
+| `Write`, `Expire`, `Erase` | an entry committed, its period ended, an account was erased | `entry` or `user` |
+| `Begin` | the row of the run committed | `worker`, `segment` |
+| `ReadBatch`, `ReadNothing` | the run read its entries, or found none | `worker`, `rows` |
+| `StoreKeys` | the feed keys committed, activity only | `worker` |
+| `ReadBack` | every object was written and read back | `worker` |
+| `Commit` | the last transaction ended. `stored` is false when the row was no longer its own | `worker`, `stored` |
+| `Crash` | the run stopped, or ended with an error | `worker` |
+| `GiveUp`, `MarkPayload`, `DeletePayload`, `EndSegment`, `DeleteObjects`, `DeleteRow` | a step of the cleanup, one line for each segment | `segment`, `class`, `last` |
+
+A line carries the state after the step, read from PostgreSQL and the store: `hot`, `stored`, `objects`, and `anchor` or
+`keyed`. A step of the cleanup changes many segments at once, so only its line with `last` has a state.
+
+`Put`, `Land` and `Settle` are silent, and `StoreKeys` in a chain. `Silent` steps can explain at any time that a put can no
+longer arrive, so the trace check does not prove that the cleanup waits for the grace period. `cleanup_tests.rs` does.
+`PurgeHot`, `Redact`, `ReadFirst` and `ReadSecond` are not observed.
+
+Golden traces in `traces/`:
+
+- `chain_takeover_and_late_put`: the second run takes over, and an object of the first one arrives after its crash.
+- `activity_erased_during_a_run`: an account is erased between its key and the commit.
+- The `_rejected_at_` traces commit without a read back, delete an entry that the segment does not hold, delete a payload
+  before it expired or without a mark, and bring the key of an erased account back.
+- `misspelled_state_key_invalid_at_2`: the schema refuses it.
 
 ## Properties
 
@@ -88,6 +133,9 @@ after the payload expired.
 - `ChainUnbroken`: the stored segments end where the rows begin, and have no hole.
 - `ErasedIsUnreadable`: an erased account has no key and no row.
 - `EveryObjectHasRow`: a row, or the run that is still at work, knows each object in the store.
+- `MissingIsMarked`: an object of a stored segment is in the store or has a mark.
+- `EndIsRecorded`: the archive knows the end of an archived consent once the ending committed. A consent whose payload
+  was cleared before it left PostgreSQL needs none.
 - `ReaderMissesNothing`: a reader sees every entry that was written before it began and is still kept.
 - `EveryEntryLeavesPostgres`, `GivenUpIsRemoved` and `ExpiredIsRemoved`: under fairness each entry leaves
   PostgreSQL, a given up run leaves neither objects nor a row, and after the last expiry the store is empty.
@@ -97,6 +145,7 @@ after the payload expired.
 | Config | Result |
 |---|---|
 | `AuditArchive.cfg`, `_activity_fixed` | the rules above, two entries, two workers, one fault |
+| `_consents_fixed` | the first config with a consent and its ending |
 | `_reader_fixed`, `_activity_reader_fixed` | the same with a reader and one worker, for the activity stream without a fault |
 | `_liveness_fixed`, `_activity_liveness_fixed` | the three properties under fairness, one worker, one fault. The activity config has one entry |
 | `_delete_first_current` | rows deleted before the put: `NoEntryLost` fails |
@@ -114,6 +163,9 @@ after the payload expired.
 | `_no_grace_current` | delete without the wait: `EveryObjectHasRow` fails |
 | `_row_first_current` | the row goes before the objects: `EveryObjectHasRow` fails |
 | `_give_up_with_work_current` | a crashed run is given up only by the next batch: `ExpiredIsRemoved` fails |
+| `_delete_before_mark_current` | an expired payload goes before its mark: `MissingIsMarked` fails |
+| `_writer_records_end_current` | only a new version of the application records an ending: `EndIsRecorded` fails |
+| `_end_at_archive_current` | an ending counts when the archive takes it: `EndIsRecorded` fails |
 | `_segments_first_current` | a reader starts with the segments: `ReaderMissesNothing` fails |
 | `residual/AuditArchive_three_entries.cfg`, `residual/AuditArchive_activity_three_entries.cfg` | the first two configs with three entries, for a run by hand |
 | `residual/AuditArchive_activity_liveness_two_entries.cfg` | the activity liveness config with two entries, 392,161 distinct states in 75 seconds |
@@ -129,6 +181,10 @@ after the payload expired.
 - In a bucket with versions or object lock, a delete adds a marker and the bytes stay. The model assumes
   that a delete removes them.
 - A payload outlives its period by up to the time span of its segment, so the job limits that span.
+- A store that refuses every delete keeps the objects. The model lets a payload delete fail at any time, and assumes that the
+  delete of a whole segment succeeds at some point.
+- The model has one place for the objects. That a segment stays when one of its stores is not configured is checked by
+  `cleanup_tests.rs`, not here.
 - The model loses no object after a successful read back. A second copy is a decision for operations.
 - The model also passes when the commit does not compare the anchor of rule 4, with two entries and two faults. The
   look at the segment row already stops a stale run. The comparison is a

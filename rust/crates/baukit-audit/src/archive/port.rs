@@ -16,6 +16,9 @@ pub trait ArchiveStore: Send + Sync {
     /// the same caller whose answer got lost, and with [`ArchiveError::InvalidInput`] for an empty body
     /// or one the store could not return in one read.
     ///
+    /// Of two calls with one key at the same time only one succeeds. The archive job relies on that to keep a
+    /// store to one database, and does not start on a store that replaces the object instead.
+    ///
     /// After [`ArchiveError::Unavailable`] the object can still appear later, also after a
     /// [`Self::delete`] of the same key that succeeded in between.
     fn put(
