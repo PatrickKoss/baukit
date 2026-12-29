@@ -12,6 +12,7 @@ import {
   organizationFeatureAccess,
   paywallFor,
   PurchaseFlow,
+  type PlanReadOptions,
   type VerifiedEntitlement,
 } from './index.js';
 import { PurchasesProvider, useFeature, useOrganizationPlan } from './react.js';
@@ -229,6 +230,29 @@ describe('useFeature with an organization plan', () => {
       expect(view.result.current).toMatchObject({ status: 'ready', entitlement: studio });
     });
     expect(organizationEntitlement).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes the network hold for a press on retry and not for the reads around it', async () => {
+    const organizationEntitlement = vi.fn(
+      (_id: string, _options?: PlanReadOptions): Promise<VerifiedEntitlement | null> =>
+        Promise.reject(new AccountPlanError(503, 'entitlements_unavailable', 5)),
+    );
+    const backend = { organizationEntitlement };
+    const view = renderHook(({ id }: { id: string }) => useOrganizationPlan(backend, id), {
+      initialProps: { id: STUDIO },
+    });
+    act(() => {
+      view.result.current.retry();
+    });
+    view.rerender({ id: AGENCY });
+    await waitFor(() => {
+      expect(view.result.current.status).toBe('unavailable');
+    });
+    expect(organizationEntitlement.mock.calls).toEqual([
+      [STUDIO, { passNetworkHold: false }],
+      [STUDIO, { passNetworkHold: true }],
+      [AGENCY, { passNetworkHold: false }],
+    ]);
   });
 });
 

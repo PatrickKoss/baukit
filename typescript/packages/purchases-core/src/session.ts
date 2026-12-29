@@ -1,6 +1,6 @@
 import { ignoreFailure } from '@baukit/async';
 
-import type { EntitlementBackend } from './entitlement.js';
+import type { EntitlementBackend, PlanReadOptions } from './entitlement.js';
 import { PurchaseError } from './errors.js';
 import { PurchaseFlow, type PurchaseFlowOptions } from './flow.js';
 import type { PurchasesPort } from './port.js';
@@ -22,8 +22,9 @@ export class PurchaseSession {
       ...options,
       port,
       backend: {
-        refreshEntitlement: () => this.#requireBackend().refreshEntitlement(),
-        creditBalance: async () => (await this.#requireBackend().creditBalance?.()) ?? null,
+        refreshEntitlement: (request) => this.#requireBackend().refreshEntitlement(request),
+        creditBalance: async (request) =>
+          (await this.#requireBackend().creditBalance?.(request)) ?? null,
       },
     });
   }
@@ -34,16 +35,7 @@ export class PurchaseSession {
    * share a running start. A backend without a suite identity leaves the store signed out.
    */
   start(backend: EntitlementBackend): Promise<void> {
-    if (this.#starting !== undefined && this.#backend === backend) return this.#starting;
-    if (this.#backend !== undefined && this.#backend !== backend) {
-      void ignoreFailure(this.flow.signOut(), 'the new account replaces the store user');
-    }
-    this.#backend = backend;
-    const starting = this.#identify(backend).finally(() => {
-      if (this.#starting === starting) this.#starting = undefined;
-    });
-    this.#starting = starting;
-    return starting;
+    return this.#start(backend, {});
   }
 
   /** Signs the store out. Does nothing when another account has started since. */
@@ -53,20 +45,36 @@ export class PurchaseSession {
     await this.flow.signOut();
   }
 
-  /** Reads entitlement and credit balance again, or repeats a start that did not identify anyone. */
-  async refresh(): Promise<void> {
+  /**
+   * Reads entitlement and credit balance again, or repeats a start that did not identify anyone.
+   * Pass `passNetworkHold: true` when a person pressed a button for it.
+   */
+  async refresh(options: PlanReadOptions = {}): Promise<void> {
     const backend = this.#backend;
     if (backend === undefined) return;
     if (this.flow.getState().suiteSubject === null) {
-      await this.start(backend);
+      await this.#start(backend, options);
       return;
     }
-    await this.flow.refreshEntitlement();
-    if (backend.creditBalance !== undefined) await this.flow.refreshCreditBalance();
+    await this.flow.refreshEntitlement(options);
+    if (backend.creditBalance !== undefined) await this.flow.refreshCreditBalance(options);
   }
 
-  async #identify(backend: EntitlementBackend): Promise<void> {
-    const entitlement = await backend.refreshEntitlement();
+  #start(backend: EntitlementBackend, options: PlanReadOptions): Promise<void> {
+    if (this.#starting !== undefined && this.#backend === backend) return this.#starting;
+    if (this.#backend !== undefined && this.#backend !== backend) {
+      void ignoreFailure(this.flow.signOut(), 'the new account replaces the store user');
+    }
+    this.#backend = backend;
+    const starting = this.#identify(backend, options).finally(() => {
+      if (this.#starting === starting) this.#starting = undefined;
+    });
+    this.#starting = starting;
+    return starting;
+  }
+
+  async #identify(backend: EntitlementBackend, options: PlanReadOptions): Promise<void> {
+    const entitlement = await backend.refreshEntitlement(options);
     if (entitlement === null || this.#backend !== backend) return;
     await this.flow.identify(entitlement.suiteSubject);
     this.flow.adoptEntitlement(entitlement);

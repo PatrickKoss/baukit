@@ -77,12 +77,14 @@ const backend = createAccountPlanBackend({ baseUrl, fetch, headers: headersOf(ac
 
 await purchases.start(backend); // after sign-in
 await purchases.refresh(); // when the app returns to the foreground
+await purchases.refresh({ passNetworkHold: true }); // on a press on "Try again"
 await purchases.end(backend); // on sign-out
 ```
 
 - `start` reads the entitlement and identifies the store with the suite subject in it. If another account starts or `end` runs meanwhile, the store never sees the old account.
 - The backend object identifies the account, so create it once per sign-in. `end` does nothing when another backend has started since.
 - A backend without a suite identity leaves the store signed out. `refresh` tries again.
+- `passNetworkHold: true` sends the request although network failures hold the origin in `@baukit/api-runtime`. Pass it for a press only, never on a timer or an app resume. `flow.refreshEntitlement` and `flow.refreshCreditBalance` take it too. A backend or a `fetch` wrapper of your own must hand its options on.
 - `purchases.flow` is the `PurchaseFlow` for `PurchasesProvider`. Don't call `identify` or `signOut` on it yourself.
 
 ## Gating features
@@ -110,7 +112,7 @@ A failed refresh keeps the last verified entitlement, as the backend keeps its c
 
 An organization's plan ignores `billing`. It answers `covered` with channel `organization` when it has the feature, and `organization_managed` with `organizationId` and `organizationName` when it lacks it. Show that the organization's admins manage the plan. Never offer a purchase.
 
-To gate on an organization the account acts for, load its plan with `useOrganizationPlan(backend, organizationId)`, which calls `backend.organizationEntitlement(organizationId)`. Pass the result as `useFeature(key, { organization })` or `<LockedFeature organization={...}>`. The state is `loading`, `unavailable`, `not_accessible` for a non-member (locked with paywall `none`) or `ready`. The result also has `retry()`, which reads the plan again. Call it from the `unavailable` view. `organizationFeatureAccess(state, key, {productId})` is the same check without React.
+To gate on an organization the account acts for, load its plan with `useOrganizationPlan(backend, organizationId)`, which calls `backend.organizationEntitlement(organizationId)`. Pass the result as `useFeature(key, { organization })` or `<LockedFeature organization={...}>`. The state is `loading`, `unavailable`, `not_accessible` for a non-member (locked with paywall `none`) or `ready`. The result also has `retry()`, which reads the plan again with `passNetworkHold: true`. Call it from the `unavailable` view, and only for a press. `organizationFeatureAccess(state, key, {productId})` is the same check without React.
 
 `plansLink(plansUrl, {from, feature})` builds `<plansUrl>?from=<product id>&feature=<feature key>` for the hub's Plans page. Both parameters are optional. The builder drops `feature` without `from`, because the hub ignores it there. The hub matches values exactly and shows the normal page for a bad value, so pass the product ID and the catalog feature key unchanged.
 

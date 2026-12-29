@@ -107,7 +107,7 @@ export function useConnectedApps(
   const { noticeToken, onAnnounce, focused = true } = options;
   const { store } = useSuiteRuntime();
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  useAsyncData(store.load);
+  useAsyncData(useCallback(() => store.load(), [store]));
   useEffect(() => {
     if (noticeToken !== undefined) store.receiveNotice(noticeToken);
   }, [store, noticeToken]);

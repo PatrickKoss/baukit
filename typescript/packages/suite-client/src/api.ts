@@ -73,6 +73,14 @@ export interface SuiteDelivery {
   readonly createdAt: string;
   readonly updatedAt: string;
 }
+export interface SuiteRequestOptions {
+  /**
+   * Sends the request although network failures hold the origin. Set it for a press on "Try again",
+   * never for a load that a timer or an app resume starts. It is the option of the same name of the
+   * `fetch` of `@baukit/api-runtime`.
+   */
+  readonly passNetworkHold?: boolean;
+}
 /**
  * Supply the product's authenticated, JSON-decoding HTTP transport. Return the decoded body
  * untyped; SuiteClient validates every response and throws SuiteResponseError on a mismatch.
@@ -84,10 +92,12 @@ export interface SuiteTransport {
    * `@baukit/api-runtime`. A transport of your own has to keep that promise itself.
    */
   readonly accountBound: true;
+  /** Hand `options` on to `fetch`. */
   request(
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
+    options?: SuiteRequestOptions,
   ): Promise<unknown>;
 }
 /** Whether the account that a client or runtime was built for is still signed in. */
@@ -160,10 +170,13 @@ export class SuiteClient {
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
+    options?: SuiteRequestOptions,
   ): Promise<unknown> {
     await this.requireCurrentIdentity();
     try {
-      const answer = await this.transport.request(method, path, body);
+      const answer = await (options === undefined
+        ? this.transport.request(method, path, body)
+        : this.transport.request(method, path, body, options));
       await this.requireCurrentIdentity();
       return answer;
     } catch (error) {
@@ -180,14 +193,25 @@ export class SuiteClient {
     const response = await this.request(method, path, body);
     return parseSuiteResponse(`${method} ${path.split('?')[0] ?? path}`, response, guard);
   }
+  private async read<T>(
+    guard: (value: unknown) => value is T,
+    path: string,
+    options?: SuiteRequestOptions,
+  ): Promise<T> {
+    return parseSuiteResponse(
+      `GET ${path}`,
+      await this.request('GET', path, undefined, options),
+      guard,
+    );
+  }
   private async send(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<void> {
     await this.request(method, path, body);
   }
-  public peers(): Promise<readonly SuitePeer[]> {
-    return this.call(isSuitePeers, 'GET', '/suite/peers');
+  public peers(options?: SuiteRequestOptions): Promise<readonly SuitePeer[]> {
+    return this.read(isSuitePeers, '/suite/peers', options);
   }
-  public list(): Promise<readonly SuiteLink[]> {
-    return this.call(isSuiteLinks, 'GET', '/suite/links');
+  public list(options?: SuiteRequestOptions): Promise<readonly SuiteLink[]> {
+    return this.read(isSuiteLinks, '/suite/links', options);
   }
   public get(id: string): Promise<SuiteLink> {
     return this.call(isSuiteLink, 'GET', linkPath(id));
