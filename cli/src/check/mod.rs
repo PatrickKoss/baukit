@@ -35,7 +35,7 @@ mod proofs;
 mod protocols;
 mod replay_redaction;
 mod runbooks;
-mod rust_tokens;
+pub(crate) mod rust_tokens;
 mod security;
 mod security_txt;
 mod snapshots;

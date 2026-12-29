@@ -1,8 +1,9 @@
 //! Finds `baukit-egress` client constructor calls in Rust source outside test code.
 
-use proc_macro2::{Delimiter, Group, LexError, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, LexError, TokenStream, TokenTree};
 
 use super::product::EGRESS_CLIENTS;
+use crate::check::rust_tokens::{after_item, is_punct, is_test_attribute};
 
 const CONSTRUCTORS: [&str; 2] = ["new", "with_resolver"];
 
@@ -47,49 +48,6 @@ fn visit(stream: TokenStream, found: &mut Vec<EgressCall>) {
             _ => {}
         }
     }
-}
-
-fn is_test_attribute(tokens: &[TokenTree]) -> bool {
-    let [hash, TokenTree::Group(attribute), ..] = tokens else {
-        return false;
-    };
-    let attribute: Vec<TokenTree> = attribute.stream().into_iter().collect();
-    let [name, TokenTree::Group(condition)] = attribute.as_slice() else {
-        return false;
-    };
-    is_punct(hash, '#') && is_ident(name, "cfg") && requires_test(condition)
-}
-
-fn requires_test(condition: &Group) -> bool {
-    let tokens: Vec<TokenTree> = condition.stream().into_iter().collect();
-    match tokens.as_slice() {
-        [all, TokenTree::Group(conditions)] if is_ident(all, "all") => conditions
-            .stream()
-            .into_iter()
-            .any(|token| is_ident(&token, "test")),
-        [test] => is_ident(test, "test"),
-        _ => false,
-    }
-}
-
-fn after_item(mut tokens: &[TokenTree]) -> &[TokenTree] {
-    while let [first, following @ ..] = tokens {
-        tokens = following;
-        let is_body =
-            matches!(first, TokenTree::Group(group) if group.delimiter() == Delimiter::Brace);
-        if is_body || is_punct(first, ';') {
-            break;
-        }
-    }
-    tokens
-}
-
-fn is_punct(token: &TokenTree, character: char) -> bool {
-    matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
-}
-
-fn is_ident(token: &TokenTree, name: &str) -> bool {
-    matches!(token, TokenTree::Ident(ident) if ident == name)
 }
 
 /// The constructor after a client type, `::new` or `::<R>::new`, and what follows it.
