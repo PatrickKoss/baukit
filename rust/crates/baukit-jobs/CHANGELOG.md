@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - `JobError::log_cause` logs the error behind a code in one WARN line, `cause of a job error`, without a value of a row. For JSON that does not parse, it logs the kind of the error and the position.

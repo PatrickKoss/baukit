@@ -4,6 +4,8 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Fixed
 
 - Log lines about a failed store show a database error without a value of a row. A store of your own on PostgreSQL turns on the feature `sqlx-postgres` of `baukit-core` for this.

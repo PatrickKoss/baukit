@@ -2,11 +2,22 @@
 
 ## Unreleased
 
+## 0.53.0
+
 ### Minor Changes
 
 - Add `createAccountReminders`. It removes the local reminders of an account on a sign-out, a switch
   and an erasure, keeps them when a session ends by itself, and finishes a removal that failed or was
   cut off. `NO_ACCOUNT_REMINDERS` is for the web build.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/localization-core@0.53.0
 
 ## 0.52.0
 

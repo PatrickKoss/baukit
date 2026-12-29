@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.53.0
+
 ### Fixed
 
 - `ServerProfileSession` keeps an open profile after a lasting error that is no refusal, such as a 404 or an answer that cannot be read, and reports the error with the `profileId`. Before, it closed the profile, and the app closed the local data of the person. A 401, a 403 and another subject still close it.
@@ -25,6 +27,17 @@
 - `ask(onConfirmed, { passNetworkHold: true })` of `ServerProfileSession` for a press on "Try again". Its first read goes out while network failures hold the API.
 - `locale: () => string | undefined` in the configuration of `NativeOidcClient` and `createExpoOidcClient`. Each sign-in calls it and sends the answer as `ui_locales`, so the sign-in page opens in the language of the app. Before, it opened in the language of the browser. A function that throws or returns no language tag never stops a sign-in. Keycloak needs `internationalizationEnabled` and the language in `supportedLocales`.
 - `AuthorizationRequest.uiLocales`. A `BrowserFlowPort` of your own must send it as `ui_locales`, or the page keeps the language of the browser.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.53.0
+  - @baukit/async@0.53.0
+  - @baukit/type-guards@0.53.0
 
 ## 0.52.0
 

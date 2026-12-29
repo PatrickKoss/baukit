@@ -4,6 +4,8 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Fixed
 
 - `CredentialVaultError::Storage` and the log lines of the PostgreSQL store show the SQLSTATE, table and constraint instead of the message of the database, which can hold values of a row.

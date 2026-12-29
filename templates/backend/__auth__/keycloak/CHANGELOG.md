@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 - `reconcile_keycloak.py` accepts `internationalizationEnabled`, `supportedLocales` and `defaultLocale` in `realmFields`, so a realm that already runs gets the languages of `realm.json`. Copy the script.
 
 ## [0.52.0] - 2026-12-25

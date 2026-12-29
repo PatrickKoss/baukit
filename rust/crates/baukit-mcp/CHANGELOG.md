@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - `ClientGrantPolicy` wraps the authentication policy of `/mcp` and applies the stored grant of an OAuth client. A tool without the needed permission answers `grant_required` with the address of the settings page. `Principal::caller` returns the caller for `Caller::recheck`.

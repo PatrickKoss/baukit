@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - `ApiError::with_cause` keeps the error behind any answer for the log line of the response. `ApiError::unavailable(delay).with_cause(error)` writes one ERROR line with the source location of the caller, the messages of the error and its sources, and the SQLSTATE of a database error.

@@ -4,6 +4,8 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Added
 
 - `error_text::error_without_values` describes an error and its sources for a log. A database error appears with its SQLSTATE, table and constraint instead of its message, which can hold values of a row. `error_text::database_cause` returns only that part, and `error_text::database_error_without_values` takes a `sqlx::Error`. They recognize errors of sqlx with the feature `sqlx-postgres`. A refused login, a missing database and a missing right, table or column keep the message of PostgreSQL, which names no value.

@@ -4,6 +4,8 @@ All notable changes to `baukit-trace` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ### Changed
 
 - `database::create_events_table` takes a pool or a connection.

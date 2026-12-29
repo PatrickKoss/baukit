@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 {% if context.mobile and context.auth_enabled %}- A wrong clock on the device no longer makes the app renew its token in a loop. Pass `issuedAt` of the session to `scheduleTokenRenewal` in `mobile/src/auth.ts`{% if context.pwa %}, and copy `mobile/src/sign-in/browser-client.ts`{% endif %}.
 {% endif %}{% if context.quality_strict %}- The gate removes `DISPLAY` and `WAYLAND_DISPLAY` from every step except the Android ones. Headless Chromium uses a Wayland display it finds, and when that display is stalled it draws no frame, so animations stop and screenshots time out. A browser you start by hand still sees the display. Copy `scripts/quality-gate.sh`.
 {% endif %}{% if context.web %}- `make ui-explore` starts its headless browser without `DISPLAY` and `WAYLAND_DISPLAY`, because a stalled Wayland display stops its frames and screenshots. Copy `web/scripts/ui-explore.mjs` and `ui-explore.test.mjs`.
