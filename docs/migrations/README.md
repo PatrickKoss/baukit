@@ -82,6 +82,8 @@ crates and packages your product uses.
    - Own `RecordStore` adapters: implement `putMany`, `deleteMany` and `list({ prefix })`, and accept pages of up to
      1,000 records. `encodeRecordCursor` and `decodeRecordCursor` handle the cursor. `describeRecordStoreContract` and
      `describeTransactionalStorageContract` check all of it.
+   - Own `TransactionalStorage` adapters and test doubles: the transaction context also has `refusedRows` and
+     `attempt`. `attempt` undoes the writes of its callback when that rejects, and the transaction goes on.
    - Optional: an app whose rows fit in memory can swap them in one transaction after `resync_required`, so the list is
      not empty meanwhile. See [first load and full
      resync](../../typescript/packages/data-contracts/README.md#first-load-and-full-resync). Set `fullResync.swap` in the
