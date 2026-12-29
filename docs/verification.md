@@ -203,7 +203,15 @@ row fails. A mutant that does not compile is no verdict, so it does not end the 
 
 `mutants` first builds the unmutated tests of the first package, for up to `build` seconds outside the
 budget. The next run goes on with a build that took longer. Such a run is `not tested` and counts for the row
-only when the build finished no crate. All checkouts on a host share this build,
+only when the build finished no crate.
+
+The budget of `mutants` starts once the first cargo-mutants call has run the tests without a mutant.
+The step prints how long they took. It stops them after `build` seconds and names them as the reason
+why it tested nothing, and such a run counts for the row. The PostgreSQL server before them has the
+same limit. In later calls the tests without a mutant count against the budget. For `ts-mutants`
+everything counts, also Stryker's first test run.
+
+All checkouts on a host share this build,
 in `~/.cache/baukit/mutants/baukit`, under the size limit that
 [manifest.md](guide/manifest.md#qualitymutants_budget_seconds) describes. A gate that finds another
 one using it tests nothing, at once, and says so. `BAUKIT_MUTANTS_TARGET_DIR` and

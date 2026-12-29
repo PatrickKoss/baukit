@@ -62,6 +62,8 @@ AFTER_EVERY_BUDGET = 1e6
 class Clock(local):
     '''Stands still until a fake ends the budget, or runs when the test asks for it.
 
+    The file `clock` sets it.
+
     A wait starts at the time its thread read last.
     '''
 
@@ -69,6 +71,8 @@ class Clock(local):
 
     def monotonic(self):
         shown = real_monotonic() - started if clock_runs.exists() else 0.0
+        if clock_shows.exists():
+            shown = float(clock_shows.read_text())
         self.last_read = AFTER_EVERY_BUDGET if budget_end.exists() else shown
         return self.last_read
 
@@ -76,6 +80,7 @@ class Clock(local):
 clock = Clock()
 budget_end = Path(os.environ["FAKE_STATE"], "budget-end")
 clock_runs = Path(os.environ["FAKE_STATE"], "clock-runs")
+clock_shows = Path(os.environ["FAKE_STATE"], "clock")
 real_monotonic = time.monotonic
 started = real_monotonic()
 real_select = select.select
@@ -233,14 +238,29 @@ builds = {path.parts[-4] for path in checkout.glob("*/target/mutants/shard-*")}
 builds |= {path.parts[-3] for path in checkout.glob("*/target/debug")}
 with (state / "builds").open("a") as found:
     found.write(" ".join(sorted(builds)) + "\\n")
-uses_up_the_budget = (state / f"uses-up-the-budget-{package or 'workspace'}").exists()
-if uses_up_the_budget:
-    (state / "budget-end").touch()
-if uses_up_the_budget or (state / "hangs").exists():
+
+
+def set_clock(name):
+    staged = state / "clock.staged"
+    staged.write_text((state / name).read_text())
+    staged.replace(state / "clock")
+
+
+def wait_for_the_stop():
     parent = os.getppid()
     while os.getppid() == parent:
         time.sleep(0.1)
     sys.exit(1)
+
+
+if (state / f"clock-in-the-unmutated-tests-of-{package}").exists():
+    set_clock(f"clock-in-the-unmutated-tests-of-{package}")
+    wait_for_the_stop()
+uses_up_the_budget = (state / f"uses-up-the-budget-{package or 'workspace'}").exists()
+if uses_up_the_budget:
+    (state / "budget-end").touch()
+if uses_up_the_budget or (state / "hangs").exists():
+    wait_for_the_stop()
 if (state / f"fails-{package}").exists():
     sys.exit(4)
 part, parts = 0, 1
@@ -307,6 +327,11 @@ outcomes += [
     }
     for number, mutant in enumerate(selected)
 ]
+if (state / f"clock-after-the-unmutated-tests-of-{package}").exists():
+    set_clock(f"clock-after-the-unmutated-tests-of-{package}")
+if (state / f"hangs-in-the-second-mutant-of-{package}").exists():
+    (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes[:2]}))
+    wait_for_the_stop()
 (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 """
 
@@ -653,12 +678,54 @@ class SharedServerTest(MutationRun):
         self.assertFalse((other / "rust/target").exists())
         self.assertTrue((self.shared / "target/rust/debug").is_dir())
 
-    def test_the_server_start_counts_against_the_budget(self) -> None:
+    def set_clock(self, when: str, seconds: float) -> None:
+        (self.state / when).write_text(str(seconds))
+
+    def test_the_first_unmutated_tests_take_no_time_from_the_mutants(self) -> None:
+        self.set_clock("clock-after-the-unmutated-tests-of-store", 163)
+        status, output = self.step()
+        self.assertEqual((status, len(self.runs())), (0, 2), output)
+        self.assertIn("rust mutants: the tests without a mutant took 163 s", output)
+        self.assertIn("tested 2 in 0 s", output)
+
+    def test_later_unmutated_tests_count_against_the_budget(self) -> None:
+        self.set_clock("clock-after-the-unmutated-tests-of-store", 163)
+        self.set_clock("clock-in-the-unmutated-tests-of-api", 163 + 60)
+        status, output = self.step()
+        self.assertEqual((status, len(self.runs())), (0, 2), output)
+        self.assertEqual(output.count("the tests without a mutant took"), 1, output)
+        self.assertIn("tested 1 in 60 s; 1 mutants left", output)
+
+    def test_the_budget_ends_on_time_after_the_unmutated_tests_and_keeps_the_verdicts(self) -> None:
+        self.list_mutants(rust=[mutant("store", 1), mutant("store", 2), mutant("api")])
+        self.set_clock("clock-after-the-unmutated-tests-of-store", 163)
+        (self.state / "hangs-in-the-second-mutant-of-store").touch()
+        with self.start("rust-diff", "--base", "HEAD") as process:
+            for line in process.stdout:
+                if "the tests without a mutant took" in line:
+                    break
+            self.set_clock("clock.new", 163 + 60)
+            (self.state / "clock.new").replace(self.state / "clock")
+            output, _ = process.communicate(timeout=60)
+        self.assertEqual((process.returncode, len(self.runs())), (0, 1), output)
+        self.assertIn("tested 1 in 60 s; 2 mutants left", output)
+
+    def test_unmutated_tests_that_hang_are_stopped_and_named_as_the_reason(self) -> None:
+        self.set_clock("clock-in-the-unmutated-tests-of-store", 900)
+        reason = "0 mutants tested, the tests without a mutant took longer than 900 s"
+        for expected in (0, 1):
+            (self.state / "clock").unlink(missing_ok=True)
+            status, output = self.step()
+            self.assertEqual((status, len(self.runs())), (expected, expected + 1), output)
+            self.assertIn(reason, output)
+        self.assertIn("or raise build in [quality.mutants_budget_seconds]", output)
+
+    def test_a_server_that_is_not_ready_in_time_is_the_reason_for_an_empty_run(self) -> None:
         (self.state / "never-ready").touch()
         status, output = self.step("rust-diff", "--base", "HEAD", "--budget", "1")
         self.assertEqual((status, self.runs()), (0, []), output)
-        self.assertIn("PostgreSQL server was not ready in time", output)
-        self.assertIn("0 mutants tested, no mutant got a verdict in", output.splitlines()[-1])
+        reason = "0 mutants tested, the shared PostgreSQL server was not ready in 900 s"
+        self.assertIn(reason, output.splitlines()[-1])
         self.assertEqual(self.servers(), [])
 
     def test_a_server_that_does_not_start_fails_the_run(self) -> None:
