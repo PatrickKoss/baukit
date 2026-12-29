@@ -371,7 +371,7 @@ export class BrowserSessionClient {
     }
     if (session === undefined) this.record.countEnded();
     const newest = this.doubt.current();
-    if (this.account() === undefined && newest === undefined) {
+    if (this.record.isCleared() || (this.account() === undefined && newest === undefined)) {
       return this.followClearing(revision);
     }
     if (session === undefined) {
@@ -391,7 +391,8 @@ export class BrowserSessionClient {
    */
   private async followClearing(revision: number): Promise<string | undefined> {
     await this.handoff.next();
-    if (this.revision === revision && !this.account() && !this.doubt.current()) {
+    const isDoubted = !this.record.isCleared() && this.doubt.current() !== undefined;
+    if (this.revision === revision && !this.account() && !isDoubted) {
       this.clearLocal();
       this.listeners.notify(sessionExpiredEvent('signed_out'));
     }
