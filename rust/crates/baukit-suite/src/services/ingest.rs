@@ -129,7 +129,7 @@ impl SuiteEventApplier for NoSuiteApplier {
 }
 
 pub struct SuiteIngestService<P: SuitePorts, A = NoSuiteApplier> {
-    context: Arc<SuiteContext<P>>,
+    pub(super) context: Arc<SuiteContext<P>>,
     applier: Option<Arc<A>>,
 }
 impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {

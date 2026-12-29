@@ -25,6 +25,7 @@ provider, and the purge of old operations.
 | `EndJob` | the trigger of `0004_data_subject_expired_attempt.sql` and `0005_data_subject_cancelled_job.sql` |
 | `EndExpiredJob` | a claim in `baukit-jobs` that finds the last attempt of a job expired |
 | `Cancel` | `request_cancellation_by_key_in_transaction` for a job that waits |
+| `identity` | `erasure_operations.state`. `none` also means a person without a login, whose row is completed at once |
 | `Provider` | the identity deletion job of `baukit-erasure` |
 | `late` | `identity_deletion_started_at` plus `identity_deletion_timeout` has passed |
 | `Purge` | `purge_expired` of the store |

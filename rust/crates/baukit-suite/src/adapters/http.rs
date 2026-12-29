@@ -1,6 +1,8 @@
 use super::authorize_request::AuthorizeRequest;
 pub use super::http_support::SuiteHttpState;
 use super::http_support::*;
+use super::peer_calls::count_peer_calls;
+pub use super::peer_calls::inbound_router;
 use crate::domain::*;
 use crate::error_codes::SuiteErrorCode;
 use crate::services::{AuthorizationDeny, SignedHeaders, SuiteLinkView};
@@ -184,7 +186,7 @@ struct SuiteEnvelope {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-struct IngestResponse {
+pub(super) struct IngestResponse {
     outcome: String,
     ledger_entry_id: Option<String>,
 }
@@ -930,7 +932,7 @@ async fn revoke<A: SuiteApi>(
     ),
     tag = "suite",
 )]
-async fn inbound<A: SuiteApi>(
+pub(super) async fn inbound<A: SuiteApi>(
     State(state): State<SuiteHttpState<A>>,
     ApiPath(id): ApiPath<Uuid>,
     headers: HeaderMap,
@@ -968,18 +970,11 @@ async fn inbound<A: SuiteApi>(
 /// [`super::public_limit::limited_router`] mounts them, behind the per-IP bucket.
 pub(super) fn public_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Router {
     use axum::routing::{get as route_get, post};
+    let peer_revoke = post(revoke::<A>).route_layer(count_peer_calls(&state));
     axum::Router::new()
         .route("/suite/links/callback", route_get(callback::<A>))
         .route("/suite/links/exchange", post(exchange::<A>))
-        .route("/suite/links/{remoteLinkId}/revoke", post(revoke::<A>))
-        .layer(DefaultBodyLimit::max(SUITE_MAX_BODY_BYTES))
-        .with_state(state)
-}
-
-/// Signed inbound events, limited per link and source by the ingest service.
-pub fn inbound_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Router {
-    axum::Router::new()
-        .route("/suite/inbound/{linkId}", axum::routing::post(inbound::<A>))
+        .route("/suite/links/{remoteLinkId}/revoke", peer_revoke)
         .layer(DefaultBodyLimit::max(SUITE_MAX_BODY_BYTES))
         .with_state(state)
 }

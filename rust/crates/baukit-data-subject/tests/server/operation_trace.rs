@@ -53,6 +53,7 @@ struct Stored {
 struct Driver {
     f: Fixture,
     id: Uuid,
+    login: bool,
     subjects: i64,
     held: [Option<ClaimedJob>; 2],
     late: bool,
@@ -73,6 +74,7 @@ impl Driver {
         let mut driver = Self {
             f,
             id: accepted.operation_id,
+            login,
             subjects,
             held: [None, None],
             late: false,
@@ -138,7 +140,7 @@ impl Driver {
             } else {
                 "present"
             },
-            identity: named(identity.as_deref(), "none")?,
+            identity: self.identity(identity.as_deref())?,
         };
         let stored = Stored {
             job: if stored.job == "pending" {
@@ -161,6 +163,14 @@ impl Driver {
         }
         self.ended_as = (stored.op != "pending").then_some(stored.op);
         Ok(stored)
+    }
+
+    /// Without a login nothing is deleted at the provider, and the erasure completes at once.
+    fn identity(&self, state: Option<&str>) -> Result<&'static str, String> {
+        match state {
+            Some("completed") if !self.login => Ok("none"),
+            state => named(state, "none"),
+        }
     }
 
     async fn log(&mut self, node: &'static str, event: &'static str) -> TestResult {

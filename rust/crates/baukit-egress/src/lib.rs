@@ -55,6 +55,9 @@
 //! The `grpc` feature adds `GuardedGrpcChannel`, a gRPC channel over TCP with the
 //! checks of [`GuardedClient`].
 //!
+//! [`UnguardedCalls`] counts the calls of a library that opens its own connections, such as
+//! an SMTP client, in the same metrics. It checks nothing.
+//!
 //! # Example
 //!
 //! ```rust,no_run
@@ -135,6 +138,7 @@ mod named_hosts;
 mod options;
 mod policy;
 mod resolver;
+mod unguarded_calls;
 #[cfg(all(unix, feature = "unix-socket"))]
 mod unix_socket;
 
@@ -159,6 +163,7 @@ pub use policy::{
     AddressPolicy, PrivateNetwork, PrivateNetworkError, PrivateNetworks, is_public_address,
 };
 pub use resolver::{ResolveError, Resolver, StaticResolver, SystemResolver, resolve_destination};
+pub use unguarded_calls::UnguardedCalls;
 #[cfg(all(unix, feature = "unix-socket"))]
 pub use unix_socket::UnixSocketChannel;
 

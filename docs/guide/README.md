@@ -33,6 +33,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Flip a feature flag](feature-flag-flip.md): change the value flagd serves, through Git or in an incident.
 - [Deploying](deploying.md): images, release workflows, GitOps and the Helm chart.
 - [Promote a canary by hand](canary-manual-promotion.md): ship a release whose canary analysis cannot pass, with `skipAnalysis`.
+- [Undo a release with migrations](undo-release-with-migrations.md): go back to the images of the release before, on a schema that stays.
 - [Local platform](local-platform.md): run the platform on k3d.
 - [Quality gates](quality-gates.md): standard and strict gates, lanes and budgets.
 - [Simulation](simulation.md): seeded simulations with crashes and clock jumps, replaying a seed, and traces checked against TLA+.
