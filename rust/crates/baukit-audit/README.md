@@ -433,12 +433,16 @@ SHA-256. `read_range` returns all bytes of the range or an error, never a shorte
 | --- | --- |
 | `NotFound` | The store answered that the object is absent. No other kind says that. |
 | `AlreadyExists` | The key is taken, perhaps by an earlier attempt whose answer got lost. `read_verified` tells whether the object is the same. |
-| `Unavailable` | The store did not answer or was overloaded. A write or deletion may still have happened. Try again later. |
+| `Unavailable` | The store did not answer or was overloaded. The outcome of a write or deletion is unknown. Try again later. |
 | `Denied`, `Unexpected` | The credentials, their rights or the setup are wrong, such as a bucket that does not exist. A retry does not help. |
 | `OutOfRange`, `Incomplete`, `DigestMismatch` | The object is not what was written. Keep the rows. |
 | `InvalidInput` | An empty body or range, a body over the limit of the store, or a key with other characters than `A-Z a-z 0-9 . _ - /`. |
 
 `delete` succeeds for an absent object, so a repeated call is no error.
 
-`MemoryArchiveStore` (features `archive` and `test-support`) can be set to unreachable and can damage an
-object. `check_archive_store_conformance` checks any implementation against the contract.
+A `put` that ended with `Unavailable` can take effect after the call has ended. The object can then appear even
+after a `delete` of the same key that succeeded in between. So a `delete` right after such a `put` does not prove
+that the key stays empty.
+
+`MemoryArchiveStore` (features `archive` and `test-support`) can be set to unreachable, can let a `put` land
+after its error (`delay_next_put`, `land_delayed_puts`) and can damage an object. `check_archive_store_conformance` checks any implementation against the contract.

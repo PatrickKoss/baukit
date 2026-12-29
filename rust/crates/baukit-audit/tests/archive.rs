@@ -44,6 +44,36 @@ async fn an_unreachable_store_never_reports_an_absent_object() {
 }
 
 #[tokio::test]
+async fn a_put_with_an_unknown_outcome_can_land_after_a_delete() {
+    let store = MemoryArchiveStore::new();
+    let key = key("chain/one");
+    store.delay_next_put();
+    let put = store.put(&key, Bytes::from_static(BODY)).await;
+    assert!(matches!(put, Err(ArchiveError::Unavailable(_))));
+    store.delete(&key).await.expect("nothing there yet");
+    assert_eq!(store.keys(), []);
+
+    store.land_delayed_puts();
+    let read = store.read_verified(&key, &ArchiveDigest::of(BODY)).await;
+    assert_eq!(read.expect("landed"), BODY);
+}
+
+#[tokio::test]
+async fn a_late_put_keeps_the_object_of_a_second_attempt() {
+    let store = MemoryArchiveStore::new();
+    let key = key("chain/one");
+    store.delay_next_put();
+    let first = store.put(&key, Bytes::from_static(b"first")).await;
+    assert!(matches!(first, Err(ArchiveError::Unavailable(_))));
+    let second = store.put(&key, Bytes::from_static(BODY)).await;
+    second.expect("the key is still free");
+
+    store.land_delayed_puts();
+    let read = store.read_verified(&key, &ArchiveDigest::of(BODY)).await;
+    assert_eq!(read.expect("second attempt"), BODY);
+}
+
+#[tokio::test]
 async fn a_damaged_object_fails_the_verified_read() {
     let (store, key) = store_with_body().await;
     let digest = ArchiveDigest::of(BODY);

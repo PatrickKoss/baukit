@@ -15,6 +15,9 @@ pub trait ArchiveStore: Send + Sync {
     /// Fails with [`ArchiveError::AlreadyExists`] when the key is taken, also by an earlier attempt of
     /// the same caller whose answer got lost, and with [`ArchiveError::InvalidInput`] for an empty body
     /// or one the store could not return in one read.
+    ///
+    /// After [`ArchiveError::Unavailable`] the object can still appear later, also after a
+    /// [`Self::delete`] of the same key that succeeded in between.
     fn put(
         &self,
         key: &ArchiveKey,
@@ -35,7 +38,9 @@ pub trait ArchiveStore: Send + Sync {
 
     /// Deletes the object. Succeeds when the key has none, so a repeated call is no error.
     ///
-    /// Any answer that does not say so, such as a missing bucket, is an error.
+    /// Any answer that does not say so, such as a missing bucket, is an error. Success says that the key
+    /// had no object at that moment. A [`Self::put`] that ended with [`ArchiveError::Unavailable`] can
+    /// still fill it afterwards.
     fn delete(&self, key: &ArchiveKey) -> impl Future<Output = Result<(), ArchiveError>> + Send;
 
     /// Reads the whole object and returns it only when its length and SHA-256 are `expected`.

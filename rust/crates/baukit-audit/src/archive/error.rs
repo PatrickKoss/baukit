@@ -34,7 +34,10 @@ pub enum ArchiveError {
     /// The store refused the credentials or their rights.
     #[error("the archive refused the credentials or their rights")]
     Denied(#[source] Source),
-    /// The store did not answer, was overloaded or failed. A write or deletion may still have happened.
+    /// The store did not answer, was overloaded or failed. The outcome of a write or deletion is unknown.
+    ///
+    /// It can also take effect after the call has ended. A successful deletion right after such a write
+    /// does not prove that the key stays empty.
     #[error("the archive is unavailable")]
     Unavailable(#[source] Source),
     /// The store answered in a way that a retry does not change, such as for a bucket that does not exist.

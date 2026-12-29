@@ -12,7 +12,8 @@ use crate::{ArchiveError, ArchiveKey, ArchivePart, ArchiveStore};
 /// An in-memory [`ArchiveStore`] for tests, behind the `test-support` feature. Clones share the objects.
 ///
 /// [`check_archive_store_conformance`](crate::check_archive_store_conformance) holds it equal to the
-/// S3 adapter. [`Self::set_reachable`] and [`Self::overwrite`] cause the faults that a real store has.
+/// S3 adapter. [`Self::set_reachable`], [`Self::delay_next_put`] and [`Self::overwrite`] cause the faults
+/// that a real store has.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryArchiveStore {
     state: Arc<Mutex<State>>,
@@ -22,11 +23,17 @@ pub struct MemoryArchiveStore {
 struct State {
     objects: BTreeMap<ArchiveKey, Bytes>,
     unreachable: bool,
+    delay_next_put: bool,
+    delayed: Vec<(ArchiveKey, Bytes)>,
 }
 
 #[derive(Debug, thiserror::Error)]
 #[error("the in-memory archive is set to unreachable")]
 struct Unreachable;
+
+#[derive(Debug, thiserror::Error)]
+#[error("the in-memory archive holds this write back")]
+struct Delayed;
 
 impl MemoryArchiveStore {
     #[must_use]
@@ -37,6 +44,20 @@ impl MemoryArchiveStore {
     /// While `false`, every call fails with [`ArchiveError::Unavailable`] and changes nothing.
     pub fn set_reachable(&self, reachable: bool) {
         self.lock().unreachable = !reachable;
+    }
+
+    /// The next valid `put` fails with [`ArchiveError::Unavailable`], and its object is not stored until
+    /// [`Self::land_delayed_puts`].
+    pub fn delay_next_put(&self) {
+        self.lock().delay_next_put = true;
+    }
+
+    /// Lets every delayed `put` take effect now, in order. One whose key is taken by now changes nothing.
+    pub fn land_delayed_puts(&self) {
+        let mut state = self.lock();
+        for (key, body) in std::mem::take(&mut state.delayed) {
+            state.objects.entry(key).or_insert(body);
+        }
     }
 
     /// Replaces the stored bytes behind the port's back, like a truncated or damaged object.
@@ -67,6 +88,10 @@ impl MemoryArchiveStore {
             return Err(ArchiveError::InvalidInput("archive body is empty"));
         }
         let mut state = self.reachable()?;
+        if std::mem::take(&mut state.delay_next_put) {
+            state.delayed.push((key.clone(), body));
+            return Err(ArchiveError::Unavailable(Box::new(Delayed)));
+        }
         if state.objects.contains_key(key) {
             return Err(ArchiveError::AlreadyExists);
         }
