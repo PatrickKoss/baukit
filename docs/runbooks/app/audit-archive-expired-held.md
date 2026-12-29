@@ -7,8 +7,8 @@ An object in the audit archive should have been deleted more than four days ago 
 of each run, and the newest value of the last 26 hours counts. It is 0 when no object waits. A product without an archive
 does not have the metric.
 
-The job deletes what expired once a day. After the database moved or was restored it deletes nothing for 36 hours. Four
-days leave room for that wait and one missed run.
+The job deletes what expired once a day. After the database moved, was restored or failed over to a
+replica, it deletes nothing for 36 hours. Four days leave room for that wait and one missed run.
 
 ## Impact
 

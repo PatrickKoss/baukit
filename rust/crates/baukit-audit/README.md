@@ -593,8 +593,9 @@ A copy finds its last claim gone or the next number taken. The run then ends wit
 writes or deletes anything. Whichever of the two claims first goes on. An object lock on the claims changes nothing, because
 the next number is taken anyway.
 
-A database that was restored or moved has a new system identifier or a new timeline. It waits for 36 hours before its first
-claim, with `AuditArchiveError::Waiting`, so a person can stop the old one. Without a change the job can't see a copy
+A database that was restored or moved has a new system identifier or a new timeline. So does one that failed over to a
+replica. It waits for 36 hours before its first claim, with `AuditArchiveError::Waiting`, so a person can stop the old one.
+After a failover there is nothing to do. Without a change the job can't see a copy
 until one of the two has claimed. That leaves these limits:
 
 - A copy of the volume, such as a snapshot, has the same identifier and timeline and doesn't wait. When it runs before the

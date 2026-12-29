@@ -106,7 +106,7 @@ Use these steps for each database that was restored from a backup or copied and 
 
 A restored database that the store does not refuse waits 36 hours before it writes or deletes. The log says
 `the archive waits because the database moved or was restored` with the time, and the runs count as `waiting`. That is your time
-for step 1. A copy of the volume of the same database server that starts within that server's daily run looks like the
+for step 1. The same wait follows a failover to a replica, and then you have nothing to do. A copy of the volume of the same database server that starts within that server's daily run looks like the
 original. The job can't tell the two apart until one of them has claimed the store, so never start such a copy with the
 settings of production.
 
