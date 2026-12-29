@@ -119,10 +119,12 @@ async fn a_put_never_replaces_an_object() {
 #[tokio::test]
 async fn a_200_error_body_on_put_or_delete_is_not_success() {
     let body = s3_error("200 OK", "InternalError");
-    let put_err = put(body.clone()).await;
-    assert!(put_err.is_err(), "{put_err:?}");
-    let delete_err = delete(body).await;
-    assert!(delete_err.is_err(), "{delete_err:?}");
+    for failed in [put(body.clone()).await, delete(body).await] {
+        assert!(
+            matches!(failed, Err(ArchiveError::Unavailable(_))),
+            "{failed:?}"
+        );
+    }
 }
 
 #[tokio::test]

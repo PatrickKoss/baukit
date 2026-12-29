@@ -100,7 +100,9 @@ impl S3Fault {
 /// a retry: <https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html>.
 fn is_temporary(status: StatusCode, code: Option<&str>) -> bool {
     let answered_for_good = status == StatusCode::NOT_IMPLEMENTED;
-    (status.is_server_error() && !answered_for_good)
+    let error_in_success = status.is_success();
+    error_in_success
+        || (status.is_server_error() && !answered_for_good)
         || matches!(
             status,
             StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::TOO_MANY_REQUESTS
