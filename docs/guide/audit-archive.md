@@ -90,6 +90,30 @@ error names it.
 The first runs work through the backlog. A run that has no time left goes on a second later, up to 48 times a day. The rest
 follows the next day. `BaukitAuditArchiveOverdue` can fire until the oldest entry in PostgreSQL is younger than 106 days.
 
+## Let users ask for archived activity
+
+With the archive on, the page Activity ends after 92 days. Users can ask for older entries of their own feed. A job collects
+them, and the result stays readable for 7 days. The template does not turn this on.
+
+1. Copy `0006_baukit_activity_requests.sql` of `baukit-audit` after `0005_baukit_activity_archive.sql`. Add the grants for the
+   API, the worker and the purge from
+   [the README of baukit-audit](../../rust/crates/baukit-audit/README.md#requests-for-archived-activity) to the same migration.
+2. Register `ActivityRequestJob` in the worker that has the archive, and give it a notice that names no entry and no period:
+   "Your activity is ready. Open the app to read it."
+3. Merge `activity_request_purges` into the maintenance run. It deletes results after 7 days and requests after 30.
+4. Mount `activity_archive_routes` inside the rate limiter, with `Access::SessionOnly` in the access table.
+   [The README of baukit-data-subject](../../rust/crates/baukit-data-subject/README.md#archived-activity) lists the
+   routes and their errors.
+5. Set `archive: true` in `src/activity/options.ts` of the web and the mobile app. The page then says that older entries are
+   archived, takes a period of up to 400 days and shows the requests with their results. When you change the page, run the browser
+   test `e2e/tests/activity-archive.spec.ts`. It skips itself while the option is off.
+6. Classify `baukit_activity_requests` and `baukit_activity_request_parts` in `data-inventory.toml`.
+
+A request needs a sign-in of the last 15 minutes. With OIDC the page asks the provider for a new one and keeps the chosen
+period. The clients for Clerk and WorkOS cannot ask for a new sign-in while a session is open, so there the person signs out and
+in again. A Clerk session token has no sign-in time until you set `CLERK_SIGN_IN_TIME_CLAIM`, and without it the API refuses
+every request.
+
 ## Settings
 
 You set these in code. Baukit has no config keys for them.

@@ -340,6 +340,22 @@ describe('NativeOidcClient', () => {
     expect(test.browser.authorizationRequests.at(-1)?.prompt).toBeUndefined();
   });
 
+  it('asks a signed-in person for the password again and keeps the session when they cancel', async () => {
+    const test = makeHarness();
+    await test.client.signIn();
+    const before = test.client.session();
+    test.browser.authorizationResults = [{ type: 'cancel' }];
+
+    await expect(test.client.signIn({ freshLogin: true })).resolves.toEqual({
+      status: 'cancelled',
+      reason: 'cancel',
+    });
+
+    expect(test.browser.authorizationRequests.at(-1)?.prompt).toBe('login');
+    expect(before).toBeDefined();
+    expect(test.client.session()).toEqual(before);
+  });
+
   it.each(['exchange', 'state', 'provider', 'userinfo'] as const)(
     'keeps fresh authentication after failed %s sign-in',
     async (failure) => {

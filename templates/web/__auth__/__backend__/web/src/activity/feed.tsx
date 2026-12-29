@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, type ReactElement, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   groupActivityByDay,
   type ActivityEntry,
@@ -7,6 +15,7 @@ import {
 
 import { LoadFailure } from '../app-panels';
 import { statusCopy } from '../api-status';
+import { ACTIVITY_PAGE } from './options';
 import { dayText, entryText, type ActivityTexts } from './texts';
 import { useFeed, type ActivityFeed } from './use-feed';
 
@@ -42,12 +51,13 @@ function Days({
   readonly texts: ActivityTexts;
 }): ReactElement {
   const { timeZone } = texts;
+  const list = useId();
   const days = useMemo(() => groupActivityByDay(entries, timeZone), [entries, timeZone]);
   return (
     <>
       {days.map(({ date, entries: ofDay }) => (
-        <section aria-labelledby={`activity-${date}`} className="activity-day" key={date}>
-          <h3 id={`activity-${date}`}>{dayText(texts, date)}</h3>
+        <section aria-labelledby={`${list}-${date}`} className="activity-day" key={date}>
+          <h3 id={`${list}-${date}`}>{dayText(texts, date)}</h3>
           <ul className="activity-entries">
             {ofDay.map((entry) => (
               <EntryRow
@@ -85,16 +95,18 @@ export function NoMatch({
 function FeedEnd({
   feed: { failure, hasMore, load, loading },
   end,
+  endText,
   copy,
 }: {
   readonly feed: ActivityFeed;
   readonly end: RefObject<HTMLParagraphElement | null>;
+  readonly endText: string;
   readonly copy: ActivityTexts['copy'];
 }): ReactElement {
   if (!hasMore) {
     return (
       <p className="muted" ref={end} tabIndex={-1}>
-        {copy.end}
+        {endText}
       </p>
     );
   }
@@ -115,20 +127,20 @@ function FeedEnd({
   );
 }
 
-/** The entries of one search. Render another search with another `key`. */
-export function Feed({
-  search,
-  isFiltered,
-  onReset,
+/** The entries that arrived, by day, and what stands below them. */
+export function EntryList({
+  feed,
+  empty,
+  endText,
   texts,
 }: {
-  readonly search: ActivitySearch;
-  readonly isFiltered: boolean;
-  readonly onReset: () => void;
+  readonly feed: ActivityFeed;
+  /** Instead of a list without entries. */
+  readonly empty: ReactNode;
+  readonly endText: string;
   readonly texts: ActivityTexts;
-}): ReactElement {
-  const { copy, timeZone } = texts;
-  const feed = useFeed(search, timeZone);
+}): ReactNode {
+  const { copy } = texts;
   const { entries, failure, load, shownBefore } = feed;
   const row = useRef<HTMLLIElement>(null);
   const end = useRef<HTMLParagraphElement>(null);
@@ -145,20 +157,42 @@ export function Feed({
       <LoadFailure onRetry={load}>{copy.failure[failure.code]}</LoadFailure>
     );
   }
-  if (entries.length === 0) {
-    return isFiltered ? (
-      <NoMatch copy={copy} onReset={onReset} />
-    ) : (
-      <p className="muted" role="status">
-        {copy.empty}
-      </p>
-    );
-  }
+  if (entries.length === 0) return empty;
   const added = shownBefore === undefined ? undefined : entries[shownBefore]?.id;
   return (
     <>
       <Days entries={entries} focused={added} row={row} texts={texts} />
-      <FeedEnd copy={copy} end={end} feed={feed} />
+      <FeedEnd copy={copy} end={end} endText={endText} feed={feed} />
     </>
+  );
+}
+
+/** The entries of one search. Render another search with another `key`. */
+export function Feed({
+  search,
+  isFiltered,
+  onReset,
+  texts,
+}: {
+  readonly search: ActivitySearch;
+  readonly isFiltered: boolean;
+  readonly onReset: () => void;
+  readonly texts: ActivityTexts;
+}): ReactElement {
+  const { copy, timeZone } = texts;
+  const empty = isFiltered ? (
+    <NoMatch copy={copy} onReset={onReset} />
+  ) : (
+    <p className="muted" role="status">
+      {copy.empty}
+    </p>
+  );
+  return (
+    <EntryList
+      empty={empty}
+      endText={ACTIVITY_PAGE.archive ? copy.archive.end : copy.end}
+      feed={useFeed(search, timeZone)}
+      texts={texts}
+    />
   );
 }

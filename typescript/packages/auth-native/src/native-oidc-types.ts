@@ -55,6 +55,11 @@ export interface SignInOptions {
   readonly stateDecoration?: readonly string[];
   /** `register` opens the provider's registration form with `prompt=create`. */
   readonly entry?: 'login' | 'register';
+  /**
+   * Asks for the password with `prompt=login` although the person is signed in, for an action that needs
+   * a recent sign-in. The session goes on until the new one starts. `register` ignores it.
+   */
+  readonly freshLogin?: boolean;
 }
 
 export type SignInResult =

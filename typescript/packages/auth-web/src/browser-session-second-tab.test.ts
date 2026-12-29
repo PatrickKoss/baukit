@@ -117,6 +117,16 @@ describe('the tab that waited while another tab finished the sign-in', () => {
     expect(request(tab).get('max_age')).toBe('91');
   });
 
+  it('asks for a newer authentication when the first request had to be a fresh sign-in', async () => {
+    const { browser, tab } = await waitingTab({ freshLogin: true });
+    expect(request(tab).get('prompt')).toBe('login');
+    passTime(browser, 90.2);
+
+    await restarted(tab, answer(tab, SIGNED_IN_ELSEWHERE));
+
+    expect(request(tab).get('max_age')).toBe('91');
+  });
+
   it('asks for the password when the clock went back meanwhile', async () => {
     const { browser } = setup();
     const tab = browser.tab();

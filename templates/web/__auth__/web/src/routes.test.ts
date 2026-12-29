@@ -17,6 +17,11 @@ it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
   },
 );
 
+it('keeps the chosen period of the activity page and nothing else', () => {
+  const period = '/settings/activity?from=2026-01-01&to=2026-01-31';
+  expect(parseSignInReturn(`${period}&text=secret`)).toBe(period);
+});
+
 {% endif %}it.each([
   'https://evil.example',
   '//evil.example',

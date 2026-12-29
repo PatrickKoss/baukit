@@ -31,6 +31,11 @@ export interface LoginOptions {
    */
   readonly entry?: LoginEntry;
   /**
+   * Asks for the password with `prompt=login` although the person is signed in, for an action that needs
+   * a recent sign-in. The session goes on until the new one starts. `register` ignores it.
+   */
+  readonly freshLogin?: boolean;
+  /**
    * The random key of the page that the backend holds during the sign-in. `BrowserSessionClient` makes it
    * for the `returnRoute` of its `login()`.
    */

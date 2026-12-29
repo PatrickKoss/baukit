@@ -128,7 +128,7 @@ function isEntry(value: unknown): value is ActivityEntry {
 
 const isCursor = nullable(isNonEmptyString);
 
-function isPage(value: unknown): value is ActivityPage {
+export function isActivityPage(value: unknown): value is ActivityPage {
   return (
     isRecord(value) &&
     Array.isArray(value['items']) &&
@@ -160,6 +160,6 @@ function path({ from, to, actions = [], doneBy, cursor }: ActivityQuery): string
  */
 export function createActivityClient(fetch: FetchImplementation): ActivityClient {
   return {
-    page: (query, init) => parsedAnswer(fetch(path(query), init), isPage, 'activity'),
+    page: (query, init) => parsedAnswer(fetch(path(query), init), isActivityPage, 'activity'),
   };
 }

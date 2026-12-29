@@ -19,9 +19,10 @@ export interface LoginTransaction {
 /** Drops everything that a tab may not store, such as the page of a caller that mixed up its options. */
 export function readLoginOptions(value: unknown): LoginOptions {
   if (!isRecord(value)) return {};
-  const { entry, returnKey, stateDecoration } = value;
+  const { entry, freshLogin, returnKey, stateDecoration } = value;
   return {
     ...(entry === 'register' ? { entry } : {}),
+    ...(freshLogin === true ? { freshLogin } : {}),
     ...(Array.isArray(stateDecoration) && stateDecoration.every(isString)
       ? { stateDecoration }
       : {}),

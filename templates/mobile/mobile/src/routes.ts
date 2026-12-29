@@ -47,7 +47,9 @@ export const parseStoredRoute: (value: unknown) => AppRoute | null = createRoute
  * `{ '/items/[id]': ['tab'] }`. All others are dropped. Name none that is a secret, because
  * `sessionStorage` holds them until the sign-in ends.
  */
-const SIGN_IN_QUERY = {} as const satisfies RouteQuery<(typeof LINKABLE_ROUTES)[number]>;
+const SIGN_IN_QUERY = {% if context.backend %}{
+  '/settings/activity': ['from', 'to'],
+}{% else %}{}{% endif %} as const satisfies RouteQuery<(typeof LINKABLE_ROUTES)[number]>;
 
 /**
  * The query parameters that hold a one-time code, such as `{ '/join': ['code'] }`. The page opens
