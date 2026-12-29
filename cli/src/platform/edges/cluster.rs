@@ -73,6 +73,12 @@ impl<'a> Places<'a> {
         self.namespaces.contains_key(namespace)
     }
 
+    pub fn has_match(&self, selector: &Value) -> bool {
+        self.namespaces
+            .values()
+            .any(|labels| selects(selector, labels))
+    }
+
     /// The node of an object. `names` are the names by which an exception may list it.
     pub fn node(&self, namespace: &str, names: &[&str]) -> Result<NodeId> {
         let exception = self.config.members.iter().find(|member| {

@@ -189,7 +189,42 @@ pub fn add(cluster: &Cluster<'_>, graph: &mut Graph) -> Result<()> {
             ));
         }
     }
+    record_unmatched_peers(cluster, graph);
     Ok(())
+}
+
+fn record_unmatched_peers(cluster: &Cluster<'_>, graph: &mut Graph) {
+    for policy in &cluster.policies {
+        for side in [Side::Egress, Side::Ingress] {
+            if !side.applies(policy) {
+                continue;
+            }
+            for rule in side.rules(policy) {
+                for entry in side.peers(rule) {
+                    if let Some(block) = text(entry, "/ipBlock/cidr") {
+                        let address = block.strip_suffix("/32").unwrap_or(block);
+                        let matched = cluster.services.values().any(|service| {
+                            service.address.as_deref() == Some(address)
+                                && service.workload.is_some()
+                        });
+                        if !matched {
+                            graph.add_gap(format!(
+                                "{} allows ipBlock {block}, which matches no rendered Service",
+                                reference(policy)
+                            ));
+                        }
+                    } else if let Some(selector) = entry.pointer("/namespaceSelector")
+                        && !cluster.places.has_match(selector)
+                    {
+                        graph.add_gap(format!(
+                            "{} has a namespaceSelector that matches no rendered namespace",
+                            reference(policy)
+                        ));
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn add_pair(

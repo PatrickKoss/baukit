@@ -433,3 +433,25 @@ spec:
     ));
     Ok(())
 }
+
+#[test]
+fn an_unmatched_ip_block_or_namespace_selector_in_a_policy_is_a_gap() -> Result<()> {
+    let caller = orders("image: orders");
+    let cidr = EGRESS.replace(
+        "{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: billing-testing}}}",
+        "{ipBlock: {cidr: 10.0.0.0/8}}",
+    );
+    let cidr_graph = map(&[APPS, &caller, &cidr])?;
+    assert!(has_gap(
+        &cidr_graph,
+        "NetworkPolicy/orders-testing/calls allows ipBlock 10.0.0.0/8"
+    ));
+
+    let missing_ns = EGRESS.replace("billing-testing", "missing-namespace");
+    let ns_graph = map(&[APPS, &caller, &missing_ns])?;
+    assert!(has_gap(
+        &ns_graph,
+        "NetworkPolicy/orders-testing/calls has a namespaceSelector that matches no rendered namespace"
+    ));
+    Ok(())
+}
