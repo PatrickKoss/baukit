@@ -100,3 +100,9 @@ pub const POSTGRES_MIGRATION_SQL: &str = include_str!("../migrations/0001_baukit
 #[cfg(feature = "activity")]
 pub const POSTGRES_ACTIVITY_MIGRATION_SQL: &str =
     include_str!("../migrations/0002_baukit_activity.sql");
+
+/// Reference migration to copy after [`POSTGRES_ACTIVITY_MIGRATION_SQL`]: what the archive of the
+/// audit chains holds.
+#[cfg(feature = "archive-job")]
+pub const POSTGRES_ARCHIVE_MIGRATION_SQL: &str =
+    include_str!("../migrations/0003_baukit_audit_archive.sql");
