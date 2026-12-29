@@ -681,7 +681,9 @@ where
     L: RateLimitStore + Clone,
 {
     /// All suite routes; callback, exchange and peer revoke carry the per-IP limit.
-    /// Nest it under the product API prefix behind the middleware that inserts `SuiteUser`.
+    /// Nest it under the product API prefix behind the middleware that inserts `SuiteUser`. For a
+    /// signed-in request that middleware also opens [`baukit_erasure::with_write_fence`], or the
+    /// user routes that write answer 500.
     pub fn router<X: crate::services::SuiteApi>(&self, api: Arc<X>) -> axum::Router {
         crate::services::link_trace::propagate(crate::adapters::public_limit::limited_router(
             crate::adapters::http::SuiteHttpState { api },

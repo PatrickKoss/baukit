@@ -29,12 +29,18 @@ return errors. Configure the hub source and optional distinct event prefix in
 Use `EntitlementCache::forget(subject)` for erasure, or
 `PostgresEntitlementCache::forget_in_transaction(subject, connection)` within the
 product's erasure transaction. These calls also delete revision cursors. Build the
-cache with `with_erasure_fence(erasures)`: an event for a subject that was ever
+cache with `PostgresEntitlementCache::new(pool, erasures)`: an event for a subject that was ever
 erased then creates no row and counts as handled, and a read that ends after the
 erasure stores nothing. The suite subject has to be the
-erased subject or one that `ProductErasure::further_subjects` returns. Inside
-`with_write_fence`, the link services and the cache write through the fence. Do not
-call a link service while the request has a fenced write of its own open.
+erased subject or one that `ProductErasure::further_subjects` returns. A product
+without sign-in calls `PostgresEntitlementCache::without_accounts(pool)`.
+
+The middleware that inserts `SuiteUser` has to open `baukit_erasure::with_write_fence`
+around the request. The link services write through that fence, and outside it a user
+route of `PostgresSuite::router` answers 500. Calls of a peer server and the delivery
+worker need no scope. Do not call a link service while the request has a fenced write of
+its own open.
+
 A product handler that stores rows about people writes them through
 `EventWriteGuard::new(erasures, accounts)`. `lock(context, known_at, subjects)` locks all
 people of the event, and `connection_for(subject)` returns `None` for one who was erased

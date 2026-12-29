@@ -21,7 +21,7 @@ subject while a pull is under way.
 | `Merge` | `StoredEntitlement::merged`, and the statements in `postgres.rs` |
 | `Contested` | the row that two answers leave when nobody can order them: free, with the `valid_until` -1 |
 | `Erase` | the erasure fences the subject and calls `forget_in_transaction` |
-| `erased` in `Write` | `with_erasure_fence`: no row for an erased subject, from a read or from an event |
+| `erased` in `Write` | `PostgresEntitlementCache::new` takes the erasure store: no row for an erased subject, from a read or from an event |
 | `Prepare` | `EntitlementEventHandler::prepare` pulls before the receipt transaction opens |
 | `Apply` | `PlatformInbox::receive` writes the receipt and the row in one transaction |
 | `Abandon` of a delivery | the pull failed, so there is no receipt and the hub sends the event again |
@@ -86,7 +86,7 @@ without a row cannot see that one came and went. The erasure fence refuses its a
 
 - One subject and one product. The gap between a change and its event is outside the model: until the event
   arrives, a live row may answer with the old tier.
-- The cache of the model has `with_erasure_fence`. A person who signs in again after an erasure is outside the
+- The cache of the model has the erasure store. A person who signs in again after an erasure is outside the
   model.
 - An answer that never reaches the cache orders nothing, for example one that the erasure fence refuses.
 - A row that outlives the hub's `validUntil` inside the grace period is not modelled.

@@ -52,7 +52,7 @@ pub use trace::{ErasureTrace, observe_deletion_status};
 pub use worker::IdentityDeletionHandler;
 pub use write_fence::{
     WriteFence, begin_fenced_write, try_begin_fenced_write, try_begin_fenced_write_or,
-    with_write_fence,
+    with_system_writes, with_write_fence,
 };
 
 /// Reference migration to copy after the baukit-jobs migrations.

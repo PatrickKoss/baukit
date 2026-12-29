@@ -215,6 +215,11 @@ fn api_error(error: ConsentError) -> ApiError {
             tracing::info!("consent refused for a session of an erased profile");
             ErasureError::ProfileErased.into()
         }
+        ConsentError::Store(error)
+            if matches!(error.downcast_ref(), Some(ErasureError::NoWriteFence)) =>
+        {
+            ErasureError::NoWriteFence.into()
+        }
         error @ (ConsentError::InvalidPolicy(_)
         | ConsentError::Corrupt(_)
         | ConsentError::Store(_)) => ApiError::unavailable(STORE_RETRY_AFTER).with_cause(error),

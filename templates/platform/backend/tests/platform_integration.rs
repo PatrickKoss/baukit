@@ -235,7 +235,7 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
         .oneshot(request(&erasure, SECRET)?)
         .await?;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-{% endif %}    let cache = PostgresEntitlementCache::new(pool.clone());
+{% endif %}    let cache = PostgresEntitlementCache::without_accounts(pool.clone());
     let now = jiff::Timestamp::now().as_second();
     assert_verified_entitlements(&cache, &services, now).await?;
     let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_inbound_receipts")
@@ -548,7 +548,7 @@ async fn an_erasure_beside_a_running_entitlement_event_leaves_no_row() -> Result
         pool.clone(),
         EntitlementEventHandler::new(
             PRODUCT.into(),
-            Arc::new(PostgresEntitlementCache::new(pool.clone())),
+            Arc::new(PostgresEntitlementCache::without_accounts(pool.clone())),
             Arc::new(HubTicketSource::new(
                 &config.platform,
                 &config.platform_hub,

@@ -73,6 +73,11 @@ pub enum ErasureError {
     /// This session cannot start another operation or recreate its profile after erasure.
     #[error("profile erased")]
     ProfileErased,
+    /// A fenced write began outside [`crate::with_write_fence`] and [`crate::with_system_writes`].
+    /// No statement ran. The route sits outside the account layers, or the write moved to another
+    /// task.
+    #[error("fenced write outside a write fence")]
+    NoWriteFence,
     /// Unsafe or incomplete service configuration.
     #[error("invalid erasure configuration")]
     Configuration,
@@ -109,6 +114,7 @@ impl ErasureError {
         match self {
             Self::InvalidKey => "invalid_key",
             Self::ProfileErased => "profile_erased",
+            Self::NoWriteFence => "no_write_fence",
             Self::Configuration => "configuration",
             Self::InvalidSubject => "invalid_subject",
             Self::Database(_) => "database",

@@ -13,7 +13,7 @@ pub(super) async fn claim(
     id: Uuid,
     now: Timestamp,
 ) -> Result<bool, SuiteStoreError> {
-    let mut tx = store.begin_transaction().await?;
+    let mut tx = store.begin_system_transaction().await?;
     let link = store.link_for_update(&mut tx, owner, id).await?;
     if !link.probe_claimable(now) {
         return Ok(false);

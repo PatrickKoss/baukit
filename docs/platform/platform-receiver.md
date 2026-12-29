@@ -26,7 +26,8 @@ jobs or peer-link migration dependency. The library never runs migrations.
 Embed `platform::PlatformConfig` as `platform` in the product settings. Call its
 `Validate::validate` implementation from the product settings validator. Construct
 `PostgresPlatformInbox::new(pool.clone())` and
-`PostgresEntitlementCache::new(pool.clone())` with the same database.
+`PostgresEntitlementCache::new(pool.clone(), erasures)` with the same database. A product
+without sign-in calls `PostgresEntitlementCache::without_accounts(pool.clone())`.
 
 Implement `PlatformEventHandler::handle(&self, event: &PlatformEvent, context:
 &mut EventContext<'_>) -> Result<(), PlatformError>`. Match `event.kind()` to get
@@ -40,10 +41,11 @@ external call. Erasure remains a product handler responsibility. Call
 `context.postgres()` during that erasure transaction. Outside a transaction, use
 `EntitlementCache::forget(subject).await?`. Both remove every product snapshot and
 revision cursor for the subject. A late `entitlements.changed` still pulls a
-snapshot. Build the cache with `with_erasure_fence(erasures)`, so that it creates no
+snapshot. A cache from `PostgresEntitlementCache::new(pool, erasures)` creates no
 row for a subject that was ever erased. The event is acknowledged and its receipt is
 stored, so the hub does not send it again. A read that asked the hub before the erasure
-and ends after it stores nothing either, also in a worker without `with_write_fence`. The erasure has to fence the suite subject:
+and ends after it stores nothing either, also in a worker without `with_write_fence`. A cache from `without_accounts` checks
+nothing. The erasure has to fence the suite subject:
 return it from `ProductErasure::further_subjects` when it differs from the login
 subject. A product without `baukit-erasure` checks that the subject still exists
 before it forwards to `EntitlementEventHandler::prepare_at`, and before read-through

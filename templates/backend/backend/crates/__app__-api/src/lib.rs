@@ -691,6 +691,9 @@ fn map_service_error(error: ServiceError) -> ApiError {
 {% if context.auth_enabled %}        ServiceError::Repository(RepositoryError::ProfileErased) => {
             ErasureError::ProfileErased.into()
         }
+        ServiceError::Repository(RepositoryError::NoWriteFence) => {
+            ErasureError::NoWriteFence.into()
+        }
         ServiceError::Repository(RepositoryError::GrantRequired(denial)) => ApiError::from(denial),
         ServiceError::Repository(RepositoryError::InactiveToken) => ApiError::unauthenticated(),
         ServiceError::Repository(RepositoryError::PermissionDenied) => {
@@ -909,7 +912,13 @@ mod tests {
         }
     }
 
-    #[test]
+{% if context.auth_enabled %}    #[test]
+    fn a_write_outside_the_write_fence_is_a_fault_of_the_service() {
+        let error = map_service_error(ServiceError::Repository(RepositoryError::NoWriteFence));
+        assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+{% endif %}    #[test]
     fn stale_cursors_answer_resync_required_with_the_horizon() {
         let error = map_service_error(ServiceError::Repository(RepositoryError::ResyncRequired {
             horizon_revision: 12,

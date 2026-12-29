@@ -271,6 +271,22 @@ the check and a later write. Open product writes with
 `with_write_fence(WriteFence::new(store, subject, authenticated_at), next)` and open
 writes with `begin_fenced_write(&pool)`. Both hold the subject lock until commit.
 
+Outside `with_write_fence`, `begin_fenced_write` fails with `ErasureError::NoWriteFence` before it runs a
+statement. The scope belongs to the task, so this also happens in a future that the request hands to
+`tokio::spawn`. It is a mistake in the wiring: the client gets 500 and the log has an error. Mount the route
+inside the layer that opens the scope, or give the spawned future a scope of its own.
+
+A job, a seed, a call from a peer server or a repository test has no account session. Run it in
+`with_system_writes(future)`, where `begin_fenced_write` opens a plain transaction on `pool`:
+
+```rust,ignore
+with_system_writes(items.create(item)).await?;
+```
+
+Never wrap a session route in it. Inside `with_write_fence` it changes nothing, so a service that a request
+calls keeps the fence. A job that writes for a person who may be erased uses `begin_guarded_write` with the
+subject instead.
+
 Commit one fenced write before the same request opens the next. A second one waits for the first,
 and the request waits for itself until `lock_timeout`. baukit logs a warning when it sees that. The
 consent store and the suite services open fenced writes of their own, so the rule covers calls to

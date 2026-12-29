@@ -14,7 +14,7 @@ use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use crate::database_failure::router;
+use crate::{database_failure::router, system_scope::InSystemScope as _};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -47,7 +47,7 @@ async fn an_approval_nobody_clicked_reaches_the_store_only_for_the_account_in_th
             suite_subject: case["context"]["suiteSubject"].as_str().map(str::to_owned),
             display_name: None,
         });
-        let response = router.clone().oneshot(request).await?;
+        let response = router.clone().oneshot(request).in_system_scope().await?;
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
         let body: Value = serde_json::from_slice(&body)?;
