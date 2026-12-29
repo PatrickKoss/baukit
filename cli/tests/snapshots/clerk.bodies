@@ -2365,7 +2365,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 3207 backend/crates/snapshot-app-api/src/access.rs
+=== 3543 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
@@ -2380,12 +2380,17 @@ pub use snapshot_app_ports::permissions::ITEMS_WRITE;
 
 use crate::openapi_document;
 
-const READ: Access = Granted(&[ITEMS_READ]);
-const WRITE: Access = Granted(&[ITEMS_WRITE]);
-const DELETE: Access = AsksFirst(&[ITEMS_DELETE]);
+const READ: Access = Granted(&[ITEMS_READ]).selects();
+const WRITE: Access = Granted(&[ITEMS_WRITE]).selects();
+const DELETE: Access = AsksFirst(&[ITEMS_DELETE]).selects();
+const CREATE: Access = Granted(&[ITEMS_WRITE]);
+const PULL: Access = Granted(&[ITEMS_READ]);
 
 /// The rule of each route. A route without one answers 403 to everyone, and [`access_table`] fails
 /// when the OpenAPI document has an operation without one.
+///
+/// `CREATE` and `PULL` have no [`selects`](Access::selects), so they are closed to a credential that the
+/// user limited to chosen items: a new item is not one of them, and a pull also names deleted items.
 ///
 /// `Public` also marks the routes that check their caller themselves:
 ///
@@ -2393,11 +2398,11 @@ const DELETE: Access = AsksFirst(&[ITEMS_DELETE]);
 /// - `/mcp` checks an access token of its own audience, and answers 405 to GET and DELETE.
 pub const ROUTES: &[Route] = &[
     (Method::GET, "/items", READ),
-    (Method::POST, "/items", WRITE),
+    (Method::POST, "/items", CREATE),
     (Method::GET, "/items/{id}", READ),
     (Method::PUT, "/items/{id}", WRITE),
     (Method::DELETE, "/items/{id}", DELETE),
-    (Method::GET, "/sync/items", READ),
+    (Method::GET, "/sync/items", PULL),
     (Method::GET, "/me", SessionOnly),
     (Method::DELETE, "/me", SessionOnly),
     (Method::GET, "/me/export", SessionOnly),
@@ -3410,14 +3415,20 @@ impl DeleteItem {
     }
 }
 
-=== 389 backend/crates/snapshot-app-ports/src/permissions.rs
+=== 504 backend/crates/snapshot-app-ports/src/permissions.rs
 use baukit_auth::access::Permission;
 
+use crate::activity::ITEM_TARGET;
+
 /// A new AI assistant asks for this permission first.
-pub const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
-pub const ITEMS_WRITE: Permission = Permission::new("items:write");
+pub const ITEMS_READ: Permission = Permission::new("items:read")
+    .within(ITEM_TARGET)
+    .on_by_default();
+pub const ITEMS_WRITE: Permission = Permission::new("items:write").within(ITEM_TARGET);
 /// The user can keep the last word on each deletion of an agent.
-pub const ITEMS_DELETE: Permission = Permission::new("items:delete").askable();
+pub const ITEMS_DELETE: Permission = Permission::new("items:delete")
+    .within(ITEM_TARGET)
+    .askable();
 
 === 771 backend/crates/snapshot-app-postgres/Cargo.toml
 [package]
@@ -4904,11 +4915,12 @@ ALTER TABLE pending_actions
     FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
 ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
 
-=== 898 backend/migrations/0042_baukit_activity_decisions.sql
+=== 1069 backend/migrations/0042_baukit_activity_decisions.sql
 -- What the owner of the feed answered when an agent had to ask first, with the id of the action.
 -- Copy this file after 0002_baukit_activity.sql.
 --
--- A release that does not know the columns leaves both empty, which the check allows.
+-- A release that does not know the columns leaves both empty, which the check allows. It starts NOT
+-- VALID and holds for every new row. 0004 validates it without blocking reads or writes.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '1min';
@@ -4917,16 +4929,22 @@ ALTER TABLE baukit_activity_entries
     ADD COLUMN IF NOT EXISTS decision text NULL,
     ADD COLUMN IF NOT EXISTS pending_action_id uuid NULL;
 
-ALTER TABLE baukit_activity_entries
-    DROP CONSTRAINT IF EXISTS baukit_activity_entries_decision_check;
-ALTER TABLE baukit_activity_entries
-    ADD CONSTRAINT baukit_activity_entries_decision_check
-    CHECK (
-        (decision IS NULL OR decision IN ('approved', 'rejected'))
-        AND (decision IS NULL) = (pending_action_id IS NULL)
-    ) NOT VALID;
-ALTER TABLE baukit_activity_entries
-    VALIDATE CONSTRAINT baukit_activity_entries_decision_check;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'baukit_activity_entries_decision_check'
+          AND conrelid = 'baukit_activity_entries'::regclass
+    ) THEN
+        ALTER TABLE baukit_activity_entries
+            ADD CONSTRAINT baukit_activity_entries_decision_check
+            CHECK (
+                (decision IS NULL OR decision IN ('approved', 'rejected'))
+                AND (decision IS NULL) = (pending_action_id IS NULL)
+            ) NOT VALID;
+    END IF;
+END
+$$;
 
 === 815 backend/migrations/0044_baukit_auth_chosen_objects.sql
 -- Reference schema for API tokens that are limited to chosen objects, which baukit-auth's
@@ -4947,24 +4965,27 @@ ALTER TABLE IF EXISTS api_tokens
     ADD COLUMN IF NOT EXISTS resources JSONB NOT NULL DEFAULT '{}'
     CHECK (jsonb_typeof(resources) = 'object');
 
-=== 349 backend/permissions.json
+=== 421 backend/permissions.json
 {
   "permissions": [
     {
       "action": "delete",
       "askable": true,
       "onByDefault": false,
-      "scope": "items:delete"
+      "scope": "items:delete",
+      "within": "item"
     },
     {
       "action": "read",
       "onByDefault": true,
-      "scope": "items:read"
+      "scope": "items:read",
+      "within": "item"
     },
     {
       "action": "write",
       "onByDefault": false,
-      "scope": "items:write"
+      "scope": "items:write",
+      "within": "item"
     }
   ],
   "version": 1
@@ -5735,7 +5756,7 @@ async fn local_realm_issues_clerk_shaped_tokens_for_the_production_verifier()
     Ok(())
 }
 
-=== 634 backend/tests/main.rs
+=== 654 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod activity;
@@ -5743,6 +5764,7 @@ mod adapter_vs_fake;
 mod app_role;
 mod auth_conformance;
 mod browser_session_erasure;
+mod chosen_objects;
 mod composed;
 mod config_loader;
 mod conformance;
@@ -6240,124 +6262,7 @@ fn documented_template(document: &Value, path: &str, method: &str) -> Option<Str
         .map(|(_, template, _)| template.clone())
 }
 
-=== 3845 backend/tests/support/owner_scoping.rs
-use std::error::Error;
-
-use uuid::Uuid;
-
-use crate::support::sessions;
-
-use snapshot_app_domain::DEFAULT_PULL_LIMIT;
-use snapshot_app_domain::Item;
-use snapshot_app_domain::ItemPull;
-use snapshot_app_domain::SyncCursor;
-use snapshot_app_ports::ItemRepository;
-
-const FROM_ZERO: ItemPull = ItemPull {
-    after: SyncCursor::after_revision(0),
-    horizon_revision: None,
-    limit: DEFAULT_PULL_LIMIT,
-    device: None,
-};
-
-/// A second owner can neither read, list, update nor delete the first owner's item.
-pub async fn assert_items_are_owner_scoped(
-    repository: &impl ItemRepository,
-) -> Result<(), Box<dyn Error>> {
-    let item = repository
-        .create(
-            &sessions::caller(),
-            Item::new(Uuid::now_v7(), "first-owner", "first owner's item")?,
-        )
-        .await?;
-    assert_eq!(repository.get("second-owner", item.id).await?, None);
-    assert!(repository.list("second-owner").await?.is_empty());
-    let overwrite = Item::new(item.id, "second-owner", "overwrite")?;
-    assert_eq!(
-        repository.update(&sessions::caller(), overwrite).await?,
-        None
-    );
-    assert!(
-        !repository
-            .delete(&sessions::caller(), "second-owner", item.id)
-            .await?
-    );
-    assert_eq!(
-        repository.get("first-owner", item.id).await?,
-        Some(item.clone())
-    );
-    assert_eq!(repository.list("first-owner").await?, vec![item.clone()]);
-    assert_pulls_are_owner_scoped(repository, &item).await
-}
-
-/// Whether another owner holds an ID changes no answer: update, delete and create act as on an
-/// unused ID, and each owner keeps their own item.
-pub async fn assert_a_foreign_id_acts_like_an_unused_one(
-    repository: &impl ItemRepository,
-) -> Result<(), Box<dyn Error>> {
-    let (first, second) = ("shared-id-first", "shared-id-second");
-    let id = Uuid::now_v7();
-    let item = repository
-        .create(&sessions::caller(), Item::new(id, first, "first")?)
-        .await?;
-    for unknown in [id, Uuid::now_v7()] {
-        let update = Item::new(unknown, second, "second")?;
-        assert_eq!(repository.get(second, unknown).await?, None);
-        assert_eq!(
-            repository
-                .update(&sessions::caller(), update.clone())
-                .await?,
-            None
-        );
-        assert!(
-            !repository
-                .delete(&sessions::caller(), second, unknown)
-                .await?
-        );
-        assert_eq!(
-            repository
-                .create(&sessions::caller(), update.clone())
-                .await?,
-            update
-        );
-        assert_eq!(repository.get(second, unknown).await?, Some(update));
-    }
-    assert!(repository.delete(&sessions::caller(), second, id).await?);
-    assert_eq!(repository.get(first, id).await?, Some(item));
-    Ok(())
-}
-
-/// A second owner's pull returns none of the first owner's changes, deletions included.
-async fn assert_pulls_are_owner_scoped(
-    repository: &impl ItemRepository,
-    item: &Item,
-) -> Result<(), Box<dyn Error>> {
-    let deleted = repository
-        .create(
-            &sessions::caller(),
-            Item::new(Uuid::now_v7(), "first-owner", "deleted item")?,
-        )
-        .await?;
-    assert!(
-        repository
-            .delete(&sessions::caller(), "first-owner", deleted.id)
-            .await?
-    );
-    let first = repository.pull("first-owner", FROM_ZERO).await?;
-    let ids: Vec<Uuid> = first.changes.iter().map(|change| change.id).collect();
-    assert_eq!(ids, vec![item.id, deleted.id]);
-    assert_eq!(
-        first.changes.last().and_then(|change| change.name.as_ref()),
-        None
-    );
-    let second = repository.pull("second-owner", FROM_ZERO).await?;
-    assert!(second.changes.is_empty());
-    assert!(!second.more);
-    assert_eq!(second.next, SyncCursor::after_revision(0));
-    Ok(())
-}
-
-=== 2014 backend/tests/support/permissions.rs
+=== 2013 backend/tests/support/permissions.rs
 use baukit_test::{
     Access::{self, Allowed, NotFound, Unauthenticated},
     Caller, PermissionTable,
@@ -6388,7 +6293,7 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("put", "/items/{id}", OWNER_ONLY)
         .route("delete", "/items/{id}", OWNER_ONLY)
         .route("get", "/permissions", SIGNED_IN)
-        .route("get", "/selectable/{type}", UNKNOWN_ID)
+        .route("get", "/selectable/{type}", SIGNED_IN)
         .route("get", "/api-tokens", SIGNED_IN)
         .route("post", "/api-tokens", SIGNED_IN)
         .route("delete", "/api-tokens/{id}", UNKNOWN_ID)
@@ -15161,7 +15066,7 @@ export function deletePartition(storeName: string): Promise<void> {
   );
 }
 
-=== 1848 mobile/src/permissions/access-fields.tsx
+=== 2134 mobile/src/permissions/access-fields.tsx
 import type { ReactElement } from 'react';
 import {
   usablePermissions,
@@ -15170,12 +15075,16 @@ import {
   type Permission,
 } from '@baukit/api-runtime/permissions';
 
+import { AskFirstFields } from './ask-first-fields';
 import { PermissionFields } from './form-fields';
 import { LimitFields } from './limit-fields';
 import { ObjectFields } from './object-fields';
 import type { FormErrors } from './use-form-errors';
 
-type Access = Pick<GrantForm, 'permissions' | 'objects' | 'writeLimitPerDay' | 'spendLimitPerDay'>;
+type Access = Pick<
+  GrantForm,
+  'permissions' | 'objects' | 'askFirst' | 'writeLimitPerDay' | 'spendLimitPerDay'
+>;
 
 /** What a token or grant may do, with which objects and how often. */
 export function AccessFields({
@@ -15215,6 +15124,14 @@ export function AccessFields({
           onChange({ objects });
         }}
         searchRef={searchInput}
+      />
+      <AskFirstFields
+        {...(credential === undefined ? {} : { credential })}
+        form={form}
+        known={known}
+        onChange={(askFirst) => {
+          onChange({ askFirst });
+        }}
       />
       <LimitFields
         {...(credential === undefined ? {} : { credential })}
@@ -15511,6 +15428,78 @@ export function AgentsSection({
         />
       )}
     </>
+  );
+}
+
+=== 737 mobile/src/permissions/ask-first-copy.ts
+export const englishAskFirst = {
+  title: 'Ask me first',
+  help: 'If you tick one, nothing happens when it is used until you approve it under "Questions for you" on this page.',
+  tokenHelp: 'Leave it off for a program that cannot wait for you.',
+  choice: 'Ask me first: {{permission}}',
+  set: 'Asks you first: {{permissions}}',
+};
+
+export const germanAskFirst: typeof englishAskFirst = {
+  title: 'Mich erst fragen',
+  help: 'Wenn du hier etwas ankreuzt, passiert bei jeder Nutzung erst etwas, nachdem du unter "Fragen an dich" auf dieser Seite zugestimmt hast.',
+  tokenHelp: 'Lass es aus, wenn das Programm nicht auf dich warten kann.',
+  choice: 'Mich erst fragen: {{permission}}',
+  set: 'Fragt dich zuerst: {{permissions}}',
+};
+
+=== 1634 mobile/src/permissions/ask-first-fields.tsx
+import type { ReactElement } from 'react';
+import { Text, View } from 'react-native';
+import {
+  askFirstChoices,
+  type AgentGrant,
+  type AskFirstChoices,
+  type GrantForm,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
+
+import { CheckRow } from './form-fields';
+import { usePermissionStyles } from './styles';
+import { useTexts } from './texts';
+
+/** Which of the allowed permissions wait for the user before each use. Nothing when none can. */
+export function AskFirstFields({
+  known,
+  credential,
+  form,
+  onChange,
+}: {
+  readonly known: readonly Permission[];
+  /** The grant that the form changes. */
+  readonly credential?: AgentGrant;
+  readonly form: Pick<GrantForm, 'permissions' | 'objects' | 'askFirst'>;
+  readonly onChange: (askFirst: AskFirstChoices) => void;
+}): ReactElement | null {
+  const { t, label } = useTexts();
+  const styles = usePermissionStyles();
+  const choices = askFirstChoices(known, form, credential);
+  if (choices.length === 0) return null;
+  const help = t('askFirst.help');
+  return (
+    <View style={styles.field}>
+      <Text accessibilityRole="header" style={styles.label}>
+        {t('askFirst.title')}
+      </Text>
+      <Text style={styles.muted}>
+        {credential === undefined ? `${help} ${t('askFirst.tokenHelp')}` : help}
+      </Text>
+      {choices.map(({ scope, asks }) => (
+        <CheckRow
+          checked={asks}
+          key={scope}
+          label={t('askFirst.choice', { permission: label(scope) })}
+          onChange={(checked) => {
+            onChange({ ...form.askFirst, [scope]: checked });
+          }}
+        />
+      ))}
+    </View>
   );
 }
 
@@ -22870,6 +22859,150 @@ test('the activity of a new account is empty', async ({ page }) => {
   await expect(entries.getByRole('listitem')).toHaveCount(0);
 });
 
+=== 2051 web/e2e/stack/ask-first.spec.ts
+import { isRecord, isString } from '@baukit/type-guards';
+import { expect } from '@playwright/test';
+
+import { apiUrl } from './session';
+import { test } from './signed-in';
+
+const ACCEPTED = 202;
+const NOT_FOUND = 404;
+
+test('a token that asks first deletes an item only after the user approved it', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/settings/permissions');
+  await page.getByRole('button', { name: 'New token' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create an API token' });
+  await dialog.getByLabel('Token name').fill('Cleaner');
+  await dialog.getByRole('checkbox', { name: 'Create and change items' }).check();
+  await dialog.getByRole('checkbox', { name: 'Delete items', exact: true }).check();
+  const asks = dialog.getByRole('checkbox', { name: 'Ask me first: Delete items' });
+  await expect(asks).not.toBeChecked();
+  await asks.check();
+  await dialog.getByRole('button', { name: 'Create token' }).click();
+  await expect(page.getByRole('heading', { name: 'Your new token Cleaner' })).toBeVisible();
+  await expect(page.getByText('Asks you first: Delete items')).toBeVisible();
+  const headers = { Authorization: `Bearer ${await page.locator('code').innerText()}` };
+
+  const created = await request.post(`${apiUrl}/items`, { headers, data: { name: 'Old notes' } });
+  const item: unknown = await created.json();
+  if (!isRecord(item) || !isString(item['id'])) throw new Error('the item response has no id');
+  const url = `${apiUrl}/items/${item['id']}`;
+  expect((await request.delete(url, { headers })).status()).toBe(ACCEPTED);
+  expect((await request.get(url, { headers })).ok()).toBe(true);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Approve: Delete an item, "Old notes"' }).click();
+  const question = page.getByRole('dialog', { name: 'Approve this?' });
+  await question.getByRole('button', { name: 'Approve' }).click();
+  await expect(question).toHaveCount(0);
+  await expect.poll(async () => (await request.get(url, { headers })).status()).toBe(NOT_FOUND);
+});
+
+=== 4051 web/e2e/stack/chosen-objects.spec.ts
+import { isRecord, isString } from '@baukit/type-guards';
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+
+import { apiUrl } from './session';
+import { test } from './signed-in';
+
+const OK = 200;
+const CREATED = 201;
+const FORBIDDEN = 403;
+const NOT_FOUND = 404;
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+type Send = (method: string, path: string, data?: unknown) => Promise<Answer>;
+
+/** Sends requests to the API with one access token. */
+function caller(request: APIRequestContext, token: string): Send {
+  return async (method, path, data) => {
+    const response = await request.fetch(`${apiUrl}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}` },
+      ...(data === undefined ? {} : { data }),
+    });
+    const text = await response.text();
+    const body: unknown = text === '' ? undefined : JSON.parse(text);
+    return { status: response.status(), body };
+  };
+}
+
+/** Creates an API token on the page. `limit` changes the form before it is sent. */
+async function createToken(
+  page: Page,
+  name: string,
+  limit: (form: Locator) => Promise<void>,
+): Promise<string> {
+  await page.goto('/settings/permissions');
+  await page.getByRole('button', { name: 'New token' }).click();
+  const form = page.getByRole('dialog', { name: 'Create an API token' });
+  await form.getByLabel('Token name').fill(name);
+  await allowEverything(form);
+  await limit(form);
+  await form.getByRole('button', { name: 'Create token' }).click();
+  await expect(page.getByRole('heading', { name: `Your new token ${name}` })).toBeVisible();
+  return page.locator('code').innerText();
+}
+
+async function allowEverything(form: Locator): Promise<void> {
+  await form.getByRole('checkbox', { name: 'See your items' }).check();
+  await form.getByRole('checkbox', { name: 'Create and change items' }).check();
+  await form.getByRole('checkbox', { name: /^Delete items/u }).check();
+}
+
+async function chooseItem(form: Locator, name: string): Promise<void> {
+  await form.getByRole('radio', { name: 'Only chosen items' }).check();
+  await form.getByRole('searchbox', { name: 'Search your items' }).fill(name);
+  await form.getByRole('checkbox', { name, exact: true }).check();
+  await expect(form.getByText('1 chosen item')).toBeVisible();
+}
+
+async function createItem(send: Send, name: string): Promise<string> {
+  const { status, body } = await send('POST', '/items', { name });
+  expect(status).toBe(CREATED);
+  if (!isRecord(body) || !isString(body['id'])) throw new Error('The new item has no id.');
+  return body['id'];
+}
+
+async function expectOnly(send: Send, chosen: string, other: string): Promise<void> {
+  const list = await send('GET', '/items');
+  expect(list.status).toBe(OK);
+  expect(list.body).toEqual([expect.objectContaining({ id: chosen })]);
+
+  const change = { name: 'Changed' };
+  expect((await send('GET', `/items/${chosen}`)).status).toBe(OK);
+  expect((await send('PUT', `/items/${chosen}`, change)).status).toBe(OK);
+  expect((await send('GET', `/items/${other}`)).status).toBe(NOT_FOUND);
+  expect((await send('PUT', `/items/${other}`, change)).status).toBe(NOT_FOUND);
+  expect((await send('DELETE', `/items/${other}`)).status).toBe(NOT_FOUND);
+
+  for (const refused of [
+    await send('POST', '/items', { name: 'New' }),
+    await send('GET', '/sync/items'),
+  ]) {
+    expect(refused.status).toBe(FORBIDDEN);
+    expect(refused.body).toMatchObject({ error: { code: 'selection_unsupported' } });
+  }
+}
+
+test('an API token that is limited to one item reaches no other', async ({ page, request }) => {
+  const owner = caller(request, await createToken(page, 'Everything', () => Promise.resolve()));
+  const chosen = await createItem(owner, 'Shopping list');
+  const other = await createItem(owner, 'Diary');
+
+  const limited = await createToken(page, 'Shopping', (form) => chooseItem(form, 'Shopping list'));
+  await expectOnly(caller(request, limited), chosen, other);
+  expect((await owner('GET', `/items/${other}`)).status).toBe(OK);
+});
+
 === 745 web/e2e/stack/global-setup.ts
 import { chromium, type FullConfig } from '@playwright/test';
 import { allowKeycloakWebOrigin } from '@baukit/auth-node/keycloak-testing';
@@ -27589,7 +27722,7 @@ async function start(root: Root): Promise<void> {
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
-=== 2025 web/src/permissions/access-fields.tsx
+=== 2311 web/src/permissions/access-fields.tsx
 import type { ReactElement, RefObject } from 'react';
 import {
   usablePermissions,
@@ -27598,12 +27731,16 @@ import {
   type Permission,
 } from '@baukit/api-runtime/permissions';
 
+import { AskFirstFields } from './ask-first-fields';
 import { PermissionFields } from './form-fields';
 import { LimitFields } from './limit-fields';
 import { ObjectFields } from './object-fields';
 import type { FormErrors } from './use-form-errors';
 
-type Access = Pick<GrantForm, 'permissions' | 'objects' | 'writeLimitPerDay' | 'spendLimitPerDay'>;
+type Access = Pick<
+  GrantForm,
+  'permissions' | 'objects' | 'askFirst' | 'writeLimitPerDay' | 'spendLimitPerDay'
+>;
 
 /** What a token or grant may do, with which objects and how often. */
 export function AccessFields({
@@ -27646,6 +27783,14 @@ export function AccessFields({
           onChange({ objects });
         }}
         searchRef={searchInput}
+      />
+      <AskFirstFields
+        {...(credential === undefined ? {} : { credential })}
+        form={form}
+        known={known}
+        onChange={(askFirst) => {
+          onChange({ askFirst });
+        }}
       />
       <LimitFields
         {...(credential === undefined ? {} : { credential })}
@@ -27966,6 +28111,79 @@ export function AgentsSection({
   );
 }
 
+=== 729 web/src/permissions/ask-first-copy.ts
+export const englishAskFirst = {
+  title: 'Ask me first',
+  help: 'If you tick one, nothing happens when it is used until you approve it under "Questions for you" on this page.',
+  tokenHelp: 'Leave it off for a program that cannot wait for you.',
+  choice: 'Ask me first: {permission}',
+  set: 'Asks you first: {permissions}',
+};
+
+export const germanAskFirst: typeof englishAskFirst = {
+  title: 'Mich erst fragen',
+  help: 'Wenn du hier etwas ankreuzt, passiert bei jeder Nutzung erst etwas, nachdem du unter "Fragen an dich" auf dieser Seite zugestimmt hast.',
+  tokenHelp: 'Lass es aus, wenn das Programm nicht auf dich warten kann.',
+  choice: 'Mich erst fragen: {permission}',
+  set: 'Fragt dich zuerst: {permissions}',
+};
+
+=== 1709 web/src/permissions/ask-first-fields.tsx
+import { useId, type ReactElement } from 'react';
+import {
+  askFirstChoices,
+  type AgentGrant,
+  type AskFirstChoices,
+  type GrantForm,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
+
+import { fillText } from '../fill-text';
+import { permissionLabel } from './permission-labels';
+import { useTexts } from './texts';
+
+/** Which of the allowed permissions wait for the user before each use. Nothing when none can. */
+export function AskFirstFields({
+  known,
+  credential,
+  form,
+  onChange,
+}: {
+  readonly known: readonly Permission[];
+  /** The grant that the form changes. */
+  readonly credential?: AgentGrant;
+  readonly form: Pick<GrantForm, 'permissions' | 'objects' | 'askFirst'>;
+  readonly onChange: (askFirst: AskFirstChoices) => void;
+}): ReactElement | null {
+  const {
+    copy: { askFirst: texts },
+    language,
+  } = useTexts();
+  const helpId = useId();
+  const choices = askFirstChoices(known, form, credential);
+  if (choices.length === 0) return null;
+  return (
+    <fieldset aria-describedby={helpId} className="permission-group">
+      <legend>{texts.title}</legend>
+      <p className="field-help" id={helpId}>
+        {credential === undefined ? `${texts.help} ${texts.tokenHelp}` : texts.help}
+      </p>
+      {choices.map(({ scope, asks }) => (
+        <label className="permission" key={scope}>
+          <input
+            checked={asks}
+            onChange={(event) => {
+              onChange({ ...form.askFirst, [scope]: event.currentTarget.checked });
+            }}
+            type="checkbox"
+          />
+          <span>{fillText(texts.choice, { permission: permissionLabel(language, scope) })}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 === 336 web/src/permissions/client.ts
 import { createPendingActionsClient } from '@baukit/api-runtime/pending-actions';
 import { createPermissionsClient } from '@baukit/api-runtime/permissions';
@@ -28055,154 +28273,6 @@ export function CreatedToken({
         </p>
       ) : null}
     </div>
-  );
-}
-
-=== 4094 web/src/permissions/credential-list.tsx
-import type { ReactElement, ReactNode, RefObject } from 'react';
-import type { AgentGrant, ApiToken, Permission } from '@baukit/api-runtime/permissions';
-
-import { LoadFailure } from '../app-panels';
-import { fillText } from '../fill-text';
-import { FailureText } from './dialog-parts';
-import { chosenLines } from './object-texts';
-import { permissionLabel } from './permission-labels';
-import { formatDay, limitLines, stateText, useTexts } from './texts';
-import type { AccountLoad } from './use-account-load';
-import type { Section } from './use-section';
-
-export function RowButton({
-  text,
-  name,
-  onClick,
-}: {
-  readonly text: string;
-  readonly name: string;
-  readonly onClick: () => void;
-}): ReactElement {
-  return (
-    <button
-      aria-label={`${text}: ${name}`}
-      className="action secondary"
-      onClick={onClick}
-      type="button"
-    >
-      {text}
-    </button>
-  );
-}
-
-/** One token or agent: what it is, what it may do, how long, and its buttons. */
-export function CredentialRow({
-  name,
-  detail,
-  credential,
-  known,
-  noPermissions,
-  children,
-}: {
-  readonly name: string;
-  readonly detail: string;
-  readonly credential: ApiToken | AgentGrant;
-  readonly known: readonly Permission[] | undefined;
-  readonly noPermissions?: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  const texts = useTexts();
-  const { copy, language } = texts;
-  const { createdAt, lastUsedAt, permissions } = credential;
-  return (
-    <li className="credential">
-      <h3>{name}</h3>
-      <p className="muted credential-detail">{detail}</p>
-      <p>{stateText(texts, credential)}</p>
-      {permissions.length === 0 ? (
-        <p className="muted">{noPermissions}</p>
-      ) : (
-        <ul>
-          {permissions.map((scope) => (
-            <li key={scope}>{permissionLabel(language, scope)}</li>
-          ))}
-        </ul>
-      )}
-      {[...chosenLines(language, credential), ...limitLines(texts, known, credential)].map(
-        (line) => (
-          <p key={line}>{line}</p>
-        ),
-      )}
-      <p className="muted">
-        {fillText(copy.created, { date: formatDay(createdAt) })}
-        {'. '}
-        {lastUsedAt === undefined
-          ? copy.neverUsed
-          : fillText(copy.lastUsed, { date: formatDay(lastUsedAt) })}
-        .
-      </p>
-      <div className="actions">{children}</div>
-    </li>
-  );
-}
-
-function Rows<T extends { readonly id: string }>({
-  load,
-  failed,
-  loading,
-  empty,
-  row,
-}: {
-  readonly load: AccountLoad<readonly T[]>;
-  readonly failed: string;
-  readonly loading: string;
-  readonly empty: string;
-  readonly row: (credential: T) => ReactNode;
-}): ReactElement {
-  const { latest, retry, state } = load;
-  return (
-    <>
-      {state.status === 'failed' ? <LoadFailure onRetry={retry}>{failed}</LoadFailure> : null}
-      {state.status === 'running' && latest === undefined ? (
-        <p className="muted" role="status">
-          {loading}
-        </p>
-      ) : null}
-      {latest?.length === 0 ? <p className="muted">{empty}</p> : null}
-      {latest === undefined || latest.length === 0 ? null : (
-        <ul className="credentials">{latest.map(row)}</ul>
-      )}
-    </>
-  );
-}
-
-/** A panel with its heading, its explanation, the outcome of the last change and the list. */
-export function CredentialSection<T extends { readonly id: string }, Dialog>({
-  id,
-  title,
-  text,
-  heading,
-  section,
-  children,
-  ...rows
-}: Parameters<typeof Rows<T>>[0] & {
-  readonly id: string;
-  readonly title: string;
-  readonly text: string;
-  readonly heading: RefObject<HTMLHeadingElement | null>;
-  readonly section: Section<Dialog>;
-  readonly children?: ReactNode;
-}): ReactElement {
-  return (
-    <section aria-labelledby={id} className="panel">
-      <h2 id={id} ref={heading} tabIndex={-1}>
-        {title}
-      </h2>
-      <p className="muted">{text}</p>
-      <p className="success" role="status">
-        {section.message}
-      </p>
-      {section.dialog === undefined ? <FailureText failure={section.failure} /> : null}
-      {children}
-      <Rows {...rows} />
-    </section>
   );
 }
 
@@ -28994,7 +29064,7 @@ export function QuestionsSection({
   );
 }
 
-=== 3490 web/src/permissions/texts.ts
+=== 3847 web/src/permissions/texts.ts
 import type { PendingActionFailure } from '@baukit/api-runtime/pending-actions';
 import {
   credentialState,
@@ -29073,6 +29143,16 @@ export function permissionList({ language }: Texts, scopes: readonly string[]): 
   return new Intl.ListFormat(language).format(
     scopes.map((scope) => permissionLabel(language, scope)),
   );
+}
+
+/** Which permissions wait for the user before each use. Empty when none does. */
+export function askFirstLines(
+  texts: Texts,
+  { askFirst = [] }: ApiToken | AgentGrant,
+): readonly string[] {
+  if (askFirst.length === 0) return [];
+  const permissions = permissionList(texts, askFirst);
+  return [fillText(texts.copy.askFirst.set, { permissions })];
 }
 
 export function stateText({ copy }: Texts, credential: ApiToken | AgentGrant): string {
