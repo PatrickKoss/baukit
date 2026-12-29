@@ -152,7 +152,8 @@ form. The page then carries a random `state` that the client keeps in
   true while a token is in memory or the hint exists.
 - `localStorage[<storageKeyPrefix>:session-generation]` counts the sessions that any tab got or ended, and
   `localStorage[<storageKeyPrefix>:session-ended]` holds the count at which the backend last ended one.
-  `localStorage[<storageKeyPrefix>:session-sign-in]` holds the count at which the last sign-in began. None of them
+  `localStorage[<storageKeyPrefix>:session-sign-in]` holds the count at which the last sign-in began.
+  `localStorage[<storageKeyPrefix>:session-cleared]` marks that this version signed the account out. None of them
   names an account.
 - `sessionStorage[<storageKeyPrefix>:unfinished-sign-in]` is set from the callback until the backend answered it.
   It is a flag without the code or the verifier.
