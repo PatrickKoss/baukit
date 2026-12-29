@@ -13,17 +13,23 @@ function failureMessage(error: Error): 'accountChanged' | 'accountMismatch' | 'p
   return isPersistenceIdentityMismatchError(error) ? 'accountMismatch' : 'profileFailed';
 }
 
-/** Says that the profile of the signed-in account did not load, and loads it again. */
+/**
+ * Says that the profile of the signed-in account did not load, and loads it again. The native header of a stack always
+ * adds the top inset itself, so the notice belongs below the header of a page, and at the top edge without one.
+ */
 export function ProfileFailure({
   error,
   onRetry,
+  belowHeader,
 }: {
   readonly error: Error;
   readonly onRetry: () => void;
+  readonly belowHeader: boolean;
 }): ReactElement {
   const { t } = useTranslation('status');
   const { theme } = useTheme();
-  const styles = createStyles(theme, useSafeAreaInsets().top);
+  const { top } = useSafeAreaInsets();
+  const styles = createStyles(theme, belowHeader ? 0 : top);
   const message = failureMessage(error);
   return (
     <View accessibilityRole="alert" style={styles.banner} testID="profile-failure">

@@ -49,9 +49,11 @@ crates and packages your product uses.
    status bar.
    - Copy `mobile/src/below-notice.tsx`, `profile-failure.tsx`, `notice-inset.test.tsx` and `auth-feedback.ts` from the
      render, and merge `mobile/src/auth.ts`.
-   - In `mobile/app/_layout.tsx` wrap `<Stack>` in `<BelowNotice shown={profileError !== undefined}>`. In
-     `mobile/app/(tabs)/_layout.tsx` add `showsNotice`, wrap `<Tabs>` in `<BelowNotice shown={showsNotice}>` and set
-     `paddingTop` of the scene to `showsNotice ? 0 : insets.top`.
+   - In `mobile/app/_layout.tsx` take `ProfileFailure` out from above `<Stack>` and give the stack the
+     `layoutWithNotice` of the render as its `screenLayout`. A page then shows the notice below its header, because the
+     native header always adds the height of the status bar itself. In `mobile/app/(tabs)/_layout.tsx` add
+     `showsNotice`, wrap `<Tabs>` in `<BelowNotice shown={showsNotice}>` and set `paddingTop` of the scene to
+     `showsNotice ? 0 : insets.top`.
    - Add `signInFailed`, `signInUnreachable` and `sessionNotRenewed` to both languages in
      `mobile/src/settings/copy.ts`. Replace each `{auth.error}` with
      `{auth.error === undefined ? null : t(auth.error.text)}` and each `{auth.announcement}` the same way with
