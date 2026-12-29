@@ -373,7 +373,7 @@ above. Add the capability and next migration path to the product manifest:
 platform = true
 
 [platform]
-migration = "backend/migrations/0030_platform.sql"
+migration = "backend/migrations/0045_platform.sql"
 ```
 
 Generate a reference product with the same flags in an empty directory, then copy
@@ -390,3 +390,12 @@ Web and mobile templates have no entitlement checks, so this option adds no
 frontend code. The generated guide shows `verifyTicket` from
 `@baukit/suite-client/entitlements` for products that add offline checks.
 See [receiver adoption](../docs/platform/platform-receiver.md).
+
+## Platform architecture and observation
+
+`baukit platform architecture --write` (or `--check`) maps which app calls which
+app, platform component and external service from a Flux GitOps repository and
+each app's `data-inventory.toml`. It writes `docs/platform-architecture.md`,
+`docs/platform-architecture.json` and `platform-map.lock`; `--png DIR` renders
+the diagrams. `baukit platform observe` compares the map against Prometheus and
+writes `observed.json`. See the [CLI guide](../docs/guide/cli.md) for flags.
