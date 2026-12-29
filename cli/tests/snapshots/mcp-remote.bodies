@@ -8375,6 +8375,18 @@ gitops_commit_and_push() {
   return 1
 }
 
+=== 354 scripts/keycloak-theme-chromium.mjs
+import { spawnSync } from 'node:child_process';
+
+import { playwrightProgram } from './keycloak-theme-product.mjs';
+
+const program = playwrightProgram(new URL('../', import.meta.url));
+const { error, status } = spawnSync(process.execPath, [program, 'install', 'chromium'], {
+  stdio: 'inherit',
+});
+if (error) throw error;
+process.exitCode = status ?? 1;
+
 === 2138 scripts/keycloak-theme-registration.mjs
 import { requiredRegistrationFields } from './keycloak-theme-product.mjs';
 import { adminRequest, realm, realmName } from './keycloak-theme-realm.mjs';
