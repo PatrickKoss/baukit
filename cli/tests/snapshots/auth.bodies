@@ -15517,7 +15517,7 @@ export function AccountPage({
   );
 }
 
-=== 2613 mobile/src/permissions/agent-dialog.tsx
+=== 2583 mobile/src/permissions/agent-dialog.tsx
 import { useRef, useState, type ReactElement } from 'react';
 import type { TextInput } from 'react-native';
 import {
@@ -15530,12 +15530,13 @@ import {
   type AgentGrantChange,
   type GrantForm,
   type Permission,
-  type PermissionField,
 } from '@baukit/api-runtime/permissions';
 
 import { ExpiryField, PermissionFields, TextField } from './form-fields';
+import { LimitFields } from './limit-fields';
 import { PageDialog, type DialogState } from './page-dialog';
 import { useTexts } from './texts';
+import { useFormErrors } from './use-form-errors';
 
 export function AgentDialog({
   grant,
@@ -15549,18 +15550,14 @@ export function AgentDialog({
 }): ReactElement {
   const { t, day } = useTexts();
   const [form, setForm] = useState(() => grantForm(grant));
-  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const label = useRef<TextInput>(null);
-  const refused = state.failure?.code === 'invalid_fields' ? state.failure.fields : [];
-  const errorOf = (field: PermissionField, key: string): string | undefined =>
-    invalid.includes(field) || refused.includes(field) ? t(key) : undefined;
+  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, { label });
   const change = (patch: Partial<GrantForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
-    const fields = invalidGrantFields(form);
-    setInvalid(fields);
-    if (fields.includes('label')) label.current?.focus();
+    const fields = invalidGrantFields(known, form);
+    mark(fields);
     if (fields.length > 0) return;
     if (isGrantChanged(grant, form)) onSubmit(grantChange(grant, form));
     else state.onClose();
@@ -15573,7 +15570,7 @@ export function AgentDialog({
       title={t('form.changeTitle', { name: agentName(grant) })}
     >
       <TextField
-        error={errorOf('label', 'fieldError.label')}
+        error={errorOf('label', t('fieldError.label'))}
         help={t('form.labelHelp')}
         inputRef={label}
         label={t('form.label')}
@@ -15583,7 +15580,7 @@ export function AgentDialog({
         value={form.label}
       />
       <PermissionFields
-        error={errorOf('permissions', 'failure.invalid_fields')}
+        error={errorOf('permissions', t('failure.invalid_fields'))}
         held={grant.permissions}
         known={known}
         onChange={(permissions) => {
@@ -15591,9 +15588,17 @@ export function AgentDialog({
         }}
         selected={form.permissions}
       />
+      <LimitFields
+        credential={grant}
+        errorOf={errorOf}
+        form={form}
+        inputRefs={limitInputs}
+        known={known}
+        onChange={change}
+      />
       <ExpiryField
         days={form.expiresInDays}
-        error={errorOf('expiresAt', 'fieldError.expiry')}
+        error={errorOf('expiresAt', t('fieldError.expiry'))}
         keep={t('form.keepExpiry', { date: day(grant.expiresAt) })}
         onChange={(expiresInDays) => {
           change({ expiresInDays });
@@ -15603,7 +15608,7 @@ export function AgentDialog({
   );
 }
 
-=== 3744 mobile/src/permissions/agents-section.tsx
+=== 3770 mobile/src/permissions/agents-section.tsx
 import type { ReactElement } from 'react';
 import { agentName, type AgentGrant, type Permission } from '@baukit/api-runtime/permissions';
 
@@ -15710,6 +15715,7 @@ export function AgentsSection({
             credential={grant}
             detail={t('agents.clientId', { id: grant.clientId })}
             key={grant.id}
+            known={known}
             name={agentName(grant)}
             noPermissions={t('agents.noPermissions')}
           >
@@ -15843,6 +15849,70 @@ export function CreatedToken({
   );
 }
 
+=== 1937 mobile/src/permissions/limit-fields.tsx
+import type { ReactElement, RefObject } from 'react';
+import { Text, View, type TextInput } from 'react-native';
+import {
+  limitFields,
+  needsSpendLimit,
+  type AgentGrant,
+  type LimitField,
+  type LimitTexts,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
+
+import { TextField } from './form-fields';
+import { usePermissionStyles } from './styles';
+import { useTexts } from './texts';
+
+/** The daily limits of a token or grant. An empty field is no limit. */
+export function LimitFields({
+  known,
+  credential,
+  form,
+  onChange,
+  errorOf,
+  inputRefs,
+}: {
+  readonly known: readonly Permission[];
+  readonly credential?: AgentGrant;
+  readonly form: LimitTexts & { readonly permissions: readonly string[] };
+  readonly onChange: (patch: Partial<LimitTexts>) => void;
+  readonly errorOf: (field: LimitField, text: string) => string | undefined;
+  readonly inputRefs: Readonly<Record<LimitField, RefObject<TextInput | null>>>;
+}): ReactElement {
+  const { t, limitRange, resetTime } = useTexts();
+  const styles = usePermissionStyles();
+  const help = {
+    writeLimitPerDay: t('limits.writeHelp'),
+    spendLimitPerDay: t(
+      needsSpendLimit(known, form.permissions) ? 'limits.spendNeeded' : 'limits.spendHelp',
+    ),
+  };
+  return (
+    <View style={styles.field}>
+      <Text accessibilityRole="header" style={styles.label}>
+        {t('limits.title')}
+      </Text>
+      <Text style={styles.muted}>{t('limits.reset', { time: resetTime() })}</Text>
+      {limitFields(known, credential).map((field) => (
+        <TextField
+          error={errorOf(field, t('limits.error', limitRange))}
+          help={help[field]}
+          inputMode="numeric"
+          inputRef={inputRefs[field]}
+          key={field}
+          label={t(`limits.field.${field}`)}
+          onChange={(value) => {
+            onChange({ [field]: value });
+          }}
+          value={form[field]}
+        />
+      ))}
+    </View>
+  );
+}
+
 === 656 mobile/src/permissions/notice.tsx
 import { useEffect, type ReactElement } from 'react';
 import { Text } from 'react-native';
@@ -15865,7 +15935,53 @@ export function Notice({
   return text === undefined ? null : <Text style={styles[tone]}>{text}</Text>;
 }
 
-=== 3662 mobile/src/permissions/page-dialog.tsx
+=== 1543 mobile/src/permissions/page-dialog.test.tsx
+import { createRef } from 'react';
+import { StyleSheet, Text } from 'react-native';
+import { render, screen } from '@testing-library/react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+
+import { initializeI18n } from '../localization/i18n';
+import { createTheme } from '../theme';
+import { PageDialog } from './page-dialog';
+
+jest.mock('../theme', () => {
+  const theme = jest.requireActual<typeof import('../theme')>('../theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+const INSETS = { top: 48, bottom: 24, left: 0, right: 0 };
+
+it('scrolls between the system bars and colors the whole screen', async () => {
+  await initializeI18n('en');
+  await render(
+    <SafeAreaInsetsContext.Provider value={INSETS}>
+      <PageDialog
+        failure={undefined}
+        onClose={jest.fn()}
+        onSubmit={jest.fn()}
+        opener={createRef()}
+        saving={false}
+        submit="Save"
+        title="Change"
+      >
+        <Text>Field</Text>
+      </PageDialog>
+    </SafeAreaInsetsContext.Provider>,
+  );
+  const backdrop = screen.getByTestId('dialog-backdrop');
+  expect(backdrop).toHaveStyle({
+    backgroundColor: createTheme('light').color.surface,
+    flex: 1,
+    paddingTop: INSETS.top,
+    paddingBottom: INSETS.bottom,
+  });
+  const scroll = screen.getByTestId('dialog-scroll');
+  const content = StyleSheet.flatten(scroll.props['contentContainerStyle'] as object);
+  expect(content).toMatchObject({ padding: createTheme('light').space.medium });
+});
+
+=== 3642 mobile/src/permissions/page-dialog.tsx
 import { useCallback, useRef, useState, type PropsWithChildren, type ReactElement } from 'react';
 import { Modal, ScrollView, Text, View } from 'react-native';
 import { focusAccessibilityElement, useOverlayA11y } from '@baukit/a11y-core';
@@ -15873,7 +15989,6 @@ import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionButton } from '../action-button';
-import { useTheme } from '../theme';
 import { Notice } from './notice';
 import { usePermissionStyles } from './styles';
 import { useTexts, type SectionFailure } from './texts';
@@ -15905,7 +16020,6 @@ export function PageDialog({
   }
 >): ReactElement {
   const { t, failure: failureText } = useTexts();
-  const { space } = useTheme().theme;
   const styles = usePermissionStyles();
   const insets = useSafeAreaInsets();
   const [shown, setShown] = useState(false);
@@ -15923,10 +16037,10 @@ export function PageDialog({
     triggerRef: opener,
   });
   const edges = {
-    paddingTop: insets.top + space.medium,
-    paddingBottom: insets.bottom + space.medium,
-    paddingLeft: insets.left + space.medium,
-    paddingRight: insets.right + space.medium,
+    paddingTop: insets.top,
+    paddingBottom: insets.bottom,
+    paddingLeft: insets.left,
+    paddingRight: insets.right,
   };
   return (
     <Modal
@@ -15938,8 +16052,12 @@ export function PageDialog({
       transparent
       visible
     >
-      <KeyboardAwareView>
-        <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={[styles.backdrop, edges]}>
+      <KeyboardAwareView style={[styles.backdrop, edges]} testID="dialog-backdrop">
+        <ScrollView
+          {...keyboardAwareScrollProps}
+          contentContainerStyle={styles.dialogScroll}
+          testID="dialog-scroll"
+        >
           <View
             {...containerProps}
             accessibilityViewIsModal
@@ -16075,7 +16193,7 @@ export function PermissionsPage(): ReactElement {
   );
 }
 
-=== 3347 mobile/src/permissions/styles.ts
+=== 3375 mobile/src/permissions/styles.ts
 import { Platform, StyleSheet } from 'react-native';
 
 import { mutedTextStyle, titledScreenStyles } from '../screen-styles';
@@ -16124,11 +16242,8 @@ function createPageStyles(theme: AppTheme) {
 
 function createDialogStyles(theme: AppTheme) {
   return StyleSheet.create({
-    backdrop: {
-      backgroundColor: theme.color.surface,
-      flexGrow: 1,
-      justifyContent: 'center',
-    },
+    backdrop: { backgroundColor: theme.color.surface },
+    dialogScroll: { flexGrow: 1, justifyContent: 'center', padding: theme.space.medium },
     dialog: {
       alignSelf: 'center',
       backgroundColor: theme.color.background,
@@ -16185,11 +16300,15 @@ function createDialogStyles(theme: AppTheme) {
   });
 }
 
-=== 2047 mobile/src/permissions/texts.ts
+=== 3569 mobile/src/permissions/texts.ts
 import {
   credentialState,
+  limitFields,
+  MAX_DAILY_LIMIT,
+  nextLimitReset,
   type AgentGrant,
   type ApiToken,
+  type Permission,
   type PermissionFailure,
 } from '@baukit/api-runtime/permissions';
 import { useTranslation } from 'react-i18next';
@@ -16209,6 +16328,15 @@ export interface Texts {
   /** Hermes has no `Intl.ListFormat`, so the permissions stand between commas. */
   readonly list: (scopes: readonly string[]) => string;
   readonly day: (time: string) => string;
+  /** The local time at which the daily counts start again. */
+  readonly resetTime: (resetAt?: number) => string;
+  /** The values that a daily limit may have, for a text. */
+  readonly limitRange: Readonly<Record<'min' | 'max', string>>;
+  /** What a token or grant may do at most on one day, and when the day ends if there is a limit. */
+  readonly limits: (
+    known: readonly Permission[] | undefined,
+    credential: ApiToken | AgentGrant,
+  ) => readonly string[];
   readonly state: (credential: ApiToken | AgentGrant) => string;
   readonly failure: (failure: SectionFailure) => string;
 }
@@ -16223,38 +16351,62 @@ export function useTexts(): Texts {
     new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', year: 'numeric' }).format(
       new Date(time),
     );
+  const number = (value: number): string => new Intl.NumberFormat(language).format(value);
+  const resetTime: Texts['resetTime'] = (resetAt = nextLimitReset()) =>
+    new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit' }).format(resetAt);
   return {
     t,
     label,
     list,
     day,
+    resetTime,
+    limitRange: { min: number(1), max: number(MAX_DAILY_LIMIT) },
+    limits: (known, credential) => {
+      const fields = limitFields(known ?? [], credential);
+      const lines = fields.map((field) => {
+        const limit = credential[field];
+        return limit === undefined
+          ? t(`limits.none.${field}`)
+          : t(`limits.set.${field}`, { limit: number(limit) });
+      });
+      return fields.some((field) => credential[field] !== undefined)
+        ? [...lines, t('limits.reset', { time: resetTime() })]
+        : lines;
+    },
     state: (credential) => {
       const state = credentialState(credential);
       const end = state === 'revoked' ? credential.revokedAt : undefined;
       return t(`state.${state}`, { date: day(end ?? credential.expiresAt) });
     },
-    failure: (failure) =>
-      t(
-        `failure.${failure.code}`,
-        failure.code === 'unknown_permission' ? { permissions: list(failure.permissions) } : {},
-      ),
+    failure: (failure) => {
+      const key = `failure.${failure.code}`;
+      if (failure.code === 'unknown_permission') {
+        return t(key, { permissions: list(failure.permissions) });
+      }
+      return failure.code === 'daily_limit_reached'
+        ? t(key, { time: resetTime(failure.resetAt) })
+        : t(key);
+    },
   };
 }
 
-=== 2343 mobile/src/permissions/token-dialog.tsx
+=== 2294 mobile/src/permissions/token-dialog.tsx
 import { useRef, useState, type ReactElement } from 'react';
 import type { TextInput } from 'react-native';
 import {
   invalidTokenFields,
+  newToken,
   newTokenForm,
   type NewApiToken,
   type Permission,
-  type PermissionField,
+  type TokenForm,
 } from '@baukit/api-runtime/permissions';
 
 import { ExpiryField, PermissionFields, TextField } from './form-fields';
+import { LimitFields } from './limit-fields';
 import { PageDialog, type DialogState } from './page-dialog';
 import { useTexts } from './texts';
+import { useFormErrors } from './use-form-errors';
 
 export function TokenDialog({
   known,
@@ -16266,19 +16418,15 @@ export function TokenDialog({
 }): ReactElement {
   const { t } = useTexts();
   const [form, setForm] = useState(() => newTokenForm(known));
-  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const name = useRef<TextInput>(null);
-  const refused = state.failure?.code === 'invalid_fields' ? state.failure.fields : [];
-  const errorOf = (field: PermissionField, key: string): string | undefined =>
-    invalid.includes(field) || refused.includes(field) ? t(key) : undefined;
-  const change = (patch: Partial<NewApiToken>): void => {
+  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, { name });
+  const change = (patch: Partial<TokenForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
-    const fields = invalidTokenFields(form);
-    setInvalid(fields);
-    if (fields.includes('name')) name.current?.focus();
-    if (fields.length === 0) onSubmit({ ...form, name: form.name.trim() });
+    const fields = invalidTokenFields(known, form);
+    mark(fields);
+    if (fields.length === 0) onSubmit(newToken(form));
   };
   return (
     <PageDialog
@@ -16288,7 +16436,7 @@ export function TokenDialog({
       title={t('form.newTokenTitle')}
     >
       <TextField
-        error={errorOf('name', 'fieldError.name')}
+        error={errorOf('name', t('fieldError.name'))}
         help={t('form.nameHelp')}
         inputRef={name}
         label={t('form.name')}
@@ -16298,7 +16446,7 @@ export function TokenDialog({
         value={form.name}
       />
       <PermissionFields
-        error={errorOf('permissions', 'fieldError.permissions')}
+        error={errorOf('permissions', t('fieldError.permissions'))}
         held={[]}
         known={known}
         onChange={(permissions) => {
@@ -16306,9 +16454,16 @@ export function TokenDialog({
         }}
         selected={form.permissions}
       />
+      <LimitFields
+        errorOf={errorOf}
+        form={form}
+        inputRefs={limitInputs}
+        known={known}
+        onChange={change}
+      />
       <ExpiryField
         days={form.expiresInDays}
-        error={errorOf('expiresInDays', 'fieldError.expiry')}
+        error={errorOf('expiresInDays', t('fieldError.expiry'))}
         onChange={(days) => {
           if (days !== undefined) change({ expiresInDays: days });
         }}
@@ -16346,6 +16501,44 @@ export function useAccountLoad<T>(load: (init: ApiRequestInit) => Promise<T>): A
     reload();
   }, [reload]);
   return { ...data, retry };
+}
+
+=== 1484 mobile/src/permissions/use-form-errors.ts
+import { useRef, useState, type RefObject } from 'react';
+import type { TextInput } from 'react-native';
+import type { LimitField, PermissionField } from '@baukit/api-runtime/permissions';
+
+import type { SectionFailure } from './texts';
+
+type InputRef = RefObject<TextInput | null>;
+
+/** The errors of a form: the fields that it refused itself and the ones that the API refused. */
+export function useFormErrors(
+  failure: SectionFailure | undefined,
+  inputs: Readonly<Partial<Record<PermissionField, InputRef>>>,
+): {
+  readonly limitInputs: Readonly<Record<LimitField, InputRef>>;
+  readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Marks `invalid` and focuses the first of these fields that has an input. */
+  readonly mark: (invalid: readonly PermissionField[]) => void;
+} {
+  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
+  const limitInputs = {
+    writeLimitPerDay: useRef<TextInput>(null),
+    spendLimitPerDay: useRef<TextInput>(null),
+  };
+  const refused = failure?.code === 'invalid_fields' ? failure.fields : [];
+  return {
+    limitInputs,
+    errorOf: (field, text) =>
+      invalid.includes(field) || refused.includes(field) ? text : undefined,
+    mark: (fields) => {
+      setInvalid(fields);
+      const all: typeof inputs = { ...inputs, ...limitInputs };
+      const first = fields.find((field) => all[field] !== undefined);
+      if (first !== undefined) all[first]?.current?.focus();
+    },
+  };
 }
 
 === 559 mobile/src/permissions/use-page-left.ts
@@ -22175,7 +22368,7 @@ export const PROTECTED_ACTIVITY: QaProtectedRoute = {
   authenticated: true,
 };
 
-=== 3786 web/e2e/qa-permissions.ts
+=== 3800 web/e2e/qa-permissions.ts
 import type { QaApiStub, QaOverlay, QaProtectedRoute, QaRoute } from './qa.config';
 
 const DAY_MS = 86_400_000;
@@ -22183,10 +22376,10 @@ const daysFromNow = (days: number): string => new Date(Date.now() + days * DAY_M
 
 /** `*://*` matches only the API, because the page has the address `/settings/permissions`. */
 const PERMISSION_LIST_URL = '*://*/permissions';
-const AGENT_GRANTS_URL = '*://*/agent-grants';
+export const AGENT_GRANTS_URL = '*://*/agent-grants';
 export const API_TOKENS_URL = '*://*/api-tokens';
 
-const ACTIVE_AGENT = {
+export const ACTIVE_AGENT = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a01',
   clientId: 'https://assistant.example/client.json',
   label: 'Owner assistant',
@@ -22947,71 +23140,6 @@ export async function collectContentSecurityPolicyViolations(page: Page): Promis
   });
   return violations;
 }
-
-=== 2565 web/e2e/tests/permissions.spec.ts
-import { expect, test, type Page } from '@playwright/test';
-
-import { qaConfig } from '../qa.config';
-import { ACTIVE_TOKEN, API_TOKENS_URL } from '../qa-permissions';
-import { expectNoAxeViolations, openRoute, stubApi } from './qa';
-import { everythingStored } from './stored';
-
-const PATH = '/settings/permissions';
-const SECRET = 'pat_test-secret-that-shows-once';
-
-async function answerNewToken(page: Page): Promise<void> {
-  await page.route(API_TOKENS_URL, async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    return route.fulfill({
-      status: 201,
-      contentType: 'application/json',
-      body: JSON.stringify({ ...ACTIVE_TOKEN, name: 'Backup', token: SECRET }),
-    });
-  });
-}
-
-test.describe('permissions page', () => {
-  test.beforeEach(async ({ page }) => {
-    await stubApi(page, qaConfig.apiStubs);
-  });
-
-  test('a new token shows once and is stored nowhere', async ({ page }, testInfo) => {
-    await answerNewToken(page);
-    await openRoute(page, PATH, true);
-    await page.getByRole('button', { name: 'New token' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Create an API token' });
-    await dialog.getByLabel('Token name').fill('Backup');
-    await dialog.getByRole('button', { name: 'Create token' }).click();
-
-    await expect(page.getByRole('heading', { name: 'Your new token Backup' })).toBeFocused();
-    await expect(page.getByText(SECRET)).toBeVisible();
-    await expectNoAxeViolations(page, testInfo, 'new token');
-    expect(await everythingStored(page)).not.toContain(SECRET);
-
-    await page.goto('/');
-    await page.goBack();
-    await expect(page.getByRole('heading', { name: 'API tokens', exact: true })).toBeVisible();
-    await expect(page.getByText(SECRET)).toHaveCount(0);
-  });
-
-  test('the forms have no axe violation and keep the page behind them', async ({
-    page,
-  }, testInfo) => {
-    await openRoute(page, PATH, true);
-    for (const [button, dialog] of [
-      ['Change: Owner assistant', 'Change Owner assistant'],
-      ['New token', 'Create an API token'],
-    ] as const) {
-      await page.getByRole('button', { name: button }).click();
-      const form = page.getByRole('dialog', { name: dialog });
-      await form.getByLabel('Delete items').check();
-      await expect(form.getByText(/hard to undo/u)).toBeVisible();
-      await expectNoAxeViolations(page, testInfo, dialog);
-      await form.getByRole('button', { name: 'Cancel' }).click();
-      await expect(page.getByRole('button', { name: button })).toBeFocused();
-    }
-  });
-});
 
 === 1752 web/e2e/tests/qa-auth-expiry.spec.ts
 import { expect, test } from '@playwright/test';
@@ -26961,7 +27089,7 @@ export function accountPage(path: string, session: AccountPageSession): ReactEle
   }
 }
 
-=== 3105 web/src/permissions/agent-dialog.tsx
+=== 3025 web/src/permissions/agent-dialog.tsx
 import { useRef, useState, type ReactElement } from 'react';
 import {
   agentName,
@@ -26973,16 +27101,16 @@ import {
   type AgentGrantChange,
   type GrantForm,
   type Permission,
-  type PermissionField,
 } from '@baukit/api-runtime/permissions';
 
 import { AccessibleDialog } from '../accessible-dialog';
 import { fillText } from '../fill-text';
 import { TextField } from '../text-field';
-import { focusFirstInvalid } from '../validation';
 import { DialogEnd, type DialogState } from './dialog-parts';
 import { ExpiryField, PermissionFields } from './form-fields';
+import { LimitFields } from './limit-fields';
 import { formatDay, useTexts } from './texts';
+import { useFormErrors } from './use-form-errors';
 
 export function AgentDialog({
   grant,
@@ -26996,18 +27124,15 @@ export function AgentDialog({
 }): ReactElement {
   const { copy } = useTexts();
   const [form, setForm] = useState(() => grantForm(grant));
-  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const label = useRef<HTMLInputElement>(null);
-  const refused = state.failure?.code === 'invalid_fields' ? state.failure.fields : [];
-  const errorOf = (field: PermissionField, text: string): string | undefined =>
-    invalid.includes(field) || refused.includes(field) ? text : undefined;
+  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, { label });
   const change = (patch: Partial<GrantForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
-    const fields = invalidGrantFields(form);
-    setInvalid(fields);
-    if (focusFirstInvalid([{ invalid: fields.includes('label'), element: label.current }])) return;
+    const fields = invalidGrantFields(known, form);
+    mark(fields);
+    if (fields.length > 0) return;
     if (isGrantChanged(grant, form)) onSubmit(grantChange(grant, form));
     else state.onClose();
   };
@@ -27045,6 +27170,14 @@ export function AgentDialog({
           }}
           selected={form.permissions}
         />
+        <LimitFields
+          credential={grant}
+          errorOf={errorOf}
+          form={form}
+          inputRefs={limitInputs}
+          known={known}
+          onChange={change}
+        />
         <ExpiryField
           days={form.expiresInDays}
           error={errorOf('expiresAt', copy.fieldError.expiry)}
@@ -27059,7 +27192,7 @@ export function AgentDialog({
   );
 }
 
-=== 3922 web/src/permissions/agents-section.tsx
+=== 3948 web/src/permissions/agents-section.tsx
 import { useRef, type ReactElement } from 'react';
 import { agentName, type AgentGrant, type Permission } from '@baukit/api-runtime/permissions';
 
@@ -27171,6 +27304,7 @@ export function AgentsSection({
             credential={grant}
             detail={fillText(copy.agents.clientId, { id: grant.clientId })}
             key={grant.id}
+            known={known}
             name={agentName(grant)}
             noPermissions={copy.agents.noPermissions}
           >
@@ -27286,15 +27420,15 @@ export function CreatedToken({
   );
 }
 
-=== 3795 web/src/permissions/credential-list.tsx
+=== 3984 web/src/permissions/credential-list.tsx
 import type { ReactElement, ReactNode, RefObject } from 'react';
-import type { AgentGrant, ApiToken } from '@baukit/api-runtime/permissions';
+import type { AgentGrant, ApiToken, Permission } from '@baukit/api-runtime/permissions';
 
 import { LoadFailure } from '../app-panels';
 import { fillText } from '../fill-text';
 import { FailureText } from './dialog-parts';
 import { permissionLabel } from './permission-labels';
-import { formatDay, stateText, useTexts } from './texts';
+import { formatDay, limitLines, stateText, useTexts } from './texts';
 import type { AccountLoad } from './use-account-load';
 import type { Section } from './use-section';
 
@@ -27324,12 +27458,14 @@ export function CredentialRow({
   name,
   detail,
   credential,
+  known,
   noPermissions,
   children,
 }: {
   readonly name: string;
   readonly detail: string;
   readonly credential: ApiToken | AgentGrant;
+  readonly known: readonly Permission[] | undefined;
   readonly noPermissions?: string;
   readonly children: ReactNode;
 }): ReactElement {
@@ -27350,6 +27486,9 @@ export function CredentialRow({
           ))}
         </ul>
       )}
+      {limitLines(texts, known, credential).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
       <p className="muted">
         {fillText(copy.created, { date: formatDay(createdAt) })}
         {'. '}
@@ -27644,6 +27783,70 @@ export function PermissionFields({
   );
 }
 
+=== 1930 web/src/permissions/limit-fields.tsx
+import { useId, type ReactElement, type RefObject } from 'react';
+import {
+  limitFields,
+  needsSpendLimit,
+  type AgentGrant,
+  type LimitField,
+  type LimitTexts,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
+
+import { fillText } from '../fill-text';
+import { TextField } from '../text-field';
+import { formatResetTime, limitRange, useTexts } from './texts';
+
+/** The daily limits of a token or grant. An empty field is no limit. */
+export function LimitFields({
+  known,
+  credential,
+  form,
+  onChange,
+  errorOf,
+  inputRefs,
+}: {
+  readonly known: readonly Permission[];
+  readonly credential?: AgentGrant;
+  readonly form: LimitTexts & { readonly permissions: readonly string[] };
+  readonly onChange: (patch: Partial<LimitTexts>) => void;
+  readonly errorOf: (field: LimitField, text: string) => string | undefined;
+  readonly inputRefs: Readonly<Record<LimitField, RefObject<HTMLInputElement | null>>>;
+}): ReactElement {
+  const { limits } = useTexts().copy;
+  const resetId = useId();
+  const help = {
+    writeLimitPerDay: limits.writeHelp,
+    spendLimitPerDay: needsSpendLimit(known, form.permissions)
+      ? limits.spendNeeded
+      : limits.spendHelp,
+  };
+  return (
+    <fieldset aria-describedby={resetId} className="permission-group limits">
+      <legend>{limits.title}</legend>
+      <p className="field-help" id={resetId}>
+        {fillText(limits.reset, { time: formatResetTime() })}
+      </p>
+      {limitFields(known, credential).map((field) => (
+        <TextField
+          autoComplete="off"
+          error={errorOf(field, fillText(limits.error, limitRange()))}
+          help={help[field]}
+          inputMode="numeric"
+          inputRef={inputRefs[field]}
+          key={field}
+          label={limits.field[field]}
+          onChange={(value) => {
+            onChange({ [field]: value });
+          }}
+          value={form[field]}
+        />
+      ))}
+    </fieldset>
+  );
+}
+
 === 1286 web/src/permissions/permission-labels.test.ts
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27824,7 +28027,7 @@ it.each([
   });
 });
 
-=== 1649 web/src/permissions/permissions.css
+=== 1691 web/src/permissions/permissions.css
 .credentials {
   display: grid;
   gap: calc(var(--bk-space-medium) * 1px);
@@ -27884,6 +28087,11 @@ it.each([
   font-weight: var(--bk-typography-weight-bold);
 }
 
+.limits {
+  display: grid;
+  gap: 8px;
+}
+
 .permission {
   display: flex;
   align-items: center;
@@ -27917,11 +28125,15 @@ it.each([
   line-height: var(--bk-typography-line-height-body);
 }
 
-=== 1719 web/src/permissions/texts.ts
+=== 3141 web/src/permissions/texts.ts
 import {
   credentialState,
+  limitFields,
+  MAX_DAILY_LIMIT,
+  nextLimitReset,
   type AgentGrant,
   type ApiToken,
+  type Permission,
   type PermissionFailure,
 } from '@baukit/api-runtime/permissions';
 
@@ -27947,6 +28159,37 @@ export function formatDay(time: string): string {
   return new Intl.DateTimeFormat(currentLocale(), { dateStyle: 'medium' }).format(new Date(time));
 }
 
+const formatNumber = (value: number): string =>
+  new Intl.NumberFormat(currentLocale()).format(value);
+
+/** The local time at which the daily counts start again. */
+export function formatResetTime(resetAt: number = nextLimitReset()): string {
+  return new Intl.DateTimeFormat(currentLocale(), { timeStyle: 'short' }).format(resetAt);
+}
+
+/** The values that a daily limit may have, for a text. */
+export function limitRange(): { readonly min: string; readonly max: string } {
+  return { min: formatNumber(1), max: formatNumber(MAX_DAILY_LIMIT) };
+}
+
+/** What a token or grant may do at most on one day, and when the day ends if there is a limit. */
+export function limitLines(
+  { copy: { limits } }: Texts,
+  known: readonly Permission[] | undefined,
+  credential: ApiToken | AgentGrant,
+): readonly string[] {
+  const fields = limitFields(known ?? [], credential);
+  const lines = fields.map((field) => {
+    const limit = credential[field];
+    return limit === undefined
+      ? limits.none[field]
+      : fillText(limits.set[field], { limit: formatNumber(limit) });
+  });
+  return fields.some((field) => credential[field] !== undefined)
+    ? [...lines, fillText(limits.reset, { time: formatResetTime() })]
+    : lines;
+}
+
 export function permissionList({ language }: Texts, scopes: readonly string[]): string {
   return new Intl.ListFormat(language).format(
     scopes.map((scope) => permissionLabel(language, scope)),
@@ -27961,27 +28204,32 @@ export function stateText({ copy }: Texts, credential: ApiToken | AgentGrant): s
 
 export function failureText(texts: Texts, failure: SectionFailure): string {
   const text = texts.copy.failure[failure.code];
-  return failure.code === 'unknown_permission'
-    ? fillText(text, { permissions: permissionList(texts, failure.permissions) })
+  if (failure.code === 'unknown_permission') {
+    return fillText(text, { permissions: permissionList(texts, failure.permissions) });
+  }
+  return failure.code === 'daily_limit_reached'
+    ? fillText(text, { time: formatResetTime(failure.resetAt) })
     : text;
 }
 
-=== 3003 web/src/permissions/token-dialog.tsx
+=== 2794 web/src/permissions/token-dialog.tsx
 import { useRef, useState, type ReactElement } from 'react';
 import {
   invalidTokenFields,
+  newToken,
   newTokenForm,
   type NewApiToken,
   type Permission,
-  type PermissionField,
+  type TokenForm,
 } from '@baukit/api-runtime/permissions';
 
 import { AccessibleDialog } from '../accessible-dialog';
 import { TextField } from '../text-field';
-import { focusFirstInvalid } from '../validation';
 import { DialogEnd, type DialogState } from './dialog-parts';
 import { ExpiryField, PermissionFields } from './form-fields';
+import { LimitFields } from './limit-fields';
 import { useTexts } from './texts';
+import { useFormErrors } from './use-form-errors';
 
 export function TokenDialog({
   known,
@@ -27993,26 +28241,19 @@ export function TokenDialog({
 }): ReactElement {
   const { copy } = useTexts();
   const [form, setForm] = useState(() => newTokenForm(known));
-  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const name = useRef<HTMLInputElement>(null);
   const firstPermission = useRef<HTMLInputElement>(null);
-  const refused = state.failure?.code === 'invalid_fields' ? state.failure.fields : [];
-  const errorOf = (field: PermissionField, text: string): string | undefined =>
-    invalid.includes(field) || refused.includes(field) ? text : undefined;
-  const change = (patch: Partial<NewApiToken>): void => {
+  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, {
+    name,
+    permissions: firstPermission,
+  });
+  const change = (patch: Partial<TokenForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
-    const fields = invalidTokenFields(form);
-    setInvalid(fields);
-    if (fields.length === 0) {
-      onSubmit({ ...form, name: form.name.trim() });
-      return;
-    }
-    focusFirstInvalid([
-      { invalid: fields.includes('name'), element: name.current },
-      { invalid: fields.includes('permissions'), element: firstPermission.current },
-    ]);
+    const fields = invalidTokenFields(known, form);
+    mark(fields);
+    if (fields.length === 0) onSubmit(newToken(form));
   };
   return (
     <AccessibleDialog
@@ -28048,6 +28289,13 @@ export function TokenDialog({
             change({ permissions });
           }}
           selected={form.permissions}
+        />
+        <LimitFields
+          errorOf={errorOf}
+          form={form}
+          inputRefs={limitInputs}
+          known={known}
+          onChange={change}
         />
         <ExpiryField
           days={form.expiresInDays}
@@ -28091,6 +28339,43 @@ export function useAccountLoad<T>(load: (init: ApiRequestInit) => Promise<T>): A
     reload();
   }, [reload]);
   return { ...data, retry };
+}
+
+=== 1458 web/src/permissions/use-form-errors.ts
+import { useRef, useState, type RefObject } from 'react';
+import type { LimitField, PermissionField } from '@baukit/api-runtime/permissions';
+
+import type { SectionFailure } from './texts';
+
+type InputRef = RefObject<HTMLInputElement | null>;
+
+/** The errors of a form: the fields that it refused itself and the ones that the API refused. */
+export function useFormErrors(
+  failure: SectionFailure | undefined,
+  inputs: Readonly<Partial<Record<PermissionField, InputRef>>>,
+): {
+  readonly limitInputs: Readonly<Record<LimitField, InputRef>>;
+  readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Marks `invalid` and focuses the first of these fields that has an input. */
+  readonly mark: (invalid: readonly PermissionField[]) => void;
+} {
+  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
+  const limitInputs = {
+    writeLimitPerDay: useRef<HTMLInputElement>(null),
+    spendLimitPerDay: useRef<HTMLInputElement>(null),
+  };
+  const refused = failure?.code === 'invalid_fields' ? failure.fields : [];
+  return {
+    limitInputs,
+    errorOf: (field, text) =>
+      invalid.includes(field) || refused.includes(field) ? text : undefined,
+    mark: (fields) => {
+      setInvalid(fields);
+      const all: typeof inputs = { ...inputs, ...limitInputs };
+      const first = fields.find((field) => all[field] !== undefined);
+      if (first !== undefined) all[first]?.current?.focus();
+    },
+  };
 }
 
 === 2692 web/src/permissions/use-section.ts
@@ -29930,7 +30215,7 @@ export function untranslated(names: readonly string[] = []): string[] {
   );
 }
 
-=== 1274 web/src/text-field.tsx
+=== 1351 web/src/text-field.tsx
 import { useId, type ReactElement, type RefObject } from 'react';
 
 import { validationAccessibilityProps } from './validation';
@@ -29944,6 +30229,7 @@ interface TextFieldProps {
   readonly onChange: (value: string) => void;
   readonly error: string | undefined;
   readonly autoComplete?: 'off';
+  readonly inputMode?: 'numeric';
 }
 
 /** A labelled text input that links its help text and its error for screen readers. */
@@ -29955,6 +30241,7 @@ export function TextField({
   onChange,
   error,
   autoComplete,
+  inputMode,
 }: TextFieldProps): ReactElement {
   const id = useId();
   return (
@@ -29963,6 +30250,7 @@ export function TextField({
       <input
         autoComplete={autoComplete}
         id={id}
+        inputMode={inputMode}
         ref={inputRef}
         value={value}
         onChange={(event) => {

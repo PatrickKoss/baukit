@@ -13916,7 +13916,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3278 scripts/test-inventory.toml
+=== 3464 scripts/test-inventory.toml
 # The template owns this file. Put entries of your own into scripts/test-inventory.local.toml.
 gate = ["scripts/quality-gate.sh", "scripts/quality-gate.local.sh"]
 
@@ -14025,6 +14025,10 @@ evidence = ["count tests {path}"]
 [[not_read]]
 files = ["mobile/scripts/back-flow.test.mjs", "mobile/scripts/qa/test_android.py"]
 reason = "they write flows of their own into a temporary folder and run the scripts there"
+
+[[not_read]]
+files = ["scripts/gate.py"]
+reason = "it reads the tags of the flows only to decide whether the Android steps take the emulator lock, and no step's result depends on that"
 
 === 1763 scripts/with-loopback-network.sh
 #!/bin/sh
@@ -18722,7 +18726,7 @@ export function untranslated(names: readonly string[] = []): string[] {
   );
 }
 
-=== 1274 web/src/text-field.tsx
+=== 1351 web/src/text-field.tsx
 import { useId, type ReactElement, type RefObject } from 'react';
 
 import { validationAccessibilityProps } from './validation';
@@ -18736,6 +18740,7 @@ interface TextFieldProps {
   readonly onChange: (value: string) => void;
   readonly error: string | undefined;
   readonly autoComplete?: 'off';
+  readonly inputMode?: 'numeric';
 }
 
 /** A labelled text input that links its help text and its error for screen readers. */
@@ -18747,6 +18752,7 @@ export function TextField({
   onChange,
   error,
   autoComplete,
+  inputMode,
 }: TextFieldProps): ReactElement {
   const id = useId();
   return (
@@ -18755,6 +18761,7 @@ export function TextField({
       <input
         autoComplete={autoComplete}
         id={id}
+        inputMode={inputMode}
         ref={inputRef}
         value={value}
         onChange={(event) => {
