@@ -8,7 +8,7 @@ add [consent records](#consent-records) and the [activity feed](#activity) of a 
 
 ```toml
 [dependencies]
-baukit-data-subject = { version = "0.52", default-features = false }
+baukit-data-subject = { version = "0.53", default-features = false }
 serde_json = "1"
 ```
 
@@ -338,6 +338,11 @@ Code that processes personal data checks the consent in its own transaction. `co
 connection, the policy, the purpose and every account name of one person, and the latest decision among
 them counts. `consent_permitted_subjects` does the same for many people in one query. A withdrawal that
 commits after the check does not stop the transaction that already passed it.
+
+To keep the decisions of an account still until your transaction ends, call `lock_consents` before you read
+them. `PostgresConsentStore::record` and `withdraw_and_erase_consents` take the same lock, so they wait.
+`try_lock_consents` returns `false` instead of waiting. Use it when your transaction already holds a row that
+a consent write may need.
 
 The routes and the middleware record decisions at the system time. To run them on another clock, such as
 `baukit_test::SimClock` in a test, build the service with `ConsentService::with_clock` and mount

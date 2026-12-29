@@ -1937,7 +1937,7 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh
 
-=== 1857 .github/workflows/ui-explore.yml
+=== 1862 .github/workflows/ui-explore.yml
 name: UI exploration
 
 on:
@@ -1985,9 +1985,9 @@ jobs:
         if: ${{ failure() }}
         with:
           name: ui-explore-trace
-          path: web/reports/ui-explore
+          path: web/reports/ui-explore/trace
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
 
 === 82 .gitignore
 /backend/target/
@@ -2121,20 +2121,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.52.0"
-baukit-config = "0.52.0"
-baukit-egress = "0.52.0"
-baukit-flags = "0.52.0"
-baukit-http = "0.52.0"
-baukit-openapi = "0.52.0"
-baukit-ops = "0.52.0"
-baukit-ratelimit = "0.52.0"
-baukit-runtime = "0.52.0"
-baukit-sim = "0.52.0"
-baukit-sync = "0.52.0"
-baukit-telemetry = "0.52.0"
-baukit-test = "0.52.0"
-baukit-trace = "0.52.0"
+baukit-core = "0.53.0"
+baukit-config = "0.53.0"
+baukit-egress = "0.53.0"
+baukit-flags = "0.53.0"
+baukit-http = "0.53.0"
+baukit-openapi = "0.53.0"
+baukit-ops = "0.53.0"
+baukit-ratelimit = "0.53.0"
+baukit-runtime = "0.53.0"
+baukit-sim = "0.53.0"
+baukit-sync = "0.53.0"
+baukit-telemetry = "0.53.0"
+baukit-test = "0.53.0"
+baukit-trace = "0.53.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2265,13 +2265,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.52.0"
+LABEL dev.baukit.version="0.53.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.52.0"
+LABEL dev.baukit.version="0.53.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2280,7 +2280,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.52.0"
+LABEL dev.baukit.version="0.53.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -4564,7 +4564,7 @@ runbooks = "docs/runbooks"
 
 === 2011 baukit.toml
 schema_version = 1
-template_version = "0.52.0"
+template_version = "0.53.0"
 
 [app]
 name = "snapshot-app"
@@ -4634,7 +4634,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.52.0"
+version = "0.53.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4688,7 +4688,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.52.0
+    tag: v0.53.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5283,12 +5283,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5654,7 +5654,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.52.0 --depth 1 \
+git clone --branch v0.53.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -6618,22 +6618,22 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.52.0",
-    "@baukit/analytics-core": "0.52.0",
-    "@baukit/api-runtime": "0.52.0",
-    "@baukit/data-contracts": "0.52.0",
-    "@baukit/navigation": "0.52.0",
-    "@baukit/ui-tokens": "0.52.0",
-    "@baukit/data-contracts-expo-sqlite": "0.52.0",
-    "@baukit/localization-core": "0.52.0",
-    "@baukit/preferences-core": "0.52.0",
-    "@baukit/analytics-posthog-native": "0.52.0",
-    "@baukit/purchases-core": "0.52.0",
-    "@baukit/purchases-revenuecat": "0.52.0",
-    "@baukit/telemetry-native": "0.52.0",
-    "@baukit/async": "0.52.0",
-    "@baukit/type-guards": "0.52.0",
-    "@baukit/flags-core": "0.52.0",
+    "@baukit/a11y-core": "0.53.0",
+    "@baukit/analytics-core": "0.53.0",
+    "@baukit/api-runtime": "0.53.0",
+    "@baukit/data-contracts": "0.53.0",
+    "@baukit/navigation": "0.53.0",
+    "@baukit/ui-tokens": "0.53.0",
+    "@baukit/data-contracts-expo-sqlite": "0.53.0",
+    "@baukit/localization-core": "0.53.0",
+    "@baukit/preferences-core": "0.53.0",
+    "@baukit/analytics-posthog-native": "0.53.0",
+    "@baukit/purchases-core": "0.53.0",
+    "@baukit/purchases-revenuecat": "0.53.0",
+    "@baukit/telemetry-native": "0.53.0",
+    "@baukit/async": "0.53.0",
+    "@baukit/type-guards": "0.53.0",
+    "@baukit/flags-core": "0.53.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-build-properties": "57.0.23",
@@ -6658,8 +6658,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.52.0",
-    "@baukit/eslint-config": "0.52.0",
+    "@baukit/csp": "0.53.0",
+    "@baukit/eslint-config": "0.53.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -12305,7 +12305,7 @@ echo "migration immutability tests: passed"
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.52.0
+version=v0.53.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -14112,7 +14112,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.52.0"
+LABEL dev.baukit.version="0.53.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -14540,75 +14540,7 @@ export * from './properties.ts';
 
 export const noTranslationKeys = noKeysOf(englishCatalog);
 
-=== 2266 web/e2e/explore/stubs.test.ts
-import { describe, expect, it } from 'vitest';
-
-import { qaConfig } from '../qa.config.ts';
-import { EXPLORE_STUBS, findStub, isApiCall, stubsInMatchOrder } from './stubs.ts';
-
-const ORIGIN = 'http://localhost:4173';
-
-describe('findStub', () => {
-  it.each([
-    ['**/items', '/items', true],
-    ['**/items', '/v1/items', true],
-    ['**/items', '/items/7', false],
-    ['**/items', '/items?limit=2', false],
-    ['**/items*', '/items?limit=2', true],
-    ['**/items/*', '/items/7', true],
-    ['**/items/*', '/items/7/notes', false],
-    ['**/{me,items}', '/me', true],
-    ['**/{me,items}', '/you', false],
-    ['**/a.json', '/axjson', false],
-  ])('matches %s against %s like page.route does: %s', (url, path, matches) => {
-    const stub = { url, status: 200, body: {} };
-
-    expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
-  });
-});
-
-describe('isApiCall', () => {
-  it.each([
-    ['a fetch', { 'sec-fetch-dest': 'empty', accept: '*/*' }, true],
-    ['a page', { 'sec-fetch-dest': 'document', accept: 'text/html' }, false],
-    [
-      'a page that a service worker fetches',
-      { 'sec-fetch-dest': 'empty', accept: 'text/html,*/*' },
-      false,
-    ],
-    ['a request without headers', {}, false],
-  ])('says for %s: %j is %s', (_name, headers, expected) => {
-    expect(isApiCall(headers)).toBe(expected);
-  });
-});
-
-describe('stubsInMatchOrder', () => {
-  const answer = (url: string, body: string) => ({ url, status: 200, body });
-  const stubs = stubsInMatchOrder({
-    apiStubs: [answer('**/items', 'first'), answer('**/items', 'last')],
-    routes: [{ apiStubs: [answer('**/items', 'route')] }, {}],
-    routeStates: [{ apiStubs: [answer('**/items/missing', 'route state')] }],
-    overlays: [],
-    submits: [],
-  });
-
-  it.each([
-    ['/items', 'last'],
-    ['/items/missing', 'route state'],
-  ])('answers %s with the %s stub', (path, body) => {
-    expect(findStub(ORIGIN + path, stubs)?.body).toBe(body);
-  });
-});
-
-describe('EXPLORE_STUBS', () => {
-  it('answers every stubbed path of the browser specs', () => {
-    const paths = qaConfig.apiStubs.map(({ url }) => url.replace('**', ORIGIN).replace('*', 'x'));
-
-    expect(paths.filter((path) => findStub(path, EXPLORE_STUBS) === undefined)).toEqual([]);
-  });
-});
-
-=== 1987 web/e2e/explore/stubs.ts
+=== 2331 web/e2e/explore/stubs.ts
 import type { IncomingHttpHeaders } from 'node:http';
 
 import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
@@ -14631,9 +14563,23 @@ export function isApiCall(headers: IncomingHttpHeaders): boolean {
   return headers['sec-fetch-dest'] === 'empty' && headers.accept?.includes('text/html') !== true;
 }
 
-/** The first stub whose glob matches the URL the way `page.route` matches it. */
-export function findStub(url: string, stubs: readonly QaApiStub[]): QaApiStub | undefined {
-  return stubs.find((stub) => new RegExp(`^${globSource(stub.url)}$`).test(url));
+/** Returns whether `stub` answers a request with HTTP `method`. */
+export function stubMatchesMethod(
+  stub: Pick<QaApiStub, 'method'>,
+  method: string | undefined,
+): boolean {
+  return stub.method === undefined || method?.toUpperCase() === stub.method;
+}
+
+/** The first stub whose glob and method match the request the way `page.route` matches it. */
+export function findStub(
+  url: string,
+  stubs: readonly QaApiStub[],
+  method?: string,
+): QaApiStub | undefined {
+  return stubs.find(
+    (stub) => stubMatchesMethod(stub, method) && new RegExp(`^${globSource(stub.url)}$`).test(url),
+  );
 }
 
 type StubSources = Pick<QaConfig, 'apiStubs' | 'authentication'> &
@@ -14730,7 +14676,7 @@ it('adds the stubs to the config of this app', async () => {
   expect(plugins.length).toBeGreaterThan(1);
 });
 
-=== 1734 web/e2e/explore/vite.config.ts
+=== 1750 web/e2e/explore/vite.config.ts
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
@@ -14753,7 +14699,7 @@ const apiStubs: Plugin = {
   configurePreviewServer({ middlewares }) {
     middlewares.use((request, response, next) => {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
-      const stub = findStub(url.href, EXPLORE_STUBS);
+      const stub = findStub(url.href, EXPLORE_STUBS, request.method);
       if (
         stub === undefined &&
         (!isApiCall(request.headers) || existsSync(`${DIST}${url.pathname}`))
@@ -14997,7 +14943,7 @@ h1 {
   visibility: hidden;
 }
 
-=== 3472 web/e2e/screenshots/screenshots.spec.ts
+=== 3489 web/e2e/screenshots/screenshots.spec.ts
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -15010,7 +14956,7 @@ import {
   runtimeValues,
 } from '../../csp/runtime-values.ts';
 import { qaConfig, type QaScreenshot } from '../qa.config';
-import { openRoute, stubApi } from '../tests/qa';
+import { loadingText, openRoute, stubApi } from '../tests/qa';
 
 const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const APP_ORIGIN = 'http://localhost';
@@ -15043,7 +14989,7 @@ async function openScreen(page: Page, screen: QaScreenshot, theme: string): Prom
   await page.evaluate((value) => {
     document.documentElement.dataset['theme'] = value;
   }, theme);
-  const loading = page.getByText('Loading', { exact: false });
+  const loading = page.getByText(loadingText(), { exact: false });
   if (screen.open !== undefined) {
     const opener = page.getByRole('button', { name: screen.open });
     await expect(opener).toBeVisible();
@@ -15566,11 +15512,12 @@ test.describe('overlay dismissal', () => {
   }
 });
 
-=== 3079 web/e2e/tests/qa-route-state.spec.ts
+=== 3355 web/e2e/tests/qa-route-state.spec.ts
 import { expect, test } from '@playwright/test';
 
+import { stubMatchesMethod } from '../explore/stubs';
 import { qaConfig } from '../qa.config';
-import { openRoute, stubApi } from './qa';
+import { loadingText, openRoute, stubApi } from './qa';
 
 const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
@@ -15597,7 +15544,7 @@ test.describe('route state', () => {
         name: routeState.recovery,
       });
       await expect(recovery).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 
@@ -15611,7 +15558,7 @@ test.describe('route state', () => {
       });
       await openRoute(page, route.path, route.authenticated);
       await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 
@@ -15626,7 +15573,13 @@ test.describe('route state', () => {
       const delayedStubs = route.apiStubs ?? qaConfig.apiStubs;
       for (const stub of delayedStubs) {
         await page.unroute(stub.url);
+      }
+      for (const stub of delayedStubs) {
         await page.route(stub.url, async (routeCall) => {
+          if (!stubMatchesMethod(stub, routeCall.request().method())) {
+            await routeCall.fallback();
+            return;
+          }
           await gate;
           await routeCall.fulfill({
             status: stub.status,
@@ -15638,11 +15591,11 @@ test.describe('route state', () => {
 
       const navigation = openRoute(page, route.path, route.authenticated);
       await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false }).first()).toBeVisible();
+      await expect(page.getByText(loadingText(), { exact: false }).first()).toBeVisible();
 
       release();
       await navigation;
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 });
@@ -15746,13 +15699,13 @@ test.describe('scroll', () => {
   }
 });
 
-=== 795 web/e2e/tests/qa-smoke.spec.ts
+=== 812 web/e2e/tests/qa-smoke.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { STATIC_ROUTES } from '../../src/routes';
 import { qaConfig } from '../qa.config';
 import { collectPageErrors } from './console-warnings';
-import { expectNoAxeViolations, openRoute, stubApi } from './qa';
+import { expectNoAxeViolations, loadingText, openRoute, stubApi } from './qa';
 
 for (const path of STATIC_ROUTES) {
   test(`${path} opens without errors or axe violations`, async ({ page }, testInfo) => {
@@ -15760,7 +15713,7 @@ for (const path of STATIC_ROUTES) {
     await stubApi(page, qaConfig.apiStubs);
     await openRoute(page, path, qaConfig.authentication !== undefined);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     await expectNoAxeViolations(page, testInfo, path);
     expect(errors).toEqual([]);
   });
@@ -15937,23 +15890,23 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.52.0",
-    "@baukit/analytics-core": "0.52.0",
-    "@baukit/api-runtime": "0.52.0",
-    "@baukit/data-contracts": "0.52.0",
-    "@baukit/navigation": "0.52.0",
-    "@baukit/ui-tokens": "0.52.0",
-    "@baukit/preferences-core": "0.52.0",
-    "@baukit/telemetry-web": "0.52.0",
-    "@baukit/type-guards": "0.52.0",
-    "@baukit/flags-core": "0.52.0",
+    "@baukit/a11y-core": "0.53.0",
+    "@baukit/analytics-core": "0.53.0",
+    "@baukit/api-runtime": "0.53.0",
+    "@baukit/data-contracts": "0.53.0",
+    "@baukit/navigation": "0.53.0",
+    "@baukit/ui-tokens": "0.53.0",
+    "@baukit/preferences-core": "0.53.0",
+    "@baukit/telemetry-web": "0.53.0",
+    "@baukit/type-guards": "0.53.0",
+    "@baukit/flags-core": "0.53.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.52.0",
-    "@baukit/eslint-config": "0.52.0",
+    "@baukit/csp": "0.53.0",
+    "@baukit/eslint-config": "0.53.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.1",

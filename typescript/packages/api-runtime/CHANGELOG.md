@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- With `sessionSubject`, an API answer that arrives after another account signed in rejects with `account_changed`, whether it succeeded or failed, including a later body read through the response or its clone. A failed answer is attached as `cause`.
+- `invalidTokenFields`, `invalidGrantFields`, `newToken`, `grantChange` and `isGrantChanged` take the list of known permissions as their first argument.
+- `newTokenForm` returns a `TokenForm`, and `TokenForm` and `GrantForm` have the field `objects`.
+- `PermissionFailure` adds `daily_limit_reached` and `operation_id_reused`, and `PermissionField` adds `writeLimitPerDay`, `spendLimitPerDay` and `resources`.
+
+### Added
+
+- Daily write and spend limits on credentials and forms: `writeLimitPerDay`, `spendLimitPerDay`, `newToken`, `limitFields`, `needsSpendLimit`, `nextLimitReset`, `limitResetAt`, `MAX_DAILY_LIMIT` and types `TokenForm`, `LimitTexts` and `LimitField`.
+- Chosen objects for tokens and assistants: `within` on permissions, `resources` on tokens and grants, `selectableObjects` and `chosenObjects` on the client, and `hasUnknownLimit` so forms preserve limits and permissions from a newer server.
+- Export `./pending-actions` for pending action requests.
+- Activity entries carry `decision` and `answer`, and `./activity` adds client functions and guards for archived activity requests.
+- `ApiUnavailableError.reason` (`'retry-after'` or `'network'`, type `UnavailableReason`) and `retryAt` on `ApiError` and `HttpError`, returned by `permissionFailure` and `activityFailure` for a 503 with `Retry-After`.
+
+### Fixed
+
+- The permissions client sends changes to API tokens and agent grants while network failures hold the origin. Lists stay held unless the caller passes `passNetworkHold`.
+
+## 0.53.0
+
 ### Added
 
 - `@baukit/api-runtime/activity` reads what happened in the account from `GET /me/activity`: a client with a checked answer, a form with period, kind, "done by" and a text that stays on the device, the way through periods longer than 92 days, groups by local day, and the parts of a sentence for each entry. The package now depends on `@baukit/localization-core`.
@@ -19,6 +40,17 @@
 - `variantCacheVersion` names a Metro cache for every build, not only with `APP_VARIANT`. Metro keeps the `EXPO_PUBLIC_*` values inside its cached modules, so a build after a change of the API or sign-in host could still carry the old host. The function also takes the public app config as an optional second argument, because Expo puts the config into the web bundle and caches it the same way.
 - `new OidcError(...)` works in code that Babel compiles to ES5 classes, as Jest does with `jest-expo`. With `@babel/runtime` 7.29.14 or older it threw `TypeError: Cannot call a class as a function`, so `instanceof OidcError` was false for the caught error. Remove a `transform` with `engine: 'hermes'` from your Jest configuration if you added it for this.
 - A device clock that is set back no longer keeps an origin or a route blocked for the size of the jump. The next call cuts each hold to `maxRetryAfterHoldMs` or `maxCooldownMs` from the new time.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.53.0
+  - @baukit/localization-core@0.53.0
+  - @baukit/type-guards@0.53.0
 
 ## 0.52.0
 

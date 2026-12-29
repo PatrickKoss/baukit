@@ -1,3 +1,5 @@
+use std::pin::pin;
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use baukit_credential_vault::managed::RingKeys;
 use jiff::SignedDuration;
@@ -197,9 +199,8 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             initiator_suite_subject: user.suite_subject.clone(),
             initiator_display_name: identity.display_name,
         };
-        let response = trace
-            .exchanging(&completer, self.exchange_with_peer(peer, &exchange))
-            .await?;
+        let answer = pin!(self.exchange_with_peer(peer, &exchange));
+        let response = trace.exchanging(&completer, answer).await?;
         let shared = shared_suite_subject(
             user.suite_subject.as_deref(),
             response.suite_subject.as_deref(),

@@ -24,11 +24,21 @@ use crate::{
 type Failure = Box<dyn std::error::Error>;
 
 const MODEL: &str = "AuditArchive";
-const SEEDS: u64 = 6;
+const SEEDS: u64 = 24;
 const STEPS: usize = 60;
 const ENTRIES: u32 = 6;
 /// Below `MaxFaults` of the trace config, which counts a run that failed as a crash.
 const FAULTS: u32 = 8;
+/// The seeds together have to take each of these steps, or a green trace says nothing about it.
+const CHAIN_REMOVALS: [&str; 6] = [
+    "GiveUp",
+    "MarkPayload",
+    "DeletePayload",
+    "EndSegment",
+    "DeleteObjects",
+    "DeleteRow",
+];
+const ACTIVITY_REMOVALS: [&str; 4] = ["GiveUp", "EndSegment", "DeleteObjects", "DeleteRow"];
 const TENANT: &str = "tenant-a";
 /// Entry `e` is so many days old, less `e`.
 const FIRST_AGE: u32 = 120;
@@ -84,6 +94,7 @@ struct World<'a> {
     /// Entries up to this one have expired, for the odd and the even ones.
     ends: [u32; 2],
     faults: u32,
+    removals: BTreeSet<&'static str>,
 }
 
 fn text(numbers: &BTreeSet<u32>) -> String {
@@ -188,6 +199,10 @@ impl Work<'_> {
             Self::Activity(work) => work.run.give_up().await,
         }
     }
+}
+
+fn holds_no_object(status: &str) -> bool {
+    matches!(status, "emptied" | "gone")
 }
 
 fn read_batch(rows: &BTreeSet<u32>) -> Did {
@@ -299,7 +314,7 @@ impl<'a> World<'a> {
 
     /// Writes a line for everything that changed in the archive since `before`. The code changes many rows
     /// at once, so only the last line carries the state.
-    async fn removed(&self, before: &BTreeMap<Uuid, Row>) -> TestResult {
+    async fn removed(&mut self, before: &BTreeMap<Uuid, Row>) -> TestResult {
         let after = self.rows().await?;
         let mut ordered: Vec<(u32, &Uuid, &Row)> = Vec::new();
         for (id, row) in before {
@@ -307,7 +322,7 @@ impl<'a> World<'a> {
             ordered.push((first.copied().unwrap_or(0), id, row));
         }
         ordered.sort_by_key(|(first, _, _)| *first);
-        let mut lines = Vec::new();
+        let mut lines: Vec<(&'static str, TraceMap)> = Vec::new();
         for (_, id, row) in ordered {
             let args = TraceMap::new().with("segment", self.number(*id)?);
             let now = after.get(id);
@@ -326,14 +341,17 @@ impl<'a> World<'a> {
             if row.status == "stored" && status != "stored" {
                 lines.push(("EndSegment", args.clone()));
             }
-            if status == "gone" {
+            if holds_no_object(status) && !holds_no_object(&row.status) {
                 lines.push(("DeleteObjects", args.clone()));
+            }
+            if status == "gone" {
                 lines.push(("DeleteRow", args));
             }
         }
         let count = lines.len();
         for (index, (event, args)) in lines.into_iter().enumerate() {
             let last = index + 1 == count;
+            self.removals.insert(event);
             let args = args.with("last", last);
             if last {
                 self.line(event, args).await?;
@@ -575,11 +593,12 @@ impl<'a> World<'a> {
             clock: &SystemClock,
         };
         let before = self.rows().await?;
-        match self.rng.index(4) {
+        match self.rng.index(5) {
             0 => drop(cleanup.tables.give_up_overdue().await?),
             1 => assert_eq!(cleanup.delete_payloads().await?.refused, 0),
             2 => cleanup.end_segments().await?,
-            _ => assert_eq!(cleanup.delete_segments().await?.refused, 0),
+            3 => assert_eq!(cleanup.delete_segments().await?.refused, 0),
+            _ => drop(cleanup.tables.forget_emptied().await?),
         }
         self.removed(&before).await
     }
@@ -606,7 +625,18 @@ fn numbers_in(value: &baukit_trace::TraceValue) -> Result<BTreeSet<u32>, Failure
         .collect::<Result<BTreeSet<u32>, _>>()?)
 }
 
-async fn write_trace(stream: &'static str, seed: u64) -> TestResult {
+async fn write_traces(stream: &'static str, removals: &[&str]) -> TestResult {
+    let mut seen = BTreeSet::new();
+    for seed in 0..SEEDS {
+        seen.extend(write_trace(stream, seed).await?);
+    }
+    for removal in removals {
+        assert!(seen.contains(removal), "no seed has {removal}");
+    }
+    Ok(())
+}
+
+async fn write_trace(stream: &'static str, seed: u64) -> Result<BTreeSet<&'static str>, Failure> {
     let fixture = ActivityFixture::new().await?;
     let key = main_of(TENANT)?;
     let run = TraceRun::new(&format!("audit_archive_{stream}"), seed)?;
@@ -624,6 +654,7 @@ async fn write_trace(stream: &'static str, seed: u64) -> TestResult {
         erased: BTreeSet::new(),
         ends: [0, 0],
         faults: 0,
+        removals: BTreeSet::new(),
     };
     for _ in 0..STEPS {
         world.step().await?;
@@ -636,23 +667,17 @@ async fn write_trace(stream: &'static str, seed: u64) -> TestResult {
     for object in objects(&fixture.store) {
         assert!(keys.iter().any(|segment| object.as_str().contains(segment)));
     }
-    Ok(())
+    Ok(world.removals)
 }
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn audit_archive_chain_trace_matches_the_model() -> TestResult {
-    for seed in 0..SEEDS {
-        write_trace(CHAIN, seed).await?;
-    }
-    Ok(())
+    write_traces(CHAIN, &CHAIN_REMOVALS).await
 }
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn audit_archive_activity_trace_matches_the_model() -> TestResult {
-    for seed in 0..SEEDS {
-        write_trace(ACTIVITY, seed).await?;
-    }
-    Ok(())
+    write_traces(ACTIVITY, &ACTIVITY_REMOVALS).await
 }

@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 
 import { qaConfig, type QaRoute } from '../qa.config';
-import { installSession, stubApi } from './qa';
+import { installSession, loadingText, stubApi } from './qa';
 
 type Fault = 'a 500' | 'a dropped connection';
 
@@ -33,7 +33,7 @@ async function withPage<T>(browser: Browser, use: (page: Page) => Promise<T>): P
 
 async function expectSettled(page: Page, route: QaRoute): Promise<void> {
   await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
-  await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+  await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
 }
 
 /** The calls the page sends while it loads, read from the browser so that no list can go stale. */

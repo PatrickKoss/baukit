@@ -4,6 +4,12 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `RecordKey` generates and restores a random 32-byte AES-256 key for the records of one owner and builds a `CredentialCipher` with `RecordKey::VERSION`. The key has no `Debug` implementation and zeroizes its bytes on drop.
+
+## [0.53.0] - 2026-12-29
+
 ### Fixed
 
 - `CredentialVaultError::Storage` and the log lines of the PostgreSQL store show the SQLSTATE, table and constraint instead of the message of the database, which can hold values of a row.

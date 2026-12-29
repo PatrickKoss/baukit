@@ -16,8 +16,9 @@ beforeAll(async () => {
 
 it('deletes the data only after a press, and says so when that failed', async () => {
   const deleteUnansweredErasures = jest.fn(() => Promise.reject(new Error('locked')));
+  const unanswered = { hasUnansweredErasure: true, deleteUnansweredErasures };
   await render(
-    <UnansweredErasureContext value={{ hasUnansweredErasure: true, deleteUnansweredErasures }}>
+    <UnansweredErasureContext value={unanswered}>
       <UnansweredErasure />
     </UnansweredErasureContext>,
   );

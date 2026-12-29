@@ -217,6 +217,21 @@ class ReleasePackageChangelogTest(unittest.TestCase):
 
 
 class ReleaseTrainFilesTest(unittest.TestCase):
+    def test_every_changelog_has_an_unreleased_section_that_the_train_can_cut(self):
+        for pattern in (
+            "rust/crates/*/CHANGELOG.md",
+            "cli/CHANGELOG.md",
+            "templates/**/CHANGELOG.md",
+            "deploy/chart/baukit-app/CHANGELOG.md",
+            "deploy/platform/CHANGELOG.md",
+        ):
+            changelogs = sorted(ROOT.glob(pattern))
+            self.assertTrue(changelogs, pattern)
+            for path in changelogs:
+                with self.subTest(path=path.relative_to(ROOT)):
+                    cuts = re.findall(r"## (?:\[Unreleased\]|Unreleased)\n\n", path.read_text())
+                    self.assertEqual(len(cuts), 1)
+
     def test_shipped_package_notes_are_in_their_first_release_sections(self):
         navigation = (ROOT / "typescript/packages/navigation/CHANGELOG.md").read_text()
         sections = re.split(r"^## ", navigation, flags=re.MULTILINE)

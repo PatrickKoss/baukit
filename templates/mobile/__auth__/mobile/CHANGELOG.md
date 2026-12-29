@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+
+### Added
+
+- A `memory` route can set `opensAt` so the Expo web build opens that page after sign-in and `useHeldParams` returns the one-time code.
+- The signed-out page reports when an account deletion got no answer and offers to delete that data on the device.
+{% if context.backend %}- The permissions page shows and edits daily limits, chosen items ("Only chosen items") and pending action questions for assistants and API tokens, and its dialogs scroll between system bars.
+- The Activity page shows pending action answers and can offer archived entries when `archive: true` is set in `src/activity/options.ts` (off by default).
+{% endif %}
+### Changed
+
+- The error text for `account_changed` no longer claims that nothing was saved.
+
+## [0.53.0] - 2026-12-29
 {% if context.pwa and context.auth_clerk %}
 ### Fixed
 
@@ -371,8 +384,6 @@
 - Wait for polling and accessibility effects in profile deletion tests.
 
 ## [0.7.0] - tag v0.7.0
-
-Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.7.0
 2026-10-04

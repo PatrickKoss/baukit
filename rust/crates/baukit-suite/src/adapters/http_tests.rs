@@ -74,6 +74,14 @@ fn openapi_documents_the_outage_answer_on_every_route() {
     }
 }
 #[test]
+fn a_refusal_of_the_product_answers_403_and_not_a_link_error() {
+    let error = SuiteServiceError::from(SuiteStoreError::Refused);
+    assert_eq!(error.code(), "forbidden");
+    let response = HttpError::from(error).into_response();
+    assert_eq!(response.status(), 403);
+    assert!(!response.headers().contains_key("retry-after"));
+}
+#[test]
 fn only_a_lost_database_holds_back_every_route() {
     let keys = |source: sqlx::Error| SuiteServiceError::Keys(ManagedKeyError::from(source));
     let from_product = |source: sqlx::Error| SuiteServiceError::Store(source.into());

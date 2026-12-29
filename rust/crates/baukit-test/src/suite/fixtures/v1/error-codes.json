@@ -38,6 +38,7 @@
     "suite_unauthorized",
     "suite_unavailable",
     "unauthenticated",
+    "unavailable",
     "unsupported_media_type",
     "validation_failed"
   ]

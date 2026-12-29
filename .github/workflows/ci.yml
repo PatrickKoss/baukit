@@ -717,7 +717,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-12-28
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
@@ -1823,11 +1823,14 @@ jobs:
         with:
           name: generated-mobile-ios-e2e-failure
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3
           include-hidden-files: true
           path: |
             .generated-native-fixture/fixture/mobile/.qa/ios-build.log
-            .generated-native-fixture/fixture/mobile/maestro-debug-ios/
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/maestro-output-*.log
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/maestro.log
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/screenshot-*.png
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/*.ips
 
   expo-device-android-build:
     name: Expo device conformance on Android

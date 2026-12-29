@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `createBuildCache` caches all scripts and stylesheets of a build on service worker install and deletes old build caches when no tab uses them, so open tabs from before a deployment still load lazy chunks.
+
+## 0.53.0
+
 ### Fixed
 
 - `createFetchListener` keeps the worker alive until a late answer is stored. Before, the browser could stop the
@@ -18,6 +24,15 @@
 - Breaking: `FetchLikeEvent` has `waitUntil`. `self.addEventListener('fetch', listener)` needs no change. Code that
   calls the listener with an object of its own must pass `waitUntil` too, or the call throws a `TypeError`.
 - The package now depends on `@baukit/type-guards`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.53.0
 
 ## 0.52.0
 

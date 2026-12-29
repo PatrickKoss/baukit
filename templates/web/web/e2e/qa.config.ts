@@ -15,9 +15,13 @@ import { PERMISSION_OVERLAYS } from './qa-permissions.ts';
  * editing the lists below instead of editing specs.
  */
 
+export type QaHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 export interface QaApiStub {
   /** Glob passed to `page.route`, matched against the full request URL. */
   readonly url: string;
+  /** HTTP method this stub answers. Leave unset to answer every method. */
+  readonly method?: QaHttpMethod;
   readonly status: number;
   readonly body: unknown;
 }
@@ -162,6 +166,8 @@ export interface QaConfig {
   readonly dialogsThatStayOpen?: readonly QaDialogException[];
   /** Compared with `e2e/screenshots/baselines`, light and dark. Keep this list short. */
   readonly screenshots?: readonly QaScreenshot[];
+  /** Text shown while a route loads. Defaults to `'Loading'`. */
+  readonly loadingText?: string | RegExp;
 }
 
 export interface QaScreenshot {

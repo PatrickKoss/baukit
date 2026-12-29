@@ -20,7 +20,7 @@ const apiStubs: Plugin = {
   configurePreviewServer({ middlewares }) {
     middlewares.use((request, response, next) => {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
-      const stub = findStub(url.href, EXPLORE_STUBS);
+      const stub = findStub(url.href, EXPLORE_STUBS, request.method);
       if (
         stub === undefined &&
         (!isApiCall(request.headers) || existsSync(`${DIST}${url.pathname}`))

@@ -51,6 +51,14 @@ def process_running(pid: int) -> bool:
     return result.returncode == 0 and not result.stdout.strip().startswith("Z")
 
 
+def process_group_running(group: int) -> bool:
+    result = subprocess.run(
+        ["ps", "-axo", "pgid=,stat="], capture_output=True, text=True, check=True
+    )
+    rows = (line.split() for line in result.stdout.splitlines())
+    return any(row[0] == str(group) and not row[1].startswith("Z") for row in rows)
+
+
 def await_condition(condition, message: str) -> None:
     deadline = time.monotonic() + LEASE_DEADLINE_SECONDS
     while not condition():
@@ -193,8 +201,9 @@ esac
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
-        self.addCleanup(self.stop_script, script)
+        self.addCleanup(self.stop_process_group, script)
         await_condition(client_pid.exists, "the lease client never started")
         return script, int(client_pid.read_text())
 
@@ -205,9 +214,14 @@ esac
                 os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
     @staticmethod
-    def stop_script(script: subprocess.Popen) -> None:
-        script.kill()
-        script.wait()
+    def stop_process_group(leader: subprocess.Popen) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(leader.pid, signal.SIGKILL)
+        leader.wait()
+        await_condition(
+            lambda: not process_group_running(leader.pid),
+            f"process group {leader.pid} survived SIGKILL",
+        )
 
     def assert_lease_client_terminated(self, client: int) -> None:
         await_condition(

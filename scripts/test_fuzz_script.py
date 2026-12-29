@@ -500,5 +500,95 @@ class FuzzScriptTests(unittest.TestCase):
         self.assertEqual(Path(scratch).resolve(), cwd / ".quality-gate/fuzz-corpus")
 
 
+FAKE_RUSTUP = """#!/bin/sh
+printf '%s\\n' "$*" >> "$TOOLCHAINS"
+touch "$TOOLCHAINS.installed"
+"""
+RUSTC_THAT_NEEDS_AN_INSTALL = """#!/bin/sh
+[ -e "$TOOLCHAINS.installed" ] || exit 1
+echo "host: x86_64-unknown-linux-gnu"
+"""
+CARGO_THAT_NAMES_ITS_TOOLCHAIN = """#!/bin/sh
+printf '%s\\n' "$1" >> "$TOOLCHAINS.used"
+case "$*" in *"fuzz list"*) printf '%s\\n' $FUZZ_TARGETS ;; esac
+"""
+
+
+class PinnedToolchainTests(unittest.TestCase):
+    def test_a_missing_nightly_is_installed_by_date_and_used_for_every_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = install_fakes(root, CARGO_THAT_NAMES_ITS_TOOLCHAIN)
+            (bin_dir / "rustc").write_text(RUSTC_THAT_NEEDS_AN_INSTALL)
+            (bin_dir / "rustup").write_text(FAKE_RUSTUP)
+            (bin_dir / "rustup").chmod(0o755)
+            log = root / "toolchains"
+            targets = sorted(path.stem for path in (ROOT / "rust/fuzz/fuzz_targets").glob("*.rs"))
+            env = {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "TOOLCHAINS": str(log),
+                "FUZZ_TARGETS": " ".join(targets),
+            }
+            for _ in range(2):
+                result = run_process(
+                    ["sh", ROOT / "scripts/fuzz.sh", "--corpus-only", targets[0]],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+            [install] = log.read_text().splitlines()
+            dated = re.fullmatch(
+                r"toolchain install (nightly-\d{4}-\d{2}-\d{2}) --profile minimal", install
+            )
+            self.assertIsNotNone(dated, install)
+            used = set((root / "toolchains.used").read_text().splitlines())
+            self.assertEqual(used, {f"+{dated.group(1)}"})
+
+    def test_template_step_fuzz_installs_missing_dated_nightly_and_uses_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = install_fakes(root, CARGO_THAT_NAMES_ITS_TOOLCHAIN)
+            (bin_dir / "rustc").write_text(RUSTC_THAT_NEEDS_AN_INSTALL)
+            (bin_dir / "rustup").write_text(FAKE_RUSTUP)
+            (bin_dir / "rustup").chmod(0o755)
+            fuzz_dir = root / "backend/fuzz"
+            fuzz_dir.mkdir(parents=True)
+            (root / "backend/Cargo.lock").write_text("")
+            log = root / "toolchains"
+            functions = "\n".join(template_function(name) for name in TEMPLATE_FUZZ_FUNCTIONS)
+            script = (
+                f"set -eu\nrepository_root={root}\nworkers=1\nfuzz_stop_file=\n"
+                f"{COUNT_STUBS}\n{functions}\nstep_fuzz\n"
+            )
+            env = {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "TOOLCHAINS": str(log),
+                "FUZZ_TARGETS": "item_body",
+            }
+            for _ in range(2):
+                result = run_process(
+                    ["sh", "-c", script],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+            [install] = log.read_text().splitlines()
+            dated = re.fullmatch(
+                r"toolchain install (nightly-\d{4}-\d{2}-\d{2}) --profile minimal", install
+            )
+            self.assertIsNotNone(dated, install)
+            used = {
+                line
+                for line in (root / "toolchains.used").read_text().splitlines()
+                if line.startswith("+")
+            }
+            self.assertEqual(used, {f"+{dated.group(1)}"})
+
+
 if __name__ == "__main__":
     unittest.main()

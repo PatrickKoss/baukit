@@ -30,6 +30,6 @@ pub use policy::{ConsentPolicy, global_privacy_control};
 #[cfg(feature = "consent")]
 pub use postgres::{
     CONSENT_MIGRATION_SQL, PostgresConsentStore, consent_permits, consent_permitted_subjects,
-    erase_consents,
+    erase_consents, lock_consents, try_lock_consents,
 };
 pub use service::{ConsentService, ConsentStore};

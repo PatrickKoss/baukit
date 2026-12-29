@@ -96,7 +96,6 @@ jobs:
           path: |
             mobile/native-prebuild.log
             mobile/native-assemble.log
-            mobile/.expo/
             mobile/android/app/build/reports/
             mobile/android/build/reports/
 
@@ -186,7 +185,6 @@ jobs:
           retention-days: 7
           path: |
             mobile/native-ios.log
-            mobile/.expo/
             mobile/ios-build/Logs/
 {% else %}name: Native quality unavailable
 

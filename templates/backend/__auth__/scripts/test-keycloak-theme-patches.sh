@@ -75,6 +75,8 @@ cat > "$theme_compose" <<'YAML'
 services:
   keycloak:
     environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: "${KEYCLOAK_ADMIN_USERNAME-}"
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD-}"
       KC_HOSTNAME: !reset null
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: !reset null
       JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"

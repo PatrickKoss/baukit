@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Breaking
+
+- `ProfileErasureMarkerStore` replaces `mark(subject)` and `isMarked` with `mark(subject, stage)` and `stageOf(subject)`, where stage is `'asked'` or `'confirmed'` (an old mark reads as `'asked'`). Local data is deleted only after the server confirms the erasure.
+- `SessionPersistence` requires `hasUnansweredErasure` and `deleteUnansweredErasures`.
+
+### Added
+
+- `StoredProfileErasureMarkers`, `InMemoryProfileErasureMarkers`, `profileConfirmed`, `hasUnansweredErasure`, `deleteUnansweredErasures`, `unansweredErasures` and `confirmProfileExists`.
+
+### Fixed
+
+- `StoredProfileErasureMarkers` writes the marks of one account one after another, so a concurrent `'asked'` mark no longer replaces `'confirmed'`.
+
+## 0.53.0
+
 ### Added
 
 - `@baukit/data-contracts/shared-files-expo` owns the file copies that a phone app makes when it shares or picks a file. `share` keeps the copy on Android, where the receiving app can read it later. `readPicked` deletes a picked copy also when reading fails. `removeLeftovers`, `openAccount`, `removeAll` and `eraseAccount` clear the copies at the start, for another account, on a sign-out and with an erasure. `@baukit/data-contracts/shared-files` holds the rules without Expo.
@@ -21,6 +36,16 @@
 - A report that a profile is erased while its partition is open now survives the end of the app. The registry entry keeps the refused token's account digest, time and ID, and the next start or close deletes the partition. A newer token that confirms the profile takes the report back. Before, the report was only in memory, and the data stayed on the device until `purgeSignedOutPartitions`.
 - A refused token without a profile ID deletes the partition also when the running app confirmed the profile with that token and another tab confirmed it with another token of the same second. Before, the data stayed.
 - `handleProfileErased` and `handleAccountErased` record the erasure in the registry at the call. Before, the record waited until the running `selectSubject` or `clear` was done. When the app ended before that, the data stayed on the device, also after later starts. A newer token that confirms the profile still takes the report of `handleAccountErased` back.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.53.0
+  - @baukit/async@0.53.0
 
 ## 0.52.0
 

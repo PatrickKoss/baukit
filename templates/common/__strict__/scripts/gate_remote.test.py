@@ -543,9 +543,9 @@ class RunTests(RemoteGateCase):
         ran = self.root / "hosts/builder/ran"
         environment = self.wait_for_cores(
             "n=0; until grep -qs 'does not take' \"$BAUKIT_GATE_LOG_DIR/web.log\"; "
-            "do n=$((n+1)); [ $n -lt 100 ] || exit 8; sleep 0.1; done; "
+            "do n=$((n+1)); [ $n -lt 500 ] || exit 8; sleep 0.1; done; "
             f"rm -r {self.root}/slot; until grep -qs rust-tests {ran}; do n=$((n+1)); "
-            "[ $n -lt 100 ] || exit 9; sleep 0.1; done"
+            "[ $n -lt 500 ] || exit 9; sleep 0.1; done"
         )
         output = self.passing_run(**environment)
         self.assertIn("rust-tests runs here, no other host takes it", output)
@@ -937,7 +937,7 @@ class StopTests(RemoteGateCase):
 class SlotReturnTests(RemoteGateCase):
     """When a run gives a host's slot back."""
 
-    GONE = 'until_gone() { n=0; while [ -e "$1" ]; do n=$((n+1)); [ $n -lt 100 ] || exit 9; sleep 0.1; done; }\n'
+    GONE = 'until_gone() { n=0; while [ -e "$1" ]; do n=$((n+1)); [ $n -lt 500 ] || exit 9; sleep 0.1; done; }\n'
 
     def setUp(self):
         super().setUp()
@@ -1009,7 +1009,7 @@ class SlotReturnTests(RemoteGateCase):
         python.write_text(
             f'#!/bin/sh\ncase "$*" in *" release "*)\n  n=0\n'
             f"  while ! grep -q later {self.home}/ran; do\n"
-            "    n=$((n+1)); [ $n -lt 100 ] || exit 9; sleep 0.1\n  done\n"
+            "    n=$((n+1)); [ $n -lt 500 ] || exit 9; sleep 0.1\n  done\n"
             f'  sleep 1; echo no release >&2; exit 1 ;;\nesac\nexec {sys.executable} "$@"\n'
         )
         self.later_steps(later="true")

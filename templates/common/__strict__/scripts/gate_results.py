@@ -93,7 +93,6 @@ DEFAULT_PROBES = {
     "python": "python3 --version",
     "rustc": "rustc -vV",
     "cargo": "cargo -vV",
-    "rustc-nightly": "rustc +nightly -vV",
     "node": "node --version",
     "corepack": "corepack --version",
     "docker": "docker version",
@@ -105,7 +104,7 @@ WEB_TOKENS = frozenset({"web", "web-e2e", "playwright"})
 MOBILE_TOKENS = frozenset({"mobile", "android-build", "android-boot", "android-e2e"})
 DEPLOY_TOKENS = frozenset({"images", "deploy-values", "deploy-config"})
 RELEASE_STEPS = frozenset({"contract-breaking"})
-RUST_PROBES = frozenset({"rustc", "cargo", "rustc-nightly"})
+RUST_PROBES = frozenset({"rustc", "cargo"})
 PROBE_TIMEOUT_SECONDS = 30
 PROBE_WORKERS = 8
 ABSENT = "absent"

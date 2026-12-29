@@ -10,7 +10,7 @@ import {
   runtimeValues,
 } from '../../csp/runtime-values.ts';
 import { qaConfig, type QaScreenshot } from '../qa.config';
-import { openRoute, stubApi } from '../tests/qa';
+import { loadingText, openRoute, stubApi } from '../tests/qa';
 
 const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const APP_ORIGIN = 'http://localhost';
@@ -43,7 +43,7 @@ async function openScreen(page: Page, screen: QaScreenshot, theme: string): Prom
   await page.evaluate((value) => {
     document.documentElement.dataset['theme'] = value;
   }, theme);
-  const loading = page.getByText('Loading', { exact: false });
+  const loading = page.getByText(loadingText(), { exact: false });
   if (screen.open !== undefined) {
     const opener = page.getByRole('button', { name: screen.open });
     await expect(opener).toBeVisible();
