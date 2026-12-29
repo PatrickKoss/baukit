@@ -6,6 +6,7 @@ use std::{
     process::{Command, Output},
 };
 
+use crate::gate_step_handlers::product_shell;
 use anyhow::{Context, Result, ensure};
 use baukit_cli::{
     Component, Components, NewOptions, QualityProfile, doctor, generate_new, read_manifest,
@@ -297,9 +298,8 @@ fn webkit_repeats_run_the_configured_suite_outside_the_loopback_namespace() -> R
     )?;
     let repeats = || -> Result<String> {
         succeeded(
-            Command::new("sh")
+            product_shell(&root)
                 .args(["scripts/quality-gate.sh", "--step", "webkit-repeats"])
-                .current_dir(&root)
                 .env("PATH", &path)
                 .env_remove("BAUKIT_E2E_NETWORK_ISOLATION")
                 .output()?,

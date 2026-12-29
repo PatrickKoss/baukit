@@ -60,6 +60,7 @@ export class BrowserSessionClient {
   private readonly unfinished: UnfinishedSignIn;
   private readonly returnPage: ReturnPage;
   private readonly turns: SessionTurns;
+  private readonly logoutTransport: LogoutTransport;
   private readonly doubt = new SessionDoubt();
   private readonly handoff = new SessionHandoff();
   private readonly channel: SessionChannel | undefined;
@@ -99,6 +100,11 @@ export class BrowserSessionClient {
     );
     this.returnPage = new ReturnPage(this.backend, environment, `${prefix}:return-key`);
     this.turns = new SessionTurns(environment.locks, `${prefix}:refresh`);
+    this.logoutTransport = {
+      send: (signal) => this.backend.logout(signal),
+      now: () => environment.now(),
+      takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
+    };
     this.subject = this.account()?.subject;
     this.channel = environment.openChannel?.(`${prefix}:session`);
     this.channel?.subscribe((message) => {
@@ -306,7 +312,7 @@ export class BrowserSessionClient {
     const endedBefore = this.record.ended();
     const isEnded = () => this.record.ended() > endedBefore;
     const answer = await requestLogout({
-      ...this.logoutTransport(),
+      ...this.logoutTransport,
       replaced: () => this.replaced(subject) || (isEnded() && this.account() !== undefined),
       endedElsewhere: isEnded,
       end: () => {
@@ -319,14 +325,6 @@ export class BrowserSessionClient {
     await options.onSignedOut?.();
     const endSessionUrl = await readLogoutAnswer(answer.response);
     return this.providerSignOut.leave(endSessionUrl, options);
-  }
-
-  private logoutTransport(): LogoutTransport {
-    return {
-      send: (signal) => this.backend.logout(signal),
-      now: () => this.environment.now(),
-      takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
-    };
   }
 
   /** Whether this browser holds the session of another account than `subject`. */
@@ -370,7 +368,7 @@ export class BrowserSessionClient {
     }
     if (session === undefined) this.record.countEnded();
     const newest = this.doubt.current();
-    if (this.account() === undefined && newest === undefined) {
+    if (this.record.isCleared() || (this.account() === undefined && newest === undefined)) {
       return this.followClearing(revision);
     }
     if (session === undefined) {
@@ -390,7 +388,8 @@ export class BrowserSessionClient {
    */
   private async followClearing(revision: number): Promise<string | undefined> {
     await this.handoff.next();
-    if (this.revision === revision && !this.account() && !this.doubt.current()) {
+    const isDoubted = !this.record.isCleared() && this.doubt.current() !== undefined;
+    if (this.revision === revision && !this.account() && !isDoubted) {
       this.clearLocal();
       this.listeners.notify(sessionExpiredEvent('signed_out'));
     }
@@ -471,7 +470,7 @@ export class BrowserSessionClient {
     this.clearLocal();
     if (reason === 'profile_erased') {
       this.oidc.requireFreshLogin();
-      void removeErasedCookie(this.logoutTransport(), () => isReplaced || this.hasSession());
+      void removeErasedCookie(this.logoutTransport, () => isReplaced || this.hasSession());
     }
     this.broadcast(signedOutMessage(reason, erased));
     this.listeners.notify(sessionExpiredEvent(reason, erased));

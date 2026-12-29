@@ -79,6 +79,17 @@ describe('the tabs agree on the last sign-in or sign-out', () => {
     TIMEOUT_MS,
   );
 
+  it.each([
+    'tab 2 signs out, tab 1 erases, tab 1 signs in alice, tab 2 hears tab 1, tab 2 signs in alice, tab 0 refreshes, tab 2 erases',
+    'tab 1 signs in bob, tab 1 erases, tab 2 signs in alice, tab 0 hears tab 1, tab 1 refreshes, tab 0 signs in alice, tab 0 erases',
+    'tab 1 refreshes, tab 2 signs in bob, tab 0 refreshes, backend answers, tab 2 hears tab 1, tab 2 signs in alice, tab 1 refreshes, tab 2 erases',
+  ])('after an erasure during a refresh, when tab 1 sends no numbers: %s', async (order) => {
+    const orders = await SessionOrders.signedIn(3, { oldTab: 1 });
+    for (const move of order.split(', ')) await orders.take(move);
+    await orders.settle();
+    expect(await orders.problems()).toEqual([]);
+  });
+
   it('after longer random orders in 3 tabs', () => checkRandomOrders({}), TIMEOUT_MS);
 
   it(

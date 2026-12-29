@@ -499,6 +499,7 @@ mobile_checks() {
     if [[ "$flavor" == mobile-pwa-auth ]]; then
         cp "$routes" "$generated_routes"
         node scripts/mobile-pwa/add-invite-page.mjs "$fixture/mobile"
+        node scripts/mobile-pwa/add-switch-page.mjs "$fixture/mobile"
     fi
     # The export writes only mobile/dist and mobile/.expo, which mobile/.gitignore keeps out of
     # the baukit-format and baukit-lint-audit run that follows the branches.
@@ -510,7 +511,8 @@ mobile_checks() {
     fi
     if [[ "$flavor" == mobile-pwa-auth ]]; then
         mv "$generated_routes" "$routes"
-        rm -r "$fixture/mobile/app/(tabs)/invite" "$fixture/mobile/app/(tabs)/ticket"
+        rm -r "$fixture/mobile/app/(tabs)/invite" "$fixture/mobile/app/(tabs)/ticket" \
+            "$fixture/mobile/app/(tabs)/switches.tsx"
         ensure_playwright_browsers
         local issuer
         issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")

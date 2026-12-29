@@ -1,4 +1,3 @@
-use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{error::Error, future::Future, sync::Arc, time::Duration};
 
 use axum::{
@@ -6,24 +5,24 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, header},
 };
+use baukit_audit::NoAuditEvents;
 use baukit_auth::{
     AuthState,
     access::{AccessTable, Route},
     client_auth::ClientAuth,
 };
 use baukit_config::{Environment, HttpConfig, LiveSecret, Secret};
-use baukit_data_subject::consent::{ConsentService, PostgresConsentStore};
+use baukit_data_subject::consent::ConsentService;
 use baukit_erasure::{
     ErasureHashKeys, ErasureService, ErasureState, IdentityDeletionHandler, IdentityRetention,
-    NoAccountDeleter, PostgresErasureStore,
+    PostgresErasureStore,
     test_support::{started_hash_keys, test_root_key},
 };
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
 use baukit_test::{
     FakeIdentityAccountDeleter, IdentityErasureAdapter, IdentityErasureRequest,
-    IdentityErasureResponse, IdentityErasureRoutes, IdentityErasureSnapshot, InMemoryApiTokenStore,
-    InMemoryClientGrantStore, MockOidcServer,
+    IdentityErasureResponse, IdentityErasureRoutes, IdentityErasureSnapshot, MockOidcServer,
 };
 use sqlx::PgPool;
 use tower::ServiceExt as _;
@@ -31,11 +30,13 @@ use uuid::Uuid;
 
 use crate::support::{
     database,
-    ports::{TestPendingActions, test_credentials, test_pending_actions},
+    ports::{
+        TestAuditEvents, TestConsent, TestPorts, TestUsers, postgres_items, test_activity,
+        test_credentials, test_pending_actions,
+    },
     sessions::{self, AUDIENCE},
 };
 
-use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_api::access::ROUTES;
@@ -44,55 +45,14 @@ use {{ context.app_crate }}_api::openapi_document;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::AuthConfig;
 use {{ context.app_crate }}_bin::ConsentConfig;
+use {{ context.app_crate }}_bin::consent_store;
 use {{ context.app_crate }}_bin::identity_erasure;
 use {{ context.app_crate }}_bin::profile_erasure;
 use {{ context.app_crate }}_ports::RepositoryError;
-use {{ context.app_crate }}_postgres::PostgresItemRepository;
-use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
-use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::ServiceError;
 use {{ context.app_crate }}_services::UserService;
 
-/// Postgres repositories with a fake identity deleter.
-enum DeletingPorts {}
-
-impl ApiPorts for DeletingPorts {
-    type Items = PostgresItemRepository;
-    type Clock = SystemClock;
-    type SecretRng = OsSecretRng;
-    type Users = PostgresUserRepository;
-    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = PostgresConsentStore;
-    type ApiTokens = InMemoryApiTokenStore;
-    type ClientGrants = InMemoryClientGrantStore;
-    type SelectableObjects = baukit_test::InMemorySelectableObjects;
-    type PendingActions = TestPendingActions;
-    type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
-    type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
-}
-
-/// Postgres repositories in identity retain mode.
-enum RetainingPorts {}
-
-impl ApiPorts for RetainingPorts {
-    type Items = PostgresItemRepository;
-    type Clock = SystemClock;
-    type SecretRng = OsSecretRng;
-    type Users = PostgresUserRepository;
-    type IdentityDeleter = NoAccountDeleter;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = PostgresConsentStore;
-    type ApiTokens = InMemoryApiTokenStore;
-    type ClientGrants = InMemoryClientGrantStore;
-    type SelectableObjects = baukit_test::InMemorySelectableObjects;
-    type PendingActions = TestPendingActions;
-    type Activity = <crate::support::ports::InMemoryPorts as ApiPorts>::Activity;
-    type ActivityLabels = <crate::support::ports::InMemoryPorts as ApiPorts>::ActivityLabels;
-}
 type TestError = Box<dyn Error + Send + Sync>;
 
 async fn adapter_result<T>(
@@ -171,9 +131,8 @@ impl IdentityErasureAdapter for EndpointAdapter {
         fake: Arc<FakeIdentityAccountDeleter>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'a {
         adapter_result(async move {
-            let users = UserService::new(Arc::new(PostgresUserRepository::new(
-                self.pool.clone(),
-                self.store.clone(),
+            let users = UserService::new(Arc::new(TestUsers::Postgres(
+                PostgresUserRepository::new(self.pool.clone(), self.store.clone()),
             )));
             users.resolve_subject(subject, None).await?;
             let verifier = sessions::verifier(&self.issuer)
@@ -187,19 +146,16 @@ impl IdentityErasureAdapter for EndpointAdapter {
                     inline_timeout: Duration::from_secs(1),
                     max_attempts: 3,
                 },
-            )?;
+            )?
+            .with_audit_events(TestAuditEvents::None(NoAuditEvents));
             self.handler = Some(IdentityDeletionHandler::new(
                 self.store.clone(),
                 "keycloak".into(),
                 fake,
             ));
             let app = router(
-                ApiState::<DeletingPorts> {
-                    items: ItemService::new(
-                        Arc::new(PostgresItemRepository::new(self.pool.clone())),
-                        SystemClock,
-                        OsSecretRng,
-                    ),
+                ApiState::<TestPorts> {
+                    items: postgres_items(self.pool.clone()),
                     users,
                     auth: AuthState::new(verifier.into()),
                     erasure: ErasureApi {
@@ -207,12 +163,12 @@ impl IdentityErasureAdapter for EndpointAdapter {
                         product: Arc::new(profile_erasure(self.pool.clone())?),
                     },
                     consent: ConsentService::new(
-                        PostgresConsentStore::new(self.pool.clone()),
+                        TestConsent::Postgres(consent_store(self.pool.clone())?),
                         ConsentConfig::default().policy()?,
                     ),
                     credentials: test_credentials().map_err(|error| error.to_string())?,
                     pending_actions: test_pending_actions().map_err(|error| error.to_string())?,
-                    activity: crate::support::ports::test_activity(),
+                    activity: test_activity(),
                 },
                 access_table_under(self.prefix)?,
                 &HttpConfig::default(),
@@ -492,31 +448,30 @@ async fn retaining_adapter()
     let verifier = sessions::verifier(&issuer)
         .await
         .map_err(|error| error.to_string())?;
-    let service =
-        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
+    let service = ErasureService::new(
+        store.clone(),
+        IdentityRetention::<Arc<FakeIdentityAccountDeleter>>::Retain,
+    )?
+    .with_audit_events(TestAuditEvents::None(NoAuditEvents));
     let app = router(
-        ApiState::<RetainingPorts> {
-            items: ItemService::new(
-                Arc::new(PostgresItemRepository::new(pool.clone())),
-                SystemClock,
-                OsSecretRng,
-            ),
-            users: UserService::new(Arc::new(PostgresUserRepository::new(
+        ApiState::<TestPorts> {
+            items: postgres_items(pool.clone()),
+            users: UserService::new(Arc::new(TestUsers::Postgres(PostgresUserRepository::new(
                 pool.clone(),
                 store.clone(),
-            ))),
+            )))),
             auth: AuthState::new(verifier.into()),
             erasure: ErasureApi {
                 service,
                 product: Arc::new(profile_erasure(pool.clone())?),
             },
             consent: ConsentService::new(
-                PostgresConsentStore::new(pool.clone()),
+                TestConsent::Postgres(consent_store(pool.clone())?),
                 ConsentConfig::default().policy()?,
             ),
             credentials: test_credentials().map_err(|error| error.to_string())?,
             pending_actions: test_pending_actions().map_err(|error| error.to_string())?,
-            activity: crate::support::ports::test_activity(),
+            activity: test_activity(),
         },
         access_table()?,
         &HttpConfig::default(),

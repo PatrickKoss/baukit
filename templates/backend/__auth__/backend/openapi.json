@@ -27,6 +27,31 @@
         ],
         "type": "string"
       },
+      "ActivityAnswerDto": {
+        "enum": [
+          "approved",
+          "rejected"
+        ],
+        "type": "string"
+      },
+      "ActivityDecisionDto": {
+        "description": "The answer of the caller to an agent that had to ask first, given in the caller's own session.",
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/ActivityAnswerDto"
+          },
+          "pendingActionId": {
+            "description": "The id of the action that waited for the answer.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer",
+          "pendingActionId"
+        ],
+        "type": "object"
+      },
       "ActivityEntryDto": {
         "description": "One thing that happened in the account.",
         "properties": {
@@ -42,6 +67,10 @@
             "format": "int64",
             "minimum": 1,
             "type": "integer"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ActivityDecisionDto",
+            "description": "What the caller answered when the agent had to ask first. Missing when it did not ask."
           },
           "id": {
             "format": "uuid",
@@ -875,6 +904,10 @@
           "kind": {
             "description": "The code of the action, such as `item.delete`.",
             "type": "string"
+          },
+          "outdated": {
+            "description": "The target changed or went after the question. An approval answers 409 `action_outdated`.",
+            "type": "boolean"
           },
           "permissions": {
             "items": {
@@ -5860,7 +5893,7 @@
                 }
               }
             },
-            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission.",
+            "description": "permission_denied: the user may no longer do this, and the action still waits",
             "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",

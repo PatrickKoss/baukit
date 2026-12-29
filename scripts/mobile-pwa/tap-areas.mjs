@@ -1,4 +1,4 @@
-import { expectReadyLocalData, openSignIn, signIn } from './pages.mjs';
+import { expectReadyLocalData, openSignIn, signIn, STEP_TIMEOUT_MS } from './pages.mjs';
 import { FIRST, json } from './server.mjs';
 import { tapAreaProblems } from './tap-geometry.mjs';
 
@@ -75,6 +75,31 @@ async function openActivity(page) {
   await page.getByTestId(`activity-${ACTIVITY.id}`).waitFor();
 }
 
+/** React Native presses a control in a browser with Enter only, unless the app adds Space. */
+async function pressKeys(page, role, name) {
+  const control = page.getByRole(role, { name });
+  let checked = await control.isChecked();
+  for (const key of ['Space', 'Enter']) {
+    await control.press(key);
+    checked = !checked;
+    await page.getByRole(role, { name, checked }).waitFor({ timeout: STEP_TIMEOUT_MS });
+  }
+}
+
+/** The page of add-switch-page.mjs. A click on the label and one on the switch each toggle once. */
+async function openSwitches(page) {
+  const row = page.getByRole('switch', { name: 'Summary' });
+  const state = async (checked) =>
+    page.getByRole('switch', { name: 'Summary', checked }).waitFor({ timeout: STEP_TIMEOUT_MS });
+  await state(false);
+  await row.getByText('Summary').click();
+  await state(true);
+  const { width, height } = await row.boundingBox();
+  await row.click({ position: { x: width - 10, y: height / 2 } });
+  await state(false);
+  await pressKeys(page, 'switch', 'Summary');
+}
+
 const PAGES = [
   {
     name: 'start page',
@@ -108,6 +133,7 @@ const PAGES = [
         .getByRole('button', { name: `Change: ${GRANT.label}` })
         .click();
       await page.locator(DIALOG).waitFor();
+      await pressKeys(page, 'checkbox', 'Create and change items');
     },
   },
   { name: 'activity', path: '/settings/activity', open: openActivity },
@@ -125,6 +151,7 @@ const PAGES = [
     path: '/delete-profile',
     open: (page) => page.getByRole('button', { name: 'Continue to confirmation' }).waitFor(),
   },
+  { name: 'switches', path: '/switches', open: openSwitches },
 ];
 
 /** The controls that a person can see or scroll to, and the areas that clip them. */

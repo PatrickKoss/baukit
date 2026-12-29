@@ -9,7 +9,11 @@ const mocks = vi.hoisted(() => ({
   clerkSignIn: vi.fn<() => Promise<void>>(),
   clerkSignOut: vi.fn<() => Promise<void>>(),
   clerkNavigate: vi.fn<(to: string) => Promise<void>>(),
-  clerkSessions: [] as unknown[],
+  clerkSessions: [] as {
+    id: string;
+    user: { id: string };
+    getToken: () => Promise<string | null>;
+  }[],
   getUser: vi.fn<() => { id: string } | undefined>(),
   getAccessToken: vi.fn<() => Promise<string>>(),
   workosSignIn: vi.fn<() => Promise<void>>(),
@@ -48,6 +52,12 @@ vi.mock('@clerk/clerk-js', () => ({
     loaded = true;
     redirectToSignIn = mocks.clerkSignIn;
     navigate = mocks.clerkNavigate;
+    setActive = ({ session }: { session: string }) => {
+      const listed = mocks.clerkSessions.find(({ id }) => id === session);
+      if (listed === undefined) return Promise.reject(new Error(`No session ${session}`));
+      clerkReports(listed.user);
+      return Promise.resolve();
+    };
     get client() {
       return { signedInSessions: mocks.clerkSessions };
     }
@@ -341,11 +351,12 @@ describe('a vendor sign-out that fails', () => {
 
   it.each([
     ['answers an error', () => mocks.clerkSignOut.mockRejectedValueOnce(new Error('503'))],
-    ['is unreachable and the SDK hides it', () => mocks.clerkSessions.push('alice-session')],
+    ['is unreachable and the SDK hides it', () => undefined],
   ])('keeps the Clerk account when Clerk %s', async (_what, fail) => {
     const { client, reasons } = await signedInClerk();
     const onSignedOut = vi.fn();
     fail();
+    mocks.clerkSessions = [{ id: 'session_1', user: { id: 'alice' }, getToken: mocks.getToken }];
 
     await expect(client.logout({ onSignedOut })).rejects.toMatchObject({
       code: 'logout_failed',

@@ -38,7 +38,7 @@ vi.mock('@clerk/clerk-js', () => ({
       return sdk.user;
     }
     get session() {
-      return sdk.user == null ? sdk.user : { getToken: sdk.getToken };
+      return sdk.user == null ? sdk.user : { getToken: sdk.getToken, clearCache: () => undefined };
     }
   },
 }));

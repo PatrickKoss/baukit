@@ -50,7 +50,8 @@ export class ConnectedApps {
   }
   /**
    * Connecting an already linked peer uses the same flow and replaces both links. A dropped connect
-   * puts the state back.
+   * puts the state back. It counts as a press, as `SuiteSession.connect` does. The load after it does
+   * not.
    */
   public async connect(
     peerApp: string,

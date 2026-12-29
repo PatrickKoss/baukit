@@ -3,16 +3,16 @@
 `@baukit/a11y-core` holds the accessibility behavior that web and React Native products share:
 overlay focus, inert background content, announcements, reduced motion, and keyboard movement
 through groups and forms. For native apps it also keeps text fields and buttons above the open
-screen keyboard. Products keep their components, copy, and visual design local.
+screen keyboard and has a row for a setting that is on or off. Products keep their components, copy, and visual design local.
 
 The package imports React and React Native and nothing else. Both are peer dependencies, so the
 product's Expo SDK decides the versions, and React Native is optional.
 
 ## Three entry points
 
-A React Native product imports the package root for everything except the keyboard view, which is in
-`@baukit/a11y-core/native`. That entry exports `KeyboardAwareView`, `keyboardAwareScrollProps` and
-`useKeyboardOpen`, and neither of the other entries imports it. A plain React web app imports
+A React Native product imports the package root for everything except the keyboard view and the switch
+row, which are in `@baukit/a11y-core/native`. That entry exports `KeyboardAwareView`,
+`keyboardAwareScrollProps`, `useKeyboardOpen` and `SwitchRow`, and neither of the other entries imports it. A plain React web app imports
 `@baukit/a11y-core/web` and gets `announce`, `useFocusTrap`, `useInert`, `useAriaHiddenInert`,
 `useReducedMotion`, `useReducedMotionPreference`, `useRovingMenu`, `nextEnabledMenuIndex`,
 `useSingleFlight`, `createRouteFocusController`, and the `dom-boundary` helpers. Nothing reachable
@@ -169,6 +169,45 @@ Set `paddingBottom` there and not through `padding` or on a child if it should g
 `KeyboardAwareView` moves the page after the keyboard has opened, not frame by frame with it. A
 product that needs the animation, a drag that closes the keyboard or a toolbar above it can use
 `react-native-keyboard-controller`, which adds a native module.
+
+## A setting that is on or off
+
+The native `Switch` is lower than 44 points on iOS, a tap on the text beside it does nothing, and a screen
+reader meets the text and the switch as two elements. `SwitchRow` makes the whole row one control with the
+role `switch`:
+
+```tsx
+import { SwitchRow } from '@baukit/a11y-core/native';
+import { useAsyncAction } from '@baukit/async/react';
+import { deriveSwitchColors } from '@baukit/ui-tokens';
+
+const colors = deriveSwitchColors({ card, on: accent, off: muted, knob: '#ffffff' });
+const save = useAsyncAction(saveWeeklySummary);
+
+<SwitchRow
+  colors={colors}
+  hint={t('weeklySummary.hint')}
+  label={t('weeklySummary.label')}
+  labelStyle={{ color: theme.color.text }}
+  onChange={save.run}
+  pending={save.state.status === 'running'}
+  value={settings.weeklySummary}
+/>;
+```
+
+- **Size.** The row is at least 44 points high, on Android 48. It grows with the text, and a long label wraps.
+  A `style` with a smaller `minHeight` or a fixed `height` takes that away.
+- **Screen readers.** They get one element with the label, on or off, disabled, busy and the optional `hint`.
+  The hint is also visible below the label.
+- **Pending changes.** With `pending` the row is busy and ignores presses. It keeps the focus and still shows
+  `value`, so change `value` early if the switch should move at once. `run` of `useAsyncAction` also ignores a
+  second tap that arrives before the next render.
+- **Colors.** `colors` has a track and a knob for each state. `deriveSwitchColors` returns this shape with
+  enough contrast, once per light and dark mode. Colors of your own work as well.
+- **Browser.** Enter and Space both change the value. React Native Web itself handles only Enter for a switch.
+
+On Android an external keyboard can stop twice, on the row and on the native switch in it, because React Native
+cannot take a native switch out of the focus order. Both stops change the value in the same way.
 
 ## Menus
 
@@ -328,6 +367,7 @@ lock is released even when the operation throws.
 
 ## Boundaries
 
-`KeyboardAwareView` is the only component in this package. It ships no visual styles and no copy. It does not decide which
+`KeyboardAwareView` and `SwitchRow` are the only components in this package. The row brings its layout and takes colors
+and text styles from the product. The package ships no copy. It does not decide which
 outcomes deserve an announcement, which motion is essential, or what an overlay looks like. Layout
 breakpoint arithmetic lives in `@baukit/ui-tokens`, not here.

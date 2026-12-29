@@ -280,6 +280,17 @@ wrong:
   initial pull, so a retry leaves the cached data on the screen;
 - a failure updates `lastAttemptAt` without changing `lastSuccessAt` or clearing `pendingCount`.
 
+The snapshot is for showing the status. It holds what the engine reported last and never reads the local
+database. `pendingCount` can be 0, and `status` can be `idle`, although a change waits, for example one that the
+person made during a running sync. Before a sign-out or a deletion of local data, count the outbox in the
+storage. Use the same function that you pass as `countUnsentChanges` to
+[the lifecycle](../data-contracts/README.md#data-of-signed-out-accounts):
+
+```ts
+const unsent = await countOutbox(store); // not status.getSnapshot().pendingCount
+if (unsent === 0 || (await personAgrees(unsent))) await signOut();
+```
+
 Call `setSyncing(attemptAt)` when an attempt starts. `setIdle(successAt)` records a successful
 attempt and clears work only after the product's success predicate passes. `setFailure` accepts
 machine-readable metadata with one of these kinds: `auth`, `partition_mismatch`, `rate_limited`,
@@ -350,7 +361,7 @@ status.hydrate({
   lastAttemptAt: persisted.lastAttemptAt,
   lastSuccessAt: persisted.lastSuccessAt,
   attention: persisted.attention,
-  pendingCount: persisted.pendingCount,
+  pendingCount: await countOutbox(store), // without a number the store reports 0
   refusedRows: await countRefusedRows(store.refusedRows),
 });
 ```

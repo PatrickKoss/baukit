@@ -1744,7 +1744,7 @@ Use TalkBack on Android and VoiceOver on iOS for important workflows when the en
 
 Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
 
-=== 739 .dockerignore
+=== 764 .dockerignore
 .git
 .env
 .quality-gate
@@ -1760,8 +1760,9 @@ backend/fuzz/**/Cargo.lock
 mobile/**/node_modules
 mobile/**/.expo
 mobile/**/expo-env.d.ts
-mobile/**/android
-mobile/**/ios
+mobile/android
+mobile/ios
+mobile/modules/*/android/build
 mobile/**/ios-build
 mobile/**/.qa
 mobile/**/maestro-debug
@@ -4349,24 +4350,14 @@ async fn connect(url: &str) -> Result<PgPool, PostgresTestError> {
         .map_err(PostgresTestError::Connect)
 }
 
-=== 1671 backend/tests/support/failing.rs
+=== 1374 backend/tests/support/failing.rs
 use uuid::Uuid;
 
-use snapshot_app_api::ApiPorts;
 use snapshot_app_domain::Item;
 use snapshot_app_domain::ItemPull;
 use snapshot_app_domain::ItemPullPage;
 use snapshot_app_ports::ItemRepository;
 use snapshot_app_ports::RepositoryError;
-
-/// Repositories that fail every call, for forcing a 5xx on each route.
-pub enum FailingPorts {}
-
-impl ApiPorts for FailingPorts {
-    type Items = FailingItemRepository;
-    type Clock = baukit_test::SimClock;
-    type SecretRng = baukit_test::SeededSecretRng;
-}
 
 fn outage() -> RepositoryError {
     RepositoryError::unavailable(std::io::Error::other("forced outage in the test wiring"))
@@ -4601,37 +4592,6 @@ async fn assert_pulls_are_owner_scoped(
     assert!(!second.more);
     assert_eq!(second.next, SyncCursor::after_revision(0));
     Ok(())
-}
-
-=== 855 backend/tests/support/ports.rs
-use baukit_test::{SeededSecretRng, SimClock};
-
-use snapshot_app_api::ApiPorts;
-use snapshot_app_bin::InMemoryItemRepository;
-use snapshot_app_ports::ItemRepository;
-use snapshot_app_services::ItemService;
-
-/// In-memory repositories for API tests.
-pub enum InMemoryPorts {}
-
-/// Seed for the test clock and generators, so item ids repeat across runs.
-pub const TEST_SEED: u64 = 7;
-
-/// An item service on a simulated clock and a seeded generator.
-pub fn sim_item_service<R: ItemRepository>(
-    repository: std::sync::Arc<R>,
-) -> ItemService<R, SimClock, SeededSecretRng> {
-    ItemService::new(
-        repository,
-        SimClock::from_seed(TEST_SEED),
-        SeededSecretRng::with_seed(TEST_SEED),
-    )
-}
-
-impl ApiPorts for InMemoryPorts {
-    type Items = InMemoryItemRepository;
-    type Clock = SimClock;
-    type SecretRng = SeededSecretRng;
 }
 
 === 1160 backend/tests/support/telemetry.rs
@@ -6093,12 +6053,13 @@ EXPO_PUBLIC_PRIVACY_POLICY_URL=
 EXPO_PUBLIC_TERMS_URL=
 EXPO_PUBLIC_ACCESSIBILITY_URL=
 
-=== 178 mobile/.gitignore
+=== 206 mobile/.gitignore
 node_modules/
 .expo/
 expo-env.d.ts
-android/
-ios/
+/android/
+/ios/
+/modules/*/android/build/
 ios-build/
 .qa/
 maestro-debug/

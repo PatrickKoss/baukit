@@ -10,6 +10,7 @@ use super::{CheckContext, Finding, Rule, relative, walk};
 
 mod build_script;
 mod modules;
+mod port_sets;
 mod targets;
 
 const NAME: &str = "test-programs";
@@ -23,6 +24,7 @@ const NO_SOURCE: &str = "is dead code, no `mod` line leads to it from a library,
 
 /// Warns about a crate with more than ten integration test programs, and fails on a file under
 /// `tests/` or `src/` that no target compiles.
+/// Fails too when one test program implements the generated `ApiPorts` trait more than once.
 ///
 /// Cargo links every `[[test]]` target and every file directly under `tests/` into its own
 /// executable, and each one holds a copy of the crate's dependencies. One `tests/main.rs` with a
@@ -36,12 +38,14 @@ impl Rule for TestPrograms {
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
         let root = walk::normalize(context.root);
-        let manifests: Vec<PathBuf> = walk::files(context.root, |path| {
-            walk::file_name(path) == targets::MANIFEST
-        })?
-        .iter()
-        .map(|manifest| walk::normalize(manifest))
-        .collect();
+        let listed = walk::files(context.root, |path| {
+            path.extension().is_some_and(|extension| extension == "rs")
+                || walk::file_name(path) == targets::MANIFEST
+        })?;
+        let (manifests, rust_files): (Vec<PathBuf>, Vec<PathBuf>) = listed
+            .iter()
+            .map(|path| walk::normalize(path))
+            .partition(|path| walk::file_name(path) == targets::MANIFEST);
         let mut packages = Vec::new();
         for manifest in &manifests {
             packages.extend(Package::read(manifest)?);
@@ -61,7 +65,12 @@ impl Rule for TestPrograms {
                 )
             })
             .collect();
-        findings.extend(never_compiled(&root, &manifests, &packages)?);
+        findings.extend(never_compiled(&root, &manifests, &rust_files, &packages)?);
+        findings.extend(port_sets::findings(
+            &root,
+            &packages,
+            &context.config.test_programs.port_sets,
+        )?);
         Ok(findings)
     }
 }
@@ -69,6 +78,7 @@ impl Rule for TestPrograms {
 fn never_compiled(
     root: &Path,
     manifests: &[PathBuf],
+    rust_files: &[PathBuf],
     packages: &[Package],
 ) -> Result<Vec<Finding>> {
     let test_directories: BTreeSet<&Path> = packages
@@ -93,10 +103,10 @@ fn never_compiled(
             .iter()
             .any(|package| owns(&package.sources, path))
     };
-    let candidates = walk::files(root, |path| {
-        path.extension().is_some_and(|extension| extension == "rs")
-            && (is_test(path) || is_source(path))
-    })?;
+    let candidates: Vec<&PathBuf> = rust_files
+        .iter()
+        .filter(|path| is_test(path) || is_source(path))
+        .collect();
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
@@ -125,7 +135,7 @@ fn never_compiled(
     };
     let orphans = candidates
         .iter()
-        .filter(|path| !compiled.files.contains(*path) && !compiled.reads_as_text(path));
+        .filter(|path| !compiled.files.contains(**path) && !compiled.reads_as_text(path));
     for path in orphans {
         let message = if is_test(path) {
             if is_test_data(path) {

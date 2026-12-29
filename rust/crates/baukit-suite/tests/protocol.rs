@@ -4513,6 +4513,51 @@ async fn issue_exchange_request(
     })
 }
 
+async fn revoke_jobs(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM job_outbox WHERE job_type = $1")
+        .bind(SUITE_LINKS_REVOKE_JOB_TYPE)
+        .fetch_one(pool)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_second_approval_of_one_state_leaves_one_link_and_keeps_it_at_the_peer() -> TestResult {
+    let (db, context, owner) = authorizer_fixture().await?;
+    let service = SuiteLinkService::new(context);
+    let now = Timestamp::now();
+    let first = issue_exchange_request(&service, owner, "beta", now).await?;
+    let second = ExchangeRequest {
+        initiator_link_id: first.initiator_link_id,
+        ..issue_exchange_request(&service, owner, "beta", now).await?
+    };
+    assert_ne!(first.code, second.code);
+    assert!(service.list(owner).await?.is_empty());
+
+    let replaced = service
+        .exchange(first, now)
+        .in_system_scope()
+        .await?
+        .link_id;
+    let kept = service
+        .exchange(second, now)
+        .in_system_scope()
+        .await?
+        .link_id;
+    assert_eq!(
+        service.get(owner, replaced).await?.status,
+        LinkStatus::Revoked
+    );
+    assert_eq!(service.get(owner, kept).await?.status, LinkStatus::Active);
+    assert_eq!(revoke_jobs(&db.pool).await?, 0);
+
+    let reconnect = issue_exchange_request(&service, owner, "beta", now).await?;
+    service.exchange(reconnect, now).in_system_scope().await?;
+    assert_eq!(service.get(owner, kept).await?.status, LinkStatus::Revoked);
+    assert_eq!(revoke_jobs(&db.pool).await?, 1);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn failed_exchange_budget_counts_every_invalid_code_and_allows_a_fresh_valid_code()

@@ -1,0 +1,54 @@
+id: js-skip-waiting
+snapshots:
+  "const install = async () => {\n  await globalThis.skipWaiting();\n};\n":
+    labels:
+    - source: globalThis.skipWaiting()
+      style: primary
+      start: 38
+      end: 62
+    - source: skipWaiting
+      style: secondary
+      start: 49
+      end: 60
+    - source: globalThis.skipWaiting
+      style: secondary
+      start: 38
+      end: 60
+  "self.addEventListener('install', () => channel.postMessage('message', self.skipWaiting()));\n":
+    labels:
+    - source: self.skipWaiting()
+      style: primary
+      start: 70
+      end: 88
+    - source: skipWaiting
+      style: secondary
+      start: 75
+      end: 86
+    - source: self.skipWaiting
+      style: secondary
+      start: 70
+      end: 86
+  "self.addEventListener('install', (event) => {\n  event.waitUntil(store().then(() => self.skipWaiting()));\n});\n":
+    labels:
+    - source: self.skipWaiting()
+      style: primary
+      start: 83
+      end: 101
+    - source: skipWaiting
+      style: secondary
+      start: 88
+      end: 99
+    - source: self.skipWaiting
+      style: secondary
+      start: 83
+      end: 99
+  "skipWaiting();\n":
+    labels:
+    - source: skipWaiting()
+      style: primary
+      start: 0
+      end: 13
+    - source: skipWaiting
+      style: secondary
+      start: 0
+      end: 11

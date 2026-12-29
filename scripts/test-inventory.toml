@@ -90,7 +90,11 @@ evidence = [
 [[run]]
 step = "ts-check"
 files = ["typescript/packages/*/src/**/*.test.{ts,tsx}"]
-exclude = ["**/*.browser.test.{ts,tsx}", "typescript/packages/navigation/**"]
+exclude = [
+  "**/*.browser.test.{ts,tsx}",
+  "typescript/packages/*/src/**/*.native.test.tsx",
+  "typescript/packages/navigation/**",
+]
 evidence = [
   "run test:workspace",
   { file = "typescript/package.json", text = "vitest run" },
@@ -110,6 +114,15 @@ evidence = [
   { file = "typescript/package.json", text = "vitest run" },
   { file = "typescript/vitest.config.ts", text = "include: ['src/**/*.test.ts']" },
   { file = "typescript/vitest.config.ts", text = "include: NAVIGATION_DOM_TESTS" },
+]
+
+[[run]]
+step = "ts-check"
+files = ["typescript/packages/a11y-core/src/*.native.test.tsx"]
+evidence = [
+  "run test:workspace",
+  { file = "typescript/package.json", text = "@baukit/a11y-core exec jest --ci --config jest.config.cjs" },
+  { nearest = "jest.config.cjs", text = "testMatch: ['<rootDir>/src/*.native.test.tsx']" },
 ]
 
 [[run]]
@@ -247,7 +260,10 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/server:
 
 [[run]]
 step = "model-traces"
-files = ["rust/crates/baukit-auth/tests/grant_revoke_trace.rs"]
+files = [
+  "rust/crates/baukit-auth/tests/grant_revoke_trace.rs",
+  "rust/crates/baukit-auth/tests/pending_action_trace.rs",
+]
 evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/{stem}" }]
 
 [[run]]
@@ -333,7 +349,10 @@ evidence = [
 
 [[run]]
 step = "fixture-1"
-files = ["templates/web/__auth__/web/e2e/stack/*.spec.ts"]
+files = [
+  "templates/web/__auth__/web/e2e/stack/*.spec.ts",
+  "templates/web/__auth__/__backend__/web/e2e/stack/*.spec.ts",
+]
 evidence = [
   "./scripts/generated-fixture-gate.sh",
   { file = "scripts/generated-fixture-gate.sh", text = "python3 scripts/web-session-stack.py" },

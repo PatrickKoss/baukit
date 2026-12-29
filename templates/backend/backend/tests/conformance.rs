@@ -1,6 +1,6 @@
-use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use std::{error::Error, sync::Arc, time::Duration};
-
+{% if context.auth_enabled or context.worker %}use std::{error::Error, sync::Arc, time::Duration};
+{% else %}use std::{error::Error, time::Duration};
+{% endif %}
 use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header, request::Builder},
@@ -21,15 +21,15 @@ use tower::ServiceExt as _;
 {% endif %}{% if context.worker %}use crate::support::outbound_job;
 {% endif %}use crate::support::{
     database,
-    failing::{FailingItemRepository, FailingPorts},
+    failing::FailingItemRepository,
     openapi_responses::conforming,
     owner_scoping,
-    ports::{self, InMemoryPorts},
+    ports::{self, TestItems, TestPorts},
     telemetry::{CAPTURE_LOCK, prometheus_handle, service_info},
 };
 {% if context.auth_enabled %}use crate::support::{
     erasure, failing, permissions,
-    ports::{test_consent, test_credentials, test_pending_actions},
+    ports::{TestConsent, TestUsers, test_consent, test_credentials, test_pending_actions},
     sessions::{self, AUDIENCE},
 };
 {% endif %}
@@ -40,16 +40,10 @@ use {{ context.app_crate }}_api::openapi_document;
 use {{ context.app_crate }}_api::router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::ConsentConfig;
 {% endif %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
-use {{ context.app_crate }}_bin::ProductConfig;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::ProductConfig;
 {% endif %}use {{ context.app_crate }}_bin::operations_router;
 use {{ context.app_crate }}_domain::limits::{LimitError, check_range};
-use {{ context.app_crate }}_postgres::PostgresItemRepository;
-{% if context.worker and context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
-{% endif %}
-{% if context.auth_enabled %}use {{ context.app_crate }}_services::ItemService;
-use {{ context.app_crate }}_services::UserService;
-{% else %}use {{ context.app_crate }}_services::ItemService;
+{% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
 {% endif %}
 const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
 
@@ -57,14 +51,13 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
 {% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
 {% endif %}async fn health_and_metrics_conform_to_baukit() -> Result<(), Box<dyn Error>> {
     let prometheus = prometheus_handle()?;
-    let repository = Arc::new(InMemoryItemRepository::new());
-    let items = ports::sim_item_service(Arc::<InMemoryItemRepository>::clone(&repository));
+    let items = ports::test_items();
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
-    let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
+    let users = ports::test_users();
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = sessions::verifier(&issuer).await?;
 {% endif %}    let api = router(
-        ApiState::<InMemoryPorts> {
+        ApiState::<TestPorts> {
             items: items.clone(),
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
@@ -112,9 +105,8 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
 #[tokio::test]
 {% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
 {% endif %}async fn json_rejections_keep_their_protocol_statuses() -> Result<(), Box<dyn Error>> {
-    let repository = Arc::new(InMemoryItemRepository::new());
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
-    let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
+    let users = ports::test_users();
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = sessions::verifier(&issuer).await?;
     let token = sessions::token(&issuer, "json-test-user")?;
@@ -123,8 +115,8 @@ const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
         ..HttpConfig::default()
     };
     let app = router(
-        ApiState::<InMemoryPorts> {
-            items: ports::sim_item_service(repository),
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
@@ -230,13 +222,13 @@ fn parameter_bound(
 {% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
 {% endif %}async fn requests_are_accepted_up_to_the_bounds_of_the_schema() -> Result<(), Box<dyn Error>> {
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
-    let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
+    let users = ports::test_users();
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = sessions::verifier(&issuer).await?;
     let token = sessions::token(&issuer, "bounds-user")?;
 {% endif %}    let app = router(
-        ApiState::<InMemoryPorts> {
-            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
@@ -463,7 +455,7 @@ pub async fn composed_router(
     let verifier = Arc::new(baukit_auth::ProviderVerifier::from(
         sessions::verifier(issuer).await?,
     ));
-    let items = ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
+    let items = ports::test_items();
     let pool = sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;
     let deps = ApiDependencies {
         session_keys: {{ context.app_crate }}_bin::browser_session_keys(
@@ -473,9 +465,9 @@ pub async fn composed_router(
         )?,
         pool,
         item_service: items.clone(),
-        api_state: ApiState::<InMemoryPorts> {
+        api_state: ApiState::<TestPorts> {
             items,
-            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+            users: ports::test_users(),
             auth: AuthState::from_shared(Arc::clone(&verifier)),
             erasure,
             consent: test_consent()?,
@@ -610,9 +602,9 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
     let auth = AuthState::new(verifier.into());
     let token = sessions::token(&issuer, "observed-user")?;
 {% endif %}    let healthy = router(
-        ApiState::<InMemoryPorts> {
-            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
-{% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
+{% if context.auth_enabled %}            users: ports::test_users(),
             auth: auth.clone(),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
@@ -625,13 +617,13 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
         baukit_config::Environment::Local,
     )?;
     let failing = router(
-        ApiState::<FailingPorts> {
-            items: ports::sim_item_service(Arc::new(FailingItemRepository)),
-{% if context.auth_enabled %}            users: UserService::new(Arc::new(failing::FailingUserRepository)),
+        ApiState::<TestPorts> {
+            items: ports::sim_item_service(TestItems::Failing(FailingItemRepository)),
+{% if context.auth_enabled %}            users: UserService::new(Arc::new(TestUsers::Failing(failing::FailingUserRepository))),
             auth,
             erasure: erasure::erasure_api(unreachable_pool()?)?,
             consent: ConsentService::new(
-                failing::FailingConsentStore,
+                TestConsent::Failing(failing::FailingConsentStore),
                 ConsentConfig::default().policy()?,
             ),
             credentials: failing::failing_credentials()?,
@@ -683,9 +675,9 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
 {% if context.auth_enabled %}    let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = sessions::verifier(&issuer).await?;
 {% endif %}    let app = router(
-        ApiState::<InMemoryPorts> {
-            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
-{% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
+{% if context.auth_enabled %}            users: ports::test_users(),
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(unreachable_pool()?)?,
             consent: test_consent()?,
@@ -729,11 +721,7 @@ async fn app_pool(postgres: &PostgresTestContainer) -> Result<sqlx::PgPool, Box<
 async fn readiness_names_the_item_repository_through_a_postgres_outage()
 -> Result<(), Box<dyn Error>> {
     let postgres = start_postgres().await?;
-    let items = ItemService::new(
-        Arc::new(PostgresItemRepository::new(app_pool(&postgres).await?)),
-        SystemClock,
-        OsSecretRng,
-    );
+    let items = ports::postgres_items(app_pool(&postgres).await?);
     let (ops, _readiness) = operations_router(
         items,
         service_info().telemetry_identity().clone(),
@@ -750,26 +738,6 @@ async fn readiness_names_the_item_repository_through_a_postgres_outage()
     Ok(())
 }
 {% if context.worker %}
-/// PostgreSQL items, so creating one enqueues its job in the same transaction.
-enum PostgresItemPorts {}
-
-impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
-    type Items = PostgresItemRepository;
-    type Clock = SystemClock;
-    type SecretRng = OsSecretRng;
-{% if context.auth_enabled %}    type Users = InMemoryUserRepository;
-    type IdentityDeleter = Arc<baukit_test::FakeIdentityAccountDeleter>;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = baukit_data_subject::consent::InMemoryConsentStore;
-    type ApiTokens = baukit_test::InMemoryApiTokenStore;
-    type ClientGrants = baukit_test::InMemoryClientGrantStore;
-    type SelectableObjects = baukit_test::InMemorySelectableObjects;
-    type PendingActions = ports::TestPendingActions;
-    type Activity = baukit_audit::MemoryActivityLog;
-    type ActivityLabels = crate::support::ports::NoLabels;
-{% endif %}}
-
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; runs the worker against PostgreSQL"]
 async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(), Box<dyn Error>> {
@@ -789,13 +757,9 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     let token = sessions::token(&issuer, "traced-user")?;
     baukit_erasure::test_support::started_hash_keys(&pool).await?;
 {% endif %}    let api = router(
-        ApiState::<PostgresItemPorts> {
-            items: ItemService::new(
-                Arc::new(PostgresItemRepository::new(pool.clone())),
-                SystemClock,
-                OsSecretRng,
-            ),
-{% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+        ApiState::<TestPorts> {
+            items: ports::postgres_items(pool.clone()),
+{% if context.auth_enabled %}            users: ports::test_users(),
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(pool.clone())?,
             consent: test_consent()?,

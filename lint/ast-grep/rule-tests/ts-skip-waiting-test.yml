@@ -1,0 +1,27 @@
+id: ts-skip-waiting
+valid:
+  - |
+    self.addEventListener('install', build.onInstall);
+  - |
+    self.addEventListener('message', (event: ExtendableEvent) => {
+      if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+    });
+  - |
+    self.onmessage = () => void self.skipWaiting();
+  - |
+    const worker = { skipWaiting: () => undefined };
+  - |
+    waiting.postMessage({ type: 'SKIP_WAITING' });
+invalid:
+  - |
+    self.addEventListener('install', (event: ExtendableEvent) => {
+      event.waitUntil(store().then(() => self.skipWaiting()));
+    });
+  - |
+    const install = async () => {
+      await globalThis.skipWaiting();
+    };
+  - |
+    skipWaiting();
+  - |
+    self.addEventListener('install', () => channel.postMessage('message', self.skipWaiting()));
