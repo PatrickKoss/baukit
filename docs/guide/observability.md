@@ -74,10 +74,17 @@ a proxy. Under a Flagger canary, `baukit.workload` is `<fullname>-api-primary` o
 `<fullname>-api` on the canary, so TraceQL such as `{ resource.baukit.workload = "shop-api" }`
 selects the canary's traces and `=~ ".*-primary"` the primary's.
 
-`baukit-http` records `http_requests_total`, `http_request_duration_seconds`
-and `http_requests_in_flight` once per request. `baukit-ops` adds the pool
-gauges when the database feature is on, and the worker runtime adds the
-`worker_*` metrics. You do not record these yourself.
+`baukit-http` records `http_requests_total`, `http_request_duration_seconds`,
+`http_requests_in_flight`, and `webhook_requests_total` (via `count_webhooks`).
+`baukit-ops` adds the pool gauges when the database feature is on, and the
+worker runtime adds the `worker_*` metrics. The observability pack ships 90-day
+edge recording rules (`baukit-edges.rules.yml` and `service-map.last-seen.rules.yml`),
+`BaukitEgressDestinationUndeclared` (inert until a generated `destinations_rule`
+file is mounted), the five `BaukitAuditArchive*` alerts, and webhook and audit
+archive panels in the service overview dashboard. The OpenTelemetry collector
+counts calls between workloads before tail sampling as
+`traces_service_graph_request_total` on port 8889. You do not record these
+yourself.
 
 ## What gets a span
 

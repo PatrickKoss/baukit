@@ -33,7 +33,7 @@ providers:
       path: /var/lib/grafana/dashboards/baukit
 ```
 
-Mount the dashboard JSON below that path. The dashboard groups its panels in rows by subject and uses every metric the Baukit crates emit. The rows for MCP, sync, suite events, and privacy and audit start collapsed, because only some products use them. Datasource UIDs are deliberately not fixed, so the same dashboard can be imported in local, testing, staging, and production Grafana instances.
+Mount the dashboard JSON below that path. The dashboard groups its panels in rows by subject and uses every metric the Baukit crates emit, including incoming webhooks by sender and outcome and audit archive status. The rows for MCP, sync, suite events, and privacy and audit start collapsed, because only some products use them. Datasource UIDs are deliberately not fixed, so the same dashboard can be imported in local, testing, staging, and production Grafana instances.
 
 ## Prometheus
 
@@ -45,7 +45,7 @@ rule_files:
   - /etc/prometheus/rules/baukit-alerts/*.rules.yml
 ```
 
-Load recording rules before evaluating alerts. Prometheus evaluates groups independently, so allow at least one recording interval after deployment before interpreting alert state.
+Load recording rules before evaluating alerts. Prometheus evaluates groups independently, so allow at least one recording interval after deployment before interpreting alert state. The `baukit-edges.rules.yml` recording rules remember egress calls and accepted webhooks for 90 days for platform observation. Alert rules include the five audit archive alerts (`BaukitAuditArchiveBroken`, `BaukitAuditArchiveOverdue`, `BaukitAuditArchiveStale`, `BaukitAuditArchiveExpiredHeld`, and `BaukitAuditArchiveRefused`).
 
 ## SLO and threshold tuning
 
