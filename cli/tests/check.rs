@@ -51,6 +51,39 @@ fn clean_tree_exits_zero_with_a_summary_per_rule() -> Result<()> {
 }
 
 #[test]
+fn a_relative_root_outside_a_repository_reports_what_the_absolute_root_reports() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write(
+        root.path(),
+        "backend/Cargo.toml",
+        "[package]\nname = \"app\"\n",
+    )?;
+    write(root.path(), "backend/src/lib.rs", &"\n".repeat(1001))?;
+    write(root.path(), "backend/src/unused.rs", "")?;
+    write(root.path(), "backend/src/stale/unused.rs", "")?;
+    write(root.path(), ".gitignore", "stale/\n")?;
+    let rules = ["file-size", "test-programs"];
+    let (code, absolute) = baukit_check(root.path(), &rules)?;
+    ensure!(code == FINDINGS_EXIT, "{absolute}");
+    assert!(absolute.contains("backend/src/unused.rs"), "{absolute}");
+    for (directory, relative) in [(".", "."), ("backend", "..")] {
+        let output = Command::new(env!("CARGO_BIN_EXE_baukit"))
+            .current_dir(root.path().join(directory))
+            .arg("check")
+            .args(rules)
+            .args(["--root", relative])
+            .output()?;
+        assert_eq!(
+            String::from_utf8(output.stdout)?,
+            absolute,
+            "--root {relative}: {}",
+            String::from_utf8(output.stderr)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn findings_exit_one_with_one_line_each() -> Result<()> {
     let root = tempfile::tempdir()?;
     write(root.path(), "src/big.rs", &"x\n".repeat(1001))?;
@@ -179,6 +212,41 @@ fn patterns_fail_on_errors_and_unexplained_suppressions() -> Result<()> {
     );
     assert!(!output.contains("vendor/"), "{output}");
     assert!(output.ends_with("patterns: 2 findings\n"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn patterns_find_a_worker_that_takes_over_open_tabs() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let taking_over = "self.addEventListener('install', () => self.skipWaiting());\n";
+    write(root.path(), "web/public/sw.js", taking_over)?;
+    write(root.path(), "web/src/sw.ts", taking_over)?;
+    write(
+        root.path(),
+        "mobile/public/sw.js",
+        "self.addEventListener('message', () => self.skipWaiting());\n",
+    )?;
+    let ignore = "// ast-grep-ignore: js-skip-waiting";
+    write(
+        root.path(),
+        "kiosk/sw.js",
+        &format!("{ignore} -- a kiosk has one tab\n{taking_over}"),
+    )?;
+    write(
+        root.path(),
+        "kiosk/worker.mjs",
+        &format!("{ignore}\n{taking_over}"),
+    )?;
+    let (code, output) = baukit_check(root.path(), &["patterns"])?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    for finding in [
+        "web/public/sw.js:1: js-skip-waiting: ",
+        "web/src/sw.ts:1: ts-skip-waiting: ",
+        "kiosk/worker.mjs:1: `ast-grep-ignore` without ` -- reason`",
+    ] {
+        assert!(output.contains(&format!("patterns: {finding}")), "{output}");
+    }
+    assert!(output.ends_with("patterns: 3 findings\n"), "{output}");
     Ok(())
 }
 
