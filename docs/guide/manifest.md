@@ -149,6 +149,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `android_emulator_port` | even integer 5556 to 5810 | picked from the name | First emulator console port. Mobile only. |
 | `android_emulators` | integer 1 to 4 | `2` | Emulators the gate boots. Mobile only. |
 | `android_wifi` | bool | `false` | Gives each emulator its own Wi-Fi network. Mobile only. |
+| `android_engine` | `"google"` or `"apksim"` | `"google"` | Program that plays the Android device of the QA targets and the gate. `apksim` is a known name, but no script for it ships yet, so a run with it stops with a message. `make <target> ANDROID_ENGINE=<name>` and the variable `BAUKIT_QA_ANDROID_ENGINE` win over it, in that order. Mobile only. |
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
 | `affected_replaces` | list of globs from `[quality.affected]` | `[]`; `baukit new` writes `mobile/.maestro/**` with mobile | Globs that replace the wider ones instead of adding to them. |
 | `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
