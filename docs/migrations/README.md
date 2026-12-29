@@ -378,6 +378,8 @@ crates and packages your product uses.
       while the secret of a new token is on the screen. In `mobile/.gitignore`, change `android/` to `/android/` and
       `ios/` to `/ios/`, and add `/modules/*/android/build/`. With the old lines Git ignores the Kotlin code of the
       module. Add `src/permissions/recent-apps.android.ts!` to `entry` in `mobile/knip.json`.
+      Copy `build-android.sh`, `build-ios.sh` and `test_android.py` from `mobile/scripts/qa/` too: a changed file
+      in `mobile/modules/` now starts a new prebuild.
     - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It and the folder above are native code, so build and release
       a new app. An over-the-air update does not bring them, and the page then keeps the secret covered.
     - Give each permission in `backend/permissions.json` a text in `mobile/src/permissions/permission-labels.ts`, in each

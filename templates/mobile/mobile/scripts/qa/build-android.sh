@@ -96,10 +96,17 @@ for candidate in sorted(mobile.glob("app.config.*")):
 product_ts = mobile / "src/product.ts"
 if product_ts.is_file():
     candidates.append(product_ts)
-for directory in ("plugins", "assets"):
+gradle_output = set(mobile.glob("modules/*/android/build"))
+for directory in ("plugins", "assets", "modules"):
     base = mobile / directory
     if base.is_dir():
-        candidates.extend(sorted(path for path in base.rglob("*") if path.is_file()))
+        candidates.extend(
+            sorted(
+                path
+                for path in base.rglob("*")
+                if path.is_file() and gradle_output.isdisjoint(path.parents)
+            )
+        )
 
 seen: set[Path] = set()
 for path in candidates:
