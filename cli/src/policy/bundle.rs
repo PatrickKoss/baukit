@@ -219,7 +219,7 @@ fn api_version_of(object: &Value) -> &str {
 }
 
 /// Kubernetes' default plural: lowercase, `y` to `ies`, `s`, `x`, `ch` and `sh` take `es`.
-fn plural_of(kind: &str) -> String {
+pub fn plural_of(kind: &str) -> String {
     let lower = kind.to_lowercase();
     if let Some(stem) = lower.strip_suffix('y')
         && !stem.ends_with(['a', 'e', 'i', 'o', 'u'])

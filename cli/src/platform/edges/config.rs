@@ -3,12 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
+use super::kinds::KnownKind;
 use crate::platform::graph::NodeId;
 
 /// Where a GitOps repository keeps its [`MapConfig`], relative to its root.
 pub const MAP_CONFIG_PATH: &str = "platform-map.toml";
 
 const BUILT_IN: &str = include_str!("platform-map.toml");
+const BUILT_IN_KINDS: &str = include_str!("kinds.toml");
 
 /// The facts about a platform that no manifest states. It starts with those of baukit's own
 /// platform parts.
@@ -24,6 +26,9 @@ pub struct MapConfig {
     /// Variables that hold an address the app does not call, in addition to the ones the map knows.
     #[serde(default)]
     pub not_a_call: BTreeSet<String>,
+    /// Who acts on a kind of custom resource, by `<group>/<Kind>`.
+    #[serde(default)]
+    pub kinds: BTreeMap<String, KnownKind>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -42,9 +47,13 @@ impl MapConfig {
     ///
     /// # Errors
     ///
-    /// Fails when the embedded file does not parse.
+    /// Fails when an embedded file does not parse.
     pub fn built_in() -> Result<Self> {
-        toml::from_str(BUILT_IN).context("parsing the built-in platform-map.toml")
+        let mut config: Self =
+            toml::from_str(BUILT_IN).context("parsing the built-in platform-map.toml")?;
+        config.kinds =
+            toml::from_str(BUILT_IN_KINDS).context("parsing the built-in table of kinds")?;
+        Ok(config)
     }
 
     /// Reads a `platform-map.toml`, whose entries go before the built-in ones.
@@ -59,6 +68,9 @@ impl MapConfig {
         own.members.extend(built_in.members);
         for (node, group) in built_in.groups {
             own.groups.entry(node).or_insert(group);
+        }
+        for (kind, known) in built_in.kinds {
+            own.kinds.entry(kind).or_insert(known);
         }
         Ok(own)
     }

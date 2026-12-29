@@ -17,7 +17,6 @@ use crate::{
         },
         render::AppFiles,
     },
-    policy::{name_of, namespace_of},
 };
 
 /// The entry under which `baukit-suite` calls the apps that a user linked.
@@ -41,15 +40,14 @@ pub struct Inventories<'a> {
 
 impl<'a> Inventories<'a> {
     pub fn new(cluster: &Cluster<'a>) -> Result<Self> {
-        let nodes = nodes_of_repositories(cluster)?;
         let mut found = Self {
             apps: Vec::new(),
             names: BTreeMap::new(),
             gaps: BTreeSet::new(),
         };
         for (repository, files) in &cluster.rendered.apps {
-            let nodes = nodes.get(repository.as_str()).cloned().unwrap_or_default();
-            found.add_app(repository, files, &nodes);
+            let nodes = cluster.nodes_of(repository);
+            found.add_app(repository, files, nodes);
         }
         let covered: BTreeSet<&NodeId> = found.apps.iter().map(|app| &app.node).collect();
         let missing: BTreeSet<String> = cluster
@@ -390,23 +388,4 @@ fn external_call(direction: Direction, key: &str, data: &[Category]) -> External
         },
         active: Answer::Unknown,
     }
-}
-
-fn nodes_of_repositories<'a>(cluster: &Cluster<'a>) -> Result<BTreeMap<&'a str, BTreeSet<NodeId>>> {
-    let mut found: BTreeMap<&str, BTreeSet<NodeId>> = BTreeMap::new();
-    for rendered in &cluster.rendered.objects {
-        let (Some(repository), Some(namespace)) = (
-            rendered.origin.repository.as_deref(),
-            namespace_of(&rendered.object),
-        ) else {
-            continue;
-        };
-        let node = cluster
-            .places
-            .node(namespace, &[name_of(&rendered.object)])?;
-        if node.kind() == NodeKind::App {
-            found.entry(repository).or_default().insert(node);
-        }
-    }
-    Ok(found)
 }

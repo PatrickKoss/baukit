@@ -7,7 +7,11 @@ use anyhow::Result;
 use regex::Regex;
 use serde_json::Value;
 
-use super::{config::MapConfig, workloads::Workload};
+use super::{
+    config::MapConfig,
+    kinds::{KnownKind, kind_key},
+    workloads::Workload,
+};
 use crate::{
     platform::{
         graph::{Evidence, EvidenceType, Graph, Node, NodeId, NodeKind},
@@ -104,6 +108,22 @@ impl<'a> Places<'a> {
             .or_else(|| is_tenant.then_some(namespace))
     }
 
+    /// The node of the namespace whose name, without its environment, begins the name of an object.
+    /// The longest one counts, so `orders-hub-app` belongs to `orders-hub` and not to `orders`.
+    fn owner_named(&self, object: &str) -> Result<Option<NodeId>> {
+        self.namespaces
+            .keys()
+            .map(|namespace| (without_environment(namespace), namespace))
+            .filter(|(name, _)| {
+                object
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+            })
+            .max_by_key(|(name, _)| name.len())
+            .map(|(_, namespace)| self.node(namespace, &[]))
+            .transpose()
+    }
+
     /// The app whose namespace is called `name`, with or without its environment.
     pub fn app_named(&self, name: &str) -> Result<Option<NodeId>> {
         self.tenants
@@ -112,6 +132,24 @@ impl<'a> Places<'a> {
             .map(|tenant| self.node(tenant, &[]))
             .transpose()
     }
+}
+
+/// The app nodes that every repository deploys to.
+fn nodes_of_repositories(
+    rendered: &Rendered,
+    places: &Places<'_>,
+) -> Result<BTreeMap<String, BTreeSet<NodeId>>> {
+    let mut found: BTreeMap<String, BTreeSet<NodeId>> = BTreeMap::new();
+    for RenderedObject { object, origin } in &rendered.objects {
+        let (Some(repository), Some(namespace)) = (&origin.repository, namespace_of(object)) else {
+            continue;
+        };
+        let node = places.node(namespace, &[name_of(object)])?;
+        if node.kind() == NodeKind::App {
+            found.entry(repository.clone()).or_default().insert(node);
+        }
+    }
+    Ok(found)
 }
 
 fn without_environment(namespace: &str) -> &str {
@@ -181,6 +219,8 @@ pub struct Cluster<'a> {
     /// Those of the repository and those an admission policy adds to a namespace.
     pub policies: Vec<Value>,
     config_maps: BTreeMap<(String, String), &'a Value>,
+    repositories: BTreeMap<String, BTreeSet<NodeId>>,
+    no_nodes: BTreeSet<NodeId>,
     pub gaps: BTreeSet<String>,
 }
 
@@ -201,6 +241,8 @@ impl<'a> Cluster<'a> {
         let mut cluster = Self {
             rendered,
             policies: policies(rendered, &places),
+            repositories: nodes_of_repositories(rendered, &places)?,
+            no_nodes: BTreeSet::new(),
             places,
             workloads,
             services: BTreeMap::new(),
@@ -215,6 +257,47 @@ impl<'a> Cluster<'a> {
 
     pub fn objects(&self, group: &str, kind: &str) -> impl Iterator<Item = &'a Value> {
         objects_of(self.rendered, group, kind)
+    }
+
+    /// Who acts on a kind of custom resource, by `<group>/<Kind>`.
+    pub fn kinds(&self) -> &BTreeMap<String, KnownKind> {
+        &self.places.config.kinds
+    }
+
+    /// The apps that a repository deploys.
+    pub fn nodes_of(&self, repository: &str) -> &BTreeSet<NodeId> {
+        self.repositories.get(repository).unwrap_or(&self.no_nodes)
+    }
+
+    /// The node on whose behalf an object exists. A cluster-wide object of the GitOps repository
+    /// has none.
+    pub fn owner_of(&self, found: &RenderedObject) -> Result<Option<NodeId>> {
+        let object = &found.object;
+        let Some(namespace) = namespace_of(object) else {
+            let repository = found.origin.repository.as_deref().unwrap_or_default();
+            let nodes = self.nodes_of(repository);
+            return Ok(nodes.first().filter(|_| nodes.len() == 1).cloned());
+        };
+        let own = self.places.node(namespace, &[name_of(object)])?;
+        let known = self.kinds().get(&kind_key(object));
+        let is_shared =
+            own.kind() == NodeKind::Platform && known.is_some_and(|known| known.named_after_owner);
+        if !is_shared {
+            return Ok(Some(own));
+        }
+        let owner = self.places.owner_named(name_of(object))?;
+        Ok(Some(owner.unwrap_or(own)))
+    }
+
+    /// The node and the account of a reader in the table of kinds, or `None` when its namespace is
+    /// not rendered.
+    pub fn reader(&self, reader: &str, own_namespace: &str) -> Result<Option<(NodeId, String)>> {
+        let (namespace, account) = reader.split_once('/').unwrap_or((own_namespace, reader));
+        if !self.places.is_rendered(namespace) {
+            return Ok(None);
+        }
+        let node = self.places.node(namespace, &[account])?;
+        Ok(Some((node, account.to_owned())))
     }
 
     pub fn config_map(&self, namespace: &str, name: &str) -> Option<&'a Value> {

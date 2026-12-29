@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use baukit_cli::{
     platform::{
-        edges::{MapConfig, direct_calls},
+        edges::{MapConfig, custom_resources, direct_calls},
         graph::{Edge, EdgeKind, EvidenceType, Graph},
         lock::Lock,
         render::{ChartAccess, RenderRequest, Rendered, RenderedObject, Revisions, render},
@@ -335,6 +335,10 @@ fn calls(rendered: &Rendered) -> Result<Graph> {
     direct_calls(rendered, &MapConfig::built_in()?, "example")
 }
 
+fn requests(rendered: &Rendered) -> Result<Graph> {
+    custom_resources(rendered, &MapConfig::built_in()?, "example")
+}
+
 /// Every pair of nodes with a call that the configuration states.
 fn configured(graph: &Graph) -> BTreeSet<(String, String)> {
     let is_address = |edge: &&Edge| {
@@ -445,7 +449,10 @@ fn the_name_of_a_job_and_a_secret_value_never_reach_the_graph() -> Result<()> {
     let tools = OfflineTools::new()?;
     let platform = Platform::new(&tools)?;
     let mut rendered = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
-    let first = calls(&rendered)?.to_json()?;
+    let both = |rendered: &Rendered| -> Result<String> {
+        Ok(calls(rendered)?.to_json()? + &requests(rendered)?.to_json()?)
+    };
+    let first = both(&rendered)?;
     assert!(first.contains("--source"));
     assert!(!first.contains(MARKER));
     assert!(!first.contains("ENC["));
@@ -457,6 +464,83 @@ fn the_name_of_a_job_and_a_secret_value_never_reach_the_graph() -> Result<()> {
         .and_then(|found| found.object.pointer_mut("/metadata/name"))
         .context("no Job is rendered")?;
     *job = json!("orders-import-1700000000");
-    assert_eq!(calls(&rendered)?.to_json()?, first);
+    assert_eq!(both(&rendered)?, first);
+    Ok(())
+}
+
+#[test]
+fn a_certificate_leads_to_its_authority_and_a_self_signed_one_to_nobody() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let mut rendered = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    let graph = requests(&rendered)?;
+    let certificates = "cert-manager.io/Certificate";
+    let askers: Vec<_> = graph
+        .edges()
+        .filter(|edge| edge.via.contains(certificates))
+        .map(|edge| (edge.from.to_string(), edge.to.to_string()))
+        .collect();
+    assert_eq!(
+        askers,
+        [
+            pair("app/orders", "platform/cert-manager"),
+            pair("app/suite-hub", "platform/cert-manager"),
+            pair("platform/edge-proxy", "platform/cert-manager"),
+        ]
+    );
+    let mut outside: Vec<_> = graph
+        .edges()
+        .filter(|edge| edge.from.to_string() == "platform/cert-manager")
+        .map(|edge| {
+            let hosts = edge.external.iter().flat_map(|call| call.hosts.clone());
+            let owners = edge.on_behalf_of.iter().map(ToString::to_string);
+            (hosts.collect::<Vec<_>>(), owners.collect::<Vec<_>>())
+        })
+        .collect();
+    outside.sort();
+    let owners = ["app/orders".to_owned(), "platform/edge-proxy".to_owned()];
+    assert_eq!(
+        outside,
+        ["acme.ca.example", "api.cloudflare.com"]
+            .map(|host| (vec![host.to_owned()], owners.to_vec()))
+    );
+
+    rendered.objects.reverse();
+    assert_eq!(requests(&rendered)?.to_json()?, graph.to_json()?);
+    Ok(())
+}
+
+#[test]
+fn an_unknown_kind_fails_and_names_its_file() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    fs::write(
+        platform.path("platform/platform/widget.yaml"),
+        format!(
+            "apiVersion: widgets.example/v1\nkind: Widget\nmetadata: {{name: main, namespace: \
+             edge-proxy}}\nspec: {{token: {MARKER}}}\n"
+        ),
+    )?;
+    let rendered = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    let error = requests(&rendered)
+        .err()
+        .context("the kind counts as known")?;
+    let text = format!("{error:?}");
+    assert!(
+        text.contains("widgets.example/Widget: Widget/edge-proxy/main in platform/widget.yaml"),
+        "{text}"
+    );
+    assert!(!text.contains(MARKER));
+
+    let known = MapConfig::from_toml(
+        "[kinds.\"widgets.example/Widget\"]\nreaders = [\"cert-manager/widgets\"]\nrole = \
+         \"request\"\n",
+    )?;
+    let graph = custom_resources(&rendered, &known, "example")?;
+    assert!(
+        graph
+            .edges()
+            .any(|edge| edge.via.contains("widgets.example/Widget"))
+    );
     Ok(())
 }

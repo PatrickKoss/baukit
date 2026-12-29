@@ -6,12 +6,13 @@
 
 mod app;
 mod charts;
+mod files;
 mod release;
 mod sources;
 mod step;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     path::{Path, PathBuf},
 };
 
@@ -27,6 +28,7 @@ use crate::policy::{
 };
 pub use app::AppFiles;
 pub use charts::ChartAccess;
+use files::Files;
 use sources::{SourceFolder, Sources, repository_of};
 use step::{Step, Stop, below, gap};
 
@@ -69,6 +71,9 @@ pub struct Origin {
     pub repository: Option<String>,
     /// The folder of the Flux Kustomization, relative to the root of the repository.
     pub path: String,
+    /// The file that holds the object, or the `HelmRelease` that wrote it. `None` when no file or
+    /// several hold one of that kind and name.
+    pub file: Option<String>,
     /// `<namespace>/<name>` of the `HelmRelease` whose chart wrote the object.
     pub release: Option<String>,
 }
@@ -136,6 +141,7 @@ pub fn render(request: &RenderRequest, tools: &impl Tools) -> Result<Rendered> {
         apps: BTreeMap::new(),
         gaps: BTreeSet::new(),
         done: BTreeSet::new(),
+        files: BTreeMap::new(),
     };
     walk.bootstrap()?;
     while let Some(key) = walk.next() {
@@ -165,6 +171,8 @@ struct Walk<'a, T> {
     apps: BTreeMap<String, AppFiles>,
     gaps: BTreeSet<String>,
     done: BTreeSet<ObjectKey>,
+    /// By the folder of the source.
+    files: BTreeMap<PathBuf, Files>,
 }
 
 impl<T: Tools> Walk<'_, T> {
@@ -224,7 +232,10 @@ impl<T: Tools> Walk<'_, T> {
                 release: Some(format!("{}/{}", key.namespace, key.name)),
                 ..origin
             };
-            self.add(objects, &origin);
+            self.add(objects.into_iter().map(|object| RenderedObject {
+                object,
+                origin: origin.clone(),
+            }));
             return Ok(());
         }
         let kind = text(&object, "/spec/sourceRef/kind").unwrap_or_default();
@@ -278,19 +289,32 @@ impl<T: Tools> Walk<'_, T> {
             _ => return gap(format!("flux build failed for {label}")),
         };
         let target = text(kustomization, "/spec/targetNamespace");
-        let objects = objects
-            .into_iter()
-            .map(|object| match target {
-                Some(target) => in_namespace(object, target),
-                None => object,
-            })
-            .collect();
         let origin = Origin {
             repository: folder.repository.clone(),
             path: relative.trim_start_matches("./").to_owned(),
+            file: None,
             release: None,
         };
-        self.add(objects, &origin);
+        let files = match self.files.entry(folder.path.clone()) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(open) => open.insert(Files::read(&folder.path)?),
+        };
+        let found: Vec<RenderedObject> = objects
+            .into_iter()
+            .map(|object| {
+                let object = match target {
+                    Some(target) => in_namespace(object, target),
+                    None => object,
+                };
+                let file = files.of(kind_of(&object), name_of(&object), &origin.path);
+                let origin = Origin {
+                    file,
+                    ..origin.clone()
+                };
+                RenderedObject { object, origin }
+            })
+            .collect();
+        self.add(found);
         self.read_app_files(folder);
         Ok(())
     }
@@ -359,11 +383,9 @@ impl<T: Tools> Walk<'_, T> {
             .map(|found| &found.object)
     }
 
-    fn add(&mut self, objects: Vec<Value>, origin: &Origin) {
-        for object in objects {
-            let origin = origin.clone();
-            self.objects
-                .insert(ObjectKey::of(&object), RenderedObject { object, origin });
+    fn add(&mut self, objects: impl IntoIterator<Item = RenderedObject>) {
+        for found in objects {
+            self.objects.insert(ObjectKey::of(&found.object), found);
         }
     }
 }

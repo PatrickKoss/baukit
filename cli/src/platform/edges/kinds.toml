@@ -1,0 +1,180 @@
+# Which controller acts on a kind of custom resource. `readers` are `<namespace>/<account>`, and an
+# account alone runs in the namespace of the object. `address` is the field with the outside address
+# that the first reader calls. `named_after_owner` marks kinds that several apps keep in one shared
+# namespace, where the name of the object starts with the name of its owner.
+
+["acme.cert-manager.io/Order"]
+readers = ["cert-manager/cert-manager"]
+role = "platform"
+
+["barmancloud.cnpg.io/ObjectStore"]
+readers = ["cnpg-system/plugin-barman-cloud", "postgres-cluster"]
+role = "request"
+address = "/spec/configuration/endpointURL"
+named_after_owner = true
+
+["cert-manager.io/Certificate"]
+readers = ["cert-manager/cert-manager"]
+role = "request"
+
+["cert-manager.io/CertificateRequest"]
+readers = ["cert-manager/cert-manager"]
+role = "platform"
+
+["cert-manager.io/ClusterIssuer"]
+readers = ["cert-manager/cert-manager"]
+role = "platform"
+
+["cert-manager.io/Issuer"]
+readers = ["cert-manager/cert-manager"]
+role = "platform"
+
+["flagger.app/Canary"]
+readers = ["flagger-system/flagger"]
+role = "request"
+
+["flagger.app/MetricTemplate"]
+readers = ["flagger-system/flagger"]
+role = "request"
+
+["gateway.networking.k8s.io/Gateway"]
+readers = ["traefik/traefik"]
+role = "request"
+
+["gateway.networking.k8s.io/GatewayClass"]
+readers = ["traefik/traefik"]
+role = "platform"
+
+["gateway.networking.k8s.io/HTTPRoute"]
+readers = ["traefik/traefik"]
+role = "request"
+
+["helm.toolkit.fluxcd.io/HelmRelease"]
+readers = ["flux-system/helm-controller"]
+role = "delivery"
+
+["kustomize.toolkit.fluxcd.io/Kustomization"]
+readers = ["flux-system/kustomize-controller"]
+role = "delivery"
+
+["monitoring.coreos.com/Alertmanager"]
+readers = ["observability/kube-prometheus-stack-operator"]
+role = "platform"
+
+["monitoring.coreos.com/AlertmanagerConfig"]
+readers = ["observability/kube-prometheus-stack-operator"]
+role = "platform"
+
+["monitoring.coreos.com/PodMonitor"]
+readers = ["observability/kube-prometheus-stack-operator"]
+role = "request"
+
+["monitoring.coreos.com/Prometheus"]
+readers = ["observability/kube-prometheus-stack-operator"]
+role = "platform"
+
+["monitoring.coreos.com/PrometheusRule"]
+readers = ["observability/kube-prometheus-stack-operator"]
+role = "request"
+
+["monitoring.coreos.com/ServiceMonitor"]
+readers = ["observability/kube-prometheus-stack-operator"]
+role = "request"
+
+["notification.toolkit.fluxcd.io/Alert"]
+readers = ["flux-system/notification-controller"]
+role = "delivery"
+
+["notification.toolkit.fluxcd.io/Provider"]
+readers = ["flux-system/notification-controller"]
+role = "delivery"
+address = "/spec/address"
+
+["policies.kyverno.io/GeneratingPolicy"]
+readers = ["kyverno/kyverno-background-controller", "kyverno/kyverno-admission-controller"]
+role = "platform"
+
+["policies.kyverno.io/ImageValidatingPolicy"]
+readers = ["kyverno/kyverno-admission-controller", "kyverno/kyverno-reports-controller"]
+role = "platform"
+
+["policies.kyverno.io/MutatingPolicy"]
+readers = ["kyverno/kyverno-admission-controller", "kyverno/kyverno-reports-controller"]
+role = "platform"
+
+["policies.kyverno.io/PolicyException"]
+readers = ["kyverno/kyverno-admission-controller", "kyverno/kyverno-reports-controller"]
+role = "platform"
+
+["policies.kyverno.io/ValidatingPolicy"]
+readers = ["kyverno/kyverno-admission-controller", "kyverno/kyverno-reports-controller"]
+role = "platform"
+
+["postgresql.cnpg.io/Backup"]
+readers = ["cnpg-system/cloudnative-pg", "postgres-cluster"]
+role = "request"
+
+["postgresql.cnpg.io/Cluster"]
+readers = ["cnpg-system/cloudnative-pg", "cnpg-system/plugin-barman-cloud"]
+role = "request"
+
+["postgresql.cnpg.io/Database"]
+readers = ["postgres-cluster"]
+role = "request"
+named_after_owner = true
+
+["postgresql.cnpg.io/DatabaseRole"]
+readers = ["cnpg-system/cloudnative-pg", "postgres-cluster"]
+role = "request"
+named_after_owner = true
+
+["postgresql.cnpg.io/ImageCatalog"]
+readers = ["cnpg-system/cloudnative-pg"]
+role = "platform"
+
+["postgresql.cnpg.io/Pooler"]
+readers = ["cnpg-system/cloudnative-pg"]
+role = "request"
+
+["postgresql.cnpg.io/ScheduledBackup"]
+readers = ["cnpg-system/cloudnative-pg"]
+role = "request"
+
+["source.toolkit.fluxcd.io/GitRepository"]
+readers = ["flux-system/source-controller"]
+role = "delivery"
+address = "/spec/url"
+
+["source.toolkit.fluxcd.io/HelmChart"]
+readers = ["flux-system/source-controller"]
+role = "delivery"
+
+["source.toolkit.fluxcd.io/HelmRepository"]
+readers = ["flux-system/source-controller"]
+role = "delivery"
+address = "/spec/url"
+
+["source.toolkit.fluxcd.io/OCIRepository"]
+readers = ["flux-system/source-controller"]
+role = "delivery"
+address = "/spec/url"
+
+["tailscale.com/ProxyClass"]
+readers = ["tailscale/operator"]
+role = "platform"
+
+["traefik.io/IngressRoute"]
+readers = ["traefik/traefik"]
+role = "request"
+
+["traefik.io/Middleware"]
+readers = ["traefik/traefik"]
+role = "request"
+
+["traefik.io/TLSOption"]
+readers = ["traefik/traefik"]
+role = "platform"
+
+["traefik.io/TLSStore"]
+readers = ["traefik/traefik"]
+role = "platform"

@@ -12,6 +12,8 @@ use crate::{
     policy::documents,
 };
 
+mod custom_resources;
+
 const APPS: &str = r#"
 apiVersion: v1
 kind: Namespace
@@ -47,6 +49,7 @@ fn rendered(manifests: &[&str]) -> Result<Rendered> {
                 origin: Origin {
                     repository: None,
                     path: "apps".to_owned(),
+                    file: None,
                     release: None,
                 },
             });
