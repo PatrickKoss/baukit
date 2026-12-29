@@ -39,10 +39,21 @@ function mockTabs({
   );
 }
 
+const MockPage = mockPage('page');
+let mockHeaderShown = false;
+function mockStack({
+  screenLayout,
+}: {
+  readonly screenLayout: (page: object) => ReactElement;
+}): ReactElement {
+  const options = { headerShown: mockHeaderShown };
+  return screenLayout({ route: { name: 'page' }, options, children: <MockPage /> });
+}
+
 jest.mock('expo-router', () => {
   const guard = { Protected: () => null, Screen: () => null };
   return {
-    Stack: Object.assign(mockPage('page'), guard),
+    Stack: Object.assign(mockStack, guard),
     Tabs: Object.assign(mockTabs, guard),
   };
 });
@@ -58,6 +69,9 @@ jest.mock('./local-data', () => ({
   AuthenticatedLocalDataProvider: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('./navigation-shell', () => ({ NavigationBar: () => null }));
+jest.mock('./page-of-one-account', () => ({
+  pageOfOneAccount: ({ children }: PropsWithChildren) => children,
+}));
 jest.mock('./profile-menu', () => ({
   useProfileMenu: () => ({
     profile: { label: 'Profile', initials: 'A' },
@@ -85,6 +99,7 @@ function Phone({ children }: PropsWithChildren): ReactElement {
 
 beforeEach(async () => {
   await initializeI18n('en');
+  mockHeaderShown = false;
   mockProfileError = undefined;
   mockSignOutFailed = false;
   mockMounted.mockClear();
@@ -100,6 +115,18 @@ it('starts the notice about the account below the top inset, and the page right 
 
   expect(screen.getByTestId('profile-failure')).toHaveStyle({ paddingTop: INSET + medium });
   expect(screen.getByTestId('page')).toHaveStyle({ paddingTop: 0 });
+  expect(mockMounted).toHaveBeenCalledTimes(1);
+});
+
+it('shows the notice about the account below the header of a page, which adds the top inset itself', async () => {
+  mockHeaderShown = true;
+  const { rerender } = await render(<RootLayout />, { wrapper: Phone });
+
+  mockProfileError = new Error('offline');
+  await rerender(<RootLayout />);
+
+  expect(screen.getByTestId('profile-failure')).toHaveStyle({ paddingTop: medium });
+  expect(screen.getByTestId('page')).toHaveStyle({ paddingTop: INSET });
   expect(mockMounted).toHaveBeenCalledTimes(1);
 });
 
