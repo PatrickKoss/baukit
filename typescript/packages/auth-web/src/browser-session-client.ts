@@ -1,7 +1,6 @@
 import type { LoginOptions } from './login-options.js';
 import {
   browserSessionEnvironment,
-  readEndSessionUrl,
   readSessionMessage,
   type AccountHint,
   type BrowserSessionClientConfig,
@@ -20,7 +19,6 @@ import {
   removeErasedCookie,
   requestLogout,
   type LogoutTransport,
-  type RunningLogout,
 } from './logout-request.js';
 import { isFreshToken, localSession, memoryToken, unexpiredTokenOr } from './memory-token.js';
 import { OidcClient, type AuthorizationCallback } from './oidc-client.js';
@@ -28,12 +26,13 @@ import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { ProviderSignOut } from './provider-sign-out.js';
 import { continueSignInOrThrow } from './repeated-sign-in.js';
 import { refreshLeewayMs } from './refresh-leeway.js';
+import { RunningLogouts } from './running-logouts.js';
 import { SessionBackend } from './session-backend.js';
 import { SessionDoubt } from './session-doubt.js';
 import { SessionHandoff } from './session-handoff.js';
 import { SessionOrder } from './session-order.js';
 import { SessionRecord } from './session-record.js';
-import { readJson } from './session-response.js';
+import { readLogoutAnswer } from './session-response.js';
 import {
   sessionExpiredEvent,
   SessionListeners,
@@ -44,8 +43,6 @@ import {
 } from './session-events.js';
 import { SessionTurns } from './session-turns.js';
 import { UnfinishedSignIn } from './unfinished-sign-in.js';
-
-const HTTP_NO_CONTENT = 204;
 
 /**
  * Browser sign-in against the product backend's `/auth/session` routes. The
@@ -66,13 +63,16 @@ export class BrowserSessionClient {
   private readonly handoff = new SessionHandoff();
   private readonly channel: SessionChannel | undefined;
   private readonly listeners = new SessionListeners();
+  private readonly logouts = new RunningLogouts({
+    replaced: (subject) => this.replaced(subject),
+    hasSession: () => this.hasSession(),
+  });
   private readonly otherErasures = new SessionListeners<ErasedProfile>();
   private token: MemoryToken | undefined;
   /** The account this tab shows. The account hint can already name the one from another tab. */
   private subject: string | undefined;
   private callbackPromise: Promise<boolean> | undefined;
   private refreshPromise: Promise<string | undefined> | undefined;
-  private runningLogout: RunningLogout | undefined;
   private revision = 0;
   /** Counts the sign-outs that began in this tab. */
   private clearings = 0;
@@ -227,21 +227,11 @@ export class BrowserSessionClient {
    * `onSignedOut` does not run then. For another account `account_changed` already told the listeners.
    */
   public logout(options: LogoutOptions = {}): Promise<boolean> {
-    const running = this.runningLogout;
-    if (running !== undefined && !this.replaced(running.subject)) {
-      if (!running.isEnded()) return running.result;
-      if (!this.hasSession()) return Promise.resolve(false);
-    }
     const { subject } = this;
-    let isEnded = false;
-    const onEnded = () => {
-      isEnded = true;
-    };
-    const result = this.endSession(subject, options, onEnded).finally(() => {
-      if (this.runningLogout?.result === result) this.runningLogout = undefined;
+    return this.logouts.run({
+      subject,
+      end: (onEnded) => this.endSession(subject, options, onEnded),
     });
-    this.runningLogout = { subject, isEnded: () => isEnded, result };
-    return result;
   }
 
   /**
@@ -316,9 +306,7 @@ export class BrowserSessionClient {
     if (answer.status === 'replaced') return false;
     onEnded();
     await options.onSignedOut?.();
-    const { response } = answer;
-    const isNamed = response !== undefined && response.status !== HTTP_NO_CONTENT;
-    const endSessionUrl = isNamed ? readEndSessionUrl(await readJson(response)) : undefined;
+    const endSessionUrl = await readLogoutAnswer(answer.response);
     return this.providerSignOut.leave(endSessionUrl, options);
   }
 
