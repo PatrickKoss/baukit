@@ -304,7 +304,6 @@
 - Allow development reconciliation of `verifyEmail` and `resetPasswordAllowed`.
 
 ## [0.7.0] - tag v0.7.0
-Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.7.0
 2026-10-04
@@ -312,7 +311,6 @@ baukit 0.7.0
 - Grant and reconcile manage-users for backend account deletion.
 
 ## [0.5.0] - tag v0.5.0
-Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.5.0
 2026-09-28
@@ -320,7 +318,6 @@ baukit 0.5.0
 - Add `js/theme-preferences.js` to `baukit-accessible`. It reads an `ap1` appearance hint from the OAuth `state`, or from `client_data` after a form post, pins light or dark mode, and exposes the app's colors as `--baukit-auth-primary`, `--baukit-auth-secondary`, and `--baukit-auth-on-primary`.
 
 ## [0.3.0] - tag v0.3.0
-Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.3.0
 2026-09-04
