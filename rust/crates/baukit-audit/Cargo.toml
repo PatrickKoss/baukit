@@ -59,7 +59,7 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-baukit-config.workspace = true
+baukit-config = { path = "../baukit-config" }
 baukit-audit = { path = ".", features = ["activity", "archive-job", "test-support"] }
 baukit-core = { path = "../baukit-core" }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
