@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/baukit-archive-s3",
   "crates/baukit-audit",
   "crates/baukit-auth",
   "crates/baukit-core",
@@ -67,9 +68,11 @@ baukit-sync = { version = "=0.52.0", path = "crates/baukit-sync" }
 baukit-test = { version = "=0.52.0", path = "crates/baukit-test", default-features = false }
 baukit-telemetry = { version = "=0.52.0", path = "crates/baukit-telemetry", default-features = false }
 baukit-trace = { version = "=0.52.0", path = "crates/baukit-trace" }
+bytes = "1.12.2"
 config = "0.15.27"
 dotenvy = "0.15.7"
 http = "1.5.0"
+http-body-util = "0.1.5"
 hyper = "1.11.1"
 hyper-util = "0.1.21"
 jiff = { version = "1.0.0", features = ["serde"] }
@@ -78,6 +81,7 @@ jsonschema = { version = "0.58.5", default-features = false }
 metrics = "0.24.6"
 metrics-exporter-prometheus = "0.18.3"
 metrics-util = "0.20.4"
+object_store = { version = "0.14.3", default-features = false, features = ["aws-base", "aws-lc-rs"] }
 opentelemetry = "0.33.0"
 opentelemetry-otlp = { version = "0.33.0", default-features = false, features = ["grpc-tonic", "trace"] }
 opentelemetry_sdk = "0.33.0"

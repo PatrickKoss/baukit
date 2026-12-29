@@ -1,6 +1,7 @@
 [advisories]
 ignore = [
   { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar is unmaintained with no patched release; reached only through testcontainers 0.28.0, used by baukit-test as test support; remove when testcontainers ships testcontainers-rs#1006" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no patched release; reached only through object_store 0.14.3, used by baukit-archive-s3; remove when object_store drops chrono" },
 ]
 
 [licenses]

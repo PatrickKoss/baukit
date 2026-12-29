@@ -14,7 +14,7 @@ free of product-specific logic.
 ## Layout
 
 ```text
-rust/crates/        baukit-audit, -auth, -config, -core, -credential-vault, -data-subject, -egress, -erasure,
+rust/crates/        baukit-archive-s3, -audit, -auth, -config, -core, -credential-vault, -data-subject, -egress, -erasure,
                     -events, -flags, -http, -integrations, -jobs, -mcp, -openapi, -ops, -push, -ratelimit,
                     -resilience, -runtime, -sim, -suite, -sync, -telemetry, -test, -trace
 rust/fuzz           cargo-fuzz targets for decoders of untrusted bytes

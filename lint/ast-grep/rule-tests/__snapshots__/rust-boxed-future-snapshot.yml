@@ -36,6 +36,84 @@ snapshots:
       style: secondary
       start: 52
       end: 92
+  "impl crate::HttpService for Connector { fn call(&self) -> Pin<Box<dyn Future<Output = Answer> + Send>> { todo!() } }\n":
+    labels:
+    - source: Pin<Box<dyn Future<Output = Answer> + Send>>
+      style: primary
+      start: 58
+      end: 102
+    - source: Pin
+      style: secondary
+      start: 58
+      end: 61
+    - source: Box
+      style: secondary
+      start: 62
+      end: 65
+    - source: <dyn Future<Output = Answer> + Send>
+      style: secondary
+      start: 65
+      end: 101
+    - source: Box<dyn Future<Output = Answer> + Send>
+      style: secondary
+      start: 62
+      end: 101
+    - source: Box<dyn Future<Output = Answer> + Send>
+      style: secondary
+      start: 62
+      end: 101
+  "impl object_store::client::HttpService for Connector { fn call(&self) -> Answer { let work: Pin<Box<dyn Future<Output = Answer>>> = todo!(); } }\n":
+    labels:
+    - source: Pin<Box<dyn Future<Output = Answer>>>
+      style: primary
+      start: 92
+      end: 129
+    - source: Pin
+      style: secondary
+      start: 92
+      end: 95
+    - source: Box
+      style: secondary
+      start: 96
+      end: 99
+    - source: <dyn Future<Output = Answer>>
+      style: secondary
+      start: 99
+      end: 128
+    - source: Box<dyn Future<Output = Answer>>
+      style: secondary
+      start: 96
+      end: 128
+    - source: Box<dyn Future<Output = Answer>>
+      style: secondary
+      start: 96
+      end: 128
+  "impl object_store::client::HttpService for Connector { fn other(&self) -> Pin<Box<dyn Future<Output = Answer> + Send>> { todo!() } }\n":
+    labels:
+    - source: Pin<Box<dyn Future<Output = Answer> + Send>>
+      style: primary
+      start: 74
+      end: 118
+    - source: Pin
+      style: secondary
+      start: 74
+      end: 77
+    - source: Box
+      style: secondary
+      start: 78
+      end: 81
+    - source: <dyn Future<Output = Answer> + Send>
+      style: secondary
+      start: 81
+      end: 117
+    - source: Box<dyn Future<Output = Answer> + Send>
+      style: secondary
+      start: 78
+      end: 117
+    - source: Box<dyn Future<Output = Answer> + Send>
+      style: secondary
+      start: 78
+      end: 117
   "impl<S> Service<Request> for Timeout<S> { type Other = Pin<Box<dyn Future<Output = Response> + Send>>; }\n":
     labels:
     - source: Pin<Box<dyn Future<Output = Response> + Send>>

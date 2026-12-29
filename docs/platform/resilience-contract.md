@@ -228,6 +228,7 @@ behind a shared client does not block the others.
 | `keycloak-admin` | identity deletion | `baukit-erasure/src/egress.rs` |
 | `mcp-introspection` | MCP token introspection | `baukit-mcp/src/introspection.rs` |
 | `flagd` | feature flags over OFREP | `baukit-flags/src/ofrep.rs` |
+| `audit-archive` | archived audit entries in S3 | `baukit-archive-s3/src/store.rs` |
 
 ### Naming a new destination
 
