@@ -103,22 +103,27 @@ describe('a new token', () => {
     expect(newTokenForm(KNOWN)).toEqual({
       name: '',
       permissions: ['items:read'],
+      writeLimitPerDay: '',
+      spendLimitPerDay: '',
       expiresInDays: 90,
     });
   });
 
   it('names the fields that the server would refuse', () => {
-    const form = { name: 'Backup', permissions: ['items:read'], expiresInDays: 365 };
-    expect(invalidTokenFields(form)).toEqual([]);
-    expect(invalidTokenFields({ name: ' ', permissions: [], expiresInDays: 0 })).toEqual([
+    const form = { ...newTokenForm(KNOWN), name: 'Backup', expiresInDays: 365 };
+    expect(invalidTokenFields(KNOWN, form)).toEqual([]);
+    const wrong = { name: ' ', permissions: [], writeLimitPerDay: '0', spendLimitPerDay: 'x' };
+    expect(invalidTokenFields(KNOWN, { ...wrong, expiresInDays: 0 })).toEqual([
       'name',
       'permissions',
+      'writeLimitPerDay',
+      'spendLimitPerDay',
       'expiresInDays',
     ]);
-    expect(invalidTokenFields({ ...form, name: '🔑'.repeat(100) })).toEqual([]);
-    expect(invalidTokenFields({ ...form, name: '🔑'.repeat(101) })).toEqual(['name']);
-    expect(invalidTokenFields({ ...form, expiresInDays: 366 })).toEqual(['expiresInDays']);
-    expect(invalidTokenFields({ ...form, expiresInDays: 1.5 })).toEqual(['expiresInDays']);
+    expect(invalidTokenFields(KNOWN, { ...form, name: '🔑'.repeat(100) })).toEqual([]);
+    expect(invalidTokenFields(KNOWN, { ...form, name: '🔑'.repeat(101) })).toEqual(['name']);
+    expect(invalidTokenFields(KNOWN, { ...form, expiresInDays: 366 })).toEqual(['expiresInDays']);
+    expect(invalidTokenFields(KNOWN, { ...form, expiresInDays: 1.5 })).toEqual(['expiresInDays']);
   });
 });
 
@@ -131,14 +136,6 @@ describe('a changed grant', () => {
       permissions: ['items:read', 'old:read'],
       expiresAt: '2027-03-01T10:00:00.123456Z',
     });
-  });
-
-  it('leaves out the daily limits that the form does not show, so the server keeps them', () => {
-    const limited = { ...GRANT, writeLimitPerDay: 20, spendLimitPerDay: 50 };
-    const form = { ...grantForm(limited), label: 'Phone' };
-    const change = grantChange(limited, form, NOW);
-    expect(change).not.toHaveProperty('writeLimitPerDay');
-    expect(change).not.toHaveProperty('spendLimitPerDay');
   });
 
   it('is not changed by a scope that was unchecked and checked again', () => {
@@ -165,11 +162,10 @@ describe('a changed grant', () => {
 
   it('may have no permission, but no label over 100 characters and no expiry over 365 days', () => {
     const form = grantForm(GRANT);
-    expect(invalidGrantFields({ ...form, permissions: [] })).toEqual([]);
-    expect(invalidGrantFields({ ...form, label: 'a'.repeat(101), expiresInDays: 366 })).toEqual([
-      'label',
-      'expiresAt',
-    ]);
+    expect(invalidGrantFields(KNOWN, { ...form, permissions: [] })).toEqual([]);
+    expect(
+      invalidGrantFields(KNOWN, { ...form, label: 'a'.repeat(101), expiresInDays: 366 }),
+    ).toEqual(['label', 'expiresAt']);
   });
 });
 
@@ -210,6 +206,11 @@ describe('a failure', () => {
       refused(409, 'api_token_limit_reached', { limit: 20 }),
       { code: 'token_limit_reached', limit: 20 },
     ],
+    [
+      refused(429, 'grant_limit_reached', { limit: 20, resetsAt: '2026-12-26T00:00:00Z' }),
+      { code: 'daily_limit_reached', resetAt: Date.parse('2026-12-26T00:00:00Z') },
+    ],
+    [refused(409, 'operation_id_reused'), { code: 'operation_id_reused' }],
     [refused(404, 'agent_grant_not_found'), { code: 'not_found' }],
     [refused(404, 'api_token_not_found'), { code: 'not_found' }],
     [refused(401, 'unauthorized'), { code: 'signed_out' }],
