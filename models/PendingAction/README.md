@@ -1,4 +1,4 @@
-# M-21 PendingAction
+# M-23 PendingAction
 
 An agent wants to write or send, and the user set its grant to "ask me first". The question is stored as a
 pending action, and the user approves or rejects it on one of two devices. Meanwhile the agent repeats its

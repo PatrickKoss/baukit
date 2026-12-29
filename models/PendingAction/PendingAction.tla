@@ -1,5 +1,5 @@
 ---------------------------- MODULE PendingAction ----------------------------
-\* M-21: an action of an agent that waits until the user approves it.
+\* M-23: an action of an agent that waits until the user approves it.
 \* Guards: rust/crates/baukit-auth/src/client_grant/recheck.rs
 \* Guards: rust/crates/baukit-auth/src/client_grant/recheck/postgres.rs
 \* Mutant: models/PendingAction/PendingAction.tla: `ClaimGuard = "state" => state[a] = "pending"` -> `TRUE`
