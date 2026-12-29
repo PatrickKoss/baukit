@@ -3,24 +3,16 @@
 use std::path::Path;
 
 use anyhow::Result;
-use proc_macro2::{Delimiter, LexError, TokenStream, TokenTree};
+use proc_macro2::LexError;
 
 use super::NAME;
 use crate::{
-    check::{
-        Finding,
-        rust_tokens::{after_item, is_punct, is_test_attribute},
+    check::Finding,
+    compliance::inventory::{
+        egress_clients::{self, EgressCall},
+        product::{BACKEND, EGRESS_CLIENTS, relative, rust_sources},
     },
-    compliance::inventory::product::{BACKEND, EGRESS_CLIENTS, relative, rust_sources},
 };
-
-const CONSTRUCTORS: [&str; 2] = ["new", "with_resolver"];
-
-#[derive(Debug, PartialEq, Eq)]
-struct UnreadableName {
-    line: usize,
-    constructor: String,
-}
 
 pub(super) fn findings(root: &Path) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
@@ -51,91 +43,22 @@ pub(super) fn findings(root: &Path) -> Result<Vec<Finding>> {
     Ok(findings)
 }
 
-fn unreadable_names(source: &str) -> Result<Vec<UnreadableName>, LexError> {
-    let mut found = Vec::new();
-    visit(source.parse()?, &mut found);
-    Ok(found)
-}
-
-fn visit(stream: TokenStream, found: &mut Vec<UnreadableName>) {
-    let tokens: Vec<TokenTree> = stream.into_iter().collect();
-    let mut rest = tokens.as_slice();
-    while let [first, following @ ..] = rest {
-        if is_test_attribute(rest) {
-            rest = after_item(following);
-            continue;
-        }
-        rest = following;
-        match first {
-            TokenTree::Group(group) => visit(group.stream(), found),
-            TokenTree::Ident(client) if EGRESS_CLIENTS.iter().any(|name| client == name) => {
-                if let Some((constructor, arguments)) = constructor(following)
-                    && !names_a_literal(arguments)
-                {
-                    found.push(UnreadableName {
-                        line: client.span().start().line,
-                        constructor: format!("{client}::{constructor}"),
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The constructor after a client type, `::new` or `::<R>::new`, and what follows it.
-fn constructor(tokens: &[TokenTree]) -> Option<(String, &[TokenTree])> {
-    let path = after_separator(tokens)?;
-    let path = match path {
-        [open, ..] if is_punct(open, '<') => after_separator(after_generics(path)?)?,
-        path => path,
-    };
-    let [TokenTree::Ident(name), rest @ ..] = path else {
-        return None;
-    };
-    CONSTRUCTORS
-        .iter()
-        .any(|constructor| name == constructor)
-        .then(|| (name.to_string(), rest))
-}
-
-fn after_separator(tokens: &[TokenTree]) -> Option<&[TokenTree]> {
-    match tokens {
-        [first, second, rest @ ..] if is_punct(first, ':') && is_punct(second, ':') => Some(rest),
-        _ => None,
-    }
-}
-
-fn after_generics(tokens: &[TokenTree]) -> Option<&[TokenTree]> {
-    let mut depth = 0_usize;
-    for (index, token) in tokens.iter().enumerate() {
-        if is_punct(token, '<') {
-            depth += 1;
-        } else if is_punct(token, '>') {
-            depth = depth.checked_sub(1)?;
-        }
-        if depth == 0 {
-            return tokens.get(index + 1..);
-        }
-    }
-    None
-}
-
-fn names_a_literal(arguments: &[TokenTree]) -> bool {
-    let [TokenTree::Group(arguments), ..] = arguments else {
-        return false;
-    };
-    if arguments.delimiter() != Delimiter::Parenthesis {
-        return false;
-    }
-    let mut arguments = arguments.stream().into_iter();
-    let is_text = matches!(arguments.next(), Some(TokenTree::Literal(name)) if name.to_string().starts_with('"'));
-    is_text && arguments.next().is_none_or(|next| is_punct(&next, ','))
+fn unreadable_names(source: &str) -> Result<Vec<EgressCall>, LexError> {
+    Ok(egress_clients::calls(source)?
+        .into_iter()
+        .filter(|call| call.name.is_none())
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use super::super::DataInventory;
     use super::*;
+    use crate::check::{CheckConfig, CheckContext, CheckOptions, Rule};
 
     fn lines(source: &str) -> Result<Vec<usize>, LexError> {
         Ok(unreadable_names(source)?
@@ -179,6 +102,34 @@ mod tests {
     fn code_of_a_test_build_opens_no_destination() -> Result<(), LexError> {
         let source = "#[cfg(test)]\nmod tests { fn a() { GuardedClient::new(name, options) } }\nfn b() { GuardedClient::new(name, options) }";
         assert_eq!(lines(source)?, [3]);
+        Ok(())
+    }
+
+    #[test]
+    fn unreadable_source_still_produces_finding_with_file_name() -> Result<()> {
+        let root = TempDir::new()?;
+        let src = root.path().join("backend/crates/app/src");
+        fs::create_dir_all(&src)?;
+        fs::write(
+            src.join("broken.rs"),
+            "fn a() { GuardedClient::new(\"unterminated",
+        )?;
+        let config = CheckConfig::default();
+        let context = CheckContext {
+            root: root.path(),
+            config: &config,
+            options: CheckOptions::default(),
+        };
+        let found = DataInventory.run(&context)?;
+        assert!(
+            found.iter().any(|finding| {
+                finding.path.as_deref() == Some("backend/crates/app/src/broken.rs")
+                    && finding
+                        .message
+                        .contains("cannot read the egress clients of this file")
+            }),
+            "{found:?}"
+        );
         Ok(())
     }
 }

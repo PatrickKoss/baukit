@@ -10,6 +10,7 @@
 mod client_side;
 pub mod client_telemetry;
 pub mod documents;
+pub mod egress_clients;
 pub mod keys;
 pub mod model;
 mod parties;
@@ -84,7 +85,11 @@ pub fn init(root: &Path) -> Result<String> {
         bail!("{INVENTORY_PATH} already exists; edit it instead");
     }
     let product = Product::read(root)?;
-    if let Some(problem) = product.migration_problems.first() {
+    if let Some(problem) = product
+        .migration_problems
+        .first()
+        .or_else(|| product.source_problems.first())
+    {
         bail!("{}: {}", problem.path, problem.message);
     }
     fs::write(&path, skeleton(&product))
