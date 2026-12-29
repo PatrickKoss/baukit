@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import tempfile
 import threading
@@ -10,6 +11,8 @@ from unittest.mock import patch
 import suite_link_e2e as link
 
 LIB = "use a;\npub mod platform;\nmod probe;\n"
+ACCESS = 'pub const ROUTES: &[Route] = &[\n    (Method::GET, "/items", READ),\n];\n'
+SUITE_HTTP = link.REPO / "rust/crates/baukit-suite/src/adapters/http.rs"
 
 
 class OverlayTest(unittest.TestCase):
@@ -19,6 +22,9 @@ class OverlayTest(unittest.TestCase):
         self.product = root / "shop"
         self.crate = self.product / "backend/crates/shop-bin"
         (self.crate / "src").mkdir(parents=True)
+        self.access = self.product / "backend/crates/shop-api/src/access.rs"
+        self.access.parent.mkdir(parents=True)
+        self.access.write_text(ACCESS)
         (self.product / "backend/migrations").mkdir()
         (self.product / "backend/migrations/0020_platform.sql").touch()
         (self.crate / "src/lib.rs").write_text(LIB)
@@ -48,6 +54,22 @@ class OverlayTest(unittest.TestCase):
             ],
         )
         self.assertEqual([name for name in migrations if "platform" in name], migrations[:1])
+
+    def test_overlay_gives_every_suite_operation_an_access_rule(self) -> None:
+        link.overlay(self.product)
+        rules = re.findall(r'\(Method::(\w+), "(/suite/[^"]+)", (\w+)\)', self.access.read_text())
+        operations = re.findall(
+            r'^    (get|post|patch|delete),\n    path = "([^"]+)",\n(.*?)^\)\]',
+            SUITE_HTTP.read_text(),
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertEqual(
+            sorted(rules),
+            sorted(
+                (method.upper(), path, "SessionOnly" if "bearerAuth" in rest else "Public")
+                for method, path, rest in operations
+            ),
+        )
 
     def test_overlay_stops_when_the_template_moved(self) -> None:
         (self.crate / "src/compose.rs").write_text("routes(state)")

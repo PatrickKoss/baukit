@@ -612,19 +612,22 @@ prepare() {
 
 enqueue() {
   sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
-       SELECT gen_random_uuid(), 'item.created', jsonb_build_object('item_id', gen_random_uuid()), 3
+       SELECT gen_random_uuid(), 'item.created', jsonb_build_object('item_id', gen_random_uuid(),
+         'requested_by', '{\"user_id\": null, \"via\": {\"kind\": \"session\"}}'::jsonb), 3
        FROM generate_series(1, $1)" >/dev/null
 }
 
+# Waits until no item.created job is open and fails when one did not succeed.
 drain() {
-  local open
+  local open lost
   for _ in $(seq 1 "$DRAIN_SECONDS"); do
     open=$(sql "SELECT count(*) FROM job_outbox WHERE job_type = 'item.created' AND status IN ('pending', 'running')")
-    [ "$open" = 0 ] && return 0
+    [ "$open" != 0 ] || break
     sleep 1
   done
-  echo "jobs still open after ${DRAIN_SECONDS}s" >&2
-  return 1
+  [ "$open" = 0 ] || { echo "jobs still open after ${DRAIN_SECONDS}s" >&2; return 1; }
+  lost=$(sql "SELECT count(*) FROM job_outbox WHERE job_type = 'item.created' AND status <> 'succeeded'")
+  [ "$lost" = 0 ] || { echo "$lost item.created jobs did not succeed" >&2; return 1; }
 }
 
 wait_for_running() {
