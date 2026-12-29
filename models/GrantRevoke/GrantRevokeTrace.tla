@@ -2,7 +2,8 @@
 (* Trace spec for GrantRevoke. One line per request at the door, per write that
    committed or rolled back, per job that ran or was cancelled, and per change
    of the row. The log names the grant that a request used, and what became of
-   the request. See README.md. *)
+   the request. No grant has a selection yet, so a request touches all objects.
+   See README.md. *)
 EXTENDS GrantRevoke
 
 VARIABLES l
@@ -22,7 +23,7 @@ ASSUME TraceSchemaValid
 
 IsCheck ==
     /\ IsEvent("Check")
-    /\ Check(logline.args.request)
+    /\ Check(logline.args.request, Objects)
     /\ Logged(logline.state, "grant", grant'[logline.args.request])
     /\ Logged(logline.state, "phase", phase'[logline.args.request])
 
