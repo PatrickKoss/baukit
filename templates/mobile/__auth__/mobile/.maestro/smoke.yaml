@@ -1,4 +1,6 @@
 appId: ${APP_ID}
+tags:
+  - google-only # The sign-in page opens in the browser, and apksim runs no second app.
 ---
 - launchApp:
     clearState: true
