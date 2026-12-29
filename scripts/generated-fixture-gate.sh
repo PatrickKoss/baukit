@@ -510,7 +510,7 @@ mobile_checks() {
     fi
     if [[ "$flavor" == mobile-pwa-auth ]]; then
         mv "$generated_routes" "$routes"
-        rm -r "$fixture/mobile/app/(tabs)/invite"
+        rm -r "$fixture/mobile/app/(tabs)/invite" "$fixture/mobile/app/(tabs)/ticket"
         ensure_playwright_browsers
         local issuer
         issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")
@@ -688,6 +688,8 @@ for flavor in "${flavors[@]}"; do
     fi
     if [[ "$flavor" == auth ]]; then
         shared_stack_info="$fixture_parent/$flavor/shared-stack.json"
+        node scripts/web-code-page/add.mjs "$fixture/web"
+        corepack pnpm --dir "$fixture/web" build
         python3 scripts/web-session-stack.py "$fixture" --keep-stack-info "$shared_stack_info"
         python3 scripts/mcp-remote-smoke.py "$fixture" --reuse-stack "$shared_stack_info"
         teardown_shared_stack

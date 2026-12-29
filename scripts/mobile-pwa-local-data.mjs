@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { addressWithCode } from './mobile-pwa/address-with-code.mjs';
+import { heldPage } from './mobile-pwa/held-page.mjs';
 import { localData } from './mobile-pwa/local-data.mjs';
 import { STEP_TIMEOUT_MS } from './mobile-pwa/pages.mjs';
 import { AppServer } from './mobile-pwa/server.mjs';
@@ -22,7 +23,7 @@ import {
  *
  * ISSUER is the sign-in provider the export was built with. The app and the provider share its
  * port, so run it in a network of its own, for example through scripts/with-loopback-network.sh.
- * The export needs the page of scripts/mobile-pwa/add-invite-page.mjs.
+ * The export needs the pages of scripts/mobile-pwa/add-invite-page.mjs.
  */
 const CASES = {
   'local-data': localData,
@@ -30,6 +31,7 @@ const CASES = {
   'erasure-behind-another-end': erasureBehindAnotherEnd,
   'erasure-of-unselected-profile': erasureOfUnselectedProfile,
   'address-with-code': addressWithCode,
+  'held-page': heldPage,
   'slow-first-visit': slowFirstVisit,
 };
 
