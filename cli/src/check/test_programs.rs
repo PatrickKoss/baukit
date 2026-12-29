@@ -10,6 +10,7 @@ use super::{CheckContext, Finding, Rule, relative, walk};
 
 mod build_script;
 mod modules;
+mod port_sets;
 mod targets;
 
 const NAME: &str = "test-programs";
@@ -23,6 +24,7 @@ const NO_SOURCE: &str = "is dead code, no `mod` line leads to it from a library,
 
 /// Warns about a crate with more than ten integration test programs, and fails on a file under
 /// `tests/` or `src/` that no target compiles.
+/// Fails too when one test program implements the generated `ApiPorts` trait more than once.
 ///
 /// Cargo links every `[[test]]` target and every file directly under `tests/` into its own
 /// executable, and each one holds a copy of the crate's dependencies. One `tests/main.rs` with a
@@ -62,6 +64,11 @@ impl Rule for TestPrograms {
             })
             .collect();
         findings.extend(never_compiled(&root, &manifests, &packages)?);
+        findings.extend(port_sets::findings(
+            &root,
+            &packages,
+            &context.config.test_programs.port_sets,
+        )?);
         Ok(findings)
     }
 }

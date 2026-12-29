@@ -35,6 +35,19 @@ pub fn product_credentials(
     pool: &sqlx::PgPool,
     users: &PostgresUserRepository,
 ) -> Result<CredentialApi<ProductApiTokenStore, ProductClientGrantStore>, Box<dyn Error>> {
+    let (tokens, grants) = product_credential_stores(pool, users)?;
+    credential_api(tokens, grants)
+}
+
+/// The stores of [`product_credentials`].
+///
+/// # Errors
+///
+/// The errors of the audit log.
+pub fn product_credential_stores(
+    pool: &sqlx::PgPool,
+    users: &PostgresUserRepository,
+) -> Result<(ProductApiTokenStore, ProductClientGrantStore), Box<dyn Error>> {
     let limit = ApiTokenPolicyRejection::new(TOKEN_LIMIT_REACHED)?
         .with_detail("limit", MAX_ACTIVE_TOKENS)?;
     let audit = audit_events(pool.clone())?;
@@ -45,7 +58,7 @@ pub fn product_credentials(
     let grants = PostgresClientGrantStore::new(pool.clone())
         .with_audit_events(audit)
         .with_audit_account(users.clone());
-    credential_api(tokens, FeedClientGrants::new(grants, users.clone()))
+    Ok((tokens, FeedClientGrants::new(grants, users.clone())))
 }
 
 /// API tokens and client grants over any stores. A new OAuth client starts with the permissions that
