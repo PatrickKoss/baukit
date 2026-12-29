@@ -201,7 +201,7 @@ ignored = [{ file = "scripts/rust-tests.sh", text = "--run-ignored all" }]
 [[rust]]
 step = "cli-tests"
 manifest = "cli/Cargo.toml"
-evidence = ["sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops))'"]
+evidence = ["sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops) | binary(platform_render))'"]
 ignored = [{ file = "scripts/cli-tests.sh", text = "--run-ignored all" }]
 
 [[rust]]
@@ -216,7 +216,7 @@ evidence = ["{manifest}"]
 
 [[run]]
 step = "cli-policy-tests"
-files = ["cli/tests/{policy_check,keys_sops}.rs"]
+files = ["cli/tests/{policy_check,keys_sops,platform_render}.rs"]
 evidence = ["cargo test --manifest-path cli/Cargo.toml", "--test {stem}", "--include-ignored"]
 
 [[run]]

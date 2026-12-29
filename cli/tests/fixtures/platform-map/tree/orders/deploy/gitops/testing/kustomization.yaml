@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: orders-testing
+resources:
+  - release.yaml
+  - route.yaml
+  - runtime-secret.yaml
+  - mail-key.enc.yaml

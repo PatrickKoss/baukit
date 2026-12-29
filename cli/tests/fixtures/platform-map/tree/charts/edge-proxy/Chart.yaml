@@ -1,0 +1,3 @@
+apiVersion: v2
+name: edge-proxy
+version: 1.2.3

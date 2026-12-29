@@ -1,0 +1,330 @@
+//! The offline render of the platform map with the pinned flux, helm and kustomize from
+//! `scripts/install-deploy-tools.sh`, on the invented platform in `fixtures/platform-map/tree`.
+#![cfg(test)]
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, ensure};
+use baukit_cli::{
+    platform::{
+        lock::Lock,
+        render::{ChartAccess, RenderRequest, Rendered, RenderedObject, Revisions, render},
+    },
+    policy::{ProcessTools, ToolOutput, Tools},
+};
+use serde_json::{Value, json};
+
+const PINNED_TOOLS: [&str; 3] = ["flux", "helm", "kustomize"];
+const MARKER: &str = "marker-value-from-a-secret";
+/// Ends in the `cksum` of `https://charts.example/stable`, the URL of the repository.
+const CHART_ARCHIVE: &str = "edge-proxy-1.2.3-1855650962.tgz";
+const MISSING_CHART: &str = "HelmRelease edge-proxy/metrics: chart metrics 4.5.6 of \
+                             oci://registry.example/charts/metrics is not in the chart cache";
+
+/// Runs every program in a network namespace of its own, which has no way out.
+struct OfflineTools {
+    bin: PathBuf,
+}
+
+impl OfflineTools {
+    fn new() -> Result<Self> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let tools =
+            env::var_os("BAUKIT_TOOLS_DIR").map_or_else(|| root.join(".tools"), PathBuf::from);
+        let bin = tools.join("bin");
+        for tool in PINNED_TOOLS {
+            ensure!(
+                bin.join(tool).is_file(),
+                "{} has no {tool}; run scripts/install-deploy-tools.sh --only {}",
+                bin.display(),
+                PINNED_TOOLS.join(",")
+            );
+        }
+        Ok(Self { bin })
+    }
+}
+
+impl Tools for OfflineTools {
+    fn run(&self, program: &str, args: &[String]) -> Result<ToolOutput> {
+        let program = if PINNED_TOOLS.contains(&program) {
+            self.bin.join(program).display().to_string()
+        } else {
+            program.to_owned()
+        };
+        let mut all = vec!["--map-root-user".to_owned(), "--net".to_owned(), program];
+        all.extend_from_slice(args);
+        ProcessTools.run("unshare", &all)
+    }
+}
+
+struct Platform {
+    folder: tempfile::TempDir,
+}
+
+impl Platform {
+    fn new(tools: &OfflineTools) -> Result<Self> {
+        let folder = tempfile::tempdir()?;
+        let platform = Self { folder };
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/platform-map/tree");
+        for repository in ["platform", "orders", "billing", "suite-hub"] {
+            copy_dir(&tree.join(repository), &platform.path(repository))?;
+            platform.git(repository, &["init", "--quiet", "--initial-branch=main"])?;
+            platform.commit(repository)?;
+        }
+        let packaged = tools.run(
+            "helm",
+            &[
+                "package".to_owned(),
+                tree.join("charts/edge-proxy").display().to_string(),
+                "--destination".to_owned(),
+                platform.path("cache").display().to_string(),
+            ],
+        )?;
+        ensure!(packaged.success, "{}", packaged.stderr);
+        fs::rename(
+            platform.path("cache/edge-proxy-1.2.3.tgz"),
+            platform.path("cache").join(CHART_ARCHIVE),
+        )?;
+        Ok(platform)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    fn git(&self, repository: &str, arguments: &[&str]) -> Result<String> {
+        let output = Command::new("git")
+            .args(["-c", "user.name=map", "-c", "user.email=map@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(arguments)
+            .current_dir(self.path(repository))
+            .output()
+            .context("running git")?;
+        ensure!(
+            output.status.success(),
+            "git {arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    }
+
+    /// Commits every change and moves `origin/main` to it, as a fetch would.
+    fn commit(&self, repository: &str) -> Result<String> {
+        self.git(repository, &["add", "--all"])?;
+        self.git(repository, &["commit", "--quiet", "--message", "change"])?;
+        self.git(
+            repository,
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        )?;
+        self.git(repository, &["rev-parse", "HEAD"])
+    }
+
+    fn render(&self, tools: &impl Tools, lock: &Lock, revisions: Revisions) -> Result<Rendered> {
+        let request = RenderRequest {
+            root: self.path("platform"),
+            cluster: "clusters/example".to_owned(),
+            checkouts: self.folder.path().to_owned(),
+            chart_cache: self.path("cache"),
+            charts: ChartAccess::Cached,
+            lock: lock.clone(),
+            revisions,
+        };
+        render(&request, tools)
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn find<'a>(
+    rendered: &'a Rendered,
+    kind: &str,
+    namespace: &str,
+    name: &str,
+) -> Result<&'a RenderedObject> {
+    rendered
+        .objects
+        .iter()
+        .find(|found| {
+            let field = |pointer: &str| found.object.pointer(pointer).and_then(Value::as_str);
+            field("/kind") == Some(kind)
+                && field("/metadata/namespace") == Some(namespace)
+                && field("/metadata/name") == Some(name)
+        })
+        .with_context(|| format!("{kind} {namespace}/{name} is not rendered"))
+}
+
+fn replace(path: &Path, from: &str, to: &str) -> Result<()> {
+    let text = fs::read_to_string(path)?;
+    ensure!(text.contains(from), "{} has no {from}", path.display());
+    fs::write(path, text.replace(from, to))?;
+    Ok(())
+}
+
+#[test]
+fn renders_flux_kustomize_and_helm_without_a_network() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let rendered = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    assert_eq!(rendered.gaps, BTreeSet::from([MISSING_CHART.to_owned()]));
+
+    let proxy = find(&rendered, "Deployment", "edge-proxy", "edge-proxy")?;
+    assert_eq!(
+        proxy
+            .object
+            .pointer("/spec/template/spec/containers/0/args"),
+        Some(&json!(["--port=8443", "--level=info"]))
+    );
+    assert_eq!(
+        proxy.object.pointer("/spec/template/metadata/labels/tier"),
+        Some(&json!("edge"))
+    );
+    assert_eq!(
+        proxy
+            .object
+            .pointer("/spec/template/spec/containers/0/resources/limits"),
+        Some(&json!({"memory": "64Mi"}))
+    );
+    assert_eq!(proxy.origin.repository, None);
+    assert_eq!(proxy.origin.path, "platform");
+    assert_eq!(
+        proxy.origin.release.as_deref(),
+        Some("edge-proxy/edge-proxy")
+    );
+
+    let orders = find(&rendered, "Deployment", "orders-testing", "orders")?;
+    assert_eq!(
+        orders
+            .object
+            .pointer("/spec/template/spec/containers/0/env/1/value"),
+        Some(&json!("https://api.mail.example/v1"))
+    );
+    assert_eq!(
+        orders.origin.repository.as_deref(),
+        Some("git.example/acme/orders")
+    );
+    assert_eq!(orders.origin.path, "deploy/gitops/testing");
+
+    let billing = find(&rendered, "Deployment", "billing-testing", "billing")?;
+    assert_eq!(
+        billing
+            .object
+            .pointer("/spec/template/spec/containers/0/env/0/value"),
+        Some(&json!("http://suite-hub.suite-hub-testing.svc:8080"))
+    );
+    find(&rendered, "Service", "suite-hub-testing", "suite-hub")?;
+    find(&rendered, "ConfigMap", "suite-hub-testing", "currencies")?;
+    Ok(())
+}
+
+#[test]
+fn a_secret_value_appears_nowhere() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let rendered = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    for name in ["orders-runtime", "orders-webhook", "orders-mail"] {
+        find(&rendered, "Secret", "orders-testing", name)?;
+    }
+    let output = format!("{rendered:?}{}", rendered.lock.to_toml()?);
+    assert!(!output.contains(MARKER));
+    assert!(!output.contains("ENC["));
+
+    let secret = platform.path("orders/deploy/gitops/testing/runtime-secret.yaml");
+    replace(&secret, "stringData:\n", "stringData: ")?;
+    platform.commit("orders")?;
+    let broken = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    let gap = "flux build failed for Kustomization flux-system/orders";
+    assert!(broken.gaps.contains(gap), "{:?}", broken.gaps);
+    assert!(!format!("{broken:?}").contains(MARKER));
+    Ok(())
+}
+
+#[test]
+fn a_push_to_an_app_changes_nothing_until_the_lock_moves() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let unlocked = platform.render(&tools, &Lock::default(), Revisions::Locked)?;
+    assert!(
+        unlocked.gaps.contains(
+            "Kustomization flux-system/orders: git.example/acme/orders at refs/heads/main is not \
+             locked"
+        ),
+        "{:?}",
+        unlocked.gaps
+    );
+
+    let first = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    let lock = Lock::from_toml(&first.lock.to_toml()?)?;
+    let manifest = platform.path("billing/deploy/gitops/testing/app.yaml");
+    replace(&manifest, "BILLING__HUB__URL", "BILLING__PEER__URL")?;
+    let pushed = platform.commit("billing")?;
+    for revisions in [Revisions::Locked, Revisions::AddMissing] {
+        let again = platform.render(&tools, &lock, revisions)?;
+        assert_eq!(again.objects, first.objects);
+        assert_eq!(again.gaps, first.gaps);
+        assert_eq!(again.lock, first.lock);
+    }
+
+    let moved = platform.render(&tools, &lock, Revisions::Newest)?;
+    let billing = find(&moved, "Deployment", "billing-testing", "billing")?;
+    assert_eq!(
+        billing
+            .object
+            .pointer("/spec/template/spec/containers/0/env/0/name"),
+        Some(&json!("BILLING__PEER__URL"))
+    );
+    assert_eq!(
+        moved
+            .lock
+            .revision("git.example/acme/billing", "refs/heads/main"),
+        Some(pushed.as_str())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_missing_checkout_is_a_gap_and_keeps_its_revision() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let first = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    fs::remove_dir_all(platform.path("billing"))?;
+    let rendered = platform.render(&tools, &first.lock, Revisions::Newest)?;
+    assert!(
+        rendered.gaps.contains(
+            "Kustomization flux-system/billing: git.example/acme/billing has no local checkout"
+        ),
+        "{:?}",
+        rendered.gaps
+    );
+    assert_eq!(rendered.lock, first.lock);
+    find(&rendered, "Deployment", "orders-testing", "orders")?;
+    Ok(())
+}
+
+#[test]
+fn a_cluster_that_flux_bootstrap_has_not_touched_renders() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let cluster = platform.path("platform/clusters/example");
+    fs::remove_dir_all(cluster.join("flux-system"))?;
+    replace(&cluster.join("apps.yaml"), "${environment}", "testing")?;
+    let rendered = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    assert_eq!(rendered.gaps, BTreeSet::from([MISSING_CHART.to_owned()]));
+    find(&rendered, "Deployment", "orders-testing", "orders")?;
+    Ok(())
+}

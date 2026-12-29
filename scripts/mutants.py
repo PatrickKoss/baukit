@@ -714,8 +714,8 @@ def pull_test_images(package: str | None, deadline: float | None) -> None:
 
 
 def policy_tools() -> dict[str, str]:
-    """Install the deploy tools policy_check and keys_sops run (the copy has no .tools)."""
-    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops"]
+    """Install the deploy tools the CLI tests run (the copy has no .tools)."""
+    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops,flux"]
     run_process(["bash", *install], cwd=ROOT, check=True)
     return {"BAUKIT_TOOLS_DIR": os.environ.get("BAUKIT_TOOLS_DIR", str(ROOT / ".tools"))}
 
