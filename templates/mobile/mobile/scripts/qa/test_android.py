@@ -2100,6 +2100,47 @@ class SeedCloneTest(unittest.TestCase):
             self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
 
 
+class GoogleOnlyFlowTests(unittest.TestCase):
+    TAG_WITH_REASON = re.compile(r"\bgoogle-only\b[^#\n]*\s#\s*\S")
+
+    def test_each_flow_that_only_google_can_run_says_why_beside_the_tag(self) -> None:
+        flows = SCRIPTS.parent.parent / ".maestro"
+        without_reason = [
+            str(path.relative_to(flows))
+            for path in sorted(flows.rglob("*"))
+            if path.suffix in {".yaml", ".yml"} and self.lacks_reason(path)
+        ]
+        self.assertEqual(without_reason, [])
+
+    def test_a_reason_counts_only_on_the_line_of_the_tag(self) -> None:
+        headers = {
+            "tags: [google-only]": True,
+            "tags: [google-only] #": True,
+            "tags:\n  - google-only\n  - slow # takes a minute": True,
+            "tags:\n  - google-only # needs a browser": False,
+            "tags: [slow, google-only] # needs a browser": False,
+            "tags: [slow]": False,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            flow = Path(directory) / "flow.yaml"
+            for header, lacks in headers.items():
+                with self.subTest(header):
+                    flow.write_text(f"{header}\n---\n- launchApp # opens the app\n")
+                    self.assertEqual(self.lacks_reason(flow), lacks)
+
+    def lacks_reason(self, flow: Path) -> bool:
+        tags = SCRIPTS / "maestro-tags.py"
+        selected = subprocess.run(
+            [sys.executable, str(tags), str(flow), "--", "--include-tags", "google-only"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertIn(selected.returncode, (0, 1), selected.stderr)
+        header = re.split(r"^---", flow.read_text(), maxsplit=1, flags=re.MULTILINE)[0]
+        return selected.returncode == 0 and not self.TAG_WITH_REASON.search(header)
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now = 0.0
