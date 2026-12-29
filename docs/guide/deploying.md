@@ -164,6 +164,9 @@ the chart values adds a CronJob that runs `/app/purge` of the API image. Its pod
 rules of the migration Job in `maintenance.networkPolicy.additionalEgress`, unless `backing.postgres` sets
 them. [One run for every purge](jobs.md#one-run-for-every-purge) describes the list.
 
+A product with a worker can also move old audit and activity entries to a bucket. [Archive old audit
+entries](audit-archive.md) lists the bucket, the login and the network rule that the job needs.
+
 ## Secrets with SOPS
 
 The chart mounts these Secrets as files by default, and `baukit-config` reads them. The API and the

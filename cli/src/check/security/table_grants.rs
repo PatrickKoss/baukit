@@ -1,5 +1,6 @@
 //! A migration that gives a login rights on every table also gives it the tables whose rows only
-//! the owner may change: the migration history, the audit trail and the consent records.
+//! the owner may change: the migration history, the audit trail and the consent records. The tables of
+//! the audit archive belong to the login of its job, which gets its rights by a grant that names them.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,32 +22,72 @@ const PRIVILEGES: [&str; 5] = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE
 const ALL_TABLES: &str = "ALL TABLES";
 const DEFAULT_SCHEMA: &str = "public.";
 
+const EVERY_CHANGE: [&str; 4] = ["INSERT", "UPDATE", "DELETE", "TRUNCATE"];
+const ARCHIVE_JOB: &str =
+    ", then grant the login of the archive job the rights it needs in a grant that names the table";
+
 struct Guarded {
     table: &'static str,
     refused: &'static [&'static str],
+    /// The refused rights that a grant may still give when it names the table.
+    by_name: &'static [&'static str],
     keep: &'static str,
 }
 
-const GUARDED: [Guarded; 4] = [
+const GUARDED: [Guarded; 9] = [
     Guarded {
         table: MIGRATION_HISTORY,
-        refused: &["INSERT", "UPDATE", "DELETE", "TRUNCATE"],
+        refused: &EVERY_CHANGE,
+        by_name: &[],
         keep: "",
     },
     Guarded {
         table: "baukit_audit_entries",
         refused: &["UPDATE", "TRUNCATE"],
+        by_name: &[],
         keep: " and, for the audit purge, grant `UPDATE (payload)`",
     },
     Guarded {
         table: "baukit_audit_heads",
         refused: &["DELETE", "TRUNCATE"],
+        by_name: &[],
         keep: "",
     },
     Guarded {
         table: "consent_records",
         refused: &["UPDATE", "TRUNCATE"],
+        by_name: &[],
         keep: "",
+    },
+    Guarded {
+        table: "baukit_audit_archive_chains",
+        refused: &EVERY_CHANGE,
+        by_name: &["UPDATE"],
+        keep: ARCHIVE_JOB,
+    },
+    Guarded {
+        table: "baukit_audit_archive_segments",
+        refused: &EVERY_CHANGE,
+        by_name: &["INSERT", "UPDATE", "DELETE"],
+        keep: ARCHIVE_JOB,
+    },
+    Guarded {
+        table: "baukit_audit_archive_objects",
+        refused: &EVERY_CHANGE,
+        by_name: &["INSERT", "UPDATE", "DELETE"],
+        keep: ARCHIVE_JOB,
+    },
+    Guarded {
+        table: "baukit_audit_archived_consents",
+        refused: &EVERY_CHANGE,
+        by_name: &["INSERT", "UPDATE", "DELETE"],
+        keep: ARCHIVE_JOB,
+    },
+    Guarded {
+        table: "baukit_audit_archive_owners",
+        refused: &EVERY_CHANGE,
+        by_name: &["INSERT", "UPDATE"],
+        keep: ARCHIVE_JOB,
     },
 ];
 
@@ -138,7 +179,12 @@ impl Grants {
             for table in self.tables.iter().filter(|table| change.covers(table)) {
                 let rights = self.rights.entry((table, role.clone())).or_default();
                 if change.grants {
-                    for privilege in &change.privileges {
+                    let accepted = change.accepted_on(table);
+                    for privilege in change
+                        .privileges
+                        .iter()
+                        .filter(|privilege| !accepted.contains(privilege))
+                    {
                         rights.insert(privilege, path.to_owned());
                     }
                 } else {
@@ -206,8 +252,19 @@ impl Change {
         }))
     }
 
-    fn covers(&self, table: &str) -> bool {
+    /// The refused rights that this change may give on `table`.
+    fn accepted_on(&self, table: &str) -> &'static [&'static str] {
+        guarded(table)
+            .filter(|_| !self.names_every_table())
+            .map_or(&[], |guarded| guarded.by_name)
+    }
+
+    fn names_every_table(&self) -> bool {
         self.objects.starts_with(ALL_TABLES)
+    }
+
+    fn covers(&self, table: &str) -> bool {
+        self.names_every_table()
             || self
                 .objects
                 .split(',')
@@ -386,6 +443,66 @@ mod tests {
                  GRANT shop_reports TO shop_app;",
             ],
             &[],
+        )
+    }
+
+    const ARCHIVE: &str = "CREATE TABLE baukit_audit_archive_chains (tenant_id text);
+        CREATE TABLE baukit_audit_archive_segments (id uuid);
+        CREATE TABLE baukit_audit_archive_objects (segment uuid);
+        CREATE TABLE baukit_audit_archived_consents (tenant_id text);
+        CREATE TABLE baukit_audit_archive_owners (store text);";
+    const ARCHIVE_REVOKE: &str = "REVOKE INSERT, UPDATE, DELETE ON baukit_audit_archive_chains,
+        baukit_audit_archive_segments, baukit_audit_archive_objects,
+        baukit_audit_archived_consents, baukit_audit_archive_owners FROM shop_app;";
+
+    #[test]
+    fn a_grant_on_every_table_does_not_open_the_audit_archive() -> Result<()> {
+        assert_revokes(
+            &[
+                EVERY_TABLE,
+                "REVOKE ALL ON _sqlx_migrations FROM shop_app;",
+                ARCHIVE,
+            ],
+            &[
+                "`shop_app` gets INSERT, UPDATE, DELETE on `baukit_audit_archive_chains`",
+                "`shop_app` gets INSERT, UPDATE, DELETE on `baukit_audit_archive_objects`",
+                "`shop_app` gets INSERT, UPDATE, DELETE on `baukit_audit_archive_owners`",
+                "`shop_app` gets INSERT, UPDATE, DELETE on `baukit_audit_archive_segments`",
+                "`shop_app` gets INSERT, UPDATE, DELETE on `baukit_audit_archived_consents`",
+            ],
+        )?;
+        assert_revokes(
+            &[
+                EVERY_TABLE,
+                "REVOKE ALL ON _sqlx_migrations FROM shop_app;",
+                ARCHIVE,
+                ARCHIVE_REVOKE,
+            ],
+            &[],
+        )
+    }
+
+    #[test]
+    fn the_login_of_the_archive_job_gets_its_rights_by_name() -> Result<()> {
+        assert_revokes(
+            &[
+                ARCHIVE,
+                "GRANT SELECT, UPDATE ON baukit_audit_archive_chains TO archive_login;
+                 GRANT SELECT, INSERT, UPDATE, DELETE ON baukit_audit_archive_segments,
+                    baukit_audit_archive_objects, baukit_audit_archived_consents TO archive_login;
+                 GRANT SELECT, INSERT, UPDATE ON baukit_audit_archive_owners TO archive_login;",
+            ],
+            &[],
+        )?;
+        assert_revokes(
+            &[
+                ARCHIVE,
+                "GRANT ALL ON baukit_audit_archive_chains, baukit_audit_archive_owners TO archive_login;",
+            ],
+            &[
+                "`archive_login` gets INSERT, DELETE, TRUNCATE on `baukit_audit_archive_chains`",
+                "`archive_login` gets DELETE, TRUNCATE on `baukit_audit_archive_owners`",
+            ],
         )
     }
 }
