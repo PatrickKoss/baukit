@@ -13,7 +13,7 @@ use crate::archive_job::{
     limits::{ARCHIVE_TIME, VERIFY_TIME},
 };
 
-const JOB_MIGRATIONS: [&str; 10] = [
+const JOB_MIGRATIONS: [&str; 11] = [
     baukit_jobs::POSTGRES_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0003_SQL,
@@ -24,6 +24,7 @@ const JOB_MIGRATIONS: [&str; 10] = [
     baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
 ];
 const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(10);

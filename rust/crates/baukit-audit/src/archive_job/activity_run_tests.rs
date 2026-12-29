@@ -350,7 +350,7 @@ async fn an_archived_entry_names_a_member_only_until_the_member_is_erased() -> T
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn expired_and_young_entries_are_not_archived() -> TestResult {
     let fixture = ActivityFixture::new().await?;
-    for (target, days) in [(1, 401), (2, 98), (3, 100), (4, 300)] {
+    for (target, days) in [(1, 401), (2, 91), (3, 100), (4, 300)] {
         fixture.record(OWNER, target, days).await?;
     }
 

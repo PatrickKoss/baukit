@@ -84,6 +84,21 @@ impl Fixture {
         Ok(batch.outcome.deleted)
     }
 
+    /// Lets the chain begin with the entry `seq`, as a version without the archive does.
+    async fn move_anchor(&self, seq: i64) -> Result<u64, sqlx::Error> {
+        let moved = sqlx::query(
+            "UPDATE baukit_audit_heads AS head SET anchor_seq = entry.seq, \
+               anchor_prev_hash = entry.prev_hash \
+             FROM baukit_audit_entries AS entry \
+             WHERE head.tenant_id = $1 AND entry.tenant_id = $1 AND entry.seq = $2",
+        )
+        .bind(self.tenant.as_str())
+        .bind(seq)
+        .execute(&self.pool)
+        .await?;
+        Ok(moved.rows_affected())
+    }
+
     async fn run(&self, sql: &'static str, segment: Uuid) -> Result<u64, sqlx::Error> {
         let done = sqlx::query(sql).bind(segment).execute(&self.pool).await?;
         Ok(done.rows_affected())
@@ -174,11 +189,12 @@ async fn an_archived_chain_loses_only_entries_that_a_segment_holds() -> Result<(
     let fixture = Fixture::new().await?;
     fixture.first_entry_stored().await?;
 
-    assert!(fixture.purge(2).await.is_err());
+    assert_eq!(fixture.purge(2).await?, 0);
+    assert!(fixture.move_anchor(3).await.is_err());
     assert_eq!(fixture.head().await?.anchor_seq, 1);
 
-    assert_eq!(fixture.purge(1).await?, 1);
-    assert!(fixture.purge(1).await.is_err());
+    assert_eq!(fixture.move_anchor(2).await?, 1);
+    assert!(fixture.move_anchor(3).await.is_err());
     assert_eq!(fixture.head().await?.anchor_seq, 2);
     Ok(())
 }

@@ -495,6 +495,12 @@ impl<'a> World<'a> {
                 .await?;
         }
         let fixture = self.fixture;
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM baukit_audit_archive_segments \
+             WHERE status = 'writing' AND deadline > now())",
+        )
+        .fetch_one(&fixture.base.pool)
+        .await?;
         let work = if self.is_chain() {
             let tables = &fixture.base.tables;
             ChainRun::begin(tables, &fixture.stores, &SystemClock, self.key)
@@ -523,7 +529,7 @@ impl<'a> World<'a> {
                 })
             })
         };
-        assert_eq!(work.is_some(), writing.is_empty() || passes);
+        assert_eq!(work.is_some(), !blocked);
         let Some(work) = work else {
             return Ok(());
         };
