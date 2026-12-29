@@ -11,10 +11,12 @@ pub mod permissions;
 {% endif %}use baukit_auth::{
 {% if context.worker %}    access::{Caller, NeededPermissions},
     ask_first::MustAskFirst,
+    chosen_objects::SelectionUnsupported,
     client_grant::GrantRequired,
-{% else %}    access::Caller, ask_first::MustAskFirst, client_grant::GrantRequired,
-{% endif %}    credential_usage::GrantLimitReached,
-};
+    credential_usage::GrantLimitReached,
+{% else %}    access::Caller, ask_first::MustAskFirst, chosen_objects::SelectionUnsupported,
+    client_grant::GrantRequired, credential_usage::GrantLimitReached,
+{% endif %}};
 {% endif %}{% if context.worker %}use serde::{Deserialize, Serialize};
 {% endif %}{% if context.auth_enabled or context.worker %}
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
@@ -130,6 +132,12 @@ pub enum RepositoryError {
     /// The user approves each use of this permission, and nobody approved this one.
     #[error(transparent)]
     MustAskFirst(MustAskFirst),
+    /// The user limited the caller to chosen objects, and this write cannot be limited to them.
+    #[error(transparent)]
+    SelectionUnsupported(SelectionUnsupported),
+    /// The write touches an object that the user did not choose for the caller.
+    #[error("the object is not chosen for the caller")]
+    OutsideSelection,
 {% endif %}    #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.

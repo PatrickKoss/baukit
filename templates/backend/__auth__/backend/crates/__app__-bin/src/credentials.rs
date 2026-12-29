@@ -3,6 +3,7 @@ use std::{error::Error, num::NonZeroU32, sync::Arc};
 use baukit_auth::{
     ApiTokenFormat, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, PostgresApiTokenStore,
     access::Permission,
+    chosen_objects::SelectableObjects,
     client_grant::{ClientGrantService, ClientGrantStore, ManageUrl, PostgresClientGrantStore},
     pending_action::PostgresPendingActionStore,
 };
@@ -14,6 +15,7 @@ use {{ context.app_crate }}_postgres::FeedClientGrants;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 use {{ context.app_crate }}_postgres::ProductActionRunner;
+use {{ context.app_crate }}_postgres::SelectableItems;
 
 use crate::{ProductAuditEvents, ProductConfig, audit_events, permissions::permissions};
 
@@ -28,6 +30,11 @@ pub type ProductApiTokenStore = PostgresApiTokenStore<ProductAuditEvents, Postgr
 /// Client grants in PostgreSQL. Each change commits together with its audit entry.
 pub type ProductClientGrantStore =
     FeedClientGrants<PostgresClientGrantStore<ProductAuditEvents, PostgresUserRepository>>;
+/// What a credential can be limited to. Add the objects of another type to its adapter.
+pub type ProductSelectableObjects = SelectableItems;
+/// The credentials of the binary.
+pub type ProductCredentials =
+    CredentialApi<ProductApiTokenStore, ProductClientGrantStore, ProductSelectableObjects>;
 /// The questions of agents in PostgreSQL. An approval runs the action in its own transaction.
 pub type ProductPendingActionStore = PostgresPendingActionStore<ProductActionRunner>;
 
@@ -55,9 +62,9 @@ pub fn product_pending_actions(
 pub fn product_credentials(
     pool: &sqlx::PgPool,
     users: &PostgresUserRepository,
-) -> Result<CredentialApi<ProductApiTokenStore, ProductClientGrantStore>, Box<dyn Error>> {
+) -> Result<ProductCredentials, Box<dyn Error>> {
     let (tokens, grants) = product_credential_stores(pool, users)?;
-    credential_api(tokens, grants)
+    credential_api(tokens, grants, SelectableItems::new(pool.clone()))
 }
 
 /// The stores of [`product_credentials`].
@@ -90,10 +97,11 @@ pub fn product_credential_stores(
 ///
 /// Returns an error when the access rules cannot hold or a permission that is on by default does
 /// more than read.
-pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore>(
+pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore, O: SelectableObjects>(
     tokens: T,
     grants: G,
-) -> Result<CredentialApi<T, G>, Box<dyn Error>> {
+    objects: O,
+) -> Result<CredentialApi<T, G, O>, Box<dyn Error>> {
     let permissions = permissions()?;
     let defaults: Vec<Permission> = permissions
         .iter()
@@ -102,8 +110,13 @@ pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore>(
         .collect();
     let format = ApiTokenFormat::new(TOKEN_MARKER)?;
     Ok(CredentialApi {
-        tokens: ApiTokenService::with_format(Arc::new(tokens), format).with_ask_first(&permissions),
-        grants: ClientGrantService::new(Arc::new(grants), &defaults)?.with_ask_first(&permissions),
+        tokens: ApiTokenService::with_format(Arc::new(tokens), format)
+            .with_ask_first(&permissions)
+            .with_chosen_objects(&permissions),
+        grants: ClientGrantService::new(Arc::new(grants), &defaults)?
+            .with_ask_first(&permissions)
+            .with_chosen_objects(&permissions),
+        objects: Arc::new(objects),
         permissions: permissions.into(),
     })
 }

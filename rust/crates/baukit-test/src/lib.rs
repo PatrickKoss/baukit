@@ -106,6 +106,7 @@ mod same_key_race;
 mod security_probe;
 #[cfg(feature = "test-support")]
 mod seeded_secret_rng;
+mod selectable_objects;
 mod sim_clock;
 mod stable_ports;
 #[cfg(feature = "sqlx-postgres")]
@@ -302,6 +303,7 @@ pub use same_key_race::{SameKeyGate, SameKeyRaceError, assert_same_key_race, che
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
 #[cfg(feature = "test-support")]
 pub use seeded_secret_rng::SeededSecretRng;
+pub use selectable_objects::InMemorySelectableObjects;
 pub use sim_clock::SimClock;
 pub use stable_ports::start_with_stable_ports;
 #[cfg(feature = "sqlx-postgres")]

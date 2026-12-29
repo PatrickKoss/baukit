@@ -600,11 +600,13 @@ async fn delete_note(
   such a scope, keep the row in step 5. A counted write then holds its credential and waits for the row.
   A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
-  `permission_denied`, 429 `grant_limit_reached`, or 503 when the row cannot be read.
+  `permission_denied` or `selection_unsupported`, 404 for an object that is not chosen, 429
+  `grant_limit_reached`, or 503 when the row cannot be read.
 - A job stores the account id, `Caller::via` and `Caller::needed` in its payload and calls
   `recheck_started_job` in the transaction that does its work. `needed` has the permissions of the matched
   access rule or MCP tool. A job without that list is checked against the permissions that the job kind
-  declares. End the job as cancelled when that fails with anything but `RecheckError::Database` and
+  declares. It also takes the containers that the job touches, see
+  [chosen objects](#limit-a-credential-to-chosen-objects). End the job as cancelled when that fails with anything but `RecheckError::Database` and
   `RecheckError::LimitReached`. After `LimitReached`, run the job again from `resets_at`.
 - For a mail or a call to another service, check in the transaction that claims the send. A revoke
   stops new actions at once. It does not undo what was sent.
@@ -716,6 +718,67 @@ ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
 ```
 
 `purges` cancels an expired action, which drops its payload, and deletes a decided one after 30 days.
+
+### Limit a credential to chosen objects
+
+The user can say "this agent may see only this notebook". `resources` on a `ClientGrant` and an `ApiToken`
+holds the ids of the chosen objects by type. `{}` is no limit, and a product that marks no permission
+never stores one.
+
+1. Name the container in the permission: `Permission::new("notes:write").within("notebook")`. Pass these
+   permissions to `ClientGrantService::with_chosen_objects` and `ApiTokenService::with_chosen_objects`.
+2. Implement `SelectableObjects` over the containers of the account. `CheckedObjects::check` asks it
+   whether the account owns what the user chose. Then set the choice with `NewApiToken::with_resources` or
+   `ClientGrantChange::resources`.
+3. Mark a route with `Access::selects` once **every** query behind it takes the selection. Every other route
+   answers 403 `selection_unsupported` to a limited credential. Leave sync, exports, statistics and bulk
+   routes unmarked.
+4. End its writes with `Caller::recheck_objects`. A job passes the containers that it touches to
+   `recheck_started_job`.
+
+```rust
+use axum::http::Method;
+use baukit_auth::access::{Access, Caller, Permission, Route};
+
+const NOTES_READ: Permission = Permission::new("notes:read").within("notebook");
+
+const ROUTES: &[Route] = &[(
+    Method::GET,
+    "/v1/notes",
+    Access::Granted(&[NOTES_READ]).selects(),
+)];
+
+const LIST: &str = "SELECT id, title FROM notes
+    WHERE owner_id = $1 AND ($2::uuid[] IS NULL OR notebook_id = ANY($2))
+    ORDER BY id DESC LIMIT 50";
+
+fn second_parameter(caller: &Caller) -> Option<&[uuid::Uuid]> {
+    caller.selection(NOTES_READ).as_sql()
+}
+```
+
+- Filter in SQL. A filter after the `LIMIT`, or a total without it, tells how many hidden notes there are.
+- An object outside the selection is the same 404 as a missing one. Load it with the filter in the `WHERE`
+  clause, so both take the same way through the code. A list with nothing allowed is empty, not an error.
+- The user chooses the container of a new object, never the object itself. A limited credential cannot create
+  an object without a container.
+- `recheck_objects` takes the containers that the write touched, both of them for a move. It compares them with
+  the locked row, so a selection that the user made smaller during the request stops the write with
+  `RecheckError::OutsideSelection`. Answer it like a missing object.
+- `recheck`, `recheck_credential` and `reserve_spend` name no object. They refuse a limited credential with
+  `RecheckError::SelectionUnsupported`. So does `recheck_started_job` when `touched` leaves out a permission that
+  the start needed.
+- An action that waits for the user keeps no selection. `ActionRunner::touched` names its containers, and the
+  approval compares them with the selection of that moment. Without that method nobody can approve an action
+  of a limited credential. `recheck_approved_send` takes the containers too.
+- One type holds at most 100 objects. With a chosen type, the permissions of other types and those without a type
+  are closed. A change that leaves a type without any permission fails with `invalid_resources`.
+- A deleted object may stay in the choice and matches nothing.
+- **Write the column only as a whole.** A JSON operator that removes the last type leaves `{}`, which is no limit.
+  A stored value that cannot be read ends the credential.
+
+Copy `POSTGRES_CHOSEN_OBJECTS_MIGRATION_SQL` (`migrations/0010_baukit_auth_chosen_objects.sql`) after the
+migrations of the tokens and grants.
 
 ### Daily write limit
 

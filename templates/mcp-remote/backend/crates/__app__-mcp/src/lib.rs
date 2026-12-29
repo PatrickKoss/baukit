@@ -108,6 +108,7 @@ pub fn tool_definitions() -> Vec<ScopedTool> {
         ),
         permissions: &[ITEMS_READ],
         asks_first: false,
+        selects: false,
         annotations: Default::default(),
     }]
 }

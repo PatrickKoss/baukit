@@ -22,6 +22,7 @@ fn agent() -> Caller {
             ask_first: BTreeSet::from(["notes:delete".to_owned()]),
             write_limit_per_day: None,
             spend_limit_per_day: None,
+            resources: crate::access::ChosenObjects::default(),
             created_at: Timestamp::UNIX_EPOCH,
             expires_at: None,
             last_used_at: None,

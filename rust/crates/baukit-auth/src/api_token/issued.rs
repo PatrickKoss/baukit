@@ -107,6 +107,7 @@ mod tests {
                 ask_first: BTreeSet::new(),
                 write_limit_per_day: None,
                 spend_limit_per_day: None,
+                resources: crate::access::ChosenObjects::default(),
                 created_at: Timestamp::now(),
                 expires_at: None,
                 last_used_at: None,

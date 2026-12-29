@@ -236,6 +236,9 @@ assert_permission_table(&document, &SecurityTarget::router(router), &fixtures, &
   `must_ask_first`. A route that answers 400, 415, 422 or 503 failed before it asked. The report lists it in
   `unasked`, so test its question with a real request.
 
+It does not test `Access::selects`. The layer refuses a limited credential on a route without the mark, and
+only a test with two containers shows that the queries of a marked route filter.
+
 ```rust,no_run
 # async fn product_test(
 #     router: axum::Router,

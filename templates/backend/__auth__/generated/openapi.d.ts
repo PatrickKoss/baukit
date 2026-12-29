@@ -293,6 +293,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/selectable/{type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_selectable_objects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sync/items": {
         parameters: {
             query?: never;
@@ -412,6 +428,10 @@ export interface components {
             /** Format: date-time */
             lastUsedAt?: string | null;
             permissions: string[];
+            /** @description The objects that the permissions reach, by type. `null` is every object. */
+            resources?: {
+                [key: string]: string[];
+            } | null;
             /** Format: date-time */
             revokedAt?: string | null;
             /**
@@ -442,6 +462,10 @@ export interface components {
             lastUsedAt?: string | null;
             name: string;
             permissions: string[];
+            /** @description The objects that the permissions reach, by type. `null` is every object. */
+            resources?: {
+                [key: string]: string[];
+            } | null;
             /** Format: date-time */
             revokedAt?: string | null;
             /**
@@ -485,6 +509,13 @@ export interface components {
             expiresAt: string;
             label?: string | null;
             permissions: string[];
+            /**
+             * @description 1 to 100 objects for each type that `permissions` can be limited to. Without it the objects stay,
+             *     and `null` removes the limit.
+             */
+            resources?: {
+                [key: string]: string[];
+            } | null;
             /**
              * Format: int32
              * @description Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.
@@ -547,6 +578,13 @@ export interface components {
             name: string;
             permissions: string[];
             /**
+             * @description 1 to 100 objects for each type that `permissions` can be limited to. Without it the token reaches
+             *     every object.
+             */
+            resources?: {
+                [key: string]: string[];
+            } | null;
+            /**
              * Format: int32
              * @description Most units to spend on one day in UTC. Without it there is no limit.
              */
@@ -571,6 +609,10 @@ export interface components {
             id: string;
             name: string;
             permissions: string[];
+            /** @description The objects that the permissions reach, by type. `null` is every object. */
+            resources?: {
+                [key: string]: string[];
+            } | null;
             /**
              * Format: int32
              * @description Most units to spend on one day in UTC. Without it there is no limit.
@@ -689,6 +731,11 @@ export interface components {
             /** @description A newly connected OAuth client gets this permission when its token asks for it. */
             onByDefault: boolean;
             scope: string;
+            /**
+             * @description The type of the objects that the user can limit this permission to. `GET /selectable/{type}`
+             *     lists them. Absent when it always reaches everything.
+             */
+            within?: string | null;
         };
         /** @description Every permission of the product, as `backend/permissions.json` lists them. */
         PermissionListDto: {
@@ -704,6 +751,18 @@ export interface components {
         };
         SaveItemRequest: {
             name: string;
+        };
+        /** @description An object that a credential can be limited to. */
+        SelectableObjectDto: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description One page of objects, newest first. */
+        SelectableObjectListDto: {
+            items: components["schemas"]["SelectableObjectDto"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string | null;
         };
     };
     responses: never;
@@ -758,7 +817,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -872,7 +931,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -979,7 +1038,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentGrantDto"];
                 };
             };
-            /** @description validation_failed or unknown_permission */
+            /** @description validation_failed, unknown_permission, or invalid_resources when `resources` names no object, too many, one that the account does not have, or a type that no permission of the credential uses */
             400: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1003,7 +1062,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1152,7 +1211,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1277,7 +1336,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1371,7 +1430,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreatedApiTokenDto"];
                 };
             };
-            /** @description validation_failed or unknown_permission */
+            /** @description validation_failed, unknown_permission, or invalid_resources when `resources` names no object, too many, one that the account does not have, or a type that no permission of the credential uses */
             400: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1395,7 +1454,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1542,7 +1601,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1667,7 +1726,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1785,7 +1844,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -1935,7 +1994,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -2067,7 +2126,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -2226,7 +2285,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -2351,7 +2410,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -2481,7 +2540,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -2728,7 +2787,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -2842,7 +2901,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -2966,7 +3025,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -3126,7 +3185,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -3251,7 +3310,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -3365,7 +3424,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -3619,7 +3678,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
@@ -3755,8 +3814,146 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request body is too large; every route caps bodies. */
+            413: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description An internal error occurred. */
+            500: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A dependency is unavailable; retry after Retry-After. */
+            503: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request deadline passed; a write may have committed. */
+            504: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_selectable_objects: {
+        parameters: {
+            query?: {
+                /** @description A part of the name. */
+                search?: string;
+                /**
+                 * @description At most 100 ids, separated by commas. The answer has the names of those that still exist, on one
+                 *     page.
+                 */
+                ids?: string;
+                /** @description The `nextCursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The `within` of a permission */
+                type: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description At most 50 objects, newest first, or the objects of `ids` */
+            200: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelectableObjectListDto"];
+                };
+            };
+            /** @description The path is invalid. */
+            400: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A valid bearer credential is required; profile_erased rejects fenced subjects. */
+            401: {
+                headers: {
+                    /** @description Bearer authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
+            403: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description object_type_not_found: no permission can be limited to this type */
+            404: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
                     "X-Request-Id"?: string;
@@ -3879,7 +4076,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. */
+            /** @description permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them. */
             403: {
                 headers: {
                     /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */

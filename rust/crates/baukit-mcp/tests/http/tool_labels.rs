@@ -33,6 +33,7 @@ fn tool(name: &str, properties: &Value) -> ScopedTool {
         output_schema: None,
         permissions: &[ITEMS_READ],
         asks_first: false,
+        selects: false,
         annotations: ToolAnnotations::default(),
     }
 }

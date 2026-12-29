@@ -4,9 +4,13 @@
 use std::{collections::BTreeSet, error::Error, num::NonZeroU32};
 
 use baukit_auth::ask_first::AskFirstChange;
+use baukit_auth::chosen_objects::{
+    CheckedObjects, ResourcesChange, SelectableObject, SelectableObjects, SelectableObjectsError,
+    SelectablePage, SelectableQuery,
+};
 use baukit_auth::client_grant::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, LimitChange, NewClientGrant,
-    PostgresClientGrantStore, ReplacementGrant,
+    ClientGrant, ClientGrantChange, ClientGrantChangeError, ClientGrantStore,
+    ClientGrantStoreError, LimitChange, NewClientGrant, PostgresClientGrantStore, ReplacementGrant,
 };
 use baukit_test::{
     DifferentialConfig, DifferentialRng, DifferentialSubject, InMemoryClientGrantStore,
@@ -53,6 +57,60 @@ impl AskFirst {
     }
 }
 
+const OWN: Uuid = Uuid::from_u128(1);
+const OTHER: Uuid = Uuid::from_u128(2);
+const DELETED: Uuid = Uuid::from_u128(3);
+
+#[derive(Clone, Copy, Debug)]
+enum Resources {
+    Keep,
+    Every,
+    Choose(&'static [Uuid]),
+}
+
+impl Resources {
+    async fn change(self, uses_notebooks: bool) -> ResourcesChange {
+        let types = uses_notebooks.then(|| "notebook".to_owned());
+        let change = match self {
+            Self::Keep => ResourcesChange::keep(),
+            Self::Every => ResourcesChange::every(),
+            Self::Choose(ids) => {
+                let wanted = [("notebook".to_owned(), ids.to_vec())].into();
+                let checked = CheckedObjects::check(&Notebooks, Uuid::nil(), wanted).await;
+                ResourcesChange::set(checked.expect("checked objects"))
+            }
+        };
+        change.with_types(types.into_iter().collect())
+    }
+}
+
+struct Notebooks;
+
+impl SelectableObjects for Notebooks {
+    async fn named(
+        &self,
+        _: Uuid,
+        _: &str,
+        ids: &[Uuid],
+    ) -> Result<Vec<SelectableObject>, SelectableObjectsError> {
+        let known = ids.iter().filter(|id| **id != DELETED);
+        let named = known.map(|id| SelectableObject {
+            id: *id,
+            name: String::new(),
+        });
+        Ok(named.collect())
+    }
+
+    async fn page(
+        &self,
+        _: Uuid,
+        _: &str,
+        _: SelectableQuery<'_>,
+    ) -> Result<SelectablePage, SelectableObjectsError> {
+        Ok(SelectablePage::default())
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Command {
     Contact {
@@ -69,6 +127,8 @@ enum Command {
         ask_first: AskFirst,
         write_limit: LimitChange,
         spend_limit: LimitChange,
+        resources: Resources,
+        uses_notebooks: bool,
         lifetime_s: u64,
     },
     Revoke(Target),
@@ -113,6 +173,14 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             },
             write_limit: limit_change(rng),
             spend_limit: limit_change(rng),
+            resources: match rng.below(6) {
+                0 | 1 => Resources::Keep,
+                2 => Resources::Every,
+                3 => Resources::Choose(&[OWN]),
+                4 => Resources::Choose(&[OWN, OTHER]),
+                _ => Resources::Choose(&[OTHER, DELETED]),
+            },
+            uses_notebooks: rng.below(4) > 0,
             lifetime_s,
         },
         4 | 8 => Command::Revoke(target),
@@ -171,6 +239,7 @@ enum Observed {
     Contacted(ClientGrant),
     Done,
     Changed(Option<ClientGrant>),
+    Refused,
     Revoked(bool),
     Reconnected(Option<ClientGrant>),
     Listed(Vec<ClientGrant>),
@@ -210,30 +279,7 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                 )
                 .await
                 .map(|()| Observed::Done),
-            Command::Change {
-                target,
-                labelled,
-                permissions: allowed,
-                ask_first,
-                write_limit,
-                spend_limit,
-                lifetime_s,
-            } => store
-                .change(
-                    owner_id(target.owner),
-                    id(target.grant),
-                    ClientGrantChange {
-                        label: labelled.then(|| "Work laptop".to_owned()),
-                        permissions: permissions(allowed),
-                        ask_first: ask_first.change(),
-                        write_limit_per_day: write_limit,
-                        spend_limit_per_day: spend_limit,
-                        expires_at: instant(MAX_OFFSET_S + target.at_s + lifetime_s),
-                    },
-                    instant(target.at_s),
-                )
-                .await
-                .map(Observed::Changed),
+            Command::Change { .. } => changed(store, command).await,
             Command::Revoke(target) => store
                 .revoke(
                     owner_id(target.owner),
@@ -261,6 +307,48 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
         };
         result.unwrap_or(Observed::Failed)
     }
+}
+
+/// Applies a [`Command::Change`].
+async fn changed<S: ClientGrantStore>(
+    store: &S,
+    command: &Command,
+) -> Result<Observed, ClientGrantStoreError> {
+    let Command::Change {
+        target,
+        labelled,
+        permissions: allowed,
+        ask_first,
+        write_limit,
+        spend_limit,
+        resources,
+        uses_notebooks,
+        lifetime_s,
+    } = *command
+    else {
+        return Ok(Observed::Done);
+    };
+    store
+        .change(
+            owner_id(target.owner),
+            id(target.grant),
+            ClientGrantChange {
+                label: labelled.then(|| "Work laptop".to_owned()),
+                permissions: permissions(allowed),
+                ask_first: ask_first.change(),
+                write_limit_per_day: write_limit,
+                spend_limit_per_day: spend_limit,
+                resources: resources.change(uses_notebooks).await,
+                expires_at: instant(MAX_OFFSET_S + target.at_s + lifetime_s),
+            },
+            instant(target.at_s),
+        )
+        .await
+        .map(Observed::Changed)
+        .or_else(|error| match error {
+            ClientGrantChangeError::InvalidResources(_) => Ok(Observed::Refused),
+            ClientGrantChangeError::Storage(error) => Err(error),
+        })
 }
 
 async fn emptied(pool: &PgPool) -> Result<Driver<PostgresClientGrantStore>, String> {
@@ -315,7 +403,9 @@ async fn generated_streams_reach_every_outcome() {
                 Observed::Changed(Some(grant)) if grant.ask_first.len() == 1 => {
                     "asks for one of two"
                 }
+                Observed::Changed(Some(grant)) if !grant.resources.is_empty() => "narrowed",
                 Observed::Changed(Some(_)) => "changed",
+                Observed::Refused => "refused the objects",
                 Observed::Revoked(true) => "revoked",
                 Observed::Reconnected(Some(grant)) if grant.label.is_some() => "kept the label",
                 Observed::Listed(grants) if grants.len() > 1 => "listed several",
@@ -328,6 +418,8 @@ async fn generated_streams_reach_every_outcome() {
         "contacted revoked",
         "contacted used",
         "changed",
+        "narrowed",
+        "refused the objects",
         "asks for one of two",
         "revoked",
         "kept the label",

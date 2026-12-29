@@ -12,9 +12,13 @@ use baukit_auth::{
     ApiToken, ApiTokenAuditAccount, ApiTokenRecord, ApiTokenStore, ApiTokenStoreError, Principal,
     StoredApiToken,
     access::Caller,
+    chosen_objects::{
+        SelectableObject, SelectableObjects, SelectableObjectsError, SelectablePage,
+        SelectableQuery,
+    },
     client_grant::{
-        ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, GrantOwner,
-        GrantOwnerError, NewClientGrant, ReplacementGrant,
+        ClientGrant, ClientGrantChange, ClientGrantChangeError, ClientGrantStore,
+        ClientGrantStoreError, GrantOwner, GrantOwnerError, NewClientGrant, ReplacementGrant,
     },
     pending_action::{NewPendingAction, PendingAction, PendingActionError, PendingActionStore},
 };
@@ -23,7 +27,10 @@ use baukit_data_subject::{
     activity::{ActivityLabels, LabelSet, WantedLabels},
     consent::{ConsentChange, ConsentError, ConsentRecord, ConsentStore, InMemoryConsentStore},
 };
-use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore, InMemoryPendingActionStore};
+use baukit_test::{
+    InMemoryApiTokenStore, InMemoryClientGrantStore, InMemoryPendingActionStore,
+    InMemorySelectableObjects,
+};
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -36,6 +43,7 @@ use {{ context.app_crate }}_bin::ProductApiTokenStore;
 use {{ context.app_crate }}_bin::ProductClientGrantStore;
 use {{ context.app_crate }}_bin::ProductConsentStore;
 use {{ context.app_crate }}_bin::ProductPendingActionStore;
+use {{ context.app_crate }}_bin::ProductSelectableObjects;
 use {{ context.app_crate }}_domain::InternalUser;
 use {{ context.app_crate }}_ports::RepositoryError;
 use {{ context.app_crate }}_ports::UserRepository;
@@ -240,7 +248,7 @@ impl ClientGrantStore for TestClientGrants {
         grant_id: Uuid,
         change: ClientGrantChange,
         now: Timestamp,
-    ) -> Result<Option<ClientGrant>, ClientGrantStoreError> {
+    ) -> Result<Option<ClientGrant>, ClientGrantChangeError> {
         match self {
             Self::InMemory(store) => store.change(owner_id, grant_id, change, now).await,
             Self::Postgres(store) => store.change(owner_id, grant_id, change, now).await,
@@ -279,6 +287,37 @@ impl ClientGrantStore for TestClientGrants {
         match self {
             Self::InMemory(store) => store.list_for_owner(owner_id, now).await,
             Self::Postgres(store) => store.list_for_owner(owner_id, now).await,
+        }
+    }
+}
+
+pub enum TestSelectableObjects {
+    InMemory(InMemorySelectableObjects),
+    Postgres(ProductSelectableObjects),
+}
+
+impl SelectableObjects for TestSelectableObjects {
+    async fn named(
+        &self,
+        owner_id: Uuid,
+        object_type: &str,
+        ids: &[Uuid],
+    ) -> Result<Vec<SelectableObject>, SelectableObjectsError> {
+        match self {
+            Self::InMemory(objects) => objects.named(owner_id, object_type, ids).await,
+            Self::Postgres(objects) => objects.named(owner_id, object_type, ids).await,
+        }
+    }
+
+    async fn page(
+        &self,
+        owner_id: Uuid,
+        object_type: &str,
+        query: SelectableQuery<'_>,
+    ) -> Result<SelectablePage, SelectableObjectsError> {
+        match self {
+            Self::InMemory(objects) => objects.page(owner_id, object_type, query).await,
+            Self::Postgres(objects) => objects.page(owner_id, object_type, query).await,
         }
     }
 }

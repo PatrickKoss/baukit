@@ -9,8 +9,8 @@ use baukit_auth::{access::Caller, client_grant::ManageUrl};
 };
 {% if context.auth_enabled %}use baukit_data_subject::consent::{ConsentError, ConsentService, InMemoryConsentStore};
 use baukit_test::{
-    FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore, SeededSecretRng,
-    SimClock,
+    FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore,
+    InMemorySelectableObjects, SeededSecretRng, SimClock,
 };
 {% else %}use baukit_test::{SeededSecretRng, SimClock};
 {% endif %}use jiff::Timestamp;
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 {% if context.auth_enabled %}pub use super::account_ports::{
     TestActivityLabels, TestActivityLog, TestApiTokens, TestAuditEvents, TestClientGrants,
-    TestConsent, TestPendingActions, TestUsers, in_memory_actions,
+    TestConsent, TestPendingActions, TestSelectableObjects, TestUsers, in_memory_actions,
 };
 {% endif %}use super::failing::FailingItemRepository;
 
@@ -58,6 +58,7 @@ impl ApiPorts for TestPorts {
     type Consent = TestConsent;
     type ApiTokens = TestApiTokens;
     type ClientGrants = TestClientGrants;
+    type SelectableObjects = TestSelectableObjects;
     type PendingActions = TestPendingActions;
     type Activity = TestActivityLog;
     type ActivityLabels = TestActivityLabels;
@@ -237,12 +238,14 @@ pub fn test_consent() -> Result<ConsentService<TestConsent>, ConsentError> {
     ))
 }
 
+pub type TestCredentials = CredentialApi<TestApiTokens, TestClientGrants, TestSelectableObjects>;
+
 /// API tokens and client grants over in-memory stores.
-pub fn test_credentials() -> Result<CredentialApi<TestApiTokens, TestClientGrants>, Box<dyn Error>>
-{
+pub fn test_credentials() -> Result<TestCredentials, Box<dyn Error>> {
     credential_api(
         TestApiTokens::InMemory(InMemoryApiTokenStore::new()),
         TestClientGrants::InMemory(InMemoryClientGrantStore::new()),
+        TestSelectableObjects::InMemory(InMemorySelectableObjects::new()),
     )
 }
 

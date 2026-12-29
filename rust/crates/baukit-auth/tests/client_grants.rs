@@ -84,6 +84,7 @@ fn change(permissions: &[Permission], now: Timestamp) -> ClientGrantChange {
         ask_first: AskFirstChange::keep(),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
+        resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
     }
 }
 
@@ -307,6 +308,7 @@ async fn a_change_keeps_the_limit_unless_it_names_one() -> Result<(), TestError>
             ask_first: AskFirstChange::keep(),
             write_limit_per_day: request.limit,
             spend_limit_per_day: request.limit,
+            resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
             ..change(&[NOTES_WRITE], instant())
         };
         let changed = grants.change(owner_id, id, change).await?;
@@ -682,23 +684,6 @@ async fn last_use_moves_forward_and_never_waits_for_a_held_row() -> Result<(), T
     later.caller(owner_id, &assistant()).await?;
     let used = only_grant(&grants, owner_id).await?.last_used_at;
     assert_eq!(used, Some(instant() + hour + hour));
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_grant_limited_to_chosen_objects_is_refused() -> Result<(), TestError> {
-    let (_container, pool) = fixture().await?;
-    let owner_id = owner(&pool).await?;
-    let grants = postgres(&pool, instant());
-    grants.caller(owner_id, &assistant()).await?;
-    sqlx::query(r#"UPDATE client_grants SET resources = '{"notes": ["1"]}'"#)
-        .execute(&pool)
-        .await?;
-    assert!(matches!(
-        grants.caller(owner_id, &assistant()).await,
-        Err(ClientGrantError::Storage(_))
-    ));
     Ok(())
 }
 

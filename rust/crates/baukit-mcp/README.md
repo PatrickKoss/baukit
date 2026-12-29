@@ -80,6 +80,10 @@ without a stored grant.
 - `ScopedTool::asks_first` says that the tool stores a pending action when `Caller::asks_first`. It
   returns the `ApprovalRequired`, which converts into a `ToolError` with the code `approval_required`.
   On a tool that says `false`, the server refuses such a caller with `must_ask_first`.
+- `ScopedTool::selects` says that every query of the tool takes `Principal::selection`. A tool that says
+  `false`, every resource and every prompt is closed to a client that the user limited to chosen objects: the lists
+  leave them out, and a call answers `selection_unsupported`. End the writes of a tool that says `true` with
+  `Caller::recheck_objects`.
 - A write above the daily limit of its credential fails that recheck with a `GrantLimitReached`. It
   converts into a `ToolError` with the code `grant_limit_reached`, `limit`, `resetsAt` and
   `manageUrl`.
@@ -123,6 +127,7 @@ let tool = ScopedTool {
     output_schema: None,
     permissions: &[NOTES_READ, NOTES_WRITE],
     asks_first: false,
+    selects: false,
     annotations: Default::default(),
 };
 ```

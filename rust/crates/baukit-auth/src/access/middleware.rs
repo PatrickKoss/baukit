@@ -6,7 +6,10 @@ use axum::{
 };
 
 use super::{Access, AccessTable, Caller};
-use crate::{AuthRejection, Principal, ask_first::MustAskFirst, client_grant::GrantRequired};
+use crate::{
+    AuthRejection, Principal, ask_first::MustAskFirst, chosen_objects::SelectionUnsupported,
+    client_grant::GrantRequired,
+};
 
 /// Lets a request through only when the [`AccessTable`] allows its [`Caller`].
 ///
@@ -22,6 +25,10 @@ use crate::{AuthRejection, Principal, ask_first::MustAskFirst, client_grant::Gra
 ///
 /// An agent that has to ask the user before it uses a needed permission gets `403 must_ask_first`,
 /// unless the rule is [`Access::AsksFirst`]. There the handler stores the question.
+///
+/// A credential that the user limited to chosen objects gets `403 selection_unsupported`, unless the
+/// rule [`selects`](Access::selects). There the handler filters by
+/// [`Caller::selection`](super::Caller::selection).
 ///
 /// A route without a rule answers 403 to everyone, and so does a method that its path does not have.
 /// A route that needs a caller answers 401 without one. An unknown path stays 404.
@@ -61,6 +68,7 @@ enum Refusal {
     Rejection(AuthRejection),
     GrantRequired(GrantRequired),
     MustAskFirst(MustAskFirst),
+    SelectionUnsupported(SelectionUnsupported),
 }
 
 impl From<AuthRejection> for Refusal {
@@ -75,6 +83,7 @@ impl IntoResponse for Refusal {
             Self::Rejection(rejection) => rejection.into_response(),
             Self::GrantRequired(denial) => denial.into_response(),
             Self::MustAskFirst(denial) => denial.into_response(),
+            Self::SelectionUnsupported(denial) => denial.into_response(),
         }
     }
 }
@@ -99,8 +108,11 @@ fn decide(rule: Option<Access>, caller: Option<&Caller>) -> Result<(), Refusal> 
     if !needed.iter().all(|permission| caller.may(*permission)) {
         return Err(AuthRejection::PermissionDenied.into());
     }
+    if let Some(denial) = caller.selection_unsupported(needed, rule.applies_selection()) {
+        return Err(Refusal::SelectionUnsupported(denial));
+    }
     match caller.must_ask_first(needed) {
-        Some(denial) if !matches!(rule, Access::AsksFirst(_)) => Err(Refusal::MustAskFirst(denial)),
+        Some(denial) if !rule.asks_first() => Err(Refusal::MustAskFirst(denial)),
         _ => Ok(()),
     }
 }

@@ -170,6 +170,7 @@ fn a_token_in_a_table_of_the_product_cannot_ask() {
         ask_first: BTreeSet::from(["notes:delete".to_owned()]),
         write_limit_per_day: None,
         spend_limit_per_day: None,
+        resources: baukit_auth::access::ChosenObjects::default(),
         created_at: instant(),
         expires_at: None,
         last_used_at: None,

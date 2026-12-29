@@ -271,6 +271,11 @@ job. The check then asks for all of them, so it can end an old job whose credent
 own route needed, and it lets no job through that lacks a right. Read the field with `#[serde(default)]`.
 During a rollout, a worker of the older release ignores the field and checks what it checked before.
 
+When the user limited the credential to [chosen objects](auth.md), the stored list does not say which ones. Name the
+objects that the job writes to in `touched`, one `Touches` for each permission that the start needed. The check
+compares them with the selection of this moment. A job that passes `&[]` is refused for such a credential with
+`selection_unsupported`, and runs for every other one.
+
 A job that needs a permission with `ask_first` is refused here. It belongs behind a
 [pending action](../../rust/crates/baukit-auth/README.md#ask-the-user-first).
 

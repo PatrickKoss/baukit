@@ -16,10 +16,10 @@ use super::{
     REJECTED_QUESTION_PAUSE, RefusedSend,
 };
 use crate::{
-    access::Caller,
+    access::{Caller, Touches},
     client_grant::{
         RecheckError,
-        recheck::{Approval, hold, recheck_with},
+        recheck::{Approval, Held, Work, hold, recheck_work},
     },
 };
 
@@ -187,7 +187,9 @@ impl From<RecheckError> for Refused {
             }
             RecheckError::GrantRequired(_)
             | RecheckError::PermissionDenied
-            | RecheckError::MustAskFirst(_) => Self::Other(PendingActionError::PermissionDenied),
+            | RecheckError::MustAskFirst(_)
+            | RecheckError::SelectionUnsupported(_)
+            | RecheckError::OutsideSelection => Self::Other(PendingActionError::PermissionDenied),
             RecheckError::LimitReached(denial) => {
                 Self::Other(PendingActionError::LimitReached(denial))
             }
@@ -195,6 +197,16 @@ impl From<RecheckError> for Refused {
                 PendingActionStoreError::new(error).into()
             }
         }
+    }
+}
+
+/// An outdated action touched nothing, so the chosen objects of its credential say nothing about it.
+fn refusal_of_outdated(held: Result<Option<Held>, RecheckError>) -> Refused {
+    match held {
+        Ok(_) | Err(RecheckError::SelectionUnsupported(_) | RecheckError::OutsideSelection) => {
+            PendingActionError::Outdated.into()
+        }
+        Err(ended) => ended.into(),
     }
 }
 
@@ -232,16 +244,29 @@ impl<R: ActionRunner, C: Clock> PostgresPendingActionStore<R, C> {
         let run = self.runner.run_in(transaction, &caller, &action).await?;
         take_back(transaction, "ActionRunner::run_in").await?;
         let needed: Vec<_> = action.permissions.iter().map(String::as_str).collect();
-        let (via, approval) = (action.via, Approval::Given);
+        let work = Work {
+            needed: &needed,
+            touched: &[],
+            approval: Approval::Given,
+        };
         let result = match run {
             ActionRun::Done(result) => result,
             ActionRun::Outdated => {
-                hold(transaction, owner_id, via, &needed, approval, &self.clock).await?;
-                return Err(PendingActionError::Outdated.into());
+                let held = hold(transaction, owner_id, action.via, work, &self.clock).await;
+                return Err(refusal_of_outdated(held));
             }
             ActionRun::Refused(error) => return Err(error.into()),
         };
-        recheck_with(transaction, owner_id, via, &needed, approval, &self.clock).await?;
+        let touched = self.runner.touched(&action, &result);
+        let touched: Vec<_> = touched
+            .iter()
+            .map(|(permission, objects)| Touches::new(*permission, objects))
+            .collect();
+        let work = Work {
+            touched: &touched,
+            ..work
+        };
+        recheck_work(transaction, owner_id, action.via, work, &self.clock).await?;
         lend_transaction(transaction).await?;
         self.runner
             .record_in(transaction, &caller, &action, &result, now)

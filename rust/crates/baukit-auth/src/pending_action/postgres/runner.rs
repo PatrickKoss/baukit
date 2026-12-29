@@ -2,9 +2,10 @@ use std::future::Future;
 
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use uuid::Uuid;
 
 use crate::{
-    access::Caller,
+    access::{Caller, Permission},
     client_grant::RecheckError,
     pending_action::{PendingAction, PendingActionStoreError},
 };
@@ -60,6 +61,15 @@ pub trait ActionRunner: Send + Sync + 'static {
         caller: &Caller,
         action: &PendingAction,
     ) -> impl Future<Output = Result<ActionRun<Self::Done>, PendingActionStoreError>> + Send;
+
+    /// Names the objects that [`run_in`](Self::run_in) touched, for each permission of the action, like
+    /// [`Touches`](crate::access::Touches). A move names both containers.
+    ///
+    /// The store compares them with what the user chose for the credential at this moment. The default
+    /// names none, and then nobody can approve an action of a credential with chosen objects.
+    fn touched(&self, _action: &PendingAction, _done: &Self::Done) -> Vec<(Permission, Vec<Uuid>)> {
+        Vec::new()
+    }
 
     /// Records the audit or activity entry of the write, with the [`Via`](baukit_audit::Via) of
     /// `caller`.

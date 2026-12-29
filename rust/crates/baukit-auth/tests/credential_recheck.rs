@@ -143,6 +143,7 @@ fn change(permissions: &[Permission]) -> ClientGrantChange {
         ask_first: AskFirstChange::keep(),
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
+        resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
     }
 }
 
@@ -560,8 +561,16 @@ async fn a_started_job_needs_what_its_start_needed_and_what_is_allowed_now() -> 
             (None, ANY_START, false),
             (None, &[], false),
         ] {
-            let checked =
-                recheck_started_job(&mut connection, owner_id, via, needed, declared, &clock).await;
+            let checked = recheck_started_job(
+                &mut connection,
+                owner_id,
+                via,
+                needed,
+                declared,
+                &[],
+                &clock,
+            )
+            .await;
             assert_eq!(checked.is_ok(), is_allowed, "{needed:?} {declared:?}");
         }
     }
@@ -576,6 +585,7 @@ async fn a_started_job_needs_what_its_start_needed_and_what_is_allowed_now() -> 
         via,
         write.as_ref(),
         ANY_START,
+        &[],
         &clock,
     )
     .await;

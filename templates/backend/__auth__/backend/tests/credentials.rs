@@ -15,6 +15,7 @@ fn credential_requests(id: &str) -> Vec<(Method, String, Value)> {
     let token = json!({ "name": "more", "permissions": ["items:read"], "expiresInDays": 1 });
     let mut requests = vec![
         (Method::GET, "/permissions".to_owned(), Value::Null),
+        (Method::GET, "/selectable/item".to_owned(), Value::Null),
         (Method::GET, "/api-tokens".to_owned(), Value::Null),
         (Method::POST, "/api-tokens".to_owned(), token),
         (Method::GET, "/agent-grants".to_owned(), Value::Null),
@@ -366,5 +367,44 @@ async fn an_erasure_during_a_write_finishes_and_leaves_no_credential() -> TestRe
     let agent = world.get(&world.agent()?, "/items").await?;
     assert!(agent.status.is_client_error(), "{}", agent.body);
     assert_eq!(world.count("client_grants").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_credential_without_chosen_objects_reaches_everything() -> TestResult {
+    let world = World::start().await?;
+    let session = world.session(OWNER)?;
+    let item = json!({ "name": "Shopping" });
+    let item = world.send(&session, Method::POST, "/items", item).await?;
+    world.api_token(&["items:read"]).await?;
+    let grant = world.connect().await?;
+    for path in ["/api-tokens", "/agent-grants"] {
+        let listed = world.get(&session, path).await?;
+        assert_eq!(listed.body[0]["resources"], Value::Null, "{path}");
+    }
+
+    let objects = [
+        json!({}),
+        json!({ "item": [] }),
+        json!({ "folder": [item.body["id"]] }),
+        json!({ "item": [Uuid::now_v7()] }),
+    ];
+    for objects in objects {
+        let mut token =
+            json!({ "name": "script", "permissions": ["items:read"], "expiresInDays": 1 });
+        token["resources"] = objects.clone();
+        let refused = world
+            .send(&session, Method::POST, "/api-tokens", token)
+            .await?;
+        refused.assert(StatusCode::BAD_REQUEST, "invalid_resources");
+        let mut narrowed = change(&["items:read"]);
+        narrowed["resources"] = objects;
+        let path = format!("/agent-grants/{grant}");
+        let refused = world.send(&session, Method::PATCH, &path, narrowed).await?;
+        refused.assert(StatusCode::BAD_REQUEST, "invalid_resources");
+    }
+    let unknown = world.get(&session, "/selectable/folder").await?;
+    unknown.assert(StatusCode::NOT_FOUND, "object_type_not_found");
     Ok(())
 }

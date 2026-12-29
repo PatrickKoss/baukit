@@ -40,6 +40,7 @@ const DELETE: Access = AsksFirst(&[ITEMS_DELETE]);
     (Method::PUT, "/me/consents/{purpose}", SessionOnly),
     (Method::GET, "/me/erasures/{operationId}", SessionOnly),
     (Method::GET, "/permissions", SessionOnly),
+    (Method::GET, "/selectable/{type}", SessionOnly),
     (Method::GET, "/api-tokens", SessionOnly),
     (Method::POST, "/api-tokens", SessionOnly),
     (Method::DELETE, "/api-tokens/{id}", SessionOnly),

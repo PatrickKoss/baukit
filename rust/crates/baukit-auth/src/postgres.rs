@@ -6,7 +6,7 @@ use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{
     PgConnection, PgExecutor, PgPool, Postgres, Row as _, Transaction, pool::PoolConnection,
-    postgres::PgRow,
+    postgres::PgRow, types::Json,
 };
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     ApiToken, ApiTokenAuditAccount, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenStore,
     ApiTokenStoreError, MAX_LISTED_API_TOKENS, OwnerIdIsSubject, PreparedApiToken, StoredApiToken,
+    access::ChosenObjects,
     api_token::permission_codes,
     credential_usage::{limit_from_sql, limit_to_sql},
     store_audit::StoreAudit,
@@ -21,7 +22,7 @@ use crate::{
 
 macro_rules! token_columns {
     () => {
-        "id, owner_id, name, token_prefix, grants, ask_first, write_limit_per_day, spend_limit_per_day, created_at, expires_at, last_used_at, revoked_at"
+        "id, owner_id, name, token_prefix, grants, ask_first, write_limit_per_day, spend_limit_per_day, resources, created_at, expires_at, last_used_at, revoked_at"
     };
 }
 
@@ -44,6 +45,9 @@ const OWNER_LOCK_NAMESPACE: &str = "baukit_auth.api_tokens:";
 ///
 /// `A` records each created and revoked token in the transaction of the change, naming the account `K`
 /// resolves; see [`Self::with_audit_events`].
+///
+/// A row whose chosen objects are not of the form of
+/// [`ChosenObjects`] fails to load, so the token is refused.
 #[derive(Clone, Debug)]
 pub struct PostgresApiTokenStore<A = NoAuditEvents, K = OwnerIdIsSubject> {
     pool: PgPool,
@@ -442,8 +446,8 @@ where
     let row = sqlx::query(concat!(
         "INSERT INTO api_tokens
              (id, owner_id, name, token_hash, token_prefix, grants, created_at, expires_at,
-              write_limit_per_day, spend_limit_per_day, ask_first)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+              write_limit_per_day, spend_limit_per_day, ask_first, resources)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING ",
         token_columns!()
     ))
@@ -458,6 +462,7 @@ where
     .bind(record.write_limit_per_day.map(limit_to_sql))
     .bind(record.spend_limit_per_day.map(limit_to_sql))
     .bind(record.ask_first.iter().collect::<Vec<_>>())
+    .bind(Json(&record.resources))
     .fetch_one(executor)
     .await?;
     api_token(&row)
@@ -482,6 +487,7 @@ fn api_token(row: &PgRow) -> Result<ApiToken, sqlx::Error> {
         ask_first: ask_first.into_iter().collect(),
         write_limit_per_day: limit_from_sql(row.try_get("write_limit_per_day")?)?,
         spend_limit_per_day: limit_from_sql(row.try_get("spend_limit_per_day")?)?,
+        resources: row.try_get::<Json<ChosenObjects>, _>("resources")?.0,
         created_at: row.try_get::<SqlTimestamp, _>("created_at")?.to_jiff(),
         expires_at: row
             .try_get::<Option<SqlTimestamp>, _>("expires_at")?

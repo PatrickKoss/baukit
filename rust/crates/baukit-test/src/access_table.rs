@@ -277,6 +277,7 @@ impl Agent {
             ask_first: self.ask_first.iter().copied().map(Into::into).collect(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
+            resources: baukit_auth::access::ChosenObjects::default(),
             created_at: Timestamp::UNIX_EPOCH,
             expires_at: None,
             last_used_at: None,
@@ -303,7 +304,12 @@ fn refused_agents(access: Access, every_permission: &BTreeSet<&'static str>) -> 
             permissions: every_permission.iter().copied().collect(),
             ask_first: Vec::new(),
         }],
-        Access::Granted(needed) | Access::AsksFirst(needed) => needed
+        Access::Granted(needed)
+        | Access::AsksFirst(needed)
+        | Access::Selected {
+            permissions: needed,
+            ..
+        } => needed
             .iter()
             .map(|missing| Agent {
                 name: format!("an API token without {missing}"),
@@ -320,9 +326,10 @@ fn refused_agents(access: Access, every_permission: &BTreeSet<&'static str>) -> 
 
 /// An agent that may use the route and has to ask the user before each use.
 fn asking_agent(access: Access, every_permission: &BTreeSet<&'static str>) -> Option<Agent> {
-    let Access::AsksFirst(needed) = access else {
+    if !access.asks_first() {
         return None;
-    };
+    }
+    let needed = access.needed()?;
     Some(Agent {
         name: "an API token that has to ask first".to_owned(),
         permissions: every_permission.iter().copied().collect(),

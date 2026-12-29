@@ -23,7 +23,7 @@ use super::{
     erasure::{ErasureFixture, erasure_fixture},
     ports::{
         TestActivityLabels, TestActivityLog, TestApiTokens, TestClientGrants, TestConsent,
-        TestPendingActions, TestPorts, TestUsers, postgres_items,
+        TestPendingActions, TestPorts, TestSelectableObjects, TestUsers, postgres_items,
     },
     sessions::{self, AUDIENCE},
 };
@@ -34,6 +34,7 @@ use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::ApiDependencies;
 use {{ context.app_crate }}_bin::ConsentConfig;
 use {{ context.app_crate }}_bin::ProductConfig;
+use {{ context.app_crate }}_bin::ProductSelectableObjects;
 use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::consent_store;
 use {{ context.app_crate }}_bin::credential_api;
@@ -118,6 +119,7 @@ impl World {
                 credentials: credential_api(
                     TestApiTokens::Postgres(tokens),
                     TestClientGrants::Postgres(grants),
+                    TestSelectableObjects::Postgres(ProductSelectableObjects::new(pool.clone())),
                 )?,
                 pending_actions: PendingActionApi {
                     store: Arc::new(TestPendingActions::Postgres(pending.store)),

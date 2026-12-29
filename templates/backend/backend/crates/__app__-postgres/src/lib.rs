@@ -7,11 +7,13 @@ mod erasure;
 mod feed_scopes;
 {% endif %}mod fenced;
 {% if context.auth_enabled %}mod pending_actions;
+mod selectable_items;
 {% endif %}
 {% if context.auth_enabled %}pub use activity::ItemLabels;
 pub use erasure::PostgresProfileErasure;
 pub use feed_scopes::{FeedClientGrants, FeedSignIns};
 pub use pending_actions::{DeletedItem, ProductActionRunner};
+pub use selectable_items::SelectableItems;
 
 use baukit_auth::access::Caller;
 {% endif %}{% if context.worker %}use baukit_jobs::{JobTrace, NewJob, PostgresJobStore};

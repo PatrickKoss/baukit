@@ -367,8 +367,6 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
     let target = baukit_test::SecurityTarget::router(api);
     let fixtures = with_account_requests(OperationFixtures::new())
         .path_value("id", &item_id)
-        .path_value("operationId", ZERO_ID)
-        .path_value("purpose", "analytics")
 {% if context.platform %}        .path_value("organizationId", organization_hub::ORGANIZATION.to_string())
 {% endif %}        .body("post", "/items", serde_json::json!({"name": "created"}))
         .body(
@@ -565,10 +563,13 @@ const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
     Ok(serde_json::to_value(document)?)
 {% endif %}}
 
-{% if context.auth_enabled %}/// Bodies that the credential routes accept.
+{% if context.auth_enabled %}/// Paths, queries and bodies that the account routes accept.
 fn with_account_requests(fixtures: OperationFixtures) -> OperationFixtures {
     let next_week = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(7 * 24);
     fixtures
+        .path_value("operationId", ZERO_ID)
+        .path_value("purpose", "analytics")
+        .path_value("type", "item")
         .query(
             "get",
             "/me/activity",
@@ -722,8 +723,6 @@ fn router_on_failing_ports(
         .path_value("id", ZERO_ID)
         .body("post", "/items", serde_json::json!({"name": "observed"}))
         .body("put", "/items/{id}", serde_json::json!({"name": "renamed"})){% if context.auth_enabled %}
-        .path_value("operationId", ZERO_ID)
-        .path_value("purpose", "analytics")
         .body(
             "put",
             "/me/consents/{purpose}",
@@ -743,6 +742,11 @@ fn router_on_failing_ports(
             "get",
             "/permissions",
             "lists the permissions that the code declares and asks no port",
+        )
+        .without_forced_failure(
+            "get",
+            "/selectable/{type}",
+            "no permission can be limited to a type yet, so it answers 404 and asks no port",
         ){% endif %},
     )
     .await;

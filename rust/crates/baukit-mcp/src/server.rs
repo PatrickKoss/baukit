@@ -4,6 +4,7 @@ use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc};
 use baukit_auth::{
     access::{Action, Permission},
     ask_first::MUST_ASK_FIRST_CODE,
+    chosen_objects::SELECTION_UNSUPPORTED_CODE,
     client_grant::GRANT_REQUIRED_CODE,
 };
 use rmcp::{
@@ -22,7 +23,10 @@ use crate::capabilities::{
     ScopedPrompt, ScopedResource, ScopedResourceTemplate, template_matches, validate_permissions,
     validate_prompts, validate_resources,
 };
-use crate::client_grant::{denial_content, grant_required, must_ask_first, must_ask_first_content};
+use crate::client_grant::{
+    denial_content, grant_required, must_ask_first, must_ask_first_content, selection_unsupported,
+    selection_unsupported_content,
+};
 use crate::tool_metrics::{self, ToolOutcome};
 use crate::{
     CancellationToken, McpConfig, McpConfigError, McpServices, Principal, PromptService,
@@ -45,6 +49,11 @@ pub struct ScopedTool {
     /// [`ApprovalRequired`](baukit_auth::pending_action::ApprovalRequired) as its error. The server
     /// refuses such a caller with `must_ask_first` on a tool that says `false`.
     pub asks_first: bool,
+    /// The tool filters its objects by [`Principal::selection`]. The server hides a tool that says
+    /// `false` from a credential that the user limited to chosen objects, and refuses it with
+    /// `selection_unsupported`. A tool that says `true` needs permissions that are
+    /// [`within`](Permission::within) an object type.
+    pub selects: bool,
     /// Hints that replace the ones from the actions of `permissions`.
     ///
     /// Without them, `readOnlyHint` is true when every action is `read`, `destructiveHint` when one
@@ -285,6 +294,16 @@ fn compile_tools(
                 "a tool with a permission other than read cannot have readOnlyHint true",
             ));
         }
+        if definition.selects
+            && definition
+                .permissions
+                .iter()
+                .any(|permission| permission.object_type().is_none())
+        {
+            return Err(McpConfigError::Invalid(
+                "a tool that selects objects needs permissions within an object type",
+            ));
+        }
         let schema = definition
             .input_schema
             .as_object()
@@ -397,6 +416,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
                     .resource_scopes(&r.resource.uri)
                     .is_some_and(|scopes| permitted_scopes(principal, &scopes))
             })
+            .filter(|r| selection_unsupported(principal, r.permissions, false).is_none())
             .map(|r| r.resource.clone())
             .collect();
         Ok(rmcp::model::ListResourcesResult::with_all_items(resources)
@@ -415,7 +435,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             .catalog
             .templates
             .iter()
-            .filter(|r| permitted(principal, r.permissions))
+            .filter(|r| offered(principal, r.permissions, false))
             .map(|r| r.template.clone())
             .collect();
         Ok(rmcp::model::ListResourceTemplatesResult::with_all_items(
@@ -463,7 +483,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             .catalog
             .prompt_definitions
             .iter()
-            .filter(|p| permitted(principal, p.permissions))
+            .filter(|p| offered(principal, p.permissions, false))
             .map(|p| p.prompt.clone())
             .collect();
         Ok(rmcp::model::ListPromptsResult::with_all_items(prompts)
@@ -540,7 +560,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             .protocol_tools
             .iter()
             .zip(&self.0.catalog.definitions)
-            .filter(|(_, definition)| permitted(principal, definition.permissions))
+            .filter(|(_, tool)| offered(principal, tool.permissions, tool.selects))
             .map(|(tool, _)| tool.clone())
             .collect();
         Ok(ListToolsResult::with_all_items(tools)
@@ -574,6 +594,12 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
                 return Ok(ToolError::from(denial).into_result().into());
             }
             return Err(ErrorData::invalid_request("insufficient_scope", None));
+        }
+        if let Some(denial) =
+            selection_unsupported(principal, definition.permissions, definition.selects)
+        {
+            span.in_scope(|| tool_metrics::record(definition, ToolOutcome::Denied, None));
+            return Ok(ToolError::from(denial).into_result().into());
         }
         if !definition.asks_first
             && let Some(denial) = must_ask_first(principal, &scopes(definition.permissions))
@@ -651,8 +677,21 @@ pub(crate) fn permitted_scopes(principal: &Principal, scopes: &[&str]) -> bool {
         .all(|scope| principal.scopes().contains(*scope))
 }
 
+/// Whether a list shows the caller something it can use.
+fn offered(principal: &Principal, permissions: &[Permission], selects: bool) -> bool {
+    permitted(principal, permissions)
+        && selection_unsupported(principal, permissions, selects).is_none()
+}
+
 fn require_scopes(principal: &Principal, scopes: &[&'static str]) -> Result<(), ErrorData> {
     if permitted_scopes(principal, scopes) {
+        let needed: Vec<_> = scopes.iter().copied().map(Permission::new).collect();
+        if let Some(denial) = selection_unsupported(principal, &needed, false) {
+            return Err(ErrorData::invalid_request(
+                SELECTION_UNSUPPORTED_CODE,
+                Some(selection_unsupported_content(&denial)),
+            ));
+        }
         return must_ask_first(principal, scopes).map_or(Ok(()), |denial| {
             Err(ErrorData::invalid_request(
                 MUST_ASK_FIRST_CODE,
@@ -683,6 +722,7 @@ mod tests {
             output_schema: Some(json!({"type": "object", "required": ["id"]})),
             permissions: &[ACCOUNT_READ],
             asks_first: false,
+            selects: false,
             annotations: Default::default(),
         }
     }
@@ -771,6 +811,7 @@ mod tests {
         ScopedTool {
             permissions,
             asks_first: false,
+            selects: false,
             annotations,
             ..definition()
         }

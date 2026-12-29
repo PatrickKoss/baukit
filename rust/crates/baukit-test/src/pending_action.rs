@@ -315,7 +315,7 @@ mod tests {
 
     use baukit_auth::{
         ApiToken, Principal,
-        access::{Caller, Permission},
+        access::{Caller, ChosenObjects, Permission},
         pending_action::{
             MAX_OPEN_PENDING_ACTIONS, NewPendingAction, PENDING_ACTION_LIFETIME,
             PendingActionError, PendingActionState, PendingActionStore, REJECTED_QUESTION_PAUSE,
@@ -366,6 +366,7 @@ mod tests {
                 display_prefix: "bk_test".to_owned(),
                 grants: BTreeSet::from(["items:delete".to_owned()]),
                 ask_first: BTreeSet::from(["items:delete".to_owned()]),
+                resources: ChosenObjects::default(),
                 write_limit_per_day: None,
                 spend_limit_per_day: None,
                 created_at: Timestamp::UNIX_EPOCH,
@@ -374,6 +375,12 @@ mod tests {
                 revoked_at: None,
             },
         ))
+    }
+
+    fn deletion(agent: &Caller, id: u32) -> NewPendingAction {
+        let payload = json!({"id": id});
+        NewPendingAction::new(OWNER_A, agent, "item.delete", &[ITEMS_DELETE], payload)
+            .expect("valid question")
     }
 
     #[tokio::test]
@@ -391,14 +398,7 @@ mod tests {
         let no_delete_session = Caller::from_principal(&Principal::new("alice").with_session())
             .with_user_permissions(["items:read"]);
 
-        let q1 = NewPendingAction::new(
-            OWNER_A,
-            &agent,
-            "item.delete",
-            &[ITEMS_DELETE],
-            json!({"id": 1}),
-        )
-        .expect("valid question");
+        let q1 = deletion(&agent, 1);
         let a1 = store.ask(q1).await.expect("stored");
 
         assert!(matches!(
@@ -447,14 +447,7 @@ mod tests {
         let agent = token_caller(OWNER_A, Uuid::from_u128(10));
         let session = Caller::from_principal(&Principal::new("alice").with_session());
 
-        let q2 = NewPendingAction::new(
-            OWNER_A,
-            &agent,
-            "item.delete",
-            &[ITEMS_DELETE],
-            json!({"id": 2}),
-        )
-        .expect("valid question");
+        let q2 = deletion(&agent, 2);
         let a2 = store.ask(q2).await.expect("stored");
         store.end_credential(a2.via);
         assert!(matches!(
@@ -464,14 +457,7 @@ mod tests {
         assert_eq!(runs.load(Ordering::SeqCst), 0);
 
         let agent2 = token_caller(OWNER_A, Uuid::from_u128(11));
-        let q3 = NewPendingAction::new(
-            OWNER_A,
-            &agent2,
-            "item.delete",
-            &[ITEMS_DELETE],
-            json!({"id": 3}),
-        )
-        .expect("valid question");
+        let q3 = deletion(&agent2, 3);
         let a3 = store.ask(q3).await.expect("stored");
         clock.advance(PENDING_ACTION_LIFETIME);
         assert!(matches!(

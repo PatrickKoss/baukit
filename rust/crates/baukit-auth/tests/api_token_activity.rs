@@ -53,6 +53,7 @@ fn token(created: Timestamp, expires_in: Option<i64>, revoked_in: Option<i64>) -
         ask_first: BTreeSet::new(),
         write_limit_per_day: None,
         spend_limit_per_day: None,
+        resources: baukit_auth::access::ChosenObjects::default(),
         created_at: created,
         expires_at: expires_in.map(at),
         last_used_at: None,

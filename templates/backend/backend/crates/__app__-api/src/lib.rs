@@ -9,6 +9,7 @@ mod activity;
 mod credentials;
 mod export;
 mod pending_actions;
+mod selectable;
 pub use account_scope::{AccountScopeError, AccountScopes, account_layers};
 pub use activity::{ActivityApi, ExportedActivity, ExportedVia, MAX_EXPORTED_ACTIVITY};
 pub use credentials::CredentialApi;
@@ -29,6 +30,7 @@ use baukit_audit::{ActivityLog, NoAuditEvents, TransactionalAuditEvents};
 use baukit_auth::{
     ApiTokenStore, AuthState, HasAuthState, Principal, ProviderVerifier,
     access::{AccessTable, Caller, enforce_access},
+    chosen_objects::SelectableObjects,
     client_grant::{ClientGrantStore, GrantOwner},
     establish_principal,
     pending_action::{ApprovalRequired, PendingActionStore},
@@ -92,6 +94,7 @@ pub trait ApiPorts: Send + Sync + 'static {
     type Consent: ConsentStore + Clone + 'static;
     type ApiTokens: ApiTokenStore;
     type ClientGrants: ClientGrantStore;
+    type SelectableObjects: SelectableObjects;
     type PendingActions: PendingActionStore;
     type Activity: ActivityLog + Clone + 'static;
     type ActivityLabels: ActivityLabels + Clone + 'static;
@@ -107,7 +110,7 @@ pub struct ApiState<P: ApiPorts> {
     pub auth: AuthState<ProviderVerifier>,
     pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
     pub consent: ConsentService<P::Consent>,
-    pub credentials: CredentialApi<P::ApiTokens, P::ClientGrants>,
+    pub credentials: CredentialApi<P::ApiTokens, P::ClientGrants, P::SelectableObjects>,
     pub pending_actions: PendingActionApi<P::PendingActions>,
     pub activity: ActivityApi<P::Activity, P::ActivityLabels>,
 {% endif %}}
@@ -194,6 +197,7 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
         .route("/me/export", get(export::export_current_user::<P>))
         .merge(consent_routes::<ApiState<P>, P::Consent>())
         .merge(credentials::credential_routes::<P>())
+        .merge(selectable::selectable_routes::<P>())
         .merge(pending_actions::pending_action_routes::<P>())
         .merge(activity_routes::<
             ApiState<P>,
@@ -714,6 +718,12 @@ fn map_service_error(error: ServiceError) -> ApiError {
             ApiError::from(denial)
         }
         ServiceError::Repository(RepositoryError::MustAskFirst(denial)) => ApiError::from(denial),
+        ServiceError::Repository(RepositoryError::SelectionUnsupported(denial)) => {
+            ApiError::from(denial)
+        }
+        ServiceError::Repository(RepositoryError::OutsideSelection) => {
+            ApiError::not_found("Item not found")
+        }
 {% endif %}        ServiceError::NotFound => ApiError::not_found("Item not found"),
         ServiceError::Invalid(DomainError::Limit(error)) => map_limit_error(error),
         ServiceError::Invalid(error) => {
@@ -778,6 +788,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();
     document.merge(ConsentOpenApi::openapi());
     document.merge(credentials::CredentialOpenApi::openapi());
+    document.merge(selectable::SelectableOpenApi::openapi());
     document.merge(pending_actions::PendingActionOpenApi::openapi());
     document.merge(ActivityOpenApi::openapi());
 {% endif %}{% if context.auth_enabled and context.platform %}    document.merge(OrganizationMembershipOpenApi::openapi());
@@ -823,7 +834,7 @@ fn error_response_rules() -> ErrorResponseRules {
         .status(
             When::Secured,
             403,
-            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission.",
+            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them.",
         ){% endif %};
     layer_error_rules(rules)
 }

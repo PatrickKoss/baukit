@@ -4,7 +4,7 @@ use axum::http::Method;
 use thiserror::Error;
 use utoipa::openapi::OpenApi;
 
-use super::{Action, Permission};
+use super::{Action, Permission, permission::is_resource_name};
 
 /// Who may use a route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,16 +19,76 @@ pub enum Access {
     /// [pending action](crate::pending_action) when [`Caller::asks_first`](super::Caller::asks_first)
     /// says so. At least one of the permissions is [`askable`](Permission::askable).
     AsksFirst(&'static [Permission]),
+    /// Like [`Self::Granted`] or [`Self::AsksFirst`], and the handler filters its objects by the
+    /// [`Caller::selection`](super::Caller::selection). [`selects`](Self::selects) makes it.
+    Selected {
+        /// What an agent needs. Each one is [`within`](Permission::within) an object type.
+        permissions: &'static [Permission],
+        /// Whether the handler can ask the user first.
+        asks_first: bool,
+    },
 }
 
 impl Access {
+    /// Marks a route whose handler filters its objects by the
+    /// [`Caller::selection`](super::Caller::selection).
+    ///
+    /// Without the mark the route answers `403 selection_unsupported` to a credential that the user
+    /// limited to chosen objects. **Mark a route only when each of its queries takes the
+    /// [`Selection`](super::Selection)**, also those that only count, and when its write passes the
+    /// objects to [`Caller::recheck_objects`](super::Caller::recheck_objects). It changes nothing on
+    /// [`Self::Public`] and [`Self::SessionOnly`].
+    ///
+    /// ```
+    /// use baukit_auth::access::{Access, Permission};
+    ///
+    /// const NOTES_READ: Permission = Permission::new("notes:read").within("notebook");
+    /// const LIST: Access = Access::Granted(&[NOTES_READ]).selects();
+    /// assert!(LIST.applies_selection());
+    /// ```
+    #[must_use]
+    pub const fn selects(self) -> Self {
+        match self {
+            Self::Granted(permissions) => Self::Selected {
+                permissions,
+                asks_first: false,
+            },
+            Self::AsksFirst(permissions) => Self::Selected {
+                permissions,
+                asks_first: true,
+            },
+            other => other,
+        }
+    }
+
+    /// Returns whether [`selects`](Self::selects) marked the rule.
+    #[must_use]
+    pub const fn applies_selection(self) -> bool {
+        matches!(self, Self::Selected { .. })
+    }
+
+    /// Returns whether the handler can store a [pending action](crate::pending_action).
+    #[must_use]
+    pub const fn asks_first(self) -> bool {
+        matches!(
+            self,
+            Self::AsksFirst(_)
+                | Self::Selected {
+                    asks_first: true,
+                    ..
+                }
+        )
+    }
+
     /// Returns the permissions that an agent needs, or `None` when no permission lets one in or keeps
     /// one out.
     #[must_use]
     pub const fn needed(self) -> Option<&'static [Permission]> {
         match self {
             Self::Public | Self::SessionOnly => None,
-            Self::Granted(permissions) | Self::AsksFirst(permissions) => Some(permissions),
+            Self::Granted(permissions)
+            | Self::AsksFirst(permissions)
+            | Self::Selected { permissions, .. } => Some(permissions),
         }
     }
 }
@@ -70,6 +130,27 @@ pub enum AccessTableError {
         /// The path of the rule.
         path: &'static str,
         /// The permission with the wrong mark, or the first one of the rule.
+        permission: &'static str,
+    },
+    /// A permission is within something that is not the type of an object.
+    #[error("{method} {path} needs {permission}, which is within something that is no object type")]
+    InvalidObjectType {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+        /// The permission with the wrong type.
+        permission: &'static str,
+    },
+    /// The rule [`selects`](Access::selects) objects, and a permission is not
+    /// [`within`](Permission::within) a type. No credential with chosen objects could use the route.
+    #[error("{method} {path} selects objects, and {permission} is not within an object type")]
+    NotWithin {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+        /// The permission without a type.
         permission: &'static str,
     },
     /// A [`Access::Granted`] or [`Access::AsksFirst`] rule lists no permission, which would let every agent in.
@@ -204,9 +285,7 @@ fn check_permissions(
         path,
         permission: permission.as_str(),
     };
-    if matches!(access, Access::AsksFirst(_))
-        && !permissions.iter().any(|permission| permission.is_askable())
-    {
+    if access.asks_first() && !permissions.iter().any(|permission| permission.is_askable()) {
         return Err(not_askable(first));
     }
     for permission in permissions {
@@ -227,8 +306,33 @@ fn check_permissions(
         if permission.is_askable() && !action.can_ask_first() {
             return Err(not_askable(permission));
         }
+        check_object_type(method, path, *access, *permission)?;
     }
     Ok(())
+}
+
+fn check_object_type(
+    method: &Method,
+    path: &'static str,
+    access: Access,
+    permission: Permission,
+) -> Result<(), AccessTableError> {
+    let (method, permission_text) = (method.clone(), permission.as_str());
+    match permission.object_type() {
+        Some(object_type) if !is_resource_name(object_type) => {
+            Err(AccessTableError::InvalidObjectType {
+                method,
+                path,
+                permission: permission_text,
+            })
+        }
+        None if access.applies_selection() => Err(AccessTableError::NotWithin {
+            method,
+            path,
+            permission: permission_text,
+        }),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -376,5 +480,37 @@ mod tests {
                 path: "/v1/notes",
             }
         );
+    }
+
+    #[test]
+    fn a_selecting_rule_needs_permissions_within_a_type() {
+        const MISSPELLED: &[Permission] = &[NOTES_READ.within("Notebook")];
+        const TYPED: &[Permission] = &[NOTES_READ.within("notebook")];
+        let document = document(&json!({}));
+        assert_eq!(
+            error(
+                &[(Method::GET, "/v1/notes", Access::Granted(MISSPELLED))],
+                &document
+            ),
+            AccessTableError::InvalidObjectType {
+                method: Method::GET,
+                path: "/v1/notes",
+                permission: "notes:read",
+            }
+        );
+        assert_eq!(
+            error(&[(Method::GET, "/v1/notes", READ.selects())], &document),
+            AccessTableError::NotWithin {
+                method: Method::GET,
+                path: "/v1/notes",
+                permission: "notes:read",
+            }
+        );
+        for access in [Access::Granted(TYPED), Access::Granted(TYPED).selects()] {
+            AccessTable::new(&[(Method::GET, "/v1/notes", access)], &document).expect("table");
+        }
+        assert_eq!(Access::SessionOnly.selects(), Access::SessionOnly);
+        assert!(Access::AsksFirst(TYPED).selects().asks_first());
+        assert!(!Access::Granted(TYPED).selects().asks_first());
     }
 }

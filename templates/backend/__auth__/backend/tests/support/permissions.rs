@@ -48,6 +48,7 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("put", "/items/{id}", OWNER_ONLY)
         .route("delete", "/items/{id}", OWNER_ONLY)
         .route("get", "/permissions", SIGNED_IN)
+        .route("get", "/selectable/{type}", UNKNOWN_ID)
         .route("get", "/api-tokens", SIGNED_IN)
         .route("post", "/api-tokens", SIGNED_IN)
         .route("delete", "/api-tokens/{id}", UNKNOWN_ID)

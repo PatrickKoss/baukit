@@ -34,7 +34,8 @@ impl DemoJobHandler {
     /// Ends the job as cancelled when the token or the OAuth client that asked for it lost its
     /// permission in the meantime.
     ///
-    /// A job that writes calls [`recheck_started_job`] in the transaction of that write instead.
+    /// A job that writes calls [`recheck_started_job`] in the transaction of that write instead. This job
+    /// names no object, so it is refused for a credential that the user limited to chosen objects.
     async fn check_requester(
         &self,
         job: &ClaimedJob,
@@ -52,6 +53,7 @@ impl DemoJobHandler {
             payload.requested_by.via,
             payload.requested_by.needed.as_ref(),
             DECLARED_FOR_ITEM_CREATED,
+            &[],
             &SystemClock,
         )
         .await;

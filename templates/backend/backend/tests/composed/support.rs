@@ -32,6 +32,8 @@ use {{ context.app_crate }}_bin::compose_api;
 const RESPONSE_LIMIT: usize = 1024 * 1024;
 const PERIOD: Duration = Duration::from_secs(60);
 {% if context.auth_enabled or context.platform %}const UNREACHABLE_DATABASE: &str = "postgres://unused:unused@127.0.0.1:1/unused";
+/// Shorter than the request timeout, so a route that needs the database answers 503.
+const DATABASE_PATIENCE: Duration = Duration::from_millis(50);
 {% endif %}{% if context.platform %}/// Hub mode, so the composed router serves the documented `/platform/inbound` route.
 const HUB: &str = "https://hub.invalid";
 {% endif %}
@@ -49,7 +51,13 @@ pub const LATE_ROUTES: [(&str, &str); 10] = [
     ("POST", "/platform/inbound"),
 ];
 
-pub struct Quota {
+{% if context.auth_enabled or context.platform %}fn unreachable_pool() -> Result<sqlx::PgPool, sqlx::Error> {
+    sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(DATABASE_PATIENCE)
+        .connect_lazy(UNREACHABLE_DATABASE)
+}
+
+{% endif %}pub struct Quota {
     pub requests: u64,
     pub burst: u64,
 }
@@ -124,7 +132,7 @@ pub async fn compose_with<V: IdentityVerifier>(
     config.product.mcp.issuer = issuer.issuer().to_owned();
     "http://localhost/mcp".clone_into(&mut config.product.mcp.resource_url);
     config.product.mcp.allowed_hosts = vec!["localhost".to_owned()];
-{% endif %}    let pool = sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?;
+{% endif %}    let pool = unreachable_pool()?;
     let erasure = match erasure {
         Some(erasure) => erasure,
         None => erasure_api(pool.clone())?,
@@ -161,7 +169,7 @@ pub async fn compose_with<V: IdentityVerifier>(
 pub fn compose(quota: &Quota) -> Result<Composed, Box<dyn Error>> {
     let config = config(quota);
     let deps = ApiDependencies::<TestPorts> {
-{% if context.platform %}        pool: sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?,
+{% if context.platform %}        pool: unreachable_pool()?,
 {% endif %}        item_service: test_items(),
         rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),
     };

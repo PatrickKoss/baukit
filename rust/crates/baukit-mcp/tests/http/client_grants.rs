@@ -1,8 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use baukit_auth::{
     access::Caller,
     ask_first::AskFirstChange,
+    chosen_objects::{CheckedObjects, ResourcesChange},
     client_grant::{
         ClientGrant, ClientGrantChange, ClientGrantService, ClientGrantStoreError, GrantCheck,
         GrantOwner, GrantOwnerError, GrantRequired, LimitChange, ManageUrl,
@@ -11,7 +12,8 @@ use baukit_auth::{
 };
 use baukit_mcp::{AuthenticationPolicy, CancellationToken, ClientGrantPolicy};
 use baukit_test::{
-    InMemoryClientGrantStore, TraceCapture, assert_failure_logged_once, rejected_value_error,
+    InMemoryClientGrantStore, InMemorySelectableObjects, TraceCapture, assert_failure_logged_once,
+    rejected_value_error,
 };
 use uuid::Uuid;
 
@@ -108,6 +110,7 @@ impl World {
             ask_first: AskFirstChange::keep(),
             write_limit_per_day: LimitChange::Keep,
             spend_limit_per_day: LimitChange::Keep,
+            resources: ResourcesChange::keep(),
         };
         self.grants()
             .change(self.owner_id, grant.id, change)
@@ -346,6 +349,7 @@ impl ToolService for DeleteTools {
                 output_schema: None,
                 permissions: &[ITEMS_DELETE],
                 asks_first,
+                selects: false,
                 annotations: Default::default(),
             })
             .into()
@@ -399,6 +403,7 @@ async fn a_tool_asks_the_user_first_or_refuses() -> Result<(), Box<dyn Error>> {
         ask_first,
         write_limit_per_day: LimitChange::Keep,
         spend_limit_per_day: LimitChange::Keep,
+        resources: ResourcesChange::keep(),
     };
     let grants = world.grants().with_ask_first(&[ITEMS_DELETE]);
     let run = |name: &str| request("tools/call", &json!({"name": name, "arguments": {}}));
@@ -429,6 +434,179 @@ async fn a_tool_asks_the_user_first_or_refuses() -> Result<(), Box<dyn Error>> {
             body["result"]["structuredContent"],
             json!({"deleted": true, "needed": ["items:delete"]})
         );
+    }
+    Ok(())
+}
+
+const NOTES_READ: Permission = Permission::new("notes:read").within("notebook");
+
+struct NoteTools {
+    notebooks: Vec<Uuid>,
+}
+
+impl ToolService for NoteTools {
+    fn tools(&self) -> Vec<ScopedTool> {
+        [("notes_list", true), ("notes_count", false)]
+            .map(|(name, selects)| ScopedTool {
+                name: name.to_owned(),
+                description: "Read notes".to_owned(),
+                input_schema: json!({"type":"object","additionalProperties":false}),
+                output_schema: None,
+                permissions: &[NOTES_READ],
+                asks_first: false,
+                selects,
+                annotations: Default::default(),
+            })
+            .into()
+    }
+
+    async fn call(
+        &self,
+        principal: &Principal,
+        _name: &str,
+        _arguments: Value,
+        _cancellation: CancellationToken,
+    ) -> Result<Value, ToolError> {
+        let selection = principal.selection(NOTES_READ);
+        let notebooks: Vec<_> = self
+            .notebooks
+            .iter()
+            .filter(|notebook| selection.allows(**notebook))
+            .collect();
+        Ok(json!({ "notebooks": notebooks }))
+    }
+}
+
+async fn run_note_tool(app: &Router, token: &str, name: &str) -> Result<Value, Box<dyn Error>> {
+    let call = request("tools/call", &json!({"name": name, "arguments": {}}));
+    let (_, _, body) = send(app, Some(token), call).await?;
+    Ok(body["result"]["structuredContent"].clone())
+}
+
+async fn note_app(
+    world: &World,
+    notebooks: Vec<Uuid>,
+    policy: impl AuthenticationPolicy,
+) -> Result<Router, Box<dyn Error>> {
+    let config = config(&world.issuer);
+    Ok(router(
+        config.clone(),
+        verifier(&config).await?,
+        McpServices::new(Arc::new(NoteTools { notebooks })),
+        Arc::new(InMemoryRateLimitStore::default()),
+        Arc::new(policy),
+    )
+    .await?)
+}
+
+async fn chosen_notebook(owner_id: Uuid) -> Result<(Uuid, CheckedObjects), Box<dyn Error>> {
+    let notebooks = InMemorySelectableObjects::new();
+    let id = notebooks.insert(owner_id, "notebook", "Work");
+    let wanted = BTreeMap::from([("notebook".to_owned(), vec![id])]);
+    let checked = CheckedObjects::check(&notebooks, owner_id, wanted).await?;
+    Ok((id, checked))
+}
+
+#[tokio::test]
+async fn a_client_with_a_chosen_notebook_uses_only_the_tools_that_select()
+-> Result<(), Box<dyn Error>> {
+    let world = World::new().await?;
+    let (work, checked) = chosen_notebook(world.owner_id).await?;
+    let diary = Uuid::now_v7();
+    let app = note_app(
+        &world,
+        vec![work, diary],
+        world.policy(JwtOnlyPolicy, Ok(Some(world.owner_id))),
+    )
+    .await?;
+    let token = world.token("notes:read", Some("assistant"))?;
+    send(&app, Some(&token), list()).await?;
+    let grant = world.grant().await?.ok_or("the client has a grant")?;
+    let change = |resources| ClientGrantChange {
+        label: None,
+        permissions: BTreeSet::from(["notes:read".to_owned()]),
+        expires_at: grant.expires_at,
+        ask_first: AskFirstChange::keep(),
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
+        resources,
+    };
+    let grants = world.grants().with_chosen_objects(&[NOTES_READ]);
+
+    grants
+        .change(world.owner_id, grant.id, change(ResourcesChange::every()))
+        .await?;
+    let (_, _, listed) = send(&app, Some(&token), list()).await?;
+    assert_eq!(tool_names(&listed)?, ["notes_list", "notes_count"]);
+    for name in ["notes_list", "notes_count"] {
+        assert_eq!(
+            run_note_tool(&app, &token, name).await?,
+            json!({"notebooks": [work, diary]})
+        );
+    }
+
+    let only_work = ResourcesChange::set(checked);
+    grants
+        .change(world.owner_id, grant.id, change(only_work))
+        .await?;
+    let (_, _, listed) = send(&app, Some(&token), list()).await?;
+    assert_eq!(tool_names(&listed)?, ["notes_list"]);
+    assert_eq!(
+        run_note_tool(&app, &token, "notes_list").await?,
+        json!({"notebooks": [work]})
+    );
+    let refused = run_note_tool(&app, &token, "notes_count").await?;
+    assert_eq!(refused["code"], "selection_unsupported");
+    assert_eq!(refused["permissions"], json!(["notes:read"]));
+    assert_eq!(refused["manageUrl"], MANAGE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resources_and_prompts_are_closed_to_a_client_with_chosen_objects()
+-> Result<(), Box<dyn Error>> {
+    let world = World::new().await?;
+    let app = world.own_app().await?;
+    let token = world.token(EVERY_SCOPE, Some("assistant"))?;
+    send(&app, Some(&token), list()).await?;
+    let grant = world.grant().await?.ok_or("the client has a grant")?;
+    let (_, checked) = chosen_notebook(world.owner_id).await?;
+    let allowed = ["notes:read", "items:read", "learning:read"];
+    let change = ClientGrantChange {
+        label: None,
+        permissions: allowed.map(str::to_owned).into(),
+        expires_at: grant.expires_at,
+        ask_first: AskFirstChange::keep(),
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
+        resources: ResourcesChange::set(checked),
+    };
+    world
+        .grants()
+        .with_chosen_objects(&[NOTES_READ])
+        .change(world.owner_id, grant.id, change)
+        .await?;
+    for (method, listed, params) in [
+        (
+            "resources/read",
+            "resources",
+            json!({"uri":"product://items/42"}),
+        ),
+        (
+            "prompts/get",
+            "prompts",
+            json!({"name":"next-steps","arguments":{"language":"de"}}),
+        ),
+    ] {
+        let (_, _, body) = send(&app, Some(&token), request(method, &params)).await?;
+        assert_eq!(
+            body["error"]["message"], "selection_unsupported",
+            "{method}"
+        );
+        assert_eq!(body["error"]["data"]["manageUrl"], MANAGE);
+        let list = request(&format!("{listed}/list"), &json!({}));
+        let (_, _, body) = send(&app, Some(&token), list).await?;
+        assert_eq!(body["result"][listed], json!([]));
     }
     Ok(())
 }

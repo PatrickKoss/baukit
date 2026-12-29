@@ -2,10 +2,11 @@ use std::collections::BTreeSet;
 
 use baukit_audit::Via;
 
-use super::{NeededPermissions, Permission};
+use super::{ChosenObjects, NeededPermissions, Permission, Selection};
 use crate::{
     Principal,
     ask_first::MustAskFirst,
+    chosen_objects::SelectionUnsupported,
     client_grant::{ClientGrant, GrantRequired, ManageUrl},
 };
 
@@ -51,6 +52,7 @@ pub struct Caller {
     grant: Rights,
     token: Rights,
     ask_first: BTreeSet<String>,
+    chosen: ChosenObjects,
     needed: Option<NeededPermissions>,
     has_stored_credential: bool,
     is_approved: bool,
@@ -72,6 +74,7 @@ impl Caller {
         if let Some(token) = principal.api_token() {
             return Self {
                 ask_first: token.ask_first.clone(),
+                chosen: token.resources.clone(),
                 has_stored_credential: principal.api_token_is_stored(),
                 ..Self::agent(Some(Via::ApiToken(token.id)), &token.grants)
             };
@@ -83,6 +86,7 @@ impl Caller {
                 grant: Rights::All,
                 token: Rights::All,
                 ask_first: BTreeSet::new(),
+                chosen: ChosenObjects::default(),
                 needed: None,
                 has_stored_credential: false,
                 is_approved: false,
@@ -99,6 +103,7 @@ impl Caller {
             grant: Rights::Only(grant.permissions.clone()),
             token: Rights::Only(principal.scopes().clone()),
             ask_first: grant.ask_first.clone(),
+            chosen: grant.resources.clone(),
             needed: None,
             has_stored_credential: true,
             is_approved: false,
@@ -113,6 +118,7 @@ impl Caller {
             grant: Rights::Only(permissions.clone()),
             token: Rights::Only(permissions.clone()),
             ask_first: BTreeSet::new(),
+            chosen: ChosenObjects::default(),
             needed: None,
             has_stored_credential: false,
             is_approved: false,
@@ -252,6 +258,38 @@ impl Caller {
         (!asks.is_empty()).then(|| MustAskFirst::new(asks, self.manage_url.clone()))
     }
 
+    /// Returns the objects for which this caller may use `permission`. Pass it to the repository, which
+    /// filters by it.
+    ///
+    /// It is [`Selection::EVERY`] for a session and for a credential that the user did not limit to
+    /// objects. It is empty when the caller is limited to objects of another type. Ask
+    /// [`may`](Self::may) for the permission itself, or let the rule of the route do that.
+    #[must_use]
+    pub fn selection(&self, permission: Permission) -> Selection<'_> {
+        self.chosen
+            .selection(permission)
+            .unwrap_or(Selection::only(&[]))
+    }
+
+    /// Returns the denial for a request that needs `needed`, when the caller is limited to objects and
+    /// the route cannot serve it.
+    ///
+    /// `applies_selection` says that the route filters by the [`selection`](Self::selection), like
+    /// [`Access::applies_selection`](super::Access::applies_selection).
+    #[must_use]
+    pub fn selection_unsupported(
+        &self,
+        needed: &[Permission],
+        applies_selection: bool,
+    ) -> Option<SelectionUnsupported> {
+        let closed: Vec<_> = needed
+            .iter()
+            .filter(|needed| !self.chosen.supports(**needed, applies_selection))
+            .map(|needed| needed.as_str().to_owned())
+            .collect();
+        (!closed.is_empty()).then(|| SelectionUnsupported::new(closed, self.manage_url.clone()))
+    }
+
     pub(crate) const fn manage_url(&self) -> Option<&ManageUrl> {
         self.manage_url.as_ref()
     }
@@ -275,6 +313,8 @@ impl Caller {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use jiff::Timestamp;
     use proptest::prelude::*;
     use uuid::Uuid;
@@ -319,6 +359,57 @@ mod tests {
             .collect()
     }
 
+    const OBJECTS: u128 = 3;
+
+    /// Up to two of three notebooks, and sometimes a folder that no permission is within.
+    fn chosen_objects() -> impl Strategy<Value = ChosenObjects> {
+        let notebooks = prop::sample::subsequence((0..OBJECTS).collect::<Vec<_>>(), 0..=2);
+        (notebooks, any::<bool>()).prop_map(|(notebooks, has_folder)| {
+            let mut by_type = BTreeMap::new();
+            if !notebooks.is_empty() {
+                let ids = notebooks.into_iter().map(Uuid::from_u128).collect();
+                by_type.insert("notebook".to_owned(), ids);
+            }
+            if has_folder {
+                by_type.insert("folder".to_owned(), vec![Uuid::from_u128(0)]);
+            }
+            ChosenObjects::new(by_type).expect("chosen objects")
+        })
+    }
+
+    fn reaches_only_what_is_chosen(
+        caller: &Caller,
+        allowed: &BTreeSet<String>,
+        chosen: &ChosenObjects,
+    ) -> Result<(), TestCaseError> {
+        for permission in UNIVERSE.map(Permission::new) {
+            let typed = permission.within("notebook");
+            for (permission, notebooks) in [
+                (typed, chosen.by_type().get("notebook")),
+                (permission, None),
+            ] {
+                for (selects, object) in [false, true]
+                    .into_iter()
+                    .flat_map(|selects| (0..OBJECTS).map(move |object| (selects, object)))
+                {
+                    let object = Uuid::from_u128(object);
+                    let is_open = caller
+                        .selection_unsupported(&[permission], selects)
+                        .is_none();
+                    let is_selected = caller.selection(permission).allows(object);
+                    let is_chosen = notebooks.is_some_and(|ids| ids.contains(&object));
+                    prop_assert_eq!(is_selected, chosen.is_empty() || is_chosen);
+                    prop_assert_eq!(
+                        caller.may(permission) && is_open && is_selected,
+                        allowed.contains(permission.as_str())
+                            && (chosen.is_empty() || (selects && is_chosen))
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn api_token(grants: BTreeSet<String>) -> ApiToken {
         ApiToken {
             id: Uuid::from_u128(7),
@@ -329,6 +420,7 @@ mod tests {
             ask_first: BTreeSet::new(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
+            resources: crate::access::ChosenObjects::default(),
             created_at: Timestamp::UNIX_EPOCH,
             expires_at: None,
             last_used_at: None,
@@ -347,6 +439,7 @@ mod tests {
             ask_first: BTreeSet::new(),
             write_limit_per_day: None,
             spend_limit_per_day: None,
+            resources: crate::access::ChosenObjects::default(),
             created_at: Timestamp::UNIX_EPOCH,
             expires_at: Timestamp::MAX,
             last_used_at: None,
@@ -356,12 +449,19 @@ mod tests {
 
     proptest! {
         /// P-53: a caller may do exactly what the user, the grant and the token all allow, so never
-        /// more than any of the three. A limit on the user or the token only takes rights away. An OAuth client with a stored grant is no session, and a
-        /// principal that no verifier marked as one gets the rights of an agent.
+        /// more than any of the three. A limit on the user or the token only takes rights away. An OAuth
+        /// client with a stored grant is no session, and a principal that no verifier marked as one gets
+        /// the rights of an agent. A caller with chosen objects reaches one of them with a permission of
+        /// its type on a route that selects, and nothing else.
         /// Guards: baukit_auth::access::caller::permitted
         /// Guards: baukit_auth::access::caller::Rights::limit_to
         /// Guards: baukit_auth::access::caller::Caller::from_principal
         /// Guards: baukit_auth::access::caller::Caller::from_client_grant
+        /// Guards: baukit_auth::access::caller::Caller::selection
+        /// Guards: baukit_auth::access::caller::Caller::selection_unsupported
+        /// Mutant: crates/baukit-auth/src/access/caller.rs: `.unwrap_or(Selection::only(&[]))` -> `.unwrap_or(Selection::EVERY)`
+        /// Mutant: crates/baukit-auth/src/access/caller.rs: `supports(**needed, applies_selection)` -> `supports(**needed, true)`
+        /// Mutant: crates/baukit-auth/src/access/caller.rs: `chosen: grant.resources.clone(),` -> `chosen: ChosenObjects::default(),`
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `user.hold(permission) && grant` -> `user.hold(permission) || grant`
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `&& token.hold(permission)` -> `|| token.hold(permission)`
         /// Mutant: crates/baukit-auth/src/access/caller.rs: `if principal.is_session()` -> `if !principal.is_session()`
@@ -375,6 +475,7 @@ mod tests {
             token in rights(),
             scopes in permissions(),
             limit in permissions(),
+            chosen in chosen_objects(),
         ) {
             let caller = Caller {
                 via: None,
@@ -382,12 +483,14 @@ mod tests {
                 grant: grant.clone(),
                 token: token.clone(),
                 ask_first: BTreeSet::new(),
+                chosen: chosen.clone(),
                 needed: None,
                 has_stored_credential: false,
                 is_approved: false,
                 manage_url: None,
             };
             let result = allowed(&caller);
+            reaches_only_what_is_chosen(&caller, &result, &chosen)?;
             let (user, grant, token) = (as_set(&user), as_set(&grant), as_set(&token));
             let both: BTreeSet<_> = user.intersection(&grant).cloned().collect();
             let expected: BTreeSet<_> = both.intersection(&token).cloned().collect();
@@ -404,8 +507,9 @@ mod tests {
 
             let client = Caller::from_client_grant(
                 &Principal::new("alice").with_scopes(token),
-                &client_grant(grant),
+                &ClientGrant { resources: chosen.clone(), ..client_grant(grant) },
             );
+            reaches_only_what_is_chosen(&client, &allowed(&client), &chosen)?;
             prop_assert!(!client.is_session());
             prop_assert_eq!(client.via(), Some(Via::OauthClient(Uuid::from_u128(9))));
             prop_assert_eq!(allowed(&client.with_user_permissions(user.clone())), result);

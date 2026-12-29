@@ -49,8 +49,9 @@ use uuid::Uuid;
 use self::adapter_error::AdapterError;
 use crate::{
     Principal,
-    access::{Action, Caller, Permission, action_of},
+    access::{Action, Caller, ChosenObjects, Permission, action_of},
     ask_first::{ASK_FIRST_DEFAULTS, AskFirstChange, Askable},
+    chosen_objects::{InvalidResources, Narrowable, ResourcesChange},
 };
 
 pub(crate) mod adapter_error;
@@ -68,8 +69,8 @@ pub use check::{
 pub use postgres::{PostgresClientGrantStore, erase_owner_client_grants};
 #[cfg(feature = "sqlx-postgres")]
 pub use recheck::{
-    OwnTokenRow, RecheckError, recheck_credential, recheck_own_token, recheck_started_job,
-    reserve_spend,
+    OwnTokenRow, RecheckError, recheck_credential, recheck_credential_objects, recheck_own_token,
+    recheck_started_job, reserve_spend,
 };
 
 /// Reference PostgreSQL schema of [`PostgresClientGrantStore`].
@@ -116,6 +117,8 @@ pub struct ClientGrant {
     pub write_limit_per_day: Option<NonZeroU32>,
     /// Most units to spend on one day in UTC, or `None` for no limit.
     pub spend_limit_per_day: Option<NonZeroU32>,
+    /// The objects that the user chose for the client.
+    pub resources: ChosenObjects,
     /// When the client connected or reconnected.
     pub created_at: Timestamp,
     /// When the grant stops working.
@@ -214,6 +217,9 @@ pub struct ClientGrantChange {
     pub write_limit_per_day: LimitChange,
     /// Most units to spend on one day in UTC. [`LimitChange::Keep`] leaves the stored limit.
     pub spend_limit_per_day: LimitChange,
+    /// The objects that the client may reach. [`ClientGrantService::with_chosen_objects`] names the
+    /// permissions that they can limit.
+    pub resources: ResourcesChange,
     /// Expiry, in the future and at most [`MAX_CLIENT_GRANT_LIFETIME`] away.
     pub expires_at: Timestamp,
 }
@@ -243,6 +249,17 @@ impl Error for ClientGrantStoreError {
     }
 }
 
+/// Failure of [`ClientGrantStore::change`].
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum ClientGrantChangeError {
+    /// The client cannot have the chosen objects after the change.
+    #[error(transparent)]
+    InvalidResources(#[from] InvalidResources),
+    /// The store failed.
+    #[error(transparent)]
+    Storage(#[from] ClientGrantStoreError),
+}
+
 /// Storage port for the grants of OAuth clients.
 ///
 /// Each client of an account has at most one current grant. It stays current after a revoke or its
@@ -269,13 +286,16 @@ pub trait ClientGrantStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), ClientGrantStoreError>> + Send;
 
     /// Changes a current grant that is active at `now`. Returns `None` when there is none.
+    ///
+    /// It decides with [`ResourcesChange::applied_to`] on the objects of the locked row, and changes
+    /// nothing when that refuses.
     fn change(
         &self,
         owner_id: Uuid,
         grant_id: Uuid,
         change: ClientGrantChange,
         now: Timestamp,
-    ) -> impl Future<Output = Result<Option<ClientGrant>, ClientGrantStoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<ClientGrant>, ClientGrantChangeError>> + Send;
 
     /// Revokes a current grant. Returns `false` when there is none that is not yet revoked.
     fn revoke(
@@ -286,7 +306,8 @@ pub trait ClientGrantStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, ClientGrantStoreError>> + Send;
 
     /// Replaces a current grant that is revoked or expired at `replacement.created_at`, and keeps
-    /// its client, label and write limit. Returns `None` when there is none.
+    /// its client, label and daily limits, but not its chosen objects. Returns `None` when there is
+    /// none.
     fn reconnect(
         &self,
         owner_id: Uuid,
@@ -342,9 +363,21 @@ pub enum ClientGrantError {
     /// first for a permission that it lacks or that [`ClientGrantService::with_ask_first`] does not name.
     #[error("client grant takes at most 64 permissions of the form <resource>:<action>")]
     InvalidPermissions,
+    /// The client cannot have the chosen objects, or a chosen type would be left without a permission.
+    #[error(transparent)]
+    InvalidResources(#[from] InvalidResources),
     /// The store failed. Refuse the request, since nobody knows whether the grant still holds.
     #[error("client grant storage failed")]
     Storage(#[from] ClientGrantStoreError),
+}
+
+impl From<ClientGrantChangeError> for ClientGrantError {
+    fn from(error: ClientGrantChangeError) -> Self {
+        match error {
+            ClientGrantChangeError::InvalidResources(refused) => Self::InvalidResources(refused),
+            ClientGrantChangeError::Storage(error) => Self::Storage(error),
+        }
+    }
 }
 
 /// Reads and manages the grants of OAuth clients.
@@ -353,6 +386,7 @@ pub struct ClientGrantService<S, C = SystemClock> {
     defaults: BTreeSet<String>,
     own_clients: BTreeMap<String, BTreeSet<String>>,
     askable: Askable,
+    narrowable: Narrowable,
     clock: C,
 }
 
@@ -363,6 +397,7 @@ impl<S, C: Clone> Clone for ClientGrantService<S, C> {
             defaults: self.defaults.clone(),
             own_clients: self.own_clients.clone(),
             askable: self.askable.clone(),
+            narrowable: self.narrowable.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -375,6 +410,7 @@ impl<S, C> fmt::Debug for ClientGrantService<S, C> {
             .field("defaults", &self.defaults)
             .field("own_clients", &self.own_clients)
             .field("askable", &self.askable)
+            .field("narrowable", &self.narrowable)
             .finish_non_exhaustive()
     }
 }
@@ -401,6 +437,7 @@ impl<S: ClientGrantStore> ClientGrantService<S> {
             defaults: start_permissions(defaults)?,
             own_clients: BTreeMap::new(),
             askable: Askable::default(),
+            narrowable: Narrowable::default(),
             clock: SystemClock,
         })
     }
@@ -463,6 +500,15 @@ impl<S, C> ClientGrantService<S, C> {
         self
     }
 
+    /// Names the permissions that the user can limit to [chosen objects](crate::chosen_objects).
+    ///
+    /// It ignores a permission without [`Permission::within`]. Without this call no client can be limited.
+    #[must_use]
+    pub fn with_chosen_objects(mut self, permissions: &[Permission]) -> Self {
+        self.narrowable = Narrowable::new(permissions);
+        self
+    }
+
     /// Reads the current time from `clock`.
     #[must_use]
     pub fn with_clock<D: Clock>(self, clock: D) -> ClientGrantService<S, D> {
@@ -471,6 +517,7 @@ impl<S, C> ClientGrantService<S, C> {
             defaults: self.defaults,
             own_clients: self.own_clients,
             askable: self.askable,
+            narrowable: self.narrowable,
             clock,
         }
     }
@@ -555,14 +602,14 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
             .await?)
     }
 
-    /// Sets label, permissions, write limit and expiry of an active grant of the account.
+    /// Sets label, permissions, daily limits, chosen objects and expiry of an active grant of the account.
     ///
     /// Call it only for the user's own session. The product checks that it knows the permissions.
     ///
     /// # Errors
     ///
-    /// Returns [`ClientGrantError::InvalidLabel`], [`ClientGrantError::InvalidPermissions`] or
-    /// [`ClientGrantError::InvalidExpiry`] for a refused value, [`ClientGrantError::NotFound`] when
+    /// Returns [`ClientGrantError::InvalidLabel`], [`ClientGrantError::InvalidPermissions`],
+    /// [`ClientGrantError::InvalidResources`] or [`ClientGrantError::InvalidExpiry`] for a refused value, [`ClientGrantError::NotFound`] when
     /// the account has no active grant `grant_id`, and [`ClientGrantError::Storage`] when the store
     /// fails.
     pub async fn change(
@@ -572,7 +619,9 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
         change: ClientGrantChange,
     ) -> Result<ClientGrant, ClientGrantError> {
         let now = self.clock.now();
-        let change = validated(change, &self.askable, now)?;
+        let mut change = validated(change, &self.askable, now)?;
+        let types = self.narrowable.types_of(&change.permissions);
+        change.resources = change.resources.with_types(types);
         self.store
             .change(owner_id, grant_id, change, now)
             .await?
@@ -598,9 +647,9 @@ impl<S: ClientGrantStore, C: Clock> ClientGrantService<S, C> {
 
     /// Lets a client with a revoked or expired grant in again, with a new grant.
     ///
-    /// The new grant has another id, the old label, the old write limit and the default permissions, or
-    /// those of [`with_own_clients`](Self::with_own_clients). It starts without counted writes. Call it
-    /// only for the user's own session.
+    /// The new grant has another id, the old label, the old daily limits and the default permissions, or
+    /// those of [`with_own_clients`](Self::with_own_clients). It starts without counted writes and without
+    /// chosen objects. Call it only for the user's own session.
     ///
     /// # Errors
     ///

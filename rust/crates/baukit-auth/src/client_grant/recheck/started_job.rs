@@ -3,8 +3,8 @@ use baukit_core::clock::Clock;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{Approval, RecheckError, names, recheck_with};
-use crate::access::{NeededPermissions, Permission};
+use super::{Approval, RecheckError, Work, names, recheck_work};
+use crate::access::{NeededPermissions, Permission, Touches};
 
 /// Checks inside the write transaction of a job that the credential which started it still allows what
 /// the start needed.
@@ -14,6 +14,17 @@ use crate::access::{NeededPermissions, Permission};
 /// credential is read now, as [`recheck_credential`](super::recheck_credential) describes with its
 /// locks, its daily limit and the place in the transaction. So a permission that the user took away
 /// since the start refuses the job, also when the list names it.
+///
+/// # Chosen objects
+///
+/// The stored list has names only. It does not say to which objects the user limited the credential. Name
+/// in `touched` the objects that the job writes to, for every permission that the start needed. Read them
+/// from the rows that the job changes, as [`Caller::recheck_objects`](crate::access::Caller::recheck_objects)
+/// describes. They are compared with the selection of this moment, not with the one at the start.
+///
+/// A job that names no object, or leaves out one of the needed permissions, is refused with
+/// [`RecheckError::SelectionUnsupported`] when the user limited the credential. Pass an empty list only for
+/// a job that such a credential must not run. Every other credential passes with or without objects.
 ///
 /// # Jobs without a stored list
 ///
@@ -28,7 +39,7 @@ use crate::access::{NeededPermissions, Permission};
 /// ```
 /// use baukit_audit::Via;
 /// use baukit_auth::{
-///     access::{NeededPermissions, Permission},
+///     access::{NeededPermissions, Permission, Touches},
 ///     client_grant::{RecheckError, recheck_started_job},
 /// };
 /// use baukit_core::clock::SystemClock;
@@ -38,8 +49,8 @@ use crate::access::{NeededPermissions, Permission};
 ///
 /// /// `POST /imports` needs the first one, `POST /notes/{id}/copy` the second one.
 /// const ANY_START: &[Permission] = &[
-///     Permission::new("imports:write"),
-///     Permission::new("notes:write"),
+///     Permission::new("imports:write").within("notebook"),
+///     Permission::new("notes:write").within("notebook"),
 /// ];
 ///
 /// #[derive(Deserialize, Serialize)]
@@ -50,15 +61,24 @@ use crate::access::{NeededPermissions, Permission};
 ///     needed: Option<NeededPermissions>,
 /// }
 ///
-/// async fn check(connection: &mut PgConnection, job: &ImportJob) -> Result<(), RecheckError> {
-///     let needed = job.needed.as_ref();
-///     recheck_started_job(connection, job.owner_id, job.via, needed, ANY_START, &SystemClock).await
+/// async fn check(
+///     connection: &mut PgConnection,
+///     job: &ImportJob,
+///     notebooks: &[Uuid],
+/// ) -> Result<(), RecheckError> {
+///     let (owner_id, via, needed) = (job.owner_id, job.via, job.needed.as_ref());
+///     let touched: Vec<_> = ANY_START
+///         .iter()
+///         .map(|permission| Touches::new(*permission, notebooks))
+///         .collect();
+///     recheck_started_job(connection, owner_id, via, needed, ANY_START, &touched, &SystemClock).await
 /// }
 /// ```
 ///
 /// # Errors
 ///
-/// Returns [`RecheckError`] like [`recheck_credential`](super::recheck_credential). End the job as
+/// Returns [`RecheckError`] like
+/// [`recheck_credential_objects`](super::recheck_credential_objects). End the job as
 /// cancelled on every error but [`RecheckError::Database`] and [`RecheckError::LimitReached`].
 pub async fn recheck_started_job(
     connection: &mut PgConnection,
@@ -66,10 +86,16 @@ pub async fn recheck_started_job(
     via: Via,
     needed: Option<&NeededPermissions>,
     declared: &[Permission],
+    touched: &[Touches<'_>],
     clock: &impl Clock,
 ) -> Result<(), RecheckError> {
     let needed = needed_at_start(via, needed, declared)?;
-    recheck_with(connection, owner_id, via, &needed, Approval::Missing, clock).await
+    let work = Work {
+        needed: &needed,
+        touched,
+        approval: Approval::Missing,
+    };
+    recheck_work(connection, owner_id, via, work, clock).await
 }
 
 fn needed_at_start<'a>(
