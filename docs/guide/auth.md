@@ -477,8 +477,8 @@ With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clien
 list every token counts as an agent's. In a generated backend that is `auth.first_party_clients`, or
 `<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array. It defaults to the web and mobile clients of
 the generated realm, and the client of an enabled browser session always counts. When your own app
-gets 403 `permission_denied`, compare the `azp` of its token with this list. Clerk and WorkOS
-session tokens carry a `sid` claim and need no list.
+gets 403 `permission_denied` on `/me` or 403 `grant_required` on other routes, compare the `azp` of
+its token with this list. Clerk and WorkOS session tokens carry a `sid` claim and need no list.
 
 In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls every route of the
 table without the right it needs. It names each handler that sits outside the layer. The
