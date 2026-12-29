@@ -5,6 +5,7 @@
 ### Added
 
 - `withTimeLimit(work, milliseconds, onLimit)` calls `onLimit` when the time passes, for example to end the work.
+- `createStuckWorkWatch(milliseconds)` watches work that many callers share, with one limit from the first call.
 
 ## 0.52.0
 

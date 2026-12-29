@@ -15,6 +15,7 @@ const sdk = vi.hoisted(() => ({
   active: true,
   remaining: [] as unknown[],
   getToken: vi.fn<() => Promise<string | null>>(),
+  clearCache: vi.fn<() => void>(),
   signOut: vi.fn<() => Promise<void>>(),
   hosted: vi.fn<() => Promise<{ createdSessionId: string | null }>>(),
 }));
@@ -38,7 +39,8 @@ vi.mock('@clerk/expo', () => ({
       return sdk.active ? { id: 'user_123' } : undefined;
     },
     get session() {
-      return sdk.active ? { user: { id: 'user_123' }, getToken: sdk.getToken } : undefined;
+      const { getToken, clearCache } = sdk;
+      return sdk.active ? { user: { id: 'user_123' }, getToken, clearCache } : undefined;
     },
     get client() {
       return { signedInSessions: sdk.remaining };
@@ -255,4 +257,35 @@ it('loads the SDK again when a load never ends', async () => {
   expect(sdk.load).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(50));
   expect(bind).toHaveBeenCalled();
+});
+
+it('drops a token request of the SDK only when it gets no answer at all', async () => {
+  vi.useFakeTimers();
+  sdk.clearCache.mockReset();
+  const { client, Provider } = createClerkExpoClient('pk_test', lockedStorage());
+  const bind = vi.spyOn(client, 'bind');
+  render(createElement(Provider, {}, 'content'));
+  const port = bind.mock.calls[0]?.[0];
+  if (port === undefined) throw new Error('SDK port was not bound');
+
+  sdk.getToken.mockReturnValue(
+    new Promise((resolve) => {
+      setTimeout(() => {
+        resolve('late-token');
+      }, 40_000);
+    }),
+  );
+  const slow = port.getToken(false);
+  await vi.advanceTimersByTimeAsync(40_000);
+  await expect(slow).resolves.toBe('late-token');
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(sdk.clearCache).not.toHaveBeenCalled();
+
+  sdk.getToken.mockReturnValue(new Promise<never>(() => undefined));
+  void port.getToken(false);
+  await vi.advanceTimersByTimeAsync(44_000);
+  void port.getToken(false);
+  expect(sdk.clearCache).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(sdk.clearCache).toHaveBeenCalledOnce();
 });
