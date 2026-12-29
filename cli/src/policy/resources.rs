@@ -49,7 +49,7 @@ pub fn profiles(dump: &Path) -> Result<Profiles> {
 }
 
 /// The items of a `List` (`kind: List` or `kind: DeploymentList`), or the object itself.
-fn unwrap_list(object: Value) -> Vec<Value> {
+pub fn unwrap_list(object: Value) -> Vec<Value> {
     let is_list = object
         .get("kind")
         .and_then(Value::as_str)
