@@ -6,7 +6,6 @@ use baukit_auth::{
     client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
     pending_action::PendingActionStoreError,
 };
-use baukit_data_subject::activity::ActivityApi;
 use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore};
 {% endif %}use uuid::Uuid;
 
@@ -14,7 +13,8 @@ use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore};
     TestActivityLabels, TestActivityLog, TestApiTokens, TestClientGrants, TestPendingActions,
     in_memory_actions, pending_actions_over,
 };
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
+use {{ context.app_crate }}_api::CredentialApi;
 use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_domain::InternalUser;
