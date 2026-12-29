@@ -12,6 +12,9 @@ label. A job type that no running handler declares stays pending, and the
 `worker_queue_oldest_age_seconds` gauge keeps rising until a worker for that
 type starts.
 
+An item job stores the permissions its start needed, and the worker rechecks
+those exact permissions before committing its work.
+
 ## Delete old terminal jobs
 
 The daily `retention.purge` job deletes succeeded and cancelled jobs after 30
