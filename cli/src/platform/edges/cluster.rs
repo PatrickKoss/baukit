@@ -192,7 +192,7 @@ pub struct Service {
     pub namespace: String,
     pub labels: Labels,
     pub address: Option<String>,
-    pub external_name: Option<String>,
+    external_name: Option<String>,
     /// The position of the workload whose pods it selects.
     pub workload: Option<usize>,
     ports: Vec<ServicePort>,
@@ -588,6 +588,12 @@ impl<'a> Cluster<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The host that a Service of type `ExternalName` stands for.
+    pub fn external_name(&self, namespace: &str, name: &str) -> Option<&str> {
+        let key = (namespace.to_owned(), name.to_owned());
+        self.services.get(&key)?.external_name.as_deref()
     }
 
     /// The proxy behind the first Gateway of a route. Its `gatewayClassName` decides, and without a

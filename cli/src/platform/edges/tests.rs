@@ -419,6 +419,15 @@ spec:
         lines(&graph),
         ["app/orders -> external/host:api.vendor.example https:443"]
     );
+    let inside = map(&[
+        APPS,
+        &service.replace(
+            "api.vendor.example",
+            "billing.billing-testing.svc.cluster.local.",
+        ),
+        &orders("env: [{name: VENDOR_URL, value: 'http://vendor.orders-testing.svc'}]"),
+    ])?;
+    assert_eq!(lines(&inside), ["app/orders -> app/billing http:8080"]);
     let incomplete = r"
 apiVersion: v1
 kind: Service
@@ -435,23 +444,11 @@ spec:
 }
 
 #[test]
-fn an_unmatched_ip_block_or_namespace_selector_in_a_policy_is_a_gap() -> Result<()> {
+fn a_policy_for_a_namespace_that_is_not_rendered_is_a_gap() -> Result<()> {
     let caller = orders("image: orders");
-    let cidr = EGRESS.replace(
-        "{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: billing-testing}}}",
-        "{ipBlock: {cidr: 10.0.0.0/8}}",
-    );
-    let cidr_graph = map(&[APPS, &caller, &cidr])?;
-    assert!(has_gap(
-        &cidr_graph,
-        "NetworkPolicy/orders-testing/calls allows ipBlock 10.0.0.0/8"
-    ));
-
-    let missing_ns = EGRESS.replace("billing-testing", "missing-namespace");
-    let ns_graph = map(&[APPS, &caller, &missing_ns])?;
-    assert!(has_gap(
-        &ns_graph,
-        "NetworkPolicy/orders-testing/calls has a namespaceSelector that matches no rendered namespace"
-    ));
+    let gap = "NetworkPolicy/orders-testing/calls has a namespaceSelector that matches no rendered namespace";
+    assert!(!has_gap(&map(&[APPS, &caller, EGRESS])?, gap));
+    let missing = EGRESS.replace("billing-testing", "missing-namespace");
+    assert!(has_gap(&map(&[APPS, &caller, &missing])?, gap));
     Ok(())
 }
