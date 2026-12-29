@@ -105,6 +105,11 @@ pub trait PlatformEventHandler: Send + Sync + 'static {
     type Prepared: PlatformEventHandler;
     /// Perform network work before claiming the receipt or opening a transaction.
     /// When present, the returned handler applies the prepared result instead.
+    ///
+    /// Return the result and write it in [`Self::handle`]. The hub sends an event again when the
+    /// answer takes too long, so a slow first attempt can still be in here after a second one
+    /// committed the receipt. A write in here then replaces the newer state. If a write cannot
+    /// wait for `handle`, compare a revision under a lock of the row first.
     fn prepare(
         &self,
         _event: &PlatformEvent,

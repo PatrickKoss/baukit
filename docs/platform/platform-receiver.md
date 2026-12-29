@@ -126,7 +126,11 @@ transaction. The receiver forwards its clock through
 `PlatformEventHandler::prepare_at(event, now)`, which defaults to `prepare(event)`
 for existing handlers. Use that hook when preparation needs time. Its optional
 returned handler applies prepared data inside the transaction. Put network calls
-in `prepare`; use `handle` for transactional writes. A custom inbox must follow the same order. Skipping preparation on an
+in `prepare`; use `handle` for transactional writes. The hub sends an event again when the answer takes too
+long. A slow first attempt can then still be in `prepare` after the second one committed the receipt, and a
+write there replaces the newer state. The inbox drops what the late attempt prepared, because its receipt is
+taken. If a write cannot wait for `handle`, compare a revision under a lock of the row before you store.
+A custom inbox must follow the same order. Skipping preparation on an
 entitlement event returns `Unavailable` and HTTP 503 so the hub can retry. An inbox
 can construct `EventContext::detached()` or
 `EventContext::with_postgres(&mut connection)`.
