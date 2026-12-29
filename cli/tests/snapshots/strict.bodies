@@ -7884,7 +7884,7 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 3968 mobile/scripts/qa/android-engine-google.sh
+=== 4034 mobile/scripts/qa/android-engine-google.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -7985,6 +7985,7 @@ case "${1:-}" in
   logs) print_device_log "${2:-}" ;;
   version) emulator_version ;;
   devices) check_devices ;;
+  capacity) python3 "$scripts/android-adb.py" --spare-capacity ;;
   keyboard) run_adb --warm-keyboard "$adb" "$2" ;;
   attached) run_adb --attached "$adb" "$2" ;;
   connect) exec bash "$scripts/android-env.sh" reverse "$2" ;;
@@ -8095,7 +8096,7 @@ def main() -> int:
 if __name__ == "__main__":
     sys.exit(main())
 
-=== 3202 mobile/scripts/qa/android.sh
+=== 3339 mobile/scripts/qa/android.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -8107,6 +8108,7 @@ action="${1:-}"
 usage() {
   cat >&2 <<USAGE
 usage: $0 start|boot|install|serial|stop
+       $0 capacity                              google only: fails and prints why when the host has no room for an emulator
        $0 logs DEVICE
        $0 engine|version [SETTINGS_FILE]
 For run-maestro.sh, one engine at a time:
@@ -8196,7 +8198,7 @@ case "$action:$#" in
     print_version
     exec bash "$(engine_script "$engine")" "$action"
     ;;
-  install:1 | serial:1 | devices:1) run_engine 1 "$@" ;;
+  install:1 | serial:1 | devices:1 | capacity:1) run_engine 1 "$@" ;;
   logs:2 | keyboard:2 | attached:2 | connect:2 | open-log:2 | follow-log:2) run_engine 2 "$@" ;;
   processes:3) run_engine 3 "$@" ;;
   unready:*) run_engine 2 "$@" ;;
@@ -13914,7 +13916,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3278 scripts/test-inventory.toml
+=== 3464 scripts/test-inventory.toml
 # The template owns this file. Put entries of your own into scripts/test-inventory.local.toml.
 gate = ["scripts/quality-gate.sh", "scripts/quality-gate.local.sh"]
 
@@ -14023,6 +14025,10 @@ evidence = ["count tests {path}"]
 [[not_read]]
 files = ["mobile/scripts/back-flow.test.mjs", "mobile/scripts/qa/test_android.py"]
 reason = "they write flows of their own into a temporary folder and run the scripts there"
+
+[[not_read]]
+files = ["scripts/gate.py"]
+reason = "it reads the tags of the flows only to decide whether the Android steps take the emulator lock, and no step's result depends on that"
 
 === 1763 scripts/with-loopback-network.sh
 #!/bin/sh
@@ -18720,7 +18726,7 @@ export function untranslated(names: readonly string[] = []): string[] {
   );
 }
 
-=== 1274 web/src/text-field.tsx
+=== 1351 web/src/text-field.tsx
 import { useId, type ReactElement, type RefObject } from 'react';
 
 import { validationAccessibilityProps } from './validation';
@@ -18734,6 +18740,7 @@ interface TextFieldProps {
   readonly onChange: (value: string) => void;
   readonly error: string | undefined;
   readonly autoComplete?: 'off';
+  readonly inputMode?: 'numeric';
 }
 
 /** A labelled text input that links its help text and its error for screen readers. */
@@ -18745,6 +18752,7 @@ export function TextField({
   onChange,
   error,
   autoComplete,
+  inputMode,
 }: TextFieldProps): ReactElement {
   const id = useId();
   return (
@@ -18753,6 +18761,7 @@ export function TextField({
       <input
         autoComplete={autoComplete}
         id={id}
+        inputMode={inputMode}
         ref={inputRef}
         value={value}
         onChange={(event) => {

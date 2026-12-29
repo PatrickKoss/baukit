@@ -1,7 +1,11 @@
 import {
   credentialState,
+  limitFields,
+  MAX_DAILY_LIMIT,
+  nextLimitReset,
   type AgentGrant,
   type ApiToken,
+  type Permission,
   type PermissionFailure,
 } from '@baukit/api-runtime/permissions';
 import { useTranslation } from 'react-i18next';
@@ -21,6 +25,15 @@ export interface Texts {
   /** Hermes has no `Intl.ListFormat`, so the permissions stand between commas. */
   readonly list: (scopes: readonly string[]) => string;
   readonly day: (time: string) => string;
+  /** The local time at which the daily counts start again. */
+  readonly resetTime: (resetAt?: number) => string;
+  /** The values that a daily limit may have, for a text. */
+  readonly limitRange: Readonly<Record<'min' | 'max', string>>;
+  /** What a token or grant may do at most on one day, and when the day ends if there is a limit. */
+  readonly limits: (
+    known: readonly Permission[] | undefined,
+    credential: ApiToken | AgentGrant,
+  ) => readonly string[];
   readonly state: (credential: ApiToken | AgentGrant) => string;
   readonly failure: (failure: SectionFailure) => string;
 }
@@ -35,20 +48,41 @@ export function useTexts(): Texts {
     new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', year: 'numeric' }).format(
       new Date(time),
     );
+  const number = (value: number): string => new Intl.NumberFormat(language).format(value);
+  const resetTime: Texts['resetTime'] = (resetAt = nextLimitReset()) =>
+    new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit' }).format(resetAt);
   return {
     t,
     label,
     list,
     day,
+    resetTime,
+    limitRange: { min: number(1), max: number(MAX_DAILY_LIMIT) },
+    limits: (known, credential) => {
+      const fields = limitFields(known ?? [], credential);
+      const lines = fields.map((field) => {
+        const limit = credential[field];
+        return limit === undefined
+          ? t(`limits.none.${field}`)
+          : t(`limits.set.${field}`, { limit: number(limit) });
+      });
+      return fields.some((field) => credential[field] !== undefined)
+        ? [...lines, t('limits.reset', { time: resetTime() })]
+        : lines;
+    },
     state: (credential) => {
       const state = credentialState(credential);
       const end = state === 'revoked' ? credential.revokedAt : undefined;
       return t(`state.${state}`, { date: day(end ?? credential.expiresAt) });
     },
-    failure: (failure) =>
-      t(
-        `failure.${failure.code}`,
-        failure.code === 'unknown_permission' ? { permissions: list(failure.permissions) } : {},
-      ),
+    failure: (failure) => {
+      const key = `failure.${failure.code}`;
+      if (failure.code === 'unknown_permission') {
+        return t(key, { permissions: list(failure.permissions) });
+      }
+      return failure.code === 'daily_limit_reached'
+        ? t(key, { time: resetTime(failure.resetAt) })
+        : t(key);
+    },
   };
 }

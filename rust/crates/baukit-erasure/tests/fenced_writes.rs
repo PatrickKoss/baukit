@@ -95,6 +95,8 @@ async fn write_admitted_before_an_erase_that_commits_first_is_rejected()
     Ok(())
 }
 
+const HELD_BYTES: usize = 64 * 1024;
+
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn only_a_request_or_system_scope_begins_a_write() -> Result<(), Box<dyn Error>> {
@@ -139,6 +141,15 @@ async fn only_a_request_or_system_scope_begins_a_write() -> Result<(), Box<dyn E
     assert_eq!(notes(&pool, "alice").await?, 0);
     with_system_writes(scoped_note(&pool, "alice")).await?;
     assert_eq!(notes(&pool, "alice").await?, 1);
+
+    let large = async {
+        let held = [1_u8; HELD_BYTES];
+        tokio::task::yield_now().await;
+        held.iter().copied().map(usize::from).sum::<usize>()
+    };
+    let scoped = with_write_fence(WriteFence::new(store, "bob", login), large);
+    assert!(std::mem::size_of_val(&scoped) < 2 * HELD_BYTES);
+    assert_eq!(scoped.await, HELD_BYTES);
     Ok(())
 }
 

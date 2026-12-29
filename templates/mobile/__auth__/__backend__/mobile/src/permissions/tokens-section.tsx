@@ -110,6 +110,7 @@ export function TokensSection({
             credential={token}
             detail={t('tokens.prefix', { prefix: token.displayPrefix })}
             key={token.id}
+            known={known}
             name={token.name}
           >
             {token.active ? (

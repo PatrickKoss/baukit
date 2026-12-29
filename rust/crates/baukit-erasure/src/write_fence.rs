@@ -86,12 +86,15 @@ fn current() -> Option<Scope> {
 ///
 /// The scope belongs to the task. A fenced write of a future that the request spawns on another
 /// task fails with [`ErasureError::NoWriteFence`], so give that future a scope of its own.
-pub async fn with_write_fence<F: Future>(fence: WriteFence, future: F) -> F::Output {
+pub fn with_write_fence<F: Future>(
+    fence: WriteFence,
+    future: F,
+) -> impl Future<Output = F::Output> {
     let scope = Scope::Fenced {
         fence,
         writes: ScopedWrites::default(),
     };
-    CURRENT_SCOPE.scope(scope, future).await
+    CURRENT_SCOPE.scope(scope, future)
 }
 
 /// Runs `future` with plain transactions from [`begin_fenced_write`], for code without an account

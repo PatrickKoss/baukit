@@ -62,6 +62,28 @@ const english = {
       'You are adding permissions that are hard to undo or reach outside this app: {permissions}. Continue only if you trust the program that gets them.',
     unknownHelp: 'This app no longer offers these permissions. You can remove them.',
   },
+  limits: {
+    title: 'Limits per day',
+    reset: 'The count starts again every day at {time}, which is midnight UTC.',
+    field: {
+      writeLimitPerDay: 'Most changes per day',
+      spendLimitPerDay: 'Most to spend per day',
+    },
+    writeHelp:
+      'Counts everything that does more than read, such as creating, changing or deleting. Leave it empty for no limit.',
+    spendHelp: 'Counts in the unit this app spends, such as credits. Leave it empty for no limit.',
+    spendNeeded:
+      'You need this limit because you allow spending. It counts in the unit this app spends, such as credits.',
+    error: 'Enter a whole number from {min} to {max}.',
+    set: {
+      writeLimitPerDay: 'Changes per day: at most {limit}',
+      spendLimitPerDay: 'Spending per day: at most {limit}',
+    },
+    none: {
+      writeLimitPerDay: 'Changes per day: no limit',
+      spendLimitPerDay: 'Spending per day: no limit',
+    },
+  },
   fieldError: {
     name: 'Enter a name with at most 100 characters.',
     label: 'Enter at most 100 characters.',
@@ -100,6 +122,10 @@ const english = {
     unknown_permission:
       'This app no longer offers these permissions: {permissions}. Remove them and try again.',
     token_limit_reached: 'You have the most active tokens this app allows. Revoke one first.',
+    daily_limit_reached:
+      'The limit for today is used up. It goes on at {time}. You can also raise the limit.',
+    operation_id_reused:
+      'This operation was already sent once, so nothing was done now. Start it again.',
     not_found: 'This access has ended in the meantime. The list is up to date again.',
     signed_out: 'Your session has ended. Sign in again.',
     account_changed: 'Your account changed, so nothing was saved.',
@@ -183,6 +209,29 @@ const german: PermissionsCopy = {
       'Du fügst Berechtigungen hinzu, die sich schwer rückgängig machen lassen oder über diese App hinausgehen: {permissions}. Fahre nur fort, wenn du dem Programm vertraust, das sie bekommt.',
     unknownHelp: 'Diese App bietet diese Berechtigungen nicht mehr an. Du kannst sie entfernen.',
   },
+  limits: {
+    title: 'Grenzen pro Tag',
+    reset: 'Die Zählung beginnt jeden Tag um {time} neu, das ist Mitternacht UTC.',
+    field: {
+      writeLimitPerDay: 'Höchstens so viele Änderungen pro Tag',
+      spendLimitPerDay: 'Höchstens so viel ausgeben pro Tag',
+    },
+    writeHelp:
+      'Zählt alles, was mehr tut als lesen, zum Beispiel anlegen, ändern oder löschen. Lass das Feld leer, wenn es keine Grenze geben soll.',
+    spendHelp:
+      'Zählt in der Einheit, die diese App ausgibt, zum Beispiel Credits. Lass das Feld leer, wenn es keine Grenze geben soll.',
+    spendNeeded:
+      'Diese Grenze ist nötig, weil du das Ausgeben erlaubst. Sie zählt in der Einheit, die diese App ausgibt, zum Beispiel Credits.',
+    error: 'Gib eine ganze Zahl von {min} bis {max} ein.',
+    set: {
+      writeLimitPerDay: 'Änderungen pro Tag: höchstens {limit}',
+      spendLimitPerDay: 'Ausgaben pro Tag: höchstens {limit}',
+    },
+    none: {
+      writeLimitPerDay: 'Änderungen pro Tag: keine Grenze',
+      spendLimitPerDay: 'Ausgaben pro Tag: keine Grenze',
+    },
+  },
   fieldError: {
     name: 'Gib einen Namen mit höchstens 100 Zeichen ein.',
     label: 'Gib höchstens 100 Zeichen ein.',
@@ -224,6 +273,10 @@ const german: PermissionsCopy = {
       'Diese App bietet diese Berechtigungen nicht mehr an: {permissions}. Entferne sie und versuche es erneut.',
     token_limit_reached:
       'Du hast schon so viele aktive Token, wie diese App erlaubt. Widerrufe zuerst eines.',
+    daily_limit_reached:
+      'Die Grenze für heute ist erreicht. Um {time} geht es weiter. Du kannst die Grenze auch erhöhen.',
+    operation_id_reused:
+      'Dieser Vorgang wurde schon einmal gesendet, deshalb ist jetzt nichts passiert. Starte ihn neu.',
     not_found: 'Dieser Zugriff ist inzwischen beendet. Die Liste ist wieder aktuell.',
     signed_out: 'Deine Sitzung ist beendet. Melde dich erneut an.',
     account_changed: 'Dein Konto hat gewechselt, deshalb wurde nichts gespeichert.',

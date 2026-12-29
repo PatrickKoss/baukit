@@ -42,6 +42,8 @@ mod peer_breaker;
 mod platform;
 #[cfg(feature = "platform")]
 mod platform_custom_inbox;
+#[cfg(feature = "platform")]
+mod platform_event_helpers;
 #[cfg(all(feature = "platform", feature = "postgres"))]
 mod platform_free_answers;
 #[cfg(all(feature = "platform", feature = "postgres"))]

@@ -9,6 +9,7 @@ action="${1:-}"
 usage() {
   cat >&2 <<USAGE
 usage: $0 start|boot|install|serial|stop
+       $0 capacity                              google only: fails and prints why when the host has no room for an emulator
        $0 logs DEVICE
        $0 engine|version [SETTINGS_FILE]
 For run-maestro.sh, one engine at a time:
@@ -98,7 +99,7 @@ case "$action:$#" in
     print_version
     exec bash "$(engine_script "$engine")" "$action"
     ;;
-  install:1 | serial:1 | devices:1) run_engine 1 "$@" ;;
+  install:1 | serial:1 | devices:1 | capacity:1) run_engine 1 "$@" ;;
   logs:2 | keyboard:2 | attached:2 | connect:2 | open-log:2 | follow-log:2) run_engine 2 "$@" ;;
   processes:3) run_engine 3 "$@" ;;
   unready:*) run_engine 2 "$@" ;;

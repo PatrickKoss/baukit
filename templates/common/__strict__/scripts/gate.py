@@ -185,6 +185,10 @@ AnyRule = TypeVar("AnyRule", ResourceRule, CountedRule)
 EMULATOR_RESOURCES = frozenset({EMULATOR_RESOURCE, "emulator-browser"})
 ANDROID_ENGINE_VARIABLE = "BAUKIT_QA_ANDROID_ENGINE"
 DEFAULT_ANDROID_ENGINE = "google"
+GOOGLE_ONLY_TAG = "google-only"
+NO_FLOW_EXIT = 1
+FLOW_FOLDER = Path("mobile/.maestro")
+FLOW_TAGS_SCRIPT = Path("mobile/scripts/qa/maestro-tags.py")
 EMULATOR_WAITS = ("rust-clippy", "rust-tests", "fuzz", "kani", "playwright", "webkit-repeats")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
 INTERRUPTED_EXIT = 130
@@ -1122,7 +1126,18 @@ def local_emulator_steps(settings: dict) -> frozenset[str]:
 def uses_local_emulators(settings: dict, environment: Mapping[str, str]) -> bool:
     """Whether the Android steps start Google's emulator, as in android.sh."""
     configured = settings.get("quality", {}).get("android_engine", DEFAULT_ANDROID_ENGINE)
-    return (environment.get(ANDROID_ENGINE_VARIABLE) or configured) == DEFAULT_ANDROID_ENGINE
+    engine = environment.get(ANDROID_ENGINE_VARIABLE) or configured
+    return engine == DEFAULT_ANDROID_ENGINE or has_google_only_flows()
+
+
+def has_google_only_flows() -> bool:
+    """Whether run-maestro.sh sends a flow to Google's emulator on every engine. A flow file that
+    nobody can read counts as one, so that the lock is held."""
+    flows = [path for path in FLOW_FOLDER.rglob("*") if path.suffix in {".yaml", ".yml"}]
+    if not flows or not FLOW_TAGS_SCRIPT.is_file():
+        return False
+    command = [sys.executable, FLOW_TAGS_SCRIPT, *flows, "--", "--include-tags", GOOGLE_ONLY_TAG]
+    return run_process(command, capture_output=True, check=False).returncode != NO_FLOW_EXIT
 
 
 def without_android_steps(

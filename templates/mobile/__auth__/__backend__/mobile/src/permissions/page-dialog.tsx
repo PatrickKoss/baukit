@@ -5,7 +5,6 @@ import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionButton } from '../action-button';
-import { useTheme } from '../theme';
 import { Notice } from './notice';
 import { usePermissionStyles } from './styles';
 import { useTexts, type SectionFailure } from './texts';
@@ -37,7 +36,6 @@ export function PageDialog({
   }
 >): ReactElement {
   const { t, failure: failureText } = useTexts();
-  const { space } = useTheme().theme;
   const styles = usePermissionStyles();
   const insets = useSafeAreaInsets();
   const [shown, setShown] = useState(false);
@@ -55,10 +53,10 @@ export function PageDialog({
     triggerRef: opener,
   });
   const edges = {
-    paddingTop: insets.top + space.medium,
-    paddingBottom: insets.bottom + space.medium,
-    paddingLeft: insets.left + space.medium,
-    paddingRight: insets.right + space.medium,
+    paddingTop: insets.top,
+    paddingBottom: insets.bottom,
+    paddingLeft: insets.left,
+    paddingRight: insets.right,
   };
   return (
     <Modal
@@ -70,8 +68,12 @@ export function PageDialog({
       transparent
       visible
     >
-      <KeyboardAwareView>
-        <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={[styles.backdrop, edges]}>
+      <KeyboardAwareView style={[styles.backdrop, edges]} testID="dialog-backdrop">
+        <ScrollView
+          {...keyboardAwareScrollProps}
+          contentContainerStyle={styles.dialogScroll}
+          testID="dialog-scroll"
+        >
           <View
             {...containerProps}
             accessibilityViewIsModal
